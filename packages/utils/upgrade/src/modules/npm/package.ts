@@ -12,6 +12,7 @@ import Dispatcher from 'undici/lib/dispatcher/dispatcher.js';
 import connect from 'undici/lib/api/api-connect.js';
 /* eslint-enable import/extensions */
 import * as constants from './constants';
+import { getRegistryAuthHeader } from './registry-token';
 import { isLiteralSemVer } from '../version';
 
 import type { Package as PackageInterface, NPMPackage, NPMPackageVersion } from './types';
@@ -150,9 +151,18 @@ export class Package implements PackageInterface {
   }
 
   async refresh() {
-    const packageURL = `${await this.determineRegistryUrl()}/${this.name}`;
+    const registryUrl = await this.determineRegistryUrl();
+    const packageURL = `${registryUrl}/${this.name}`;
+
+    // Reuse the credentials the user already configured for their registry
+    // (e.g. private registries that require authentication for reads).
+    const authHeader = getRegistryAuthHeader(registryUrl, this.cwd);
+    if (authHeader) {
+      this.logger.debug(`Using configured registry credentials for ${registryUrl}`);
+    }
 
     const response = await fetch(packageURL, {
+      ...(authHeader ? { headers: { authorization: authHeader } } : {}),
       // The global RequestInit types its dispatcher with Node's bundled undici types
       dispatcher: agent as unknown as RequestInit['dispatcher'],
     });
