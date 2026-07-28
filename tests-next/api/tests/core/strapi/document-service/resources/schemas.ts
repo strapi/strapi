@@ -119,7 +119,10 @@ export const comp: ComponentDefinition = {
   collectionName: 'components_article_comments',
   displayName: 'Comp',
   attributes: {
-    text: { type: 'string' },
+    // Required leaf: lets component-replacement assert that an id-less component on update
+    // is a create (which must supply `text`) rather than a patch.
+    text: { type: 'string', required: true },
+    note: { type: 'string' },
   },
 };
 
