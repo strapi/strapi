@@ -6,7 +6,7 @@ import {
   REFRESH_COOKIE_NAME,
   getSessionManager as getSessionManagerImport,
   buildCookieOptionsWithExpiry as buildCookieOptionsWithExpiryImport,
-} from '../../../../../../shared/utils/session-auth';
+} from '../../../../../../server/src/utils/session-auth';
 import utils from '../utils';
 
 vi.mock('../utils', async () => ({
@@ -21,10 +21,10 @@ vi.mock('../utils', async () => ({
 
 vi.mock('koa-passport', async () => ({ __esModule: true, default: { authenticate: vi.fn() } }));
 
-vi.mock('../../../../../../shared/utils/session-auth', async () => {
+vi.mock('../../../../../../server/src/utils/session-auth', async () => {
   const actual = await vi.importActual<
-    typeof import('../../../../../../shared/utils/session-auth')
-  >('../../../../../../shared/utils/session-auth');
+    typeof import('../../../../../../server/src/utils/session-auth')
+  >('../../../../../../server/src/utils/session-auth');
   return {
     ...actual,
     getSessionManager: vi.fn(),
