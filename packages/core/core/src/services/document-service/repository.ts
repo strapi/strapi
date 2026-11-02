@@ -487,7 +487,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     const clonedEntries = await async.map(
       entriesToClone,
       async (entryToClone: Record<string, unknown>) => {
-        const sourceEntryId = entryToClone.id as number;
+        const sourceEntryId = entryToClone.id as Data.ID;
         const originalData = omit(entryToClone, ['id', 'createdAt', 'updatedAt']) as Record<
           string,
           unknown
