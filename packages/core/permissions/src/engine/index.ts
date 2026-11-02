@@ -1,6 +1,7 @@
 import _ from 'lodash';
 import qs from 'qs';
-import { Ability } from '@casl/ability';
+import type { Ability } from '@casl/ability';
+import type { Modules } from '@strapi/types';
 import { providerFactory } from '@strapi/utils';
 
 import {
@@ -10,7 +11,6 @@ import {
   createValidateContext,
 } from './hooks';
 import type {
-  PermissionEngineHooks,
   HookName,
   TypedPermissionEngineHooks,
   TypedPermission,
@@ -25,8 +25,6 @@ import { Permission } from '../domain/permission';
 import type { PermissionRule } from '../types';
 
 export { abilities };
-// `PermissionEngineHooks` stays unexported here: a re-export changes how downstream declarations
-// print the engine's `hooks` (`engine.PermissionEngineHooks` instead of the path to `engine/hooks`)
 export type {
   HookName,
   TypedPermissionEngineHooks,
@@ -44,15 +42,7 @@ type Provider = Omit<ReturnType<typeof providerFactory>, 'register'> & {
 type ActionProvider = Provider;
 type ConditionProvider = Provider;
 
-export interface Engine {
-  hooks: PermissionEngineHooks;
-  on(hook: HookName, handler: (...args: any[]) => any): Engine;
-  generateAbility(permissions: Permission[], options?: object): Promise<Ability>;
-  createRegisterFunction(
-    can: (permission: PermissionRule) => unknown,
-    options: Record<string, unknown>
-  ): (permission: PermissionRule) => Promise<unknown>;
-}
+export type Engine = Modules.Permissions.Engine;
 
 /**
  * The engine with typed hooks and handlers. {@link Engine}, what `new` returns, keeps untyped
