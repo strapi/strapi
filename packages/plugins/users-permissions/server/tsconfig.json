@@ -1,6 +1,8 @@
 {
   "extends": "tsconfig/base.json",
   "include": ["./src", "./tests"],
+  // Needs the built declarations: `extension-types.test.ts` compiles it.
+  "exclude": ["./src/__tests__/resources"],
   "compilerOptions": {
     "types": ["node"]
   }

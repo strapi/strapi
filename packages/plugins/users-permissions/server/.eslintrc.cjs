@@ -9,7 +9,8 @@ const { rules: airbnbBestPractices } = require('eslint-config-airbnb-base/rules/
 module.exports = {
   root: true,
   extends: ['eslint-config-custom/back/typescript'],
-  ignorePatterns: ['.eslintrc.cjs'],
+  // tsconfig.json excludes the compile-only fixtures.
+  ignorePatterns: ['.eslintrc.cjs', 'src/__tests__/resources'],
   parserOptions: {
     tsconfigRootDir: __dirname,
     project: ['./tsconfig.json'],
