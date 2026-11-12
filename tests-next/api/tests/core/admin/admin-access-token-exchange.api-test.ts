@@ -84,8 +84,7 @@ describe('Admin Access Token Exchange', () => {
     expect(childExchangeRes.body?.data?.token).toEqual(expect.any(String));
   });
 
-  // Parent-row claim for two overlapping refreshes is the next layer of this stack.
-  it.skip('concurrent access-token with same parent: one wins, loser gets 401, child cookie still valid', async () => {
+  it('concurrent access-token with same parent: one wins, loser gets 401, child cookie still valid', async () => {
     const loginRes = await post('/admin/login', { body: loginInfo });
     expect(loginRes.status).toBe(200);
 
