@@ -124,6 +124,7 @@ export type { WidgetWithUID as WidgetType, WidgetArgs } from './core/apis/Widget
 export type {
   MainNavMenuArgs as unstable_MainNavMenuArgs,
   MainNavMenuComponentProps as unstable_MainNavMenuComponentProps,
+  UseMainNavTint as unstable_UseMainNavTint,
 } from './core/apis/MainNav';
 
 /**
