@@ -25,7 +25,6 @@ frontend:
   - 'packages/**/admin/ee/admin/**'
   - 'packages/**/strapi-admin.js'
   - 'packages/**/admin/tests/**'
-  - 'packages/**/vitest*.config.*'
   - 'packages/admin-test-utils/**'
   - 'packages/{core,plugins}/*/admin/tsconfig*.json'
   - 'jest-preset.front.js'
