@@ -6,8 +6,6 @@ export default defineConfig({
     // unit tests of the test infrastructure (its suites run in their own jobs).
     projects: [
       'packages/**/vitest*.config.*',
-      // users-permissions runs its suites through its own Nx test:unit and test:front targets.
-      '!packages/plugins/users-permissions/vitest*.config.*',
       'tests/utils/vitest.config.ts',
       'tests-next/shared/vitest.config.ts',
     ],
