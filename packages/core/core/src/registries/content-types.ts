@@ -84,10 +84,10 @@ const databaseShapeOf = (contentType: Struct.ContentTypeSchema) => ({
 });
 
 const contentTypesRegistry = (strapi: Core.Strapi) => {
-  const contentTypes: Record<string, Struct.ContentTypeSchema> = {};
+  const contentTypes: Record<UID.ContentType, Struct.ContentTypeSchema> = {};
   // Content types added after the database models were built: the database never had them, so
   // the add warning already covers a later extend
-  const lateAddedUids = new Set<string>();
+  const lateAddedUids = new Set<UID.ContentType>();
 
   return {
     /**
@@ -126,7 +126,7 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
       validateKeySameToSingularName(newContentTypes);
 
       for (const rawCtName of Object.keys(newContentTypes)) {
-        const uid = addNamespace(rawCtName, namespace);
+        const uid = addNamespace(rawCtName, namespace) as UID.ContentType;
 
         if (has(contentTypes, uid)) {
           throw new Error(`Content-type ${uid} has already been registered.`);
