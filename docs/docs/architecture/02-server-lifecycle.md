@@ -136,21 +136,6 @@ Many registration APIs accept a call in any phase, but a fixed step reads what t
 
 Such a call does not throw, so that an app that never noticed the problem keeps working. Instead, `warnLateRegistration` in [`late-registration.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/utils/late-registration.ts) logs one warning per app and registration, in the `development` environment only. The warning says what was registered, which step closed its window, and where to register it instead. The caller decides that the window is closed, with a flag that the closing step sets, such as `areRoutesRegistered`. Do not use `strapi.isLoaded` for this: it stays `false` until the bootstrap phase ends.
 
-## Module routes by phase
-
-The `routes` member of a plugin, an API or the admin changes shape in `server.initRouting()` (bootstrap step 11):
-
-| Module                     | Until `initRouting()`                                                                                      | After `initRouting()`                                                                                                                       |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin with a router map   | As declared: each entry is a router object or a factory. Core plugins use factories that expose `.routes`. | A new map of built routers. Strapi calls each factory once with `{ strapi }`. Router objects are kept and get `type` and `prefix` defaults. |
-| Plugin with a routes array | The array.                                                                                                 | The same array.                                                                                                                             |
-| Plugin without routes      | `[]`. All plugins without routes share one array instance.                                                 | The same shared array.                                                                                                                      |
-| API                        | A map keyed by file name in `routes/`, or `[]` without a `routes/` folder.                                 | A new map of built routers, all with `type: 'content-api'`. `[]` becomes `{}`.                                                              |
-| Admin                      | As declared by `@strapi/admin`.                                                                            | A new map of built routers.                                                                                                                 |
-
-`initRouting()` also sets `route.info` (`{ pluginName }` or `{ apiName }`) on each route, and the route manager adds `info.type`. A route added to a module after `initRouting()` has no `info` and is never served.
-
-A router from `createCoreRouter()` builds its route list on the first read of `.routes`, from the content type at that moment. A read in a `register` function freezes the routes before other plugins extend the content type.
 
 ## Start and listen
 
@@ -185,6 +170,22 @@ A second `destroy()` waits for the shutdown already in progress. After that shut
 After `destroy()`, a query fails with `Unable to acquire a connection: the database connection was closed by destroy().` The client throws a new `Error` with that message, with the knex error as its `cause`. A second `destroy()` keeps the same error and `cause`. A document service call fails with `Cannot run strapi.documents('<uid>').<action>(): Strapi is not available (it was destroyed or never created).`: the document service reads `global.strapi`, which step 8 deleted. The first `strapi.documents(uid)` call for a uid creates its repository, which also reads `global.strapi`, so it fails with `Cannot run strapi.documents('<uid>'): Strapi is not available (it was destroyed or never created).` The same message applies to a document service whose `global.strapi` was never set, for example in a unit test. Only calls that already failed are affected, but the thrown value changes, not only its message: it is a new `Error`, with the original `ReferenceError` as its `cause`. `strapi.db.query(uid)` itself still returns a repository.
 
 `destroy()` can run on an instance that did not finish `load()`. For example, `strapi build` and `strapi develop --no-watch-admin` create an instance only to read the configuration, and a signal can arrive during `load()`. A provider `destroy` must not assume that its `register` ran.
+
+## Module routes by phase
+
+The `routes` member of a plugin, an API or the admin changes shape in `server.initRouting()` (bootstrap step 11):
+
+| Module                     | Until `initRouting()`                                                                                      | After `initRouting()`                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plugin with a router map   | As declared: each entry is a router object or a factory. Core plugins use factories that expose `.routes`. | A new map of built routers. Strapi calls each factory once with `{ strapi }`. Router objects are kept and get `type` and `prefix` defaults. |
+| Plugin with a routes array | The array.                                                                                                 | The same array.                                                                                                                             |
+| Plugin without routes      | `[]`. All plugins without routes share one array instance.                                                 | The same shared array.                                                                                                                      |
+| API                        | A map keyed by file name in `routes/`, or `[]` without a `routes/` folder.                                 | A new map of built routers, all with `type: 'content-api'`. `[]` becomes `{}`.                                                              |
+| Admin                      | As declared by `@strapi/admin`.                                                                            | A new map of built routers.                                                                                                                 |
+
+`initRouting()` also sets `route.info` (`{ pluginName }` or `{ apiName }`) on each route, and the route manager adds `info.type`. A route added to a module after `initRouting()` has no `info` and is never served.
+
+A router from `createCoreRouter()` builds its route list on the first read of `.routes`, from the content type at that moment. A read in a `register` function freezes the routes before other plugins extend the content type.
 
 ## Registry maps
 
