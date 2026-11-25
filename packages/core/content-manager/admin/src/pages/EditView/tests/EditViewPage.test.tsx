@@ -146,3 +146,118 @@ describe('EditViewPage', () => {
     expect(screen.queryByText('This value is required.')).not.toBeInTheDocument();
   });
 });
+
+describe('EditViewPage | a single type nobody created yet', () => {
+  const SINGLE_TYPE = 'api::homepage.homepage';
+
+  const singleTypePermissions = (actions: string[], conditions: string[] = []) =>
+    actions.map((action) => ({
+      id: action,
+      action: `plugin::content-manager.explorer.${action}`,
+      subject: SINGLE_TYPE,
+      properties: { fields: ['title'] },
+      conditions: action === 'create' ? conditions : [],
+      actionParameters: {},
+    }));
+
+  const renderSingleType = (actions: string[], createConditions?: string[]) =>
+    render(
+      <Routes>
+        <Route path="/content-manager/:collectionType/:slug" element={<ProtectedEditViewPage />} />
+      </Routes>,
+      {
+        initialEntries: [`/content-manager/single-types/${SINGLE_TYPE}`],
+        // replaces the default test permissions, which can create this single type
+        providerOptions: { permissions: () => singleTypePermissions(actions, createConditions) },
+      }
+    );
+
+  beforeEach(() => {
+    server.use(
+      http.get('/content-manager/init', () =>
+        HttpResponse.json({
+          data: {
+            components: [],
+            contentTypes: [
+              {
+                ...contentType,
+                uid: SINGLE_TYPE,
+                apiID: 'homepage',
+                kind: 'singleType',
+                info: {
+                  displayName: 'Homepage',
+                  singularName: 'homepage',
+                  pluralName: 'homepages',
+                },
+              },
+            ],
+          },
+        })
+      ),
+      http.get('/content-manager/content-types/:model/configuration', () =>
+        HttpResponse.json({
+          data: {
+            ...configuration,
+            contentType: { ...configuration.contentType, uid: SINGLE_TYPE },
+          },
+        })
+      ),
+      http.get('/content-manager/single-types/:model', () =>
+        HttpResponse.json(
+          { data: null, error: { status: 404, name: 'NotFoundError', message: 'Not Found' } },
+          { status: 404 }
+        )
+      )
+    );
+  });
+
+  it('tells a user who cannot create it that it has not been created, instead of a form', async () => {
+    renderSingleType(['read', 'update']);
+
+    expect(await screen.findByText('This entry has not been created yet.')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /title/ })).not.toBeInTheDocument();
+  });
+
+  it('opens the form for a user who can create it, as before', async () => {
+    renderSingleType(['read', 'create', 'update']);
+
+    expect(await screen.findByRole('textbox', { name: /title/ })).toBeInTheDocument();
+    expect(screen.queryByText('This entry has not been created yet.')).not.toBeInTheDocument();
+  });
+
+  it('opens the form for a user whose create permission does not apply here, as before', async () => {
+    // A create permission the current context does not allow (here a condition; in the app, also
+    // another locale through the i18n RBAC middleware), which the server still counts
+    server.use(
+      http.post('/admin/permissions/check', async ({ request }) => {
+        const { permissions } = (await request.json()) as { permissions: unknown[] };
+
+        return HttpResponse.json({ data: permissions.map(() => false) });
+      })
+    );
+
+    renderSingleType(['read', 'create', 'update'], ['admin::is-creator']);
+
+    expect(await screen.findByRole('tab', { name: /draft/i })).toBeInTheDocument();
+    expect(screen.queryByText('This entry has not been created yet.')).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state when the create permission covers no field, as the server ignores it', async () => {
+    render(
+      <Routes>
+        <Route path="/content-manager/:collectionType/:slug" element={<ProtectedEditViewPage />} />
+      </Routes>,
+      {
+        initialEntries: [`/content-manager/single-types/${SINGLE_TYPE}`],
+        providerOptions: {
+          permissions: () => [
+            ...singleTypePermissions(['read']),
+            { ...singleTypePermissions(['create'])[0], properties: { fields: [] } },
+          ],
+        },
+      }
+    );
+
+    expect(await screen.findByText('This entry has not been created yet.')).toBeInTheDocument();
+  });
+});

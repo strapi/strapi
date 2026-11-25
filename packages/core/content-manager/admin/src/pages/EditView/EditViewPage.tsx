@@ -3,6 +3,7 @@ import * as React from 'react';
 import {
   Page,
   Form,
+  useAuth,
   useRBAC,
   useNotification,
   useQueryParams,
@@ -11,7 +12,8 @@ import {
   useIsDesktop,
   useIsMobile,
 } from '@strapi/admin/strapi-admin';
-import { Grid, Tabs, Box, ScrollArea } from '@strapi/design-system';
+import { Grid, Tabs, Box, ScrollArea, EmptyStateLayout } from '@strapi/design-system';
+import { EmptyDocuments } from '@strapi/icons/symbols';
 import { useIntl } from 'react-intl';
 import { useLocation, useParams } from 'react-router-dom';
 import { styled } from 'styled-components';
@@ -110,6 +112,19 @@ const EditViewPage = () => {
   });
 
   const isLoadingActionsRBAC = useDocumentRBAC('EditViewPage', (state) => state.isLoading);
+  /**
+   * Any create permission on the model, whatever its locales or conditions, as the server checks it
+   * (it ignores a permission on no field). `canCreate` only covers the current locale, so a user
+   * who can create the entry in another locale keeps the form and its locale picker.
+   */
+  const hasCreatePermission = useAuth('EditViewPage', (state) =>
+    state.permissions.some(
+      (permission) =>
+        permission.action === 'plugin::content-manager.explorer.create' &&
+        permission.subject === model &&
+        !(Array.isArray(permission.properties?.fields) && permission.properties.fields.length === 0)
+    )
+  );
 
   const isSingleType = collectionType === SINGLE_TYPES;
 
@@ -143,6 +158,27 @@ const EditViewPage = () => {
 
   if (!initialValues || hasError) {
     return <Page.Error />;
+  }
+
+  // A single type nobody created yet: a user who cannot create it has nothing to read or edit
+  if (isSingleType && !document && !hasCreatePermission) {
+    return (
+      <Page.Main>
+        <Page.Title>{pageTitle}</Page.Title>
+        <Layouts.Header title={pageTitle} />
+        <Layouts.Content>
+          <EmptyStateLayout
+            content={formatMessage({
+              id: getTranslation('containers.edit.single-type.not-created'),
+              defaultMessage: 'This entry has not been created yet.',
+            })}
+            hasRadius
+            icon={<EmptyDocuments width="16rem" />}
+            shadow="tableShadow"
+          />
+        </Layouts.Content>
+      </Page.Main>
+    );
   }
 
   const handleTabChange = (status: string) => {
