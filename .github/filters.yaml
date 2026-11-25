@@ -15,8 +15,6 @@ backend:
   - 'vitest.config.ts'
   - 'packages/core/database/**'
   - 'jest-preset.unit.js'
-  - 'tests/helpers/**'
-  - 'tests/setup/unit.setup.js'
   - 'tests/setup/timezone-environment.js'
 frontend:
   - 'packages/**/shared/**'
