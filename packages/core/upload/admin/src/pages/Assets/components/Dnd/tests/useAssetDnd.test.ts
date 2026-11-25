@@ -159,3 +159,61 @@ describe('provider-owned drop validity', () => {
     expect(result.current.showInvalidDropCursor).toBe(true);
   });
 });
+
+describe('read-only items', () => {
+  const reason = 'Central folders are managed in the Control center.';
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseDndContext.mockReturnValue({ active: { id: 'file:1' } });
+    mockUseDraggable.mockReturnValue({
+      attributes: {},
+      listeners: {},
+      setNodeRef: jest.fn(),
+      isDragging: false,
+    });
+    mockUseDroppable.mockReturnValue({ setNodeRef: jest.fn(), isOver: true });
+    mockIsValidDropTarget.mockReturnValue(true);
+  });
+
+  it('cannot drag a read-only file', () => {
+    renderHook(() => useFileDraggable({ id: 1, name: 'central.png', readOnly: true }));
+
+    expect(mockUseDraggable).toHaveBeenCalledWith(expect.objectContaining({ disabled: true }));
+  });
+
+  it('cannot drag a read-only folder, and a drop on it is refused with its reason', () => {
+    const { result } = renderHook(() =>
+      useFolderDraggableDroppable({
+        id: 2,
+        name: 'Central',
+        readOnly: true,
+        readOnlyReason: reason,
+      })
+    );
+
+    expect(mockUseDraggable).toHaveBeenCalledWith(expect.objectContaining({ disabled: true }));
+    expect(mockUseDroppable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        disabled: false,
+        data: expect.objectContaining({ readOnly: true, readOnlyReason: reason }),
+      })
+    );
+    expect(result.current.showValidDropHighlight).toBe(false);
+    expect(result.current.showInvalidDropCursor).toBe(true);
+  });
+
+  it('refuses a drop on a read-only folder of the sidebar tree, with its reason', () => {
+    const { result } = renderHook(() =>
+      useFolderTreeDroppable({ id: 2, name: 'Central', readOnly: true, readOnlyReason: reason })
+    );
+
+    expect(mockUseDroppable).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ readOnly: true, readOnlyReason: reason }),
+      })
+    );
+    expect(result.current.showValidDropHighlight).toBe(false);
+    expect(result.current.showInvalidDropCursor).toBe(true);
+  });
+});

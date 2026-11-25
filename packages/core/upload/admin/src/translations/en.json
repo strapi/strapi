@@ -462,5 +462,7 @@
   "settings.section.csv.label": "CSV",
   "settings.section.xls.label": "XLS",
   "settings.section.zip.label": "ZIP",
-  "form.input.placeholder.file-alt": "Enter alternative text"
+  "form.input.placeholder.file-alt": "Enter alternative text",
+  "list.read-only": "Read-only",
+  "dnd.read-only-target": "This folder is read-only: nothing can be moved into it."
 }

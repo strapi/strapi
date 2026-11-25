@@ -26,6 +26,14 @@ export interface FolderDefinition extends Omit<Folder, 'children' | 'files' | 'p
 export interface Folder {
   id: number;
   name: string;
+  /**
+   * Set by the server when the user may not edit, delete or move this item
+   */
+  readOnly?: boolean;
+  /**
+   * Why the item is read-only, shown to the user
+   */
+  readOnlyReason?: string;
   pathId?: number;
   /**
    * parent id

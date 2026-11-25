@@ -1317,3 +1317,76 @@ describe('AssetDetailsDrawer outside-click dismissal', () => {
     expect(drawer).toHaveAttribute('data-state', 'open');
   });
 });
+
+describe('AssetDetails | read-only', () => {
+  beforeEach(() => {
+    server.use(
+      http.get('/upload/folders', () =>
+        HttpResponse.json({
+          data: [
+            { id: 1, name: 'Central', pathId: 1, path: '/1', readOnly: true },
+            { id: 2, name: 'Second', pathId: 2, path: '/2' },
+          ],
+        })
+      ),
+      buildSettingsHandler()
+    );
+  });
+
+  it('offers no read-only folder as a new location', async () => {
+    const { user } = render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+
+    await user.click(await screen.findByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Second' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Central' })).not.toBeInTheDocument();
+  });
+
+  it('keeps listing the read-only folder the file is in, after another one is picked', async () => {
+    const { user } = render(
+      <AssetDetails asset={{ ...baseAsset, folder: 1 }} closeDetails={jest.fn()} />
+    );
+
+    await user.click(await screen.findByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: 'Second' }));
+    await user.click(screen.getByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Central' })).toBeInTheDocument();
+  });
+
+  it('offers no "Save as copy" of a crop when the copy would land in a read-only folder', async () => {
+    server.use(
+      http.get('/upload/folders/:id', () =>
+        HttpResponse.json({
+          data: { id: 1, name: 'Central', pathId: 1, path: '/1', readOnly: true },
+        })
+      )
+    );
+
+    const { user } = render(
+      <AssetDetails asset={{ ...baseAsset, folder: 1 }} closeDetails={jest.fn()} />
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Crop' }));
+
+    expect(await screen.findByRole('button', { name: 'Apply' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Save as copy' })).not.toBeInTheDocument()
+    );
+  });
+
+  it('cannot change a read-only file', async () => {
+    render(<AssetDetails asset={{ ...baseAsset, readOnly: true }} closeDetails={jest.fn()} />);
+
+    const select = await screen.findByRole('combobox');
+    // Let `useRBAC` commit `assets.update`, which would enable the form
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(select).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByDisplayValue('photo.png')).toBeDisabled();
+  });
+});

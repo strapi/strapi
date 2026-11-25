@@ -445,6 +445,64 @@ describe('AssetsDndProvider', () => {
     });
   });
 
+  describe('Read-only targets', () => {
+    it('stays silent on a drop on the read-only folder the file already lives in', async () => {
+      setup();
+
+      await act(async () => {
+        triggerDragStart?.(fileDragStartEvent);
+        triggerDragEnd?.({
+          ...validDragEndEvent,
+          over: {
+            ...validDragEndEvent.over!,
+            id: 'folder-target:5',
+            data: {
+              current: {
+                kind: 'folder-target',
+                id: 5,
+                name: 'Sibling',
+                readOnly: true,
+                readOnlyReason: 'Central folders are managed in the Control center.',
+              },
+            },
+          },
+        });
+      });
+
+      expect(mockBulkMove).not.toHaveBeenCalled();
+      expect(mockToggleNotification).not.toHaveBeenCalled();
+    });
+
+    it('moves nothing into a read-only folder and says why', async () => {
+      setup();
+
+      await act(async () => {
+        triggerDragStart?.(fileDragStartEvent);
+        triggerDragEnd?.({
+          ...validDragEndEvent,
+          over: {
+            ...validDragEndEvent.over!,
+            data: {
+              current: {
+                kind: 'folder-target',
+                id: 2,
+                name: '2023',
+                readOnly: true,
+                readOnlyReason: 'Central folders are managed in the Control center.',
+              },
+            },
+          },
+        });
+      });
+
+      expect(mockBulkMove).not.toHaveBeenCalled();
+      expect(mockToggleNotification).toHaveBeenCalledWith({
+        type: 'warning',
+        message: 'Central folders are managed in the Control center.',
+      });
+    });
+  });
+
   describe('Invalid drop guard', () => {
     it('does not call bulkMove when dropping a folder onto a descendant', async () => {
       setup();

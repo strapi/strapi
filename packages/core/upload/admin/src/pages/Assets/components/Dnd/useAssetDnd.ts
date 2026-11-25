@@ -27,6 +27,7 @@ export const useFileDraggable = (asset: {
   id: number;
   name: string;
   folder?: number | string | { id?: number } | null;
+  readOnly?: boolean;
 }) => {
   const dnd = useAssetsDndOptional();
   const isDndEnabled = dnd !== null;
@@ -45,7 +46,7 @@ export const useFileDraggable = (asset: {
   const draggable = useDraggable({
     id: toFileDraggableId(asset.id),
     data,
-    disabled: !isDndEnabled || isMovePending,
+    disabled: !isDndEnabled || isMovePending || Boolean(asset.readOnly),
   });
 
   const sortable = useAssetSortable(asset.id);
@@ -79,6 +80,8 @@ export const useFolderDraggableDroppable = (folder: {
   id: number;
   name: string;
   parent?: number | null | { id?: number };
+  readOnly?: boolean;
+  readOnlyReason?: string;
 }) => {
   const dnd = useAssetsDndOptional();
   const isDndEnabled = dnd !== null;
@@ -103,26 +106,29 @@ export const useFolderDraggableDroppable = (folder: {
       kind: 'folder-target',
       id: folder.id,
       name: folder.name,
+      readOnly: folder.readOnly,
+      readOnlyReason: folder.readOnlyReason,
     }),
-    [folder.id, folder.name]
+    [folder.id, folder.name, folder.readOnly, folder.readOnlyReason]
   );
 
   const draggable = withoutDrag(
     useDraggable({
       id: toFolderDraggableId(folder.id),
       data: dragData,
-      disabled: !isDndEnabled || isMovePending,
+      disabled: !isDndEnabled || isMovePending || Boolean(folder.readOnly),
     }),
     isDndEnabled
   );
 
+  // A read-only folder stays a target: a drop on it explains why nothing moves
   const droppable = useDroppable({
     id: toFolderTargetId(folder.id),
     data: dropData,
     disabled: !isDndEnabled || isMovePending,
   });
 
-  const isValidTarget = isValidDropTarget(folder.id);
+  const isValidTarget = isValidDropTarget(folder.id) && !folder.readOnly;
   const isOver = droppable.isOver;
   const showValidDropHighlight = isOver && isValidTarget;
   const showInvalidDropCursor = isOver && !isValidTarget && active != null;

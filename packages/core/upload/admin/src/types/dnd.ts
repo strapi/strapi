@@ -14,13 +14,19 @@ export interface DragFolderData {
 
 export type DragItemData = DragFileData | DragFolderData;
 
-export interface FolderTargetData {
+/** A read-only folder stays a drop target, so a drop on it can say why nothing moves */
+interface ReadOnlyTarget {
+  readOnly?: boolean;
+  readOnlyReason?: string;
+}
+
+export interface FolderTargetData extends ReadOnlyTarget {
   kind: 'folder-target';
   id: number;
   name: string;
 }
 
-export interface FolderTreeTargetData {
+export interface FolderTreeTargetData extends ReadOnlyTarget {
   kind: 'folder-tree-target';
   id: number | null;
   name: string;

@@ -1332,3 +1332,72 @@ describe('AssetsPage RBAC gating', () => {
     expect(screen.queryByRole('button', { name: 'Add assets' })).not.toBeInTheDocument();
   });
 });
+
+describe('AssetsPage read-only items', () => {
+  const reason = 'Central files are managed in the Control center.';
+
+  it('keeps read-only items out of the selection and shows why they are locked', async () => {
+    respondWithAssets([
+      { ...createAsset(1, 'central.png'), readOnly: true, readOnlyReason: reason },
+      createAsset(2, 'own.png'),
+    ]);
+    respondWithFolders([]);
+
+    renderPage();
+
+    expect(await screen.findByRole('checkbox', { name: 'Select central.png' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Select own.png' })).toBeEnabled();
+    expect(screen.getByLabelText(reason)).toBeInTheDocument();
+  });
+
+  it('acts on a read-only item alone when it is right-clicked, without changing it', async () => {
+    respondWithAssets([
+      { ...createAsset(1, 'central.png'), readOnly: true, readOnlyReason: reason },
+      createAsset(2, 'own.png'),
+    ]);
+    respondWithFolders([]);
+
+    const { user } = renderPage();
+    await user.click(await screen.findByRole('checkbox', { name: 'Select own.png' }));
+
+    // eslint-disable-next-line testing-library/no-node-access
+    const card = screen.getByText('central.png').closest('[data-native-context-menu]');
+    fireEvent.contextMenu(card!, { clientX: 20, clientY: 20 });
+
+    expect(await screen.findByRole('menuitem', { name: 'Download media' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument();
+    // The menu is about the read-only item, so the other one leaves the selection
+    expect(screen.getByRole('checkbox', { name: 'Select own.png' })).not.toBeChecked();
+  });
+
+  it('offers no upload or new folder in a read-only folder, and says why', async () => {
+    respondWithAssets([]);
+    respondWithFolders([]);
+    server.use(
+      http.get('*/upload/folders/:id', () =>
+        HttpResponse.json({
+          data: {
+            id: 1,
+            name: 'Central',
+            pathId: 1,
+            path: '/1',
+            parent: null,
+            readOnly: true,
+            readOnlyReason: reason,
+          },
+        })
+      )
+    );
+
+    renderPage('?folder=1');
+
+    expect(await screen.findByLabelText(reason)).toBeInTheDocument();
+    // Let `useRBAC` commit `assets.create`, which would show the New menu
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+    expect(screen.queryByRole('button', { name: 'New' })).not.toBeInTheDocument();
+  });
+});

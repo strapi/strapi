@@ -14,6 +14,7 @@ import { getTranslationKey } from '../../../../utils/translations';
 import { useAssetsDndOptional } from '../Dnd/AssetsDndProvider';
 import { toFolderTreeSummaryId } from '../Dnd/dndIds';
 import { useFolderTreeDroppable } from '../Dnd/useFolderTreeDroppable';
+import { ReadOnlyIndicator } from '../ReadOnlyIndicator';
 
 import { getCollapsedBranch, type CollapsedBranch } from './collapsedBranch';
 import { FolderTreeRowMenu } from './FolderTreeRowMenu';
@@ -334,12 +335,16 @@ interface FolderTreeItemProps {
 interface FolderTreeItemInnerProps extends Omit<FolderTreeItemProps, 'node'> {
   id: number;
   name: string;
+  readOnly?: boolean;
+  readOnlyReason?: string;
   folderChildren: FolderNode[];
 }
 
 const FolderTreeItemInner = ({
   id,
   name,
+  readOnly,
+  readOnlyReason,
   parentId,
   folderChildren,
   level,
@@ -373,7 +378,7 @@ const FolderTreeItemInner = ({
     isOver,
     showValidDropHighlight,
     showInvalidDropCursor,
-  } = useFolderTreeDroppable({ id, name });
+  } = useFolderTreeDroppable({ id, name, readOnly, readOnlyReason });
 
   const handleExpand = useCallback(() => onExpand(id), [id, onExpand]);
 
@@ -470,12 +475,13 @@ const FolderTreeItemInner = ({
               <Typography ellipsis variant="omega" fontWeight={isActive ? 'semiBold' : 'regular'}>
                 {name}
               </Typography>
+              <ReadOnlyIndicator readOnly={readOnly} reason={readOnlyReason} />
             </RowButton>
           </Tooltip>
         </Box>
 
         <FolderTreeRowMenu
-          folder={{ id, name }}
+          folder={{ id, name, readOnly }}
           parentId={parentId}
           menuPosition={menuPosition}
           returnFocusTo={rowButtonRef.current}
@@ -520,6 +526,8 @@ const FolderTreeItem = ({ node, ...props }: FolderTreeItemProps) => {
       {...props}
       id={node.id}
       name={node.name ?? ''}
+      readOnly={node.readOnly}
+      readOnlyReason={node.readOnlyReason}
       folderChildren={node.children ?? []}
     />
   );

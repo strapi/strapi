@@ -96,11 +96,19 @@ interface AssetSelectionProviderProps {
    * and this makes the remaining paths (click-to-select, Space key) do nothing.
    */
   disabled?: boolean;
+  /**
+   * Items the server sent as read-only: they show a disabled checkbox and no path
+   * selects them, since every bulk action changes the items it acts on.
+   */
+  readOnlyKeys?: ReadonlySet<ItemKey>;
 }
+
+const NO_READ_ONLY_KEYS: ReadonlySet<ItemKey> = new Set();
 
 export const AssetSelectionProvider = ({
   children,
   disabled = false,
+  readOnlyKeys = NO_READ_ONLY_KEYS,
 }: AssetSelectionProviderProps) => {
   const [state, setState] = useState<SelectionState>(createEmptySelection);
   // Every bulk action needs `assets.update`: without it the views show no
@@ -115,34 +123,35 @@ export const AssetSelectionProvider = ({
 
   const toggle = useCallback(
     (key: ItemKey) => {
-      if (disabled) return;
+      if (disabled || readOnlyKeys.has(key)) return;
       setState((prev) => toggleSelection(prev, key));
     },
-    [disabled]
+    [disabled, readOnlyKeys]
   );
 
   const selectRange = useCallback(
     (orderedKeys: ItemKey[], targetKey: ItemKey) => {
       if (disabled) return;
-      setState((prev) => selectRangeState(prev, orderedKeys, targetKey));
+      const selectableKeys = orderedKeys.filter((key) => !readOnlyKeys.has(key));
+      setState((prev) => selectRangeState(prev, selectableKeys, targetKey));
     },
-    [disabled]
+    [disabled, readOnlyKeys]
   );
 
   const selectAll = useCallback(
     (orderedKeys: ItemKey[]) => {
       if (disabled) return;
-      setState(selectAllState(orderedKeys));
+      setState(selectAllState(orderedKeys.filter((key) => !readOnlyKeys.has(key))));
     },
-    [disabled]
+    [disabled, readOnlyKeys]
   );
 
   const selectOnly = useCallback(
     (key: ItemKey) => {
-      if (disabled) return;
+      if (disabled || readOnlyKeys.has(key)) return;
       setState(selectAllState([key]));
     },
-    [disabled]
+    [disabled, readOnlyKeys]
   );
 
   // No `disabled` guard, like `clear`: this only ever shrinks the selection, and a
@@ -161,8 +170,12 @@ export const AssetSelectionProvider = ({
   );
 
   const getSelectability = useCallback(
-    (): Selectability => (isEnabled ? 'enabled' : 'hidden'),
-    [isEnabled]
+    (key: ItemKey): Selectability => {
+      if (!isEnabled) return 'hidden';
+
+      return readOnlyKeys.has(key) ? 'disabled' : 'enabled';
+    },
+    [isEnabled, readOnlyKeys]
   );
 
   const value = useMemo<AssetSelection>(

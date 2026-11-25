@@ -377,11 +377,19 @@ const DetailField = ({ name, label, required, disabled }: DetailFieldProps) => {
 interface LocationFieldProps {
   label: string;
   rootLabel: string;
-  folders: Array<{ id: number; name: string }>;
+  folders: Array<{ id: number; name: string; readOnly?: boolean }>;
+  /** The saved folder of the file: listed even when read-only, so the select can show it */
+  savedFolderId: number | null;
   disabled?: boolean;
 }
 
-const LocationField = ({ label, rootLabel, folders, disabled }: LocationFieldProps) => {
+const LocationField = ({
+  label,
+  rootLabel,
+  folders,
+  savedFolderId,
+  disabled,
+}: LocationFieldProps) => {
   const field = useField<number | null>('folder');
   const isSubmitting = useForm('LocationField', (state) => state.isSubmitting);
 
@@ -401,11 +409,14 @@ const LocationField = ({ label, rootLabel, folders, disabled }: LocationFieldPro
         disabled={isSubmitting || disabled}
       >
         <SingleSelectOption value="">{rootLabel}</SingleSelectOption>
-        {folders.map((folder) => (
-          <SingleSelectOption key={folder.id} value={String(folder.id)}>
-            {folder.name}
-          </SingleSelectOption>
-        ))}
+        {/* Nothing can be moved into a read-only folder; the one the file is in stays listed */}
+        {folders
+          .filter((folder) => !folder.readOnly || folder.id === savedFolderId)
+          .map((folder) => (
+            <SingleSelectOption key={folder.id} value={String(folder.id)}>
+              {folder.name}
+            </SingleSelectOption>
+          ))}
       </SingleSelect>
     </Field.Root>
   );
@@ -769,7 +780,7 @@ export const AssetDetails = ({
 }: AssetDetailsProps) => {
   const { formatMessage, formatDate } = useIntl();
   const getErrorMessage = useApiErrorMessage();
-  const { canCreate, canUpdate, canDownload, canCopyLink } = useMediaLibraryPermissions();
+  const { canCreate, canUpdate, canDownload, canCopyLink } = useMediaLibraryPermissions(asset);
   const { data: folders = [] } = useGetAllFoldersQuery();
   const { toggleNotification } = useNotification();
   const [updateAsset] = useUpdateAssetMutation();
@@ -862,7 +873,7 @@ export const AssetDetails = ({
     });
   };
 
-  const { title: folderName } = useFolderInfo(
+  const { title: folderName, isReadOnly: isFolderReadOnly } = useFolderInfo(
     typeof asset.folder === 'object' && asset.folder !== null
       ? ((asset.folder as { id: number }).id ?? null)
       : ((asset.folder as number | null | undefined) ?? null)
@@ -1067,7 +1078,7 @@ export const AssetDetails = ({
                       onClose={() => setIsCropOpen(false)}
                       onApply={handleCropApply}
                       onSaveAsCopy={handleCropSaveAsCopy}
-                      canSaveAsCopy={canCreate}
+                      canSaveAsCopy={canCreate && !isFolderReadOnly}
                     />
                   ) : null}
                   {busyMessage ? <BusyOverlay>{formatMessage(busyMessage)}</BusyOverlay> : null}
@@ -1214,6 +1225,7 @@ export const AssetDetails = ({
                           defaultMessage: 'Home',
                         })}
                         folders={folders}
+                        savedFolderId={initialValues.folder}
                         disabled={!canUpdate}
                       />
                       {/* Caption and alternative text apply to every file type

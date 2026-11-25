@@ -37,6 +37,7 @@ import { useAssetsDndOptional } from './Dnd/AssetsDndProvider';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
+import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
@@ -410,11 +411,14 @@ const AssetRow = ({ asset, orderedItemKeys, onAssetItemClick }: AssetRowProps) =
               <AssetPreviewCell asset={asset} />
             )}
             <Flex direction="column" alignItems="flex-start" minWidth={0}>
-              <NameButton type="button" onClick={handleNameClick}>
-                <TruncatedText textColor="neutral800" fontWeight="semiBold">
-                  {asset.name}
-                </TruncatedText>
-              </NameButton>
+              <Flex alignItems="center" maxWidth="100%">
+                <NameButton type="button" onClick={handleNameClick}>
+                  <TruncatedText textColor="neutral800" fontWeight="semiBold">
+                    {asset.name}
+                  </TruncatedText>
+                </NameButton>
+                <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+              </Flex>
               {!isDesktop && (
                 <Typography textColor="neutral600" variant="pi">
                   {asset.size ? formatBytes(asset.size, 1) : '-'}
@@ -612,6 +616,7 @@ const FolderRow = ({ folder, orderedItemKeys }: FolderRowProps) => {
           <TruncatedText textColor="neutral800" fontWeight="semiBold">
             {folder.name}
           </TruncatedText>
+          <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
         </Flex>
       </NameTd>
       {isDesktop && (

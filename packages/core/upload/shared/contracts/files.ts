@@ -64,6 +64,14 @@ export interface FocalPoint {
 export interface File {
   id: number;
   name: string;
+  /**
+   * Set by the server when the user may not edit, delete or move this item
+   */
+  readOnly?: boolean;
+  /**
+   * Why the item is read-only, shown to the user
+   */
+  readOnlyReason?: string;
   alternativeText?: string | null;
   caption?: string | null;
   focalPoint?: FocalPoint | null;

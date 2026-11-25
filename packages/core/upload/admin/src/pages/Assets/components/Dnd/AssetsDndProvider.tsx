@@ -40,7 +40,7 @@ import { computeValidDropTargets } from './computeValidDropTargets';
 import { parseFolderTargetId, parseFolderTreeTargetId } from './dndIds';
 import { DragOverlayChip } from './DragOverlayChip';
 
-import type { DragItemData } from '../../../../types/dnd';
+import type { DragItemData, FolderTargetData, FolderTreeTargetData } from '../../../../types/dnd';
 
 /* -------------------------------------------------------------------------------------------------
  * Context — also read by the upload drop zone (`useAssetsDndOptional`), which
@@ -241,6 +241,21 @@ export const AssetsDndProvider = ({
           folderStructure,
         })
       ) {
+        return;
+      }
+
+      const target = over.data.current as FolderTargetData | FolderTreeTargetData | undefined;
+
+      if (target?.readOnly) {
+        toggleNotification({
+          type: 'warning',
+          message:
+            target.readOnlyReason ??
+            formatMessage({
+              id: getTranslationKey('dnd.read-only-target'),
+              defaultMessage: 'This folder is read-only: nothing can be moved into it.',
+            }),
+        });
         return;
       }
 

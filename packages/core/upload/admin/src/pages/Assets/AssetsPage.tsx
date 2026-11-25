@@ -44,6 +44,7 @@ import { FolderHeaderTitle } from './components/FolderHeaderTitle';
 import { FOLDER_TREE_ROOT_SELECTOR, FolderTree } from './components/FolderTree/FolderTree';
 import { ImportFromUrlDialog } from './components/ImportFromUrlDialog';
 import { MainAreaContextMenu } from './components/MainAreaContextMenu';
+import { ReadOnlyIndicator } from './components/ReadOnlyIndicator';
 import { SearchScopeControls } from './components/SearchScopeControls';
 import { SortMenu } from './components/SortMenu';
 import { ViewToggle } from './components/ViewToggle';
@@ -54,6 +55,7 @@ import { BusyAssetsProvider } from './hooks/useBusyAssets';
 import { useFolderInfo } from './hooks/useFolderInfo';
 import { useListScrollRestoration } from './hooks/useListScrollRestoration';
 import { getListQueryKey } from './utils/listQueryKey';
+import { assetKey, folderKey } from './utils/selection';
 
 import type { UploadFileInfo } from '../../../../shared/contracts/files';
 
@@ -180,7 +182,7 @@ const Toolbar = styled(AssetsToolbar)<{ $compact: boolean }>`
 export const AssetsPage = () => {
   const { formatMessage } = useIntl();
   const { openDetails } = useAssetDetailsParam();
-  const { canCreate, canUpdate } = useMediaLibraryPermissions();
+  const { canCreate: canCreateAnywhere, canUpdate } = useMediaLibraryPermissions();
 
   const {
     currentFolderId,
@@ -204,7 +206,9 @@ export const AssetsPage = () => {
     folders,
     isLoadingFolders,
   } = useAssetsList();
-  const { title, itemCount } = useFolderInfo(currentFolderId);
+  const { title, itemCount, isReadOnly, readOnlyReason } = useFolderInfo(currentFolderId);
+  // Nothing is uploaded or created in a read-only folder
+  const canCreate = canCreateAnywhere && !isReadOnly;
   const isMobile = useIsMobile();
   const showFolderBreadcrumb = isMobile && currentFolderId !== null && !isSearching && !!title;
 
@@ -212,6 +216,17 @@ export const AssetsPage = () => {
   // from the rows on screen — while searching, results span subfolders and the
   // folder currently open says nothing about where an item lives.
   const itemLocations = useMemo(() => buildItemLocations(assets, folders), [assets, folders]);
+
+  // Items the server sent as read-only stay out of the selection: every bulk action changes them
+  const readOnlyKeys = useMemo(() => {
+    const keys = [
+      ...folders.filter((folder) => folder.readOnly).map((folder) => folderKey(folder.id)),
+      ...assets.filter((asset) => asset.readOnly).map((asset) => assetKey(asset.id)),
+    ];
+
+    // Keep the provider's empty default, and its callbacks, when nothing is read-only
+    return keys.length > 0 ? new Set(keys) : undefined;
+  }, [assets, folders]);
 
   const itemCountLabel = formatMessage(ITEM_COUNT_MESSAGE, { count: itemCount });
 
@@ -353,7 +368,7 @@ export const AssetsPage = () => {
   return (
     <>
       <UploadDropZoneProvider onDrop={handleDrop} disabled={!canCreate}>
-        <AssetSelectionProvider disabled={!canUpdate}>
+        <AssetSelectionProvider disabled={!canUpdate} readOnlyKeys={readOnlyKeys}>
           <BusyAssetsProvider>
             <AssetsDndProvider locations={itemLocations}>
               <ClearSelectionOnChange listQueryKey={listQueryKey} />
@@ -400,17 +415,20 @@ export const AssetsPage = () => {
                     />
                     <StickyHeader $compact={isHeaderCompact}>
                       <TitleRow>
-                        {showFolderBreadcrumb ? (
-                          <FolderHeaderTitle
-                            currentFolderId={currentFolderId}
-                            title={title}
-                            onSelectFolder={navigateToFolderId}
-                          />
-                        ) : (
-                          <Typography variant="alpha" tag="h1">
-                            {pageHeaderTitle}
-                          </Typography>
-                        )}
+                        <Flex alignItems="center" minWidth={0}>
+                          {showFolderBreadcrumb ? (
+                            <FolderHeaderTitle
+                              currentFolderId={currentFolderId}
+                              title={title}
+                              onSelectFolder={navigateToFolderId}
+                            />
+                          ) : (
+                            <Typography variant="alpha" tag="h1">
+                              {pageHeaderTitle}
+                            </Typography>
+                          )}
+                          <ReadOnlyIndicator readOnly={isReadOnly} reason={readOnlyReason} />
+                        </Flex>
                         {canCreate && (
                           <SimpleMenu
                             popoverPlacement="bottom-end"
