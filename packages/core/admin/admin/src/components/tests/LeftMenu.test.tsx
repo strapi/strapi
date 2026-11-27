@@ -4,6 +4,7 @@ import { render as renderRTL, screen } from '@tests/utils';
 
 import { MainNav } from '../../core/apis/MainNav';
 import { LeftMenu } from '../LeftMenu';
+import { MainNavMenu } from '../MainNav/NavMenus';
 
 jest.mock('../../features/Tracking', () => ({
   useTracking: jest.fn(() => ({ trackUsage: jest.fn() })),
@@ -42,9 +43,15 @@ describe('LeftMenu', () => {
     const mainNav = new MainNav();
     mainNav.addMenu({
       id: 'spaces',
-      useCurrent: () => ({ label: 'Control center', icon: <Earth /> }),
-      intlLabel: { id: 'spaces.switcher.label', defaultMessage: 'Space' },
-      Content: () => <Menu.Item>France</Menu.Item>,
+      Component: ({ showLabel }) => (
+        <MainNavMenu
+          label="Space"
+          current={{ label: 'Control center', icon: <Earth /> }}
+          showLabel={showLabel}
+        >
+          <Menu.Item>France</Menu.Item>
+        </MainNavMenu>
+      ),
     });
 
     renderRTL(

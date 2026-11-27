@@ -4,15 +4,22 @@ import { render, screen } from '@tests/utils';
 
 import { MainNav } from '../../../core/apis/MainNav';
 import { NavBurgerMenu } from '../NavBurgerMenu';
+import { MainNavMenu } from '../NavMenus';
 
 describe('NavBurgerMenu', () => {
   it('shows plugin menus with their name, right before the profile menu', async () => {
     const mainNav = new MainNav();
     mainNav.addMenu({
       id: 'spaces',
-      useCurrent: () => ({ label: 'Control center', icon: <Earth /> }),
-      intlLabel: { id: 'spaces.switcher.label', defaultMessage: 'Space' },
-      Content: () => <Menu.Item>France</Menu.Item>,
+      Component: ({ showLabel }) => (
+        <MainNavMenu
+          label="Space"
+          current={{ label: 'Control center', icon: <Earth /> }}
+          showLabel={showLabel}
+        >
+          <Menu.Item>France</Menu.Item>
+        </MainNavMenu>
+      ),
     });
 
     render(

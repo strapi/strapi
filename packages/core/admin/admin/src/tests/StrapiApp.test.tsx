@@ -514,12 +514,7 @@ describe('ADMIN | new StrapiApp', () => {
   describe('Main navigation api', () => {
     it('locks the main navigation once the app renders', () => {
       const app = new StrapiApp();
-      const menu = {
-        id: 'spaces',
-        useCurrent: () => null,
-        intlLabel: { id: 'spaces.switcher.label', defaultMessage: 'Space' },
-        Content: () => null,
-      };
+      const menu = { id: 'spaces', Component: () => null };
 
       app.unstable_addMainNavMenu(menu);
       app.render();

@@ -32,31 +32,89 @@ interface NavMenuProps {
   showLabel: boolean;
 }
 
-const NavMenu = ({ menu, showLabel }: NavMenuProps) => {
-  const permissions = menu.permissions ?? NO_PERMISSIONS;
+const NavMenu = ({
+  menu: { permissions = NO_PERMISSIONS, Component },
+  showLabel,
+}: NavMenuProps) => {
   const { allowedActions, isLoading } = useRBAC(permissions);
 
   if (permissions.length > 0 && (isLoading || !Object.values(allowedActions).some(Boolean))) {
     return null;
   }
 
-  // Rendered apart so `useCurrent` only runs for users who see the menu, as it may fetch data
-  return <NavMenuImpl menu={menu} showLabel={showLabel} />;
+  // Not rendered before the permission check, so the component only runs for users who see it, as
+  // it may fetch data
+  return <Component showLabel={showLabel} />;
 };
 
-const NavMenuImpl = ({ menu: { intlLabel, useCurrent, Content }, showLabel }: NavMenuProps) => {
+interface MainNavMenuProps {
+  /** Read before the current value in the tooltip and accessible name, e.g. "Space" */
+  label: string;
+  /** `null` hides the menu, or shows a placeholder while `loading` */
+  current: {
+    /** For example "Control center", read as "Space: Control center" */
+    label: string;
+    /** Shown in the trigger, for example the avatar of the current space */
+    icon: React.ReactNode;
+  } | null;
+  /** Shows a placeholder while `current` is `null`, for example while its data loads */
+  loading?: boolean;
+  /** Shows the value without a menu, for example when there is nothing to switch to */
+  readOnly?: boolean;
+  /** Pass on the `showLabel` the menu component receives */
+  showLabel: boolean;
+  /** `Menu.Item`, `Menu.Label` and `Menu.Separator`. Selecting an item closes the menu */
+  children?: React.ReactNode;
+}
+
+/**
+ * A menu at the bottom of the main navigation, drawn like the profile menu: a round icon with the
+ * current value, its name in a tooltip, or next to it in the mobile menu, and a ring while open
+ */
+const MainNavMenu = ({
+  label,
+  current,
+  loading = false,
+  readOnly = false,
+  showLabel,
+  children,
+}: MainNavMenuProps) => {
   const { formatMessage } = useIntl();
   const isDesktop = useIsDesktop();
   const theme = useTheme();
-  const current = useCurrent();
 
   if (!current) {
-    return null;
+    if (!loading) {
+      return null;
+    }
+
+    const loadingName = formatMessage(
+      { id: 'app.components.LeftMenu.menu.loading', defaultMessage: '{label}: loading' },
+      { label }
+    );
+
+    return (
+      // 1080px is `theme.breakpoints.large`, where the trigger is a 4rem square
+      <div className="flex items-center gap-3 min-[1080px]:size-10 min-[1080px]:justify-center">
+        <span
+          aria-hidden
+          className="block size-8 shrink-0 animate-pulse rounded-full motion-reduce:animate-none"
+          style={{ background: theme.colors.neutral150 }}
+        />
+        {/* In the mobile menu, the menu name shows while the value loads */}
+        {showLabel ? (
+          <Typography variant="omega" textColor="neutral500">
+            {label}
+          </Typography>
+        ) : null}
+        <VisuallyHidden tag="span">{loadingName}</VisuallyHidden>
+      </div>
+    );
   }
 
   const name = formatMessage(
     { id: 'app.components.LeftMenu.menu.current', defaultMessage: '{label}: {current}' },
-    { label: formatMessage(intlLabel), current: current.label }
+    { label, current: current.label }
   );
 
   const value = (
@@ -84,7 +142,7 @@ const NavMenuImpl = ({ menu: { intlLabel, useCurrent, Content }, showLabel }: Na
   const withTooltip = (node: React.ReactNode) =>
     showLabel ? node : <NavLink.Tooltip label={name}>{node}</NavLink.Tooltip>;
 
-  if (current.readOnly) {
+  if (readOnly) {
     // 1080px is `theme.breakpoints.large`, where the trigger is a 4rem square too
     return withTooltip(
       <div className="flex items-center min-[1080px]:size-10 min-[1080px]:justify-center">
@@ -106,7 +164,7 @@ const NavMenuImpl = ({ menu: { intlLabel, useCurrent, Content }, showLabel }: Na
         </MenuTrigger>
       )}
       <MenuContent popoverPlacement={isDesktop ? 'right-end' : 'top-start'} zIndex={3}>
-        <Content />
+        {children}
       </MenuContent>
     </Menu.Root>
   );
@@ -132,4 +190,5 @@ const NavMenus = ({ showLabel = false }: NavMenusProps) => {
   );
 };
 
-export { NavMenus };
+export { NavMenus, MainNavMenu };
+export type { MainNavMenuProps };

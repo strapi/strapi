@@ -30,6 +30,10 @@ export * from './components/ContentBox';
 export * from './components/SubNav';
 export * from './components/GradientBadge';
 export { SettingsListToolbarSelect as unstable_SettingsListToolbarSelect } from './components/SettingsListToolbarFilters';
+export {
+  MainNavMenu as unstable_MainNavMenu,
+  type MainNavMenuProps as unstable_MainNavMenuProps,
+} from './components/MainNav/NavMenus';
 
 /** @internal */
 export { tours } from './components/GuidedTour/Tours';
@@ -119,7 +123,7 @@ export type { RBACContext, RBACMiddleware } from './core/apis/rbac';
 export type { WidgetWithUID as WidgetType, WidgetArgs } from './core/apis/Widgets';
 export type {
   MainNavMenuArgs as unstable_MainNavMenuArgs,
-  MainNavMenuCurrent as unstable_MainNavMenuCurrent,
+  MainNavMenuComponentProps as unstable_MainNavMenuComponentProps,
 } from './core/apis/MainNav';
 
 /**
