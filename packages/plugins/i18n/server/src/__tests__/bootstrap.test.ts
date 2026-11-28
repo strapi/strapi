@@ -19,6 +19,7 @@ const services: Record<string, unknown> = {
   locales: {
     initDefaultLocale: jest.fn(),
     getDefaultLocale: jest.fn(async () => 'en'),
+    findByCode: jest.fn(async (code: string) => (code === 'fr' ? { code } : null)),
   },
   permissions: {
     sectionsBuilder: { registerLocalesPropertyHandler: jest.fn() },
@@ -50,11 +51,13 @@ const schema = {
 
 describe('i18n bootstrap document middleware', () => {
   let middleware: (context: any, next: () => Promise<unknown>) => Promise<unknown>;
+  let middlewares: Array<typeof middleware>;
 
   beforeEach(async () => {
     jest.clearAllMocks();
     getServiceMock.mockImplementation((name: string) => services[name]);
     findOne.mockResolvedValue({ id: 9, shared: 'value' });
+    middlewares = [];
 
     global.strapi = {
       db: {
@@ -63,6 +66,7 @@ describe('i18n bootstrap document middleware', () => {
       },
       documents: {
         use(fn: typeof middleware) {
+          middlewares.push(fn);
           middleware = fn;
         },
       },
@@ -139,5 +143,17 @@ describe('i18n bootstrap document middleware', () => {
       where: { id: 9 },
       populate: ['shared'],
     });
+  });
+
+  it.each(['create', 'update'])('rejects %s in a locale that does not exist', async (action) => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const context = { action, contentType: schema, params: { locale: '123', data: {} } };
+    const run = middlewares.reduceRight<() => Promise<unknown>>(
+      (nextMiddleware, fn) => () => fn(context, nextMiddleware),
+      next
+    );
+
+    await expect(run()).rejects.toThrow("This locale doesn't exist");
+    expect(next).not.toHaveBeenCalled();
   });
 });

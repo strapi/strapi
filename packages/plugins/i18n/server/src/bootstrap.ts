@@ -4,6 +4,7 @@ import { contentTypes as contentTypesUtils } from '@strapi/utils';
 import { registerAuditEvents } from './audit-logs';
 import { getService } from './utils';
 import { getOriginalNonLocalizedLookup } from './utils/non-localized-original-data';
+import { validateLocaleMiddleware } from './validate-locale';
 
 const registerModelsHooks = () => {
   strapi.db.lifecycles.subscribe({
@@ -17,6 +18,8 @@ const registerModelsHooks = () => {
       await getService('permissions').actions.syncSuperAdminPermissionsWithLocales();
     },
   });
+
+  strapi.documents.use(validateLocaleMiddleware);
 
   strapi.documents.use(async (context, next) => {
     const schema: Schema.ContentType = context.contentType;
