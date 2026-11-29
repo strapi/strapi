@@ -150,13 +150,15 @@ describe('DynamicZone', () => {
   };
 
   describe('rendering', () => {
-    it('should not render the dynamic zone if there are no dynamic components to render', async () => {
+    it('should render the label and description when there are no dynamic components', async () => {
       render();
 
       await waitForQueryToFinish();
 
-      expect(screen.queryByText('dynamic zone')).not.toBeInTheDocument();
-      expect(screen.queryByText('dynamic description')).not.toBeInTheDocument();
+      expect(screen.getByText('dynamic zone')).toBeInTheDocument();
+      expect(screen.getByText('dynamic description')).toBeInTheDocument();
+      expect(screen.getByText('(0)')).toBeInTheDocument();
+      expect(screen.queryByRole('list')).not.toBeInTheDocument();
     });
 
     it('should render the AddComponentButton by default and render the ComponentPicker when that button is clicked', async () => {
