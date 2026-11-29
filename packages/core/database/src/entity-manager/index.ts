@@ -2080,8 +2080,6 @@ export const createEntityManager = (db: Database): EntityManager => {
         ),
       };
 
-      // The id is known, so populate from it and skip the SELECT of the entry, when no scope or
-      // lifecycle sees that SELECT and no relation reads another column of the entry
       const { id } = entity;
       const canSkipEntrySelect =
         (typeof id === 'number' || (typeof id === 'string' && String(Number(id)) === id)) &&
