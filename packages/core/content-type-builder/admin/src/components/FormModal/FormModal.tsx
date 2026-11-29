@@ -489,6 +489,7 @@ export const FormModal = () => {
         schemaAttributes: get(type, ['attributes'], []),
         attributeType: customField!.type,
         reservedNames,
+        draftAndPublish: get(type, ['options', 'draftAndPublish']),
         schemaData: { modifiedData, initialData },
         ctbFormsAPI,
         customFieldValidator: customField!.options?.validator,
