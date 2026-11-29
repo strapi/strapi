@@ -391,6 +391,8 @@
   "history.sidebar.version-card.deleted-author.token": "삭제된 토큰",
   "history.sidebar.version-card.source.admin-panel": "관리자 패널",
   "history.sidebar.version-card.source.admin-api": "Admin API",
+  "history.sidebar.version-card.source.content-api": "Content API",
+  "history.sidebar.version-card.source.mcp": "MCP",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { ({author})}}{isCurrent, select, true { <b>(현재)</b>} other {}}",
   "history.sidebar.show-newer": "최신 버전 표시",
   "history.sidebar.show-older": "이전 버전 표시",
@@ -424,5 +426,16 @@
   "widget.last-published.title": "최근 발행된 항목",
   "widget.last-published.no-data": "발행된 항목이 없습니다",
   "actions-drawer.open": "추가 작업 열기",
-  "actions-drawer.close": "추가 작업 닫기"
+  "actions-drawer.close": "추가 작업 닫기",
+  "plugin.name": "콘텐츠 관리자",
+  "containers.list.table-headers.status": "상태",
+  "cancel": "취소",
+  "containers.ListPage.selectedEntriesModal.title": "항목 발행",
+  "Settings.list.actions.deleteAdditionalInfos": "활성 로케일 버전이 삭제됩니다 <em>(국제화 플러그인 기준)</em>",
+  "components.DynamicZone.more-actions": "추가 작업",
+  "components.DynamicZone.add-item-above": "위에 컴포넌트 추가",
+  "components.DynamicZone.add-item-below": "아래에 컴포넌트 추가",
+  "search.placeholder": "검색",
+  "containers.SettingPage.edit-settings.modal-form.mainField.hint": "표시할 필드를 설정하세요",
+  "containers.ListSettingsView.modal-form.size": "크기"
 }

@@ -39,6 +39,7 @@
   "Settings.locales.modal.create.name.description": "어드민 패널에서 해당 이름 아래에 로케일이 표시됩니다.",
   "Settings.locales.modal.create.name.label.error": "로케일 표시 이름은 50자 미만으로만 가능합니다.",
   "Settings.locales.modal.locales.label": "로케일",
+  "actions.publish.dialog.title": "확인",
   "Settings.locales.modal.title": "설정",
   "Settings.locales.row.default-locale": "기본값",
   "Settings.locales.row.displayName": "표시 이름",
@@ -94,5 +95,6 @@
   "Settings.locales.modal.create.code.error": "로케일을 선택해주세요",
   "Settings.locales.modal.create.name.error.min": "로케일 표시 이름은 50자 미만으로만 가능합니다.",
   "Settings.locales.modal.create.name.error.required": "로케일 표시 이름을 입력해주세요",
-  "list-view.table.header.label": "사용 가능"
+  "list-view.table.header.label": "사용 가능",
+  "CheckboxConfirmation.Modal.title": "지역화(localization) 해제"
 }

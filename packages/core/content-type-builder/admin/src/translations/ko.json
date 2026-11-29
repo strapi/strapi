@@ -323,5 +323,16 @@
   "chat.figma-upload.no-images": "Figma 파일에서 프레임을 찾을 수 없습니다.",
   "chat.figma-upload.import-button": "가져오기",
   "form.button.finish": "완료",
-  "form.button.back": "뒤로"
+  "form.button.back": "뒤로",
+  "table.warning.deleted": "이 {kind}은(는) 삭제되었습니다",
+  "table.content.create-first-content-type.import-figma": "Figma에서 가져오기",
+  "ComponentIconPicker.search.placeholder": "아이콘 검색",
+  "contentType.draftAndPublish.label": "초안/발행",
+  "contentType.draftAndPublish.description": "항목을 발행하기 전에 초안 버전을 작성할 수 있습니다",
+  "FIXME": "FIXME",
+  "true": "true",
+  "null": "null",
+  "false": "false",
+  "form.attribute.condition.if": "만약",
+  "search.placeholder": "검색"
 }
