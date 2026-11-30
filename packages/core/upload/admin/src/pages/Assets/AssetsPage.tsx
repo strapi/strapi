@@ -3,7 +3,7 @@ import { useRef, useCallback, useMemo, useState, useEffect, type ChangeEvent } f
 import {
   Layouts,
   Page,
-  unstable_SettingsListToolbarFilters as SettingsListToolbarFilters,
+  SettingsListToolbarFilters,
   useElementOnScreen,
   useIsMobile,
   usePersistentState,

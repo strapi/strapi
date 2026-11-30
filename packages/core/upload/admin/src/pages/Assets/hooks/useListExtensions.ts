@@ -1,6 +1,6 @@
 import { useMemo, type ComponentProps, type ReactNode } from 'react';
 
-import { unstable_useSettingsListPluginParams, useStrapiApp } from '@strapi/admin/strapi-admin';
+import { useSettingsListPluginParams, useStrapiApp } from '@strapi/admin/strapi-admin';
 import { useIntl } from 'react-intl';
 
 import { HOOKS } from '../../../constants';
@@ -9,7 +9,7 @@ import { TABLE_HEADERS } from '../constants';
 import type { MixedItem } from '../utils/mergeMixedList';
 import type {
   unstable_InjectableSettingsListToolbarFilter as InjectableToolbarFilter,
-  unstable_SettingsListToolbarFilters as SettingsListToolbarFilters,
+  SettingsListToolbarFilters,
 } from '@strapi/admin/strapi-admin';
 import type { MessageDescriptor } from 'react-intl';
 
@@ -101,7 +101,7 @@ const useListPluginFilters = (): {
       .map(({ pluginId, name, Component }) => ({ pluginId, name, Component }));
   }, [runHookWaterfall]);
 
-  const { plugins } = unstable_useSettingsListPluginParams(toolbarFilters);
+  const { plugins } = useSettingsListPluginParams(toolbarFilters);
 
   return { toolbarFilters, plugins };
 };

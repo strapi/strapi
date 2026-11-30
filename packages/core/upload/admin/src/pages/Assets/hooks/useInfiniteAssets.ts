@@ -28,7 +28,6 @@ interface UseInfiniteAssetsOptions {
   filters?: Record<string, unknown>[];
   /** Structural switch: an `is [folder]`-only type badge means no file can match. */
   enabled?: boolean;
-  /** Toolbar filter values, already encoded. */
   plugins?: Record<string, Record<string, string>>;
 }
 

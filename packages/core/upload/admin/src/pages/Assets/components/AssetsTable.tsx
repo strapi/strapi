@@ -477,7 +477,6 @@ const FolderTr = styled(StyledTr)`
 
 interface FolderRowProps {
   folder: Folder;
-  /** The cells between the name and the actions, in order */
   columns: ResolvedTableHeader[];
   orderedItemKeys: ItemKey[];
 }

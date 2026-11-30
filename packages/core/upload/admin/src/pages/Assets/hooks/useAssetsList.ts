@@ -18,7 +18,6 @@ import { useListSort } from './useListSort';
 export const useAssetsList = ({
   plugins,
 }: {
-  /** Toolbar filter values (`useListPluginFilters`), sent with both list requests. */
   plugins?: Record<string, Record<string, string>>;
 } = {}) => {
   const folderNavigation = useFolderNavigation();
