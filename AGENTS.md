@@ -121,7 +121,7 @@ yarn nx build @strapi/admin   # single package
 
 ## Testing
 
-Migration is per suite (api, ui, cli): a new test goes to `tests-next/` once its domain is migrated in that suite, and to `tests/` before, including for a domain with no tests yet. To write or review a `tests-next/` test, use the `test-suites` skill; to migrate a domain or decide where a new test goes, the `test-suites-migration` skill.
+To write or review a `tests-next/` test, use the `test-suites` skill. To decide whether a new API or E2E test goes in `tests/` or `tests-next/`, or to migrate a domain, use the `test-suites-migration` skill.
 
 ### Unit tests (fastest — run first)
 
