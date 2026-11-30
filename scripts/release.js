@@ -1,5 +1,6 @@
 const { ReleaseClient } = require('nx/release');
 const { execSync } = require('child_process');
+const fs = require('fs');
 const yargs = require('yargs');
 
 (async () => {
@@ -73,11 +74,12 @@ const yargs = require('yargs');
    * there is no setting that leaves peers untouched. With it off, Nx pins every internal
    * dependency, peers included, to the exact prerelease version, which is also what an install of
    * a prerelease needs (`^5.0.0` would not accept `5.65.0-rc.0`).
+   *
+   * `--preid` alone does not make a prerelease: `--version patch --preid beta` is a stable bump.
    */
   const isPrerelease =
-    options.preid !== undefined ||
-    (options.version !== undefined &&
-      (options.version.startsWith('pre') || /^\d+\.\d+\.\d+-/.test(options.version)));
+    options.version !== undefined &&
+    (options.version.startsWith('pre') || /^\d+\.\d+\.\d+-/.test(options.version));
   const { releaseChangelog, releasePublish, releaseVersion } = new ReleaseClient(
     isPrerelease ? { version: { preserveMatchingDependencyRanges: false } } : {}
   );
@@ -85,14 +87,22 @@ const yargs = require('yargs');
   let workspaceVersion, projectsVersionData;
 
   if (!options.onlyPublish) {
-    const versionResult = await releaseVersion({
-      specifier: options.version,
-      dryRun: options.dryRun,
-      verbose: options.verbose,
-      gitCommit: options.gitCommit,
-      preid: options.preid,
-      gitCommitArgs: '--no-verify',
-    });
+    // A beta/rc version commit keeps its exact peer pins in git. Without this, the next stable
+    // release would rewrite them to the exact stable version instead of keeping `^5.0.0`.
+    const restoreManifests = isPrerelease ? () => {} : resetInternalPeerPins(options.dryRun);
+    let versionResult;
+    try {
+      versionResult = await releaseVersion({
+        specifier: options.version,
+        dryRun: options.dryRun,
+        verbose: options.verbose,
+        gitCommit: options.gitCommit,
+        preid: options.preid,
+        gitCommitArgs: '--no-verify',
+      });
+    } finally {
+      restoreManifests();
+    }
     workspaceVersion = versionResult.workspaceVersion;
     projectsVersionData = versionResult.projectsVersionData;
   }
@@ -134,3 +144,45 @@ const yargs = require('yargs');
     process.exit();
   }
 })();
+
+/**
+ * Sets every internal peerDependency pinned to an exact version (left by a prerelease) back to
+ * `^<major>.0.0`, before Nx versions a stable release. In a dry run, the returned function puts
+ * the original manifests back once Nx has read them.
+ */
+function resetInternalPeerPins(dryRun) {
+  const manifestPaths = execSync("git ls-files 'packages/**/package.json'", { encoding: 'utf8' })
+    .split('\n')
+    .filter((path) => path !== '' && !path.includes('/node_modules/'));
+  const manifests = manifestPaths.map((path) => ({ path, raw: fs.readFileSync(path, 'utf8') }));
+  const internalNames = new Set(manifests.map(({ raw }) => JSON.parse(raw).name));
+  const changed = [];
+
+  for (const { path, raw } of manifests) {
+    const json = JSON.parse(raw);
+    let reset = false;
+    for (const [name, range] of Object.entries(json.peerDependencies ?? {})) {
+      const exact = /^(\d+)\.\d+\.\d+(-.+)?$/.exec(range);
+      if (internalNames.has(name) && exact !== null) {
+        json.peerDependencies[name] = `^${exact[1]}.0.0`;
+        reset = true;
+      }
+    }
+    if (reset) {
+      fs.writeFileSync(path, `${JSON.stringify(json, null, 2)}\n`);
+      changed.push({ path, raw });
+    }
+  }
+
+  if (changed.length > 0) {
+    console.log(
+      `Reset exact internal peerDependencies to ^<major>.0.0 in ${changed.length} manifests`
+    );
+  }
+
+  return () => {
+    if (dryRun) {
+      changed.forEach(({ path, raw }) => fs.writeFileSync(path, raw));
+    }
+  };
+}

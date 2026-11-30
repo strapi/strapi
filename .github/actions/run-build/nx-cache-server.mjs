@@ -29,6 +29,13 @@ const root = resolve(dir);
 mkdirSync(root, { recursive: true });
 
 const server = createServer(async (req, res) => {
+  // Readiness probe: answering with our pid lets the caller tell this server from any other
+  // process listening on the same port.
+  if (req.url === '/ready') {
+    res.writeHead(200, { 'Content-Type': 'text/plain' }).end(String(process.pid));
+    return;
+  }
+
   const match = /^\/v1\/cache\/([A-Za-z0-9]+)$/.exec(req.url ?? '');
 
   if (match === null) {
