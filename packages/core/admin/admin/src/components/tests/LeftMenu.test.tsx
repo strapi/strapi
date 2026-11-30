@@ -1,4 +1,3 @@
-import { Menu } from '@strapi/design-system';
 import { Earth, House } from '@strapi/icons';
 import { render as renderRTL, screen } from '@tests/utils';
 
@@ -49,7 +48,7 @@ describe('LeftMenu', () => {
           current={{ label: 'Control center', icon: <Earth /> }}
           showLabel={showLabel}
         >
-          <Menu.Item>France</Menu.Item>
+          <MainNavMenu.Item>France</MainNavMenu.Item>
         </MainNavMenu>
       ),
     });

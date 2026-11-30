@@ -1,4 +1,3 @@
-import { Menu } from '@strapi/design-system';
 import { Earth } from '@strapi/icons';
 import { render, screen } from '@tests/utils';
 
@@ -17,7 +16,7 @@ describe('NavBurgerMenu', () => {
           current={{ label: 'Control center', icon: <Earth /> }}
           showLabel={showLabel}
         >
-          <Menu.Item>France</Menu.Item>
+          <MainNavMenu.Item>France</MainNavMenu.Item>
         </MainNavMenu>
       ),
     });

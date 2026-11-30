@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { Menu, lightTheme } from '@strapi/design-system';
+import { lightTheme } from '@strapi/design-system';
 import { Earth } from '@strapi/icons';
 import { act, render, screen } from '@tests/utils';
 
@@ -25,8 +25,12 @@ const renderMenu = (
     permissions,
     Component: ({ showLabel }) => (
       <MainNavMenu label="Space" current={CONTROL_CENTER} showLabel={showLabel} {...props}>
-        <Menu.Item onSelect={() => onSelect('control-center')}>Control center</Menu.Item>
-        <Menu.Item onSelect={() => onSelect('france')}>France</Menu.Item>
+        <MainNavMenu.Label>Spaces</MainNavMenu.Label>
+        <MainNavMenu.Item onSelect={() => onSelect('control-center')}>
+          Control center
+        </MainNavMenu.Item>
+        <MainNavMenu.Separator />
+        <MainNavMenu.Item onSelect={() => onSelect('france')}>France</MainNavMenu.Item>
       </MainNavMenu>
     ),
   });
@@ -83,13 +87,30 @@ describe('NavMenus', () => {
     expect(await screen.findByText('Space')).toBeVisible();
   });
 
-  it('keeps showing the current value while it loads again', async () => {
+  it('shows the placeholder while loading, even with a current value', async () => {
     renderMenu({ loading: true });
 
-    expect(
-      await screen.findByRole('button', { name: 'Space: Control center' })
-    ).toBeInTheDocument();
-    expect(screen.queryByText('Space: loading')).not.toBeInTheDocument();
+    expect(await screen.findByText('Space: loading')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('keeps a plugin menu to the size of the trigger, and takes no space without one', async () => {
+    const mainNav = new MainNav();
+    mainNav.addMenu({
+      id: 'large',
+      Component: () => <div style={{ height: 400 }}>Large</div>,
+    });
+    mainNav.addMenu({ id: 'hidden', Component: () => null });
+
+    render(<NavMenus />, { providerOptions: { mainNav } });
+
+    // Jest does not compile Tailwind, so this checks the classes, and the browser the box
+    const box = (await screen.findByText('Large')).parentElement!;
+    expect(box).toHaveClass('size-12', 'overflow-hidden', 'empty:hidden');
+
+    // The next box holds the menu that renders nothing
+    expect(box.nextElementSibling).toHaveClass('empty:hidden');
+    expect(box.nextElementSibling).toBeEmptyDOMElement();
   });
 
   it('shows a read-only value without a menu', async () => {
@@ -141,8 +162,10 @@ describe('NavMenus', () => {
     const { user: mobileUser } = renderMenu({}, { showLabel: true });
 
     const trigger = await screen.findByRole('button', { name: 'Space: Control center' });
-    // Visible, not only for screen readers
-    expect(screen.getByText('Space: Control center')).toBeVisible();
+    // Visible, not only for screen readers, and on one line: the box around the menu clips a second
+    const label = screen.getByText('Space: Control center');
+    expect(label).toBeVisible();
+    expect(getComputedStyle(label).whiteSpace).toBe('nowrap');
 
     await mobileUser.hover(trigger);
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
@@ -152,6 +175,8 @@ describe('NavMenus', () => {
     const { user } = renderMenu();
 
     await user.click(await screen.findByRole('button', { name: 'Space: Control center' }));
+    expect(screen.getByText('Spaces')).toBeInTheDocument();
+    expect(screen.getByRole('separator')).toBeInTheDocument();
     await user.click(screen.getByRole('menuitem', { name: 'France' }));
 
     expect(onSelect).toHaveBeenCalledWith('france');
