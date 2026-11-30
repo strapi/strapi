@@ -1500,7 +1500,7 @@ describe('AssetsPage plugin toolbar filters', () => {
     });
   });
 
-  it('renders one filter per plugin value', async () => {
+  it('keeps the first of two filters with the same plugin id and name', async () => {
     captureListRequests();
 
     renderWithFilters('', TEAM, { ...TEAM, Component: SpaceFilter });
@@ -1520,6 +1520,9 @@ describe('AssetsPage plugin toolbar filters', () => {
       { ...SPACE, pluginId: 7 },
       { ...SPACE, name: '' },
       { ...SPACE, Component: 'SpaceFilter' },
+      { ...SPACE, Component: {} },
+      { ...SPACE, name: '0' },
+      { ...SPACE, pluginId: 'a&b' },
       TEAM
     );
 

@@ -45,6 +45,10 @@ const resolveLabel = (
   formatMessage: ReturnType<typeof useIntl>['formatMessage']
 ) => (typeof label === 'string' ? label : formatMessage(label));
 
+// Read back from the URL as an object key: a name like `0` turns into an array, and `&` or `[`
+// break the query string
+const KEY_PATTERN = /^[A-Za-z_][\w-]*$/;
+
 const isToolbarFilter = (filter: unknown): filter is InjectableToolbarFilter => {
   if (filter === null || typeof filter !== 'object') {
     return false;
@@ -55,11 +59,12 @@ const isToolbarFilter = (filter: unknown): filter is InjectableToolbarFilter => 
   return (
     placement === 'toolbar' &&
     typeof pluginId === 'string' &&
-    pluginId !== '' &&
+    KEY_PATTERN.test(pluginId) &&
     typeof name === 'string' &&
-    name !== '' &&
+    KEY_PATTERN.test(name) &&
     // A function component, or an object one (memo, forwardRef)
-    (typeof Component === 'function' || (typeof Component === 'object' && Component !== null))
+    (typeof Component === 'function' ||
+      (typeof Component === 'object' && Component !== null && '$$typeof' in Component))
   );
 };
 
@@ -74,8 +79,9 @@ const useListPluginFilters = (): {
   const runHookWaterfall = useStrapiApp('useListPluginFilters', (state) => state.runHookWaterfall);
 
   const toolbarFilters = useMemo<ToolbarFilter[]>(() => {
-    // A new array each run: a handler that pushes into it can't add its filter twice. A handler
-    // that returns nothing leaves no filters rather than breaking the page
+    // A new array each run: a handler that pushes into it can't add its filter twice. When the
+    // last handler returns nothing, the page has no filters. A handler before it would still
+    // throw, as with every waterfall hook
     const displayedFilters = runHookWaterfall<InjectMediaLibraryFiltersArgs | undefined>(
       HOOKS.INJECT_IN_FILTERS,
       { displayedFilters: [] }
@@ -88,7 +94,7 @@ const useListPluginFilters = (): {
       .filter(isToolbarFilter)
       .filter(({ pluginId, name }) => {
         // Two filters for one URL key would fight over it: the first one wins
-        const key = `${pluginId}.${name}`;
+        const key = JSON.stringify([pluginId, name]);
 
         if (seen.has(key)) {
           return false;
@@ -118,7 +124,11 @@ const isTableHeader = (header: unknown): header is MediaLibraryTableHeader => {
   return (
     typeof name === 'string' &&
     name !== '' &&
-    (typeof label === 'string' || (typeof label === 'object' && label !== null))
+    (typeof label === 'string' ||
+      // `formatMessage` throws on a descriptor without an `id`
+      (typeof label === 'object' &&
+        label !== null &&
+        typeof (label as { id?: unknown }).id === 'string'))
   );
 };
 
@@ -131,11 +141,11 @@ const useTableHeaders = (withPluginColumns: boolean): ResolvedTableHeader[] => {
   const { formatMessage } = useIntl();
 
   return useMemo(() => {
-    // A copy: a handler that splices into it must not change the core headers. A handler that
-    // returns nothing leaves the core columns
+    // Copies: a handler that splices the list or edits a header must not change the core headers.
+    // When the last handler returns nothing, the core columns stay
     const headers: unknown = withPluginColumns
       ? runHookWaterfall<InjectMediaLibraryColumnsArgs | undefined>(HOOKS.INJECT_COLUMN_IN_TABLE, {
-          displayedHeaders: [...TABLE_HEADERS],
+          displayedHeaders: TABLE_HEADERS.map((header) => ({ ...header })),
         })?.displayedHeaders
       : TABLE_HEADERS;
     const byName = (name: string): MediaLibraryTableHeader[] =>

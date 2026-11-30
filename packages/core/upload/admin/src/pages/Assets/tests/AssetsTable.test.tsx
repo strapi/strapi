@@ -242,8 +242,6 @@ describe('AssetsTable', () => {
 
       renderWith().unmount();
       renderWith().unmount();
-      expect(screen.queryAllByText('Space')).toHaveLength(0);
-
       renderWith();
       expect(screen.getAllByText('Space')).toHaveLength(1);
     });
@@ -279,6 +277,41 @@ describe('AssetsTable', () => {
       expect(screen.queryByText('Space')).not.toBeInTheDocument();
     });
 
+    it('keeps the core labels for the picker after a handler edited a header', () => {
+      const renameSize = (name: string, value: unknown) => {
+        if (name === HOOKS.INJECT_COLUMN_IN_TABLE) {
+          const size = (value as InjectMediaLibraryColumnsArgs).displayedHeaders.find(
+            (header) => header.name === 'size'
+          );
+
+          if (size) {
+            size.label = 'Bytes';
+          }
+        }
+
+        return value;
+      };
+
+      const table = (
+        <AssetSelectionProvider>
+          <AssetsTable assets={[mockAssets[0]]} onAssetItemClick={mockOnAssetItemClick} />
+        </AssetSelectionProvider>
+      );
+
+      render(table, { providerOptions: { runHookWaterfall: renameSize } }).unmount();
+      render(table, {
+        providerOptions: { runHookWaterfall: renameSize },
+        renderOptions: {
+          wrapper: ({ children }) => (
+            <ListSettingsProvider showPluginColumns={false}>{children}</ListSettingsProvider>
+          ),
+        },
+      });
+
+      expect(screen.getByText('size')).toBeInTheDocument();
+      expect(screen.queryByText('Bytes')).not.toBeInTheDocument();
+    });
+
     it('skips plugin headers that are not headers or repeat a shown name', () => {
       const addOddHeaders = (name: string, value: unknown) =>
         name === HOOKS.INJECT_COLUMN_IN_TABLE
@@ -288,6 +321,7 @@ describe('AssetsTable', () => {
                 null,
                 'spaces.space',
                 { name: '', label: 'Empty' },
+                { name: 'teams.noId', label: { defaultMessage: 'No id' } },
                 { name: 'spaces.space', label: 'Space', cellFormatter: () => 'a space' },
                 { name: 'spaces.space', label: 'Space again', cellFormatter: () => 'again' },
                 { name: 'teams.team', label: 'Team', cellFormatter: 'not a function' },
