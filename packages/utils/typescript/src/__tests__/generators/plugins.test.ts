@@ -339,6 +339,81 @@ describe('Plugin declaration generation', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(`leaky ${reason}`));
   });
 
+  const settingsAugmentation =
+    'export {};\ndeclare global { namespace Strapi { namespace Registries { interface Settings { strict: true } } } }\n';
+
+  it.each([
+    ['export * from', "export * from './types';\n"],
+    ['export type * from', "export type * from './types';\n"],
+    ['import type', "import type {} from './types/index';\nexport {};\n"],
+  ])(
+    'warns when a declaration the entry imports by %s augments Strapi.Registries.Settings',
+    async (_form, entry) => {
+      const plugin = install('leaky', '@vendor/leaky');
+      fs.writeFileSync(path.join(plugin.pathToPlugin, 'dist/server/index.d.ts'), entry);
+      fs.mkdirSync(path.join(plugin.pathToPlugin, 'dist/server/types'), { recursive: true });
+      fs.writeFileSync(
+        path.join(plugin.pathToPlugin, 'dist/server/types/index.d.ts'),
+        settingsAugmentation
+      );
+      const logger = createLogger({ silent: true });
+      const warn = jest.spyOn(logger, 'warn');
+
+      await generatePluginDefinitions({
+        strapi: strapi(),
+        appDir,
+        pwd: path.join(appDir, 'types/generated'),
+        logger,
+      });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'leaky augments Strapi.Registries.Settings (in dist/server/types/index.d.ts)'
+        )
+      );
+    }
+  );
+
+  it('reads each plugin declaration once when its relative imports form a cycle', async () => {
+    install('cyclic', '@vendor/cyclic');
+    write('node_modules/@vendor/cyclic/dist/server/index.d.ts', "export * from './a';\n");
+    write('node_modules/@vendor/cyclic/dist/server/a.d.ts', "export * from './index';\n");
+    const logger = createLogger({ silent: true });
+    const warn = jest.spyOn(logger, 'warn');
+
+    const { output } = await generatePluginDefinitions({
+      strapi: strapi(),
+      appDir,
+      pwd: path.join(appDir, 'types/generated'),
+      logger,
+    });
+
+    expect(output).toBe("import type {} from '@vendor/cyclic/strapi-server';\n");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('does not read the declarations of another package a plugin declaration imports', async () => {
+    install('plain', '@vendor/plain');
+    write('node_modules/@vendor/plain/dist/server/index.d.ts', "export * from '@vendor/other';\n");
+    write('node_modules/@vendor/other/package.json', {
+      name: '@vendor/other',
+      types: 'index.d.ts',
+    });
+    write('node_modules/@vendor/other/index.d.ts', settingsAugmentation);
+    const logger = createLogger({ silent: true });
+    const warn = jest.spyOn(logger, 'warn');
+
+    await generatePluginDefinitions({
+      strapi: strapi(),
+      appDir,
+      pwd: path.join(appDir, 'types/generated'),
+      logger,
+    });
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('does not warn for plugin server declarations that only register contracts', async () => {
     install('plain', '@vendor/plain');
     const logger = createLogger({ silent: true });
