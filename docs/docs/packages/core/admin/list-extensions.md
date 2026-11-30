@@ -1,6 +1,6 @@
 ---
-title: Settings list columns and filters
-description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists.'
+title: List columns and filters
+description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, and to the Media Library.'
 status: draft
 review_notes:
   - New hooks, written with the code; needs a maintainer review.
@@ -99,6 +99,46 @@ app.registerHook(
 - The audit logs export sends `plugins` too, but its continuation token and its audit event only cover `filters`. A plugin enforces its own scope on the server and never trusts `plugins`.
 - The lists only send the values of registered dropdowns: a link with a `plugins` value no dropdown reads does not filter anything.
 - The API tokens page keeps `plugins` when it sets its default sort. When a plugin filter matches no token, it says so and offers to clear the filters, instead of inviting to create the first token.
+
+## Media Library
+
+The Media Library page (`@strapi/upload`, not the legacy one) has two hooks of the same kind. The upload plugin creates them in its `register`, with either library. Register handlers from the plugin's `bootstrap`, which runs after every plugin's `register`. Their names are in `HOOKS` in [`packages/core/upload/admin/src/constants.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/constants.ts), and [`useListExtensions`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListExtensions.ts) runs them. The types are exported from `@strapi/upload/strapi-admin`: `unstable_InjectMediaLibraryColumnsArgs`, `unstable_InjectMediaLibraryFiltersArgs`, `unstable_MediaLibraryTableHeader` and `unstable_MediaLibraryTableItem`.
+
+`Admin/MediaLibrary/pages/Assets/unstable_inject-in-filters` gets `{ displayedFilters }`, empty without a plugin, and returns it. It takes the toolbar filter described above, `{ placement: 'toolbar', pluginId, name, Component }`, so the same `Component` works on both pages. The page skips any other shape, since its own filters are not `Filters.Filter`, and an entry without a `pluginId`, a `name` or a `Component`. When two entries have the same `pluginId` and `name`, the first one wins.
+
+- The filter sits on the right of the toolbar, before Sort, and on a row of its own on small screens.
+- The page sends the value under `plugins[<pluginId>][<name>]` with both list requests, `GET /upload/files` and `GET /upload/folders`. Both routes drop `plugins` before they query the database. These routes belong to `plugin::upload`. From its server `register`, which runs before the routes are registered, a plugin finds them in `strapi.plugin('upload').routes.admin.routes` by handler (`admin-file.find`, `admin-folder.find`) and adds its middleware to their `config.middlewares`. It then applies the value with a query scope, as on the Settings lists.
+- The value stays in the URL across folder navigation, search, sort and the core filters, and a link with it opens the filtered list.
+- When nothing matches, the page says that no item matches the filters, and its "Clear filters" also clears the toolbar filters.
+- The header's item count, the folder tree and the asset picker of the Content Manager do not read the toolbar filters.
+
+`Admin/MediaLibrary/pages/Assets/unstable_inject-column-in-table` gets `{ displayedHeaders }` and returns it. A header has a `name`, a `label` (a string or a message descriptor) and a `cellFormatter`, which gets the row: `{ kind: 'folder', folder }` or `{ kind: 'asset', asset }`.
+
+```tsx
+app.registerHook(
+  'Admin/MediaLibrary/pages/Assets/unstable_inject-column-in-table',
+  ({ displayedHeaders }: unstable_InjectMediaLibraryColumnsArgs) => {
+    const index = displayedHeaders.findIndex(({ name }) => name === 'createdAt');
+
+    return {
+      displayedHeaders: [
+        ...displayedHeaders.slice(0, index + 1),
+        {
+          name: 'my-plugin.team',
+          label: { id: 'my-plugin.media.team', defaultMessage: 'Team' },
+          cellFormatter: (item) => <TeamChip item={item} />,
+        },
+        ...displayedHeaders.slice(index + 1),
+      ],
+    };
+  }
+);
+```
+
+- The core headers, in order: `name`, `createdAt`, `updatedAt`, `size`, `actions`. Name stays first and actions last: other headers render between them, in the returned order.
+- Unlike the Settings list hooks, these hooks have no `list` argument, and `cellFormatter` gets only the row.
+- A header named like a core column renders the core cell. A header without a `name` or a `label`, or with a name already shown, is skipped, and a `cellFormatter` that is not a function leaves the cell empty.
+- Plugin columns show in the table view from the desktop breakpoint, like the dates. The grid view and the asset picker do not show them.
 
 ## Related
 

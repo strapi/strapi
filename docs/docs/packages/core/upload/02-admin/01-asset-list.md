@@ -26,34 +26,36 @@ UploadDropZoneProvider          disabled without assets.create
 FolderFormDialog, ImportFromUrlDialog, AssetDetailsDrawerFromUrl
 ```
 
-- The toolbar holds `FilterMenu`, `AssetsSearchInput`, `SearchScopeControls` (only while searching), `SortMenu` and `ViewToggle`.
+- The toolbar holds `FilterMenu`, `AssetsSearchInput`, `SearchScopeControls` (only while searching), the plugins' toolbar filters (only when a plugin adds one, see [List columns and filters](../../admin/list-extensions.md#media-library)), `SortMenu` and `ViewToggle`.
 - The view (grid or table) is not list state. `usePersistentState` stores it in `localStorage` under `STRAPI_UPLOAD_LIBRARY_VIEW`.
 - `AssetsView` renders a loader, an error, an empty state, or the list. The list is `AssetsGrid` or `AssetsTable`, followed by the infinite scroll sentinel and the `BulkActionsBar`. With no folder and no asset, a search shows `EmptyState` with "Clear search". Filters without a search show `FilteredEmptyState` with "Clear filters".
 - `useListSettings` lets a host turn off the item affordances. Without a provider it returns the page defaults, with the context menus and the bulk actions bar on. The picker turns them off.
 
 ## List state
 
-| Parameter   | Hook                  | Value                                         | History entry |
-| ----------- | --------------------- | --------------------------------------------- | ------------- |
-| `folder`    | `useFolderNavigation` | Folder id. Absent at the root.                | Added         |
-| `_q`        | `useAssetSearch`      | The encoded search term                       | Replaced      |
-| `searchAll` | `useAssetSearch`      | `true`, or absent                             | Replaced      |
-| `filters`   | `useListFilters`      | Serialized filter badges                      | Replaced      |
-| `sort`      | `useListSort`         | One sort rule. Absent means `updatedAt:DESC`. | Added         |
-| `folders`   | `useListSort`         | `mixed`, or absent for folders on top         | Added         |
+| Parameter   | Hook                                                | Value                                                        | History entry                             |
+| ----------- | --------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------- |
+| `folder`    | `useFolderNavigation`                               | Folder id. Absent at the root.                               | Added                                     |
+| `_q`        | `useAssetSearch`                                    | The encoded search term                                      | Replaced                                  |
+| `searchAll` | `useAssetSearch`                                    | `true`, or absent                                            | Replaced                                  |
+| `filters`   | `useListFilters`                                    | Serialized filter badges                                     | Replaced                                  |
+| `sort`      | `useListSort`                                       | One sort rule. Absent means `updatedAt:DESC`.                | Added                                     |
+| `folders`   | `useListSort`                                       | `mixed`, or absent for folders on top                        | Added                                     |
+| `plugins`   | `SettingsListToolbarFilters` (from `@strapi/admin`) | `plugins[<pluginId>][<name>]`, one per plugin toolbar filter | Added; clearing an unknown value replaces |
 
 Back returns to the previous folder or sort. Filters replace the entry because they change in small steps, such as each checkbox of the Type submenu, and one change must not become a stack of Back entries.
 
-Every list hook reads and writes through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts), never through `useQueryParams` directly. Without a `ListQueryStateProvider`, it returns `useQueryParams` from `@strapi/admin`, so the page keeps its state in the URL. A link reproduces the list, and a refresh restores it. `AssetPickerDialog` wraps its content in `ListQueryStateProvider`, which keeps the query string in React state, because the picker opens on a Content Manager page and a URL write would change the URL of the entry. The provider ignores the `replace` argument. Add new list state through `useListQueryParams`, or the picker writes it to the URL of the entry. The drawer's `assetId` exists only on the page and uses `useQueryParams` directly.
+Every list hook reads and writes through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts), never through `useQueryParams` directly. Without a `ListQueryStateProvider`, it returns the URL query of `useQueryParams` from `@strapi/admin`, with a `setQuery` that also encodes the current `plugins` again on every write (see below), so the page keeps its state in the URL. A link reproduces the list, and a refresh restores it. `AssetPickerDialog` wraps its content in `ListQueryStateProvider`, which keeps the query string in React state, because the picker opens on a Content Manager page and a URL write would change the URL of the entry. The provider ignores the `replace` argument. Add new list state through `useListQueryParams`, or the picker writes it to the URL of the entry. The drawer's `assetId` exists only on the page and uses `useQueryParams` directly.
 
 Two guards keep `folder` valid. `useFolderNavigation` strips a value that does not parse as a number. `useAssetsList` navigates to the root when `getFolder` fails with a `NotFoundError`, for example after the folder was deleted. Opening a folder clears `_q` and `searchAll` inside `useFolderNavigation`, so no caller can forget it.
 
-### Encoding `_q` and `filters`
+### Encoding `_q`, `filters` and `plugins`
 
 `setQuery` from [`useQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useQueryParams.ts) merges the current query, which `qs.parse` has decoded, and writes the result with `encode: false`. The in-memory provider does the same round trip. Three rules follow:
 
 - Encode the term when you write it. `useAssetSearch` writes `encodeSearchQuery(value)` from [`utils/searchQueryParam.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/utils/searchQueryParam.ts).
-- A write that keeps the current `_q` must go through `withEncodedUserParams(query, nextParams)` from `@strapi/admin`. It encodes the current `filters` and `_q` again. Without it, a `&` in the decoded term splits it into two parameters. `useListSort`, `useListFilters` and the folder strip do this. Folder navigation does not, which is safe only because it removes `_q` and the filter grammar has no character that needs encoding.
+- A write that keeps the current `_q` must go through `withEncodedUserParams(query, nextParams)` from `@strapi/admin`. It encodes the current `filters` and `_q` again. Without it, a `&` in the decoded term splits it into two parameters. `useListSort`, `useListFilters` and the folder strip do this. Folder navigation does not, which is safe only because it removes `_q`, the filter grammar has no character that needs encoding, and `useListQueryParams` encodes `plugins` itself.
+- `useListQueryParams` writes the current `plugins` again, encoded, on every URL write that does not set `plugins` itself, and turns a `remove` into a write of `undefined` values, so a toolbar filter value with `&`, `+` or `%` survives folder, search and sort changes. The page sends only the values of registered toolbar filters (`useListPluginFilters`), and the services pass them on already encoded.
 - The services encode the term once more for the request (`services/assets.ts`, `services/folders.ts`), because `getFetchClient` also stringifies params with `encode: false`.
 
 ## Search
@@ -96,7 +98,7 @@ Range endpoints are `YYYY-MM-DD` calendar days in the user's timezone. Parse the
 - **Previous results stay on screen**: `listKey` ignores the search term. A new term keeps the previous rows until page 1 of the new query lands, so the list does not blank on each debounced commit. Meanwhile `hasNextPage` is false, because it reads only the live response. A change of folder, sort, filters or search scope changes `listKey`. The hook then returns no assets and reports loading, so old rows never show under a new header.
 - **Remembered lists**: the last 10 lists (`MAX_REMEMBERED_LISTS`) keep their pages. Returning to one restores its rows at once, resumes at its deepest page, and refreshes in the background without a loader.
 - **Cache eviction**: on a folder change, the hook removes the `getAssets` cache entries of the folder it leaves. It parses the args out of the `getAssets(...)` cache keys and dispatches the internal `removeQueryResult` action. Both are RTK Query internals, so recheck this code when you upgrade RTK Query. `pages/Assets/hooks/tests/useInfiniteAssets.eviction.test.ts` covers which entries it removes.
-- **Uploads**: a finished upload is merged into the list only without a search or filters, and only in its own folder (`mergeUploadedAssets`, see [Uploads](./04-uploads.md)).
+- **Uploads**: a finished upload is merged into the list only without a search, filters or a toolbar filter value, and only in its own folder (`mergeUploadedAssets`, see [Uploads](./04-uploads.md)).
 
 `AssetsView` renders a 1px sentinel after the list, with the callback ref of [`useInfiniteScrollSentinel`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useInfiniteScrollSentinel.ts). Only the observer callback requests a page, and only when `hasNextPage` is true and `isFetchingMore` is false, that is, no page after the first is in flight. A state change never does, so a stale reading from before the new rows rendered cannot fetch an extra page. When a page settles, the hook observes the sentinel again. That forces a fresh reading, so loading continues until the viewport is full. The observer options are read once, when the node attaches: pass a module-level object. `AssetsView` passes a `-1px` bottom root margin, so a sentinel that sits exactly at the fold does not count as visible and loads no page.
 
@@ -109,7 +111,7 @@ The views read selection through the [`AssetSelection`](https://github.com/strap
 - Keys are `asset:<id>` and `folder:<id>`, because ids from the two tables can collide.
 - A plain click opens the drawer or the folder. Shift+click selects the range from the anchor, Cmd or Ctrl+click toggles, Space toggles and Enter opens. The checkbox toggles, and Shift extends the range.
 - `AssetsView` builds the rendered order once with `buildRenderedKeys`, from `mergeMixedList` in mixed mode. Range selection, select all and the bulk bar use it, so they agree on what is on screen. Select all covers the loaded items only.
-- `ClearSelectionOnChange` clears the selection when `getListQueryKey` changes: folder, search term, search scope, sort, folder position or filters. Loading more and switching views keep it.
+- `ClearSelectionOnChange` clears the selection when `getListQueryKey` changes: folder, search term, search scope, sort, folder position, filters or toolbar filter values. Loading more and switching views keep it.
 - On the page, `deselectAll` clears everything. The drawer does not deselect an asset it moves or deletes, so the selection can hold keys that left the list. The item menus deselect their item on success.
 - Without `assets.update`, the provider is disabled: its mutators do nothing and the views hide the checkboxes.
 
