@@ -151,38 +151,12 @@ const yargs = require('yargs');
  * the original manifests back once Nx has read them.
  */
 function resetInternalPeerPins(dryRun) {
-  // The `packages/*` and `packages/*/*` workspaces from the root package.json
-  const workspaceDirs = ['packages'];
-  for (const dir of fs.readdirSync('packages', { withFileTypes: true })) {
-    if (dir.isDirectory()) {
-      workspaceDirs.push(`packages/${dir.name}`);
-      for (const sub of fs.readdirSync(`packages/${dir.name}`, { withFileTypes: true })) {
-        if (sub.isDirectory()) workspaceDirs.push(`packages/${dir.name}/${sub.name}`);
-      }
-    }
-  }
-  const manifestPaths = workspaceDirs
-    .map((dir) => `${dir}/package.json`)
-    .filter((path) => fs.existsSync(path));
-  const manifests = manifestPaths.map((path) => ({ path, raw: fs.readFileSync(path, 'utf8') }));
+  const manifests = listWorkspaceManifests().map((path) => ({
+    path,
+    raw: fs.readFileSync(path, 'utf8'),
+  }));
   const internalNames = new Set(manifests.map(({ raw }) => JSON.parse(raw).name));
-  const changed = [];
-
-  for (const { path, raw } of manifests) {
-    const json = JSON.parse(raw);
-    let reset = false;
-    for (const [name, range] of Object.entries(json.peerDependencies ?? {})) {
-      const exact = /^(\d+)\.\d+\.\d+(-.+)?$/.exec(range);
-      if (internalNames.has(name) && exact !== null) {
-        json.peerDependencies[name] = `^${exact[1]}.0.0`;
-        reset = true;
-      }
-    }
-    if (reset) {
-      fs.writeFileSync(path, `${JSON.stringify(json, null, 2)}\n`);
-      changed.push({ path, raw });
-    }
-  }
+  const changed = manifests.filter(({ path, raw }) => resetPeerPins(path, raw, internalNames));
 
   if (changed.length > 0) {
     console.log(
@@ -195,4 +169,35 @@ function resetInternalPeerPins(dryRun) {
       changed.forEach(({ path, raw }) => fs.writeFileSync(path, raw));
     }
   };
+}
+
+// The `packages/*` and `packages/*/*` workspaces from the root package.json.
+function listWorkspaceManifests() {
+  const subdirs = (dir) =>
+    fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => `${dir}/${entry.name}`);
+  const groups = subdirs('packages');
+  return ['packages', ...groups, ...groups.flatMap(subdirs)]
+    .map((dir) => `${dir}/package.json`)
+    .filter((path) => fs.existsSync(path));
+}
+
+/** Rewrites one manifest's exact internal peer pins; returns whether it changed anything. */
+function resetPeerPins(path, raw, internalNames) {
+  const json = JSON.parse(raw);
+  const peers = json.peerDependencies ?? {};
+  let reset = false;
+  for (const [name, range] of Object.entries(peers)) {
+    const exact = /^(\d+)\.\d+\.\d+(-.+)?$/.exec(range);
+    if (internalNames.has(name) && exact !== null) {
+      peers[name] = `^${exact[1]}.0.0`;
+      reset = true;
+    }
+  }
+  if (reset) {
+    fs.writeFileSync(path, `${JSON.stringify(json, null, 2)}\n`);
+  }
+  return reset;
 }
