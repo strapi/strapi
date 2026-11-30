@@ -406,3 +406,25 @@ if (uploadedFile !== null) {
 strapi.documents('plugin::upload.folder').findMany({ filters: { missing: { $eq: 1 } } });
 // Content types no package declares stay generic.
 strapi.documents('api::article.article').findMany({ filters: { anything: { $eq: 1 } } });
+
+// `providerOptions` is absent from the stored config when the application does not set it: the
+// upload defaults have none, and `register` fills `{}` only in the copy it passes to the provider.
+type ProviderOptions = Record<string, unknown> & { localServer?: Record<string, unknown> };
+const pluginProviderOptions = strapi.plugin('upload').config('providerOptions');
+export type PluginProviderOptions = Expect<
+  Equal<[typeof pluginProviderOptions], [ProviderOptions | undefined]>
+>;
+// @ts-expect-error `providerOptions` may be absent: narrow it before reading it.
+pluginProviderOptions.localServer satisfies unknown;
+const configProviderOptions = strapi.config.get('plugin::upload').providerOptions;
+export type ConfigProviderOptions = Expect<
+  Equal<[typeof configProviderOptions], [ProviderOptions | undefined]>
+>;
+if (configProviderOptions !== undefined) {
+  configProviderOptions.localServer satisfies Record<string, unknown> | undefined;
+}
+// A path read through `providerOptions` takes its default when the path is absent.
+strapi.config.get('plugin::upload.providerOptions.localServer', {}) satisfies Record<
+  string,
+  unknown
+>;
