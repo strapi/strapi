@@ -15,7 +15,12 @@ import { useListSort } from './useListSort';
  * select. Where that query state lives (URL or memory) is decided by
  * `ListQueryStateProvider`, not here.
  */
-export const useAssetsList = () => {
+export const useAssetsList = ({
+  plugins,
+}: {
+  /** Toolbar filter values (`useListPluginFilters`), sent with both list requests. */
+  plugins?: Record<string, Record<string, string>>;
+} = {}) => {
   const folderNavigation = useFolderNavigation();
   const { currentFolderId, navigateToRoot } = folderNavigation;
 
@@ -74,6 +79,7 @@ export const useAssetsList = () => {
     sort: listSort.assetsSort,
     filters: builtFilters.fileClauses,
     enabled: builtFilters.showFiles && !isWaitingForSearchScope,
+    plugins,
   });
 
   const { data: fetchedFolders = [], isLoading: isLoadingFolders } = useGetFoldersQuery(
@@ -83,6 +89,7 @@ export const useAssetsList = () => {
       searchFolderPath,
       sort: listSort.foldersSort,
       filters: builtFilters.folderClauses,
+      plugins,
     },
     { skip: !builtFilters.showFolders || isWaitingForSearchScope }
   );

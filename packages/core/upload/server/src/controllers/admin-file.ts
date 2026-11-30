@@ -26,8 +26,11 @@ export default {
       return ctx.forbidden();
     }
 
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...userQuery } = ctx.query;
+
     // validate the incoming user query params
-    await pm.validateQuery(ctx.query);
+    await pm.validateQuery(userQuery);
 
     const query = await async.pipe(
       // Start by sanitizing the incoming query
@@ -36,7 +39,7 @@ export default {
       (q) => merge({}, defaultQuery, q),
       // Add the dynamic filters based on permissions' conditions
       (q) => pm.addPermissionsQueryTo(q)
-    )(ctx.query);
+    )(userQuery);
 
     const { results: files, pagination } = await getService('upload').findPage(query);
 
