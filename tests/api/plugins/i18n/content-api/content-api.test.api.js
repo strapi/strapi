@@ -172,4 +172,47 @@ describe('i18n - Content API', () => {
       expect(body.data).toMatchObject(transformToRESTResource(data.homepages[1]));
     });
   });
+
+  describe('Test locale validation on writes', () => {
+    test('Cannot create an entry in a locale that does not exist', async () => {
+      const res = await rq({
+        method: 'POST',
+        url: '/categories?locale=123',
+        body: { data: { name: 'unknown locale' } },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        message: "This locale doesn't exist",
+      });
+
+      const count = await strapi.db
+        .query('api::category.category')
+        .count({ where: { locale: '123' } });
+      expect(count).toBe(0);
+    });
+
+    test('Cannot update a single type in a locale that does not exist', async () => {
+      const res = await rq({
+        method: 'PUT',
+        url: '/homepage?locale=123',
+        body: { data: { title: 'unknown locale' } },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatchObject({ name: 'ValidationError' });
+    });
+
+    test('Can create an entry in an existing locale', async () => {
+      const res = await rq({
+        method: 'POST',
+        url: '/categories?locale=ko',
+        body: { data: { name: '새 게시물' } },
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(res.body.data).toMatchObject({ name: '새 게시물', locale: 'ko' });
+    });
+  });
 });
