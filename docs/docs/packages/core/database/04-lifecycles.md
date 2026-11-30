@@ -53,6 +53,8 @@ export default {
 
 Without strict types, `Core.Lifecycles` types each hook with the database `Event`, so the same file compiles with strict types on and off.
 
+A hook returns nothing: the runtime awaits it and ignores any result. To change what is written, mutate `event.params` in a `before*` hook. To pass data to the matching `after*` hook, use `event.state`. Unlike Document Service middlewares, returning a value does not change the result. In both modes, a hook that returns a value is a type error, and so is a hook of `strapi.db.lifecycles.subscribe`.
+
 In a JavaScript file, put the type on a `const` and export it. The `@satisfies` tag on `module.exports =` does not type the hooks. TypeScript reports errors in the file only when it is checked (`// @ts-check` or `checkJs`):
 
 ```js

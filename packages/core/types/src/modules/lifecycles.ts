@@ -168,13 +168,17 @@ export type ModelEvent<TModel extends string, TAction extends Action> = [TModel]
       : AnyEvent<TAction>
     : never;
 
-/** One hook per action, for the models `TModel`. The runtime awaits a hook and ignores its result. */
+/**
+ * One hook per action, for the models `TModel`. A hook returns nothing: the runtime awaits it and
+ * ignores any result, as the database `SubscriberFn` types it. The return type is not a bare `void`,
+ * which accepts any return value from a callback.
+ */
 export type Hooks<TModel extends string> = {
-  [TAction in Action]?: (event: ModelEvent<TModel, TAction>) => unknown;
+  [TAction in Action]?: (event: ModelEvent<TModel, TAction>) => Promise<void> | void;
 };
 
-/** A function subscriber: it receives every event of every model. */
-export type SubscriberFn = (event: AnyEvent) => unknown;
+/** A function subscriber: it receives every event of every model, and returns nothing. */
+export type SubscriberFn = (event: AnyEvent) => Promise<void> | void;
 
 /** A subscriber object. Without `models`, its hooks run for every model. */
 export type SubscriberMap<TModel extends string = never> = {
@@ -191,12 +195,13 @@ export type SubscriberMap<TModel extends string = never> = {
  * ```
  *
  * With strict types, each hook receives the {@link ModelEvent} of its action. Without strict types,
- * hooks receive the database `Event`.
+ * hooks receive the database `Event`. In both modes, a hook returns nothing: the runtime awaits it
+ * and ignores any result.
  */
 export type Lifecycles<TContentTypeUID extends UID.ContentType> = {
   [TAction in Action]?: IsStrict extends false
     ? (event: DatabaseEvent) => Promise<void> | void
-    : (event: ModelEvent<TContentTypeUID, TAction>) => unknown;
+    : (event: ModelEvent<TContentTypeUID, TAction>) => Promise<void> | void;
 };
 
 /**
