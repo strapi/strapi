@@ -13,8 +13,8 @@ const route = (path: string) => ({ method: 'GET' as const, path, handler: () => 
 const apps: TestApp[] = [];
 
 /** A Strapi app reduced to what the server and its route manager read. */
-const createApp = (environment = 'development'): TestApp => {
-  const config: Record<string, unknown> = { environment, 'api.rest.prefix': '/api' };
+const createApp = (environment = 'development', restPrefix = '/api'): TestApp => {
+  const config: Record<string, unknown> = { environment, 'api.rest.prefix': restPrefix };
   const app: any = {
     config: {
       get: (key: string, defaultValue?: unknown) => config[key] ?? defaultValue,
@@ -96,6 +96,58 @@ describe('routes added to a server API after mount', () => {
 
     expect(app.log.warn).not.toHaveBeenCalled();
     expect(mountedPaths(app)).toContain('/root-late');
+  });
+
+  test('warns with the path the API would serve: a route config.prefix skips the router prefix', () => {
+    const app = createApp();
+
+    app.server.routes(contentAPIRouter('/in-window', '/foo'));
+    app.server.routes({
+      type: 'content-api',
+      prefix: '/foo',
+      routes: [{ ...route('/own-prefix'), config: { prefix: '' } }],
+    });
+    app.server.mount();
+    app.server.routes({
+      type: 'content-api',
+      prefix: '/foo',
+      routes: [{ ...route('/late-own-prefix'), config: { prefix: '' } }],
+    });
+
+    // The in-window twin is served at /api/own-prefix, without the router prefix
+    expect(mountedPaths(app)).toContain('/api/own-prefix');
+    expect(app.log.warn).toHaveBeenCalledTimes(1);
+    expect(app.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Route "GET /api/late-own-prefix" of the content-api API')
+    );
+  });
+
+  test('warns about routes added to the admin API after mount, with its empty prefix', () => {
+    const app = createApp();
+
+    app.server.routes({ type: 'admin', routes: [route('/admin-in-window')] });
+    app.server.mount();
+    app.server.routes({ type: 'admin', prefix: '/foo', routes: [route('/admin-late')] });
+
+    expect(mountedPaths(app)).toContain('/admin-in-window');
+    expect(app.log.warn).toHaveBeenCalledTimes(1);
+    expect(app.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Route "GET /foo/admin-late" of the admin API was registered')
+    );
+  });
+
+  test('warns with a custom REST prefix', () => {
+    const app = createApp('development', '/v1');
+
+    app.server.routes(contentAPIRouter('/in-window'));
+    app.server.mount();
+    app.server.routes(contentAPIRouter('/late'));
+
+    expect(mountedPaths(app)).toContain('/v1/in-window');
+    expect(app.log.warn).toHaveBeenCalledTimes(1);
+    expect(app.log.warn).toHaveBeenCalledWith(
+      expect.stringContaining('Route "GET /v1/late" of the content-api API was registered')
+    );
   });
 
   test('does not warn outside development', () => {
