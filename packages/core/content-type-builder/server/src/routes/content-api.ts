@@ -128,7 +128,8 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
       path: '/content-types',
       handler: 'content-types.getContentTypes',
       request: {
-        query: { kind: z.enum(['collectionType', 'singleType']) },
+        // Optional: without `kind`, the handler returns every content type
+        query: { kind: z.enum(['collectionType', 'singleType']).optional() },
       },
       response: z.object({ data: z.array(formattedContentTypeSchema) }),
     },
@@ -138,7 +139,8 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
       handler: 'content-types.getContentType',
       request: {
         params: {
-          uid: z.string().regex(CONTENT_TYPE_UID_REGEX),
+          // No format check: the handler answers 404 for any uid it does not know, malformed or not
+          uid: z.string(),
         },
       },
       response: z.object({ data: formattedContentTypeSchema }),
