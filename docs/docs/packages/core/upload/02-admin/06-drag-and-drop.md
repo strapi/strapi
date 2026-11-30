@@ -120,10 +120,10 @@ On failure, the toast shows the server message, or "An error occurred while movi
 
 ## Tests
 
-Unit tests are in `Dnd/tests/`, `FolderTree/tests/` and `utils/tests/`. The e2e specs are in [`tests/e2e/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests/e2e/tests/media-library):
+Unit tests are in `Dnd/tests/`, `FolderTree/tests/` and `utils/tests/`. The e2e specs are in [`tests-next/ui/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests-next/ui/tests/media-library):
 
-- `drag-drop-shallow.spec.ts`: files and folders onto folders in both views, a folder onto itself, the success toast, and the chip centered under the pointer within 1px.
-- `drag-drop-deep.spec.ts`: the sidebar targets, spring-loading, a folder hidden behind the summary row, Home, the descendant guard, and a mixed selection that clears after the move.
-- `bulk-move.spec.ts`: the move dialog.
+- `drag-drop-shallow.ui-test.ts`: files and folders onto folders in both views, a folder onto itself, the success toast, and the chip centered under the pointer within 1px.
+- `drag-drop-deep.ui-test.ts`: the sidebar targets, spring-loading, a folder hidden behind the summary row, Home, the descendant guard, and a mixed selection that clears after the move.
+- `bulk-move.ui-test.ts`: the move dialog.
 
-The helpers are in `page-objects/AssetsPage.ts`: `dragItemToFolder`, `dragItemToTreeFolder`, `dragItemToHome`, `dragFolderToSelf`, `grabItemAndHold`, and `springLoadFolder` or `springLoadOnto` followed by `dropDraggedItemOn`. They drive `page.mouse`. The drag helpers press at the center of the item and move 12px to pass the 8px activation distance before going anywhere else. If you raise the activation distance, update that first step. `dropDraggedItemOn` only finishes a drag that a hold or spring-load helper started. `waitForMoveSuccess` waits for a notification that contains "been moved". See [Testing](./08-testing.md) for how to run the suites.
+The helpers are in `tests-next/ui/pages/media-library/assets-page.ts`: `dragItemToFolder`, `dragItemToTreeFolder`, `dragItemToHome`, `dragFolderToSelf`, `grabItemAndHold`, and `dragItemOver` followed by `dropDraggedItemOn`. They drive `page.mouse`. A drag presses at the center of the item and moves 12px to pass the 8px activation distance, then waits for the drag preview (`drag-overlay-chip`) before going anywhere else: moves sent before dnd-kit starts the drag are lost, and the drop then lands on no target. If you raise the activation distance, update that first step. `dragItemOver` leaves the button down over a target, so the test waits for what hovering causes (a spring-loaded folder opening) before `dropDraggedItemOn`. `moveSuccessNotification` is the notification that contains "been moved". See [Testing](./08-testing.md) for how to run the suites.
