@@ -63,7 +63,7 @@ test('lists the published articles', async () => {
 ```
 
 The cli suite has no `helpers.ts`. Replace the `../helpers` import with the lines below, name the
-app `cli-<domain>-${worker}`, and call the server with `fetch`, which needs no helper:
+app `cli-<domain>-${worker}`, and call the server with `fetch` and read its body:
 
 ```ts
 import { appPort } from '@strapi/tests-shared';
@@ -76,6 +76,8 @@ const port = appPort('cli', worker - 1);
 const res = await fetch(`${server.url}/api/articles`, {
   headers: { authorization: `Bearer ${token}` },
 });
+// fetch gives a stream: read the body, then assert on `body.data`, not `res.body.data`.
+const body = await res.json();
 ```
 
 No helper runs a CLI command yet. Start it with `node:child_process` in `app.dir`, with
