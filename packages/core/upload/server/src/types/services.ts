@@ -442,8 +442,12 @@ export type ProviderService = {
  * defaults to the responsive image sizes when it is not set.
  */
 export type UploadConfig = Omit<Config, 'providerOptions'> & {
-  /** `localServer` holds the `koa-static` options of the local provider's files route. */
-  providerOptions: Record<string, unknown> & { localServer?: Record<string, unknown> };
+  /**
+   * `localServer` holds the `koa-static` options of the local provider's files route. Absent when
+   * the application does not set it: the defaults have none, and `register` passes `{}` to the
+   * provider without storing it.
+   */
+  providerOptions?: Record<string, unknown> & { localServer?: Record<string, unknown> };
   enabled: boolean;
   sizeLimit: number;
   breakpoints?: Record<string, number>;
