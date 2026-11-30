@@ -1175,6 +1175,7 @@
   "history.sidebar.title": "版本",
   "history.sidebar.version-card.aria-label": "版本卡",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { 由 {author}}}{isCurrent, select, true { <b>(当前)</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(当前)</b>} other {}}",
   "history.sidebar.show-newer": "显示更新的版本",
   "history.sidebar.show-older": "显示旧版本",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}，位于 {locale}} other {{subtitle}}}",

@@ -324,6 +324,7 @@
   "history.sidebar.title": "Verzie",
   "history.sidebar.version-card.aria-label": "Karta verzie",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { od {author}}}{isCurrent, select, true { <b>(aktuálna)</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(aktuálna)</b>} other {}}",
   "history.sidebar.show-newer": "Zobraziť novšie verzie",
   "history.sidebar.show-older": "Zobraziť staršie verzie",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}, v {locale}} other {{subtitle}}}",

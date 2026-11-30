@@ -314,6 +314,7 @@
   "history.sidebar.title": "Verze",
   "history.sidebar.version-card.aria-label": "Karta verze",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { od {author}}}{isCurrent, select, true { <b>(aktuální)</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(aktuální)</b>} other {}}",
   "history.sidebar.show-newer": "Zobrazit novější verze",
   "history.sidebar.show-older": "Zobrazit starší verze",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}, v {locale}} other {{subtitle}}}",

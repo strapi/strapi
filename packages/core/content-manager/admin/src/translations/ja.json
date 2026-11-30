@@ -274,6 +274,7 @@
   "history.sidebar.title": "バージョン",
   "history.sidebar.version-card.aria-label": "バージョンカード",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { by {author}}}{isCurrent, select, true { <b>（現在）</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>（現在）</b>} other {}}",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}、{locale}} other {{subtitle}}}",
   "link-to-ctb": "モデルを編集",
   "listView.validation.errors.message": "公開前にすべてのフィールドが有効であることを確認してください（必須フィールド、文字数制限など）",

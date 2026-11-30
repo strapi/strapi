@@ -312,6 +312,7 @@
   "history.sidebar.title": "Útgáfur",
   "history.sidebar.version-card.aria-label": "Útgáfuspjald",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { af {author}}}{isCurrent, select, true { <b>(núverandi)</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(núverandi)</b>} other {}}",
   "history.sidebar.show-newer": "Sýna nýrri útgáfur",
   "history.sidebar.show-older": "Sýna eldri útgáfur",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}, á {locale}} other {{subtitle}}}",
