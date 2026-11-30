@@ -105,4 +105,7 @@ export type ReturnsThisChecks = [
   Expect<Equal<ReturnType<ReturnsThisObject['ping']>, Promise<'pong'>>>,
   Expect<Equal<ReturnType<ReturnsThisObject['latest']>, Promise<unknown>>>,
   Expect<Equal<ReturnType<ServiceReturnsThis['ping']>, Promise<'pong'>>>,
+  // A sibling read through `this` in a returned value is `unknown`, not `any`: its type is not
+  // known yet when `this` is resolved. Annotate the method's return type to keep it.
+  Expect<Equal<ReturnType<ServiceReturnsThis['latest']>, Promise<unknown>>>,
 ];
