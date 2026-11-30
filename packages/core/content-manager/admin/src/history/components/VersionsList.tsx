@@ -25,6 +25,10 @@ const BlueText = (children: React.ReactNode) => (
   </Typography>
 );
 
+const BlueTitleText = (children: React.ReactNode) => (
+  <Typography textColor="primary600">{children}</Typography>
+);
+
 /* -------------------------------------------------------------------------------------------------
  * TruncatedName
  * -----------------------------------------------------------------------------------------------*/
@@ -307,7 +311,7 @@ const VersionCard = ({ version, isCurrent }: VersionCardProps) => {
                 minute: '2-digit',
               }),
               isCurrent,
-              b: BlueText,
+              b: BlueTitleText,
             }
           )}
         </Typography>
