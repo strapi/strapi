@@ -3,8 +3,9 @@
  *
  * The upload plugin `require`s the configured provider module, calls its `init` with the
  * `providerOptions` of the upload config, and checks the result: it throws without `delete`, or
- * without both `upload` and `uploadStream`. It then wraps each member of the result in an async
- * function, so `strapi.plugin('upload').provider` is not the object `init` returns.
+ * without both `upload` and `uploadStream`. It then wraps each member of the result that is a
+ * function in an async function and ignores the other members, so
+ * `strapi.plugin('upload').provider` is not the object `init` returns.
  *
  * The members use method syntax, so their parameters are checked bivariantly: a provider can
  * declare its own, narrower file and options types, as the published providers do.
