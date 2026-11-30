@@ -16,7 +16,7 @@ packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-c
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
-tests/               # Integration, E2E, and CLI test infrastructure
+tests/               # Integration and E2E test infrastructure
 tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
                      #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
                      #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
@@ -159,12 +159,12 @@ yarn test:api -u             # update snapshots
 
 ### CLI tests
 
-CLI tests live in `tests/cli/`.
+CLI tests live in `tests-next/cli/` (Vitest, `*.cli-test.ts`). Run `yarn build` first: the generated apps run the workspace packages from their `dist`.
 
 ```bash
-yarn test:cli
-yarn test:cli:debug          # with debug output
-yarn test:cli:update         # update snapshots
+yarn nx run @strapi/tests-cli:test                            # SQLite
+TESTS_DATABASE=postgres yarn nx run @strapi/tests-cli:test
+TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 ```
 
 ### E2E tests (Playwright)
@@ -222,6 +222,9 @@ Use `yarn commit` for an interactive prompt. Run `yarn version:check` if you've 
 
 - Import types from `@strapi/types` — extend or improve them rather than duplicating locally.
 - Never use `any` when a proper type exists or can be reasonably defined. Prefer `unknown` otherwise.
+- Type entity identifiers with `Data.ID` (numeric/db `id`) and `Data.DocumentID` (`documentId`) from `import type { Data } from '@strapi/types'` — never raw `string`, `number` or `string | number`. A value that can be either is `Data.ID | Data.DocumentID`. They may become branded types later, so raw primitives would break.
+- Type schema uids with `UID.ContentType` (content types), `UID.Component` (components) and `UID.Schema` (either) from `import type { UID } from '@strapi/types'`; use `UID.CollectionType` / `UID.SingleType` only when the kind matters — never raw `string`, except in the packages `@strapi/types` itself depends on (`@strapi/utils`, `@strapi/database`, `@strapi/logger`, `@strapi/permissions`; see its `package.json`), which can't import it without a cycle. Uids that may not be registered yet (e.g. in the Content-Type Builder) are `Internal.UID.*`.
+- Give uids and ids their type where the value comes from — annotate params, fields and test fixtures (`const uid: UID.ContentType = 'api::article.article'`) — instead of casting with `as UID.*` / `as Data.ID`. For request params, annotate the destructure at the controller boundary (`const { model }: { model: UID.ContentType } = ctx.params`) rather than casting; the annotation is not a runtime check, so still resolve the uid and fail when it is unknown (as `packages/core/content-manager/server/src/middlewares/routing.ts` does with a 404). Cast only other values from outside the type system: request bodies, DB rows (morph `type` columns, lifecycle `event.model.uid`), stored JSON, and callbacks typed as `string` in the packages above. Existing casts in the codebase are not a precedent.
 - Run `yarn test:ts` before pushing.
 
 ### Linting & Formatting
