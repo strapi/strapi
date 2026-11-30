@@ -6,6 +6,7 @@ import {
   reducer,
   generateCreateUrl,
   getFullPageUrl,
+  getGoToEntryUrl,
   isSameDocument,
   prefillParentRelation,
   RelationModalFormBody,
@@ -517,6 +518,12 @@ describe('relation edit view URLs', () => {
     );
   });
 
+  it('ignore a plugins value that is not an object', () => {
+    expect(getFullPageUrl(article('en'), 'foo' as unknown as Record<string, unknown>)).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en'
+    );
+  });
+
   it('stay as before without plugin params', () => {
     expect(getFullPageUrl(article('en'), { i18n: { locale: 'en' } })).toBe(
       '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en'
@@ -536,10 +543,63 @@ describe('isSameDocument', () => {
     expect(isSameDocument({ ...root, params: { locale: 'en' } }, root)).toBe(true);
   });
 
+  it('matches a page without i18n (no locale) and a document with a null locale', () => {
+    expect(isSameDocument({ ...root, params: {} }, { ...root, params: { locale: null } })).toBe(
+      true
+    );
+  });
+
   it('does not match another locale, document or model', () => {
     expect(isSameDocument({ ...root, params: { locale: 'fr' } }, root)).toBe(false);
     expect(isSameDocument({ ...root, documentId: 'def' }, root)).toBe(false);
     expect(isSameDocument({ ...root, model: 'api::author.author' }, root)).toBe(false);
+  });
+});
+
+describe('getGoToEntryUrl', () => {
+  const root: DocumentMeta = {
+    documentId: 'abc',
+    model: 'api::article.article',
+    collectionType: 'collection-types',
+    params: { locale: 'en' },
+  };
+  const plugins = { i18n: { locale: 'en' }, spaces: { space: 'fr' } };
+
+  it('is null for the document the page already shows, so the modal only closes', () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: root,
+        rootDocumentMeta: root,
+        isCreating: false,
+        plugins,
+      })
+    ).toBeNull();
+  });
+
+  it('leads to another document, even one whose id starts like the page one', () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: { ...root, documentId: 'abcd' },
+        rootDocumentMeta: root,
+        isCreating: false,
+        plugins,
+      })
+    ).toBe(
+      '/content-manager/collection-types/api::article.article/abcd?plugins[i18n][locale]=en&plugins[spaces][space]=fr'
+    );
+  });
+
+  it("leads to the create page for a new document of the page's own model", () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: { ...root, documentId: '' },
+        rootDocumentMeta: root,
+        isCreating: true,
+        plugins,
+      })
+    ).toBe(
+      '/content-manager/collection-types/api::article.article/create?plugins[i18n][locale]=en&plugins[spaces][space]=fr'
+    );
   });
 });
 

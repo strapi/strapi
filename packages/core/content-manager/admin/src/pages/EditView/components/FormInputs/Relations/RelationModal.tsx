@@ -38,7 +38,7 @@ import { type DocumentMeta } from '../../../../../hooks/useDocumentContext';
 import { useDocumentLayout } from '../../../../../hooks/useDocumentLayout';
 import { useLazyGetDocumentQuery } from '../../../../../services/documents';
 import { buildValidParams } from '../../../../../utils/api';
-import { setIn } from '../../../../../utils/objects';
+import { isObject, setIn } from '../../../../../utils/objects';
 import { createYupSchema } from '../../../../../utils/validation';
 import { DocumentActionButton } from '../../../components/DocumentActions';
 import { DocumentStatus } from '../../DocumentStatus';
@@ -70,8 +70,9 @@ type PluginsQuery = Record<string, unknown> | undefined;
  */
 const getRelationQueryString = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
   const locale = currentDocumentMeta.params?.locale;
+  // Keys are plugin and param names, so only values need encoding
   const query = stringify(
-    { plugins: { ...plugins, i18n: locale ? { locale } : undefined } },
+    { plugins: { ...(isObject(plugins) ? plugins : {}), i18n: locale ? { locale } : undefined } },
     { encodeValuesOnly: true }
   );
 
@@ -469,6 +470,32 @@ const generateCreateUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQu
 };
 
 /**
+ * Where "Go to entry" leads from the modal: the edit view of the document, or null when the page
+ * already shows it, where closing the modal is enough.
+ */
+const getGoToEntryUrl = ({
+  currentDocumentMeta,
+  rootDocumentMeta,
+  isCreating,
+  plugins,
+}: {
+  currentDocumentMeta: DocumentMeta;
+  rootDocumentMeta: DocumentMeta;
+  isCreating: boolean;
+  plugins: PluginsQuery;
+}) => {
+  if (isCreating) {
+    return generateCreateUrl(currentDocumentMeta, plugins);
+  }
+
+  if (isSameDocument(currentDocumentMeta, rootDocumentMeta)) {
+    return null;
+  }
+
+  return getFullPageUrl(currentDocumentMeta, plugins);
+};
+
+/**
  * Pre-fill the inverse relation with the parent that opened create-on-the-fly.
  * One-way relations have no inverse; unsaved parents have no documentId.
  */
@@ -652,15 +679,24 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
               </Flex>
               <IconButton
                 onClick={() => {
+                  const goToEntryUrl = getGoToEntryUrl({
+                    currentDocumentMeta,
+                    rootDocumentMeta,
+                    isCreating,
+                    plugins: query.plugins,
+                  });
+
+                  if (goToEntryUrl === null) {
+                    // The page already shows this document: close the modal as its close button does
+                    dispatch({ type: 'CLOSE_MODAL', payload: { shouldBypassConfirmation: false } });
+                    return;
+                  }
+
                   dispatch({
                     type: 'GO_FULL_PAGE',
                   });
                   if (!state.hasUnsavedChanges) {
-                    if (isCreating) {
-                      navigate(generateCreateUrl(currentDocumentMeta, query.plugins));
-                    } else {
-                      navigate(getFullPageUrl(currentDocumentMeta, query.plugins));
-                    }
+                    navigate(goToEntryUrl);
                   }
                 }}
                 variant="tertiary"
@@ -748,12 +784,17 @@ const RelationModalBody = () => {
   };
 
   const handleRedirection = () => {
-    if (!isCreating && isSameDocument(currentDocumentMeta, rootDocumentMeta)) {
+    const goToEntryUrl = getGoToEntryUrl({
+      currentDocumentMeta,
+      rootDocumentMeta,
+      isCreating,
+      plugins: query.plugins,
+    });
+
+    if (goToEntryUrl === null) {
       handleCloseModal(true);
-    } else if (isCreating) {
-      navigate(generateCreateUrl(currentDocumentMeta, query.plugins));
     } else {
-      navigate(getFullPageUrl(currentDocumentMeta, query.plugins));
+      navigate(goToEntryUrl);
     }
   };
 
@@ -1075,6 +1116,7 @@ export {
   isAnyRelationModalOpen,
   getFullPageUrl,
   generateCreateUrl,
+  getGoToEntryUrl,
   isSameDocument,
   prefillParentRelation,
   RelationModalFormBody,
