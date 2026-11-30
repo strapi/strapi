@@ -196,7 +196,8 @@ class Strapi extends Container implements Core.Strapi {
     return this.get('fs');
   }
 
-  get server(): Modules.Server.Server {
+  /** Typed as `Core.Strapi['server']`: with strict types, the router follows `Modules.Server`. */
+  get server(): Core.Strapi['server'] {
     return this.get('server');
   }
 
