@@ -1011,7 +1011,9 @@ jobs:
   #
   # Editions (RFC D6, tests-next/README.md "Edition"): each suite runs in full as CE, plus an EE
   # leg (STRAPI_TEST_EDITION=ee with the license secret). The ui EE leg replays the `@ee` and
-  # `@smoke` tests only (playwright.config.ts); the api and cli EE legs run on SQLite only.
+  # `@smoke` tests only (playwright.config.ts). The api EE legs run on all three databases, like
+  # the legacy `[EE] API Integration` jobs (review workflows is EE only); the cli EE leg runs on
+  # SQLite only.
   # The EE legs need the license secret. On pull requests only local branches have it
   # (is_local, which is false on every other event), so pushes always run them. Fork and
   # Dependabot PRs get no EE leg: the suites fail an EE run without a license rather than test
@@ -1073,8 +1075,8 @@ jobs:
       matrix:
         edition: [ce]
         database: [sqlite, postgres, mysql]
-        # The EE leg, on SQLite only, where the license secret is available (see tests_next_ui).
-        include: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '[{"edition":"ee","database":"sqlite"}]' || '[]') }}
+        # The EE legs, one per database, where the license secret is available (see tests_next_ui).
+        include: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '[{"edition":"ee","database":"sqlite"},{"edition":"ee","database":"postgres"},{"edition":"ee","database":"mysql"}]' || '[]') }}
     # Same images as the API integration jobs. A service whose image is empty doesn't start, so
     # each matrix entry starts only its own database. Credentials match the TESTS_DATABASE_*
     # defaults (tests-next/shared/src/db/database.ts): the suites create and drop a database per
