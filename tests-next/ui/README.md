@@ -369,8 +369,10 @@ cookie, the access token in localStorage, and the guided tour turned off, `GUIDE
 snapshot, so every reset keeps them. A test that logs out or logs in again only changes the
 database until the next reset.
 
-Only [`tests/auth/login.ui-test.ts`](./tests/auth/login.ui-test.ts) drives the login form
-(`role: null`). Use the `baseURL` (the worker's server) for navigation: `page.goto('/admin')`.
+Only the tests of the login itself drive the login form (`role: null`):
+[`tests/auth/login.ui-test.ts`](./tests/auth/login.ui-test.ts) (suite self-test) and the admin
+login, sign-up and session specs in [`tests/admin`](./tests/admin). Use the `baseURL` (the
+worker's server) for navigation: `page.goto('/admin')`.
 
 ### Another user in the same test
 

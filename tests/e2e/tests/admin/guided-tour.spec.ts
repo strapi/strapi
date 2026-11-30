@@ -1,3 +1,6 @@
+// Stays in the legacy suite: it saves a content type in the Content-Type Builder (server restart),
+// which the ui suite doesn't support yet. CMS-1978 (ctb) will move it. The overview test moved to
+// tests-next/ui/tests/admin/guided-tour.ui-test.ts.
 import { test, expect } from '../../../fixtures';
 import { sharedSetup } from '../../../utils/setup';
 import { STRAPI_GUIDED_TOUR_CONFIG, setGuidedTourLocalStorage } from '../../../utils/global-setup';
@@ -31,16 +34,6 @@ describeOnCondition(edition !== 'EE')('Guided tour', () => {
       importData: 'with-admin',
       resetAlways: true,
     });
-  });
-
-  test('should be greeted with the Guided Tour Overview', async ({ page }) => {
-    await expect(page.getByRole('heading', { name: 'Discover your application!' })).toBeVisible();
-    await expect(page.getByRole('listitem', { name: 'Create your schema' })).toBeVisible();
-    await expect(page.getByRole('listitem', { name: 'Create and publish content' })).toBeVisible();
-    await expect(page.getByRole('listitem', { name: 'Copy an API token' })).toBeVisible();
-    await expect(
-      page.getByRole('listitem', { name: 'Deploy your application to Strapi Cloud' })
-    ).toBeVisible();
   });
 
   test('should start and complete each tour', async ({ page }) => {
