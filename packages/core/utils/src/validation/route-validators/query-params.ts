@@ -53,8 +53,8 @@ const queryInteger = (schema: z.ZodNumber) => {
   }, schema);
 };
 
-const TRUTHY_QUERY_VALUES: unknown[] = ['true', 't', '1'];
-const FALSY_QUERY_VALUES: unknown[] = ['false', 'f', '0'];
+const TRUTHY_QUERY_VALUES = new Set<unknown>(['true', 't', '1']);
+const FALSY_QUERY_VALUES = new Set<unknown>(['false', 'f', '0']);
 
 /**
  * Converts the string booleans the runtime accepts (see the core-api pagination service) to a
@@ -62,11 +62,11 @@ const FALSY_QUERY_VALUES: unknown[] = ['false', 'f', '0'];
  */
 const queryBoolean = (schema: z.ZodBoolean) => {
   return z.preprocess((value) => {
-    if (TRUTHY_QUERY_VALUES.includes(value) === true) {
+    if (TRUTHY_QUERY_VALUES.has(value) === true) {
       return true;
     }
 
-    if (FALSY_QUERY_VALUES.includes(value) === true) {
+    if (FALSY_QUERY_VALUES.has(value) === true) {
       return false;
     }
 
