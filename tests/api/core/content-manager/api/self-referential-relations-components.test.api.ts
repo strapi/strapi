@@ -269,6 +269,32 @@ describe('CM API - Self-referential relations inside components with Draft & Pub
     expect(republished.link.page?.id).toBe(republished.id);
   });
 
+  test('Republishing succeeds when a linked component also targets the published version of its own entry', async () => {
+    const home = await createPage('Home');
+
+    await updatePage(home, {
+      title: 'Home',
+      link: { label: 'Self', pages: { connect: [{ documentId: home }] } },
+    });
+    await runAction(home, 'publish');
+
+    // A raw id connect (or data left by older versions) can link the draft component to the
+    // published version of its own entry
+    const published = await getPage(home, 'published');
+    const draft = await getPage(home, 'draft');
+    const { joinTable } = strapi.db.metadata.get('default.page-link').attributes.pages;
+
+    await strapi.db.getConnection(joinTable.name).insert({
+      [joinTable.joinColumn.name]: draft.link.id,
+      [joinTable.inverseJoinColumn.name]: published.id,
+    });
+
+    await runAction(home, 'publish');
+
+    const republished = await getPage(home, 'published');
+    expect(republished.link.pages.map((relation: any) => relation.id)).toEqual([republished.id]);
+  });
+
   test('A component relation to its own entry is kept on discard draft', async () => {
     const home = await createPage('Home');
 

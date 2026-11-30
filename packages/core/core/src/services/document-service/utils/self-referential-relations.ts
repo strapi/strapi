@@ -512,7 +512,10 @@ const sync = async (
           const newSourceId = remap.source
             ? mapSourceId(relation[sourceColumn])
             : relation[sourceColumn];
-          const newTargetId = remap.target ? idMapping[oldTargetId] : relation[targetColumn];
+          // A target kept as is can still be one of the replaced versions, which are deleted
+          const newTargetId = remap.target
+            ? idMapping[oldTargetId]
+            : (idMapping[oldTargetId] ?? relation[targetColumn]);
 
           // Any side being remapped must resolve to a new entry.
           if (newSourceId == null || newTargetId == null) return null;
