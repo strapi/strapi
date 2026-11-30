@@ -20,9 +20,26 @@ export type RegisteredRecord<TEntries, TFallback> = [keyof TEntries] extends [ne
  * Whether a policy or middleware reference may omit the config. Runtime passes `{}` when it does, by
  * name alone or as `{ name }`, so a config that accepts `undefined` or `{}` is optional: a config
  * whose fields are all optional counts as optional.
+ *
+ * Without `strictNullChecks`, `undefined` is assignable to every type, so only a config that is
+ * `undefined` itself, or that accepts `{}`, is optional. A config that also accepts `undefined`,
+ * such as `{ header: string } | undefined`, is then required: the program cannot tell it apart.
  */
-export type IsOptionalReferenceConfig<TConfig> = [undefined] extends [TConfig]
-  ? true
-  : [Record<never, never>] extends [TConfig]
+export type IsOptionalReferenceConfig<TConfig> =
+  AcceptsUndefined<TConfig> extends true
+    ? true
+    : [Record<never, never>] extends [TConfig]
+      ? true
+      : false;
+
+/**
+ * Whether `TConfig` accepts `undefined`. Without `strictNullChecks` (`null extends string`),
+ * `undefined` is assignable to every type: only `undefined` itself counts.
+ */
+type AcceptsUndefined<TConfig> = null extends string
+  ? [TConfig] extends [undefined]
+    ? true
+    : false
+  : [undefined] extends [TConfig]
     ? true
     : false;
