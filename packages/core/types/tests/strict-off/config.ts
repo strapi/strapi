@@ -89,6 +89,9 @@ type PreviewStatusChecks = [
       string | undefined
     >
   >,
+  Expect<
+    Equal<Parameters<NonNullable<Core.Config.Admin['preview']>['config']['handler']>[0], string>
+  >,
 ];
 declare const previewStatusChecks: PreviewStatusChecks;
 previewStatusChecks satisfies unknown;

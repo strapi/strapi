@@ -318,6 +318,11 @@ previewParams.status satisfies 'draft' | 'published' | undefined;
 // @ts-expect-error Other status strings are rejected by the preview URL validation.
 const otherPreviewStatus: typeof previewParams.status = 'modified';
 otherPreviewStatus satisfies unknown;
+// The preview URL validation rejects any model that is not a content type.
+declare const previewUid: Parameters<
+  NonNullable<Core.Config.Admin['preview']>['config']['handler']
+>[0];
+strapi.documents(previewUid) satisfies unknown;
 
 // API modules read `api::<name>` config, like `strapi.config.get('api::<name>')`.
 const apiLimit = strapi.api('config-lab').config('limit');
