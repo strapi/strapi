@@ -112,19 +112,6 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
   const isBuiltInQueryField = (fieldName: string) =>
     builtInQueryFields.has(fieldName) || fieldName.endsWith('_connection');
 
-  const buildBaseSchema = ({ registry }: { registry: TypeRegistry }): GraphQLSchema => {
-    // A schema built with only the registry's own types, before any extension-registered
-    // types/typeDefs/schemas are merged in
-    const baseSchema = makeSchema({ types: [registry.definitions] });
-
-    // Capture the built-in (shadow CRUD) query fields so isBuiltInQueryField
-    // can tell shadow CRUD fields apart from custom extension resolvers.
-    const shadowCRUDQueryFields = baseSchema.getQueryType()?.getFields() ?? {};
-    builtInQueryFields = new Set(Object.keys(shadowCRUDQueryFields));
-
-    return baseSchema;
-  };
-
   const buildMergedSchema = ({
     registry,
     baseSchema,
@@ -152,6 +139,19 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       // `baseSchema`), the resolvers of the Nexus schema win for the fields Strapi defines.
       schemas: [...schemas, nexusSchema],
     });
+  };
+
+  const buildBaseSchema = ({ registry }: { registry: TypeRegistry }): GraphQLSchema => {
+    // A schema built with only the registry's own types, before any extension-registered
+    // types/typeDefs/schemas are merged in
+    const baseSchema = makeSchema({ types: [registry.definitions] });
+
+    // Capture the built-in (shadow CRUD) query fields so isBuiltInQueryField
+    // can tell shadow CRUD fields apart from custom extension resolvers.
+    const shadowCRUDQueryFields = baseSchema.getQueryType()?.getFields() ?? {};
+    builtInQueryFields = new Set(Object.keys(shadowCRUDQueryFields));
+
+    return baseSchema;
   };
 
   const shadowCRUD = () => {
