@@ -30,7 +30,17 @@ const lateAddWarning = (uid: string) =>
   `[strapi] Content type "${uid}" was registered after Strapi built the database models at the start of the bootstrap phase: the registry lists it, but the database does not know it, so Strapi creates no table for it and its queries throw "Model ${uid} not found". Register it from a register function.`;
 
 const lateExtendWarning = (uid: string) =>
-  `[strapi] Change to content type "${uid}" was registered after Strapi built the database models at the start of the bootstrap phase: the registry has the changed schema, but the database keeps the previous one, so Strapi creates no column for a new attribute and queries that use it fail. Register it from a register function.`;
+  `[strapi] Attribute or index change made by contentTypes.extend("${uid}") was registered after Strapi built the database models at the start of the bootstrap phase: the registry has the changed schema, but the database keeps the previous one, so Strapi applies no column or index change and queries that rely on it fail. Register it from a register function.`;
+
+const setDescription = (schema: any) => {
+  schema.info.description = 'Articles';
+  return schema;
+};
+
+const addIndex = (schema: any) => {
+  schema.indexes = [{ name: 'articles_title_idx', columns: ['title'] }];
+  return schema;
+};
 
 describe('Content types registry', () => {
   beforeEach(() => {
@@ -97,6 +107,30 @@ describe('Content types registry', () => {
       contentTypes.extend('api::article.article', addTag);
 
       expect(contentTypes.get('api::article.article').attributes.tag).toEqual({ type: 'string' });
+      expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+      expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
+    });
+
+    test('does not warn on an extend that changes no attribute or index', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+
+      contentTypes.add('api::article', { article: definition('article') });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', setDescription);
+
+      expect(contentTypes.get('api::article.article').info.description).toBe('Articles');
+      expect(strapi.log.warn).not.toHaveBeenCalled();
+    });
+
+    test('warns on an extend that changes the indexes', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+
+      contentTypes.add('api::article', { article: definition('article') });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', addIndex);
+
       expect(strapi.log.warn).toHaveBeenCalledTimes(1);
       expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
     });
