@@ -64,8 +64,8 @@
   "dependencies": {
     "@reduxjs/toolkit": "1.9.7",
     "@strapi/admin": "5.65.0",
-    "@strapi/design-system": "2.4.0",
-    "@strapi/icons": "2.4.0",
+    "@strapi/design-system": "2.5.0",
+    "@strapi/icons": "2.5.0",
     "@strapi/utils": "5.65.0",
     "bcryptjs": "2.4.3",
     "cheerio": "^1.2.0",
