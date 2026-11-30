@@ -103,21 +103,6 @@ const STATUS_BADGE: Record<License['licenseStatus'], StatusBadge> = {
   },
 };
 
-/**
- * Absolute dates spell the month out ("July 2, 2027" in English, "2 juillet 2027" in French), so
- * they read naturally and stay unambiguous in every locale (a numeric `03/04` could be either
- * March 4th or April 3rd). Relative values, like the last license check, stay relative per the
- * design.
- */
-const ABSOLUTE_DATE_FORMAT: Intl.DateTimeFormatOptions = {
-  year: 'numeric',
-  month: 'long',
-  day: 'numeric',
-  // UTC, not the local calendar: license dates are UTC-midnight instants, which the local
-  // calendar turns into the previous day anywhere west of UTC.
-  timeZone: 'UTC',
-};
-
 const LicenseInfoEE = () => {
   const { formatMessage, formatRelativeTime, formatDate } = useIntl();
   const { license, isLoading, isError } = useLicenseLimits();
@@ -204,10 +189,20 @@ const LicenseInfoEE = () => {
     return formatRelativeTime(Math.round(diffMs / (60 * 60 * 1000)), 'hour', { numeric: 'auto' });
   };
 
+  /**
+   * Absolute dates spell the month out ("July 2, 2027" in English, "2 juillet 2027" in French), so
+   * they read naturally and stay unambiguous in every locale (a numeric `03/04` could be either
+   * March 4th or April 3rd). Relative values, like the last license check, stay relative per the
+   * design.
+   */
   const formatAbsoluteDate = (value: string | number): string => {
     const date = new Date(value);
 
-    return Number.isNaN(date.getTime()) ? '' : formatDate(date, ABSOLUTE_DATE_FORMAT);
+    return Number.isNaN(date.getTime())
+      ? ''
+      : // UTC, not the local calendar: license dates are UTC-midnight instants, which the local
+        // calendar turns into the previous day anywhere west of UTC.
+        formatDate(date, { dateStyle: 'long', timeZone: 'UTC' });
   };
 
   const currentPlanValue = licenseMode === 'offline' ? `${licensedPlan} - offline` : licensedPlan;
