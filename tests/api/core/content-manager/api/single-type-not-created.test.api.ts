@@ -41,7 +41,7 @@ describe('CM API - single type nobody created yet', () => {
       actions.map((action) => ({
         action: `plugin::content-manager.explorer.${action}`,
         subject: SINGLE_TYPE,
-        fields: ['title'],
+        properties: { fields: ['title'] },
       }))
     );
 

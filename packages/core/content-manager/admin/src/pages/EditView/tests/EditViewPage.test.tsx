@@ -242,6 +242,38 @@ describe('EditViewPage | a single type nobody created yet', () => {
     expect(screen.queryByText('This entry has not been created yet.')).not.toBeInTheDocument();
   });
 
+  it('opens the form for a user who can create it only in another locale', async () => {
+    // The i18n RBAC middleware leaves only the current locale's permissions to the checks
+    server.use(
+      http.post('/admin/permissions/check', async ({ request }) => {
+        const { permissions } = (await request.json()) as { permissions: unknown[] };
+
+        return HttpResponse.json({ data: permissions.map(() => false) });
+      })
+    );
+
+    render(
+      <Routes>
+        <Route path="/content-manager/:collectionType/:slug" element={<ProtectedEditViewPage />} />
+      </Routes>,
+      {
+        initialEntries: [`/content-manager/single-types/${SINGLE_TYPE}?plugins[i18n][locale]=en`],
+        providerOptions: {
+          permissions: () => [
+            ...singleTypePermissions(['read', 'update']),
+            {
+              ...singleTypePermissions(['create'])[0],
+              properties: { fields: ['title'], locales: ['fr'] },
+            },
+          ],
+        },
+      }
+    );
+
+    expect(await screen.findByRole('tab', { name: /draft/i })).toBeInTheDocument();
+    expect(screen.queryByText('This entry has not been created yet.')).not.toBeInTheDocument();
+  });
+
   it('shows the empty state when the create permission covers no field, as the server ignores it', async () => {
     render(
       <Routes>

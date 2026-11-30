@@ -10,7 +10,9 @@ import { createUtils } from 'api-tests/utils';
  * row holds the status `develop` answers and the one this branch answers: they only differ when
  * nobody created the entry and the user can read it but not create it (403 -> 404).
  *
- * Set `MATRIX_RECORD=<file>` to write the answers to a file instead of asserting them.
+ * Set `MATRIX_RECORD=<file>` to write the answers to a file instead of asserting them. The
+ * `develop` column is that recording, kept as a reference: the requests assert the branch column,
+ * and a check on the table itself keeps the differences to the intended rows.
  */
 const SINGLE_TYPE: UID.SingleType = 'api::matrix-homepage.matrix-homepage';
 const URL = `/content-manager/single-types/${SINGLE_TYPE}`;
@@ -27,7 +29,7 @@ const singleType = {
   },
 };
 
-type User = 'creator' | 'reader' | 'frReader' | 'noRead';
+type User = 'creator' | 'frCreator' | 'reader' | 'frReader' | 'noRead';
 type State = 'none' | 'enDraft' | 'enPublished';
 
 const QUERIES = [
@@ -42,10 +44,37 @@ const QUERIES = [
 /**
  * [develop, branch] statuses, recorded with `MATRIX_RECORD` on each controller. The only
  * differences are the `none` rows of `reader` and `frReader` with a valid status: 403 on
- * develop, 404 here. `status=bogus` is refused (400) before, as on develop.
+ * develop, 404 here. `status=bogus` is refused (400) before, as on develop. `frCreator` answers
+ * like `creator` on both: the server checks create on the model, not on the locale.
  */
 const EXPECTED: Record<User, Record<State, Record<(typeof QUERIES)[number], [number, number]>>> = {
   creator: {
+    none: {
+      '': [404, 404],
+      '?locale=fr': [404, 404],
+      '?locale=xx': [404, 404],
+      '?status=published': [404, 404],
+      '?status=bogus': [400, 400],
+      '?locale=en&status=draft': [404, 404],
+    },
+    enDraft: {
+      '': [200, 200],
+      '?locale=fr': [200, 200],
+      '?locale=xx': [200, 200],
+      '?status=published': [200, 200],
+      '?status=bogus': [400, 400],
+      '?locale=en&status=draft': [200, 200],
+    },
+    enPublished: {
+      '': [200, 200],
+      '?locale=fr': [200, 200],
+      '?locale=xx': [200, 200],
+      '?status=published': [200, 200],
+      '?status=bogus': [400, 400],
+      '?locale=en&status=draft': [200, 200],
+    },
+  },
+  frCreator: {
     none: {
       '': [404, 404],
       '?locale=fr': [404, 404],
@@ -151,7 +180,7 @@ const EXPECTED: Record<User, Record<State, Record<(typeof QUERIES)[number], [num
   },
 };
 
-const USERS: User[] = ['creator', 'reader', 'frReader', 'noRead'];
+const USERS: User[] = ['creator', 'frCreator', 'reader', 'frReader', 'noRead'];
 const STATES: State[] = ['none', 'enDraft', 'enPublished'];
 const CASES = USERS.flatMap((user) =>
   STATES.flatMap((state) => QUERIES.map((query) => [user, state, query] as const))
@@ -224,6 +253,11 @@ describe('CM API - single type find, every user, state and query', () => {
     await strapi.plugin('i18n').service('locales').create({ code: 'fr', name: 'French' });
 
     rq.creator = await createUser('creator', [{ action: 'read' }, { action: 'create' }]);
+    // Reads both locales, creates only in `fr`: the admin keeps its form and locale picker
+    rq.frCreator = await createUser('frCreator', [
+      { action: 'read' },
+      { action: 'create', locales: ['fr'] },
+    ]);
     rq.reader = await createUser('reader', [{ action: 'read' }]);
     rq.frReader = await createUser('frReader', [{ action: 'read', locales: ['fr'] }]);
     rq.noRead = await createUser('noRead', [{ action: 'update' }]);
@@ -252,5 +286,19 @@ describe('CM API - single type find, every user, state and query', () => {
     }
 
     expect(res.statusCode).toBe(EXPECTED[user][state][query][1]);
+  });
+
+  test('differs from develop only for readers who cannot create an entry nobody created', () => {
+    const changed = CASES.filter(([user, state, query]) => {
+      const [develop, branch] = EXPECTED[user][state][query];
+
+      return develop !== branch;
+    });
+
+    expect(changed).toHaveLength(10);
+    for (const [user, state, query] of changed) {
+      expect([user, state]).toEqual([expect.stringMatching(/^(reader|frReader)$/), 'none']);
+      expect(EXPECTED[user][state][query]).toEqual([403, 404]);
+    }
   });
 });

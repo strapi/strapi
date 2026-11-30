@@ -116,6 +116,8 @@ const EditViewPage = () => {
    * Any create permission on the model, whatever its locales or conditions, as the server checks it
    * (it ignores a permission on no field). `canCreate` only covers the current locale, so a user
    * who can create the entry in another locale keeps the form and its locale picker.
+   * One gap: the server drops a permission whose conditions are all false for this user, which
+   * still counts here. Such a user gets the form, and saving it answers 403.
    */
   const hasCreatePermission = useAuth('EditViewPage', (state) =>
     state.permissions.some(
