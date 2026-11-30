@@ -49,8 +49,9 @@ declare global {
     // eslint-disable-next-line @typescript-eslint/no-namespace
     namespace Registries {
       /**
-       * Set at bootstrap (`bootstrap.ts`). An application whose provider has other members declares
-       * its own type in `AppPluginProviders`, which takes precedence.
+       * Set at bootstrap (`bootstrap.ts`): `undefined` during `register`, although typed as set.
+       * An application whose provider has other members declares its own type in
+       * `AppPluginProviders`, which takes precedence.
        */
       interface PackagePluginProviders {
         email: EmailProvider;
