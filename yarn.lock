@@ -10833,7 +10833,6 @@ __metadata:
     "@types/jest": "npm:29.5.2"
     "@types/json-logic-js": "npm:2.0.8"
     "@types/koa": "npm:2.15.2"
-    "@types/koa__router": "npm:12.0.0"
     "@types/lodash": "npm:^4.14.191"
     "@types/node": "npm:22.20.0"
     "@types/semver": "npm:7.5.0"

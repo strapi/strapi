@@ -42,9 +42,18 @@ Strapi projects are using KoaJS to run the NodeJS server.
 
 ### `StrapiServer.router`
 
-- [<Type>@koa/router</Type>](https://github.com/ZijianHe/koa-router#router-)
+- <Type>Modules.Server.Router</Type>
 
-Strapi projects are using a dependency of KoaJS called @koa/router.
+The root router of the server, an instance of [`@koa/router`](https://github.com/koajs/router) 12.
+
+Its type is `Modules.Server.Router` from `@strapi/types`. `@koa/router` 12 ships no types, so Strapi writes the router types it exposes in [`packages/core/types/src/modules/server.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/types/src/modules/server.ts). They follow `@types/koa__router` 12.0.0, and an app does not need to install `@types/koa__router`. The same file types a route as `Modules.Server.RouterLayer` and a router middleware as `Modules.Server.RouterMiddleware`.
+
+```ts
+strapi.server.router.use('/articles/:id', async (ctx, next) => {
+  ctx.params.id; // string
+  await next();
+});
+```
 
 ### `StrapiServer.httpServer`
 
@@ -91,9 +100,9 @@ TODO
 
 ### `StrapiServer.listRoutes()`
 
-:::info
-TODO
-:::
+- Returns: <Type>Modules.Server.RouterLayer[]</Type>
+
+The routes of the root router. Call it after `mount()`, which copies the routes of each API into the root router.
 
 ### `StrapiServer.listen(...args)`
 

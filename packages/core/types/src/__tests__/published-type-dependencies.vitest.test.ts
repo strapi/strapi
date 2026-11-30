@@ -102,18 +102,10 @@ const toTypesPackageName = (packageName: string) =>
 const toTypeProvider = (packageName: string) =>
   shipsOwnTypes(packageName) === true ? packageName : toTypesPackageName(packageName);
 
-/**
- * Imports whose type provider stays a devDependency, so apps see those types as `any`.
- * `@koa/router` 12 ships no types, and `@types/koa__router` depends on `@types/koa: "*"`, which
- * package managers resolve to Koa 3 types next to the Koa 2 types of `@strapi/types`: the router
- * and Strapi middleware types then no longer match. Remove the entry once `@koa/router` ships its
- * own types (the test below fails when it does).
- */
-const devOnlyTypeImports = ['@koa/router'];
-
-const typeProviders = importedPackages
-  .filter((packageName) => devOnlyTypeImports.includes(packageName) === false)
-  .map((packageName) => [packageName, toTypeProvider(packageName)]);
+const typeProviders = importedPackages.map((packageName) => [
+  packageName,
+  toTypeProvider(packageName),
+]);
 
 describe('published type dependencies', () => {
   test('finds the packages imported by the published sources', () => {
@@ -134,16 +126,12 @@ describe('published type dependencies', () => {
     expect(Object.keys(manifest.devDependencies ?? {})).toContain(peer);
   });
 
-  test.each(devOnlyTypeImports)(
-    'types imported from %s still have a dev-only provider',
-    (packageName) => {
-      const typeProvider = toTypeProvider(packageName);
-
-      expect(typeProvider).not.toBe(packageName);
-      expect(Object.keys(manifest.devDependencies ?? {})).toContain(typeProvider);
-      expect(dependencies).not.toContain(typeProvider);
-    }
-  );
+  // `@koa/router` 12 ships no types, and `@types/koa__router` depends on `@types/koa: "*"`, which
+  // package managers resolve to Koa 3 types next to the Koa 2 types of `@strapi/types`. The router
+  // types `strapi.server` exposes are written in `modules/server.ts` instead.
+  test('does not import the router types', () => {
+    expect(importedPackages).not.toContain('@koa/router');
+  });
 
   // A dependency that needs a newer Node than `@strapi/types` declares breaks installs with
   // `engine-strict`, and ships code that may not run on the Node versions we claim to support.
