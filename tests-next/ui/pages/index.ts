@@ -1,5 +1,8 @@
+export { BulkLocaleDialog } from './content-manager/bulk-locale-dialog';
 export { EditViewPage } from './content-manager/edit-view-page';
+export { FillFromLocaleDialog } from './content-manager/fill-from-locale-dialog';
 export { ListViewPage } from './content-manager/list-view-page';
+export { InternationalizationPage } from './settings/internationalization-page';
 export { RolePage } from './settings/role-page';
 export { RolesPage } from './settings/roles-page';
 export { SettingsPage } from './settings/settings-page';

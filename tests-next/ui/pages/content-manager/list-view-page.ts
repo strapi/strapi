@@ -1,3 +1,5 @@
+import { URL } from 'node:url';
+
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../../components/navigation';
@@ -7,11 +9,63 @@ export class ListViewPage {
   /** The rows of the list, its header row included. */
   readonly rows: Locator;
 
+  /** The locale switcher of a localized content type (i18n), in the header. */
+  readonly locales: Locator;
+
   private readonly page: Page;
 
   constructor(page: Page) {
     this.page = page;
     this.rows = page.getByRole('grid').getByRole('row');
+    this.locales = page.getByRole('combobox', { name: 'Select a locale' });
+  }
+
+  /** An option of the open locale switcher: `localeOption('Spanish (es)')`. */
+  localeOption(name: string): Locator {
+    return this.page.getByRole('option', { name });
+  }
+
+  /** Shows the entries of another locale, from the locale switcher of the header. */
+  async selectLocale(name: string) {
+    await this.locales.click();
+    await this.localeOption(name).click();
+    await expect(this.locales).toHaveText(name);
+  }
+
+  /** The locale of the list, from the URL (`plugins[i18n][locale]`). */
+  locale() {
+    return new URL(this.page.url()).searchParams.get('plugins[i18n][locale]');
+  }
+
+  /**
+   * A cell of the list, by its exact text. The header row has cells too: `cell('Available in')`
+   * is the column the i18n plugin adds.
+   */
+  cell(text: string): Locator {
+    return this.page.getByRole('grid').getByRole('gridcell', { name: text, exact: true });
+  }
+
+  /** A cell of an entry's row: `rowCell('T-shirt', 'English (en) (default)')`. */
+  rowCell(rowText: string, text: string): Locator {
+    return this.row(rowText).getByRole('gridcell', { name: text, exact: true });
+  }
+
+  /**
+   * The button of the `Available in` cell of an entry's row (i18n), named after the entry's
+   * locales: it opens the list of the others.
+   */
+  availableInButton(rowText: string, locales: string): Locator {
+    return this.row(rowText).getByRole('button', { name: locales, exact: true });
+  }
+
+  /** The status of an entry's row: `rowStatus('T-shirt', 'draft')`. */
+  rowStatus(rowText: string, status: 'draft' | 'published' | 'modified'): Locator {
+    return this.row(rowText).getByRole('status', { name: status });
+  }
+
+  /** The text of a list with no entry. */
+  get emptyState(): Locator {
+    return this.page.getByText('No content found');
   }
 
   /** The title of the list: the content type's display name. */
