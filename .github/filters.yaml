@@ -53,7 +53,7 @@ e2e:
   - '.github/actions/run-e2e-tests/**'
 # New test suites (Test Infrastructure Overhaul): linted (ESLint in `lint` and OxLint in
 # `lint_oxlint`, which have no filter), type checked, and run by the `tests_next_*` jobs. Those
-# jobs run on this filter and on `backend`, `frontend` and `global` (CMS-2242).
+# jobs run on this filter and on `backend`, `frontend` and `global`.
 tests_next:
   - 'tests-next/**'
 # Umzug migration sources + v4→v5 integration harness (fixture app at examples/complex; runner at tests/migration/)

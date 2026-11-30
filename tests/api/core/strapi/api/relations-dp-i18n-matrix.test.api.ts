@@ -1,5 +1,5 @@
 /**
- * CMS-277: relations across Draft & Publish / i18n combinations.
+ * Relations across Draft & Publish / i18n combinations.
  *
  * For each combination of a Left content type (the side that owns the relation) and a Right
  * content type, link Left -> Right through the REST API, check the Right side, publish Left and
@@ -156,7 +156,7 @@ const refs = (entries: Entry[] | undefined) =>
     .sort((a, b) => `${a!.documentId}${a!.locale}`.localeCompare(`${b!.documentId}${b!.locale}`));
 const ids = (entries: Entry[] | undefined) => (entries ?? []).map((e) => e!.documentId).sort();
 
-describe('Relations across D&P / i18n combinations (CMS-277)', () => {
+describe('Relations across D&P / i18n combinations', () => {
   const builder = createTestBuilder();
 
   beforeAll(async () => {

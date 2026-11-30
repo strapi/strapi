@@ -149,7 +149,7 @@ export const test = base.extend<
         database: SQLITE,
       });
       // The role users and their admin sessions come before the snapshot, so every reset keeps
-      // them and the saved storage states stay valid. Seeding (CMS-1947) goes here too.
+      // them and the saved storage states stay valid. Seeding goes here too.
       await loginRoles(server, workerInfo);
       // The state every reset goes back to.
       await snapshotDatabase(server);

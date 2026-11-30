@@ -1,5 +1,5 @@
 /**
- * CMS-278: stealing of relations.
+ * Stealing of relations.
  *
  * When connecting a oneToX bidirectional relation to a target that is already linked to another
  * entry, the link is moved to the new entry and the previous owner loses it.
@@ -98,7 +98,7 @@ const get = async (
 const docIds = (items: Array<{ documentId: string }> | undefined) =>
   (items ?? []).map((i) => i.documentId).sort();
 
-describe('Relations stealing (CMS-278)', () => {
+describe('Relations stealing', () => {
   const builder = createTestBuilder();
 
   beforeAll(async () => {
