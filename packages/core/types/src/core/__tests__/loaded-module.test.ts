@@ -96,3 +96,24 @@ api.contentTypes[dynamicName] = apiArticle;
 // The maps of loaded modules stay writable: they hold the modules themselves.
 strapi.plugins[dynamicName] = strapi.plugin(dynamicName);
 strapi.apis[dynamicName] = strapi.api(dynamicName);
+
+// The maps of a loaded module are getters without setter: assigning one throws.
+declare const maps: Pick<
+  typeof api,
+  'contentTypes' | 'services' | 'controllers' | 'policies' | 'middlewares' | 'routes'
+>;
+// @ts-expect-error A module's content types map is read-only.
+api.contentTypes = maps.contentTypes;
+// @ts-expect-error A module's services map is read-only.
+api.services = maps.services;
+// @ts-expect-error A module's controllers map is read-only.
+api.controllers = maps.controllers;
+// @ts-expect-error A module's policies map is read-only.
+api.policies = maps.policies;
+// @ts-expect-error A module's middlewares map is read-only.
+api.middlewares = maps.middlewares;
+// The routes have a setter.
+api.routes = maps.routes;
+declare const pluginServices: typeof plugin.services;
+// @ts-expect-error A plugin's maps are read-only too.
+plugin.services = pluginServices;
