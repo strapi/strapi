@@ -63,9 +63,9 @@ factories.createCoreService('api::article.article', () => ({
   },
 })) satisfies Core.ServiceFactory<'api::article.article'>;
 
-// A core router with route configs that reference the app's policy and middleware. The core router
-// config keeps develop's unchecked references (`Core.CoreAPI.Router.RouterConfig`); a typed route
-// config (`Core.RouteConfigFor`, below) checks them.
+// A core router with route configs that reference the app's policy and middleware. Each route config
+// is checked like a typed route config (`Core.RouteConfigFor`, below): a misspelled policy or
+// middleware name fails the build.
 factories.createCoreRouter('api::article.article', {
   only: ['find', 'findOne'],
   config: {
