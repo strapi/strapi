@@ -125,11 +125,19 @@ The `services` map of the admin module, `strapi.admin.services`, holds the raw e
 registered under `admin::`. With strict types, its values are `unknown`: read an admin service
 through `strapi.service('admin::<name>')`, which resolves its contract.
 
+With strict types, `strapi.admin.contentTypes` holds the schemas as `@strapi/admin` declares them
+(`{ schema }`), without `uid`, `modelType`, `modelName` or the attributes the registry adds, such
+as `createdAt`. Read the registered schema with `strapi.contentType('admin::<name>')`.
+
 ### Plugin providers
 
 A package that sets a provider on its plugin registers its type in `PackagePluginProviders`, keyed
 by plugin name. With strict types, `strapi.plugin(name).provider` resolves to that type. Email
 registers `EmailProvider`.
+
+Email sets its provider in its `bootstrap` function. During `register`,
+`strapi.plugin('email').provider` is `undefined`, although its type says `EmailProvider`. Read it
+from the application's `bootstrap` function on: a plugin's `bootstrap` can run before email's.
 
 A custom provider can have members that the package type lacks, such as an `outboxPath()` function.
 The application declares its own type in `AppPluginProviders`, which replaces the package entry.
@@ -238,8 +246,9 @@ With strict types, a content type's `lifecycles.ts` checks its hooks with
 `satisfies Core.Lifecycles<'<uid>'>`, and `strapi.db.lifecycles.subscribe` types the hooks of a
 subscriber by its `models`. Each hook receives the event of its action, typed from the model's
 registered schema. A subscriber on several models receives the union of their events. Values that
-the caller passes, in `params.data` and `params.where`, stay `unknown`. Read
-[Lifecycles](../packages/core/database/04-lifecycles.md#with-strict-types).
+the caller passes, in `params.data` and `params.where`, stay `unknown`. In both modes, a hook
+returns nothing: the runtime awaits it and ignores any result, so a hook that returns a value is a
+type error. Read [Lifecycles](../packages/core/database/04-lifecycles.md#with-strict-types).
 
 ### Routes of loaded plugins and APIs
 
@@ -256,8 +265,11 @@ in every lifecycle phase:
 
 Read the routes of a router with `routesOf` from `@strapi/utils`, which returns an array of routes as
 is and never calls a factory. Check `Array.isArray(plugin.routes)` first for a plugin, and narrow a
-router with `Array.isArray` and `isBuiltRouter` before reading its `type` or `prefix`. Read
-[The HTTP request path](../architecture/06-http-request-path.md) for when the routes are registered.
+router with `Array.isArray` and `isBuiltRouter` before reading its `type` or `prefix`. A router
+object may have no routes: an API router file that exports `{}` has none. `routesOf` returns `[]`
+for it, but after `isBuiltRouter` the type still says that `routes` is set, so read routes with
+`routesOf` only. Read [The HTTP request path](../architecture/06-http-request-path.md) for when the
+routes are registered.
 
 ### Request input is not covered by strict types
 
@@ -351,6 +363,11 @@ they are walked 3 levels deep. The walk does not enter TypeScript lib or third-p
 third-party `any` is reported only where a Strapi type exposes it. An unresolved type in a
 published declaration is reported as `<error>`.
 
+The check resolves types from the repository's `node_modules`, so it cannot see an `any` that only
+an application gets, from a type package that the repository installs as a development dependency.
+Today that is `strapi.server.router`: an application does not install `@types/koa__router`, so the
+router's type is unresolved and accepts any value.
+
 It fails with one line per difference:
 
 - `NEW`: an application reads `any` at that path. Type it. To keep the strict-off output
@@ -397,7 +414,12 @@ declare global {
 - Packages with an `exports` map also map `strapi-server` in `typesVersions`, for consumers
   that use the legacy `Node` module resolution.
 - Do not augment `Strapi.Registries.Settings` in published source. Only `@strapi/types/strict`
-  sets the switch.
+  sets the switch. Type generation warns when a plugin's server declaration, or a declaration of
+  the plugin that it imports or re-exports by a relative path (such as `export * from './types'`),
+  imports `@strapi/strapi/strict-types` or augments `Strapi.Registries.Settings`. Such a plugin
+  turns strict types on for every application that loads it. Only applications with strict types
+  on are warned
+  ([typescript-utils](../packages/utils/typescript/index.md)).
 - Check implementations against their contracts with a type annotation or `satisfies`.
 - Check the names of the runtime maps (`services`, `controllers`) against the registered names,
   given by `keyof Core.RegisteredFor<Strapi.Registries.PackageServices, 'plugin::x'>`. A plain
@@ -411,9 +433,10 @@ declare global {
 - A `createCoreController` or `createCoreService` config can return a value computed from `this`,
   such as `return this.transformResponse(await this.sanitizeOutput(articles, ctx))`: the factory
   keeps all its actions, and `satisfies Core.ControllerFactory<uid>` checks them. In a method whose
-  returned value reads `this`, `this` types the other custom members through `Generic`
-  (`Core.ControllerHandler` for a controller): to return what another custom action returns
-  through `this`, annotate the method's return type. The factories type `this` from a type
+  returned value reads `this`, `this` does not carry the types of the other custom members. In a
+  controller, they are typed through `Generic` (`Core.ControllerHandler`). In a service with strict
+  types, a call to another custom method returns `unknown`. To return what another custom member
+  returns through `this`, annotate the method's return type. The factories type `this` from a type
   parameter that TypeScript does not infer (`TThis`, see
   `Core.CoreAPI.Controller.FactoryConfig`). Do not pass it.
 - In an application, type generation registers the `ServiceContract` or `ControllerContract` type
@@ -432,6 +455,10 @@ declare global {
   strict types it is the strict core service of `uid` (`Core.CoreAPI.Service.ContentType<uid>`),
   with every check and the typed results. A config that adds no member (`{}`, `() => ({})`,
   `undefined`) is the same.
+- With strict types, a `createCoreController(uid)` without config, or with a config that adds no
+  action (`{}`, `() => ({})`), has the content-type actions only. A typed router
+  (`Core.RouterInputFor`) then rejects any other action name, such as `'article.findd'`, which
+  would fail at boot.
 - Declare one contract per UID. Conflicting `Package*` declarations fail with TS2717, and
   `skipLibCheck` can hide the conflict in a consumer.
 - A package bundled with `@strapi/strapi` that registers contracts must also be imported by
@@ -473,7 +500,7 @@ pin those results until the repository is typed.
   service call skips that check, so the comment states the assumption. `ReleaseActionRow` keeps the
   domain types of `contentType`, `entryDocumentId` and `reason`, and the entry of a `findPage` row
   has a `locale` of `string | null`, because the runtime returns `null` for a content type without
-  i18n.
+  i18n. The other fields of that entry are values, `unknown` as in `AnyDocument`.
 - Check the rows against the types with a shape comparison: the probe module
   `tests/api/core/admin/admin-service-shapes/probe.ts` makes the calls, and the API test compares
   the shape of each runtime result with the type of its variable in a strict program
@@ -620,13 +647,36 @@ A config namespace has two types:
   It lives in the package that loads the config and applies the defaults, under a `ResolvedConfig`
   namespace named like the input type, e.g. `ResolvedConfig.Server`, and is the type registered in
   `PackageConfigs`. A field the loader always defines is required, even when it is optional in the
-  input type.
+  input type. A field that the defaults do not set stays optional: upload's `providerOptions` is
+  absent unless the application sets it.
 
 The JSDoc of each type links to the other. `@strapi/core` keeps one file per core namespace in
 `packages/core/core/src/types/config/` and registers them in `packages/core/core/src/types/index.ts`.
 
 With strict types, `strapi.api(name).config(key)` reads the contract registered under `api::<name>`,
 as `strapi.plugin(name).config(key)` reads `plugin::<name>`; without one it returns `unknown`.
+
+The values an application writes in `config/plugins.ts` are not checked against these contracts:
+`Core.Config.Plugin` types each plugin's `config` as `unknown`, so `{ sizeLimit: 'big' }` compiles
+for upload. With strict types, the reads are typed from the registered contract:
+`strapi.plugin('upload').config('sizeLimit')` and `strapi.config.get('plugin::upload.sizeLimit')`
+are a `number`. To check an entry, write `satisfies Partial<…>` with the plugin's own config type,
+when it exports one:
+
+```ts
+// config/plugins.ts
+import type { Core } from '@strapi/strapi';
+import type { UploadConfig } from '@strapi/upload/strapi-server';
+
+const config = (): Core.Config.Plugin => ({
+  upload: { config: { sizeLimit: 250 * 1024 * 1024 } satisfies Partial<UploadConfig> },
+});
+
+export default config;
+```
+
+The registered type is the config merged with the plugin's defaults, so a plain `satisfies` also
+requires the keys that the defaults set, e.g. `enabled` and `provider`.
 
 With strict types, a direct read such as `strapi.config.server` is `unknown`. These properties are a
 copy of the config taken when the container is created, which a later `set` leaves stale. Read
@@ -640,9 +690,18 @@ accepts: the second parameter of a policy handler, the first parameter of a midd
 treat each registry as a complete inventory: once any entry is registered, they reject unregistered
 names. A package that registers policies or middlewares registers all of them.
 
+With strict types, `factories.createCoreRouter(uid, { config })` checks the config of each core
+route as `Core.RouteConfigFor` does. Relative policy names resolve in the router's API or plugin,
+e.g. `api::article` for `api::article.article`. Without strict types, the core router config keeps
+its unchecked type.
+
 - A route references a policy or middleware by name alone only when its config is optional. Runtime
   passes `{}` when the config is omitted, so a config whose fields are all optional counts as
-  optional.
+  optional. This holds with and without `strictNullChecks`. Without it, a config that also accepts
+  `undefined`, such as `{ header: string } | undefined`, is required: the program cannot tell it
+  apart from `{ header: string }`. The `@strapi/typescript-utils/tsconfigs/server` preset and the
+  application templates before [#26779](https://github.com/strapi/strapi/pull/26779) compile
+  without it.
 - `{ name, config }` checks `config` against the registered contract. Inline handlers and
   `{ resolve, config }` entries are not checked. `Core.RouteConfig` keeps its unchecked type.
 - `auth.strategies` accepts strategy names and strategy objects, as the runtime does (admin's
