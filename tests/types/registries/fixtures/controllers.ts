@@ -19,6 +19,19 @@ article.sanitizeQuery satisfies (ctx: never) => Promise<Record<string, unknown>>
 const apiArticle = app.api('article').controller('article');
 apiArticle satisfies typeof article;
 article satisfies typeof apiArticle;
+// A core controller without config has the content-type actions only.
+// @ts-expect-error A scaffolded core controller has no other action.
+article.findd satisfies unknown;
+type Controllers = { article: typeof article };
+({
+  type: 'content-api',
+  routes: [{ method: 'GET', path: '/articles', handler: 'article.find' }],
+}) satisfies Core.RouterInputFor<Controllers, 'api::article'>;
+({
+  type: 'content-api',
+  // @ts-expect-error A typo'd action of a scaffolded core controller fails at boot.
+  routes: [{ method: 'GET', path: '/articles', handler: 'article.findd' }],
+}) satisfies Core.RouterInputFor<Controllers, 'api::article'>;
 
 // A plain factory registers its return type, without the legacy index signature.
 const report = app.controller('api::article.report');

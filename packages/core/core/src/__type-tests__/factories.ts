@@ -39,6 +39,16 @@ export const inferredObject = createCoreController('api::book.book', {
 // No config at all.
 export const bare = createCoreController('api::book.book');
 
+// A config that adds no action: no action name beyond the content-type actions.
+const emptyFn = createCoreController('api::book.book', () => ({}));
+const emptyObject = createCoreController('api::book.book', {});
+type HasIndex<T> = string extends keyof T ? true : false;
+export type EmptyControllerChecks = [
+  Expect<Equal<HasIndex<ReturnType<typeof bare>>, false>>,
+  Expect<Equal<HasIndex<ReturnType<typeof emptyFn>>, false>>,
+  Expect<Equal<HasIndex<ReturnType<typeof emptyObject>>, false>>,
+];
+
 // Explicit type arguments: `this` exposes the core actions, the declared custom actions and
 // any other action, as `Extendable` does.
 export const explicit = createCoreController<'api::book.book', CustomController>(
