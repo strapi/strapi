@@ -36,29 +36,72 @@ export const querySortSchema = z
   ])
   .describe('Sort the results by specified fields');
 
+const INTEGER_PATTERN = /^-?\d+$/;
+
+/**
+ * Query string values arrive as strings (e.g. `?pagination[page]=2` gives `'2'`).
+ * Converts an integer string to a number and leaves any other value as is, so the number schema
+ * rejects it: an empty value (`?pagination[start]=`), `'abc'`, `'1.5'` or `'1e3'` is an error.
+ */
+const queryInteger = (schema: z.ZodNumber) => {
+  return z.preprocess((value) => {
+    if (typeof value === 'string' && INTEGER_PATTERN.test(value)) {
+      return Number(value);
+    }
+
+    return value;
+  }, schema);
+};
+
+const TRUTHY_QUERY_VALUES: unknown[] = ['true', 't', '1'];
+const FALSY_QUERY_VALUES: unknown[] = ['false', 'f', '0'];
+
+/**
+ * Converts the string booleans the runtime accepts (see the core-api pagination service) to a
+ * boolean, so `'false'` stays `false`. Any other value is left as is for the boolean schema to reject.
+ */
+const queryBoolean = (schema: z.ZodBoolean) => {
+  return z.preprocess((value) => {
+    if (TRUTHY_QUERY_VALUES.includes(value) === true) {
+      return true;
+    }
+
+    if (FALSY_QUERY_VALUES.includes(value) === true) {
+      return false;
+    }
+
+    return value;
+  }, schema);
+};
+
 /**
  * Pagination parameter validation
- * Supports both page-based and offset-based pagination
+ * Supports both page-based and offset-based pagination.
+ *
+ * Every member is optional: the runtime fills a missing one with its default
+ * (`page` alone uses the default page size). A `limit` of -1 means no limit.
+ * Page-based and offset-based members cannot be used together, as the runtime rejects that.
  */
 export const paginationSchema = z
-  .intersection(
-    z.object({
-      withCount: z.boolean().optional().describe('Include total count in response'),
-    }),
-    z.union([
-      z
-        .object({
-          page: z.number().int().positive().describe('Page number (1-based)'),
-          pageSize: z.number().int().positive().describe('Number of entries per page'),
-        })
-        .describe('Page-based pagination'),
-      z
-        .object({
-          start: z.number().int().min(0).describe('Number of entries to skip'),
-          limit: z.number().int().positive().describe('Maximum number of entries to return'),
-        })
-        .describe('Offset-based pagination'),
-    ])
+  .object({
+    withCount: queryBoolean(z.boolean().describe('Include total count in response')).optional(),
+    page: queryInteger(z.number().int().positive().describe('Page number (1-based)')).optional(),
+    pageSize: queryInteger(
+      z.number().int().positive().describe('Number of entries per page')
+    ).optional(),
+    start: queryInteger(z.number().int().min(0).describe('Number of entries to skip')).optional(),
+    limit: queryInteger(
+      z.number().int().min(-1).describe('Maximum number of entries to return, -1 for no limit')
+    ).optional(),
+  })
+  .refine(
+    (pagination) => {
+      const usePagePagination = pagination.page !== undefined || pagination.pageSize !== undefined;
+      const useOffsetPagination = pagination.start !== undefined || pagination.limit !== undefined;
+
+      return (usePagePagination && useOffsetPagination) === false;
+    },
+    { message: 'Cannot use both page & offset pagination in the same query' }
   )
   .describe('Pagination parameters');
 
