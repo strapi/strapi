@@ -312,7 +312,8 @@ describe('AssetsTable', () => {
       expect(screen.queryByText('Bytes')).not.toBeInTheDocument();
     });
 
-    it('skips plugin headers that are not headers or repeat a shown name', () => {
+    it('skips plugin headers that are not headers or repeat a shown name, with a warning', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       const addOddHeaders = (name: string, value: unknown) =>
         name === HOOKS.INJECT_COLUMN_IN_TABLE
           ? {
@@ -348,6 +349,14 @@ describe('AssetsTable', () => {
       ]);
       expect(screen.getAllByText('a space')).toHaveLength(1);
       expect(screen.queryByText('again')).not.toBeInTheDocument();
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipped an entry that is not a header'),
+        { name: 'teams.noId', label: { defaultMessage: 'No id' } }
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('skipped a second header named `spaces.space`')
+      );
+      warn.mockRestore();
     });
 
     it('keeps the core columns when a handler returns nothing', () => {

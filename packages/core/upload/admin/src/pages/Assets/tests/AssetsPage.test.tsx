@@ -1502,15 +1502,29 @@ describe('AssetsPage plugin toolbar filters', () => {
 
   it('keeps the first of two filters with the same plugin id and name', async () => {
     captureListRequests();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
     renderWithFilters('', TEAM, { ...TEAM, Component: SpaceFilter });
 
     expect(await screen.findAllByRole('combobox', { name: 'Team' })).toHaveLength(1);
     expect(screen.queryByRole('combobox', { name: 'Space' })).not.toBeInTheDocument();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped a second filter for `plugins[teams][team]`')
+    );
+    warn.mockRestore();
   });
 
-  it('skips entries that are not toolbar filters', async () => {
+  it('accepts names that start with a digit or a dash', async () => {
+    captureListRequests();
+
+    renderWithFilters('', { ...TEAM, name: '1team' }, { ...TEAM, name: '-team' });
+
+    expect(await screen.findAllByRole('combobox', { name: 'Team' })).toHaveLength(2);
+  });
+
+  it('skips entries that are not toolbar filters, with a warning', async () => {
     const requests = captureListRequests();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
     renderWithFilters(
       '?plugins[spaces][space]=france',
@@ -1529,6 +1543,11 @@ describe('AssetsPage plugin toolbar filters', () => {
     expect(await screen.findByRole('combobox', { name: 'Team' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Space' })).not.toBeInTheDocument();
     expect(requests.files.at(-1)).toEqual({});
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped an entry that is not a toolbar filter'),
+      { ...SPACE, name: '0' }
+    );
+    warn.mockRestore();
   });
 
   it('clears the toolbar filters with the other filters when nothing matches', async () => {

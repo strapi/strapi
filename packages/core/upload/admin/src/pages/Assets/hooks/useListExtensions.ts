@@ -45,9 +45,9 @@ const resolveLabel = (
   formatMessage: ReturnType<typeof useIntl>['formatMessage']
 ) => (typeof label === 'string' ? label : formatMessage(label));
 
-// Read back from the URL as an object key: a name like `0` turns into an array, and `&` or `[`
-// break the query string
-const KEY_PATTERN = /^[A-Za-z_][\w-]*$/;
+// Read back from the URL as an object key: a digits-only name turns into an array index, and `&`,
+// `=` or `[` break the query string
+const KEY_PATTERN = /^(?!\d+$)[\w-]+$/;
 
 const isToolbarFilter = (filter: unknown): filter is InjectableToolbarFilter => {
   if (filter === null || typeof filter !== 'object') {
@@ -91,12 +91,27 @@ const useListPluginFilters = (): {
 
     // The page has no popover filters: its own filters are not `Filters.Filter`
     return (Array.isArray(displayedFilters) ? displayedFilters : [])
-      .filter(isToolbarFilter)
+      .filter((filter): filter is InjectableToolbarFilter => {
+        if (isToolbarFilter(filter)) {
+          return true;
+        }
+
+        console.warn(
+          `[${HOOKS.INJECT_IN_FILTERS}]: skipped an entry that is not a toolbar filter. It needs \`placement: 'toolbar'\`, a \`pluginId\` and a \`name\` made of letters, digits, \`_\` and \`-\` (not only digits), and a React \`Component\`.`,
+          filter
+        );
+
+        return false;
+      })
       .filter(({ pluginId, name }) => {
         // Two filters for one URL key would fight over it: the first one wins
         const key = JSON.stringify([pluginId, name]);
 
         if (seen.has(key)) {
+          console.warn(
+            `[${HOOKS.INJECT_IN_FILTERS}]: skipped a second filter for \`plugins[${pluginId}][${name}]\`.`
+          );
+
           return false;
         }
 
@@ -150,17 +165,31 @@ const useTableHeaders = (withPluginColumns: boolean): ResolvedTableHeader[] => {
       : TABLE_HEADERS;
     const byName = (name: string): MediaLibraryTableHeader[] =>
       TABLE_HEADERS.filter((header) => header.name === name);
-    const seen = new Set(['name', 'actions']);
+    const seen = new Set<string>();
     // Plugins can be plain JS: skip what is not a header, and a name already shown
     const candidates: unknown[] = Array.isArray(headers) ? headers : TABLE_HEADERS;
     const columns = candidates.filter((header): header is MediaLibraryTableHeader => {
-      if (!isTableHeader(header) || seen.has(header.name)) {
+      if (!isTableHeader(header)) {
+        console.warn(
+          `[${HOOKS.INJECT_COLUMN_IN_TABLE}]: skipped an entry that is not a header. It needs a \`name\` and a \`label\` (a string or a message descriptor with an \`id\`).`,
+          header
+        );
+
+        return false;
+      }
+
+      if (seen.has(header.name)) {
+        console.warn(
+          `[${HOOKS.INJECT_COLUMN_IN_TABLE}]: skipped a second header named \`${header.name}\`.`
+        );
+
         return false;
       }
 
       seen.add(header.name);
 
-      return true;
+      // Placed first and last below
+      return header.name !== 'name' && header.name !== 'actions';
     });
 
     return [...byName('name'), ...columns, ...byName('actions')].map(
