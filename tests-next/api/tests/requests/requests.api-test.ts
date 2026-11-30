@@ -1,4 +1,7 @@
-import type { UID } from '@strapi/types';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+import type { Data, UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
@@ -138,6 +141,13 @@ describe('content API client', () => {
     expect(me.body.email).toBe(READER.email);
   });
 
+  test('the Users & Permissions login rate limit is off', async () => {
+    // It allows 10 logins per minute and IP when on.
+    for (let i = 0; i < 11; i += 1) {
+      await userLogin(server, { identifier: READER.email, password: READER.password });
+    }
+  });
+
   test('query strings use the bracket format Strapi parses', async () => {
     const api = createContentAPIClient(server, { token: token('read-only') });
 
@@ -196,9 +206,9 @@ describe('request options', () => {
     await request(echo, '/', {
       method: 'POST',
       body: {},
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/vnd.api+json' },
     });
-    expect(echo.calls.at(-1)!.headers['content-type']).toBe('application/json');
+    expect(echo.calls.at(-1)!.headers['content-type']).toBe('application/vnd.api+json');
 
     const api = createContentAPIClient(server, { token: token('full-access') });
     const create = await api.post('/articles', {
@@ -207,6 +217,31 @@ describe('request options', () => {
     });
     expect(create.status).toBe(201);
     expect((await api.delete(`/articles/${create.body.data.documentId}`)).status).toBe(204);
+  });
+
+  test('a per-call token: undefined keeps the client token', async () => {
+    const admin = await createAdminClient(server, SUPER_ADMIN);
+    expect((await admin.get('/admin/users/me', { token: undefined })).status).toBe(200);
+  });
+
+  test('a redirect comes back with its location, not followed', async () => {
+    // Nothing listens on the target: following it would fail.
+    const redirector = http.createServer((_req, res) => {
+      res.writeHead(302, { location: 'http://127.0.0.1:9/confirmed' }).end();
+    });
+    await new Promise<void>((resolve) => {
+      redirector.listen(0, '127.0.0.1', resolve);
+    });
+    try {
+      const url = `http://127.0.0.1:${(redirector.address() as AddressInfo).port}`;
+      const res = await request({ url }, '/');
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toBe('http://127.0.0.1:9/confirmed');
+    } finally {
+      await new Promise((resolve) => {
+        redirector.close(resolve);
+      });
+    }
   });
 
   test('custom headers reach the server', async () => {
@@ -267,7 +302,7 @@ describe('data access in the server', () => {
   test('documents() and queryDb() run in the server', async () => {
     // Counts relative to this test's own data: other tests may leave articles behind.
     const before = await documents<number>(server, ARTICLE, 'count');
-    const created = await documents<{ documentId: string; title: string }>(
+    const created = await documents<{ documentId: Data.DocumentID; title: string }>(
       server,
       ARTICLE,
       'create',
@@ -292,6 +327,11 @@ describe('data access in the server', () => {
     });
     expect(users.map((user) => user.email)).toEqual([SUPER_ADMIN.email, EDITOR.email].sort());
 
+    // A model registered with the database only.
+    expect(
+      await queryDb<unknown[]>(server, 'strapi::core-store', 'findMany', { limit: 1 })
+    ).toHaveLength(1);
+
     // findOne misses are null, not an empty body.
     expect(await queryDb(server, ARTICLE, 'findOne', { where: { title: 'none' } })).toBeNull();
 
@@ -303,6 +343,15 @@ describe('data access in the server', () => {
     await expect(queryDb(server, 'api::missing.missing', 'findMany')).rejects.toThrow(
       /Unknown model "api::missing.missing"/
     );
+    // A key every object inherits is not a model either.
+    const inherited = await queryDb(
+      server,
+      // @ts-expect-error not a model uid
+      'constructor',
+      'findMany'
+    ).catch((e: unknown) => e);
+    expect(inherited).toBeInstanceOf(TestDataError);
+    expect((inherited as TestDataError).message).toMatch(/Unknown model "constructor"/);
 
     await expect(
       // @ts-expect-error not an allowed method

@@ -22,6 +22,12 @@ export type QueryMethod =
   | 'delete'
   | 'deleteMany';
 
+/**
+ * Models Strapi registers with the database only, not as content types
+ * (packages/core/core/src/services/core-store.ts and webhook-store.ts).
+ */
+export type DatabaseOnlyModel = 'strapi::core-store' | 'strapi::webhook';
+
 export type DocumentMethod =
   | 'findOne'
   | 'findFirst'
@@ -48,7 +54,7 @@ export class TestDataError extends Error {
 const call = async <T>(
   server: Server,
   route: string,
-  body: { uid: UID.Schema; method: string; params: Record<string, unknown> }
+  body: { uid: UID.Schema | DatabaseOnlyModel; method: string; params: Record<string, unknown> }
 ): Promise<T> => {
   const res = await fetch(`${server.url}/api/tests${route}`, {
     method: 'POST',
@@ -70,8 +76,8 @@ const call = async <T>(
 };
 
 /**
- * `strapi.db.query(uid)[method](params)` in the server. Rows come back as JSON: dates are
- * strings.
+ * `strapi.db.query(uid)[method](params)` in the server, for a content type, a component or a
+ * database-only model. Rows come back as JSON: dates are strings.
  *
  * ```ts
  * const stages = await queryDb<Stage[]>(server, 'plugin::review-workflows.workflow-stage', 'findMany', {
@@ -81,7 +87,7 @@ const call = async <T>(
  */
 export const queryDb = <T = unknown>(
   server: Server,
-  uid: UID.Schema,
+  uid: UID.Schema | DatabaseOnlyModel,
   method: QueryMethod,
   params: Record<string, unknown> = {}
 ) => call<T>(server, '/db/query', { uid, method, params });

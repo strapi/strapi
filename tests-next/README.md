@@ -47,7 +47,7 @@ yarn nx run @strapi/tests-e2e:test      # also builds the admin of its app, abou
     Write shared data in `beforeAll`, or use `test.describe.configure({ mode: 'serial' })` for
     tests that must run in order.
   - **A restore only resets the database.** Strapi keeps running, so a spec that changes one of
-    these resets it itself: the admin login rate limit (`admin.rateLimit.enabled`,
+    these resets it itself: the login rate limits (admin and Users & Permissions,
     `POST /api/tests/rate-limit`), the fake AI calls (`DELETE /api/tests/ai/calls`), files in
     `public/uploads`, webhooks (loaded once at bootstrap), scheduled release cron jobs (synced at
     bootstrap) and the custom-order cache (which content types have custom order on). That cache

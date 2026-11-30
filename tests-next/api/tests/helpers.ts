@@ -37,7 +37,7 @@ export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface RequestOptions {
   method?: Method;
-  /** Sent as `Authorization: Bearer <token>`. */
+  /** Sent as `Authorization: Bearer <token>`. On a client, replaces the client's token when set. */
   token?: string;
   /** JSON body. */
   body?: unknown;
@@ -83,6 +83,7 @@ export const toQueryString = (query: Record<string, unknown>) => {
 /**
  * A request to a test server. The body is parsed as JSON when it is JSON. Only `server.url` is
  * read, so any HTTP server works, for example a `createWebhookReceiver()` to see what was sent.
+ * Redirects are not followed, like supertest: a 302 comes back with its `location` header.
  */
 export const request = async (
   server: Pick<Server, 'url'>,
@@ -107,6 +108,7 @@ export const request = async (
   const res = await fetch(`${server.url}${path}${search ? `${separator}${search}` : ''}`, {
     method,
     headers: requestHeaders,
+    redirect: 'manual',
     body: formData ?? (body === undefined ? undefined : JSON.stringify(body)),
   });
   const text = await res.text();
@@ -141,8 +143,9 @@ export const createClient = (
   server: Server,
   { token, prefix = '' }: { token?: string; prefix?: string } = {}
 ): Client => {
+  // A per-call `token: undefined` (a wrapper forwarding an optional token) keeps the client's.
   const send = (path: string, options: RequestOptions = {}) =>
-    request(server, `${prefix}${path}`, { token, ...options });
+    request(server, `${prefix}${path}`, { ...options, token: options.token ?? token });
   const shorthand =
     (method: Method) =>
     (path: string, options: ClientRequestOptions = {}) =>
@@ -202,7 +205,10 @@ export const createAdminClient = async (server: Server, credentials: Credentials
 export const createContentAPIClient = (server: Server, { token }: { token?: string } = {}) =>
   createClient(server, { token, prefix: '/api' });
 
-/** Log a Users & Permissions user in (`POST /api/auth/local`). Returns the JWT and the user. */
+/**
+ * Log a Users & Permissions user in (`POST /api/auth/local`). Returns the JWT and the user. The
+ * test plugin turns the login rate limit (10 per minute and IP) off at boot, like the admin one.
+ */
 export const userLogin = async (
   server: Server,
   { identifier, password }: { identifier: string; password: string }

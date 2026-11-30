@@ -56,10 +56,11 @@ const check = (body, methods) => {
   return { uid, method, params };
 };
 
-/** `strapi.db.query(uid)[method](params)`, for content types and components. */
+/** `strapi.db.query(uid)[method](params)`, for content types, components and DB-only models. */
 const runQuery = async (strapi, body) => {
   const { uid, method, params } = check(body, QUERY_METHODS);
-  if (!strapi.getModel(uid)) {
+  // What `db.query` accepts: content types, components and DB-only models (`strapi::core-store`).
+  if (!strapi.db.metadata.has(uid)) {
     throw fail(`Unknown model "${uid}".`);
   }
   return strapi.db.query(uid)[method](params);

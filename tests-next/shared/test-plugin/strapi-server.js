@@ -9,7 +9,8 @@
  * - Every route answers only to loopback requests (`plugin::tests.loopback` policy).
  *
  * Routes, under /api/tests:
- * - POST /rate-limit { enabled }  turn the admin login rate limit on or off
+ * - POST /rate-limit { enabled }  turn the login rate limits on or off: admin, and Users &
+ *                                  Permissions (`auth/local`, register, password routes)
  * - POST /transfer-token          make sure the test transfer token exists (CLI transfer tests)
  * - GET  /features                feature flags and license features, to gate tests on them
  * - GET  /config?path=a.b         a config value, to check what the config scaffolders wrote
@@ -44,6 +45,12 @@ const fakeAi = createFakeAiTranslationsProvider();
 
 /** True once Strapi has accepted the fake AI translations provider. */
 let fakeAiRegistered = false;
+
+/** Both middlewares read their config on every request: no restart needed. */
+const setLoginRateLimits = (strapi, enabled) => {
+  strapi.config.set('admin.rateLimit.enabled', enabled);
+  strapi.config.set('plugin::users-permissions.ratelimit.enabled', enabled);
+};
 
 const route = (method, path, handler) => ({
   method,
@@ -91,8 +98,8 @@ module.exports = {
   },
 
   async bootstrap({ strapi }) {
-    // The old app template turned the rate limit off on every boot; tests turn it back on.
-    strapi.config.set('admin.rateLimit.enabled', false);
+    // The old app template turned the rate limits off on every boot; tests turn them back on.
+    setLoginRateLimits(strapi, false);
   },
 
   policies: {
@@ -127,7 +134,7 @@ module.exports = {
         if (typeof enabled !== 'boolean') {
           return ctx.badRequest('Expected { "enabled": boolean }');
         }
-        strapi.config.set('admin.rateLimit.enabled', enabled);
+        setLoginRateLimits(strapi, enabled);
         ctx.body = { enabled };
       },
 
