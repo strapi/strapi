@@ -114,6 +114,66 @@ describe('traverseQueryPopulate', () => {
     expect(query).toEqual('address');
   });
 
+  describe('string-array populate naming the same relation bare and nested', () => {
+    const models: Record<string, any> = {
+      'api::page.page': {
+        uid: 'api::page.page',
+        kind: 'singleType',
+        attributes: {
+          title: { type: 'string' },
+          results: {
+            type: 'relation',
+            relation: 'oneToMany',
+            target: 'api::result.result',
+          },
+        },
+      },
+      'api::result.result': {
+        uid: 'api::result.result',
+        kind: 'collectionType',
+        attributes: {
+          label: { type: 'string' },
+          imageMedia: { type: 'media', multiple: true },
+          author: {
+            type: 'relation',
+            relation: 'manyToOne',
+            target: 'api::author.author',
+          },
+        },
+      },
+      'api::author.author': {
+        uid: 'api::author.author',
+        kind: 'collectionType',
+        attributes: {
+          avatar: { type: 'media', multiple: false },
+        },
+      },
+      'plugin::upload.file': {
+        uid: 'plugin::upload.file',
+        kind: 'collectionType',
+        attributes: { name: { type: 'string' } },
+      },
+    };
+
+    const traverse = (populate: string[]) =>
+      traverseQueryPopulate(jest.fn(), {
+        schema: models['api::page.page'],
+        getModel: (uid: string) => models[uid],
+      })(populate);
+
+    test.each([
+      ['nested path first', ['results.imageMedia', 'results'], ['results.imageMedia']],
+      ['bare path first', ['results', 'results.imageMedia'], ['results.imageMedia']],
+      [
+        'deeper nested path first',
+        ['results.author.avatar', 'results.author'],
+        ['results.author.avatar'],
+      ],
+    ])('keeps the nested path whatever the order: %s', async (_label, populate, expected) => {
+      expect(await traverse(populate)).toEqual(expected);
+    });
+  });
+
   test('should not recurse into component attribute named "filters" in nested populate context', async () => {
     // Regression test for issue #21338: when a component attribute is named "filters",
     // the traverse should NOT recurse into it when it's being used as a query keyword

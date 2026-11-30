@@ -396,7 +396,11 @@ const pathsToObjectPopulate = (input: string[]): PopulateObject => {
   function traverse(object: PopulateObject, keys: string[]): void {
     const [first, ...rest] = keys;
     if (rest.length === 0) {
-      object[first] = true;
+      // A bare path must not replace a nested populate already built for the same key,
+      // so ['rel.media', 'rel'] populates the same thing as ['rel', 'rel.media'].
+      if (!object[first]) {
+        object[first] = true;
+      }
     } else {
       if (!object[first] || typeof object[first] === 'boolean') {
         object[first] = { populate: {} };
