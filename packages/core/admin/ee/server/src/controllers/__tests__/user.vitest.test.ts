@@ -40,7 +40,7 @@ describe('EE user controller', () => {
       } as any;
 
       await expect(userController.create(ctx)).rejects.toThrowError(
-        'License seat limit reached. You cannot create a new user'
+        'Your license user limit is reached. You cannot create a new user.'
       );
       expect(create).not.toHaveBeenCalled();
     });
@@ -101,7 +101,7 @@ describe('EE user controller', () => {
       const ctx = { params: { id: 2 }, state: {}, request: { body: { isActive: true } } } as any;
 
       await expect(userController.update(ctx)).rejects.toThrowError(
-        'License seat limit reached. You cannot active this user'
+        'Your license user limit is reached. You cannot activate this user.'
       );
       expect(updateById).not.toHaveBeenCalled();
     });
@@ -140,7 +140,7 @@ describe('EE user controller', () => {
       const ctx = { params: { id: 2 }, state: {}, request: { body: { isActive: true } } } as any;
 
       await expect(userController.update(ctx)).rejects.toThrowError(
-        'License seat limit reached. You cannot active this user'
+        'Your license user limit is reached. You cannot activate this user.'
       );
       expect(updateById).not.toHaveBeenCalled();
     });
