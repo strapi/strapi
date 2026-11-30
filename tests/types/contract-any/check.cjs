@@ -20,6 +20,12 @@
  * Declarations are emitted without strict types, so an inferred result that contains a
  * `Core.IsStrict` gate prints as its strict-off side, `any`. Only a scan of `dist` sees it.
  *
+ * The program resolves third-party types from the repository's `node_modules`. A type package that
+ * the repository installs as a development dependency resolves here, but not in an application.
+ * Today that is the router's type package (`@types/koa__router`): in an application,
+ * `strapi.server.router` (and the `listRoutes` and `use` members of the server API) is an
+ * unresolved type that accepts any value. This check cannot see it.
+ *
  * usage: node tests/types/contract-any/check.cjs [--update] [--print] [--list <file>]
  *   default   compare with the list, exit 1 on a difference
  *   --update  rewrite the list: keep the reasons of rows still found, add new rows without a reason
