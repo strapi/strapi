@@ -1,5 +1,6 @@
 // Strict mode with a generated `middlewares.ts`, written by the consumer test from `app/src`.
-import type { Core } from '@strapi/strapi';
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { factories, type Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
 
@@ -115,3 +116,14 @@ globalMiddlewares satisfies unknown;
   // @ts-expect-error A Koa handler is not a factory, runtime cannot call it by name.
   'global::koaHandler',
 ] satisfies Core.Config.Middlewares;
+
+// A core router config checks each route config the same way.
+factories.createCoreRouter('api::article.article', {
+  config: {
+    find: { middlewares: ['global::timer', { name: 'global::rateLimit', config: { max: 10 } }] },
+  },
+});
+factories.createCoreRouter('api::article.article', {
+  // @ts-expect-error Unknown middlewares are rejected in a core router config.
+  config: { find: { middlewares: ['global::timr'] } },
+});

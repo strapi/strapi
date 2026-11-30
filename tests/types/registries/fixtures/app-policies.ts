@@ -1,5 +1,6 @@
 // Strict mode with a generated `policies.ts`, written by the consumer test from `app/src`.
-import type { Core } from '@strapi/strapi';
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { factories, type Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
 
@@ -85,3 +86,24 @@ type Controllers = { article: { find: Core.ControllerHandler } };
   // @ts-expect-error Unknown policies are rejected.
   policies: ['global::isMissing'],
 }) satisfies Core.RouteConfigFor<'api::article'>;
+
+// A core router config checks each route config the same way.
+factories.createCoreRouter('api::article.article', {
+  config: {
+    find: {
+      policies: [
+        { name: 'global::isOwner', config: { field: 'author' } },
+        'global::hasHeader',
+        { name: 'has-role', config: { roles: ['editor'] } },
+      ],
+    },
+  },
+});
+factories.createCoreRouter('api::article.article', {
+  // @ts-expect-error Unknown policies are rejected in a core router config.
+  config: { find: { policies: ['global::isMissing'] } },
+});
+factories.createCoreRouter('api::article.article', {
+  // @ts-expect-error A required config cannot be left out of a core router config.
+  config: { findOne: { policies: ['global::isOwner'] } },
+});
