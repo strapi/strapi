@@ -6005,7 +6005,7 @@ The package has one entry point per runtime. `./strapi-admin` is the React code,
 
 #### `StrapiApp`
 
-`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. The app also holds the `router`, the `widgets` and the `customFields` APIs. Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests.
+`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. Plugins add columns and filters to the API tokens, roles, users and audit logs lists with two hooks. Read [Settings list columns and filters](./list-extensions.md). The app also holds the `router`, the `widgets` and the `customFields` APIs. Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests.
 
 #### Shared UI and state
 
@@ -6038,6 +6038,106 @@ The admin part ships features that plugins can use or extend. The [guided tour](
 - [`@strapi/permissions`](../permissions/index.md): the engine behind admin RBAC.
 - [`@strapi/content-manager`](../content-manager/index.md): the main plugin that extends the admin panel.
 - [Server-side telemetry](../core/telemetry.md): the server counterpart of the admin telemetry.
+
+---
+
+## Settings list columns and filters
+
+Plugins add columns and filters to four Settings lists, `api-tokens`, `roles`, `users` and `audit-logs`, with two waterfall hooks. They work like the Content Manager list view hooks `Admin/CM/pages/ListView/inject-column-in-table` and `Admin/CM/pages/ListView/inject-in-filters`. The lists run them with [`useSettingsListExtensions`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useSettingsListExtensions.ts). With no handler, the lists are unchanged.
+
+Both hooks are experimental, hence the `unstable_` prefix on their names and on the exported types (`unstable_InjectSettingsListColumnsArgs`, `unstable_InjectSettingsListFiltersArgs`, `unstable_InjectableSettingsListHeader`, `unstable_InjectableSettingsListFilter`, `unstable_InjectableSettingsListToolbarFilter`, `unstable_SettingsListToolbarFilterProps`), and on `unstable_SettingsListToolbarSelect`. They can change in a minor release.
+
+### Columns
+
+`Admin/Settings/pages/ListPage/unstable_inject-column-in-table` gets `{ list, displayedHeaders }` and returns it. A plugin adds, moves or removes headers. A header it adds renders its cell with `cellFormatter`.
+
+```tsx
+app.registerHook(
+  'Admin/Settings/pages/ListPage/unstable_inject-column-in-table',
+  ({ list, displayedHeaders }: InjectSettingsListColumnsArgs) => {
+    if (list !== 'users') {
+      return { list, displayedHeaders };
+    }
+
+    const index = displayedHeaders.findIndex(({ name }) => name === 'email');
+    const team = {
+      name: 'my-plugin.team',
+      label: { id: 'my-plugin.users.team', defaultMessage: 'Team' },
+      cellFormatter: (user) => <TeamChip user={user} />,
+    };
+
+    return {
+      list,
+      displayedHeaders: [
+        ...displayedHeaders.slice(0, index + 1),
+        team,
+        ...displayedHeaders.slice(index + 1),
+      ],
+    };
+  }
+);
+```
+
+- `list` types the rows: after `list === 'users'`, `cellFormatter` gets a user.
+- Give plugin headers a name no core column uses, for example prefixed with the plugin id: a header named like a core column renders the core cell.
+- `label` is a string or a message descriptor. Plugin headers are never sortable: the server sorts on its own fields only.
+- The hook returns the whole header list, like the Content Manager hook: a handler that drops core headers removes those columns. Keep the core headers and add yours.
+- The core headers, in order: `api-tokens` `name`, `description`, `createdAt`, `lastUsedAt`; `audit-logs` `action`, `date`, `user`; `roles` `name`, `description`, `usersCount`; `users` `firstname`, `lastname`, `email`, `roles`, `username`, `isActive`.
+
+### Filters
+
+`Admin/Settings/pages/ListPage/unstable_inject-in-filters` gets `{ list, displayedFilters }` and returns it, as `Admin/CM/pages/ListView/inject-in-filters` does. A filter takes one of two shapes.
+
+A filter on a field of the core model joins the list's Filters popover and is sent in `filters`, as in the Content Manager. This works on `users`, `roles` and `audit-logs`. On `roles` the popover only shows once a plugin adds a filter, and its filters apply together with the search. `api-tokens` has no popover: its route lists every token and reads no query, so the page ignores filters of this shape.
+
+A filter the core model does not have, such as a space, uses `placement: 'toolbar'`. It renders on the right of the toolbar, like the Content Manager locale picker. The plugin gives a `Component`: core passes it `value` and `onChange` and keeps the URL in sync, and the component loads its own options with hooks, usually rendering `unstable_SettingsListToolbarSelect`:
+
+```tsx
+import { unstable_SettingsListToolbarSelect as SettingsListToolbarSelect } from '@strapi/admin/strapi-admin';
+import type { unstable_SettingsListToolbarFilterProps as ToolbarFilterProps } from '@strapi/admin/strapi-admin';
+
+const TeamFilter = (props: ToolbarFilterProps) => {
+  const { data: teams, isLoading } = useGetTeamsQuery();
+
+  return (
+    <SettingsListToolbarSelect
+      {...props}
+      label={{ id: 'my-plugin.team', defaultMessage: 'Team' }}
+      placeholder={{ id: 'my-plugin.team.all', defaultMessage: 'All teams' }}
+      options={(teams ?? []).map(({ slug, name }) => ({ label: name, value: slug }))}
+      isLoading={isLoading}
+    />
+  );
+};
+
+app.registerHook(
+  'Admin/Settings/pages/ListPage/unstable_inject-in-filters',
+  ({ list, displayedFilters }: InjectSettingsListFiltersArgs) => ({
+    list,
+    displayedFilters: [
+      ...displayedFilters,
+      { placement: 'toolbar', pluginId: 'my-plugin', name: 'team', Component: TeamFilter },
+    ],
+  })
+);
+```
+
+- The value goes to the URL and the list request as `plugins[<pluginId>][<name>]`, for example `plugins[my-plugin][team]=blue`, apart from `filters`, which the server validates against the core model.
+- The hook is experimental: the shape of a toolbar filter can change in a minor release.
+- `unstable_SettingsListToolbarSelect` keeps a value from the URL while `isLoading` is true, and clears it once the options are loaded if no option has it (for example from an old link). Pass `isLoading` while the options load, or a value from the URL is cleared before they arrive.
+- `placeholder` is the option that clears the filter. Picking an option brings a paginated list back to its first page.
+- The plugin applies the value on the server. A middleware on the list route reads `plugins[<pluginId>]` and keeps it for the request, and a scope registered with `strapi.db.unstable_scopes` turns it into a `where` condition. Read [Query scopes](../database/05-query-scopes.md). The four list routes and the audit logs export drop `plugins` before they query the database.
+- Attach the middleware to the routes (for example in their `config.middlewares`) rather than comparing `ctx.path`: the Users and Roles pages request `/admin/users/` and `/admin/roles/`, with a trailing slash.
+- The options of the audit logs "User" filter come from `GET /admin/audit-logs/users`, which reads the authors' ids with a raw query on the join table. A scope on `admin::audit-log` does not narrow that list; a scope on `admin::user` narrows the users it then loads.
+- The audit logs export streams its rows after the controller returned. It reads them in the request's async context, so a scope that reads an `AsyncLocalStorage` store or `strapi.requestContext` applies to the export as it does to the list.
+- The audit logs export sends `plugins` too, but its continuation token and its audit event only cover `filters`. A plugin enforces its own scope on the server and never trusts `plugins`.
+- The lists only send the values of registered dropdowns: a link with a `plugins` value no dropdown reads does not filter anything.
+- The API tokens page keeps `plugins` when it sets its default sort. When a plugin filter matches no token, it says so and offers to clear the filters, instead of inviting to create the first token.
+
+### Related
+
+- [Filters](./filters.md): the core filter bar, stored under `filters` in the URL.
+- [`@strapi/admin`](./index.md): `StrapiApp`, `registerHook` and the other registration APIs.
 
 ---
 
@@ -12361,6 +12461,7 @@ These paths are not fully scoped, or behave differently while a scope is active.
 - An update that changes a column that the read condition filters on moves the row out of the scope. The read-back of `em.update` then returns `null`. On a draft-and-publish type, the Document Service then creates a new hidden draft on each call. A scope must not filter reads on a column that its own writes can change.
 - A relation `set` deletes the links to targets that the scope hides, because the entity manager deletes every link that is not in the set through a query builder on the join table. The scope owner can scope the join table with a subquery of the visible targets, for example `{ tag_id: { $in: <subquery of visible tag ids> } }` for `articles_tags_lnk`, for `select` and `delete`.
 - Data transfer (`strapi export`, `strapi import` and `strapi transfer`) runs through the query builder. A scope that returns a condition there drops rows from the export, keeps hidden rows in the destination during a restore, and can make an import fail. A scope must return `null` outside a request.
+- A route that streams its response runs the stream after the request handler returned, outside the request's `AsyncLocalStorage` stores. It must bind its queries to the request context (`AsyncResource.bind`), as the audit logs export does, or its scopes read no store and return `null`.
 - Core writes with joins, for example relation ordering, see narrowed joins while a scope is active.
 - A raw `qb.join()` to a model table with no `uid` is not scoped. No core caller joins a model table this way.
 - Undo writes after a failed create or update (`entity-manager/index.ts`) run through scoped builders. If the write changed a column that a scope filters on, the undo matches no row.
