@@ -151,9 +151,19 @@ const yargs = require('yargs');
  * the original manifests back once Nx has read them.
  */
 function resetInternalPeerPins(dryRun) {
-  const manifestPaths = execSync("git ls-files 'packages/**/package.json'", { encoding: 'utf8' })
-    .split('\n')
-    .filter((path) => path !== '' && !path.includes('/node_modules/'));
+  // The `packages/*` and `packages/*/*` workspaces from the root package.json
+  const workspaceDirs = ['packages'];
+  for (const dir of fs.readdirSync('packages', { withFileTypes: true })) {
+    if (dir.isDirectory()) {
+      workspaceDirs.push(`packages/${dir.name}`);
+      for (const sub of fs.readdirSync(`packages/${dir.name}`, { withFileTypes: true })) {
+        if (sub.isDirectory()) workspaceDirs.push(`packages/${dir.name}/${sub.name}`);
+      }
+    }
+  }
+  const manifestPaths = workspaceDirs
+    .map((dir) => `${dir}/package.json`)
+    .filter((path) => fs.existsSync(path));
   const manifests = manifestPaths.map((path) => ({ path, raw: fs.readFileSync(path, 'utf8') }));
   const internalNames = new Set(manifests.map(({ raw }) => JSON.parse(raw).name));
   const changed = [];
