@@ -12,9 +12,17 @@ const symbols = {
 
 type WithStrapiCallback<T> = T | (<S extends { strapi: Core.Strapi }>(params: S) => T);
 
+/**
+ * Without config, as `strapi generate` writes a controller, or with a config that adds no action
+ * (`{}`, `() => ({})`, `undefined`), the factory has no action to infer: `TController` would fall
+ * back to its constraint, whose index signature accepts any action name. With strict types,
+ * `TController` then defaults to no action, as for `createCoreService`.
+ */
 const createCoreController = <
   TUID extends UID.ContentType,
-  TController extends Core.CoreAPI.Controller.Extendable<TUID>,
+  TController extends Core.CoreAPI.Controller.Extendable<TUID> = Core.IsStrict extends true
+    ? NonNullable<unknown>
+    : Core.CoreAPI.Controller.Extendable<TUID>,
   // `this` of the actions, never inferred (see `Core.CoreAPI.Controller.FactoryConfig`).
   TThis = TController,
 >(
