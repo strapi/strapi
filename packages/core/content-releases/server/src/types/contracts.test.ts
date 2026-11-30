@@ -1,5 +1,5 @@
 // Compile-only assertions. The server tsconfig includes this file; declaration builds exclude it.
-import type { Data, Modules, Schema, Struct, UID } from '@strapi/types';
+import type { Data, Modules, Struct, UID } from '@strapi/types';
 import type { SanitizedAdminUser } from '@strapi/admin/strapi-admin';
 import type { AdminUser } from '@strapi/admin/strapi-server';
 import type {
@@ -65,7 +65,7 @@ type CreatedAction = ActionRow & { release: Pick<Release, 'id'> };
 // is not localized (`release-action.findPage` in the same API test, and the typed-vs-runtime
 // comparison of `content-releases-service-shapes.test.api.ts`).
 type PageRowEntry = Modules.Documents.AnyDocument & {
-  [key: string]: Schema.Attribute.AnyAttribute;
+  [key: string]: unknown;
 } & { locale?: string | null };
 type PageRow = ActionRow & { entry: PageRowEntry | null; status: ReleaseAction['status'] };
 

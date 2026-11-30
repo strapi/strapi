@@ -1,4 +1,4 @@
-import type { Core, Data, Modules, Schema, Struct, UID } from '@strapi/types';
+import type { Core, Data, Modules, Struct, UID } from '@strapi/types';
 import type { queryParams } from '@strapi/utils';
 import type { Controllers } from './controllers';
 import type createHomepageService from '../services/homepage';
@@ -74,10 +74,11 @@ type CountActionsFilters =
  * for a content type without i18n, as for the action row
  * (`tests/api/core/content-releases/content-releases-service-shapes.test.api.ts`).
  * `ReleaseActionEntry` is restated rather than `Omit`ted, which would drop the keys its index
- * signature covers.
+ * signature covers. Its fields hold values, not attribute definitions: `unknown`, as in
+ * `AnyDocument`.
  */
 type StrictReleaseActionPageEntry = Modules.Documents.AnyDocument & {
-  [key: string]: Schema.Attribute.AnyAttribute;
+  [key: string]: unknown;
 } & { locale?: string | null };
 
 /**
