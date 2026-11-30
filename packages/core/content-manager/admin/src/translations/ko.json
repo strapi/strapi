@@ -329,6 +329,7 @@
   "history.sidebar.title": "버전",
   "history.sidebar.version-card.aria-label": "버전 카드",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { ({author})}}{isCurrent, select, true { <b>(현재)</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(현재)</b>} other {}}",
   "history.sidebar.show-newer": "최신 버전 표시",
   "history.sidebar.show-older": "이전 버전 표시",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle} ({locale})} other {{subtitle}}}",

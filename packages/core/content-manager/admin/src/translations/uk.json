@@ -268,6 +268,7 @@
   "history.sidebar.title": "Версії",
   "history.sidebar.version-card.aria-label": "Карточка версії",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { автор: {author}}}{isCurrent, select, true { <b>(поточна)</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(поточна)</b>} other {}}",
   "history.sidebar.show-newer": "Показати новіші версії",
   "history.sidebar.show-older": "Показати старіші версії",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}, в {locale}} other {{subtitle}}}",

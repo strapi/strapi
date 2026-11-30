@@ -374,6 +374,7 @@
   "history.sidebar.version-card.source.admin-api": "Admin API",
   "history.sidebar.version-card.source.content-api": "Content API",
   "history.sidebar.version-card.source.mcp": "MCP",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(current)</b>} other {}}",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { by {author}}}{isCurrent, select, true { <b>(current)</b>} other {}}",
   "history.sidebar.show-newer": "Show newer versions",
   "history.sidebar.show-older": "Show older versions",

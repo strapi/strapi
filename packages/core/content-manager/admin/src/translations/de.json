@@ -289,6 +289,7 @@
   "history.sidebar.title": "Versionen",
   "history.sidebar.version-card.aria-label": "Versionskarte",
   "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { von {author}}}{isCurrent, select, true { <b>(aktuell)</b>} other {}}",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(aktuell)</b>} other {}}",
   "history.sidebar.show-newer": "Neuere Versionen anzeigen",
   "history.sidebar.show-older": "Ältere Versionen anzeigen",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}, in {locale}} other {{subtitle}}}",

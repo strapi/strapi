@@ -163,12 +163,12 @@ const VersionAuthorName = ({
 
 const VersionAuthor = ({
   version,
-  isCurrent,
+  isCurrent = false,
   isNameTooltipOpen,
   onNameTooltipOpenChange,
 }: {
   version: HistoryVersions.HistoryVersionDataResponse;
-  isCurrent: boolean;
+  isCurrent?: boolean;
   isNameTooltipOpen?: boolean;
   onNameTooltipOpenChange?: (open: boolean) => void;
 }) => {
@@ -245,7 +245,7 @@ interface VersionCardProps {
 }
 
 const VersionCard = ({ version, isCurrent }: VersionCardProps) => {
-  const { formatDate } = useIntl();
+  const { formatDate, formatMessage } = useIntl();
   const [{ query }] = useQueryParams<{ id?: string }>();
   const setIsOpen = useActionsDrawer('VersionCard', (s) => s?.setIsOpen, false);
   const isActive = query.id === version.id.toString();
@@ -293,18 +293,27 @@ const VersionCard = ({ version, isCurrent }: VersionCardProps) => {
     >
       <Flex direction="column" gap={1} alignItems="flex-start" maxWidth="100%">
         <Typography tag="h3" fontWeight="semiBold">
-          {formatDate(version.createdAt, {
-            day: 'numeric',
-            month: 'numeric',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
+          {formatMessage(
+            {
+              id: 'content-manager.history.sidebar.version-card.title',
+              defaultMessage: '{date}{isCurrent, select, true { <b>(current)</b>} other {}}',
+            },
+            {
+              date: formatDate(version.createdAt, {
+                day: 'numeric',
+                month: 'numeric',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+              isCurrent,
+              b: BlueText,
+            }
+          )}
         </Typography>
         <VersionDescription tag="p" variant="pi" textColor="neutral600" maxWidth="100%">
           <VersionAuthor
             version={version}
-            isCurrent={isCurrent}
             isNameTooltipOpen={isNameTooltipOpen}
             onNameTooltipOpenChange={setIsNameTooltipOpen}
           />
