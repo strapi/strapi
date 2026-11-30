@@ -42,7 +42,7 @@ The `ee/admin` and `ee/server` folders hold the Enterprise code, with their own 
 
 ### Built-in features
 
-The admin part ships features that plugins can use or extend. The [guided tour](./guided-tour.md) teaches new users the panel. The [NPS survey](./features/nps.md) collects feedback. The [admin telemetry](./features/telemetry.md) sends usage events from the browser with `useTracking`. The home page shows widgets, and plugins add their own with `app.widgets.register`.
+The admin part ships features that plugins can use or extend. The [guided tour](./guided-tour.md) teaches new users the panel. The [NPS survey](./features/nps.md) collects feedback. The [admin telemetry](./features/telemetry.md) sends usage events from the browser with `useTracking`. The home page shows widgets, and plugins add their own with `app.widgets.register`. A widget can declare `roles` (role codes, such as `strapi-super-admin`) and `permissions`. The home page shows it only when the user has at least one of its `roles` and all of its `permissions`. A widget without `roles` or `permissions` skips that check. [`pages/Home/HomePage.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/pages/Home/HomePage.tsx) applies both checks, with the role check in [`utils/widgetVisibility.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/utils/widgetVisibility.ts).
 
 ## Related
 
