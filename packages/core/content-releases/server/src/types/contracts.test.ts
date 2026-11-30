@@ -73,6 +73,8 @@ export type PageRowAssertions = [
   Expect<Equal<[PageRowEntry['locale']], [string | null | undefined]>>,
   Expect<Equal<[PageRowEntry['documentId']], [string]>>,
   Expect<Equal<[PageRowEntry['id']], [Data.ID]>>,
+  // A field read through the index signature is a value, not an attribute definition.
+  Expect<Equal<[PageRowEntry['title']], [unknown]>>,
 ];
 
 // The callers filter the `release` relation by its ID, which the query engine accepts
