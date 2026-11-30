@@ -42,9 +42,21 @@ Strapi projects are using KoaJS to run the NodeJS server.
 
 ### `StrapiServer.router`
 
-- [<Type>@koa/router</Type>](https://github.com/ZijianHe/koa-router#router-)
+- With strict types: <Type>Modules.Server.Router</Type>
+- Without strict types: [<Type>@koa/router</Type>](https://github.com/ZijianHe/koa-router#router-)
 
-Strapi projects are using a dependency of KoaJS called @koa/router.
+The root router of the server, an instance of [`@koa/router`](https://github.com/koajs/router) 12.
+
+With strict types (`strictTypes: true` in `config/typescript.ts`, beta and off by default), its type is `Modules.Server.Router` from `@strapi/types`. `@koa/router` 12 ships no types, so Strapi writes the router types it exposes in [`packages/core/types/src/modules/server.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/types/src/modules/server.ts). They follow `@types/koa__router` 12.0.0, and an app does not need to install `@types/koa__router`. The same file types a route as `Modules.Server.RouterLayer` and a router middleware as `Modules.Server.RouterMiddleware`, and `strapi.server` as `Modules.Server.StrictServer`.
+
+```ts
+strapi.server.router.use('/articles/:id', async (ctx, next) => {
+  ctx.params.id; // string
+  await next();
+});
+```
+
+Without strict types, the router keeps the types of `@types/koa__router`, a devDependency of `@strapi/types`: an app that does not install it sees the router as `any`, as in previous releases.
 
 ### `StrapiServer.httpServer`
 
@@ -91,9 +103,9 @@ TODO
 
 ### `StrapiServer.listRoutes()`
 
-:::info
-TODO
-:::
+- Returns: <Type>Modules.Server.RouterLayer[]</Type> with strict types, `@koa/router` layers otherwise
+
+The routes of the root router. Call it after `mount()`, which copies the routes of each API into the root router.
 
 ### `StrapiServer.listen(...args)`
 

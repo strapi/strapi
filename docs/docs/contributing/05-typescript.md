@@ -271,6 +271,17 @@ for it, but after `isBuiltRouter` the type still says that `routes` is set, so r
 `routesOf` only. Read [The HTTP request path](../architecture/06-http-request-path.md) for when the
 routes are registered.
 
+### The server router
+
+With strict types, `strapi.server` resolves to `Modules.Server.StrictServer`: `router`,
+`listRoutes()`, and the `listRoutes`, `use` and `mount` methods of `server.api(name)` use the
+`@koa/router` 12 types written in `packages/core/types/src/modules/server.ts`
+(`Modules.Server.Router`, `RouterLayer`, `RouterMiddleware`). Router code that does not fit them,
+such as a handler that requires a context the router does not provide, is a type error. Without
+strict types, `strapi.server` is `Modules.Server.Server`, which keeps the `@types/koa__router` types
+(`any` in an application that does not install them). Read
+[Strapi server](../api/strapi-server.mdx#strapiserverrouter).
+
 ### Request input is not covered by strict types
 
 Strict types check the contracts that code calls, not the request data that it passes. The Koa
