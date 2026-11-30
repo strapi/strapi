@@ -1252,6 +1252,22 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
     assertClean(compile(['media-permissive.ts']), `${resolution}, media without strict types`);
   });
 
+  test(`${resolution}: a required reference config is required with and without strictNullChecks`, () => {
+    assertClean(
+      compile(['strapi-strict.d.ts', 'reference-config-null-checks.ts']),
+      `${resolution}, reference configs with strictNullChecks`
+    );
+    // Apps created before the TS template turned `strict` on, and configs that extend the SDK
+    // server preset, compile without `strictNullChecks`. `exactOptionalPropertyTypes` requires it.
+    assertClean(
+      compiler({ ...options, strict: false, exactOptionalPropertyTypes: false })([
+        'strapi-strict.d.ts',
+        'reference-config-null-checks.ts',
+      ]),
+      `${resolution}, reference configs without strictNullChecks`
+    );
+  });
+
   test(`${resolution}: a user-land defineRoute with typed input fits the router types`, () => {
     assertClean(
       compile(['strapi-strict.d.ts', 'define-route.ts']),
