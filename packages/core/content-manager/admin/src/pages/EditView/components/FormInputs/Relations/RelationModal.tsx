@@ -24,6 +24,7 @@ import {
 } from '@strapi/design-system';
 import { ArrowLeft, ArrowsOut, WarningCircle } from '@strapi/icons';
 import { generateNKeysBetween } from 'fractional-indexing';
+import { stringify } from 'qs';
 import { useIntl } from 'react-intl';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { styled } from 'styled-components';
@@ -61,11 +62,25 @@ const StyledModalContent = styled(Modal.Content)`
   max-height: 100%;
 `;
 
-const getFullPageUrl = (currentDocumentMeta: DocumentMeta): string => {
+type PluginsQuery = Record<string, unknown> | undefined;
+
+/**
+ * The query of an edit view opened from a relation: the plugin params of the current page, so a
+ * plugin's own params follow the related document, with that document's own locale for i18n.
+ */
+const getRelationQueryString = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
+  const locale = currentDocumentMeta.params?.locale;
+  const query = stringify(
+    { plugins: { ...plugins, i18n: locale ? { locale } : undefined } },
+    { encodeValuesOnly: true }
+  );
+
+  return query ? `?${query}` : '';
+};
+
+const getFullPageUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery): string => {
   const isSingleType = currentDocumentMeta.collectionType === SINGLE_TYPES;
-  const queryParams = currentDocumentMeta.params?.locale
-    ? `?plugins[i18n][locale]=${currentDocumentMeta.params.locale}`
-    : '';
+  const queryParams = getRelationQueryString(currentDocumentMeta, plugins);
 
   return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}${isSingleType ? '' : '/' + currentDocumentMeta.documentId}${queryParams}`;
 };
@@ -440,12 +455,8 @@ const RelationModalRenderer = (props: RelationModalRendererProps) => {
 /* -------------------------------------------------------------------------------------------------
  * RelationModal
  * -----------------------------------------------------------------------------------------------*/
-const generateCreateUrl = (currentDocumentMeta: DocumentMeta) => {
-  return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${
-    currentDocumentMeta.params?.locale
-      ? `?plugins[i18n][locale]=${currentDocumentMeta.params.locale}`
-      : ''
-  }`;
+const generateCreateUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
+  return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${getRelationQueryString(currentDocumentMeta, plugins)}`;
 };
 
 /**
@@ -524,6 +535,7 @@ const prefillParentRelation = ({
 const RelationModal = ({ children }: { children: React.ReactNode }) => {
   const { formatMessage } = useIntl();
   const navigate = useNavigate();
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const state = useRelationModal('RelationModalForm', (state) => state.state);
   const dispatch = useRelationModal('RelationModalForm', (state) => state.dispatch);
   const currentDocumentMeta = useRelationModal(
@@ -636,9 +648,9 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
                   });
                   if (!state.hasUnsavedChanges) {
                     if (isCreating) {
-                      navigate(generateCreateUrl(currentDocumentMeta));
+                      navigate(generateCreateUrl(currentDocumentMeta, query.plugins));
                     } else {
-                      navigate(getFullPageUrl(currentDocumentMeta));
+                      navigate(getFullPageUrl(currentDocumentMeta, query.plugins));
                     }
                   }
                 }}
@@ -685,6 +697,7 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
 const RelationModalBody = () => {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const { formatMessage } = useIntl();
 
   const [triggerRefetchDocument] = useLazyGetDocumentQuery();
@@ -728,14 +741,14 @@ const RelationModalBody = () => {
 
   const handleRedirection = () => {
     const editViewUrl = `${pathname}${search}`;
-    const fullPageUrl = getFullPageUrl(currentDocumentMeta);
+    const fullPageUrl = getFullPageUrl(currentDocumentMeta, query.plugins);
     const isRootDocumentUrl = editViewUrl.includes(fullPageUrl);
 
     if (isRootDocumentUrl) {
       handleCloseModal(true);
     } else {
       if (isCreating) {
-        navigate(generateCreateUrl(currentDocumentMeta));
+        navigate(generateCreateUrl(currentDocumentMeta, query.plugins));
       } else {
         navigate(fullPageUrl);
       }
@@ -797,7 +810,8 @@ const RelationModalTrigger = ({
   const dispatch = useRelationModal('ModalTrigger', (state) => state.dispatch);
   const relationOpenMode = useRelationModal('ModalTrigger', (state) => state.relationOpenMode);
 
-  const fullPageUrl = getFullPageUrl(relation);
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
+  const fullPageUrl = getFullPageUrl(relation, query.plugins);
 
   if (relationOpenMode === 'newTab') {
     return (

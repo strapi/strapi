@@ -4,6 +4,8 @@ import { DocumentRBAC } from '../../../../../../features/DocumentRBAC';
 import { DocumentMeta } from '../../../../../../hooks/useDocumentContext';
 import {
   reducer,
+  generateCreateUrl,
+  getFullPageUrl,
   prefillParentRelation,
   RelationModalFormBody,
   type State,
@@ -483,6 +485,41 @@ describe('Document Modal Reducer', () => {
 
       expect(result).toBe(stateWithHistory);
     });
+  });
+});
+
+describe('relation edit view URLs', () => {
+  const article = (locale: string | null): DocumentMeta => ({
+    documentId: 'abc',
+    model: 'api::article.article',
+    collectionType: 'collection-types',
+    params: { locale, space: 'fr' },
+  });
+
+  it('keep the plugin params of the page, with the related document own locale', () => {
+    const plugins = { i18n: { locale: 'en' }, spaces: { space: 'fr' }, teams: { team: 'a&b%' } };
+
+    expect(getFullPageUrl(article('fr'), plugins)).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+    );
+    expect(generateCreateUrl(article('fr'), plugins)).toBe(
+      '/content-manager/collection-types/api::article.article/create?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+    );
+  });
+
+  it('drop the page locale for a document without one, and add no query when nothing is left', () => {
+    expect(getFullPageUrl(article(null), { i18n: { locale: 'en' }, spaces: { space: 'fr' } })).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[spaces][space]=fr'
+    );
+    expect(generateCreateUrl(article(null), undefined)).toBe(
+      '/content-manager/collection-types/api::article.article/create'
+    );
+  });
+
+  it('stay as before without plugin params', () => {
+    expect(getFullPageUrl(article('en'), { i18n: { locale: 'en' } })).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en'
+    );
   });
 });
 
