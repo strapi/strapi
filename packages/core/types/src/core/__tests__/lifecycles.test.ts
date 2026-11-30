@@ -13,8 +13,15 @@ declare const lifecycleChecks: [
   Expect<Equal<Lifecycles.Query<'beforeCreate'>, 'create'>>,
   Expect<Equal<Lifecycles.Query<'afterDeleteMany'>, 'deleteMany'>>,
   Expect<Equal<Parameters<AfterCreate>[0], Lifecycles.AnyEvent<'afterCreate'>>>,
-  // The runtime awaits a hook and ignores its result.
-  Expect<Equal<ReturnType<AfterCreate>, unknown>>,
+  // A hook returns nothing: the runtime awaits it and ignores any result.
+  Expect<Equal<ReturnType<AfterCreate>, Promise<void> | void>>,
+  Expect<Equal<ReturnType<Lifecycles.SubscriberFn>, Promise<void> | void>>,
+  Expect<
+    Equal<
+      ReturnType<NonNullable<Lifecycles.Hooks<'api::lifecycle-lab.lab'>['afterCreate']>>,
+      Promise<void> | void
+    >
+  >,
   Expect<Equal<Lifecycles.ModelEvent<string, 'afterCount'>, Lifecycles.AnyEvent<'afterCount'>>>,
   Expect<Equal<Lifecycles.ModelEvent<never, 'afterCount'>, Lifecycles.AnyEvent<'afterCount'>>>,
   Expect<Equal<Lifecycles.AnyEvent<'afterCount'>['result'], number>>,
@@ -54,6 +61,14 @@ strapi.db.lifecycles.subscribe((event) => {
     // @ts-expect-error `before*` events have no result.
     event.result satisfies unknown;
   }
+});
+
+// A subscriber returns nothing, as a content-type hook does.
+declare function notify(uid: string): Promise<number>;
+// @ts-expect-error the runtime ignores the result of a subscriber.
+strapi.db.lifecycles.subscribe((event) => notify(event.model.uid));
+strapi.db.lifecycles.subscribe(async (event) => {
+  await notify(event.model.uid);
 });
 
 // Dynamic models receive records of unknown values.

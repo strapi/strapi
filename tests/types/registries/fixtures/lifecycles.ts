@@ -118,15 +118,49 @@ export const articleLifecycles = {
     // @ts-expect-error `where` keys are the attributes, `id`, `documentId` and logical operators.
     void where?.titel;
   },
-  // The runtime awaits a hook and ignores its result.
-  async afterDelete() {
-    return 1;
-  },
 } satisfies Core.Lifecycles<'api::article.article'>;
 
 export const rejectsUnknownHook = {
   // @ts-expect-error `beforeSave` is not a lifecycle action (the loader rejects unknown keys).
   beforeSave() {},
+} satisfies Core.Lifecycles<'api::article.article'>;
+
+// A hook returns nothing: the runtime awaits it and ignores any result. A `before*` hook changes
+// what is written through `event.params`. Returning a value does not change the result.
+type ArticleHook = NonNullable<Core.Lifecycles<'api::article.article'>[Modules.Lifecycles.Action]>;
+type _HookResult = Expect<Equal<ReturnType<ArticleHook>, Promise<void> | void>>;
+
+declare function notify(id: Data.ID): Promise<number>;
+
+export const returnsNothing = {
+  beforeCreate(event) {
+    const { data } = event.params;
+    if (data !== undefined) {
+      data.title = 'x';
+    }
+  },
+  async afterCreate(event) {
+    await notify(event.result.id);
+  },
+} satisfies Core.Lifecycles<'api::article.article'>;
+
+export const returnsAPromise = {
+  // @ts-expect-error the runtime ignores the result of a hook.
+  afterCreate: (event) => notify(event.result.id),
+} satisfies Core.Lifecycles<'api::article.article'>;
+
+export const asyncReturnsAValue = {
+  // @ts-expect-error the runtime ignores the result of a hook.
+  async afterUpdate(event) {
+    return notify(event.result.id);
+  },
+} satisfies Core.Lifecycles<'api::article.article'>;
+
+export const returnsAnEntry = {
+  // @ts-expect-error returning an entry does not change the result.
+  afterFindOne(event) {
+    return { ...event.result, extra: 1 };
+  },
 } satisfies Core.Lifecycles<'api::article.article'>;
 
 // 2. `strapi.db.lifecycles.subscribe` with registered models: hooks receive the events of the
@@ -160,6 +194,13 @@ strapi.db.lifecycles.subscribe({
   },
   // @ts-expect-error `afterSave` is not a lifecycle action.
   afterSave() {},
+});
+
+// A subscriber hook returns nothing too.
+strapi.db.lifecycles.subscribe({
+  models: ['api::tag.tag'],
+  // @ts-expect-error the runtime ignores the result of a hook.
+  afterCreate: (event) => notify(event.result.id),
 });
 
 // Components are models too: their writes run their own lifecycles.
