@@ -1,5 +1,4 @@
 import type * as Struct from '../../struct';
-import type { ContentType } from '../../schema';
 import type { Controller } from '../controller';
 import type { ModuleRoutes, PluginRoutes, Router } from '../router';
 import type { Strapi as StrapiInstance } from '../strapi';
@@ -58,12 +57,19 @@ const admin = strapi.admin;
 const adminContentType = admin.contentTypes.user;
 const adminConfig = admin.config;
 declare const adminDeclaration: [
-  Expect<Equal<typeof adminContentType, { schema: ContentType }>>,
   Expect<Equal<typeof adminConfig, Record<string, unknown>>>,
   Expect<Equal<(typeof admin)['routes'], Record<string, Router>>>,
   Expect<Equal<(typeof admin)['controllers'], Record<string, Controller>>>,
 ];
 adminDeclaration satisfies unknown;
+// The declared schema has no `uid`, `modelType` or `modelName`: the registry adds them on its copy
+// (`strapi.contentType('admin::user')`).
+type AdminSchema = NonNullable<typeof adminContentType>['schema'];
+declare const adminSchemaChecks: [
+  Expect<Equal<Has<AdminSchema, 'uid' | 'modelType' | 'modelName'>, false>>,
+  Expect<Equal<AdminSchema['info'], Struct.ContentTypeSchema['info']>>,
+];
+adminSchemaChecks satisfies unknown;
 admin.bootstrap({ strapi }) satisfies void | Promise<void>;
 admin.register({ strapi }) satisfies void | Promise<void>;
 admin.destroy({ strapi }) satisfies void | Promise<void>;
