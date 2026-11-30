@@ -13,7 +13,8 @@ import type { DragFileData, DragFolderData, FolderTargetData } from '../../../..
 /**
  * Without an `AssetsDndProvider` (the Content Manager asset picker mounts none)
  * items are not draggable: nothing handles the drop. Their drag attributes are
- * withheld too, so they aren't announced as draggable.
+ * withheld too, so they aren't announced as draggable. Read-only items get the
+ * same: dnd-kit would mark them `aria-disabled`, although they still open.
  */
 const NO_DRAG_ATTRIBUTES: Partial<DraggableAttributes> = {};
 
@@ -69,7 +70,7 @@ export const useFileDraggable = (asset: {
   // `dragData` is re-exposed (like `useFolderDraggableDroppable` does) so the
   // row's actions menu can hand the move dialog the asset's real folder.
   return {
-    ...withoutDrag(draggable, isDndEnabled),
+    ...withoutDrag(draggable, isDndEnabled && !asset.readOnly),
     dragStyle: undefined,
     dragHandle: undefined,
     dragData: data,
@@ -118,7 +119,7 @@ export const useFolderDraggableDroppable = (folder: {
       data: dragData,
       disabled: !isDndEnabled || isMovePending || Boolean(folder.readOnly),
     }),
-    isDndEnabled
+    isDndEnabled && !folder.readOnly
   );
 
   // A read-only folder stays a target: a drop on it explains why nothing moves

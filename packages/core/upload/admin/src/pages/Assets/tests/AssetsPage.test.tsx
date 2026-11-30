@@ -1347,7 +1347,13 @@ describe('AssetsPage read-only items', () => {
 
     expect(await screen.findByRole('checkbox', { name: 'Select central.png' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'Select own.png' })).toBeEnabled();
-    expect(screen.getByLabelText(reason)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: reason })).toBeInTheDocument();
+
+    // It still opens, so it is neither dimmed nor announced as unavailable
+    // eslint-disable-next-line testing-library/no-node-access
+    const card = screen.getByText('central.png').closest('[data-native-context-menu]');
+    expect(card).toHaveStyle({ opacity: '1' });
+    expect(card).not.toHaveAttribute('aria-disabled');
   });
 
   it('acts on a read-only item alone when it is right-clicked, without changing it', async () => {

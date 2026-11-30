@@ -15,10 +15,14 @@ export interface FolderInfo {
 
 export const useFolderInfo = (currentFolderId: number | null): FolderInfo => {
   const { formatMessage } = useIntl();
-  const { data: currentFolder, isLoading } = useGetFolderQuery(
-    { id: currentFolderId! },
-    { skip: currentFolderId === null }
-  );
+  // `data` keeps the previous folder while the next one loads, which is fine for
+  // the title. The read-only flags come from `currentData`, which is only ever
+  // this folder's, so a folder never borrows another one's state.
+  const {
+    data: currentFolder,
+    currentData: loadedFolder,
+    isLoading,
+  } = useGetFolderQuery({ id: currentFolderId! }, { skip: currentFolderId === null });
   const { data: rootAssetsData, isLoading: isRootAssetsLoading } = useGetAssetsQuery(
     { folder: null, pageSize: 1 },
     { skip: currentFolderId !== null }
@@ -48,7 +52,7 @@ export const useFolderInfo = (currentFolderId: number | null): FolderInfo => {
   return {
     title: currentFolder.name,
     itemCount: currentFolder.files?.count ?? 0,
-    isReadOnly: Boolean(currentFolder.readOnly),
-    readOnlyReason: currentFolder.readOnlyReason,
+    isReadOnly: Boolean(loadedFolder?.readOnly),
+    readOnlyReason: loadedFolder?.readOnlyReason,
   };
 };

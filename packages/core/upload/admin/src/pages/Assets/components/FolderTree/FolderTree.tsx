@@ -475,10 +475,13 @@ const FolderTreeItemInner = ({
               <Typography ellipsis variant="omega" fontWeight={isActive ? 'semiBold' : 'regular'}>
                 {name}
               </Typography>
-              <ReadOnlyIndicator readOnly={readOnly} reason={readOnlyReason} />
             </RowButton>
           </Tooltip>
         </Box>
+
+        {/* Outside the row button and its path tooltip: the button's name stays
+            the folder's, and hovering the lock opens only the reason. */}
+        <ReadOnlyIndicator readOnly={readOnly} reason={readOnlyReason} />
 
         <FolderTreeRowMenu
           folder={{ id, name, readOnly }}

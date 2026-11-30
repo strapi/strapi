@@ -33,12 +33,12 @@ const setup = () =>
   );
 
 describe('AssetSelectionProvider | read-only items', () => {
-  it('shows a disabled checkbox for read-only items only', async () => {
+  it('locks the checkbox of read-only items only, without dimming them', async () => {
     setup();
 
     expect(
       await screen.findByText(
-        'selectability: folder:1=enabled,asset:1=enabled,asset:2=disabled,asset:3=enabled'
+        'selectability: folder:1=enabled,asset:1=enabled,asset:2=locked,asset:3=enabled'
       )
     ).toBeInTheDocument();
   });
@@ -65,5 +65,26 @@ describe('AssetSelectionProvider | read-only items', () => {
     await user.click(screen.getByRole('button', { name: 'Range to asset 2' }));
 
     expect(screen.getByText('selected: asset:1,asset:3')).toBeInTheDocument();
+  });
+
+  it('drops an item from the selection when it becomes read-only', async () => {
+    const { user, rerender } = render(
+      <AssetSelectionProvider readOnlyKeys={new Set<ItemKey>()}>
+        <Harness />
+      </AssetSelectionProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Toggle asset 1' }));
+    await user.click(screen.getByRole('button', { name: 'Toggle asset 2' }));
+    expect(screen.getByText('selected: asset:1,asset:2')).toBeInTheDocument();
+
+    // A refetch now sends asset 2 as read-only
+    rerender(
+      <AssetSelectionProvider readOnlyKeys={new Set<ItemKey>(['asset:2'])}>
+        <Harness />
+      </AssetSelectionProvider>
+    );
+
+    expect(await screen.findByText('selected: asset:1')).toBeInTheDocument();
   });
 });

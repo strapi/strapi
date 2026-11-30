@@ -283,7 +283,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <Flex onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}>
           <Checkbox
             checked={isSelected(key)}
-            disabled={selectability === 'disabled'}
+            disabled={selectability !== 'enabled'}
             onClick={handleCheckboxClick}
             aria-label={formatMessage(
               {
@@ -568,7 +568,7 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
           >
             <Checkbox
               checked={selected}
-              disabled={selectability === 'disabled'}
+              disabled={selectability !== 'enabled'}
               onClick={handleCheckboxClick}
               aria-label={formatMessage(
                 {

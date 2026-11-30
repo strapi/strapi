@@ -216,6 +216,9 @@ const MetadataWarning = styled(WarningCircle)`
 const NameButton = styled.button`
   display: inline-flex;
   max-width: 100%;
+  // A flex item next to the read-only lock: without this it keeps the full
+  // name's width and pushes the lock out instead of truncating
+  min-width: 0;
   border: none;
   background: transparent;
   padding: 0;
@@ -383,7 +386,7 @@ const AssetRow = ({ asset, orderedItemKeys, onAssetItemClick }: AssetRowProps) =
             <Flex>
               <Checkbox
                 checked={selected}
-                disabled={selectability === 'disabled'}
+                disabled={selectability !== 'enabled'}
                 onClick={handleCheckboxClick}
                 aria-label={formatMessage(
                   {
@@ -586,7 +589,7 @@ const FolderRow = ({ folder, orderedItemKeys }: FolderRowProps) => {
             <Flex>
               <Checkbox
                 checked={isSelected(key)}
-                disabled={getSelectability(key) === 'disabled'}
+                disabled={getSelectability(key) !== 'enabled'}
                 onClick={handleCheckboxClick}
                 aria-label={formatMessage(
                   {

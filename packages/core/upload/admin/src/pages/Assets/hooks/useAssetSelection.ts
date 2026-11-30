@@ -3,6 +3,7 @@ import {
   createElement,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -35,10 +36,12 @@ import {
  */
 /**
  * How an item takes part in selection: `enabled` shows a working checkbox,
- * `disabled` shows it greyed out (the item cannot be chosen here), `hidden`
- * shows none (the item is not something this selection is about).
+ * `disabled` shows it greyed out and dims the item (it cannot be chosen here,
+ * like a file type the picker does not accept), `locked` greys out the checkbox
+ * only (a read-only item: it still opens, so it is not dimmed), `hidden` shows
+ * none (the item is not something this selection is about).
  */
-export type Selectability = 'enabled' | 'disabled' | 'hidden';
+export type Selectability = 'enabled' | 'disabled' | 'locked' | 'hidden';
 
 export interface AssetSelection {
   /**
@@ -116,6 +119,16 @@ export const AssetSelectionProvider = ({
   const { canUpdate } = useMediaLibraryPermissions();
   const isEnabled = !disabled && canUpdate;
 
+  // An item can become read-only while it is selected (a refetch flags it): it
+  // leaves the selection, so no bulk action reaches it.
+  useEffect(() => {
+    setState((prev) => {
+      const lockedKeys = [...prev.selectedKeys].filter((key) => readOnlyKeys.has(key));
+
+      return lockedKeys.reduce((next, key) => deselectState(next, key), prev);
+    });
+  }, [readOnlyKeys]);
+
   const isSelected = useCallback(
     (key: ItemKey) => !disabled && state.selectedKeys.has(key),
     [disabled, state.selectedKeys]
@@ -173,7 +186,7 @@ export const AssetSelectionProvider = ({
     (key: ItemKey): Selectability => {
       if (!isEnabled) return 'hidden';
 
-      return readOnlyKeys.has(key) ? 'disabled' : 'enabled';
+      return readOnlyKeys.has(key) ? 'locked' : 'enabled';
     },
     [isEnabled, readOnlyKeys]
   );

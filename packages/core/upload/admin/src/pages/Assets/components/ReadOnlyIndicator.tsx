@@ -28,7 +28,7 @@ export const ReadOnlyIndicator = ({ readOnly, reason }: ReadOnlyIndicatorProps) 
   return (
     <Tooltip label={label}>
       <Flex shrink={0} paddingLeft={1}>
-        <Lock width="1.2rem" height="1.2rem" fill="neutral500" aria-label={label} />
+        <Lock width="1.2rem" height="1.2rem" fill="neutral500" role="img" aria-label={label} />
       </Flex>
     </Tooltip>
   );
