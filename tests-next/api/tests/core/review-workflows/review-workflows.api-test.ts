@@ -40,7 +40,7 @@ const restrictedUserInfo = {
 
 type Row = Record<string, any>;
 
-const withoutUpdatedAt = ({ updatedAt, ...rest }: Row) => rest;
+const withoutUpdatedAt = ({ updatedAt: _updatedAt, ...rest }: Row) => rest;
 
 let ctx: TestApp;
 

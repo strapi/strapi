@@ -164,9 +164,9 @@ What has no equivalent yet:
 
 ## Migrating a domain
 
-The legacy suite (`tests/api`) moves here domain by domain (`core/database` first, CMS-1958, then
-the EE pilot `core/review-workflows`, CMS-1955). A domain lives in one suite at a time: a
-migration PR moves its tests and deletes the old files.
+The legacy suite (`tests/api`) moves here domain by domain (`core/database` first, then the EE
+pilot `core/review-workflows`). A domain lives in one suite at a time: a migration PR moves its
+tests and deletes the old files.
 
 - **Same place, new suffix**: `tests/api/<path>/<name>.test.api.(js|ts)` becomes
   `tests/<path>/<name>.api-test.ts`, in TypeScript (`core/database/db.test.api.js` →
@@ -224,7 +224,7 @@ EE domains:
   logged.
 - **Cleanup for the next file goes**: `afterAll` blocks that deleted fixtures or restored the
   default workflow for the next file of the shared app have nothing to do with one app per file.
-  So do the order dependencies between files (CMS-1916).
+  So do the order dependencies between files.
 - **CI**: the api EE legs run on SQLite, Postgres and MySQL, like the legacy `[EE] API
 Integration` jobs, on pushes and local-branch PRs (the license secret).
 
