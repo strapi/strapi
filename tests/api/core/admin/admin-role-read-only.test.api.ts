@@ -15,6 +15,7 @@ describe('Read-only roles (api)', () => {
   const prefix = 'read_only_roles_test';
   const reason = 'Shared roles are edited in the Control center.';
   const roleIds: number[] = [];
+  const userIds: number[] = [];
   let sharedRoleId: number;
   let ownRoleId: number;
   const pluginStepEntityIds: unknown[] = [];
@@ -59,6 +60,7 @@ describe('Read-only roles (api)', () => {
   });
 
   afterAll(async () => {
+    await utils.deleteUsersById(userIds);
     await utils.deleteRolesById(roleIds);
     await strapi.destroy();
   });
@@ -127,11 +129,40 @@ describe('Read-only roles (api)', () => {
     expect(deleteOne.statusCode).toBe(400);
     expect(deleteOne.body.error.message).toBe(reason);
     expect(deleteMany.statusCode).toBe(400);
+    expect(deleteMany.body.error.message).toBe(reason);
 
     // The batch deleted nothing, not even the role that is not read-only
     for (const id of [sharedRoleId, ownRoleId]) {
       const one = await rq({ method: 'GET', url: `/admin/roles/${id}` });
       expect(one.statusCode).toBe(200);
+    }
+  });
+
+  test('still answers that a read-only role is assigned to users before giving the reason', async () => {
+    const assignedRoleId = await createRole(`${prefix}_shared_assigned`);
+    const user = await utils.createUser({
+      email: 'read-only-roles-assigned@test.com',
+      firstname: 'Assigned',
+      lastname: 'User',
+      isActive: true,
+      roles: [assignedRoleId],
+    });
+    userIds.push(user.id);
+
+    const role = await rq({ method: 'GET', url: `/admin/roles/${assignedRoleId}` });
+    expect(role.body.data).toMatchObject({ readOnly: true, readOnlyReason: reason });
+
+    const deleteOne = await rq({ method: 'DELETE', url: `/admin/roles/${assignedRoleId}` });
+    const deleteMany = await rq({
+      method: 'POST',
+      url: '/admin/roles/batch-delete',
+      body: { ids: [assignedRoleId] },
+    });
+
+    // Core's own checks on the role come first, as the docs promise
+    for (const res of [deleteOne, deleteMany]) {
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error.message).toBe('Some roles are still assigned to some users');
     }
   });
 
