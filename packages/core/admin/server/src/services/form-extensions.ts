@@ -346,23 +346,28 @@ const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
   const addReadOnlyReasons = (form: ExtensibleForm, options: Record<string, ReadOnlyReason>) => {
     if (!READ_ONLY_FORMS.includes(form)) {
       throw new Error(
-        `formExtensions.addReadOnlyReasons: "${form}" entities cannot be read-only. Use one of: ${READ_ONLY_FORMS.join(', ')}`
+        `unstable_addReadOnlyReasons: "${form}" entities cannot be read-only. Use one of: ${READ_ONLY_FORMS.join(', ')}`
       );
     }
 
-    for (const [pluginId, getReason] of Object.entries(options)) {
+    const entries = Object.entries(options);
+
+    // Checks every reason before adding any, so a bad one leaves nothing half registered
+    for (const [pluginId, getReason] of entries) {
       if (typeof getReason !== 'function') {
         throw new Error(
-          `formExtensions.addReadOnlyReasons: the reason of "${pluginId}" must be a function`
+          `unstable_addReadOnlyReasons: the reason of "${pluginId}" must be a function`
         );
       }
 
       if (readOnlyReasons[form].has(pluginId)) {
         throw new Error(
-          `formExtensions.addReadOnlyReasons: a reason of "${pluginId}" has already been added to the ${form} form`
+          `unstable_addReadOnlyReasons: a reason of "${pluginId}" has already been added to the ${form} form`
         );
       }
+    }
 
+    for (const [pluginId, getReason] of entries) {
       readOnlyReasons[form].set(pluginId, getReason);
     }
   };
@@ -378,12 +383,15 @@ const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
 
       if (reason !== null && reason !== undefined && typeof reason !== 'string') {
         throw new Error(
-          `formExtensions: the read-only reason of "${pluginId}" must be a string, null or undefined`
+          `unstable_addReadOnlyReasons: the read-only reason of "${pluginId}" must be a string, null or undefined`
         );
       }
 
-      if (reason) {
-        return reason;
+      // An empty or blank reason gives the user nothing to read: it counts as no reason
+      const trimmedReason = reason?.trim();
+
+      if (trimmedReason) {
+        return trimmedReason;
       }
     }
 

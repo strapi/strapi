@@ -702,6 +702,41 @@ describe('Form extensions service', () => {
       expect(error.details).toEqual({ readOnly: true });
     });
 
+    test('treats an empty or blank reason as no reason, and trims the others', async () => {
+      const formExtensions = createService();
+      formExtensions.unstable_addReadOnlyReasons('role', {
+        spaces: ({ entityId }) =>
+          ({ 1: '', 2: '   ', 3: '  Shared roles are locked. ' })[entityId as 1],
+      });
+
+      const roles = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      const marked = await formExtensions.internal_markReadOnly('role', roles, { user });
+
+      expect(marked[0]).toBe(roles[0]);
+      expect(marked[1]).toBe(roles[1]);
+      expect(marked[2]).toEqual({
+        id: 3,
+        readOnly: true,
+        readOnlyReason: 'Shared roles are locked.',
+      });
+    });
+
+    test('adds no reason of a call when one of its reasons is invalid', async () => {
+      const formExtensions = createService();
+
+      expect(() =>
+        formExtensions.unstable_addReadOnlyReasons('role', {
+          spaces: () => 'Shared roles are locked.',
+          // @ts-expect-error - not a function
+          teams: 'Team roles are locked.',
+        })
+      ).toThrow('unstable_addReadOnlyReasons: the reason of "teams" must be a function');
+
+      await expect(
+        formExtensions.internal_markReadOnly('role', [{ id: 1 }], { user })
+      ).resolves.toEqual([{ id: 1 }]);
+    });
+
     test('changes nothing when no plugin added a reason', async () => {
       const formExtensions = createService();
       const roles = [{ id: 1 }];

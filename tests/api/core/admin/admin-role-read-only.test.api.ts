@@ -18,6 +18,8 @@ describe('Read-only roles (api)', () => {
   let sharedRoleId: number;
   let ownRoleId: number;
   const pluginStepEntityIds: unknown[] = [];
+  // Turns the plugin's reason lookup into one that fails, as a broken plugin would
+  let failReasonLookup = false;
 
   const createRole = async (name: string) => {
     const res = await rq({ method: 'POST', url: '/admin/roles', body: { name } });
@@ -33,6 +35,10 @@ describe('Read-only roles (api)', () => {
 
     strapi.service('admin::form-extensions').unstable_addReadOnlyReasons('role', {
       spaces: async ({ entityId }: { entityId: number }) => {
+        if (failReasonLookup) {
+          throw new Error('The space lookup failed');
+        }
+
         const role = await strapi.db.query('admin::role').findOne({ where: { id: entityId } });
 
         return role?.name.startsWith(`${prefix}_shared`) ? reason : null;
@@ -96,6 +102,20 @@ describe('Read-only roles (api)', () => {
     expect(one.body.data.name).toBe(`${prefix}_shared`);
   });
 
+  test('refuses new permissions on a read-only role and keeps the ones it has', async () => {
+    const before = await rq({ method: 'GET', url: `/admin/roles/${sharedRoleId}/permissions` });
+    const res = await rq({
+      method: 'PUT',
+      url: `/admin/roles/${sharedRoleId}/permissions`,
+      body: { permissions: [{ action: 'admin::users.read', subject: null, conditions: [] }] },
+    });
+    const after = await rq({ method: 'GET', url: `/admin/roles/${sharedRoleId}/permissions` });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.error.message).toBe(reason);
+    expect(after.body.data).toEqual(before.body.data);
+  });
+
   test('refuses to delete a read-only role, alone or in a batch', async () => {
     const deleteOne = await rq({ method: 'DELETE', url: `/admin/roles/${sharedRoleId}` });
     const deleteMany = await rq({
@@ -133,6 +153,27 @@ describe('Read-only roles (api)', () => {
 
     expect(update.statusCode).toBe(200);
     expect(update.body.data.name).toBe(`${prefix}_own_renamed`);
+  });
+
+  test('answers 500 and changes nothing when the plugin lookup fails', async () => {
+    failReasonLookup = true;
+
+    try {
+      const list = await rq({ method: 'GET', url: '/admin/roles' });
+      const update = await rq({
+        method: 'PUT',
+        url: `/admin/roles/${ownRoleId}`,
+        body: { name: `${prefix}_own_while_broken` },
+      });
+
+      expect(list.statusCode).toBe(500);
+      expect(update.statusCode).toBe(500);
+    } finally {
+      failReasonLookup = false;
+    }
+
+    const one = await rq({ method: 'GET', url: `/admin/roles/${ownRoleId}` });
+    expect(one.body.data.name).not.toBe(`${prefix}_own_while_broken`);
   });
 
   test('still refuses the Super Admin role with its own message', async () => {
