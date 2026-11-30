@@ -1,5 +1,6 @@
 import type * as PublicationStatus from '../../modules/documents/params/status';
 import type { JwtAlgorithm } from '../../modules/session-manager';
+import type * as UID from '../../uid';
 import type { IsStrict } from '../strictness';
 
 export interface ApiToken {
@@ -132,7 +133,8 @@ export interface PreviewHandlerParams {
 export interface PreviewConfig {
   allowedOrigins?: string[];
   handler: (
-    uid: string,
+    /** With strict types, a content type UID: the preview URL validation rejects any other model. */
+    uid: IsStrict extends true ? UID.ContentType : string,
     params: PreviewHandlerParams
   ) => string | null | undefined | Promise<string | null | undefined>;
 }
