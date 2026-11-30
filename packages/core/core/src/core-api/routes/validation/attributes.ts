@@ -409,19 +409,52 @@ export const uidToSchema = (attribute: Schema.Attribute.UID): z.Schema => {
   return schema.describe('A UID field');
 };
 
+/*
+ * Input schemas
+ *
+ * Input schemas describe the request bodies the content API accepts. They must accept every value
+ * the entity validator accepts (it runs yup with `strict: false`), and parsing must return the
+ * input unchanged:
+ * - non-required attributes accept `null`, which clears the field;
+ * - they carry no `.default()`: defaults belong to the document service, and a parse that adds them
+ *   would reset defaulted fields on every partial update.
+ */
+
+/**
+ * Makes an input schema optional and nullable when its attribute is not required.
+ * A required attribute rejects both a missing value and `null`.
+ */
+const maybeRequiredInput = (required?: boolean) => {
+  return <T extends z.Schema>(schema: T) => {
+    return required !== true ? schema.nullable().optional() : schema.nonoptional();
+  };
+};
+
+/**
+ * Numbers can be sent as JSON numbers or as numeric strings, which the entity validator casts.
+ */
+const NUMERIC_STRING_PATTERN = /^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i;
+const INTEGER_STRING_PATTERN = /^\s*[-+]?\d+\s*$/;
+
+const numericStringSchema = (pattern: RegExp) => {
+  return z.string().regex(pattern).describe('A number sent as a string');
+};
+
 /**
  * Converts a BigInteger attribute to a Zod schema for input validation.
  * @param attribute - The BigInteger attribute object from the Strapi schema.
  * @returns A Zod schema for input validation of the BigInteger field.
  */
 export const bigIntegerToInputSchema = (attribute: Schema.Attribute.BigInteger) => {
-  const { required, min, max, default: defaultValue } = attribute;
+  const { required, min, max } = attribute;
 
-  const schema = augmentSchema(z.string(), [
+  const stringSchema = augmentSchema(z.string(), [
     (schema) => (min !== undefined ? schema.min(min as unknown as number) : schema),
     (schema) => (max !== undefined ? schema.max(max as unknown as number) : schema),
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
+  ]);
+
+  const schema = augmentSchema(z.union([stringSchema, z.number().int()]), [
+    maybeRequiredInput(required),
   ]);
 
   return schema.describe('A biginteger field');
@@ -442,14 +475,11 @@ export const blocksToInputSchema = () => {
  * @returns A Zod schema for input validation of the boolean field.
  */
 export const booleanToInputSchema = (attribute: Schema.Attribute.Boolean) => {
-  const { required, default: defaultValue } = attribute;
+  const { required } = attribute;
 
-  const baseSchema = z.enum(BOOLEAN_LITERAL_VALUES).nullable();
+  const baseSchema = z.union([z.boolean(), z.enum(BOOLEAN_LITERAL_VALUES)]);
 
-  const schema = augmentSchema(baseSchema, [
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const schema = augmentSchema(baseSchema, [maybeRequiredInput(required)]);
 
   return schema.describe('A boolean field');
 };
@@ -469,7 +499,7 @@ export const componentToInputSchema = (
   const schema = augmentSchema(baseSchema, [
     (schema) => (min !== undefined && schema instanceof z.ZodArray ? schema.min(min) : schema),
     (schema) => (max !== undefined && schema instanceof z.ZodArray ? schema.max(max) : schema),
-    maybeRequired(required),
+    maybeRequiredInput(required),
   ]);
 
   return schema.describe('A component field');
@@ -481,12 +511,9 @@ export const componentToInputSchema = (
  * @returns A Zod schema for input validation of the date field.
  */
 export const dateToInputSchema = (attribute: Schema.Attribute.Date) => {
-  const { required, default: defaultValue } = attribute;
+  const { required } = attribute;
 
-  const schema = augmentSchema(z.string(), [
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const schema = augmentSchema(z.string(), [maybeRequiredInput(required)]);
 
   return schema.describe('A date field');
 };
@@ -497,12 +524,9 @@ export const dateToInputSchema = (attribute: Schema.Attribute.Date) => {
  * @returns A Zod schema for input validation of the datetime field.
  */
 export const datetimeToInputSchema = (attribute: Schema.Attribute.DateTime) => {
-  const { required, default: defaultValue } = attribute;
+  const { required } = attribute;
 
-  const schema = augmentSchema(z.string(), [
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const schema = augmentSchema(z.string(), [maybeRequiredInput(required)]);
 
   return schema.describe('A datetime field');
 };
@@ -513,13 +537,14 @@ export const datetimeToInputSchema = (attribute: Schema.Attribute.DateTime) => {
  * @returns A Zod schema for input validation of the decimal field.
  */
 export const decimalToInputSchema = (attribute: Schema.Attribute.Decimal) => {
-  const { required, min, max, default: defaultValue } = attribute;
+  const { required, min, max } = attribute;
 
-  const schema = augmentSchema(z.number(), [
-    maybeWithMinMax(min, max),
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const numberSchema = augmentSchema(z.number(), [maybeWithMinMax(min, max)]);
+
+  const schema = augmentSchema(
+    z.union([numberSchema, numericStringSchema(NUMERIC_STRING_PATTERN)]),
+    [maybeRequiredInput(required)]
+  );
 
   return schema.describe('A decimal field');
 };
@@ -534,7 +559,10 @@ export const dynamicZoneToInputSchema = (attribute: Schema.Attribute.DynamicZone
 
   const baseSchema = z.array(z.any());
 
-  const schema = augmentSchema(baseSchema, [maybeWithMinMax(min, max), maybeRequired(required)]);
+  const schema = augmentSchema(baseSchema, [
+    maybeWithMinMax(min, max),
+    maybeRequiredInput(required),
+  ]);
 
   return schema.describe('A dynamic zone field');
 };
@@ -545,14 +573,13 @@ export const dynamicZoneToInputSchema = (attribute: Schema.Attribute.DynamicZone
  * @returns A Zod schema for input validation of the email field.
  */
 export const emailToInputSchema = (attribute: Schema.Attribute.Email) => {
-  const { required, default: defaultValue, minLength, maxLength } = attribute;
+  const { required, minLength, maxLength } = attribute;
 
   const baseSchema = z.email();
 
   const schema = augmentSchema(baseSchema, [
     maybeWithMinMax(minLength, maxLength),
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
+    maybeRequiredInput(required),
   ]);
 
   return schema.describe('An email field');
@@ -564,14 +591,11 @@ export const emailToInputSchema = (attribute: Schema.Attribute.Email) => {
  * @returns A Zod schema for input validation of the enumeration field.
  */
 export const enumerationToInputSchema = (attribute: Schema.Attribute.Enumeration<string[]>) => {
-  const { required, default: defaultValue } = attribute;
+  const { required } = attribute;
 
   const baseSchema = z.enum(getEnumValues(attribute));
 
-  const schema = augmentSchema(baseSchema, [
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const schema = augmentSchema(baseSchema, [maybeRequiredInput(required)]);
 
   return schema.describe('An enum field');
 };
@@ -582,13 +606,14 @@ export const enumerationToInputSchema = (attribute: Schema.Attribute.Enumeration
  * @returns A Zod schema for input validation of the float field.
  */
 export const floatToInputSchema = (attribute: Schema.Attribute.Float) => {
-  const { required, min, max, default: defaultValue } = attribute;
+  const { required, min, max } = attribute;
 
-  const schema = augmentSchema(z.number(), [
-    maybeWithMinMax(min, max),
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const numberSchema = augmentSchema(z.number(), [maybeWithMinMax(min, max)]);
+
+  const schema = augmentSchema(
+    z.union([numberSchema, numericStringSchema(NUMERIC_STRING_PATTERN)]),
+    [maybeRequiredInput(required)]
+  );
 
   return schema.describe('A float field');
 };
@@ -599,17 +624,16 @@ export const floatToInputSchema = (attribute: Schema.Attribute.Float) => {
  * @returns A Zod schema for input validation of the integer field.
  */
 export const integerToInputSchema = (attribute: Schema.Attribute.Integer) => {
-  const { required, min, max, default: defaultValue } = attribute;
+  const { required, min, max } = attribute;
 
-  const baseSchema = z.number().int();
+  const numberSchema = augmentSchema(z.number().int(), [maybeWithMinMax(min, max)]);
 
-  const schema = augmentSchema(baseSchema, [
-    maybeWithMinMax(min, max),
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const schema = augmentSchema(
+    z.union([numberSchema, numericStringSchema(INTEGER_STRING_PATTERN)]),
+    [maybeRequiredInput(required)]
+  );
 
-  return schema.describe('A float field');
+  return schema.describe('An integer field');
 };
 
 /**
@@ -618,9 +642,9 @@ export const integerToInputSchema = (attribute: Schema.Attribute.Integer) => {
  * @returns A Zod schema for input validation of the JSON field.
  */
 export const jsonToInputSchema = (attribute: Schema.Attribute.JSON) => {
-  const { required, default: defaultValue } = attribute;
+  const { required } = attribute;
 
-  const schema = augmentSchema(z.any(), [maybeRequired(required), maybeWithDefault(defaultValue)]);
+  const schema = augmentSchema(z.any(), [maybeRequired(required)]);
 
   return schema.describe('A JSON field');
 };
@@ -643,6 +667,43 @@ export const mediaToInputSchema = (
 };
 
 /**
+ * A reference to a related document: its document ID, its numeric ID, or an object that
+ * also selects the locale and status of the related document. Connect positions
+ * (`position: { before, after, start, end }`) and other keys are kept as sent.
+ */
+const relationReferenceSchema = z
+  .union([
+    z.string().describe('A document ID'),
+    z.number().describe('An entry ID'),
+    z
+      .looseObject({
+        documentId: z.string().optional(),
+        id: z.union([z.string(), z.number()]).optional(),
+        locale: z.string().nullable().optional(),
+        status: z.enum(['draft', 'published']).optional(),
+      })
+      .describe('A related document, with its locale, status or connect position'),
+  ])
+  .describe('A related document');
+
+const relationReferencesSchema = z.union([
+  relationReferenceSchema,
+  z.array(relationReferenceSchema),
+]);
+
+/**
+ * Relation operations: `connect` and `disconnect` add or remove related documents, `set`
+ * replaces them all.
+ */
+const relationOperationsSchema = z
+  .looseObject({
+    connect: relationReferencesSchema.optional(),
+    disconnect: relationReferencesSchema.optional(),
+    set: relationReferencesSchema.optional(),
+  })
+  .describe('Relation operations: connect, disconnect, or set related documents');
+
+/**
  * Converts a relation attribute to a Zod schema for input validation.
  * @param attribute - The Relation attribute object from the Strapi schema.
  * @returns A Zod schema for input validation of the relational field.
@@ -651,10 +712,13 @@ export const relationToInputSchema = (attribute: Schema.Attribute.Relation) => {
   const { required } = attribute;
 
   const isToMany = relations.isAnyToMany(attribute);
-  const documentId = z.string();
-  const baseSchema = isToMany ? z.array(documentId) : documentId;
 
-  const schema = augmentSchema(baseSchema, [maybeRequired(required)]);
+  // A looseObject accepts any object, so the operations go first to keep them documented
+  const baseSchema = isToMany
+    ? z.union([relationOperationsSchema, z.array(relationReferenceSchema), relationReferenceSchema])
+    : z.union([relationOperationsSchema, relationReferenceSchema]);
+
+  const schema = augmentSchema(baseSchema, [maybeRequiredInput(required)]);
 
   return schema.describe('A relational field');
 };
@@ -671,12 +735,11 @@ export const textToInputSchema = (
     | Schema.Attribute.RichText
     | Schema.Attribute.Password
 ) => {
-  const { required, default: defaultValue, minLength, maxLength } = attribute;
+  const { required, minLength, maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
     maybeWithMinMax(minLength, maxLength),
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
+    maybeRequiredInput(required),
   ]);
 
   return schema.describe(`A ${attribute.type} field`);
@@ -688,12 +751,9 @@ export const textToInputSchema = (
  * @returns A Zod schema for input validation of the time field.
  */
 export const timeToInputSchema = (attribute: Schema.Attribute.Time) => {
-  const { required, default: defaultValue } = attribute;
+  const { required } = attribute;
 
-  const schema = augmentSchema(z.string(), [
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const schema = augmentSchema(z.string(), [maybeRequiredInput(required)]);
 
   return schema.describe('A time field');
 };
@@ -704,14 +764,11 @@ export const timeToInputSchema = (attribute: Schema.Attribute.Time) => {
  * @returns A Zod schema for input validation of the timestamp field.
  */
 export const timestampToInputSchema = (attribute: Schema.Attribute.Timestamp) => {
-  const { required, default: defaultValue } = attribute;
+  const { required } = attribute;
 
   const baseSchema = z.union([z.string(), z.number()]);
 
-  const schema = augmentSchema(baseSchema, [
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
-  ]);
+  const schema = augmentSchema(baseSchema, [maybeRequiredInput(required)]);
 
   return schema.describe('A timestamp field');
 };
@@ -722,12 +779,11 @@ export const timestampToInputSchema = (attribute: Schema.Attribute.Timestamp) =>
  * @returns A Zod schema for input validation of the UID field.
  */
 export const uidToInputSchema = (attribute: Schema.Attribute.UID) => {
-  const { required, default: defaultValue, minLength, maxLength } = attribute;
+  const { required, minLength, maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
     maybeWithMinMax(minLength, maxLength),
-    maybeRequired(required),
-    maybeWithDefault(defaultValue),
+    maybeRequiredInput(required),
   ]);
 
   return schema.describe('A UID field');

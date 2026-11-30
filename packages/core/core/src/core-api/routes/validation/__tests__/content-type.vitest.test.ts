@@ -1,8 +1,6 @@
 import { describe, test, expect, vi } from 'vitest';
 import type { Core, Schema } from '@strapi/types';
 
-import * as z from 'zod/v4';
-
 import { CoreContentTypeRouteValidator } from '../content-type';
 import { relationToInputSchema } from '../attributes';
 import { createDocumentId } from '../../../../utils/transform-content-types-to-models';
@@ -23,26 +21,29 @@ describe('CoreContentTypeRouteValidator query parameters', () => {
 
   const validator = new CoreContentTypeRouteValidator(strapi, 'api::article.article');
 
-  test('Zod enum-keyed records are exhaustive by default', () => {
-    const exhaustiveRecord = z.record(z.enum(['title', 'rating']), z.string());
-
-    expect(exhaustiveRecord.safeParse({ title: 'asc' }).success).toBe(false);
-  });
-
-  test('sort accepts sparse enum-keyed objects', () => {
+  test('sort accepts sparse objects', () => {
     const { sort } = validator.queryParams(['sort']);
 
     expect(sort?.parse({ title: 'asc' })).toEqual({ title: 'asc' });
-    expect(sort?.safeParse({ unknown: 'asc' }).success).toBe(false);
   });
 
-  test('filters accept sparse enum-keyed objects', () => {
+  // Sort and filter keys can be relation paths, `id`, `documentId` or logical operators. The
+  // query validator checks them against the model, so the route schema accepts any key.
+  test('sort accepts relation keys', () => {
+    const { sort } = validator.queryParams(['sort']);
+
+    expect(sort?.parse({ author: { name: 'asc' } })).toEqual({ author: { name: 'asc' } });
+  });
+
+  test('filters accept attribute, relation and operator keys', () => {
     const { filters } = validator.queryParams(['filters']);
 
     expect(filters?.parse({ title: { $eq: 'hello' } })).toEqual({
       title: { $eq: 'hello' },
     });
-    expect(filters?.safeParse({ unknown: { $eq: 'hello' } }).success).toBe(false);
+    expect(filters?.parse({ $or: [{ rating: { $gt: 3 } }] })).toEqual({
+      $or: [{ rating: { $gt: 3 } }],
+    });
   });
 });
 

@@ -105,62 +105,112 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
   }
 
   /**
-   * Schema-aware fields validation that restricts to actual model fields
+   * Lists the given field names for a query parameter description.
+   */
+  private describeFieldNames(description: string, fieldNames: string[]) {
+    if (fieldNames.length === 0) {
+      return description;
+    }
+
+    return `${description}. Available fields: ${fieldNames.join(', ')}`;
+  }
+
+  /**
+   * Fields validation.
+   *
+   * Accepts every shape the content API reads (`convert-query-params`): a field name, a
+   * comma-separated list, or an array of either. Field names are checked by the query validator,
+   * which also accepts `id` and `documentId`.
    */
   protected get schemaAwareQueryFields() {
-    return this.scalarFieldsArray
-      .readonly()
+    return z
+      .union([
+        z.string().describe('A field name, or a comma-separated list of field names'),
+        z.array(z.string()).describe('A list of field names'),
+      ])
       .describe(
-        `The fields to return, this doesn't include populatable fields like relations, components, files, or dynamic zones`
+        this.describeFieldNames(
+          `The fields to return, this doesn't include populatable fields like relations, components, files, or dynamic zones`,
+          ['id', 'documentId', ...Object.keys(this._scalarFields)]
+        )
       );
   }
 
   /**
-   * Schema-aware populate validation that restricts to actual populatable fields
+   * Populate validation.
+   *
+   * Accepts every shape the content API reads (`convert-query-params`): `*`, a field name, a
+   * comma-separated list, an array of those, or an object that configures each populated field
+   * (`fields`, `filters`, `sort`, nested `populate`, `on` for dynamic zones, or `true`).
    */
   protected get schemaAwareQueryPopulate() {
     const wildcardPopulate = z
       .literal('*')
-      .readonly()
       .describe(
         'Populate all the first level relations, components, files, and dynamic zones for the entry'
       );
 
-    const singleFieldPopulate = this.populatableFieldsEnum
-      .readonly()
-      .describe('Populate a single relation, component, file, or dynamic zone');
+    const stringPopulate = z
+      .string()
+      .describe(
+        'Populate a relation, component, file, or dynamic zone, or a comma-separated list of them'
+      );
 
-    const multiPopulate = this.populatableFieldsArray.describe(
-      'Populate a selection of multiple relations, components, files, or dynamic zones'
-    );
+    const multiPopulate = z
+      .array(z.string())
+      .describe('Populate a selection of multiple relations, components, files, or dynamic zones');
 
-    return z.union([wildcardPopulate, singleFieldPopulate, multiPopulate]);
+    const objectPopulate = z
+      .record(z.string(), z.unknown())
+      .describe(
+        'Populate relations, components, files, or dynamic zones, with options for each of them'
+      );
+
+    return z
+      .union([wildcardPopulate, stringPopulate, multiPopulate, objectPopulate])
+      .describe(
+        this.describeFieldNames(
+          'The relations, components, files, or dynamic zones to populate',
+          Object.keys(this._populatableFields)
+        )
+      );
   }
 
   /**
-   * Schema-aware sort validation that restricts to actual model fields
+   * Sort validation.
+   *
+   * Accepts every shape the content API reads (`convert-query-params`): `field`, `field:desc`, a
+   * comma-separated list, an array of those, or `{ field: 'desc' }` objects, nested for relations.
    */
   protected get schemaAwareQuerySort() {
-    const orderDirection = z.enum(['asc', 'desc']);
+    const orderDirection = z.enum(['asc', 'desc', 'ASC', 'DESC']);
+    const sortObject = z
+      .record(z.string(), z.union([orderDirection, z.record(z.string(), z.unknown())]))
+      .describe('Sort directions by field, nested for relations: { title: "desc" }');
 
-    // TODO: Handle nested sorts but very low priority, very little usage
     return z
       .union([
-        this.scalarFieldsEnum, // 'name' | 'title'
-        this.scalarFieldsArray, // ['name', 'title']
-        this.fieldRecord(orderDirection), // { name: 'desc' } | { title: 'asc' }
-        z.array(this.fieldRecord(orderDirection)), // [{ name: 'desc'}, { title: 'asc' }]
+        z.string().describe('A field, with an optional direction: "title" or "title:desc"'),
+        z.array(z.string()).describe('A list of fields, each with an optional direction'),
+        sortObject,
+        z.array(sortObject),
       ])
-      .describe('Sort the result');
+      .describe(
+        this.describeFieldNames(
+          'Sort the result. Separate several fields with commas: "title:asc,createdAt:desc"',
+          Object.keys(this._scalarFields)
+        )
+      );
   }
 
   /**
-   * Schema-aware filters validation that restricts to actual model fields
+   * Filters validation.
+   *
+   * Filters can use attributes, relations, `id`, `documentId` and logical operators (`$and`,
+   * `$or`, `$not`) as keys. The query validator checks them against the model.
    */
   protected get schemaAwareFilters() {
-    return z
-      .partialRecord(this.scalarFieldsEnum, z.any())
-      .describe('Filters to apply to the query');
+    return z.record(z.string(), z.unknown()).describe('Filters to apply to the query');
   }
 
   get locale() {

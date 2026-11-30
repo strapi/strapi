@@ -219,6 +219,8 @@ Validation runs first, so a client gets a clear 400 for bad input. Sanitization 
 
 The Zod schemas in `route.request` and `route.response` are not a request validator. `createCoreRouter` builds them with `CoreContentTypeRouteValidator` from the content type schema. At runtime, Strapi only uses them to validate or sanitize the extra params added with `addQueryParams` and `addInputParams`, and to accept those keys in strict mode. `@strapi/openapi` uses them to generate the OpenAPI document.
 
+The request schemas accept every request the runtime accepts, and leave the names to `validateQuery` and the entity validator. `fields`, `populate` and `sort` accept a string, a comma-separated list, an array, or an object for `populate` and `sort`. `filters` accepts any key, including relations, `id`, `documentId` and logical operators. In bodies, booleans accept JSON booleans, numbers accept numeric strings, a non-required attribute accepts `null`, and relations accept document IDs, entry IDs, objects with `documentId` and `locale`, and `connect`, `disconnect` and `set`. Input schemas carry no default values, so parsing a body returns it unchanged.
+
 The Document Service runs the entity validator on every write. See [Document write path](./05-document-write-path.md#validation).
 
 Admin controllers do not use `strapi.contentAPI`. The content-manager controllers build a permission checker from `ctx.state.userAbility` and use it to sanitize the query and the output.
