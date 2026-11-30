@@ -781,23 +781,12 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     );
 
     // The published entries were read back on create (with the caller's fields and populate),
-    // before the re-point above: read them again so the response lists the links they own
-    let entriesToReturn: any[] = publishedEntries;
-
-    if (inverseMorphLinks.length > 0) {
-      const selectionQuery = transformParamsToQuery(
-        uid,
-        pickSelectionParams({ ...queryParams, status: 'published' }) as any
-      );
-
-      // One at a time: a populate issues its own queries on this transaction's connection
-      entriesToReturn = [];
-      for (const entry of publishedEntries) {
-        entriesToReturn.push(
-          await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })
-        );
-      }
-    }
+    // before the re-point and self-relation restore above: read them again so the response
+    // lists the links they own
+    const entriesToReturn =
+      inverseMorphLinks.length > 0 || selfRelationsToSync.length > 0
+        ? await readBack(publishedEntries, queryParams, 'published')
+        : publishedEntries;
 
     entriesToReturn.forEach(emitEvent('entry.publish'));
 
@@ -905,8 +894,34 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       { uid, copiedEntries: versionsToDraft }
     );
 
-    draftEntries.forEach(emitEvent('entry.draft-discard'));
-    return { documentId, entries: draftEntries };
+    const entriesToReturn =
+      selfRelationsToSync.length > 0
+        ? await readBack(draftEntries, queryParams, 'draft')
+        : draftEntries;
+
+    entriesToReturn.forEach(emitEvent('entry.draft-discard'));
+    return { documentId, entries: entriesToReturn };
+  }
+
+  async function readBack(
+    entriesToRead: any[],
+    queryParams: any,
+    status: 'draft' | 'published'
+  ): Promise<any[]> {
+    const selectionQuery = transformParamsToQuery(
+      uid,
+      pickSelectionParams({ ...queryParams, status }) as any
+    );
+
+    // One at a time: a populate issues its own queries on this transaction's connection
+    const result: any[] = [];
+    for (const entry of entriesToRead) {
+      result.push(
+        await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })
+      );
+    }
+
+    return result;
   }
 
   async function updateComponents(entry: any, data: any) {

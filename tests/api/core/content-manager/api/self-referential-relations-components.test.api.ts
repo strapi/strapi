@@ -137,14 +137,31 @@ describe('CM API - Self-referential relations inside components with Draft & Pub
     expect(published.link.page.id).toBe(publishedId);
   });
 
+  test('The publish response includes the restored component self-relation', async () => {
+    const home = await createPage('Home');
+
+    await updatePage(home, {
+      title: 'Home',
+      link: { label: 'Self', page: { connect: [{ documentId: home }] } },
+    });
+
+    const { entries } = await strapi.documents(PAGE_UID).publish({ documentId: home, populate });
+
+    expect(entries[0].link.page?.id).toBe(entries[0].id);
+  });
+
   test('Repeatable, dynamic zone and nested component self-relations are kept on publish', async () => {
+    const other = await createPage('Other');
+    await runAction(other, 'publish');
+
     const home = await createPage('Home');
 
     await updatePage(home, {
       title: 'Home',
       links: [
-        { label: 'first', page: { connect: [{ documentId: home }] } },
-        { label: 'second', page: { connect: [{ documentId: home }] } },
+        { label: 'empty' },
+        { label: 'other', page: { connect: [{ documentId: other }] } },
+        { label: 'self', page: { connect: [{ documentId: home }] } },
       ],
       blocks: [
         {
@@ -163,7 +180,11 @@ describe('CM API - Self-referential relations inside components with Draft & Pub
     await runAction(home, 'publish');
 
     const published = await getPage(home, 'published');
-    expect(published.links.map((link: any) => link.page?.id)).toEqual([published.id, published.id]);
+    // Each instance keeps its own target: a swap would move the self-relation to another item
+    expect(published.links.map((link: any) => link.label)).toEqual(['empty', 'other', 'self']);
+    expect(published.links[0].page).toBeNull();
+    expect(published.links[1].page?.documentId).toBe(other);
+    expect(published.links[2].page?.id).toBe(published.id);
     expect(published.blocks[0].page?.id).toBe(published.id);
     expect(published.blocks[1].links[0].page?.id).toBe(published.id);
   });
@@ -206,7 +227,8 @@ describe('CM API - Self-referential relations inside components with Draft & Pub
 
     await updatePage(home, { title: 'Home - edited' });
 
-    // Used to fail with a foreign key error: the link of the deleted published component was re-inserted
+    // The second publish deletes the published component that holds the link: it must not be
+    // restored on the deleted component (foreign key error) but on the new one
     await runAction(home, 'publish');
 
     const published = await getPage(home, 'published');
@@ -266,5 +288,46 @@ describe('CM API - Self-referential relations inside components with Draft & Pub
 
     const published = await getPage(home, 'published');
     expect(published.link.page?.id).toBe(published.id);
+  });
+
+  test('Order and draft targets of a to-many component relation mixing self and other entries are kept on discard draft', async () => {
+    const other = await createPage('Other');
+    const another = await createPage('Another');
+    await runAction(other, 'publish');
+    await runAction(another, 'publish');
+
+    const home = await createPage('Home');
+    await updatePage(home, {
+      title: 'Home',
+      link: {
+        label: 'mixed',
+        pages: {
+          connect: [{ documentId: other }, { documentId: home }, { documentId: another }],
+        },
+      },
+    });
+    await runAction(home, 'publish');
+
+    await updatePage(home, { title: 'Home - edited' });
+
+    const { entries } = await strapi
+      .documents(PAGE_UID)
+      .discardDraft({ documentId: home, populate });
+
+    const draft = await getPage(home, 'draft');
+    expect(draft.title).toBe('Home');
+    expect(toDocumentIds(draft.link.pages)).toEqual([other, home, another]);
+
+    // The other entries resolve to their drafts, the entry to its new draft
+    const otherDraft = await getPage(other, 'draft');
+    const anotherDraft = await getPage(another, 'draft');
+    expect(draft.link.pages.map((relation: any) => relation.id)).toEqual([
+      otherDraft.id,
+      draft.id,
+      anotherDraft.id,
+    ]);
+
+    // The discard response includes the restored relations
+    expect(toDocumentIds(entries[0].link.pages)).toEqual([other, home, another]);
   });
 });

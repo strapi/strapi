@@ -1,9 +1,10 @@
-import type { Schema } from '@strapi/types';
+import type { Schema, UID } from '@strapi/types';
 import { isEqual } from 'lodash';
 import { contentTypes as contentTypesUtils } from '@strapi/utils';
 import { registerAuditEvents } from './audit-logs';
 import { getService } from './utils';
 import { getOriginalNonLocalizedLookup } from './utils/non-localized-original-data';
+import { toComparableNonLocalizedData } from './utils/comparable-non-localized-data';
 
 const registerModelsHooks = () => {
   strapi.db.lifecycles.subscribe({
@@ -78,8 +79,17 @@ const registerModelsHooks = () => {
       populate: attributesToPopulate,
     });
 
-    const originalFields = copyNonLocalizedAttributes(schema, originalData);
-    const currentFields = copyNonLocalizedAttributes(schema, populatedResult);
+    const getModel = (modelUid: UID.Schema) => strapi.getModel(modelUid);
+    const originalFields = toComparableNonLocalizedData(
+      schema,
+      copyNonLocalizedAttributes(schema, originalData),
+      getModel
+    );
+    const currentFields = toComparableNonLocalizedData(
+      schema,
+      copyNonLocalizedAttributes(schema, populatedResult),
+      getModel
+    );
 
     // Only sync if there are actual changes to non-localized fields
     const shouldSync =
