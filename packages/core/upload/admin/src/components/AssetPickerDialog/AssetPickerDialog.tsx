@@ -315,7 +315,7 @@ const PickerContent = ({
 
   return (
     <>
-      <Modal.Header>
+      <Modal.Header closeLabel={formatMessage({ id: 'global.close', defaultMessage: 'Close' })}>
         <Modal.Title>{title}</Modal.Title>
       </Modal.Header>
       <TabsRoot
@@ -454,7 +454,7 @@ const ReadAccessGate = ({ children, title, onClose }: ReadAccessGateProps) => {
 
   return (
     <>
-      <Modal.Header>
+      <Modal.Header closeLabel={formatMessage({ id: 'global.close', defaultMessage: 'Close' })}>
         <Modal.Title>{title}</Modal.Title>
       </Modal.Header>
       <Flex flex={1} justifyContent="center" alignItems="center">

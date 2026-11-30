@@ -590,7 +590,7 @@ const SelectedEntriesModalContent = ({
  * -----------------------------------------------------------------------------------------------*/
 
 const PublishAction: BulkActionComponent = ({ documents, model }) => {
-  const { formatMessage } = useIntl();
+  const { formatMessage, messages } = useIntl();
   // Publish button visibility
   const hasPublishPermission = useDocumentRBAC('unpublishAction', (state) => state.canPublish);
   const showPublishButton =
@@ -604,6 +604,8 @@ const PublishAction: BulkActionComponent = ({ documents, model }) => {
 
   if (!showPublishButton) return null;
 
+  const legacyTitleId = getTranslation('containers.ListPage.selectedEntriesModal.title');
+
   return {
     actionType: 'publish',
     variant: 'tertiary',
@@ -611,7 +613,9 @@ const PublishAction: BulkActionComponent = ({ documents, model }) => {
     dialog: {
       type: 'modal',
       title: formatMessage({
-        id: getTranslation('containers.ListPage.selectedEntriesModal.title'),
+        id: Object.hasOwn(messages, legacyTitleId)
+          ? legacyTitleId
+          : getTranslation('containers.list.selectedEntriesModal.title'),
         defaultMessage: 'Publish entries',
       }),
       content: ({ onClose }) => {

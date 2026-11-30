@@ -846,7 +846,7 @@ const ComponentCopyModal = ({
           }
         }}
       >
-        <Modal.Header>
+        <Modal.Header closeLabel={formatMessage({ id: 'global.close', defaultMessage: 'Close' })}>
           <Modal.Title>{title}</Modal.Title>
         </Modal.Header>
         <Panes>

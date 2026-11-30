@@ -134,7 +134,7 @@ const FieldPicker = ({ headers = EMPTY_HEADERS, resetHeaders, setHeaders }: Fiel
       <Flex justifyContent="space-between" gap={2}>
         <Typography tag="legend" variant="pi" fontWeight="bold">
           {formatMessage({
-            id: 'containers.list.displayedFields',
+            id: 'content-manager.containers.list.displayedFields',
             defaultMessage: 'Displayed fields',
           })}
         </Typography>

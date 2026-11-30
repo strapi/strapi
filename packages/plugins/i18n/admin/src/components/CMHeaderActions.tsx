@@ -1184,7 +1184,7 @@ const BulkLocaleAction: DocumentActionComponent = ({
         },
         type: 'dialog',
         title: formatMessage({
-          id: getTranslation('actions.publish.dialog.title'),
+          id: 'app.components.ConfirmDialog.title',
           defaultMessage: 'Confirmation',
         }),
         content: (

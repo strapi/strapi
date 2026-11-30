@@ -30,7 +30,7 @@ export const ImportFromUrlDialog = ({ open, onClose, onUpload }: ImportFromUrlDi
     // Validate URLs
     const { urls: validUrls, error: validationError } = validateUrls(urls);
     if (validationError) {
-      setError(validationError);
+      setError(formatMessage(validationError.message, validationError.values));
       return;
     }
 
@@ -51,7 +51,7 @@ export const ImportFromUrlDialog = ({ open, onClose, onUpload }: ImportFromUrlDi
     >
       <Modal.Content>
         <form onSubmit={handleSubmit}>
-          <Modal.Header>
+          <Modal.Header closeLabel={formatMessage({ id: 'global.close', defaultMessage: 'Close' })}>
             <Modal.Title>
               {formatMessage({
                 id: getTranslationKey('modal.url.title'),

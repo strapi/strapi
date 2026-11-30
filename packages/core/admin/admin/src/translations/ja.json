@@ -540,6 +540,9 @@
   "app.containers.Users.ModalForm.footer.button-success": "ユーザーを招待",
   "app.links.configure-view": "ビューを設定",
   "app.page.not.found": "申し訳ありません！お探しのページが見つかりません...",
+  "app.session.ended.title": "セッションが終了しました",
+  "app.session.ended.unsaved": "セッションが終了しました。同じセッションを再開することはできません。ログアウトすると、未保存の変更は失われます。",
+  "app.session.replaced.unsaved": "別のタブで他の管理者としてログインしたため、未保存の変更は破棄されました。",
   "app.static.links.cheatsheet": "チートシート",
   "app.utils.SelectOption.defaultMessage": " ",
   "app.utils.add-filter": "フィルターを追加",
@@ -749,6 +752,7 @@
   "global.profile": "プロフィール",
   "global.profile.settings": "プロフィール設定",
   "global.prompt.unsaved": "ページから離れてもいいですか？編集中のものは全て失われます",
+  "global.prompt.unsaved-modal": "未保存の変更があります。閉じると変更はすべて失われます。閉じてもよろしいですか？",
   "global.sessions.active-devices": "アクティブなデバイス",
   "Settings.sessions.title": "アクティブなデバイス",
   "Settings.sessions.subtitle": "現在アカウントにサインインしているデバイスとセッションです。",
@@ -889,5 +893,10 @@
   "HomePage.widget.drag": "ドラッグして移動",
   "HomePage.widget.deploy-now.title": "公開の準備はできましたか？",
   "HomePage.widget.deploy-now.description": "Strapi Cloud でデプロイ",
-  "HomePage.widget.deploy-now.button": "今すぐデプロイ"
+  "HomePage.widget.deploy-now.button": "今すぐデプロイ",
+  "components.Blocks.blocks.bulletList": "箇条書きリスト",
+  "components.Blocks.blocks.numberList": "番号付きリスト",
+  "app.utils.toggle": "切り替え",
+  "content-manager.containers.edit.panels.review-workflows.title": "レビューワークフロー",
+  "app.loading": "読み込み中..."
 }
