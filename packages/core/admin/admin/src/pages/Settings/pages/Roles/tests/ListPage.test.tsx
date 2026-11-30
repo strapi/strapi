@@ -1,5 +1,6 @@
 import { within } from '@testing-library/react';
 import { render, screen } from '@tests/utils';
+import { useLocation } from 'react-router-dom';
 
 import {
   DATE_FILTER,
@@ -30,6 +31,8 @@ jest.mock('../../../../../hooks/useAdminRoles', () => ({
 }));
 
 const defaultUseAdminRoles = jest.mocked(useAdminRoles).getMockImplementation()!;
+
+const LocationProbe = () => <span data-testid="location">{useLocation().pathname}</span>;
 
 describe('<ListPage />', () => {
   afterEach(() => {
@@ -71,6 +74,50 @@ describe('<ListPage />', () => {
     expect(within(sharedRow).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(within(sharedRow).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
     expect(within(sharedRow).getByRole('button', { name: 'Duplicate' })).toBeInTheDocument();
+  });
+
+  it('opens a role on row click for a user who can update roles but not create them', async () => {
+    jest.mocked(useAdminRoles).mockReturnValue({
+      roles: [
+        { id: 2, code: 'editor', name: 'Editor', description: '', usersCount: 0 },
+        {
+          id: 3,
+          code: 'shared',
+          name: 'Shared reviewer',
+          description: '',
+          usersCount: 0,
+          readOnly: true,
+          readOnlyReason: 'Shared roles are edited in the Control center.',
+        },
+      ],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useAdminRoles>);
+
+    const { user } = render(
+      <>
+        <ListPage />
+        <LocationProbe />
+      </>,
+      {
+        providerOptions: {
+          permissions: (defaults) =>
+            defaults.filter((permission) => permission.action !== 'admin::roles.create'),
+        },
+      }
+    );
+
+    // Each row offers only the actions the user can take: View alone on the read-only role
+    const sharedRow = await screen.findByRole('row', { name: /Shared reviewer/ });
+    expect(within(sharedRow).getByRole('button', { name: 'View' })).toBeInTheDocument();
+
+    await user.click(screen.getByText('Editor'));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/2');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('Shared reviewer'));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/3');
   });
 });
 
