@@ -1,6 +1,6 @@
 import type { PropertyPath } from 'lodash';
 import type { Router, Controller, Service, Policy, Middleware, Strapi } from '.';
-import type { ContentType } from '../schema';
+import type { Attribute, ContentType } from '../schema';
 import type { ContentTypeSchema } from '../struct';
 import type { ModuleRoutes } from './router';
 import type { ControllerFor, RegisteredControllerUID } from './controller';
@@ -433,9 +433,25 @@ export interface AdminModule {
   controllers: Record<string, Controller>;
   policies: Record<string, Policy>;
   middlewares: Record<string, MiddlewareHandler | MiddlewareFactory<unknown>>;
-  /** The declared content types: `@strapi/core` registers their schemas under `admin::`. */
-  contentTypes: Record<string, { schema: ContentType }>;
+  /**
+   * The declared content types: `@strapi/core` registers their schemas under `admin::`. Use
+   * `strapi.contentType('admin::<name>')` for the registered schema.
+   */
+  contentTypes: Record<string, { schema: DeclaredContentTypeSchema }>;
 }
+
+/**
+ * A content type schema as a package declares it, before `@strapi/core` registers it: no `uid`,
+ * `modelType` or `modelName`, and none of the attributes the registry adds, such as `createdAt`.
+ */
+type DeclaredContentTypeSchema = Omit<
+  ContentTypeSchema,
+  'uid' | 'modelType' | 'modelName' | 'globalId' | 'kind' | 'attributes'
+> & {
+  kind?: ContentTypeSchema['kind'];
+  globalId?: string;
+  attributes: Record<string, Attribute.AnyAttribute>;
+};
 
 /** The API name of an `api::<api>.<name>` UID. */
 type ApiNameOf<TUID> = TUID extends `api::${infer TApi}.${string}` ? TApi : never;

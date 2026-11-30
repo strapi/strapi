@@ -143,7 +143,11 @@ const addCreatorFields = (schema: Schema.ContentType) => {
   };
 };
 
-const getGlobalId = (schema: Schema.ContentType, prefix?: string) => {
+/** Reads the declared `info.singularName` and `globalId`: a declared schema has no `uid` yet. */
+const getGlobalId = (
+  schema: { info: { singularName: string }; globalId?: string },
+  prefix?: string
+) => {
   const modelName = schema.info.singularName;
   const globalId = prefix ? `${prefix}-${modelName}` : modelName;
 
