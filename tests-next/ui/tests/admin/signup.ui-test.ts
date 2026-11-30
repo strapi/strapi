@@ -84,7 +84,7 @@ test.describe('Sign Up', () => {
 
   test(
     'a user should be able to signup when the strapi instance starts fresh',
-    { tag: ['@critical'] },
+    { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
       await new RegisterPage(page).submit();
 

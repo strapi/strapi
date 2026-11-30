@@ -11,7 +11,7 @@ test.describe('Login', () => {
     await new LoginPage(page).goto();
   });
 
-  test.describe('Successful login', { tag: ['@critical'] }, () => {
+  test.describe('Successful login', { tag: ['@critical', '@smoke'] }, () => {
     test('A user should be able to log in with or without making their authentication persistent', async ({
       page,
       context,
