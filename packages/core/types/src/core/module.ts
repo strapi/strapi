@@ -369,14 +369,10 @@ type StrictLoadedModuleMembers = {
    * `plugin::i18n.locale`. Built on each read, so read-only: register content types through the
    * registry.
    */
-  contentTypes: Readonly<Record<string, ContentTypeSchema>>;
+  readonly contentTypes: Readonly<Record<string, ContentTypeSchema>>;
   /** The schema of the module's content type `name`, i.e. `<namespace>.<name>`. */
   contentType(name: string): ContentTypeSchema;
 };
-
-type LoadedModuleMembers = IsStrict extends false
-  ? LegacyLoadedModuleMembers
-  : StrictLoadedModuleMembers;
 
 /**
  * A loaded module of the namespace `TNamespace`, its runtime namespace, e.g. `plugin::i18n` or
@@ -384,12 +380,29 @@ type LoadedModuleMembers = IsStrict extends false
  * `controllers`, `policies` and `middlewares` maps from the registries, the `service`, `controller`,
  * `policy` and `middleware` lookups of API modules, and `config` from the config registries.
  */
-export interface ModuleOf<TNamespace extends string>
-  extends ModuleLookups<TNamespace>, ModuleConfigGetter<TNamespace>, LoadedModuleMembers {
+export type ModuleOf<TNamespace extends string> = IsStrict extends false
+  ? LegacyModuleOf<TNamespace>
+  : StrictModuleOf<TNamespace>;
+
+/** A loaded module without strict mode: develop's members. */
+interface LegacyModuleOf<TNamespace extends string>
+  extends ModuleLookups<TNamespace>, ModuleConfigGetter<TNamespace>, LegacyLoadedModuleMembers {
   controllers: ModuleControllerMap<TNamespace>;
   services: ModuleServiceMap<TNamespace>;
   policies: ModulePolicyMap<TNamespace>;
   middlewares: ModuleMiddlewareMap<TNamespace>;
+}
+
+/**
+ * A loaded module with strict mode. `@strapi/core` builds its maps on each read, through getters
+ * without setter (`domain/module`), so they are read-only.
+ */
+interface StrictModuleOf<TNamespace extends string>
+  extends ModuleLookups<TNamespace>, ModuleConfigGetter<TNamespace>, StrictLoadedModuleMembers {
+  readonly controllers: ModuleControllerMap<TNamespace>;
+  readonly services: ModuleServiceMap<TNamespace>;
+  readonly policies: ModulePolicyMap<TNamespace>;
+  readonly middlewares: ModuleMiddlewareMap<TNamespace>;
 }
 
 /**
