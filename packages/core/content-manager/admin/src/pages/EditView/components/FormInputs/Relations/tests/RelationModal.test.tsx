@@ -6,6 +6,7 @@ import {
   reducer,
   generateCreateUrl,
   getFullPageUrl,
+  isSameDocument,
   prefillParentRelation,
   RelationModalFormBody,
   type State,
@@ -507,8 +508,8 @@ describe('relation edit view URLs', () => {
     );
   });
 
-  it('drop the page locale for a document without one, and add no query when nothing is left', () => {
-    expect(getFullPageUrl(article(null), { i18n: { locale: 'en' }, spaces: { space: 'fr' } })).toBe(
+  it('keep only the plugin params on a page without i18n, and add no query when there are none', () => {
+    expect(getFullPageUrl(article(null), { spaces: { space: 'fr' } })).toBe(
       '/content-manager/collection-types/api::article.article/abc?plugins[spaces][space]=fr'
     );
     expect(generateCreateUrl(article(null), undefined)).toBe(
@@ -520,6 +521,25 @@ describe('relation edit view URLs', () => {
     expect(getFullPageUrl(article('en'), { i18n: { locale: 'en' } })).toBe(
       '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en'
     );
+  });
+});
+
+describe('isSameDocument', () => {
+  const root: DocumentMeta = {
+    documentId: 'abc',
+    model: 'api::article.article',
+    collectionType: 'collection-types',
+    params: { locale: 'en', space: 'fr' },
+  };
+
+  it('matches the same document and locale, whatever the other params', () => {
+    expect(isSameDocument({ ...root, params: { locale: 'en' } }, root)).toBe(true);
+  });
+
+  it('does not match another locale, document or model', () => {
+    expect(isSameDocument({ ...root, params: { locale: 'fr' } }, root)).toBe(false);
+    expect(isSameDocument({ ...root, documentId: 'def' }, root)).toBe(false);
+    expect(isSameDocument({ ...root, model: 'api::author.author' }, root)).toBe(false);
   });
 });
 

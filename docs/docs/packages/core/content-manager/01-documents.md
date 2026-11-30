@@ -25,9 +25,11 @@ Documents that are `collection-types` additionally can be cloned. If a document 
 
 ## Plugin URL params
 
-A plugin can scope the edit view with its own URL params, as i18n does with `plugins[i18n][locale]=en`. The Content Manager keeps them in its links ("Create new entry" carries the list's `plugins` params to the create page) and sends them flattened, `?locale=en`, with the requests of the edit view (the document, its actions, the relation pickers, the UID field) and of the list view. [`buildValidParams`](https://github.com/strapi/strapi/blob/develop/packages/core/content-manager/admin/src/utils/api.ts) does the flattening. The `mutate-edit-view-layout` hook gets them unflattened in `query`.
+A plugin can scope the edit view with its own URL params, as i18n does with `plugins[i18n][locale]=en`. The Content Manager keeps them in its links ("Create new entry" carries the list's `plugins` params to the create page) and sends them flattened, `?locale=en`, with the requests of the edit view (the document, its actions, the relation pickers) and of the list view. [`buildValidParams`](https://github.com/strapi/strapi/blob/develop/packages/core/content-manager/admin/src/utils/api.ts) does the flattening. The `mutate-edit-view-layout` hook gets them unflattened in `query`.
 
 A document opened from a relation, in the relation modal, in a full page or in a new tab, keeps the plugin params of the page it was opened from, so a plugin scope also applies to related documents and to the ones created on the fly. Only the i18n locale follows each related document: its own locale when it has one, otherwise the page locale.
+
+The other params reach every related document, whatever its content type. So a plugin must ignore its params on the content types it does not scope, and must still let a related document outside its scope open: refusing it would break the relation modal and "Go to entry" for that document.
 
 On the server, the content-manager routes accept these keys, leave them to the plugin, and never filter by them: the plugin reads them from the request and enforces its own scope. Limits:
 

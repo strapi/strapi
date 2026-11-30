@@ -26,7 +26,7 @@ import { ArrowLeft, ArrowsOut, WarningCircle } from '@strapi/icons';
 import { generateNKeysBetween } from 'fractional-indexing';
 import { stringify } from 'qs';
 import { useIntl } from 'react-intl';
-import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { styled } from 'styled-components';
 
 import { COLLECTION_TYPES, SINGLE_TYPES } from '../../../../../constants/collections';
@@ -455,6 +455,15 @@ const RelationModalRenderer = (props: RelationModalRendererProps) => {
 /* -------------------------------------------------------------------------------------------------
  * RelationModal
  * -----------------------------------------------------------------------------------------------*/
+/**
+ * Whether two metas point to the same document and locale. Compared by identity, not by URL:
+ * the page URL and a rebuilt one can differ in param order and encoding.
+ */
+const isSameDocument = (a: DocumentMeta, b: DocumentMeta) =>
+  a.model === b.model &&
+  a.documentId === b.documentId &&
+  (a.params?.locale ?? null) === (b.params?.locale ?? null);
+
 const generateCreateUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
   return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${getRelationQueryString(currentDocumentMeta, plugins)}`;
 };
@@ -696,7 +705,6 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
  */
 const RelationModalBody = () => {
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
   const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const { formatMessage } = useIntl();
 
@@ -740,18 +748,12 @@ const RelationModalBody = () => {
   };
 
   const handleRedirection = () => {
-    const editViewUrl = `${pathname}${search}`;
-    const fullPageUrl = getFullPageUrl(currentDocumentMeta, query.plugins);
-    const isRootDocumentUrl = editViewUrl.includes(fullPageUrl);
-
-    if (isRootDocumentUrl) {
+    if (!isCreating && isSameDocument(currentDocumentMeta, rootDocumentMeta)) {
       handleCloseModal(true);
+    } else if (isCreating) {
+      navigate(generateCreateUrl(currentDocumentMeta, query.plugins));
     } else {
-      if (isCreating) {
-        navigate(generateCreateUrl(currentDocumentMeta, query.plugins));
-      } else {
-        navigate(fullPageUrl);
-      }
+      navigate(getFullPageUrl(currentDocumentMeta, query.plugins));
     }
   };
 
@@ -1073,6 +1075,7 @@ export {
   isAnyRelationModalOpen,
   getFullPageUrl,
   generateCreateUrl,
+  isSameDocument,
   prefillParentRelation,
   RelationModalFormBody,
 };

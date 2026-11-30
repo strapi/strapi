@@ -6,7 +6,7 @@ import { createAuthRequest } from 'api-tests/request';
 /**
  * The admin sends a plugin's URL params (`plugins[spaces][space]=fr`) flattened in the query of
  * every content-manager request (`?space=fr`). Core must accept them on every route, leave them
- * to the plugin, and never filter by them.
+ * to the plugin, and never filter by them. This pins the server behaviour plugins rely on.
  */
 const ARTICLE: UID.CollectionType = 'api::plugin-param-article.plugin-param-article';
 const TAG: UID.CollectionType = 'api::plugin-param-tag.plugin-param-tag';
@@ -94,9 +94,26 @@ describe('CM API - plugin URL params', () => {
         method: 'GET',
         url: `/content-manager/relations/${ARTICLE}/tags?space=fr`,
       }),
+      // The relations routes do not go through the Document Service: only their status is checked
       existingRelations: await rq({
         method: 'GET',
         url: `/content-manager/relations/${ARTICLE}/${documentId}/tags?space=fr`,
+      }),
+      // A draft change after the publish, for discard to have something to discard
+      updateAfterPublish: await rq({
+        method: 'PUT',
+        url: `${url}/${documentId}?space=fr`,
+        body: { title: 'Hello draft' },
+      }),
+      discard: await rq({
+        method: 'POST',
+        url: `${url}/${documentId}/actions/discard?space=fr`,
+        body: {},
+      }),
+      unpublish: await rq({
+        method: 'POST',
+        url: `${url}/${documentId}/actions/unpublish?space=fr`,
+        body: {},
       }),
     };
 
@@ -108,8 +125,20 @@ describe('CM API - plugin URL params', () => {
     expect(responses.list.body.results).toHaveLength(1);
     expect(responses.existingRelations.body.results).toHaveLength(1);
 
+    const deleted = await rq({ method: 'DELETE', url: `${url}/${documentId}?space=fr` });
+    expect(deleted.statusCode).toBe(200);
+
     expect(seenByPlugin).toEqual(
-      expect.arrayContaining(['create:fr', 'findMany:fr', 'findOne:fr', 'update:fr', 'publish:fr'])
+      expect.arrayContaining([
+        'create:fr',
+        'findMany:fr',
+        'findOne:fr',
+        'update:fr',
+        'publish:fr',
+        'discardDraft:fr',
+        'unpublish:fr',
+        'delete:fr',
+      ])
     );
   });
 });
