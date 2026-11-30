@@ -78,7 +78,21 @@ type CoreServiceConfig<
   TService extends Core.CoreAPI.Service.Extendable<TUID>,
   TThis,
 > = Partial<Core.CoreAPI.Service.Extendable<TUID> & TService> &
-  ThisType<Core.CoreAPI.Service.Extendable<TUID> & (Core.IsStrict extends true ? TThis : TService)>;
+  ThisType<
+    Core.IsStrict extends true
+      ? StrictCoreServiceThis<Core.CoreAPI.Service.Extendable<TUID> & TThis>
+      : Core.CoreAPI.Service.Extendable<TUID> & TService
+  >;
+
+/**
+ * `this` in a core service config with strict types: the members of `TService`, and any other
+ * member through an index signature whose methods return `unknown`. When a method returns a value
+ * computed from `this`, `TThis` is the constraint, so a sibling method is only known through the
+ * index signature; the service `Generic` would make it `(...args: any[]) => any`.
+ */
+type StrictCoreServiceThis<TService> = {
+  [TKey in keyof TService as string extends TKey ? never : TKey]: TService[TKey];
+} & { [name: string]: (...args: unknown[]) => unknown };
 
 /**
  * Without config, as `strapi generate` writes a service, the factory has no override to infer:
