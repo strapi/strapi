@@ -1,5 +1,5 @@
 import Router from '@koa/router';
-import type { Core, Modules } from '@strapi/types';
+import type { Core } from '@strapi/types';
 
 import { createHTTPServer } from './http-server';
 import { createRouteManager } from './routing';
@@ -16,7 +16,7 @@ const healthCheck: Core.MiddlewareHandler = async (ctx) => {
   ctx.status = 204;
 };
 
-const createServer = (strapi: Core.Strapi): Modules.Server.Server => {
+const createServer = (strapi: Core.Strapi): Core.Strapi['server'] => {
   const app = createKoaApp({
     // `server.proxy` may be a boolean, so these paths are not part of its contract.
     proxy: strapi.config.get<boolean>('server.proxy.koa'),

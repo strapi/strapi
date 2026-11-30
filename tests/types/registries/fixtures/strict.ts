@@ -249,3 +249,28 @@ exactlyUnknown(app.api(dynamicName).policy('isOwner')) satisfies true;
 // @ts-expect-error A type annotation on the result does not replace the type argument.
 const contextualApiPolicy: FixturePolicy = app.api('strict-fixture').policy('unregistered');
 contextualApiPolicy satisfies unknown;
+
+// With strict types, the router of `strapi.server` is typed in an application. Strapi's context
+// helpers come from the Koa augmentation of `@strapi/core`: Koa's `DefaultContext` has an `any`
+// index signature, so a helper that is not declared would still compile, as `any`.
+type IsAny<T> = 0 extends 1 & T ? true : false;
+app.server.router.use('/articles/:id', async (ctx, next) => {
+  const routerContextChecks: [
+    Expect<Equal<IsAny<typeof ctx>, false>>,
+    Expect<Equal<typeof ctx.params, Record<string, string>>>,
+    Expect<Equal<IsAny<typeof ctx.badRequest>, false>>,
+    Expect<
+      Equal<Parameters<typeof ctx.badRequest>, [response?: string | object, details?: object]>
+    >,
+  ] = [true, true, true, true];
+  routerContextChecks satisfies unknown;
+  if (ctx.params.id === '') {
+    return ctx.badRequest('missing id');
+  }
+  return next();
+});
+// @ts-expect-error The router is not a number.
+const routerIsNotANumber: number = app.server.router;
+routerIsNotANumber satisfies unknown;
+// @ts-expect-error A number is not a middleware.
+app.server.api('content-api').use(42);

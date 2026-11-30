@@ -1,5 +1,5 @@
 {
-  "$comment": "Known `any` in registered contracts, as an application with strict types sees them. Checked by tests/types/contract-any/check.cjs. Each member needs a reason; remove a path when its `any` is gone. The check resolves types from the repository, so it cannot see that an application, which does not install the router's development-only type package (`@types/koa__router`), reads `strapi.server.router` as an unresolved type that accepts any value.",
+  "$comment": "Known `any` in registered contracts, as an application with strict types sees them. Checked by tests/types/contract-any/check.cjs. Each member needs a reason; remove a path when its `any` is gone. The check resolves types from the repository, so it cannot see an `any` that an application gets from a type package the repository installs only as a development dependency.",
   "members": {
     "ContainerEntries db *": {
       "reason": "`@strapi/database` declares `isInitialized`, `phase`, `poolDiagnostics` and `startTransaction` (private members) without types, as on develop. Core API, not a package contract.",

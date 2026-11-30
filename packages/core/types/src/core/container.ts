@@ -110,8 +110,8 @@ declare global {
        * The names `@strapi/core` adds to the container, and `'ai.admin'` and `'audit-logs-lifecycle'`,
        * which `@strapi/admin` adds and other packages read. They are registered here, next to the `Strapi`
        * interface, so that packages depending only on `@strapi/types` see them. A name a `strapi.*`
-       * getter reads has the getter's type, the strict view included (`eventHub`, `coreStore`,
-       * `hooks`, `db`, `admin`).
+       * getter reads has the getter's type, the strict view included (`server`, `eventHub`,
+       * `coreStore`, `hooks`, `db`, `admin`).
        */
       interface ContainerEntries {
         config: ConfigProvider;
@@ -120,7 +120,7 @@ declare global {
         /** @internal Not a plugin API, see `strapi.contentAPISchemaRegistry`. */
         'content-api-schema-registry': ContentAPISchemaRegistry;
         auth: Modules.Auth.AuthenticationService;
-        server: Modules.Server.Server;
+        server: Modules.Server.StrictServer;
         fs: StrapiFS;
         eventHub: Modules.EventHub.StrictEventHub;
         startupLogger: StartupLogger;
