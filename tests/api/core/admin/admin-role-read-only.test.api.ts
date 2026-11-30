@@ -17,6 +17,7 @@ describe('Read-only roles (api)', () => {
   const roleIds: number[] = [];
   let sharedRoleId: number;
   let ownRoleId: number;
+  const pluginStepEntityIds: unknown[] = [];
 
   const createRole = async (name: string) => {
     const res = await rq({ method: 'POST', url: '/admin/roles', body: { name } });
@@ -40,6 +41,15 @@ describe('Read-only roles (api)', () => {
 
     sharedRoleId = await createRole(`${prefix}_shared`);
     ownRoleId = await createRole(`${prefix}_own`);
+
+    // A plugin step that must never run for a read-only role
+    strapi.service('admin::form-extensions').unstable_addInputParams('role', {
+      'read-only-probe': {
+        validate: ({ entityId }: { entityId?: number }) => {
+          pluginStepEntityIds.push(entityId);
+        },
+      },
+    });
   });
 
   afterAll(async () => {
@@ -103,6 +113,15 @@ describe('Read-only roles (api)', () => {
       const one = await rq({ method: 'GET', url: `/admin/roles/${id}` });
       expect(one.statusCode).toBe(200);
     }
+  });
+
+  test('refuses a read-only role before any plugin step runs', async () => {
+    pluginStepEntityIds.length = 0;
+
+    await rq({ method: 'PUT', url: `/admin/roles/${sharedRoleId}`, body: { name: 'x' } });
+    await rq({ method: 'PUT', url: `/admin/roles/${ownRoleId}`, body: { name: `${prefix}_own` } });
+
+    expect(pluginStepEntityIds).toEqual([ownRoleId]);
   });
 
   test('lets other roles change as before', async () => {
