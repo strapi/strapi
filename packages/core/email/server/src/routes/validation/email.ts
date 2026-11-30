@@ -18,15 +18,31 @@ export class EmailRouteValidator {
     return z
       .object({
         from: z.string().optional(),
-        to: z.string(),
-        cc: z.string().optional(),
-        bcc: z.string().optional(),
+        to: this.recipients,
+        cc: this.recipients.optional(),
+        bcc: this.recipients.optional(),
         replyTo: z.string().optional(),
-        subject: z.string(),
-        text: z.string(),
+        // Optional: template sends (e.g. `templateId`) and html-only sends omit them.
+        subject: z.string().optional(),
+        text: z.string().optional(),
         html: z.string().optional(),
       })
       .catchall(z.unknown());
+  }
+
+  /**
+   * One recipient or a list of recipients, as providers pass them to their client:
+   * an address string, or an address object (`{ name, address }` for nodemailer,
+   * `{ name, email }` for SendGrid).
+   */
+  get recipients() {
+    const recipient = z.union([
+      z.string(),
+      z.object({ name: z.string().optional(), address: z.string() }),
+      z.object({ name: z.string().optional(), email: z.string() }),
+    ]);
+
+    return z.union([...recipient.options, z.array(recipient)]);
   }
 
   get emailResponse() {
