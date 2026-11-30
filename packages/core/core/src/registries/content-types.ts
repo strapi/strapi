@@ -20,6 +20,13 @@ const validateKeySameToSingularName = (contentTypes: ContentTypesInput) => {
   }
 };
 
+/**
+ * The schema parts the database models are built from that an extend can change: the attribute
+ * names and the indexes. A late extend that leaves them unchanged needs no warning.
+ */
+const databaseShapeOf = (contentType: Struct.ContentTypeSchema) =>
+  JSON.stringify([Object.keys(contentType.attributes).sort(), contentType.indexes ?? []]);
+
 const contentTypesRegistry = (strapi: Core.Strapi) => {
   const contentTypes: Record<string, Struct.ContentTypeSchema> = {};
 
@@ -90,16 +97,21 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
         throw new Error(`Content-Type ${ctUID} doesn't exist`);
       }
 
+      const shapeBefore = databaseShapeOf(currentContentType);
+
       extendFn(currentContentType);
 
-      if (areDatabaseModelsBuilt(strapi) === true) {
+      if (
+        areDatabaseModelsBuilt(strapi) === true &&
+        databaseShapeOf(currentContentType) !== shapeBefore
+      ) {
         warnLateRegistration(strapi, {
           ...databaseModelsWindow,
           surface: 'content-types.extend',
           key: ctUID,
-          subject: `Change to content type "${ctUID}"`,
+          subject: `Attribute or index change made by contentTypes.extend("${ctUID}")`,
           effect:
-            'the registry has the changed schema, but the database keeps the previous one, so Strapi creates no column for a new attribute and queries that use it fail',
+            'the registry has the changed schema, but the database keeps the previous one, so Strapi applies no column or index change and queries that rely on it fail',
         });
       }
 
