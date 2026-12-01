@@ -1,4 +1,3 @@
-import { writeFileSync } from 'node:fs';
 import type { UID } from '@strapi/types';
 import { createTestBuilder } from 'api-tests/builder';
 import { createStrapiInstance } from 'api-tests/strapi';
@@ -6,13 +5,8 @@ import { createAuthRequest } from 'api-tests/request';
 import { createUtils } from 'api-tests/utils';
 
 /**
- * `GET /content-manager/single-types/:model` for every kind of user, entry state and query. Each
- * row holds the status `develop` answers and the one this branch answers: they only differ when
- * nobody created the entry and the user can read it but not create it (403 -> 404).
- *
- * Set `MATRIX_RECORD=<file>` to write the answers to a file instead of asserting them. The
- * `develop` column is that recording, kept as a reference: the requests assert the branch column,
- * and a check on the table itself keeps the differences to the intended rows.
+ * `GET /content-manager/single-types/:model` for every kind of user, entry state and query, with
+ * the status each one answers.
  */
 const SINGLE_TYPE: UID.SingleType = 'api::matrix-homepage.matrix-homepage';
 const URL = `/content-manager/single-types/${SINGLE_TYPE}`;
@@ -42,140 +36,139 @@ const QUERIES = [
 ] as const;
 
 /**
- * [develop, branch] statuses, recorded with `MATRIX_RECORD` on each controller. The only
- * differences are the `none` rows of `reader` and `frReader` with a valid status: 403 on
- * develop, 404 here. `status=bogus` is refused (400) before, as on develop. `frCreator` answers
- * like `creator` on both: the server checks create on the model, not on the locale.
+ * When nobody created the entry, every user who can read the single type gets 404, whether or not
+ * they can create it. `status=bogus` is refused (400) first. `frCreator` answers like `creator`:
+ * the server checks create on the model, not on the locale.
  */
-const EXPECTED: Record<User, Record<State, Record<(typeof QUERIES)[number], [number, number]>>> = {
+const EXPECTED: Record<User, Record<State, Record<(typeof QUERIES)[number], number>>> = {
   creator: {
     none: {
-      '': [404, 404],
-      '?locale=fr': [404, 404],
-      '?locale=xx': [404, 404],
-      '?status=published': [404, 404],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [404, 404],
+      '': 404,
+      '?locale=fr': 404,
+      '?locale=xx': 404,
+      '?status=published': 404,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 404,
     },
     enDraft: {
-      '': [200, 200],
-      '?locale=fr': [200, 200],
-      '?locale=xx': [200, 200],
-      '?status=published': [200, 200],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [200, 200],
+      '': 200,
+      '?locale=fr': 200,
+      '?locale=xx': 200,
+      '?status=published': 200,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 200,
     },
     enPublished: {
-      '': [200, 200],
-      '?locale=fr': [200, 200],
-      '?locale=xx': [200, 200],
-      '?status=published': [200, 200],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [200, 200],
+      '': 200,
+      '?locale=fr': 200,
+      '?locale=xx': 200,
+      '?status=published': 200,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 200,
     },
   },
   frCreator: {
     none: {
-      '': [404, 404],
-      '?locale=fr': [404, 404],
-      '?locale=xx': [404, 404],
-      '?status=published': [404, 404],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [404, 404],
+      '': 404,
+      '?locale=fr': 404,
+      '?locale=xx': 404,
+      '?status=published': 404,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 404,
     },
     enDraft: {
-      '': [200, 200],
-      '?locale=fr': [200, 200],
-      '?locale=xx': [200, 200],
-      '?status=published': [200, 200],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [200, 200],
+      '': 200,
+      '?locale=fr': 200,
+      '?locale=xx': 200,
+      '?status=published': 200,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 200,
     },
     enPublished: {
-      '': [200, 200],
-      '?locale=fr': [200, 200],
-      '?locale=xx': [200, 200],
-      '?status=published': [200, 200],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [200, 200],
+      '': 200,
+      '?locale=fr': 200,
+      '?locale=xx': 200,
+      '?status=published': 200,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 200,
     },
   },
   reader: {
     none: {
-      '': [403, 404],
-      '?locale=fr': [403, 404],
-      '?locale=xx': [403, 404],
-      '?status=published': [403, 404],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [403, 404],
+      '': 404,
+      '?locale=fr': 404,
+      '?locale=xx': 404,
+      '?status=published': 404,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 404,
     },
     enDraft: {
-      '': [200, 200],
-      '?locale=fr': [403, 403],
-      '?locale=xx': [403, 403],
-      '?status=published': [403, 403],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [200, 200],
+      '': 200,
+      '?locale=fr': 403,
+      '?locale=xx': 403,
+      '?status=published': 403,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 200,
     },
     enPublished: {
-      '': [200, 200],
-      '?locale=fr': [403, 403],
-      '?locale=xx': [403, 403],
-      '?status=published': [200, 200],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [200, 200],
+      '': 200,
+      '?locale=fr': 403,
+      '?locale=xx': 403,
+      '?status=published': 200,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 200,
     },
   },
   frReader: {
     none: {
-      '': [403, 404],
-      '?locale=fr': [403, 404],
-      '?locale=xx': [403, 404],
-      '?status=published': [403, 404],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [403, 404],
+      '': 404,
+      '?locale=fr': 404,
+      '?locale=xx': 404,
+      '?status=published': 404,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 404,
     },
     enDraft: {
-      '': [403, 403],
-      '?locale=fr': [403, 403],
-      '?locale=xx': [403, 403],
-      '?status=published': [403, 403],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [403, 403],
+      '': 403,
+      '?locale=fr': 403,
+      '?locale=xx': 403,
+      '?status=published': 403,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 403,
     },
     enPublished: {
-      '': [403, 403],
-      '?locale=fr': [403, 403],
-      '?locale=xx': [403, 403],
-      '?status=published': [403, 403],
-      '?status=bogus': [400, 400],
-      '?locale=en&status=draft': [403, 403],
+      '': 403,
+      '?locale=fr': 403,
+      '?locale=xx': 403,
+      '?status=published': 403,
+      '?status=bogus': 400,
+      '?locale=en&status=draft': 403,
     },
   },
   noRead: {
     none: {
-      '': [403, 403],
-      '?locale=fr': [403, 403],
-      '?locale=xx': [403, 403],
-      '?status=published': [403, 403],
-      '?status=bogus': [403, 403],
-      '?locale=en&status=draft': [403, 403],
+      '': 403,
+      '?locale=fr': 403,
+      '?locale=xx': 403,
+      '?status=published': 403,
+      '?status=bogus': 403,
+      '?locale=en&status=draft': 403,
     },
     enDraft: {
-      '': [403, 403],
-      '?locale=fr': [403, 403],
-      '?locale=xx': [403, 403],
-      '?status=published': [403, 403],
-      '?status=bogus': [403, 403],
-      '?locale=en&status=draft': [403, 403],
+      '': 403,
+      '?locale=fr': 403,
+      '?locale=xx': 403,
+      '?status=published': 403,
+      '?status=bogus': 403,
+      '?locale=en&status=draft': 403,
     },
     enPublished: {
-      '': [403, 403],
-      '?locale=fr': [403, 403],
-      '?locale=xx': [403, 403],
-      '?status=published': [403, 403],
-      '?status=bogus': [403, 403],
-      '?locale=en&status=draft': [403, 403],
+      '': 403,
+      '?locale=fr': 403,
+      '?locale=xx': 403,
+      '?status=published': 403,
+      '?status=bogus': 403,
+      '?locale=en&status=draft': 403,
     },
   },
 };
@@ -193,7 +186,6 @@ describe('CM API - single type find, every user, state and query', () => {
   const rq = {} as Record<User, any>;
   const roleIds: number[] = [];
   const userIds: number[] = [];
-  const recorded: Record<string, number> = {};
   let currentState: State | null = null;
 
   const createUser = async (
@@ -264,10 +256,6 @@ describe('CM API - single type find, every user, state and query', () => {
   });
 
   afterAll(async () => {
-    if (process.env.MATRIX_RECORD) {
-      writeFileSync(process.env.MATRIX_RECORD, JSON.stringify(recorded, null, 2));
-    }
-
     await strapi.db.query(SINGLE_TYPE).deleteMany({});
     await utils.deleteUsersById(userIds);
     await utils.deleteRolesById(roleIds);
@@ -280,25 +268,6 @@ describe('CM API - single type find, every user, state and query', () => {
 
     const res = await rq[user]({ method: 'GET', url: `${URL}${query}` });
 
-    if (process.env.MATRIX_RECORD) {
-      recorded[`${user}|${state}|${query}`] = res.statusCode;
-      return;
-    }
-
-    expect(res.statusCode).toBe(EXPECTED[user][state][query][1]);
-  });
-
-  test('differs from develop only for readers who cannot create an entry nobody created', () => {
-    const changed = CASES.filter(([user, state, query]) => {
-      const [develop, branch] = EXPECTED[user][state][query];
-
-      return develop !== branch;
-    });
-
-    expect(changed).toHaveLength(10);
-    for (const [user, state, query] of changed) {
-      expect([user, state]).toEqual([expect.stringMatching(/^(reader|frReader)$/), 'none']);
-      expect(EXPECTED[user][state][query]).toEqual([403, 404]);
-    }
+    expect(res.statusCode).toBe(EXPECTED[user][state][query]);
   });
 });
