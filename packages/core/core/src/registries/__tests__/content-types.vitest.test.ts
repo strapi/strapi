@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import type { Core, Schema, Struct } from '@strapi/types';
+
+import type { ContentTypeDefinition } from '../../domain/content-type';
 import contentTypesRegistry from '../content-types';
 import { markDatabaseModelsBuilt } from '../database-models';
 
@@ -7,21 +10,25 @@ const createStrapi = (environment = 'development') =>
   ({
     config: { get: (key: string) => (key === 'environment' ? environment : undefined) },
     log: { warn: vi.fn() },
-  }) as any;
+  }) as unknown as Core.Strapi;
 
-const definition = (singularName: string) =>
-  ({
-    schema: {
-      kind: 'collectionType',
-      collectionName: `${singularName}s`,
-      info: { singularName, pluralName: `${singularName}s`, displayName: singularName },
-      attributes: { title: { type: 'string' } },
-    },
-    actions: {},
-    lifecycles: {},
-  }) as any;
+const definition = (singularName: string): ContentTypeDefinition => ({
+  schema: {
+    kind: 'collectionType',
+    modelType: 'contentType',
+    modelName: singularName,
+    uid: `api::${singularName}.${singularName}`,
+    globalId: singularName,
+    collectionName: `${singularName}s`,
+    info: { singularName, pluralName: `${singularName}s`, displayName: singularName },
+    options: {},
+    attributes: { title: { type: 'string' } },
+  },
+  actions: {},
+  lifecycles: {},
+});
 
-const addTag = (schema: any) => {
+const addTag = (schema: Struct.ContentTypeSchema) => {
   schema.attributes.tag = { type: 'string' };
   return schema;
 };
@@ -32,28 +39,53 @@ const lateAddWarning = (uid: string) =>
 const lateExtendWarning = (uid: string) =>
   `[strapi] Database schema change made by contentTypes.extend("${uid}") was registered after Strapi built the database models at the start of the bootstrap phase: the registry has the changed schema, but the database keeps the previous one, so Strapi applies none of the change to its tables, columns, indexes or foreign keys, and queries that rely on it fail. Register it from a register function.`;
 
-const setDescription = (schema: any) => {
+const setDescription = (schema: Struct.ContentTypeSchema) => {
   schema.info.description = 'Articles';
   return schema;
 };
 
-const addSummary = (schema: any) => {
+const addSummary = (schema: Struct.ContentTypeSchema) => {
   schema.attributes.summary = { type: 'text' };
   return schema;
 };
 
-const makeTitleUnique = (schema: any) => {
-  schema.attributes.title.unique = true;
+const makeTitleText = (schema: Struct.ContentTypeSchema) => {
+  schema.attributes.title = { type: 'text' };
   return schema;
 };
 
-const makeTitleText = (schema: any) => {
-  schema.attributes.title.type = 'text';
+const makeTitleUniqueAndPrivate = (schema: Struct.ContentTypeSchema) => {
+  schema.attributes.title = { type: 'string', unique: true, private: true, required: true };
   return schema;
 };
 
-const addIndex = (schema: any) => {
+const setTitleColumn = (schema: Struct.ContentTypeSchema) => {
+  schema.attributes.title = {
+    type: 'string',
+    column: { notNullable: true },
+  } as Schema.Attribute.AnyAttribute;
+  return schema;
+};
+
+const addIndex = (schema: Struct.ContentTypeSchema) => {
   schema.indexes = [{ name: 'articles_title_idx', columns: ['title'] }];
+  return schema;
+};
+
+const renameCollection = (schema: Struct.ContentTypeSchema) => {
+  schema.collectionName = 'blog_articles';
+  return schema;
+};
+
+const addForeignKey = (schema: Struct.ContentTypeSchema) => {
+  schema.foreignKeys = [
+    {
+      name: 'articles_author_fk',
+      columns: ['author_id'],
+      referencedTable: 'authors',
+      referencedColumns: ['id'],
+    },
+  ];
   return schema;
 };
 
@@ -129,31 +161,21 @@ describe('Content types registry', () => {
       expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
     });
 
-    test('does not warn on an extend that changes no attribute or index', () => {
+    test('does not warn on an extend that changes no database input', () => {
       const strapi = createStrapi();
       const contentTypes = contentTypesRegistry(strapi);
 
       contentTypes.add('api::article', { article: definition('article') });
       markDatabaseModelsBuilt(strapi);
       contentTypes.extend('api::article.article', setDescription);
+      contentTypes.extend('api::article.article', makeTitleUniqueAndPrivate);
 
       expect(contentTypes.get('api::article.article').info.description).toBe('Articles');
+      expect(contentTypes.get('api::article.article').attributes.title).toMatchObject({
+        unique: true,
+        private: true,
+      });
       expect(strapi.log.warn).not.toHaveBeenCalled();
-    });
-
-    test.each([
-      ['unique', makeTitleUnique],
-      ['type', makeTitleText],
-    ])('warns on an extend that changes an attribute %s', (_, extendFn) => {
-      const strapi = createStrapi();
-      const contentTypes = contentTypesRegistry(strapi);
-
-      contentTypes.add('api::article', { article: definition('article') });
-      markDatabaseModelsBuilt(strapi);
-      contentTypes.extend('api::article.article', extendFn);
-
-      expect(strapi.log.warn).toHaveBeenCalledTimes(1);
-      expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
     });
 
     test('does not warn on an extend that changes nothing', () => {
@@ -167,13 +189,19 @@ describe('Content types registry', () => {
       expect(strapi.log.warn).not.toHaveBeenCalled();
     });
 
-    test('warns on an extend that changes the indexes', () => {
+    test.each([
+      ['an attribute type', makeTitleText],
+      ['an attribute column', setTitleColumn],
+      ['the indexes', addIndex],
+      ['the collection name', renameCollection],
+      ['the foreign keys', addForeignKey],
+    ])('warns on an extend that changes %s', (_, extendFn) => {
       const strapi = createStrapi();
       const contentTypes = contentTypesRegistry(strapi);
 
       contentTypes.add('api::article', { article: definition('article') });
       markDatabaseModelsBuilt(strapi);
-      contentTypes.extend('api::article.article', addIndex);
+      contentTypes.extend('api::article.article', extendFn);
 
       expect(strapi.log.warn).toHaveBeenCalledTimes(1);
       expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));

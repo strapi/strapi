@@ -486,7 +486,7 @@ class Strapi extends Container implements Core.Strapi {
       ...this.get('models').get(),
     ];
 
-    // Content types, components and models registered from now on do not reach the database
+    // Models and content types registered or extended from now on do not reach the database
     markDatabaseModelsBuilt(this);
 
     await this.db.init({ models });
