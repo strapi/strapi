@@ -32,8 +32,10 @@ type ExtensionInput = {
 };
 
 /**
- * A plugin may extend only one tab. A handler that is not a function is skipped with a warning
- * rather than refused: plugins written for the older API must keep booting.
+ * A plugin may extend only one tab. A handler that is not a function is skipped with an error in
+ * the console rather than refused: plugins written for the older API must keep booting. It is an
+ * error, not a warning: the plugin's validator still runs and can refuse a save for an item that
+ * never shows.
  */
 const getFormHandler = (handler: unknown, label: string): FormExtensionHandler | undefined => {
   if (handler === undefined || handler === null) {
@@ -41,12 +43,23 @@ const getFormHandler = (handler: unknown, label: string): FormExtensionHandler |
   }
 
   if (typeof handler !== 'function') {
-    console.warn(`formsAPI: ${label} is not a function and was ignored`);
+    console.error(`formsAPI: ${label} is not a function and was ignored`);
 
     return undefined;
   }
 
   return handler as FormExtensionHandler;
+};
+
+const reportedBrokenHandlers = new WeakSet<FormExtensionHandler>();
+
+const reportBrokenHandlerOnce = (handler: FormExtensionHandler, ...message: unknown[]) => {
+  if (reportedBrokenHandlers.has(handler)) {
+    return;
+  }
+
+  reportedBrokenHandlers.add(handler);
+  console.error(...message);
 };
 
 export type FormAPI = {
@@ -187,7 +200,8 @@ export const formsAPI: FormAPI = {
     const baseForms = get(this.types, [...target, 'form', 'base'], []) as FormExtensionHandler[];
 
     // These handlers were never called before: one that throws or returns no list is skipped, so a
-    // plugin written for the older API cannot break the modal
+    // plugin written for the older API cannot break the modal. The modal builds its form on every
+    // render, so each handler is reported once.
     return baseForms.reduce<FormSection[]>((acc, current) => {
       try {
         const items = current(props);
@@ -196,11 +210,16 @@ export const formsAPI: FormAPI = {
           return [...acc, ...items];
         }
 
-        console.warn(
+        reportBrokenHandlerOnce(
+          current,
           'formsAPI: a form.base handler did not return a list of items and was ignored'
         );
       } catch (error) {
-        console.warn('formsAPI: a form.base handler threw and was ignored', error);
+        reportBrokenHandlerOnce(
+          current,
+          'formsAPI: a form.base handler threw and was ignored',
+          error
+        );
       }
 
       return acc;

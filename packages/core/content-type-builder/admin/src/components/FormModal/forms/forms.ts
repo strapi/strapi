@@ -321,16 +321,16 @@ export const forms = {
       base({ actionType, extensions }: { actionType?: string; extensions?: FormAPI }) {
         const form =
           actionType === 'create' ? contentTypeForm.base.create() : contentTypeForm.base.edit();
-        // Plugin items go after the core ones, as on the Advanced settings tab
+        // Plugin items go after the core ones, at the end of the last section, as on the Advanced
+        // settings tab
         const itemsToAdd = extensions?.getBaseForm(['contentType']) ?? [];
+        const lastIndex = form.sections.length - 1;
 
         return {
-          sections: [
-            {
-              ...form.sections[0],
-              items: [...form.sections[0].items, ...itemsToAdd],
-            },
-          ],
+          ...form,
+          sections: form.sections.map((section, index) =>
+            index === lastIndex ? { ...section, items: [...section.items, ...itemsToAdd] } : section
+          ),
         };
       },
       advanced({ extensions }: { extensions: FormAPI }) {

@@ -1,19 +1,21 @@
 import { DesignSystemProvider } from '@strapi/design-system';
-import { render as renderRTL, screen, within } from '@testing-library/react';
+import { fireEvent, render as renderRTL, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router-dom';
 
 import { FormModal } from '../FormModal';
-import { initialState } from '../reducer';
+import { actions, initialState } from '../reducer';
 
 import type { formsAPI as FormsAPI } from '../../../utils/formAPI';
 
 let mockFormsAPI: typeof FormsAPI;
 let mockReducerState = initialState;
+let mockActionType = 'edit';
+const mockDispatch = jest.fn();
 
 jest.mock('react-redux', () => ({
   ...jest.requireActual('react-redux'),
-  useDispatch: () => jest.fn(),
+  useDispatch: () => mockDispatch,
   useSelector: () => mockReducerState,
 }));
 
@@ -31,7 +33,7 @@ jest.mock('@strapi/admin/strapi-admin', () => ({
 jest.mock('../../FormModalNavigation/useFormModalNavigation', () => ({
   useFormModalNavigation: () => ({
     onCloseModal: jest.fn(),
-    actionType: 'edit',
+    actionType: mockActionType,
     forTarget: 'contentType',
     modalType: 'contentType',
     isOpen: true,
@@ -89,12 +91,19 @@ const spacesItem = {
   intlLabel: { id: 'spaces.mode', defaultMessage: 'Content availability' },
 };
 
-const setup = (state: Partial<typeof initialState> = {}) => {
+type BaseItem = { name: string; type: string; intlLabel: { id: string; defaultMessage: string } };
+
+const setup = (
+  state: Partial<typeof initialState> = {},
+  { actionType = 'edit', item = spacesItem }: { actionType?: string; item?: BaseItem } = {}
+) => {
+  mockActionType = actionType;
+  mockDispatch.mockClear();
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires -- a fresh forms API: it is a module singleton
     mockFormsAPI = require('../../../utils/formAPI').formsAPI;
   });
-  mockFormsAPI.extendContentType({ form: { base: () => [spacesItem] } });
+  mockFormsAPI.extendContentType({ form: { base: () => [item] } });
 
   mockReducerState = {
     ...initialState,
@@ -115,17 +124,30 @@ const setup = (state: Partial<typeof initialState> = {}) => {
   );
 };
 
+// A plugin input that holds an object, as Spaces does, gets its errors on nested keys
+const spacesObjectItem = {
+  name: 'pluginOptions.spaces',
+  type: 'text',
+  intlLabel: { id: 'spaces', defaultMessage: 'Content availability' },
+};
+
+// The design system marks a tab in error with its danger colour only
+const DANGER_600 = '#d02b20';
+
 describe('FormModal | plugin items on the Basic settings tab of a content type', () => {
-  it('shows them on the Basic settings tab, after the core fields', () => {
-    setup();
+  it.each(['create', 'edit'])(
+    'shows them on the Basic settings tab, after the core fields (%s)',
+    (actionType) => {
+      setup({}, { actionType });
 
-    const basicPanel = screen.getByRole('tabpanel', { name: /basic settings/i });
+      const basicPanel = screen.getByRole('tabpanel', { name: /basic settings/i });
 
-    const textboxes = within(basicPanel).getAllByRole('textbox');
+      const textboxes = within(basicPanel).getAllByRole('textbox');
 
-    expect(textboxes.at(0)).toHaveAccessibleName('Display name');
-    expect(textboxes.at(-1)).toHaveAccessibleName('Content availability');
-  });
+      expect(textboxes.at(0)).toHaveAccessibleName('Display name');
+      expect(textboxes.at(-1)).toHaveAccessibleName('Content availability');
+    }
+  );
 
   it('shows their error on the Basic settings tab', () => {
     setup({
@@ -138,5 +160,47 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
     const basicPanel = screen.getByRole('tabpanel', { name: /basic settings/i });
 
     expect(within(basicPanel).getByText('Pick a mode')).toBeInTheDocument();
+  });
+
+  it('marks the Basic settings tab for an error on a nested key of a plugin input', () => {
+    setup(
+      {
+        formErrors: {
+          'pluginOptions.spaces.availableIn': {
+            id: 'Pick a space',
+            defaultMessage: 'Pick a space',
+          },
+        },
+      },
+      { item: spacesObjectItem }
+    );
+
+    expect(screen.getByRole('tab', { name: /basic settings/i })).toHaveStyle({ color: DANGER_600 });
+    expect(screen.getByRole('tab', { name: /advanced settings/i })).not.toHaveStyle({
+      color: DANGER_600,
+    });
+  });
+
+  it('clears the errors on nested keys of a plugin input when it changes', () => {
+    setup(
+      {
+        formErrors: {
+          'pluginOptions.spaces.availableIn': {
+            id: 'Pick a space',
+            defaultMessage: 'Pick a space',
+          },
+          pluralName: { id: 'Required', defaultMessage: 'Required' },
+        },
+      },
+      { item: spacesObjectItem }
+    );
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Content availability' }), {
+      target: { value: 'central' },
+    });
+
+    expect(mockDispatch).toHaveBeenCalledWith(
+      actions.setErrors({ errors: { pluralName: { id: 'Required', defaultMessage: 'Required' } } })
+    );
   });
 });

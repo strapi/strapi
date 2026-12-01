@@ -138,8 +138,8 @@ describe('formsAPI', () => {
       expect(fieldAdvancedForm(api).sections.length).toBeGreaterThan(0);
     });
 
-    it('skips a form handler that is not a function, with one warning per call, and keeps booting', () => {
-      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    it('skips a form handler that is not a function, with one error per call, and keeps booting', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
       const api = loadFormsAPI();
 
       expect(() => {
@@ -149,21 +149,21 @@ describe('formsAPI', () => {
         api.extendContentType({ validator: () => ({}) });
       }).not.toThrow();
 
-      expect(warn).toHaveBeenCalledWith(
+      expect(consoleError).toHaveBeenCalledWith(
         'formsAPI: extendContentType form.base is not a function and was ignored'
       );
-      expect(warn).toHaveBeenCalledWith(
+      expect(consoleError).toHaveBeenCalledWith(
         'formsAPI: extendFields form.advanced is not a function and was ignored'
       );
-      expect(warn).toHaveBeenCalledTimes(2);
+      expect(consoleError).toHaveBeenCalledTimes(2);
       expect(api.getBaseForm(['contentType'])).toEqual([]);
       expect(fieldAdvancedForm(api).sections.length).toBeGreaterThan(0);
 
-      warn.mockRestore();
+      consoleError.mockRestore();
     });
 
-    it('skips a base handler that throws or returns no list, and keeps the other plugins items', () => {
-      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    it('skips a base handler that throws or returns no list, reports each once, and keeps the other plugins items', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
       const api = loadFormsAPI();
       // A string is iterable: spread, it would add one item per letter
       api.extendContentType({ form: { base: (() => 'items') as never } });
@@ -176,10 +176,19 @@ describe('formsAPI', () => {
       });
       api.extendContentType({ form: { base: () => [spacesItem] } });
 
+      // The modal builds its form on every render
       expect(api.getBaseForm(['contentType'])).toEqual([spacesItem]);
-      expect(warn).toHaveBeenCalledTimes(2);
+      expect(api.getBaseForm(['contentType'])).toEqual([spacesItem]);
+      expect(consoleError).toHaveBeenCalledWith(
+        'formsAPI: a form.base handler did not return a list of items and was ignored'
+      );
+      expect(consoleError).toHaveBeenCalledWith(
+        'formsAPI: a form.base handler threw and was ignored',
+        expect.any(Error)
+      );
+      expect(consoleError).toHaveBeenCalledTimes(2);
 
-      warn.mockRestore();
+      consoleError.mockRestore();
     });
 
     it('leaves the Basic settings tab as it is without a plugin item', () => {

@@ -70,7 +70,7 @@ import { createComponentUid, createUid } from './utils/createUid';
 import { getAttributesToDisplay } from './utils/getAttributesToDisplay';
 import { getFormInputNames } from './utils/getFormInputNames';
 import { getRenameStorageChange, type RenameStorageChange } from './utils/getRenameStorageChange';
-import { hasErrorForInputs } from './utils/hasErrorForInputs';
+import { hasErrorForInputs, omitErrorsForInput } from './utils/inputErrors';
 
 import type { AnyAttribute, ContentType } from '../../types';
 import type { FormAPI } from '../../utils/formAPI';
@@ -593,7 +593,9 @@ export const FormModal = () => {
         val = value;
       }
 
-      const clonedErrors = Object.assign({}, formErrors);
+      // Since the onBlur is deactivated we remove the errors directly when changing an input,
+      // with those on its nested keys, as a plugin input that holds an object gets them there
+      const clonedErrors = omitErrorsForInput(formErrors, name);
 
       // Reset min error when modifying the max
       if (name === 'max') {
@@ -604,9 +606,6 @@ export const FormModal = () => {
       if (name === 'maxLength') {
         delete clonedErrors.minLength;
       }
-
-      // Since the onBlur is deactivated we remove the errors directly when changing an input
-      delete clonedErrors[name];
 
       dispatch(
         actions.setErrors({
