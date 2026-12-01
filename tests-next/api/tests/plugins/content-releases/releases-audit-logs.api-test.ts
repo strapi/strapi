@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   queryDb,
   runInServer,
@@ -576,11 +576,18 @@ describeIfFeature('audit-logs', getServer, 'Releases in audit logs (api)', () =>
       });
 
       // The publish ran in a system execution context, so the per-entry legacy
-      // events it fired are recorded too, with no user
-      const entryLog = (await findLogs('entry.publish')).find(
-        (entry: { payload: { origin: string } }) => entry.payload.origin === 'scheduler'
+      // events it fired are recorded too, with no user. Their rows land on their own, after the
+      // trigger's: wait for them too.
+      let entryLog: AuditLog | undefined;
+      await vi.waitFor(
+        async () => {
+          entryLog = (await findLogs('entry.publish')).find(
+            (entry) => entry.payload.origin === 'scheduler'
+          );
+          expect(entryLog).toBeDefined();
+        },
+        { timeout: 2000, interval: 50 }
       );
-      expect(entryLog).toBeDefined();
       expect(entryLog?.user).toBeNull();
     });
 
