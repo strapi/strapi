@@ -1,4 +1,4 @@
-import { cloneDeep, has, isEqual, pick, pickBy } from 'lodash';
+import { cloneDeep, has, isEqual, mapValues, pick, pickBy } from 'lodash';
 import type { Core, UID, Struct } from '@strapi/types';
 import { createContentType, ContentTypeDefinition } from '../domain/content-type';
 import { warnLateRegistration } from '../utils/late-registration';
@@ -21,12 +21,53 @@ const validateKeySameToSingularName = (contentTypes: ContentTypesInput) => {
 };
 
 /**
- * The schema parts that the database model is built from (see `transformContentTypesToModels`):
- * the collection name, each attribute's full definition, the indexes and the foreign keys. A late
- * extend that leaves them all unchanged needs no warning.
+ * The attribute keys that the database model reads (see `transformAttribute` and
+ * `createColumn` in `@strapi/database`): the column type and options, and the relation, media,
+ * component and dynamic zone inputs. App-level keys such as `private`, `required`, `unique` or
+ * `visible` are left out: the entity validator and the services read them at runtime.
  */
-const databaseShapeOf = (contentType: Struct.ContentTypeSchema) =>
-  cloneDeep(pick(contentType, ['collectionName', 'attributes', 'indexes', 'foreignKeys']));
+const DATABASE_ATTRIBUTE_KEYS = [
+  'type',
+  'column',
+  'columnType',
+  'relation',
+  'target',
+  'inversedBy',
+  'mappedBy',
+  'morphBy',
+  'morphColumn',
+  'joinTable',
+  'joinColumn',
+  'owner',
+  'useJoinTable',
+  'multiple',
+  'component',
+  'repeatable',
+  'components',
+];
+
+/**
+ * The content type keys that the database model reads (see `transformContentTypesToModels`),
+ * apart from `uid` and `lifecycles`: lifecycles are no schema, and the uid cannot change.
+ */
+const DATABASE_CONTENT_TYPE_KEYS = [
+  'collectionName',
+  'modelName',
+  'modelType',
+  'indexes',
+  'foreignKeys',
+];
+
+/**
+ * The part of a content type that its database model is built from. It shares nested objects
+ * with the content type: clone it before an extend can mutate them.
+ */
+const databaseShapeOf = (contentType: Struct.ContentTypeSchema) => ({
+  ...pick(contentType, DATABASE_CONTENT_TYPE_KEYS),
+  attributes: mapValues(contentType.attributes, (attribute) =>
+    pick(attribute, DATABASE_ATTRIBUTE_KEYS)
+  ),
+});
 
 const contentTypesRegistry = (strapi: Core.Strapi) => {
   const contentTypes: Record<string, Struct.ContentTypeSchema> = {};
@@ -98,12 +139,17 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
         throw new Error(`Content-Type ${ctUID} doesn't exist`);
       }
 
-      const shapeBefore = databaseShapeOf(currentContentType);
+      // Only a late extend in development can warn: skip the snapshot everywhere else
+      const canWarn =
+        areDatabaseModelsBuilt(strapi) === true &&
+        strapi.config.get('environment') === 'development';
+      const shapeBefore =
+        canWarn === true ? cloneDeep(databaseShapeOf(currentContentType)) : undefined;
 
       extendFn(currentContentType);
 
       if (
-        areDatabaseModelsBuilt(strapi) === true &&
+        shapeBefore !== undefined &&
         isEqual(databaseShapeOf(currentContentType), shapeBefore) === false
       ) {
         warnLateRegistration(strapi, {

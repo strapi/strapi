@@ -3,9 +3,9 @@ import type { Core } from '@strapi/types';
 import type { LateRegistration } from '../utils/late-registration';
 
 /**
- * The Strapi apps whose database models are built: `bootstrap()` read the content types,
- * components and extra models, and passed them to `db.init()`. From then on, a model or a schema
- * change no longer reaches the database.
+ * The Strapi apps whose database models are built: `bootstrap()` built them and passed them to
+ * `db.init()`. From then on, a model or a content type registered, or a content type schema
+ * change, no longer reaches the database.
  *
  * `strapi.isLoaded` cannot tell: it stays `false` through the whole bootstrap phase, while the
  * database models are built at its start.
