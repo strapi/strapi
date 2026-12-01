@@ -64,7 +64,8 @@ export default {
    * @param {KoaContext} ctx - koa context
    */
   async findAll(ctx: Context) {
-    const { query } = ctx.request as FindRoles.Request;
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...query } = (ctx.request as FindRoles.Request).query;
 
     const permissionsManager = getService('permission').createPermissionsManager({
       ability: ctx.state.userAbility,
@@ -167,12 +168,14 @@ export default {
       input.permissions
     )) as typeof input.permissions;
 
+    let permissionsToStore: typeof input.permissions;
+
     try {
-      await roleService.checkPermissionsCeiling(
+      permissionsToStore = (await roleService.checkPermissionsCeiling(
         getCeilingRequester(ctx),
         role.id,
         normalizedPermissions
-      );
+      )) as typeof input.permissions;
     } catch (error) {
       // A ForbiddenError thrown from a controller is turned into a bare 403 by the auth
       // middleware, so respond here to keep the message and the rejected permissions.
@@ -183,7 +186,7 @@ export default {
       throw error;
     }
 
-    const permissions = await roleService.assignPermissions(role.id, normalizedPermissions);
+    const permissions = await roleService.assignPermissions(role.id, permissionsToStore);
 
     const sanitizedPermissions = permissions.map(permissionService.sanitizePermission);
 

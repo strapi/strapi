@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../../fixtures';
 
 import { loginWithApi } from '../../../utils/login';
 import { clickAndWait, findAndClose, navToHeader } from '../../../utils/shared';
@@ -7,8 +7,6 @@ import { resetFiles } from '../../../utils/file-reset';
 import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
 
 test.describe('Create and Edit Operations', () => {
-  test.describe.configure({ timeout: 500000 });
-
   test.beforeEach(async ({ page }) => {
     await resetDatabaseAndImportDataFromPath('with-admin');
     await loginWithApi({ page });

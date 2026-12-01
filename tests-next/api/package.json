@@ -1,0 +1,19 @@
+{
+  "name": "@strapi/tests-api",
+  "private": true,
+  "description": "API integration test suite, run with Vitest.",
+  "scripts": {
+    "lint": "run -T eslint . --max-warnings=0",
+    "test": "run -T vitest run --config vitest.config.ts",
+    "test:ts": "run -T tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@strapi/database": "workspace:*",
+    "@strapi/tests-shared": "workspace:*",
+    "@strapi/types": "workspace:*",
+    "@types/node": "22.20.0",
+    "eslint-config-custom": "workspace:*",
+    "tsconfig": "workspace:*",
+    "vitest": "catalog:"
+  }
+}

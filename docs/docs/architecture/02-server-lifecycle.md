@@ -5,6 +5,7 @@ status: draft
 review_notes:
   - Drafted from internal research notes on Strapi v5 internals and spot-checked against the code on releases/5.56.0; needs a maintainer review.
   - The statement that plugin modules and API modules have no guaranteed relative order comes from reading `loadApplicationContext` (`Promise.all`). No test confirms it.
+  - Destroy leaves the service container in place. A second call waits for an in-flight shutdown and returns immediately after it succeeds. A failed shutdown can be retried from the step that did not finish. The API test helper clears the container after destroy succeeds.
 ---
 
 This page describes the boot sequence of the server runtime in `@strapi/core`. Read it before you add code to an internal provider, a loader, or a `register` or `bootstrap` function.
@@ -73,7 +74,7 @@ The order has effects. `coreStore` and `webhooks` call `strapi.get('models')` in
 4. `strapi.app.register({ strapi })` runs, if the application defines it.
 5. `convertCustomFieldType()` replaces each custom field attribute type with its underlying type.
 
-At the end of this phase, the registries are full. The database is not ready. `strapi.db` exists, but it has no models. `strapi.db.query(uid)` throws `Model <uid> not found`. The HTTP routes do not exist yet.
+At the end of this phase, the registries are full. The database is not ready. `strapi.db` exists, but it has no models. `strapi.db.query(uid)` throws `Model <uid> not found: the database is not initialized yet.`, followed by where to query from. `strapi.documents(uid)` and `strapi.store` do not query the database, but `strapi.documents(uid).<action>()` and `strapi.store.get`, `set` and `delete` call `db.query`, so they throw the same error. `db.init()` sets the state that selects this message, not `isLoaded`, which stays `false` through all of `bootstrap`. After `db.init()`, an unknown model throws `Model <uid> not found`. The HTTP routes do not exist yet.
 
 ### Loaders
 
@@ -120,6 +121,7 @@ The `admin` `register` runs before any plugin or API `register`, because provide
 14. It runs the `bootstrap` function of each provider.
 15. It runs `strapi.app.bootstrap({ strapi })`, if the application defines it.
 16. It calls the `strapi::app.afterBootstrap` hook. The admin uses it to lock the action provider, reset the super admin permissions and delete the stored permissions whose action is not registered.
+17. In development, it warns about the routes added to a module router after step 11. Strapi does not serve them.
 
 :::note
 The sync hooks run in steps 5 and 9, before module `bootstrap`. Add sync hook handlers in `register`. A handler that a module adds in `bootstrap` does not run during the current boot.
@@ -127,11 +129,17 @@ The sync hooks run in steps 5 and 9, before module `bootstrap`. Add sync hook ha
 
 Module `bootstrap` runs before provider `bootstrap`. Thus, when a plugin `bootstrap` runs, the webhook runner has not read the stored webhooks, the cron service has not started, and the admin `bootstrap` has not run.
 
+### Late registrations
+
+Many registration APIs accept a call in any phase, but a fixed step reads what they hold. A registration that arrives after that step has no effect, or only part of it. For example, a route pushed into a module router after `server.initRouting()` is never served.
+
+Such a call does not throw, so that an app that never noticed the problem keeps working. Instead, `warnLateRegistration` in [`late-registration.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/utils/late-registration.ts) logs one warning per app and registration, in the `development` environment only. The warning says what was registered, which step closed its window, and where to register it instead. The caller decides that the window is closed, with a flag that the closing step sets, such as `areRoutesRegistered`. Do not use `strapi.isLoaded` for this: it stays `false` until the bootstrap phase ends.
+
 ## Start and listen
 
 `strapi.start()` calls `load()` if `strapi.isLoaded` is `false`. Then it calls `listen()`. `listen()` uses `server.socket` if it is set. Otherwise it uses `server.host` and `server.port`.
 
-After the server listens, `postListen()` logs the startup message and sends the `didStartServer` telemetry event without awaiting it. In development, it opens the admin panel in a browser, unless `admin.autoOpen` is `false` or an admin user already exists.
+After the server listens, `postListen()` logs the startup message and sends the `didStartServer` telemetry event without awaiting it. In development, `openAdmin()` opens the admin panel in a browser. Without `strapi develop --open` or `--no-open`, it opens only when no admin user exists and `admin.autoOpen` is not `false`. `--open` opens it when the first worker starts. Workers forked after a reload use the default behaviour, so once an admin user exists a reload opens no new tab, while a restart with no admin user still opens one. A worker that failed before its server listened does not count as a start, and the worker that replaces it keeps `--open`. `--no-open` never opens it, including on restarts. The flag reaches `openAdmin()` through the `open` option of `createStrapi()`, not through the app config. The Vite dev server runs in middleware mode, so it never opens a browser.
 
 If `start()` catches an error, it calls `stopWithError()`. This logs the error and calls `stop()`. `stop()` calls `destroy()` without awaiting it, sends `stop` to the parent process when `autoReload` is on, and calls `process.exit(1)`.
 
@@ -147,14 +155,19 @@ If `start()` catches an error, it calls `stopWithError()`. This logs the error a
 6. `db.destroy()`.
 7. `process.removeAllListeners()`.
 8. `delete global.strapi`. This lets a test create a new instance.
+9. The shutdown message is logged. The service container stays registered. API tests keep the instance, and the test helper clears the container after `destroy()` succeeds so the process can collect those services.
 
-`destroyOnSignal` calls `destroy()` on the first `SIGTERM` or `SIGINT` and then calls `process.exit()`. It ignores the next signals.
+A second `destroy()` waits for the shutdown already in progress. After that shutdown succeeds, another `destroy()` returns immediately. If shutdown throws, a later `destroy()` continues from the step that failed, so a closed database is not skipped. `destroyOnSignal` calls `destroy()` on the first `SIGTERM` or `SIGINT` and then calls `process.exit()`. It ignores the next signals.
+
+`strapi develop` also calls `destroy()` in its worker when a step fails after `load()`, for example a TypeScript compile error. The worker stays alive and keeps watching files, with two exceptions. If that `destroy()` throws, the worker sends `stop` to the primary and exits with code 1. A failure in `start()` never reaches this path, because develop does not await `start()`: `start()` calls `stopWithError()` itself. If `destroy()` throws during a restart, the worker sends neither `killed` nor `stop` and does not exit by itself: what happens next depends on how the process handles the unhandled rejection. Step 7 removed the `disconnect` listener that the `node:cluster` module adds to make a worker exit when its primary goes away, so develop adds it back. See [develop](../packages/core/strapi/commands/02-develop.md).
+
+After `destroy()`, a query fails with `Unable to acquire a connection: the database connection was closed by destroy().` The client throws a new `Error` with that message, with the knex error as its `cause`. A second `destroy()` keeps the same error and `cause`. A document service call fails with `Cannot run strapi.documents('<uid>').<action>(): Strapi is not available (it was destroyed or never created).`: the document service reads `global.strapi`, which step 8 deleted. The first `strapi.documents(uid)` call for a uid creates its repository, which also reads `global.strapi`, so it fails with `Cannot run strapi.documents('<uid>'): Strapi is not available (it was destroyed or never created).` The same message applies to a document service whose `global.strapi` was never set, for example in a unit test. Only calls that already failed are affected, but the thrown value changes, not only its message: it is a new `Error`, with the original `ReferenceError` as its `cause`. `strapi.db.query(uid)` itself still returns a repository.
 
 `destroy()` can run on an instance that did not finish `load()`. For example, `strapi build` and `strapi develop --no-watch-admin` create an instance only to read the configuration, and a signal can arrive during `load()`. A provider `destroy` must not assume that its `register` ran.
 
 ## Idempotency guards
 
-- Each module records which lifecycle functions ran. A second call to `register`, `bootstrap` or `destroy` on the same module throws, for example `Register for plugin::i18n has already been called`.
+- Each module records which lifecycle functions finished. A second call to `register` or `bootstrap` throws, for example `Register for plugin::i18n has already been called`. A second `destroy` throws when the first one finished. A `destroy` that threw is not recorded, so the next shutdown runs that module again and skips modules that already finished.
 - `start()` skips `load()` when `isLoaded` is `true`. `load()` has no guard of its own. A second `load()` throws from the module guards.
 - The `modules`, `plugins` and `apis` registries throw when a name is added twice.
 - Provider functions have no guard.

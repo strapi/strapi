@@ -1,4 +1,5 @@
-import { expect, type Page, type Locator } from '@playwright/test';
+import { type Page, type Locator } from '@playwright/test';
+import { expect } from '../../../../fixtures';
 import { readFileSync } from 'fs';
 import path from 'path';
 
@@ -40,6 +41,9 @@ export class AssetsPage {
   }
 
   async goto() {
+    // A full navigation can cancel an in-flight login request, particularly in WebKit.
+    await expect(this.page.getByRole('link', { name: 'Home', exact: true })).toBeVisible();
+
     // Deliberately no wait for `New` here: a role without `assets.create` never gets it,
     // so a spec covering a read-only user would hang rather than fail. A spec that acts
     // on a create affordance as its first move waits for it itself.
@@ -317,6 +321,24 @@ export class AssetsPage {
 
   async switchToTableView() {
     await this.tableViewButton.click();
+  }
+
+  getSearchBox() {
+    return this.page.getByRole('searchbox', { name: 'Search for an asset' });
+  }
+
+  /**
+   * The "Search all media" switch, shown while searching inside a folder.
+   */
+  getSearchAllSwitch() {
+    return this.page.getByRole('switch', { name: 'Search all media' });
+  }
+
+  /**
+   * The "N results" count next to the search field.
+   */
+  getSearchResultCount() {
+    return this.page.getByText(/^\d+ results?$/);
   }
 
   /**

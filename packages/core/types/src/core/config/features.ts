@@ -5,8 +5,8 @@
  */
 export interface FeaturesFutureFlags {
   experimental_firstPublishedAt?: boolean;
-  unstableNextDesignSystem?: boolean;
   unstableCustomOrder?: boolean;
+  unstableMediaLibraryAssetUsage?: boolean;
   [futureFlagName: string]: boolean | undefined;
 }
 
