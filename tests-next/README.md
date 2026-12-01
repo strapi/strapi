@@ -18,6 +18,7 @@ yarn build                              # once, and again after changing anythin
 yarn nx run @strapi/tests-api:test
 yarn nx run @strapi/tests-cli:test
 yarn nx run @strapi/tests-e2e:test      # builds the admin of its app when it changed, about 10 s
+yarn nx run @strapi/tests-shared:test:unit  # unit tests of the shared foundation, no app
 ```
 
 The ui suite also runs with `npx playwright test`, UI mode (`--ui`) and the VS Code extension,
