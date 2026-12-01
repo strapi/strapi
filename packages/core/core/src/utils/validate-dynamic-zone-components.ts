@@ -5,7 +5,6 @@ import type { Struct, UID } from '@strapi/types';
  *
  * A dynamic zone is stored as a polymorphic relation without a target, so the database
  * metadata never checks its components (a `component` attribute fails at that step instead).
- * Without this check the app boots and every Document Service call on the schema fails.
  */
 export const validateDynamicZoneComponents = (
   schemas: Array<Struct.ContentTypeSchema | Struct.ComponentSchema>,
@@ -17,10 +16,19 @@ export const validateDynamicZoneComponents = (
         continue;
       }
 
-      for (const componentUID of attribute.components) {
-        if (components[componentUID] === undefined) {
+      // Schemas come from user JSON files, so `components` can be missing or of another type.
+      const componentUIDs: unknown = attribute.components;
+
+      if (Array.isArray(componentUIDs) === false) {
+        throw new Error(
+          `Dynamic zone attribute "${attributeName}" of "${schema.uid}" must list its components in an array`
+        );
+      }
+
+      for (const componentUID of componentUIDs as unknown[]) {
+        if (typeof componentUID !== 'string' || Object.hasOwn(components, componentUID) === false) {
           throw new Error(
-            `Dynamic zone attribute "${attributeName}" of "${schema.uid}" references an unknown component: "${componentUID}"`
+            `Dynamic zone attribute "${attributeName}" of "${schema.uid}" references an unknown component: "${String(componentUID)}"`
           );
         }
       }

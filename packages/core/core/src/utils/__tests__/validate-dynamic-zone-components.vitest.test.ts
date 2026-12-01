@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import type { Struct } from '@strapi/types';
+import type { Struct, UID } from '@strapi/types';
 import { validateDynamicZoneComponents } from '../validate-dynamic-zone-components';
 
-const component = (uid: string, attributes: Record<string, unknown> = {}) =>
+const component = (uid: UID.Component, attributes: Record<string, unknown> = {}) =>
   ({ uid, modelType: 'component', attributes }) as unknown as Struct.ComponentSchema;
 
-const contentType = (uid: string, attributes: Record<string, unknown>) =>
+const contentType = (uid: UID.ContentType, attributes: Record<string, unknown>) =>
   ({ uid, modelType: 'contentType', attributes }) as unknown as Struct.ContentTypeSchema;
 
 const components = {
@@ -49,4 +49,36 @@ describe('validateDynamicZoneComponents', () => {
       'Dynamic zone attribute "blocks" of "shared.outer" references an unknown component: "shared.missing"'
     );
   });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['a string', 'shared.inner'],
+    ['an object', { 'shared.inner': true }],
+  ])('throws when a dynamic zone components value is %s', (_label, value) => {
+    const schemas = [
+      contentType('api::article.article', {
+        blocks: { type: 'dynamiczone', components: value },
+      }),
+    ];
+
+    expect(() => validateDynamicZoneComponents(schemas, components)).toThrow(
+      'Dynamic zone attribute "blocks" of "api::article.article" must list its components in an array'
+    );
+  });
+
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'throws when a dynamic zone references the prototype key "%s"',
+    (componentUID) => {
+      const schemas = [
+        contentType('api::article.article', {
+          blocks: { type: 'dynamiczone', components: [componentUID] },
+        }),
+      ];
+
+      expect(() => validateDynamicZoneComponents(schemas, components)).toThrow(
+        `Dynamic zone attribute "blocks" of "api::article.article" references an unknown component: "${componentUID}"`
+      );
+    }
+  );
 });
