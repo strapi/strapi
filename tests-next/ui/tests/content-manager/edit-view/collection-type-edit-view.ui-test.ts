@@ -98,7 +98,7 @@ test.describe('Edit View', () => {
 
     test(
       'as a user I want to create and publish a document at the same time, then modify and save that document.',
-      { tag: ['@critical'] },
+      { tag: ['@critical', '@smoke'] },
       async ({ page }) => {
         const entry = new EditViewPage(page);
         const list = new ListViewPage(page);
@@ -185,7 +185,7 @@ test.describe('Edit View', () => {
 
     test(
       'as a user I want to create a document, then modify that document',
-      { tag: ['@critical'] },
+      { tag: ['@critical', '@smoke'] },
       async ({ page }) => {
         const entry = new EditViewPage(page);
         const list = new ListViewPage(page);
