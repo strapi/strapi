@@ -116,6 +116,9 @@
           }
         }
       }
+    },
+    "releaseTag": {
+      "strictPreid": false
     }
   },
   "affected": {

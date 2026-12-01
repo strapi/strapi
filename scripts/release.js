@@ -79,7 +79,7 @@ const yargs = require('yargs');
    */
   const isPrerelease =
     options.version !== undefined &&
-    (options.version.startsWith('pre') || /^\d+\.\d+\.\d+-/.test(options.version));
+    (options.version.startsWith('pre') || /^v?\d+\.\d+\.\d+-/.test(options.version));
   const { releaseChangelog, releasePublish, releaseVersion } = new ReleaseClient(
     isPrerelease ? { version: { preserveMatchingDependencyRanges: false } } : {}
   );
@@ -156,13 +156,9 @@ function resetInternalPeerPins(dryRun) {
     raw: fs.readFileSync(path, 'utf8'),
   }));
   const internalNames = new Set(manifests.map(({ raw }) => JSON.parse(raw).name));
-  const changed = manifests.filter(({ path, raw }) => resetPeerPins(path, raw, internalNames));
-
-  if (changed.length > 0) {
-    console.log(
-      `Reset exact internal peerDependencies to ^<major>.0.0 in ${changed.length} manifests`
-    );
-  }
+  const changed = manifests.filter(({ path, raw }) =>
+    resetPeerPins(path, raw, internalNames, dryRun)
+  );
 
   return () => {
     if (dryRun) {
@@ -185,7 +181,7 @@ function listWorkspaceManifests() {
 }
 
 /** Rewrites one manifest's exact internal peer pins; returns whether it changed anything. */
-function resetPeerPins(path, raw, internalNames) {
+function resetPeerPins(path, raw, internalNames, dryRun) {
   const json = JSON.parse(raw);
   const peers = json.peerDependencies ?? {};
   let reset = false;
@@ -194,6 +190,8 @@ function resetPeerPins(path, raw, internalNames) {
     if (internalNames.has(name) && exact !== null) {
       peers[name] = `^${exact[1]}.0.0`;
       reset = true;
+      // Nx's dry-run diff reads the reset file, so this is the only place the change shows.
+      console.log(`${dryRun ? '[dry-run] ' : ''}${path}: peer ${name} ${range} -> ${peers[name]}`);
     }
   }
   if (reset) {
