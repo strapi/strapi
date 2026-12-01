@@ -427,3 +427,10 @@ test('as a seeded user', async ({ browser, server, seed, unique }) => {
 | `STRAPI_TEST_EDITION` | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                    |
 | `TESTS_PORT_BASE`     | `8600`  | First port of the suites; the ui suite uses the first range    |
 | `TESTS_REGENERATE`    | unset   | `true` regenerates the app and rebuilds its admin panel        |
+| `PIWI_DASHBOARD_URL`  | unset   | Adds the Piwi reporter (flaky tracking), see below             |
+| `PIWI_FIXTURES`       | unset   | `true`, with the reporter: Piwi capture (slows each test)      |
+
+CI passes `PIWI_DASHBOARD_URL`, `PIWI_API_KEY` and `PIWI_RUN_LABEL`
+(`<run id>-<attempt>-tests-next-<edition>-<project>`) to each `tests-next ui` job, so its flaky
+tests show up on the Piwi dashboard next to the legacy suite's. Without the secrets (fork PRs)
+the reporter stays off.

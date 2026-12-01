@@ -1,4 +1,5 @@
-import { test as base, type TestInfo } from '@playwright/test';
+import { test as playwrightTest, type TestInfo } from '@playwright/test';
+import { extendPiwiFixtures } from '@piwitests/reporter';
 
 import {
   SQLITE,
@@ -18,6 +19,19 @@ import {
 } from '@strapi/tests-shared';
 
 import { ROLES, loginRoles, storageStatePath, type Role } from './auth';
+
+/**
+ * The Piwi reporter alone tracks flaky tests (playwright.config.ts). Its capture fixtures wrap
+ * every page, locator and request, which slows each test, so they are a separate opt-in:
+ * PIWI_FIXTURES=true, and only when the reporter is active too. Same rule as the legacy
+ * tests/fixtures.ts.
+ */
+const piwiFixtures =
+  Boolean(process.env.PIWI_DASHBOARD_URL) && process.env.PIWI_FIXTURES?.toLowerCase() === 'true';
+
+const base: typeof playwrightTest = piwiFixtures
+  ? extendPiwiFixtures(playwrightTest)
+  : playwrightTest;
 
 /** Generated and built once per run by setup/global-setup.ts. */
 export const UI_APP_NAME = 'ui';

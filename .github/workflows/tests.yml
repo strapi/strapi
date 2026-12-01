@@ -1054,6 +1054,12 @@ jobs:
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
+          # Flaky tracking on the Piwi dashboard, like the legacy e2e jobs. Empty without the
+          # secrets (fork PRs), which leaves the reporter off. `tests-next` in the label keeps
+          # these runs apart from the legacy ones of the same workflow run.
+          PIWI_DASHBOARD_URL: ${{ secrets.PIWI_DASHBOARD_URL }}
+          PIWI_API_KEY: ${{ secrets.PIWI_API_KEY }}
+          PIWI_RUN_LABEL: ${{ github.run_id }}-${{ github.run_attempt }}-tests-next-${{ matrix.edition }}-${{ matrix.project }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
         with:

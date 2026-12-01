@@ -10791,6 +10791,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@strapi/tests-e2e@workspace:tests-next/ui"
   dependencies:
+    "@piwitests/reporter": "npm:0.45.0"
     "@playwright/test": "npm:1.64.1"
     "@strapi/tests-shared": "workspace:*"
     "@types/node": "npm:22.20.0"
