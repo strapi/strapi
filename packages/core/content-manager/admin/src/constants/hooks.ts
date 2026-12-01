@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { Document } from '../hooks/useDocument';
+import type { ListCellMeta } from '../hooks/useDocumentLayout';
 import type { Filters } from '@strapi/admin/strapi-admin';
 import type { UID } from '@strapi/types';
 import type { MessageDescriptor } from 'react-intl';
@@ -28,7 +29,8 @@ export interface InjectableBulkPublishHeader {
   cellFormatter?: (
     row: Document,
     header: InjectableBulkPublishHeader,
-    context: { model: UID.ContentType }
+    /** The same meta as in the list view, so one formatter can serve both tables */
+    meta: ListCellMeta
   ) => ReactNode;
 }
 
@@ -40,7 +42,10 @@ export interface InjectBulkPublishColumnsArgs {
 export interface MutateSelectionLabelArgs {
   /** What the list shows, "{number} rows selected" unless a plugin changed it */
   label: ReactNode;
-  /** The selected rows of the list */
+  /**
+   * The selected rows of the list. They can come from several pages and be older than the list:
+   * rely on `id`, `documentId` and `locale` only.
+   */
   documents: Document[];
   model: UID.ContentType;
 }

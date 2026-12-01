@@ -842,6 +842,17 @@ const ActionsCell = styled(Table.Cell)`
  * TableActionsBar
  * -----------------------------------------------------------------------------------------------*/
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isRenderableLabel = (label: unknown): label is React.ReactNode =>
+  label == null ||
+  typeof label === 'string' ||
+  typeof label === 'number' ||
+  typeof label === 'boolean' ||
+  React.isValidElement(label) ||
+  (Array.isArray(label) && label.every(isRenderableLabel));
+
 const TableActionsBar = () => {
   const { formatMessage } = useIntl();
   const { model } = useDoc();
@@ -870,12 +881,26 @@ const TableActionsBar = () => {
       { number: selectedRows.length }
     );
 
-    return runHookWaterfall<MutateSelectionLabelArgs>(HOOKS.MUTATE_SELECTION_LABEL, {
-      label: defaultLabel,
-      documents: selectedRows,
-      // From the URL
-      model: model as UID.ContentType,
-    }).label;
+    const result: unknown = runHookWaterfall<MutateSelectionLabelArgs>(
+      HOOKS.MUTATE_SELECTION_LABEL,
+      {
+        label: defaultLabel,
+        documents: selectedRows,
+        // From the URL
+        model: model as UID.ContentType,
+      }
+    );
+
+    // A label React cannot render would break the whole list
+    if (!isRecord(result) || !isRenderableLabel(result.label)) {
+      console.warn(
+        `[content-manager] A plugin returned a label React cannot render from ${HOOKS.MUTATE_SELECTION_LABEL}: the list shows the default label.`
+      );
+
+      return defaultLabel;
+    }
+
+    return result.label;
   }, [selectedRows, model, formatMessage, runHookWaterfall]);
 
   return (

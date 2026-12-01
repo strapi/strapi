@@ -97,4 +97,32 @@ describe('ListView | MUTATE_SELECTION_LABEL', () => {
     expect(screen.queryByText('plugin')).not.toBeInTheDocument();
     expect(plugin).not.toHaveBeenCalled();
   });
+
+  describe('what a plugin returns', () => {
+    let warn: jest.SpyInstance;
+
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it.each([
+      ['nothing', () => undefined],
+      ['a label React cannot render', (args: MutateSelectionLabelArgs) => ({ ...args, label: {} })],
+      [
+        'a list with a label React cannot render',
+        (args: MutateSelectionLabelArgs) => ({ ...args, label: ['ok', { not: 'a node' }] }),
+      ],
+    ])('shows the core label when a plugin returns %s', (_name, plugin) => {
+      mockHooks[HOOKS.MUTATE_SELECTION_LABEL] = [plugin as unknown as Waterfall];
+
+      setup();
+
+      expect(screen.getByText('2 rows selected')).toBeInTheDocument();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(HOOKS.MUTATE_SELECTION_LABEL));
+    });
+  });
 });
