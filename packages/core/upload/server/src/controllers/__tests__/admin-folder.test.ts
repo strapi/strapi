@@ -49,7 +49,11 @@ describe('Admin Folder Controller - find', () => {
 
   it('leaves the plugins param out of the folders query', async () => {
     const query = { sort: 'name:ASC', plugins: { spaces: { space: 'france' } } };
-    const permissionsManager = global.strapi.admin.services.permission.createPermissionsManager();
+    // With strict types, `strapi.admin.services` entries read as `unknown`: type the mock
+    const permissionService = global.strapi.admin.services.permission as {
+      createPermissionsManager: () => { validateQuery: jest.Mock };
+    };
+    const permissionsManager = permissionService.createPermissionsManager();
 
     await call(query, {});
 
