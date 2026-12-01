@@ -249,6 +249,11 @@ Components: `component-category.component`, `component-category.component-two`, 
 `meta.seo`, `page-blocks.content-and-image`, `page-blocks.hero-image`,
 `page-blocks.product-carousel`, `product.variations`, `unique.all`, `unique.top-level`.
 
+One component and one attribute the legacy app didn't have, built in the Content-Type Builder by
+the legacy conditional-fields spec: `navigation.link` (two required text fields, each shown for one
+value of its `target` enumeration) and the repeatable `links` of `article`, in
+[`setup/schema/conditional-fields.ts`](./setup/schema/conditional-fields.ts).
+
 Left out: `condition` and the `single-type-*` types, which no CE spec uses. A migrated spec
 finds what it had in the legacy app, so a domain migration doesn't edit the schema. Add a
 content type only when a spec needs one the legacy app didn't have.

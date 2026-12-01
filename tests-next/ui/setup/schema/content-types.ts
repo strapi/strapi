@@ -47,6 +47,17 @@ export const CONTENT_TYPES: ContentTypeDefinition[] = [
         },
         component: 'meta.seo',
       },
+      // Not in the legacy app: the conditional-fields spec added it in the Content-Type Builder.
+      links: {
+        type: 'component',
+        repeatable: true,
+        pluginOptions: {
+          i18n: {
+            localized: true,
+          },
+        },
+        component: 'navigation.link',
+      },
     },
   },
   {
