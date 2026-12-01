@@ -74,8 +74,8 @@ export default defineConfig<AppOptions>({
       ]
     : [['list'], ...piwiReporter],
   globalSetup: './setup/global-setup.ts',
-  // One app and DB per run for now. Parallel workers and sharding need one app each (CMS-2483,
-  // see fixtures/app.ts).
-  workers: 1,
+  // One app and DB per worker (fixtures/app.ts). Files run in parallel, the tests of a file in
+  // order in one worker (the `file` reset scope needs it), and `--shard` splits by file.
+  fullyParallel: false,
   projects,
 });
