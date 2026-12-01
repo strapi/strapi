@@ -45,23 +45,50 @@ describe('Form extensions service', () => {
         name: 'ValidationError',
       },
     ]);
-
-    // Field errors a plugin sets itself are kept as they are
-    const teamsOnly = createService();
-    teamsOnly.unstable_addInputParams('role', {
-      teams: {
-        validate() {
-          throw new errors.ValidationError('Invalid team', {
-            errors: [{ path: ['plugins', 'teams', 'id'], message: 'Invalid team' }],
-          });
-        },
-      },
-    });
-
-    const teamsError = await teamsOnly.internal_prepare('role', { body: {} }).catch((e) => e);
-
-    expect(teamsError.details.errors[0].path).toEqual(['plugins', 'teams', 'id']);
   });
+
+  test.each(['validate', 'beforeSave'] as const)(
+    'puts the field errors of a %s ValidationError under plugins.<pluginId>, like the schema',
+    async (step) => {
+      const formExtensions = createService();
+      formExtensions.unstable_addInputParams('role', {
+        teams: {
+          [step]() {
+            throw new errors.ValidationError('Invalid team', {
+              code: 'INVALID_TEAM',
+              errors: [
+                { path: ['id'], message: 'Invalid team', name: 'ValidationError' },
+                // A core field name stays under the plugin: a plugin cannot set a core field error
+                { path: 'name.first', message: 'Taken', name: 'ValidationError' },
+                { message: 'No path', name: 'ValidationError' },
+                'Not an object',
+              ],
+            });
+          },
+        },
+      });
+
+      const error = await formExtensions
+        .internal_prepare('role', { body: { name: 'Editor' } })
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(errors.ValidationError);
+      expect(error.message).toBe('Invalid team');
+      expect(error.details).toEqual({
+        code: 'INVALID_TEAM',
+        errors: [
+          { path: ['plugins', 'teams', 'id'], message: 'Invalid team', name: 'ValidationError' },
+          {
+            path: ['plugins', 'teams', 'name', 'first'],
+            message: 'Taken',
+            name: 'ValidationError',
+          },
+          { path: ['plugins', 'teams'], message: 'No path', name: 'ValidationError' },
+          { path: ['plugins', 'teams'], message: 'Invalid team', name: 'ValidationError' },
+        ],
+      });
+    }
+  );
 
   test('refuses values of a plugin that added no params to the form', async () => {
     const formExtensions = createService();
@@ -454,6 +481,25 @@ describe('Form extensions service', () => {
     await formExtensions.internal_prepare('role', { body: {} });
 
     expect(validate).toHaveBeenCalledWith(expect.objectContaining({ values: undefined }));
+  });
+
+  test('refuses values for a plugin without a schema before any plugin step runs', async () => {
+    const formExtensions = createService();
+    const firstValidate = vi.fn();
+    const firstSchema = vi.fn((value: unknown) => value);
+    formExtensions.unstable_addInputParams('role', {
+      first: { schema: z.unknown().transform(firstSchema), validate: firstValidate },
+      second: { validate: vi.fn() },
+    });
+
+    const error = await formExtensions
+      .internal_prepare('role', { body: { plugins: { first: {}, second: { any: 'json' } } } })
+      .catch((e) => e);
+
+    expect(error.message).toBe('plugins.second takes no values');
+    expect(error.details.errors[0].path).toEqual(['plugins', 'second']);
+    expect(firstSchema).not.toHaveBeenCalled();
+    expect(firstValidate).not.toHaveBeenCalled();
   });
 
   test('hands the request ability and user to every plugin step', async () => {
