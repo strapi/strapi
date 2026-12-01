@@ -836,16 +836,24 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     // A draft without a published version has nothing to be restored from. Discarding it would
     // delete the document (or the locale) instead of resetting it, so refuse when no requested
     // locale has a published version, and keep the draft-only locales of a multi-locale call.
+    // A call that matches no version at all still returns no entries.
+    const isLocalized = strapi.localization.isLocalizedContentType(contentType);
+
     if (versionsToDraft.length === 0 && drafts.length > 0) {
-      throw new errors.ValidationError(
-        'Cannot discard the draft: the document has no published version to restore'
-      );
+      const message = 'Cannot discard the draft: the document has no published version to restore';
+
+      if (isLocalized === false) {
+        throw new errors.ValidationError(message);
+      }
+
+      // Other locales of the document can be published: name the requested ones
+      const locales: string[] = [...new Set<string>(drafts.map((draft) => draft.locale))].sort();
+      throw new errors.ValidationError(`${message} in ${locales.join(', ')}`, { locales });
     }
 
     const publishedLocales = new Set(versionsToDraft.map((entry) => entry.locale));
-    const oldDrafts = strapi.localization.isLocalizedContentType(contentType)
-      ? drafts.filter((draft) => publishedLocales.has(draft.locale))
-      : drafts;
+    const oldDrafts =
+      isLocalized === true ? drafts.filter((draft) => publishedLocales.has(draft.locale)) : drafts;
 
     // Load any unidirectional relation targeting the old drafts
     const relationsToSync = await unidirectionalRelations.load(

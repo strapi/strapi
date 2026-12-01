@@ -7,7 +7,7 @@ import { setupApp, type TestApp } from '../../../helpers';
 const NOTE_UID: UID.ContentType = 'api::discard-note.discard-note';
 const PAGE_UID: UID.ContentType = 'api::discard-page.discard-page';
 
-type Row = { id: number; locale: string | null; publishedAt: string | null; title: string };
+type Row = { id: Data.ID; locale: string | null; publishedAt: string | null; title: string };
 type Document = { documentId: Data.DocumentID };
 type DiscardResult = { documentId: Data.DocumentID; entries: Row[] };
 
@@ -153,7 +153,8 @@ describe('Document Service discardDraft', () => {
 
       await expect(discardDraft(PAGE_UID, { documentId, locale: 'fr' })).rejects.toMatchObject({
         name: 'ValidationError',
-        message: expect.stringContaining(NO_PUBLISHED_VERSION),
+        message: expect.stringContaining(`${NO_PUBLISHED_VERSION} in fr`),
+        details: { locales: ['fr'] },
       });
 
       expect(await rowsOf(PAGE_UID, documentId)).toEqual(rowsBefore);
@@ -173,7 +174,8 @@ describe('Document Service discardDraft', () => {
 
       await expect(discardDraft(PAGE_UID, { documentId, locale: '*' })).rejects.toMatchObject({
         name: 'ValidationError',
-        message: expect.stringContaining(NO_PUBLISHED_VERSION),
+        message: expect.stringContaining(`${NO_PUBLISHED_VERSION} in en, fr`),
+        details: { locales: ['en', 'fr'] },
       });
 
       expect(rowsBefore).toHaveLength(2);
