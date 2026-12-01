@@ -52,10 +52,10 @@ const getModel = (uid: string) => models[uid];
 const ctx = { schema: note, getModel };
 
 /** The caller's rules restrict reading folders, and nothing else */
-const foldersRestricted = (uid: string) => uid === FOLDER_UID;
+const foldersRestricted = (uid: string): boolean => uid === FOLDER_UID;
 
 describe('throwConditionedRelationUnderNot', () => {
-  const run = (filters: unknown, isRestricted = foldersRestricted) =>
+  const run = (filters: unknown, isRestricted: (uid: string) => boolean = foldersRestricted) =>
     traverseQueryFilters(throwConditionedRelationUnderNot(isRestricted), ctx, filters as object);
 
   it('refuses a filter on a restricted to-many relation under a $not', async () => {
@@ -72,7 +72,7 @@ describe('throwConditionedRelationUnderNot', () => {
     const isRestricted = (uid: string) => uid === NOTE_UID;
     const filters = { $not: { folder: { notes: { title: 'a' } } } };
 
-    const error = await run(filters, isRestricted).catch((e) => e);
+    const error = (await run(filters, isRestricted).catch((e: unknown) => e)) as ValidationError;
 
     expect(error).toBeInstanceOf(ValidationError);
     expect(error.details).toMatchObject({ key: 'notes', path: 'folder.notes' });
@@ -97,7 +97,9 @@ describe('throwConditionedRelationUnderNot', () => {
   });
 
   it('names the key and the path of the relation it refuses', async () => {
-    const error = await run({ $not: { folder: { name: 'a' } } }).catch((e) => e);
+    const error = (await run({ $not: { folder: { name: 'a' } } }).catch(
+      (e: unknown) => e
+    )) as ValidationError;
 
     expect(error).toBeInstanceOf(ValidationError);
     expect(error.details).toMatchObject({ key: 'folder', path: 'folder' });
@@ -143,8 +145,11 @@ describe('throwConditionedRelationUnderNot', () => {
 });
 
 describe('throwConditionedRelationSort', () => {
-  const run = (sort: unknown, isRestricted = foldersRestricted, schema: Model = note) =>
-    traverseQuerySort(throwConditionedRelationSort(isRestricted), { schema, getModel }, sort);
+  const run = (
+    sort: unknown,
+    isRestricted: (uid: string) => boolean = foldersRestricted,
+    schema: Model = note
+  ) => traverseQuerySort(throwConditionedRelationSort(isRestricted), { schema, getModel }, sort);
 
   it('refuses a sort through a restricted relation, as a string, a list and an object', async () => {
     await expect(run('folder.name:asc')).rejects.toThrow(ValidationError);
@@ -169,7 +174,7 @@ describe('throwConditionedRelationSort', () => {
   });
 
   it('names the key and the path of the relation it refuses', async () => {
-    const error = await run('folder.name:asc').catch((e) => e);
+    const error = (await run('folder.name:asc').catch((e: unknown) => e)) as ValidationError;
 
     expect(error.details).toMatchObject({ key: 'folder', path: 'folder' });
   });
