@@ -2104,7 +2104,26 @@ export const createEntityManager = (db: Database): EntityManager => {
         if (qb.state.populate) {
           await helpers.applyPopulate(rows, qb.state.populate, { qb, uid, db });
         }
-        entry = helpers.fromRow(db.metadata.get(uid), rows[0]);
+        const loaded = helpers.fromRow(db.metadata.get(uid), rows[0]) as Record<string, unknown>;
+        entry = loaded;
+
+        const isCount = isPlainObject(populate) && Boolean((populate as { count?: boolean }).count);
+        const isEmpty = (value: unknown) =>
+          value == null ||
+          (Array.isArray(value) && value.length === 0) ||
+          (isCount && (value as { count?: number }).count === 0);
+
+        if (fieldsArr.every((field) => isEmpty(loaded[field]))) {
+          const exists = await this.createQueryBuilder(uid)
+            .select('id')
+            .where({ id })
+            .first()
+            .execute();
+
+          if (!exists) {
+            return null;
+          }
+        }
       } else {
         entry = await this.findOne(uid, params);
       }

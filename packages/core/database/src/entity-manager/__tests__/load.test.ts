@@ -230,11 +230,23 @@ describe('entityManager.load', () => {
     expect(await countQueries(() => load({ id: 1 }, 'tags'))).toBe(2);
   });
 
-  it('returns empty relations when the entry does not exist', async () => {
+  it('returns null when the entry does not exist', async () => {
     expect(await load({ id: 99 }, 'category')).toBeNull();
-    expect(await load({ id: 99 }, 'tags')).toEqual([]);
-    expect(await load({ id: 99 }, 'tags', { count: true })).toEqual({ count: 0 });
-    expect(await load({ id: 99 }, ['category', 'tags'])).toEqual({ category: null, tags: [] });
+    expect(await load({ id: 99 }, 'tags')).toBeNull();
+    expect(await load({ id: 99 }, 'tags', { count: true })).toBeNull();
+    expect(await load({ id: 99 }, ['category', 'tags'])).toBeNull();
+  });
+
+  it('returns empty relations when the entry exists', async () => {
+    expect(await load({ id: 2 }, 'tags', { count: true })).toEqual({ count: 0 });
+    expect(await load({ id: 2 }, ['category', 'tags'])).toEqual({ category: null, tags: [] });
+  });
+
+  it('checks that the entry exists only when every relation is empty', async () => {
+    expect(await countQueries(() => load({ id: 2 }, 'tags'))).toBe(2);
+    expect(await countQueries(() => load({ id: 99 }, ['category', 'tags']))).toBe(3);
+    expect(await countQueries(() => load({ id: 1 }, ['category', 'tags']))).toBe(2);
+    expect(await countQueries(() => load({ id: 1 }, 'tags', { count: true }))).toBe(1);
   });
 
   it('returns null when the entry does not exist and the entry is selected', async () => {

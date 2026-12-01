@@ -161,7 +161,7 @@ export const createRepository = (uid: string, db: Database): Repository => {
         db.entityManager.load(uid, entity, field, { ...query, count: true }),
       ]);
 
-      // load returns null when it selects the entity and the entity does not exist
+      // load returns null when the entity does not exist
       if (results === null || countResult === null) {
         return {
           results: [],
