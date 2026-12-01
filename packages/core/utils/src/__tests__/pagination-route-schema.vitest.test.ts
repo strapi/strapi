@@ -57,21 +57,34 @@ describe('paginationSchema', () => {
         { page: '', pageSize: '10' },
         { pageSize: 10 },
       ],
-      ['empty offset member next to page pagination', { page: '2', start: '' }, { page: 2 }],
+      [
+        'empty offset member next to page pagination (?pagination[page]=2&pagination[start]=)',
+        { page: '2', start: '' },
+        { page: 2 },
+      ],
+      ['container without a value as absent (?pagination)', null, {}],
+      ['empty container as absent (?pagination=)', '', {}],
     ])('%s', (_label, input, expected) => {
       const result = paginationSchema.safeParse(input);
 
       expect(result.error).toBeUndefined();
-      expect(result.data).toEqual(expected);
+      // toStrictEqual: an empty member must leave no key, not an undefined one
+      expect(result.data).toStrictEqual(expected);
+    });
+
+    test('leaves the key of an empty member out of the output', () => {
+      const data = paginationSchema.parse({ page: '2', start: '' });
+
+      expect(Object.hasOwn(data, 'start')).toBe(false);
     });
 
     test('accepts already typed values', () => {
-      expect(paginationSchema.parse({ page: 2, pageSize: 10, withCount: true })).toEqual({
+      expect(paginationSchema.parse({ page: 2, pageSize: 10, withCount: true })).toStrictEqual({
         page: 2,
         pageSize: 10,
         withCount: true,
       });
-      expect(paginationSchema.parse({ start: 0, limit: -1, withCount: false })).toEqual({
+      expect(paginationSchema.parse({ start: 0, limit: -1, withCount: false })).toStrictEqual({
         start: 0,
         limit: -1,
         withCount: false,

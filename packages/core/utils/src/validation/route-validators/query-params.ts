@@ -40,23 +40,17 @@ const INTEGER_PATTERN = /^-?\d+$/;
 
 /**
  * Query string values arrive as strings (e.g. `?pagination[page]=2` gives `'2'`).
- * Converts an integer string to a number. An empty value (`?pagination[start]=`, or `null` for
- * `?pagination[start]` with the query parser's `strictNullHandling`) counts as absent, as the
- * runtime ignores it. Any other value is left as is, so the number schema rejects it
- * (e.g. `'abc'`, `'1.5'` or `'1e3'`).
+ * Converts an integer string to a number. Any other value is left as is, so the number schema
+ * rejects it (e.g. `'abc'`, `'1.5'` or `'1e3'`).
  */
 const queryInteger = (schema: z.ZodNumber) => {
   return z.preprocess((value) => {
-    if (value === '' || value === null) {
-      return undefined;
-    }
-
     if (typeof value === 'string' && INTEGER_PATTERN.test(value)) {
       return Number(value);
     }
 
     return value;
-  }, schema.optional());
+  }, schema);
 };
 
 const TRUTHY_QUERY_VALUES = new Set<unknown>(['true', 't', '1']);
@@ -80,6 +74,42 @@ const queryBoolean = (schema: z.ZodBoolean) => {
   }, schema);
 };
 
+const NUMERIC_PAGINATION_MEMBERS = ['page', 'pageSize', 'start', 'limit'];
+
+/**
+ * A value is empty when the query string has the key but no value: `''` for `?pagination[start]=`,
+ * or `null` for `?pagination[start]` with the query parser's `strictNullHandling`.
+ */
+const isEmptyQueryValue = (value: unknown) => value === '' || value === null;
+
+/**
+ * Leaves empty pagination values out, as the document service does for empty params
+ * (`isParamEmpty`):
+ * - an empty container (`?pagination`, `?pagination=`) becomes `{}`
+ * - an empty `page`, `pageSize`, `start` or `limit` is removed, so its key is absent from the output
+ *   (the pagination services check key presence to pick page-based or offset-based meta)
+ *
+ * This differs from `withDefaultPagination`, which treats `''` as present (`{ limit: '' }` gives a
+ * limit of 1). An empty `withCount` is kept, so the boolean schema rejects it as the runtime does.
+ */
+const omitEmptyPagination = (value: unknown) => {
+  if (isEmptyQueryValue(value) === true) {
+    return {};
+  }
+
+  if (typeof value !== 'object' || Array.isArray(value) === true) {
+    return value;
+  }
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).filter(([key, member]) => {
+      return (
+        NUMERIC_PAGINATION_MEMBERS.includes(key) === false || isEmptyQueryValue(member) === false
+      );
+    })
+  );
+};
+
 /**
  * Pagination parameter validation
  * Supports both page-based and offset-based pagination.
@@ -90,31 +120,41 @@ const queryBoolean = (schema: z.ZodBoolean) => {
  * Page-based and offset-based members cannot be used together, as the runtime rejects that.
  */
 export const paginationSchema = z
-  .object({
-    withCount: queryBoolean(z.boolean().describe('Include total count in response')).optional(),
-    page: queryInteger(z.number().int().positive().describe('Page number (1-based)')).optional(),
-    pageSize: queryInteger(
-      z.number().int().positive().describe('Number of entries per page')
-    ).optional(),
-    start: queryInteger(z.number().int().min(0).describe('Number of entries to skip')).optional(),
-    limit: queryInteger(
-      z
-        .number()
-        .int()
-        .min(-1)
-        .describe(
-          'Maximum number of entries to return. -1 returns every entry, or api.rest.maxLimit entries when it is set'
-        )
-    ).optional(),
-  })
-  .refine(
-    (pagination) => {
-      const usePagePagination = pagination.page !== undefined || pagination.pageSize !== undefined;
-      const useOffsetPagination = pagination.start !== undefined || pagination.limit !== undefined;
+  .preprocess(
+    omitEmptyPagination,
+    z
+      .object({
+        withCount: queryBoolean(z.boolean().describe('Include total count in response')).optional(),
+        page: queryInteger(
+          z.number().int().positive().describe('Page number (1-based)')
+        ).optional(),
+        pageSize: queryInteger(
+          z.number().int().positive().describe('Number of entries per page')
+        ).optional(),
+        start: queryInteger(
+          z.number().int().min(0).describe('Number of entries to skip')
+        ).optional(),
+        limit: queryInteger(
+          z
+            .number()
+            .int()
+            .min(-1)
+            .describe(
+              'Maximum number of entries to return. -1 returns every entry, or api.rest.maxLimit entries when it is set'
+            )
+        ).optional(),
+      })
+      .refine(
+        (pagination) => {
+          const usePagePagination =
+            pagination.page !== undefined || pagination.pageSize !== undefined;
+          const useOffsetPagination =
+            pagination.start !== undefined || pagination.limit !== undefined;
 
-      return (usePagePagination && useOffsetPagination) === false;
-    },
-    { message: 'Cannot use both page & offset pagination in the same query' }
+          return (usePagePagination && useOffsetPagination) === false;
+        },
+        { message: 'Cannot use both page & offset pagination in the same query' }
+      )
   )
   .describe('Pagination parameters');
 
