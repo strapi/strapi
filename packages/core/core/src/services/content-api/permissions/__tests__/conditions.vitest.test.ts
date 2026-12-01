@@ -1256,7 +1256,7 @@ describe('Content API conditions: provider and data ability', () => {
     global.strapi.isLoaded = true;
 
     await expect(p.providers.condition.register({ ...shared, name: 'test.late' })).rejects.toThrow(
-      `You can't register new conditions outside the bootstrap function.`
+      `You can't register new conditions after Strapi has loaded`
     );
     expect(p.providers.condition.has('test.late')).toBe(false);
   });
