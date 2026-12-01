@@ -155,7 +155,8 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
       handler: 'components.getComponent',
       request: {
         params: {
-          uid: z.string().regex(componentUIDRegexp),
+          // No format check: the handler answers 404 for a uid it does not know, malformed or not
+          uid: z.string(),
         },
       },
       response: z.object({ data: formattedComponentSchema }),
