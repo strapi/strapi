@@ -71,9 +71,9 @@ The [Admin](./02-admin/00-overview.md) pages document the admin code: its layout
 
 A file or folder that the server sends with `readOnly: true` can be seen but not changed in the Media Library. Core never sets the flag; a plugin does, for example to show files that a user may only read, and can add a `readOnlyReason` written for the user.
 
-- The item shows a lock next to its name, with the reason on hover. It is not dimmed, since it still opens.
+- The item shows a lock next to its name, with the reason on hover. It is not dimmed, since it still opens. Its details drawer shows the lock next to the title and the reason as text above the fields, or "This file is read-only." without a reason.
 - It cannot be edited, replaced, deleted, moved or dragged, and its checkbox is disabled, so no bulk action reaches it. An item that becomes read-only while selected leaves the selection. A right-click on it clears the selection and offers only the actions that change nothing.
-- A read-only folder takes no upload and no new folder when it is open, with the lock and reason next to its title. The items inside keep their own flags: a writable file in it can still be moved out or deleted. The move dialog and the file's location field do not offer it as a destination, and a drop on it moves nothing and shows the reason.
+- A read-only folder takes no upload and no new folder when it is open, with the lock and reason next to its title. The items inside keep their own flags: a writable file in it can still be moved out or deleted. The move dialog and the file's location field do not offer it as a destination, and a drop on it moves nothing and shows the reason. Files dropped from the desktop on an open read-only folder upload nothing and show the reason too.
 - In the media picker of the Content Manager, a read-only file can still be picked for a media field.
 
 The admin reads the flags from every response that lists or returns items, so a plugin sets them on all of them: `GET /upload/files` and `/upload/files/:id` (grid, table, details drawer; this one answers the file itself, not `{ data }`), `GET /upload/folders` (list, location field), `GET /upload/folders/:id` (the open folder, which gates upload and new folder) and `GET /upload/folder-structure` (tree, move dialog, drops on the tree).
@@ -82,7 +82,7 @@ The flag is a display hint: the server must still refuse the changes. It covers 
 
 Limits of the admin side:
 
-- The reason opens on hover only. Keyboard and touch users do not see it; screen readers read it as the lock's label.
+- In the list, the reason opens on hover only; screen readers read it as the lock's label. Keyboard and touch users read it in the details drawer.
 - While a folder loads, its flag is not known yet, so upload and new folder show until it arrives, as they do without a plugin.
 
 ## Related

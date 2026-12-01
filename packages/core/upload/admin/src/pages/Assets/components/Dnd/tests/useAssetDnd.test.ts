@@ -161,8 +161,6 @@ describe('provider-owned drop validity', () => {
 });
 
 describe('read-only items', () => {
-  const reason = 'Central folders are managed in the Control center.';
-
   beforeEach(() => {
     jest.clearAllMocks();
     mockUseDndContext.mockReturnValue({ active: { id: 'file:1' } });
@@ -188,39 +186,12 @@ describe('read-only items', () => {
     expect(result.current.listeners).toBeUndefined();
   });
 
-  it('cannot drag a read-only folder, and a drop on it is refused with its reason', () => {
+  it('cannot drag a read-only folder, and does not announce it as disabled', () => {
     const { result } = renderHook(() =>
-      useFolderDraggableDroppable({
-        id: 2,
-        name: 'Central',
-        readOnly: true,
-        readOnlyReason: reason,
-      })
+      useFolderDraggableDroppable({ id: 2, name: 'Central', readOnly: true })
     );
 
     expect(mockUseDraggable).toHaveBeenCalledWith(expect.objectContaining({ disabled: true }));
     expect(result.current.draggable.attributes).not.toHaveProperty('aria-disabled');
-    expect(mockUseDroppable).toHaveBeenCalledWith(
-      expect.objectContaining({
-        disabled: false,
-        data: expect.objectContaining({ readOnly: true, readOnlyReason: reason }),
-      })
-    );
-    expect(result.current.showValidDropHighlight).toBe(false);
-    expect(result.current.showInvalidDropCursor).toBe(true);
-  });
-
-  it('refuses a drop on a read-only folder of the sidebar tree, with its reason', () => {
-    const { result } = renderHook(() =>
-      useFolderTreeDroppable({ id: 2, name: 'Central', readOnly: true, readOnlyReason: reason })
-    );
-
-    expect(mockUseDroppable).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ readOnly: true, readOnlyReason: reason }),
-      })
-    );
-    expect(result.current.showValidDropHighlight).toBe(false);
-    expect(result.current.showInvalidDropCursor).toBe(true);
   });
 });

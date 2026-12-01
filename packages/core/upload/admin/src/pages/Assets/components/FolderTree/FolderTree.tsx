@@ -378,7 +378,7 @@ const FolderTreeItemInner = ({
     isOver,
     showValidDropHighlight,
     showInvalidDropCursor,
-  } = useFolderTreeDroppable({ id, name, readOnly, readOnlyReason });
+  } = useFolderTreeDroppable({ id, name });
 
   const handleExpand = useCallback(() => onExpand(id), [id, onExpand]);
 

@@ -82,7 +82,6 @@ export const useFolderDraggableDroppable = (folder: {
   name: string;
   parent?: number | null | { id?: number };
   readOnly?: boolean;
-  readOnlyReason?: string;
 }) => {
   const dnd = useAssetsDndOptional();
   const isDndEnabled = dnd !== null;
@@ -107,10 +106,8 @@ export const useFolderDraggableDroppable = (folder: {
       kind: 'folder-target',
       id: folder.id,
       name: folder.name,
-      readOnly: folder.readOnly,
-      readOnlyReason: folder.readOnlyReason,
     }),
-    [folder.id, folder.name, folder.readOnly, folder.readOnlyReason]
+    [folder.id, folder.name]
   );
 
   const draggable = withoutDrag(
@@ -122,14 +119,13 @@ export const useFolderDraggableDroppable = (folder: {
     isDndEnabled && !folder.readOnly
   );
 
-  // A read-only folder stays a target: a drop on it explains why nothing moves
   const droppable = useDroppable({
     id: toFolderTargetId(folder.id),
     data: dropData,
     disabled: !isDndEnabled || isMovePending,
   });
 
-  const isValidTarget = isValidDropTarget(folder.id) && !folder.readOnly;
+  const isValidTarget = isValidDropTarget(folder.id);
   const isOver = droppable.isOver;
   const showValidDropHighlight = isOver && isValidTarget;
   const showInvalidDropCursor = isOver && !isValidTarget && active != null;

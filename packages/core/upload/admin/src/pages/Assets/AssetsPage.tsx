@@ -5,6 +5,7 @@ import {
   Page,
   useElementOnScreen,
   useIsMobile,
+  useNotification,
   usePersistentState,
 } from '@strapi/admin/strapi-admin';
 import { Box, Flex, MenuItem, SimpleMenu, Typography, VisuallyHidden } from '@strapi/design-system';
@@ -181,6 +182,7 @@ const Toolbar = styled(AssetsToolbar)<{ $compact: boolean }>`
 
 export const AssetsPage = () => {
   const { formatMessage } = useIntl();
+  const { toggleNotification } = useNotification();
   const { openDetails } = useAssetDetailsParam();
   const { canCreate: canCreateAnywhere, canUpdate } = useMediaLibraryPermissions();
 
@@ -321,7 +323,8 @@ export const AssetsPage = () => {
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (files && files.length > 0) {
+    // The input stays in the tab order even when "New" is hidden
+    if (canCreate && files && files.length > 0) {
       trackUsage('didSelectFile', { source: 'computer', location: MEDIA_LIBRARY_LOCATION });
       await uploadFilesToFolder(Array.from(files), currentFolderId);
     }
@@ -334,6 +337,19 @@ export const AssetsPage = () => {
     if (!canCreate) return;
     trackUsage('didSelectFile', { source: 'computer', location: MEDIA_LIBRARY_LOCATION });
     await uploadFilesToFolder(files, currentFolderId);
+  };
+
+  // Files dropped from the desktop on a read-only folder: say why nothing uploads
+  const handleRefusedDrop = () => {
+    toggleNotification({
+      type: 'warning',
+      message:
+        readOnlyReason ??
+        formatMessage({
+          id: getTranslationKey('list.read-only-folder.upload'),
+          defaultMessage: 'This folder is read-only: nothing can be uploaded into it.',
+        }),
+    });
   };
 
   const handleUrlUpload = async (urls: string[]) => {
@@ -367,7 +383,11 @@ export const AssetsPage = () => {
 
   return (
     <>
-      <UploadDropZoneProvider onDrop={handleDrop} disabled={!canCreate}>
+      <UploadDropZoneProvider
+        onDrop={handleDrop}
+        disabled={!canCreate}
+        onRefusedDrop={canCreateAnywhere && isReadOnly ? handleRefusedDrop : undefined}
+      >
         <AssetSelectionProvider disabled={!canUpdate} readOnlyKeys={readOnlyKeys}>
           <BusyAssetsProvider>
             <AssetsDndProvider locations={itemLocations}>

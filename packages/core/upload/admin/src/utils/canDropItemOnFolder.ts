@@ -60,17 +60,26 @@ export const isFolderDescendantOf = (
 const isItemAtRoot = (item: DragItemData): boolean =>
   item.kind === 'file' ? item.folderId == null : item.parentId == null;
 
-export const canDropItemOnFolder = ({
+/**
+ * Why a drop is refused, or `null` when it is allowed. `invalid` covers the moves that make no
+ * sense (into itself, below itself, where the items already are), which stay silent; `read-only`
+ * is a folder the server sent as read-only, which the drop handler explains with its reason.
+ */
+export type DropRefusal = { kind: 'invalid' } | { kind: 'read-only'; reason?: string };
+
+const INVALID: DropRefusal = { kind: 'invalid' };
+
+export const getDropRefusal = ({
   items,
   targetFolderId,
   folderStructure,
-}: CanDropItemOnFolderParams): boolean => {
+}: CanDropItemOnFolderParams): DropRefusal | null => {
   if (items.length === 0) {
-    return false;
+    return INVALID;
   }
 
   if (targetFolderId === null) {
-    return items.some((item) => !isItemAtRoot(item));
+    return items.some((item) => !isItemAtRoot(item)) ? null : INVALID;
   }
 
   const draggedFolderIds = new Set(
@@ -80,24 +89,35 @@ export const canDropItemOnFolder = ({
   );
 
   if (draggedFolderIds.has(targetFolderId)) {
-    return false;
+    return INVALID;
   }
 
   for (const folderId of draggedFolderIds) {
     if (isFolderDescendantOf(folderStructure, folderId, targetFolderId)) {
-      return false;
+      return INVALID;
     }
   }
 
   for (const item of items) {
     if (item.kind === 'file' && item.folderId === targetFolderId) {
-      return false;
+      return INVALID;
     }
 
     if (item.kind === 'folder' && item.parentId === targetFolderId) {
-      return false;
+      return INVALID;
     }
   }
 
-  return true;
+  // Last, so a drop where the items already are stays silent even in a read-only folder
+  const target = findNode(folderStructure, targetFolderId);
+
+  if (target?.readOnly) {
+    return { kind: 'read-only', reason: target.readOnlyReason };
+  }
+
+  return null;
 };
+
+/** The one rule for drops, the drop highlight and the move dialog's destinations */
+export const canDropItemOnFolder = (params: CanDropItemOnFolderParams): boolean =>
+  getDropRefusal(params) === null;

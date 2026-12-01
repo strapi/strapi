@@ -55,8 +55,11 @@ Hovering a collapsed tree folder that has subfolders for `SPRING_LOAD_DELAY_MS` 
 - The drag set is not empty.
 - No dragged folder is the target, and the target is not a descendant of a dragged folder. `isFolderDescendantOf` walks the tree from `getFolderStructure`.
 - No item already lives in the target. One item that would not move blocks the whole drop.
+- The target is not [read-only](../index.md#read-only-items) in the folder structure. This check comes last.
 
 The root is valid when at least one item is not already at the root.
+
+`getDropRefusal` in the same file says why a drop is refused: `invalid` for the first rules, or `read-only` with the folder's reason. `handleDragEnd` shows that reason in a toast and stays silent on an invalid drop, so a drop where the items already are says nothing, even in a read-only folder. `canDropItemOnFolder` is `getDropRefusal(...) === null`.
 
 `computeValidDropTargets` evaluates the predicate once per drag set, for the root and for every folder of the structure, and returns a `Set`. Each droppable reads `isValidDropTarget(id)` from the context, so hovering does not walk the tree. `handleDragEnd` runs `canDropItemOnFolder` again before it sends the request, so the highlight is not the guard.
 

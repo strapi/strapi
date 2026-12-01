@@ -111,18 +111,18 @@ export const FolderActions = ({
           defaultMessage: 'Copy link to folder',
         })}
       </Menu.Item>
-      {!folder.readOnly && <Menu.Separator />}
       {/* TODO: gate Rename, Move and Delete on `assets.canUpdate` CMS-387 */}
-      {showRename && !folder.readOnly && (
-        <Menu.Item startIcon={<Pencil />} onSelect={() => setIsRenameOpen(true)}>
-          {formatMessage({
-            id: getTranslationKey('list.folder.actions.rename'),
-            defaultMessage: 'Rename folder',
-          })}
-        </Menu.Item>
-      )}
       {!folder.readOnly && (
         <>
+          <Menu.Separator />
+          {showRename && (
+            <Menu.Item startIcon={<Pencil />} onSelect={() => setIsRenameOpen(true)}>
+              {formatMessage({
+                id: getTranslationKey('list.folder.actions.rename'),
+                defaultMessage: 'Rename folder',
+              })}
+            </Menu.Item>
+          )}
           <Menu.Item startIcon={<ArrowRight />} onSelect={() => setIsMoveOpen(true)}>
             {formatMessage({
               id: getTranslationKey('list.folder.actions.move'),

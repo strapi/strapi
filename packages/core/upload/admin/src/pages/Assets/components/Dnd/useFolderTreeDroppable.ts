@@ -6,10 +6,7 @@ import { HOME_TREE_TARGET_ID, toFolderTreeTargetId } from './dndIds';
 import type { FolderTreeTargetData } from '../../../../types/dnd';
 
 export const useFolderTreeDroppable = (
-  target: ({ id: number; name: string } | { id: null; name: string }) & {
-    readOnly?: boolean;
-    readOnlyReason?: string;
-  }
+  target: { id: number; name: string } | { id: null; name: string }
 ) => {
   const { isMovePending, isValidDropTarget } = useAssetsDndOptional() ?? {
     isMovePending: false,
@@ -22,18 +19,11 @@ export const useFolderTreeDroppable = (
     kind: 'folder-tree-target',
     id: target.id,
     name: target.name,
-    readOnly: target.readOnly,
-    readOnlyReason: target.readOnlyReason,
   };
 
-  // A read-only folder stays a target: a drop on it explains why nothing moves
-  const droppable = useDroppable({
-    id: dropId,
-    data,
-    disabled: isMovePending,
-  });
+  const droppable = useDroppable({ id: dropId, data, disabled: isMovePending });
 
-  const isValidTarget = isValidDropTarget(target.id) && !target.readOnly;
+  const isValidTarget = isValidDropTarget(target.id);
   const isOver = droppable.isOver;
 
   return {

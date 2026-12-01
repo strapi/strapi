@@ -1389,4 +1389,35 @@ describe('AssetDetails | read-only', () => {
     expect(select).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByDisplayValue('photo.png')).toBeDisabled();
   });
+
+  it('says why a read-only file cannot be changed, in the header and as text', async () => {
+    const reason = 'Central files are managed in the Control center.';
+    server.use(
+      // The route answers the file itself, not `{ data }`
+      http.get('/upload/files/:id', () =>
+        HttpResponse.json({ ...baseAsset, readOnly: true, readOnlyReason: reason })
+      )
+    );
+
+    render(<AssetDetailsDrawer assetId={1} onClose={jest.fn()} />);
+
+    expect(await screen.findByRole('heading', { name: 'photo.png' })).toBeInTheDocument();
+    // The lock next to the title carries the reason for screen readers and on hover
+    expect(screen.getByRole('img', { name: reason })).toBeInTheDocument();
+    // The same reason in plain text, for keyboard and touch users
+    expect(screen.getByTestId('asset-read-only-reason')).toHaveTextContent(reason);
+  });
+
+  it('falls back to a generic sentence when the plugin gives no reason', async () => {
+    render(<AssetDetails asset={{ ...baseAsset, readOnly: true }} closeDetails={jest.fn()} />);
+
+    expect(await screen.findByText('This file is read-only.')).toBeInTheDocument();
+  });
+
+  it('shows no reason for a writable file', async () => {
+    render(<AssetDetails asset={baseAsset} closeDetails={jest.fn()} />);
+
+    await screen.findByRole('combobox');
+    expect(screen.queryByTestId('asset-read-only-reason')).not.toBeInTheDocument();
+  });
 });

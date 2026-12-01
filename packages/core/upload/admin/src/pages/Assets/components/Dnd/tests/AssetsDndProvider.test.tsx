@@ -446,6 +446,23 @@ describe('AssetsDndProvider', () => {
   });
 
   describe('Read-only targets', () => {
+    const reason = 'Central folders are managed in the Control center.';
+
+    // The flag comes from the folder structure, the source of the one drop rule
+    beforeEach(() => {
+      folderStructure[1].readOnly = true;
+      folderStructure[1].readOnlyReason = reason;
+      folderStructure[0].children[0].readOnly = true;
+      folderStructure[0].children[0].readOnlyReason = reason;
+    });
+
+    afterEach(() => {
+      for (const node of [folderStructure[1], folderStructure[0].children[0]]) {
+        delete node.readOnly;
+        delete node.readOnlyReason;
+      }
+    });
+
     it('stays silent on a drop on the read-only folder the file already lives in', async () => {
       setup();
 
@@ -456,15 +473,7 @@ describe('AssetsDndProvider', () => {
           over: {
             ...validDragEndEvent.over!,
             id: 'folder-target:5',
-            data: {
-              current: {
-                kind: 'folder-target',
-                id: 5,
-                name: 'Sibling',
-                readOnly: true,
-                readOnlyReason: 'Central folders are managed in the Control center.',
-              },
-            },
+            data: { current: { kind: 'folder-target', id: 5, name: 'Sibling' } },
           },
         });
       });
@@ -473,7 +482,7 @@ describe('AssetsDndProvider', () => {
       expect(mockToggleNotification).not.toHaveBeenCalled();
     });
 
-    it('moves nothing into a read-only folder and says why', async () => {
+    it('moves nothing into a read-only folder of the sidebar tree and says why', async () => {
       setup();
 
       await act(async () => {
@@ -482,23 +491,28 @@ describe('AssetsDndProvider', () => {
           ...validDragEndEvent,
           over: {
             ...validDragEndEvent.over!,
-            data: {
-              current: {
-                kind: 'folder-target',
-                id: 2,
-                name: '2023',
-                readOnly: true,
-                readOnlyReason: 'Central folders are managed in the Control center.',
-              },
-            },
+            id: 'folder-tree-target:2',
+            data: { current: { kind: 'folder-tree-target', id: 2, name: '2023' } },
           },
         });
       });
 
       expect(mockBulkMove).not.toHaveBeenCalled();
+      expect(mockToggleNotification).toHaveBeenCalledWith({ type: 'warning', message: reason });
+    });
+
+    it('moves nothing into a read-only folder and says why', async () => {
+      setup();
+
+      await act(async () => {
+        triggerDragStart?.(fileDragStartEvent);
+        triggerDragEnd?.(validDragEndEvent);
+      });
+
+      expect(mockBulkMove).not.toHaveBeenCalled();
       expect(mockToggleNotification).toHaveBeenCalledWith({
         type: 'warning',
-        message: 'Central folders are managed in the Control center.',
+        message: reason,
       });
     });
   });

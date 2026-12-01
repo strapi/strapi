@@ -70,6 +70,7 @@ import { ASSET_DETAILS_TRIGGER_SELECTOR, ASSET_ITEM_CONTROL_SELECTOR } from '../
 import { useFolderInfo } from '../../hooks/useFolderInfo';
 import { ASSET_DETAILS_URL_PARAM, parseAssetDetailsId } from '../../hooks/useIsAssetDetailsOpen';
 import { BusyOverlay } from '../BusyOverlay';
+import { ReadOnlyIndicator } from '../ReadOnlyIndicator';
 
 import { AssetCropEditor, CROP_EDITOR_SELECTOR } from './AssetCropEditor';
 import { AssetPreview } from './AssetPreview';
@@ -780,7 +781,14 @@ export const AssetDetails = ({
 }: AssetDetailsProps) => {
   const { formatMessage, formatDate } = useIntl();
   const getErrorMessage = useApiErrorMessage();
-  const { canCreate, canUpdate, canDownload, canCopyLink } = useMediaLibraryPermissions(asset);
+  const {
+    canCreate,
+    canUpdate: canUpdateAny,
+    canDownload,
+    canCopyLink,
+  } = useMediaLibraryPermissions();
+  // A read-only file is seen but not changed, like everywhere else in the list
+  const canUpdate = canUpdateAny && !asset.readOnly;
   const { data: folders = [] } = useGetAllFoldersQuery();
   const { toggleNotification } = useNotification();
   const [updateAsset] = useUpdateAssetMutation();
@@ -873,11 +881,7 @@ export const AssetDetails = ({
     });
   };
 
-  const { title: folderName, isReadOnly: isFolderReadOnly } = useFolderInfo(
-    typeof asset.folder === 'object' && asset.folder !== null
-      ? ((asset.folder as { id: number }).id ?? null)
-      : ((asset.folder as number | null | undefined) ?? null)
-  );
+  const { title: folderName, isReadOnly: isFolderReadOnly } = useFolderInfo(initialValues.folder);
 
   // Owns the replace upload so isReplacing can drive the busy overlay.
   const handleReplace = React.useCallback(
@@ -1111,6 +1115,21 @@ export const AssetDetails = ({
                       paddingLeft={5}
                       paddingRight={5}
                     >
+                      {/* In plain text, not only in the lock's tooltip: keyboard and touch
+                          users read it too, and it says why the fields below are disabled */}
+                      {asset.readOnly ? (
+                        <Typography
+                          variant="pi"
+                          textColor="neutral600"
+                          data-testid="asset-read-only-reason"
+                        >
+                          {asset.readOnlyReason ||
+                            formatMessage({
+                              id: getTranslationKey('asset-details.read-only'),
+                              defaultMessage: 'This file is read-only.',
+                            })}
+                        </Typography>
+                      ) : null}
                       <Typography variant="beta" fontWeight="semiBold" tag="h3">
                         {formatMessage({
                           id: getTranslationKey('asset-details.fileInfo'),
@@ -1336,6 +1355,7 @@ const DrawerHeader = ({ asset, closeDetails }: DrawerHeaderProps) => {
           {asset.name}
         </HeaderTitle>
       </Drawer.Title>
+      <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
       <Box marginLeft="auto">
         <Drawer.CloseButton onClose={closeDetails}>
           <ArrowLineRight />

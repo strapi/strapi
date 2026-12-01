@@ -4,8 +4,6 @@ export interface FlatFolderOption {
   id: number;
   /** Full ancestry label, e.g. "About / Images". */
   label: string;
-  /** Sent by the server: nothing can be moved into this folder */
-  readOnly?: boolean;
 }
 
 /**
@@ -32,7 +30,7 @@ export const flattenFolderStructure = (
     const label = parentLabel ? `${parentLabel} / ${node.name ?? ''}` : (node.name ?? '');
 
     return [
-      { id: node.id, label, readOnly: node.readOnly },
+      { id: node.id, label },
       ...flattenFolderStructure(node.children ?? [], excludeSubtreeIds, label),
     ];
   });

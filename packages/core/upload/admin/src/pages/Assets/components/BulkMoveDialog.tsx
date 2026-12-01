@@ -103,11 +103,8 @@ export const BulkMoveDialog = ({ open, onClose, items, onSuccess }: BulkMoveDial
   // Memoized: large libraries shouldn't re-walk the tree on every render.
   const destinationOptions = useMemo(
     () =>
-      flattenFolderStructure(folderStructure, new Set(folderIds)).filter(
-        (option) =>
-          // Nothing can be moved into a read-only folder
-          !option.readOnly &&
-          canDropItemOnFolder({ items, targetFolderId: option.id, folderStructure })
+      flattenFolderStructure(folderStructure, new Set(folderIds)).filter((option) =>
+        canDropItemOnFolder({ items, targetFolderId: option.id, folderStructure })
       ),
     [folderStructure, folderIds, items]
   );

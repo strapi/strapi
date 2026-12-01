@@ -104,7 +104,7 @@ Range endpoints are `YYYY-MM-DD` calendar days in the user's timezone. Parse the
 
 ## Selection and bulk actions
 
-The views read selection through the [`AssetSelection`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useAssetSelection.ts) interface. The page provides it with `AssetSelectionProvider`. `AssetSelectionContext` is exported so that the picker can feed the same views its own rules, such as `getSelectability` returning `disabled` for a type the field does not accept. The pure logic is in `utils/selection.ts`.
+The views read selection through the [`AssetSelection`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useAssetSelection.ts) interface. The page provides it with `AssetSelectionProvider`. `AssetSelectionContext` is exported so that the picker can feed the same views its own rules, such as `getSelectability` returning `disabled` for a type the field does not accept. `disabled` also dims the item. The page's provider returns `locked` for a [read-only item](../index.md#read-only-items): the checkbox is disabled, but the item is not dimmed, since it still opens. The pure logic is in `utils/selection.ts`.
 
 - Keys are `asset:<id>` and `folder:<id>`, because ids from the two tables can collide.
 - A plain click opens the drawer or the folder. Shift+click selects the range from the anchor, Cmd or Ctrl+click toggles, Space toggles and Enter opens. The checkbox toggles, and Shift extends the range.
@@ -117,7 +117,7 @@ The views read selection through the [`AssetSelection`](https://github.com/strap
 
 ## Context menus
 
-- `ItemContextMenuProvider` wraps both views when item actions are on. A right-click on an item inside a multi-selection opens `SelectionContextMenu`. Any other right-click selects only that item and opens `AssetContextMenu` or `FolderContextMenu`. Each opening has its own React key, so dialog state never carries over to the next one.
+- `ItemContextMenuProvider` wraps both views when item actions are on. A right-click on an item inside a multi-selection opens `SelectionContextMenu`. Any other right-click selects only that item and opens `AssetContextMenu` or `FolderContextMenu`. A read-only item cannot be selected, so a right-click on it clears the selection instead. When the user can do nothing on the item, no menu opens: the browser's own menu shows and the selection stays. Each opening has its own React key, so dialog state never carries over to the next one.
 - `MainAreaContextMenu` handles a right-click on the background of the main column. It offers the creation actions, led by the selection actions when items are selected. It ignores targets inside `[data-native-context-menu]`, `thead`, links, buttons and form fields. Cards, rows and the bulk bar carry `data-native-context-menu`. Add it to any new element of the list that must not open the creation menu. The sidebar instance offers creation only.
 
 ## Folder tree
@@ -130,7 +130,7 @@ The views read selection through the [`AssetSelection`](https://github.com/strap
 
 [`useMediaLibraryPermissions`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/hooks/useMediaLibraryPermissions.ts) changes the list as follows:
 
-- `canCreate`: the "New" menu, the upload drop zone, both background menus, and the add button of the empty state.
+- `canCreate`: the "New" menu, the upload drop zone, the hidden file input, both background menus, and the add button of the empty state. The page turns it off in a read-only open folder too, where a desktop drop shows the folder's reason.
 - `canUpdate`: selection, the bulk actions bar and the selection menu.
 - Asset menu: shown with any of `canUpdate`, `canCopyLink` and `canDownload`. Otherwise the browser menu opens.
 - Folder menu: always shown. `FolderActions.tsx` has a TODO to gate rename, move and delete on `assets.update`.
