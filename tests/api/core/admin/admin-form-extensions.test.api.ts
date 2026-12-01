@@ -1,5 +1,6 @@
 import { createStrapiInstance } from 'api-tests/strapi';
 import { createAuthRequest } from 'api-tests/request';
+import { createAgent } from 'api-tests/agent';
 import { createUtils } from 'api-tests/utils';
 import { errors, z as zod } from '@strapi/utils';
 import type { Core } from '@strapi/types';
@@ -18,6 +19,8 @@ describe('Admin form extensions (api)', () => {
   const afterSave = jest.fn();
   // The entityId each validate step gets
   const validatedIds = jest.fn();
+  // What the request may do and who sends it, as each validate step sees them
+  const validatedRequests = jest.fn();
   const roleIds: number[] = [];
   // The role a user holds in another place, which the plugin keeps on save
   let keptRoleId: number;
@@ -28,11 +31,20 @@ describe('Admin form extensions (api)', () => {
     validate: ({
       values,
       entityId,
+      ability,
+      user,
     }: {
       values?: zod.infer<typeof spacesSchema>;
       entityId?: unknown;
+      ability?: { can: (action: string) => boolean };
+      user?: { id: number };
     }) => {
       validatedIds(entityId);
+      validatedRequests({
+        userId: user?.id,
+        canUpdateRoles: ability?.can('admin::roles.update'),
+        canCreateUsers: ability?.can('admin::users.create'),
+      });
 
       if (values?.space === 'forbidden') {
         throw new errors.ValidationError('This space is not allowed');
@@ -385,6 +397,49 @@ describe('Admin form extensions (api)', () => {
       });
 
       expect(badType.statusCode).toBe(400);
+    });
+  });
+
+  describe('the request plugins see', () => {
+    test("a scoped admin token hands its own permissions, not its owner's", async () => {
+      strapi.config.set('admin.secrets.encryptionKey', 'test-encryption-key');
+
+      const role = await createRole({ name: `${prefix}_token_target` });
+      const created = await rq({
+        method: 'POST',
+        url: '/admin/admin-tokens',
+        body: {
+          name: `${prefix}_scoped_admin_token`,
+          adminPermissions: [
+            { action: 'admin::roles.update', subject: null, conditions: [], properties: {} },
+          ],
+        },
+      });
+
+      expect(created.statusCode).toBe(201);
+
+      const owner = await rq({ method: 'GET', url: '/admin/users/me' });
+      const tokenRq = createAgent(strapi, { token: created.body.data.accessKey });
+      const body = { description: 'scoped', plugins: { spaces: { space: 'france' } } };
+
+      validatedRequests.mockReset();
+      const asToken = await tokenRq({
+        method: 'PUT',
+        url: `/admin/roles/${role.body.data.id}`,
+        body,
+      });
+      const asOwner = await rq({ method: 'PUT', url: `/admin/roles/${role.body.data.id}`, body });
+
+      expect([asToken.statusCode, asOwner.statusCode]).toEqual([200, 200]);
+      expect(validatedRequests.mock.calls).toEqual([
+        // The token may update roles only, although its owner, a super admin, may do anything
+        [{ userId: owner.body.data.id, canUpdateRoles: true, canCreateUsers: false }],
+        [{ userId: owner.body.data.id, canUpdateRoles: true, canCreateUsers: true }],
+      ]);
+
+      await strapi.db
+        .query('admin::api-token')
+        .deleteMany({ where: { name: `${prefix}_scoped_admin_token` } });
     });
   });
 

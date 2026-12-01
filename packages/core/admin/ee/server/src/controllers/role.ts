@@ -17,6 +17,7 @@ export default {
     const { data: body, save } = await getService('form-extensions').internal_prepare('role', {
       body: ctx.request.body,
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
     });
     await validateRoleCreateInput(body);
 

@@ -130,6 +130,7 @@ describe('Admin form routes without a plugin (api)', () => {
    * The answer this branch must give: `develop`'s, except for these changes.
    * 1. Only ids made of plain digits reach the database: any other id answers 404. On `develop`,
    *    SQLite and MySQL matched `7e0`, `7.0` or ` 7` to row 7, and Postgres 16 matched `0x0A`.
+   *    Ids larger than an integer column holds answer 404 too: the query fails on Postgres.
    * 2. Checks that need only the id (the entity exists) run before the body is validated, so a
    *    missing id answers 404 whatever the body.
    * 3. `plugins: {}` and `plugins: null` mean no plugin values: the body is checked as without it.

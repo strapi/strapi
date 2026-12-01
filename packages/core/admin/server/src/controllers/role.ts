@@ -35,6 +35,7 @@ export default {
     const { data: body, save } = await getService('form-extensions').internal_prepare('role', {
       body: (ctx.request as Create.Request).body,
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
     });
     await validateRoleCreateInput(body);
 
@@ -110,6 +111,7 @@ export default {
     const { data: body, save } = await getService('form-extensions').internal_prepare('role', {
       body: (ctx.request as Omit<Update.Request, 'params'>).body,
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
       entityId: id,
     });
 

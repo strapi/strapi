@@ -11,6 +11,8 @@ export const formRouteIds = (id: number) =>
     decimalPoint: `${id}.0`,
     leadingSpace: ` ${id}`,
     hex: '0x0A',
+    // Larger than an integer column holds: the query fails on Postgres
+    tooLarge: '2147483648',
     letters: 'abc',
   }) as const;
 

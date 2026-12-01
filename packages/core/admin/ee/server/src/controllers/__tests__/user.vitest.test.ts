@@ -7,7 +7,7 @@ describe('EE user controller', () => {
     test('checks the seats again after the plugin steps', async () => {
       let activeUsers = 0;
       const create = vi.fn();
-      const formExtensions = formExtensionsService();
+      const formExtensions = formExtensionsService({ strapi: { log: { error: vi.fn() } } as any });
       formExtensions.unstable_addInputParams('user', {
         spaces: {
           // Another request activates a user while a plugin step waits
@@ -44,6 +44,44 @@ describe('EE user controller', () => {
       );
       expect(create).not.toHaveBeenCalled();
     });
+  });
+
+  test('deletes the created user when a plugin afterSave fails', async () => {
+    const deleteById = vi.fn();
+    const formExtensions = formExtensionsService({ strapi: { log: { error: vi.fn() } } as any });
+    formExtensions.unstable_addInputParams('user', {
+      spaces: {
+        afterSave() {
+          throw new Error('Space roles not saved');
+        },
+      },
+    });
+
+    global.strapi = {
+      EE: true,
+      ee: { seats: 5, features: { isEnabled: () => false } },
+      admin: {
+        services: {
+          'form-extensions': formExtensions,
+          user: {
+            exists: vi.fn(() => Promise.resolve(false)),
+            create: vi.fn(() => Promise.resolve({ id: 9 })),
+            deleteById,
+            getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
+          },
+        },
+      },
+    } as any;
+
+    const ctx = {
+      state: {},
+      request: { body: { firstname: 'Ana', email: 'ana@example.com', roles: [1] } },
+    } as any;
+
+    await expect(userController.create(ctx)).rejects.toThrowError(
+      'the afterSave step of "spaces" failed after core saved entity 9, which core deleted'
+    );
+    expect(deleteById).toHaveBeenCalledWith(9);
   });
 
   describe('update', () => {
@@ -109,7 +147,7 @@ describe('EE user controller', () => {
     test('checks the seats on the user as it is after the plugin steps', async () => {
       const stored = { id: 2, isActive: true };
       const updateById = vi.fn();
-      const formExtensions = formExtensionsService();
+      const formExtensions = formExtensionsService({ strapi: { log: { error: vi.fn() } } as any });
       formExtensions.unstable_addInputParams('user', {
         spaces: {
           // Another request deactivates the user while a plugin step waits

@@ -22,7 +22,11 @@ export default {
     const apiTokenService = getService('api-token-content-api');
     const { data: body, save } = await getService('form-extensions').internal_prepare(
       'content-api-token',
-      { body: (ctx.request as Create.Request).body, user: ctx.state.user }
+      {
+        body: (ctx.request as Create.Request).body,
+        user: ctx.state.user,
+        ability: ctx.state.userAbility,
+      }
     );
 
     const attributes = {
@@ -115,7 +119,12 @@ export default {
 
     const { data: body, save } = await getService('form-extensions').internal_prepare(
       'content-api-token',
-      { body: (ctx.request as Update.Request).body, user: ctx.state.user, entityId: id }
+      {
+        body: (ctx.request as Update.Request).body,
+        user: ctx.state.user,
+        ability: ctx.state.userAbility,
+        entityId: id,
+      }
     );
 
     const mutableBody = body as Record<string, unknown>;
