@@ -139,7 +139,7 @@ class StrapiApp {
   store: Store | null = null;
   customFields = new CustomFields();
   widgets = new Widgets();
-  mainNav = new MainNav();
+  unstable_mainNav = new MainNav();
 
   constructor({ config, appPlugins }: StrapiAppConstructorArgs = {}) {
     this.appPlugins = appPlugins || {};
@@ -220,7 +220,7 @@ class StrapiApp {
    * Adds a menu at the bottom of the main navigation, above the profile menu. Core renders the
    * trigger and the menu, the plugin renders the items
    */
-  unstable_addMainNavMenu = (menu: MainNavMenuArgs) => this.mainNav.addMenu(menu);
+  unstable_addMainNavMenu = (menu: MainNavMenuArgs) => this.unstable_mainNav.addMenu(menu);
 
   /**
    * @deprecated use `addSettingsLink` instead, it internally supports
@@ -599,7 +599,7 @@ class StrapiApp {
   runHookParallel = (name: string) => this.hooksDict[name].runParallel();
 
   render() {
-    this.mainNav.lock();
+    this.unstable_mainNav.lock();
 
     const localeNames = pick(languageNativeNames, this.configurations.locales || []);
     const storedLocale = localStorage.getItem(LANGUAGE_LOCAL_STORAGE_KEY) || 'en';

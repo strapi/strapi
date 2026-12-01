@@ -171,7 +171,7 @@ const Providers = ({
                   register: jest.fn(),
                 } as unknown as React.ComponentProps<typeof StrapiAppProvider>['widgets']
               }
-              mainNav={mainNavRef.current}
+              unstable_mainNav={mainNavRef.current}
               customFields={{
                 customFields: {},
                 get: jest.fn().mockReturnValue({

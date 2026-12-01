@@ -41,7 +41,7 @@ const render = (settings: StrapiAppContextValue['settings']) =>
             components={{}}
             fields={{}}
             widgets={new Widgets()}
-            mainNav={new MainNav()}
+            unstable_mainNav={new MainNav()}
             customFields={{
               customFields: {},
               get: jest.fn(),

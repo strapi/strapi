@@ -107,6 +107,8 @@ describe('NavMenus', () => {
     // Jest does not compile Tailwind, so this checks the classes, and the browser the box
     const box = (await screen.findByText('Large')).parentElement!;
     expect(box).toHaveClass('size-12', 'overflow-hidden', 'empty:hidden');
+    // Centred, as a read-only value or the placeholder is shorter than the trigger
+    expect(box).toHaveClass('flex', 'items-center', 'justify-center');
 
     // The next box holds the menu that renders nothing
     expect(box.nextElementSibling).toHaveClass('empty:hidden');

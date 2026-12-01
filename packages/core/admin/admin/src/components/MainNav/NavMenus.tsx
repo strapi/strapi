@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { Flex, Menu, Typography, VisuallyHidden } from '@strapi/design-system';
+import { cn } from '@strapi/design-system/next';
 import { useIntl } from 'react-intl';
 import { styled, useTheme } from 'styled-components';
 
@@ -39,14 +40,14 @@ interface NavMenuProps {
 const NavMenu = ({ menu: { Component }, showLabel }: NavMenuProps) => {
   // The box keeps the plugin component to the size of the trigger, like the profile menu's, and
   // clips anything larger. It is 4px larger on each side for the focus ring, and the tooltip and
-  // menu render outside it. Without content, it takes no space.
+  // menu render outside it. Its content is centred, as a read-only value is shorter than the
+  // trigger. Without content, it takes no space.
   return (
     <div
-      className={
-        showLabel
-          ? '-m-1 h-12 self-stretch overflow-hidden p-1 [contain:inline-size] empty:hidden'
-          : '-m-1 size-12 overflow-hidden p-1 empty:hidden'
-      }
+      className={cn(
+        '-m-1 flex items-center overflow-hidden p-1 empty:hidden',
+        showLabel ? 'h-12 self-stretch [contain:inline-size]' : 'size-12 justify-center'
+      )}
     >
       <Component showLabel={showLabel} />
     </div>
@@ -100,7 +101,7 @@ const MainNavMenuImpl = ({
 
     return (
       // 1080px is `theme.breakpoints.large`, where the trigger is a 4rem square
-      <div className="flex items-center gap-3 min-[1080px]:size-10 min-[1080px]:justify-center">
+      <div className="flex min-w-0 items-center gap-3 min-[1080px]:size-10 min-[1080px]:justify-center">
         <span
           aria-hidden
           className="block size-8 shrink-0 animate-pulse rounded-full motion-reduce:animate-none"
@@ -153,7 +154,7 @@ const MainNavMenuImpl = ({
       // like the profile button's
       <div
         tabIndex={0}
-        className="flex items-center min-[1080px]:size-10 min-[1080px]:justify-center"
+        className="flex min-w-0 items-center min-[1080px]:size-10 min-[1080px]:justify-center"
         style={{ borderRadius: theme.borderRadius }}
       >
         {value}
@@ -189,7 +190,7 @@ interface NavMenusProps {
  * The menus plugins add at the bottom of the main navigation, above the profile menu
  */
 const NavMenus = ({ showLabel = false, onItemSelect }: NavMenusProps) => {
-  const menus = useStrapiApp('NavMenus', (state) => state.mainNav.menus);
+  const menus = useStrapiApp('NavMenus', (state) => state.unstable_mainNav.menus);
 
   return (
     <ItemSelectContext.Provider value={onItemSelect}>

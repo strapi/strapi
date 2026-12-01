@@ -14,7 +14,7 @@ interface StrapiAppContextValue
       | 'customFields'
       | 'getPlugin'
       | 'getAdminInjectedComponents'
-      | 'mainNav'
+      | 'unstable_mainNav'
       | 'plugins'
       | 'runHookParallel'
       | 'runHookSeries'
