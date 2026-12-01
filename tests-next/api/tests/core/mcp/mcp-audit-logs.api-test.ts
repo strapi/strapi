@@ -96,15 +96,12 @@ describeIfFeature(
 
     // Scope to this suite's own content type.
     const findLogsForModel = async (action?: string) => {
-      const logs = await queryDb<Array<{ action: string; payload?: any; user: { id: number } }>>(
-        ctx.server,
-        'admin::audit-log',
-        'findMany',
-        {
-          ...(action ? { where: { action } } : {}),
-          populate: ['user'],
-        }
-      );
+      const logs = await queryDb<
+        Array<{ action: string; payload?: Record<string, unknown>; user: { id: number } }>
+      >(ctx.server, 'admin::audit-log', 'findMany', {
+        ...(action ? { where: { action } } : {}),
+        populate: ['user'],
+      });
       return logs.filter((log) => log.payload?.uid === MODEL_UID);
     };
 
