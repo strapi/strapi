@@ -2,8 +2,6 @@
 
 import invariant from 'invariant';
 
-import type { Permission } from '../../../../shared/contracts/shared';
-
 interface MainNavMenuComponentProps {
   /** True in the mobile burger menu, where the name shows next to the icon instead of a tooltip */
   showLabel: boolean;
@@ -11,11 +9,9 @@ interface MainNavMenuComponentProps {
 
 interface MainNavMenuArgs {
   id: string;
-  /** The menu shows when the user has one of them at least. All users see it without */
-  permissions?: Permission[];
   /**
    * Renders the menu, usually with `unstable_MainNavMenu`, which draws the trigger and the menu
-   * like the profile menu. Rendering `null` hides it
+   * like the profile menu. Rendering `null` hides it, for example for users who should not see it
    */
   Component: React.ComponentType<MainNavMenuComponentProps>;
 }

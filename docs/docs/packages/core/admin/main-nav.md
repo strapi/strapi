@@ -23,7 +23,6 @@ import { useIntl } from 'react-intl';
 
 app.unstable_addMainNavMenu({
   id: 'my-plugin.switcher',
-  permissions: [],
   Component: ({ showLabel }) => {
     const { formatMessage } = useIntl();
     const { current, spaces, isLoading } = useSpaces();
@@ -49,8 +48,7 @@ app.unstable_addMainNavMenu({
 ```
 
 - `id`: unique. Adding the same id twice throws.
-- `permissions` (optional): the menu shows to users who have one of them at least. Without, all users see it. The component only renders for users who see the menu, so it can fetch data.
-- `Component`: renders the menu, and gets `showLabel`, true in the mobile burger menu. It reads its data once, for the trigger and the items. Rendering `null` hides the menu. Core renders it in a box the size of the trigger, 4px larger on each side for the focus ring, and clips anything larger. The tooltip and the menu render outside the box.
+- `Component`: renders the menu, and gets `showLabel`, true in the mobile burger menu. It reads its data once, for the trigger and the items. Rendering `null` hides the menu, for example for users who should not see it. Core renders it in a box the size of the trigger, 4px larger on each side for the focus ring, and clips anything larger. The tooltip and the menu render outside the box.
 
 `unstable_MainNavMenu` draws the menu like the profile menu, so plugin menus look the same:
 

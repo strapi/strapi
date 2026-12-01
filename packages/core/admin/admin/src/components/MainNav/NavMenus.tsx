@@ -4,7 +4,6 @@ import { styled, useTheme } from 'styled-components';
 
 import { useStrapiApp } from '../../features/StrapiApp';
 import { useIsDesktop } from '../../hooks/useMediaQuery';
-import { useRBAC } from '../../hooks/useRBAC';
 
 import { NavLink } from './NavLink';
 
@@ -30,27 +29,15 @@ const MenuContent = styled(Menu.Content)`
   min-width: 24rem;
 `;
 
-const NO_PERMISSIONS: NonNullable<MainNavMenuArgs['permissions']> = [];
-
 interface NavMenuProps {
   menu: MainNavMenuArgs;
   showLabel: boolean;
 }
 
-const NavMenu = ({
-  menu: { permissions = NO_PERMISSIONS, Component },
-  showLabel,
-}: NavMenuProps) => {
-  const { allowedActions, isLoading } = useRBAC(permissions);
-
-  if (permissions.length > 0 && (isLoading || !Object.values(allowedActions).some(Boolean))) {
-    return null;
-  }
-
-  // Not rendered before the permission check, so the component only runs for users who see it, as
-  // it may fetch data. The box keeps it to the size of the trigger, like the profile menu's, and
-  // clips anything larger. It is 4px larger on each side for the focus ring, and the
-  // tooltip and menu render outside it. Without content, it takes no space.
+const NavMenu = ({ menu: { Component }, showLabel }: NavMenuProps) => {
+  // The box keeps the plugin component to the size of the trigger, like the profile menu's, and
+  // clips anything larger. It is 4px larger on each side for the focus ring, and the tooltip and
+  // menu render outside it. Without content, it takes no space.
   return (
     <div
       className={

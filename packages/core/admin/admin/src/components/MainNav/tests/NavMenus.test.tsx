@@ -1,9 +1,8 @@
 import * as React from 'react';
 
-import { Earth } from '@strapi/icons';
 import { act, render, screen } from '@tests/utils';
 
-import { MainNav, type MainNavMenuArgs } from '../../../core/apis/MainNav';
+import { MainNav } from '../../../core/apis/MainNav';
 import { MainNavMenu, NavMenus, type MainNavMenuProps } from '../NavMenus';
 
 jest.mock('../../../hooks/useMediaQuery', () => ({
@@ -16,12 +15,11 @@ const CONTROL_CENTER = { label: 'Control center', icon: <span>CC</span> };
 
 const renderMenu = (
   props: Partial<Omit<MainNavMenuProps, 'showLabel'>> = {},
-  { showLabel = false, permissions }: { showLabel?: boolean; permissions?: never[] } = {}
+  { showLabel = false }: { showLabel?: boolean } = {}
 ) => {
   const mainNav = new MainNav();
   mainNav.addMenu({
     id: 'spaces',
-    permissions,
     Component: ({ showLabel }) => (
       <MainNavMenu label="Space" current={CONTROL_CENTER} showLabel={showLabel} {...props}>
         <MainNavMenu.Label>Spaces</MainNavMenu.Label>
@@ -169,35 +167,5 @@ describe('NavMenus', () => {
     await user.keyboard('[Escape]');
 
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-  });
-
-  it('hides a menu from users without its permissions, without rendering its component', async () => {
-    const NotHeld = jest.fn(() => null);
-    const mainNav = new MainNav();
-    const spaces: MainNavMenuArgs = {
-      id: 'held',
-      permissions: [{ action: 'admin::users.read', subject: null } as never],
-      Component: ({ showLabel }) => (
-        <MainNavMenu
-          label="Space"
-          current={{ label: 'Control center', icon: <Earth /> }}
-          showLabel={showLabel}
-        />
-      ),
-    };
-    mainNav.addMenu(spaces);
-    mainNav.addMenu({
-      id: 'not-held',
-      permissions: [{ action: 'plugin::spaces.read', subject: null } as never],
-      Component: NotHeld,
-    });
-
-    render(<NavMenus />, { providerOptions: { mainNav } });
-
-    expect(
-      await screen.findByRole('button', { name: 'Space: Control center' })
-    ).toBeInTheDocument();
-    // Nor while the permissions were loading
-    expect(NotHeld).not.toHaveBeenCalled();
   });
 });
