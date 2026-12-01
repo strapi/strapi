@@ -343,6 +343,9 @@ describe('Upload plugin register', () => {
 
         await provider[name](file, { custom: true });
         expect(method).toHaveBeenLastCalledWith(file, { custom: true });
+
+        await provider[name](file, { custom: true }, 'extra', 1);
+        expect(method).toHaveBeenLastCalledWith(file, { custom: true }, 'extra', 1);
       }
     );
 
@@ -362,19 +365,35 @@ describe('Upload plugin register', () => {
 
         await provider[name](file, oldFile, { custom: true });
         expect(method).toHaveBeenLastCalledWith(file, oldFile, { custom: true });
+
+        await provider[name](file, oldFile, { custom: true }, 'extra');
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, { custom: true }, 'extra');
       }
     );
 
-    test('isPrivate() is called without arguments and resolves its value', async () => {
+    test.each(['replace', 'replaceStream'])(
+      '%s gets undefined options without an actionOptions entry',
+      async (name) => {
+        const method = jest.fn();
+        const instance = { upload: jest.fn(), delete: jest.fn(), [name]: method };
+
+        const provider = await registerWithProvider(instance, { upload: { fromUpload: true } });
+
+        await provider[name](file, oldFile);
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, undefined);
+      }
+    );
+
+    test('isPrivate() is wrapped like the other methods', async () => {
       const isPrivate = jest.fn().mockReturnValue(true);
       const instance = { upload: jest.fn(), delete: jest.fn(), isPrivate };
 
-      const provider = await registerWithProvider(instance, { isPrivate: { ignored: true } });
+      const provider = await registerWithProvider(instance, { isPrivate: { fromConfig: true } });
 
       const result = provider.isPrivate();
       expect(result).toBeInstanceOf(Promise);
       await expect(result).resolves.toBe(true);
-      expect(isPrivate).toHaveBeenCalledWith();
+      expect(isPrivate).toHaveBeenCalledWith(undefined, { fromConfig: true });
       expect(isPrivate.mock.contexts[0]).toBe(instance);
     });
 
@@ -392,9 +411,9 @@ describe('Upload plugin register', () => {
     });
 
     test.each([
-      ['delete', { upload: jest.fn(), delete: true }, 'delete method'],
-      ['upload and uploadStream', { upload: 'yes', uploadStream: 1, delete: jest.fn() }, 'upload'],
-    ])('a non-function %s fails register like an omitted one', async (_name, instance, message) => {
+      ['delete', { upload: jest.fn() }, 'delete method'],
+      ['upload and uploadStream', { delete: jest.fn() }, 'upload'],
+    ])('a provider without %s fails register', async (_name, instance, message) => {
       await expect(registerWithProvider(instance)).rejects.toThrow(message);
     });
 
@@ -436,7 +455,7 @@ describe('Upload plugin register', () => {
       expect(provider.replaceStream).toBeUndefined();
     });
 
-    test('keeps provider-specific methods untouched', async () => {
+    test('wraps provider-specific methods like the contract methods', async () => {
       const providerConfig = { bucket: 'b' };
       const uploadIfMatch = jest.fn();
       const getProviderConfig = jest.fn().mockReturnValue(providerConfig);
@@ -449,21 +468,36 @@ describe('Upload plugin register', () => {
       };
 
       const provider = await registerWithProvider(instance, {
-        uploadIfMatch: { shouldNotBeUsed: true },
+        uploadIfMatch: { fromConfig: true },
       });
 
-      expect(provider.getProviderConfig()).toBe(providerConfig);
+      const result = provider.getProviderConfig();
+      expect(result).toBeInstanceOf(Promise);
+      await expect(result).resolves.toBe(providerConfig);
       expect(getProviderConfig.mock.contexts[0]).toBe(instance);
-      // Data members are not exposed: a copy taken at register would go stale.
+      // Data members are not exposed, as functions only are wrapped.
       expect(provider.version).toBeUndefined();
 
-      // Helpers get exactly the arguments they are called with: no actionOptions, no cut-off.
       await provider.uploadIfMatch(file);
-      expect(uploadIfMatch).toHaveBeenLastCalledWith(file);
+      expect(uploadIfMatch).toHaveBeenLastCalledWith(file, { fromConfig: true });
       expect(uploadIfMatch.mock.contexts[0]).toBe(instance);
 
-      await provider.uploadIfMatch(file, oldFile, 'etag');
-      expect(uploadIfMatch).toHaveBeenLastCalledWith(file, oldFile, 'etag');
+      // As aws-s3 `uploadIfMatch(file, etag, customParams)`: arguments after the second one are
+      // forwarded.
+      const customParams = { ACL: 'private' };
+      await provider.uploadIfMatch(file, 'etag', customParams);
+      expect(uploadIfMatch).toHaveBeenLastCalledWith(file, 'etag', customParams);
+    });
+
+    test("wraps the provider's own extend over the base one", async () => {
+      const extend = jest.fn();
+      const instance = { upload: jest.fn(), delete: jest.fn(), extend };
+
+      const provider = await registerWithProvider(instance, { extend: { fromConfig: true } });
+
+      await expect(provider.extend({ extra: true })).resolves.toBeUndefined();
+      expect(extend).toHaveBeenCalledWith({ extra: true }, { fromConfig: true });
+      expect(provider.extra).toBeUndefined();
     });
 
     test('calls the method the provider holds at call time, not the one it had at register', async () => {
@@ -493,7 +527,8 @@ describe('Upload plugin register', () => {
       await provider.replace(file, oldFile);
       expect(late.replace).toHaveBeenCalledWith(file, oldFile, { fromReplace: true });
       await expect(provider.isPrivate()).resolves.toBe(true);
-      expect(provider.helper(file)).toBe('late');
+      await expect(provider.helper(file)).resolves.toBe('late');
+      expect(late.helper).toHaveBeenCalledWith(file, undefined);
       expect(late.helper.mock.contexts[0]).toBe(instance);
     });
 

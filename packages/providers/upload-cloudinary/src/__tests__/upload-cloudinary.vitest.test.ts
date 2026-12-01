@@ -1,6 +1,6 @@
 import { Writable } from 'node:stream';
 import { v2 as cloudinary } from 'cloudinary';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import cloudinaryProvider from '../index';
 
@@ -122,127 +122,71 @@ describe('Cloudinary provider', () => {
   });
 
   describe('replace', () => {
-    test('keeps the new asset when a folder makes it land on the old public_id', async () => {
-      mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('assets/photo_123');
+    let emitWarning: ReturnType<typeof vi.spyOn>;
 
-      await provider.replaceStream(newFile, oldFile, { folder: 'assets' });
-
-      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'assets/photo_123' } });
-      expect(destroy).not.toHaveBeenCalled();
+    beforeEach(() => {
+      emitWarning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
     });
 
-    test('overwrites and invalidates when a folder makes it land on the old public_id', async () => {
+    const mockDestroy = () =>
+      vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+
+    test('overwrites a root asset in place', async () => {
       const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+      const destroy = mockDestroy();
       const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('assets/photo_123');
+      const { newFile, oldFile } = createFiles('photo_123');
 
-      await provider.replaceStream(newFile, oldFile, {
-        folder: 'assets',
-        overwrite: false,
-        invalidate: false,
+      await provider.replaceStream(newFile, oldFile);
+
+      expect(uploadStream.mock.calls[0][0]).toMatchObject({
+        public_id: 'photo_123',
+        resource_type: 'auto',
+        type: 'upload',
+        overwrite: true,
+        invalidate: true,
       });
+      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'photo_123' } });
+      expect(destroy).not.toHaveBeenCalled();
+      expect(emitWarning).not.toHaveBeenCalled();
+    });
 
-      expect(uploadStream).toHaveBeenCalledWith(
+    // #27665: a folder asset replaced with no options used to move to the root.
+    test('keeps a folder asset and its formats at their public_id', async () => {
+      const uploadStream = mockUploadStream();
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const main = createFiles('assets/photo_123');
+      const thumbnail = createFiles('assets/thumbnail_photo_123');
+      thumbnail.newFile.hash = 'thumbnail_photo_123';
+
+      await provider.replaceStream(main.newFile, main.oldFile);
+      await provider.replaceStream(thumbnail.newFile, thumbnail.oldFile);
+
+      expect(uploadStream.mock.calls.map(([options]) => options)).toEqual([
         expect.objectContaining({
-          folder: 'assets',
-          resource_type: 'auto',
+          public_id: 'assets/photo_123',
           overwrite: true,
           invalidate: true,
         }),
-        expect.any(Function)
-      );
-      expect(destroy).not.toHaveBeenCalled();
-    });
-
-    test('destroys the old asset when the new public_id differs', async () => {
-      mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('old/photo_123');
-
-      await provider.replaceStream(newFile, oldFile, { folder: 'new' });
-
-      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'new/photo_123' } });
-      expect(destroy).toHaveBeenCalledWith('old/photo_123', {
-        resource_type: 'image',
-        invalidate: true,
-      });
-    });
-
-    test('destroys the old asset when the new one has another resource_type', async () => {
-      mockUploadStream('video');
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('assets/photo_123');
-
-      await provider.replaceStream(newFile, oldFile, { folder: 'assets' });
-
-      expect(newFile).toMatchObject({
-        provider_metadata: { public_id: 'assets/photo_123', resource_type: 'video' },
-      });
-      expect(destroy).toHaveBeenCalledWith('assets/photo_123', {
-        resource_type: 'image',
-        invalidate: true,
-      });
-    });
-
-    test('overwrites in place when the public_id is the hash', async () => {
-      const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('photo_123');
-
-      await provider.replace(newFile, oldFile, {
-        public_id: 'other',
-        overwrite: false,
-        invalidate: false,
-      });
-
-      expect(uploadStream).toHaveBeenCalledWith(
-        expect.objectContaining({ public_id: 'photo_123', overwrite: true, invalidate: true }),
-        expect.any(Function)
-      );
-      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'photo_123' } });
-      expect(destroy).not.toHaveBeenCalled();
-    });
-
-    test('ignores a folder on an in-place replace, so the asset does not move', async () => {
-      const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('photo_123');
-
-      await provider.replaceStream(newFile, oldFile, { folder: 'assets' });
-
+        expect.objectContaining({
+          public_id: 'assets/thumbnail_photo_123',
+          overwrite: true,
+          invalidate: true,
+        }),
+      ]);
       expect(uploadStream.mock.calls[0][0]).not.toHaveProperty('folder');
-      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'photo_123' } });
+      expect(main.newFile).toMatchObject({ provider_metadata: { public_id: 'assets/photo_123' } });
+      expect(thumbnail.newFile).toMatchObject({
+        provider_metadata: { public_id: 'assets/thumbnail_photo_123' },
+      });
       expect(destroy).not.toHaveBeenCalled();
+      expect(emitWarning).not.toHaveBeenCalled();
     });
 
-    test('overwrites and invalidates when the file path makes it land on the old public_id', async () => {
+    test('drops the folder of the file path, so the asset does not move', async () => {
       const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('assets/photo_123');
-      newFile.path = 'assets';
-
-      await provider.replaceStream(newFile, oldFile, { overwrite: false, invalidate: false });
-
-      expect(uploadStream).toHaveBeenCalledWith(
-        expect.objectContaining({ folder: 'assets', overwrite: true, invalidate: true }),
-        expect.any(Function)
-      );
-      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'assets/photo_123' } });
-      expect(destroy).not.toHaveBeenCalled();
-    });
-
-    test('ignores the file path on an in-place replace, so the asset does not move', async () => {
-      const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+      const destroy = mockDestroy();
       const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
       const { newFile, oldFile } = createFiles('photo_123');
       newFile.path = 'assets';
@@ -252,25 +196,249 @@ describe('Cloudinary provider', () => {
       expect(uploadStream.mock.calls[0][0]).not.toHaveProperty('folder');
       expect(newFile).toMatchObject({ provider_metadata: { public_id: 'photo_123' } });
       expect(destroy).not.toHaveBeenCalled();
+      expect(emitWarning).not.toHaveBeenCalled();
+    });
+
+    test('applies the other caller options', async () => {
+      const uploadStream = mockUploadStream();
+      mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('assets/photo_123');
+
+      await provider.replace(newFile, oldFile, { tags: ['a'], overwrite: true });
+
+      expect(uploadStream.mock.calls[0][0]).toMatchObject({ tags: ['a'] });
+      expect(emitWarning).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['at the root', 'photo_123'],
+      ['in a folder', 'assets/photo_123'],
+    ])('destroys the old image when a video replaces it %s', async (_where, publicId) => {
+      const uploadStream = mockUploadStream('video');
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles(publicId);
+
+      await provider.replaceStream(newFile, oldFile);
+
+      expect(uploadStream.mock.calls[0][0]).toMatchObject({
+        public_id: publicId,
+        resource_type: 'auto',
+      });
+      expect(newFile).toMatchObject({
+        provider_metadata: { public_id: publicId, resource_type: 'video' },
+      });
+      expect(destroy).toHaveBeenCalledWith(publicId, { resource_type: 'image', invalidate: true });
+    });
+
+    test('treats a stored asset without resource_type as an image', async () => {
+      mockUploadStream('video');
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('photo_123');
+      const legacyOldFile = { ...oldFile, provider_metadata: { public_id: 'photo_123' } };
+
+      await provider.replaceStream(newFile, legacyOldFile);
+
+      expect(destroy).toHaveBeenCalledWith('photo_123', {
+        resource_type: 'image',
+        invalidate: true,
+      });
+    });
+
+    test('keeps an image without stored resource_type in place', async () => {
+      mockUploadStream();
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('photo_123');
+      const legacyOldFile = { ...oldFile, provider_metadata: { public_id: 'photo_123' } };
+
+      await provider.replaceStream(newFile, legacyOldFile);
+
+      expect(destroy).not.toHaveBeenCalled();
+    });
+
+    test('keeps the stored delivery type in place', async () => {
+      const uploadStream = mockUploadStream();
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('assets/photo_123');
+      const privateOldFile = {
+        ...oldFile,
+        provider_metadata: { ...oldFile.provider_metadata, type: 'private' },
+      };
+
+      await provider.replaceStream(newFile, privateOldFile);
+
+      expect(uploadStream.mock.calls[0][0]).toMatchObject({
+        public_id: 'assets/photo_123',
+        type: 'private',
+      });
+      expect(newFile).toMatchObject({ provider_metadata: { type: 'private' } });
+      expect(destroy).not.toHaveBeenCalled();
+    });
+
+    test('destroys the old asset with its stored delivery type when it is another asset', async () => {
+      mockUploadStream('video');
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('photo_123');
+      const privateOldFile = {
+        ...oldFile,
+        provider_metadata: { ...oldFile.provider_metadata, type: 'private' },
+      };
+
+      await provider.replaceStream(newFile, privateOldFile);
+
+      expect(destroy).toHaveBeenCalledWith('photo_123', {
+        resource_type: 'image',
+        type: 'private',
+        invalidate: true,
+      });
+    });
+
+    describe('overridden options', () => {
+      test('warns once per key when the in-place replace overrides it', async () => {
+        const uploadStream = mockUploadStream();
+        mockDestroy();
+        const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+        const options = {
+          public_id: 'other',
+          folder: 'elsewhere',
+          type: 'authenticated',
+          overwrite: false,
+          invalidate: false,
+        } as const;
+
+        const first = createFiles('assets/photo_123');
+        await provider.replaceStream(first.newFile, first.oldFile, options);
+        const second = createFiles('assets/photo_123');
+        await provider.replaceStream(second.newFile, second.oldFile, options);
+
+        expect(uploadStream.mock.calls[0][0]).toMatchObject({
+          public_id: 'assets/photo_123',
+          type: 'upload',
+          overwrite: true,
+          invalidate: true,
+        });
+        expect(uploadStream.mock.calls[0][0]).not.toHaveProperty('folder');
+        const warnings = emitWarning.mock.calls.map(([message]) => message);
+        expect(warnings).toHaveLength(5);
+        for (const key of Object.keys(options)) {
+          expect(warnings).toContainEqual(expect.stringContaining(`"${key}"`));
+        }
+      });
+
+      test('does not warn about options that match the in-place replace', async () => {
+        mockUploadStream();
+        mockDestroy();
+        const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+        const { newFile, oldFile } = createFiles('assets/photo_123');
+
+        await provider.replaceStream(newFile, oldFile, {
+          public_id: 'assets/photo_123',
+          type: 'upload',
+          overwrite: true,
+          invalidate: true,
+        });
+
+        expect(emitWarning).not.toHaveBeenCalled();
+      });
+
+      test('does not warn when the asset is not overwritten in place', async () => {
+        const uploadStream = mockUploadStream();
+        mockDestroy();
+        const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+        const { newFile, oldFile } = createFiles('legacy_name');
+
+        await provider.replaceStream(newFile, oldFile, { folder: 'assets', overwrite: false });
+
+        expect(uploadStream.mock.calls[0][0]).toMatchObject({ folder: 'assets', overwrite: false });
+        expect(emitWarning).not.toHaveBeenCalled();
+      });
+    });
+
+    test('uploads with the caller options and destroys the old asset when its public_id is not the hash', async () => {
+      const uploadStream = mockUploadStream();
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('legacy_name');
+
+      await provider.replaceStream(newFile, oldFile, { folder: 'assets' });
+
+      expect(uploadStream.mock.calls[0][0]).toMatchObject({
+        public_id: 'photo_123',
+        folder: 'assets',
+      });
+      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'assets/photo_123' } });
+      expect(destroy).toHaveBeenCalledWith('legacy_name', {
+        resource_type: 'image',
+        invalidate: true,
+      });
+    });
+
+    test('does not treat a public_id that only ends with the hash as the same asset', async () => {
+      mockUploadStream();
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('other_photo_123');
+
+      await provider.replaceStream(newFile, oldFile);
+
+      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'photo_123' } });
+      expect(destroy).toHaveBeenCalledWith('other_photo_123', expect.anything());
+    });
+
+    test('uploads without destroying when the old file has no provider_metadata', async () => {
+      mockUploadStream();
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('photo_123');
+      const { provider_metadata: _metadata, ...oldFileWithoutMetadata } = oldFile;
+
+      await provider.replaceStream(newFile, oldFileWithoutMetadata);
+
+      expect(newFile).toMatchObject({ provider_metadata: { public_id: 'photo_123' } });
+      expect(destroy).not.toHaveBeenCalled();
+    });
+
+    test('overwrites in place with a chunked upload for large files', async () => {
+      const uploadChunkedStream = mockUploadStream('image', 'upload_chunked_stream');
+      const destroy = mockDestroy();
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('assets/photo_123');
+      newFile.size = 1000 * 99;
+
+      await provider.replaceStream(newFile, oldFile);
+
+      expect(uploadChunkedStream.mock.calls[0][0]).toMatchObject({
+        public_id: 'assets/photo_123',
+        overwrite: true,
+        invalidate: true,
+      });
+      expect(destroy).not.toHaveBeenCalled();
     });
 
     // The upload plugin replaces the main file and its formats in one Promise.all and updates the
     // file row only when all of them resolve, so a failed format must leave every asset in place.
     test('a failed format replace keeps the asset the file row points at', async () => {
-      const stored = new Set(['photo_123', 'thumbnail_photo_123']);
+      const stored = new Set(['assets/photo_123', 'assets/thumbnail_photo_123']);
       vi.spyOn(cloudinary.uploader, 'upload_stream').mockImplementation(
-        ((options: { folder?: string; public_id: string }, callback: UploadCallback) =>
+        ((options: { public_id: string }, callback: UploadCallback) =>
           new Writable({
             write: (_chunk, _encoding, done) => done(),
             final(done) {
-              const publicId = options.folder
-                ? `${options.folder}/${options.public_id}`
-                : options.public_id;
-              if (publicId.endsWith('thumbnail_photo_123')) {
+              if (options.public_id.endsWith('thumbnail_photo_123')) {
                 callback(new Error('network error'), undefined);
               } else {
-                stored.add(publicId);
-                callback(null, { public_id: publicId, resource_type: 'image', secure_url: 'url' });
+                stored.add(options.public_id);
+                callback(null, {
+                  public_id: options.public_id,
+                  resource_type: 'image',
+                  type: 'upload',
+                  secure_url: 'url',
+                });
               }
               done();
             },
@@ -280,172 +448,26 @@ describe('Cloudinary provider', () => {
         result: stored.delete(publicId) ? 'ok' : 'not found',
       })) as unknown as typeof cloudinary.uploader.destroy);
       const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const main = createFiles('photo_123');
-      const thumbnail = createFiles('thumbnail_photo_123');
+      const main = createFiles('assets/photo_123');
+      const thumbnail = createFiles('assets/thumbnail_photo_123');
       thumbnail.newFile.hash = 'thumbnail_photo_123';
-      main.newFile.path = 'assets';
 
       const results = await Promise.allSettled([
-        provider.replaceStream(main.newFile, main.oldFile, { folder: 'assets' }),
-        provider.replaceStream(thumbnail.newFile, thumbnail.oldFile, { folder: 'assets' }),
+        provider.replaceStream(main.newFile, main.oldFile),
+        provider.replaceStream(thumbnail.newFile, thumbnail.oldFile),
       ]);
 
       expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
-      expect(stored).toEqual(new Set(['photo_123', 'thumbnail_photo_123']));
-    });
-
-    test('keeps the stored resource_type when it overwrites in place', async () => {
-      const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('photo_123');
-      oldFile.provider_metadata.resource_type = 'video';
-
-      await provider.replaceStream(newFile, oldFile);
-
-      expect(uploadStream).toHaveBeenCalledWith(
-        expect.objectContaining({ public_id: 'photo_123', resource_type: 'video' }),
-        expect.any(Function)
-      );
-      expect(newFile).toMatchObject({
-        provider_metadata: { public_id: 'photo_123', resource_type: 'video' },
-      });
-      expect(destroy).not.toHaveBeenCalled();
-    });
-
-    test('treats a stored asset without resource_type as an image', async () => {
-      mockUploadStream('video');
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('assets/photo_123');
-      const legacyOldFile = { ...oldFile, provider_metadata: { public_id: 'assets/photo_123' } };
-
-      await provider.replaceStream(newFile, legacyOldFile, { folder: 'assets' });
-
-      expect(destroy).toHaveBeenCalledWith('assets/photo_123', {
-        resource_type: 'image',
-        invalidate: true,
-      });
-    });
-
-    test('keeps an image without stored resource_type in place', async () => {
-      const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('photo_123');
-      const legacyOldFile = { ...oldFile, provider_metadata: { public_id: 'photo_123' } };
-
-      await provider.replaceStream(newFile, legacyOldFile);
-
-      expect(uploadStream.mock.calls[0][0]).toMatchObject({
-        public_id: 'photo_123',
-        resource_type: 'auto',
-      });
-      expect(newFile).toMatchObject({
-        provider_metadata: { public_id: 'photo_123', resource_type: 'image' },
-      });
-      expect(destroy).not.toHaveBeenCalled();
-    });
-
-    test('keeps the stored delivery type when it overwrites in place', async () => {
-      const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('photo_123');
-      const privateOldFile = {
-        ...oldFile,
-        provider_metadata: { ...oldFile.provider_metadata, type: 'private' },
-      };
-
-      await provider.replaceStream(newFile, privateOldFile, { type: 'authenticated' });
-
-      expect(uploadStream.mock.calls[0][0]).toMatchObject({
-        public_id: 'photo_123',
-        type: 'private',
-      });
-      expect(newFile).toMatchObject({ provider_metadata: { type: 'private' } });
-      expect(destroy).not.toHaveBeenCalled();
-    });
-
-    test('destroys the old asset when the new one has another delivery type', async () => {
-      mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('assets/photo_123');
-
-      await provider.replaceStream(newFile, oldFile, { folder: 'assets', type: 'private' });
-
-      expect(newFile).toMatchObject({
-        provider_metadata: { public_id: 'assets/photo_123', type: 'private' },
-      });
-      expect(destroy).toHaveBeenCalledWith('assets/photo_123', {
-        resource_type: 'image',
-        invalidate: true,
-      });
-    });
-
-    test('destroys a moved old asset with its stored delivery type', async () => {
-      mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('old/photo_123');
-      const privateOldFile = {
-        ...oldFile,
-        provider_metadata: { ...oldFile.provider_metadata, type: 'private' },
-      };
-
-      await provider.replaceStream(newFile, privateOldFile, { folder: 'new', type: 'private' });
-
-      expect(destroy).toHaveBeenCalledWith('old/photo_123', {
-        resource_type: 'image',
-        type: 'private',
-        invalidate: true,
-      });
-    });
-
-    test('uploads without destroying when the old file has no provider_metadata', async () => {
-      const uploadStream = mockUploadStream();
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('photo_123');
-      const { provider_metadata: _metadata, ...oldFileWithoutMetadata } = oldFile;
-
-      await provider.replaceStream(newFile, oldFileWithoutMetadata);
-
-      expect(uploadStream).toHaveBeenCalledWith(
-        expect.objectContaining({ public_id: 'photo_123', overwrite: true, invalidate: true }),
-        expect.any(Function)
-      );
-      expect(destroy).not.toHaveBeenCalled();
-    });
-
-    test('overwrites and invalidates with a chunked upload for large files', async () => {
-      const uploadChunkedStream = mockUploadStream('image', 'upload_chunked_stream');
-      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
-      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('assets/photo_123');
-      newFile.size = 1000 * 99;
-
-      await provider.replaceStream(newFile, oldFile, {
-        folder: 'assets',
-        overwrite: false,
-        invalidate: false,
-      });
-
-      expect(uploadChunkedStream).toHaveBeenCalledWith(
-        expect.objectContaining({ folder: 'assets', overwrite: true, invalidate: true }),
-        expect.any(Function)
-      );
-      expect(destroy).not.toHaveBeenCalled();
+      expect(stored).toEqual(new Set(['assets/photo_123', 'assets/thumbnail_photo_123']));
     });
 
     test('rejects when destroying the old asset fails', async () => {
       mockUploadStream();
       vi.spyOn(cloudinary.uploader, 'destroy').mockRejectedValue(new Error('boom'));
       const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
-      const { newFile, oldFile } = createFiles('old/photo_123');
+      const { newFile, oldFile } = createFiles('legacy_name');
 
-      await expect(provider.replaceStream(newFile, oldFile, { folder: 'new' })).rejects.toThrow(
+      await expect(provider.replaceStream(newFile, oldFile)).rejects.toThrow(
         'Error deleting on cloudinary: boom'
       );
     });

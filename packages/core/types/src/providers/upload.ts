@@ -3,10 +3,11 @@
  *
  * The upload plugin `require`s the configured provider module, calls its `init` with the
  * `providerOptions` of the upload config, and checks the result: it throws without `delete`, or
- * without both `upload` and `uploadStream`. It then wraps the contract methods in async functions
- * that default their options argument to the method's `actionOptions` entry (`isPrivate` takes no
- * arguments), so `strapi.plugin('upload').provider` is not the object `init` returns. Members
- * outside the contract keep their signature.
+ * without both `upload` and `uploadStream`. It then wraps each member of the result that is a
+ * function, contract or not, in an async function whose second argument defaults to the method's
+ * `actionOptions` entry, and ignores the other members, so `strapi.plugin('upload').provider` is
+ * not the object `init` returns. `replace` and `replaceStream` take that entry as their third
+ * argument instead. Arguments after the options are forwarded as is.
  *
  * The members use method syntax, so their parameters are checked bivariantly: a provider can
  * declare its own, narrower file and options types, as the published providers do.
@@ -93,11 +94,10 @@ type UploadMethods =
  * one of `upload` and `uploadStream`; the other members are optional, and members outside this
  * contract are allowed. Each method may answer synchronously or with a promise.
  *
- * A contract member that is not a function, such as `undefined`, `null` or `false`, counts as
- * omitted: the plugin falls back on `upload`, or on its own default. Provider-specific members must
- * be enumerable properties of this object: the plugin does not copy non-enumerable members, such
- * as the methods of a class. Data members are not exposed on
- * `strapi.plugin('upload').provider`; methods are read from this object on each call.
+ * Omit the members you do not implement. At runtime the plugin also tolerates a member set to
+ * `undefined`, `null` or `false`: it is not wrapped, so the plugin falls back on `upload`, or on
+ * its own default. Methods are read from this object on each call; contract methods are read
+ * through its prototype too, but provider-specific members must be enumerable properties.
  */
 export type Provider = UploadMethods & {
   /**

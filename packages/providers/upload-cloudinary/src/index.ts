@@ -113,63 +113,85 @@ const providerModule = {
       });
     };
 
-    const replace = async (newFile: File, oldFile: File, customConfig = {}): Promise<void> => {
+    // Options the in-place replace overrides, warned about once per key.
+    const warnedOverrides = new Set<string>();
+    const warnOverride = (key: string, reason: string) => {
+      if (warnedOverrides.has(key)) {
+        return;
+      }
+      warnedOverrides.add(key);
+      process.emitWarning(
+        `The Cloudinary provider ignores the "${key}" replace option: ${reason}. The asset is overwritten in place.`
+      );
+    };
+
+    const replace = async (
+      newFile: File,
+      oldFile: File,
+      customConfig: Partial<UploadApiOptions> = {}
+    ): Promise<void> => {
       const {
         public_id: oldPublicId,
         resource_type: oldResourceType,
         type: oldType,
       } = oldFile.provider_metadata ?? {};
+      // Rows stored before `type` was recorded were uploaded with Cloudinary's default.
+      const oldDeliveryType = (oldType || 'upload') as string;
 
-      // A replace must overwrite the bytes and invalidate the CDN cache wherever the new asset
-      // lands, including on the old public_id through options such as `folder`, where the old
-      // asset is not destroyed below. These flags come after the options so they cannot be
-      // overridden.
-      const replaceConfig = { overwrite: true, invalidate: true };
+      // The upload plugin keeps the hash on a replace, so an old asset stored at the hash, at the
+      // root or in a folder, can be overwritten where it is.
+      const inPlace =
+        typeof oldPublicId === 'string' &&
+        (oldPublicId === newFile.hash || oldPublicId.endsWith(`/${newFile.hash}`));
 
-      // If the public_id is preserved, overwrite in place. `public_id` comes after the options so
-      // it cannot be overridden, `folder` (from the options or `file.path`) is dropped, and the
-      // stored delivery `type` is kept, so the asset never moves. A move would destroy the old asset below before the upload plugin
-      // updates the file row, and a failed sibling format replace would then leave the row on a
-      // destroyed asset. On the other branch `resource_type` stays `auto`, so a type change makes
-      // the new asset a different one and the old asset is destroyed below.
-      if (oldPublicId && newFile.hash === oldPublicId) {
-        await upload(
-          newFile,
-          {
-            ...(oldResourceType ? { resource_type: oldResourceType } : {}),
-            ...customConfig,
-          },
-          {
-            public_id: oldPublicId as string,
-            folder: undefined,
-            ...(oldType ? { type: oldType as string } : {}),
-            ...replaceConfig,
-          }
-        );
+      if (inPlace) {
+        if (customConfig.public_id !== undefined && customConfig.public_id !== oldPublicId) {
+          warnOverride('public_id', 'the asset keeps its public_id');
+        }
+        if (customConfig.folder !== undefined) {
+          warnOverride('folder', 'the asset stays in its folder');
+        }
+        if (customConfig.type !== undefined && customConfig.type !== oldDeliveryType) {
+          warnOverride('type', 'the asset keeps its delivery type');
+        }
+        if (customConfig.overwrite === false) {
+          warnOverride('overwrite', 'a replace overwrites the asset');
+        }
+        if (customConfig.invalidate === false) {
+          warnOverride('invalidate', 'a replace invalidates the CDN cache');
+        }
+
+        // `resource_type` stays `auto`: a file of another type, such as a video over an image,
+        // makes a separate asset under the same public_id, and the old one is destroyed below.
+        await upload(newFile, customConfig, {
+          public_id: oldPublicId,
+          folder: undefined,
+          type: oldDeliveryType,
+          overwrite: true,
+          invalidate: true,
+        });
       } else {
-        await upload(newFile, customConfig, replaceConfig);
+        await upload(newFile, customConfig);
       }
 
       // Cloudinary identifies an asset by its public_id, resource_type and delivery type together.
-      // Options such as `folder` prefix the public_id (`folder/hash`), a new mime can change the
-      // resource_type, and options can set another `type`, so the new asset can land on the old one
-      // or next to it. Destroy the old asset only when it is a different one, or the new asset would
-      // be deleted. Rows stored before `type` was recorded default to Cloudinary's `upload`.
+      // Destroy the old asset only when the new one is a different asset, or the new one would be
+      // deleted.
       const {
         public_id: newPublicId,
         resource_type: newResourceType,
         type: newType,
       } = newFile.provider_metadata ?? {};
-      const oldAssetResourceType = oldResourceType || 'image';
+      const oldAssetResourceType = (oldResourceType || 'image') as string;
       if (
         oldPublicId &&
         (newPublicId !== oldPublicId ||
           newResourceType !== oldAssetResourceType ||
-          (newType || 'upload') !== (oldType || 'upload'))
+          (newType || 'upload') !== oldDeliveryType)
       ) {
         try {
           await cloudinary.uploader.destroy(`${oldPublicId}`, {
-            resource_type: oldAssetResourceType as string,
+            resource_type: oldAssetResourceType,
             ...(oldType ? { type: oldType as string } : {}),
             invalidate: true,
           });
