@@ -1,4 +1,4 @@
-import { cloneDeep, has, isEqual, mapValues, pick, pickBy } from 'lodash';
+import { cloneDeep, has, isEqual, isUndefined, mapValues, omitBy, pick, pickBy } from 'lodash';
 import type { Core, UID, Struct } from '@strapi/types';
 import { createContentType, ContentTypeDefinition } from '../domain/content-type';
 import { warnLateRegistration } from '../utils/late-registration';
@@ -21,15 +21,17 @@ const validateKeySameToSingularName = (contentTypes: ContentTypesInput) => {
 };
 
 /**
- * The attribute keys that the database model reads (see `transformAttribute` and
- * `createColumn` in `@strapi/database`): the column type and options, and the relation, media,
- * component and dynamic zone inputs. App-level keys such as `private`, `required`, `unique` or
- * `visible` are left out: the entity validator and the services read them at runtime.
+ * The attribute keys that the database model reads (see `transformAttribute` and `createTable`
+ * in `@strapi/database`): the column name, type and options, and the relation, media and
+ * component inputs. A dynamic zone's `components` list is left out: its database model is a
+ * `morphToMany` without a target. App-level keys such as `private`, `required`, `unique` or
+ * `visible` are left out too: the entity validator and the services read them at runtime.
  */
 const DATABASE_ATTRIBUTE_KEYS = [
   'type',
   'column',
   'columnType',
+  'columnName',
   'relation',
   'target',
   'inversedBy',
@@ -43,7 +45,6 @@ const DATABASE_ATTRIBUTE_KEYS = [
   'multiple',
   'component',
   'repeatable',
-  'components',
 ];
 
 /**
@@ -59,13 +60,18 @@ const DATABASE_CONTENT_TYPE_KEYS = [
 ];
 
 /**
+ * Picks the keys, leaving out those set to `undefined`: the database reads them as absent.
+ */
+const pickDefined = (value: object, keys: string[]) => omitBy(pick(value, keys), isUndefined);
+
+/**
  * The part of a content type that its database model is built from. It shares nested objects
  * with the content type: clone it before an extend can mutate them.
  */
 const databaseShapeOf = (contentType: Struct.ContentTypeSchema) => ({
-  ...pick(contentType, DATABASE_CONTENT_TYPE_KEYS),
+  ...pickDefined(contentType, DATABASE_CONTENT_TYPE_KEYS),
   attributes: mapValues(contentType.attributes, (attribute) =>
-    pick(attribute, DATABASE_ATTRIBUTE_KEYS)
+    pickDefined(attribute, DATABASE_ATTRIBUTE_KEYS)
   ),
 });
 

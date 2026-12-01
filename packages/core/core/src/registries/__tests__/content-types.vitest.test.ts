@@ -67,6 +67,24 @@ const setTitleColumn = (schema: Struct.ContentTypeSchema) => {
   return schema;
 };
 
+const renameTitleColumn = (schema: Struct.ContentTypeSchema) => {
+  schema.attributes.title = {
+    type: 'string',
+    columnName: 'headline',
+  } as Schema.Attribute.AnyAttribute;
+  return schema;
+};
+
+const addDynamicZoneComponent = (schema: Struct.ContentTypeSchema) => {
+  schema.attributes.blocks = { type: 'dynamiczone', components: ['shared.quote', 'shared.media'] };
+  return schema;
+};
+
+const keepUndefinedIndexes = (schema: Struct.ContentTypeSchema) => {
+  schema.indexes = undefined;
+  return schema;
+};
+
 const addIndex = (schema: Struct.ContentTypeSchema) => {
   schema.indexes = [{ name: 'articles_title_idx', columns: ['title'] }];
   return schema;
@@ -178,6 +196,22 @@ describe('Content types registry', () => {
       expect(strapi.log.warn).not.toHaveBeenCalled();
     });
 
+    test.each([
+      ['adds a component to a dynamic zone', addDynamicZoneComponent],
+      ['sets an absent key to undefined', keepUndefinedIndexes],
+    ])('does not warn on an extend that %s', (_, extendFn) => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+      const article = definition('article');
+      article.schema.attributes.blocks = { type: 'dynamiczone', components: ['shared.quote'] };
+
+      contentTypes.add('api::article', { article });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', extendFn);
+
+      expect(strapi.log.warn).not.toHaveBeenCalled();
+    });
+
     test('does not warn on an extend that changes nothing', () => {
       const strapi = createStrapi();
       const contentTypes = contentTypesRegistry(strapi);
@@ -192,6 +226,7 @@ describe('Content types registry', () => {
     test.each([
       ['an attribute type', makeTitleText],
       ['an attribute column', setTitleColumn],
+      ['an attribute column name', renameTitleColumn],
       ['the indexes', addIndex],
       ['the collection name', renameCollection],
       ['the foreign keys', addForeignKey],
