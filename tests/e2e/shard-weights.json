@@ -3,10 +3,7 @@
     "chromium": {
       "admin/guided-tour.spec.ts": 26,
       "admin/home.spec.ts": 33,
-      "content-manager/cloning.spec.ts": 19,
       "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 11,
-      "content-manager/create-content.spec.ts": 38,
-      "content-manager/date.spec.ts": 21,
       "content-manager/decimal-field-hint.spec.ts": 19,
       "content-manager/edit-view/enumeration-fields.spec.ts": 21,
       "content-manager/history.spec.ts": 1,
@@ -31,10 +28,7 @@
     "webkit": {
       "admin/guided-tour.spec.ts": 44,
       "admin/home.spec.ts": 85,
-      "content-manager/cloning.spec.ts": 36,
       "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 31,
-      "content-manager/create-content.spec.ts": 138,
-      "content-manager/date.spec.ts": 43,
       "content-manager/decimal-field-hint.spec.ts": 37,
       "content-manager/edit-view/enumeration-fields.spec.ts": 46,
       "content-manager/history.spec.ts": 1,
@@ -61,10 +55,7 @@
     "chromium": {
       "admin/guided-tour.spec.ts": 1,
       "admin/home.spec.ts": 43,
-      "content-manager/cloning.spec.ts": 21,
       "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 14,
-      "content-manager/create-content.spec.ts": 47,
-      "content-manager/date.spec.ts": 20,
       "content-manager/decimal-field-hint.spec.ts": 24,
       "content-manager/edit-view/enumeration-fields.spec.ts": 23,
       "content-manager/history.spec.ts": 175,
@@ -96,10 +87,7 @@
     "webkit": {
       "admin/guided-tour.spec.ts": 1,
       "admin/home.spec.ts": 56,
-      "content-manager/cloning.spec.ts": 38,
       "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 31,
-      "content-manager/create-content.spec.ts": 113,
-      "content-manager/date.spec.ts": 26,
       "content-manager/decimal-field-hint.spec.ts": 37,
       "content-manager/edit-view/enumeration-fields.spec.ts": 38,
       "content-manager/history.spec.ts": 286,
