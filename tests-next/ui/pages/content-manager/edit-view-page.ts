@@ -4,6 +4,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { ConfirmDialog, Notifications } from '../../components';
 
+import { DraftRelationsDialog } from './draft-relations-dialog';
+import { DynamicZone } from './dynamic-zone';
 import { localeCode, localeUrl } from './locale-url';
 
 /** Content Manager > an entry: the edit view. */
@@ -69,15 +71,12 @@ export class EditViewPage {
 
   /**
    * Adds an empty component to a dynamic zone, from its picker: `addEmptyComponent(
-   * 'variationBlocks', 'Product', 'variations')`. On a collection type the component's tile opens
-   * a menu: an empty component, or a copy of an existing one.
+   * 'variationBlocks', 'Product', 'variations')`, expanding the category when it is collapsed
+   * (the picker opens with its first one expanded). On a collection type the component's tile
+   * opens a menu: an empty component, or a copy of an existing one.
    */
   async addEmptyComponent(zone: string, category: string, component: string) {
-    await this.page.getByRole('button', { name: `Add a component to ${zone}` }).click();
-    await this.page
-      .getByRole('region', { name: category, exact: true })
-      .getByRole('button', { name: component, exact: true })
-      .click();
+    await new DynamicZone(this.page, zone).openComponentMenu(category, component);
     // Named `Empty component Start with blank fields`.
     await this.page.getByRole('menuitem', { name: 'Empty component' }).click();
   }
@@ -344,5 +343,60 @@ export class EditViewPage {
    */
   tab(name: 'Draft' | 'Published'): Locator {
     return this.page.getByRole('tab', { name });
+  }
+
+  /** A date field of the entry, by its label: a combobox that opens a date picker. */
+  dateField(label: string): Locator {
+    return this.page.getByRole('combobox', { name: label, exact: true });
+  }
+
+  /** An error notification, such as `There are validation errors in your document…`. */
+  errorNotification(text: string | RegExp): Locator {
+    return this.page.getByRole('alert').filter({ hasText: text });
+  }
+
+  /** Waits for an error notification and closes it. */
+  async dismissError(text: string | RegExp) {
+    const item = this.page.getByRole('listitem').filter({ has: this.errorNotification(text) });
+    await expect(item).toBeVisible();
+    await item.getByRole('button', { name: 'Close' }).click();
+    await expect(item).toBeHidden();
+  }
+
+  /** The status of the entry, in the header: `documentStatus('modified')`. */
+  documentStatus(status: 'draft' | 'published' | 'modified'): Locator {
+    return this.page.getByRole('status', { name: status, exact: true });
+  }
+
+  /**
+   * Publishes an entry whose relations point to drafts: Strapi asks first (`1 linked entry is
+   * still in draft…`), and publishes on confirm. Waits for the `Published document` notification.
+   */
+  async publishConfirmingDraftRelations() {
+    await this.publishButton.click();
+    await this.confirmPublish();
+  }
+
+  /** The error under a field of the form: `fieldError('This value is required')`. */
+  fieldError(text: string): Locator {
+    return this.page.getByRole('paragraph').filter({ hasText: text });
+  }
+
+  /** Picks a day of the current month in the date picker of a date field. */
+  async pickDate(label: string, date: Date) {
+    await this.dateField(label).click();
+    const day = date.toLocaleString('en-US', {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    });
+    await this.page.getByRole('gridcell', { name: day }).click();
+  }
+
+  /** Publishes from the open confirmation dialog, and waits for the document to be published. */
+  async confirmPublish() {
+    await new DraftRelationsDialog(this.page).publishButton.click();
+    await new Notifications(this.page).dismiss('Published document');
   }
 }
