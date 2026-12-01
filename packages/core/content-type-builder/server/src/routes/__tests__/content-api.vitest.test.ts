@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as z from 'zod/v4';
 
 import type { Context } from 'koa';
@@ -68,6 +68,9 @@ describe('Content-Type Builder content API route schemas', () => {
       '__proto__',
       'toString',
       'hasOwnProperty',
+      // Dotted paths into a known content type
+      'admin::user.uid',
+      'admin::user.attributes',
     ];
 
     it.each(unknownUids)('lets uid=%s reach the handler', (uid) => {
@@ -76,6 +79,12 @@ describe('Content-Type Builder content API route schemas', () => {
 
     describe('handler', () => {
       const article = { uid: 'api::article.article', kind: 'collectionType', pluginOptions: {} };
+      const user = {
+        uid: 'admin::user',
+        kind: 'collectionType',
+        attributes: {},
+        pluginOptions: {},
+      };
 
       const createContext = (uid: string) =>
         ({ params: { uid }, send: vi.fn() }) as unknown as Context & {
@@ -84,7 +93,11 @@ describe('Content-Type Builder content API route schemas', () => {
 
       beforeEach(() => {
         vi.clearAllMocks();
-        (global as any).strapi = { contentTypes: { [article.uid]: article } };
+        vi.stubGlobal('strapi', { contentTypes: { [article.uid]: article, [user.uid]: user } });
+      });
+
+      afterEach(() => {
+        vi.unstubAllGlobals();
       });
 
       it.each(unknownUids)('answers 404 contentType.notFound for uid=%s', (uid) => {
