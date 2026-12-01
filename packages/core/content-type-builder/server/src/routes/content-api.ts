@@ -139,7 +139,7 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
       handler: 'content-types.getContentType',
       request: {
         params: {
-          // No format check: the handler answers 404 for any uid it does not know, malformed or not
+          // No format check: the handler answers 404 for a uid it does not know, malformed or not
           uid: z.string(),
         },
       },

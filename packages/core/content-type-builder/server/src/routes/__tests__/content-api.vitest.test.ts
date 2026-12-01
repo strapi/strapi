@@ -1,9 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as z from 'zod/v4';
 
+import type { Context } from 'koa';
 import type { Core } from '@strapi/types';
 
+import contentTypesController from '../../controllers/content-types';
 import createRoutes from '../content-api';
+
+const contentTypeService = vi.hoisted(() => ({
+  formatContentType: vi.fn((contentType: { uid: string }) => ({ uid: contentType.uid })),
+}));
+
+vi.mock('../../utils', () => ({
+  getService: vi.fn(() => contentTypeService),
+}));
 
 type RequestSchemas = {
   query?: Record<string, z.ZodType>;
@@ -48,9 +58,51 @@ describe('Content-Type Builder content API route schemas', () => {
       }
     );
 
-    // A malformed uid must reach the handler, which answers 404 contentType.notFound
-    it.each(['unknown', 'api::article', 'not a uid'])('lets uid=%s reach the handler', (uid) => {
+    // The schema does not check the uid format: the handler answers 404 for a uid it does not know
+    const unknownUids = [
+      'unknown',
+      'api::article',
+      'not a uid',
+      // Object.prototype keys
+      'constructor',
+      '__proto__',
+      'toString',
+      'hasOwnProperty',
+    ];
+
+    it.each(unknownUids)('lets uid=%s reach the handler', (uid) => {
       expect(params.safeParse({ uid }).success).toBe(true);
+    });
+
+    describe('handler', () => {
+      const article = { uid: 'api::article.article', kind: 'collectionType', pluginOptions: {} };
+
+      const createContext = (uid: string) =>
+        ({ params: { uid }, send: vi.fn() }) as unknown as Context & {
+          send: ReturnType<typeof vi.fn>;
+        };
+
+      beforeEach(() => {
+        vi.clearAllMocks();
+        (global as any).strapi = { contentTypes: { [article.uid]: article } };
+      });
+
+      it.each(unknownUids)('answers 404 contentType.notFound for uid=%s', (uid) => {
+        const ctx = createContext(uid);
+
+        contentTypesController.getContentType(ctx);
+
+        expect(ctx.send).toHaveBeenCalledWith({ error: 'contentType.notFound' }, 404);
+        expect(contentTypeService.formatContentType).not.toHaveBeenCalled();
+      });
+
+      it('answers the content type for a known uid', () => {
+        const ctx = createContext(article.uid);
+
+        contentTypesController.getContentType(ctx);
+
+        expect(ctx.send).toHaveBeenCalledWith({ data: { uid: article.uid } });
+      });
     });
   });
 });
