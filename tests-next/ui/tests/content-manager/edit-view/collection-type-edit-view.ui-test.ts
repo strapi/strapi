@@ -156,10 +156,10 @@ test.describe('Edit View', () => {
         await expect(entry.publishButton).toBeDisabled();
         await expect(entry.documentActionsButton).not.toBeDisabled();
 
-        await entry.documentActionsButton.click();
+        await entry.openMenu(entry.documentActionsButton);
         await expect(entry.documentAction('Unpublish')).not.toBeDisabled();
         await expect(entry.documentAction('Discard changes')).toBeDisabled();
-        await page.keyboard.press('Escape'); // close the menu since we're not actioning on it atm.
+        await entry.closeMenu(); // close the menu since we're not actioning on it atm.
 
         /**
          * Now we go back to the list view to confirm our new entry has been correctly added to the database.
@@ -313,9 +313,9 @@ test.describe('Edit View', () => {
 
       await entry.publishConfirmingDraftRelations();
 
-      await entry.documentActionsButton.click();
+      await entry.openMenu(entry.documentActionsButton);
       await expect(entry.documentAction('Discard changes')).toBeDisabled();
-      await page.keyboard.press('Escape'); // close the menu since we're not actioning on it atm.
+      await entry.closeMenu(); // close the menu since we're not actioning on it atm.
 
       await entry.textField('title').fill('West Ham vs Richmond AFC');
       await entry.saveAndWait();
@@ -375,7 +375,9 @@ test.describe('Edit View', () => {
       await entry.headerAction('Delete entry (all locales)').click();
       await new ConfirmDialog(page).confirm();
 
-      await new Notifications(page).dismiss('Deleted document');
+      // Not closed: the notification shows while the view goes back to the list, and WebKit
+      // never sees its Close button stable.
+      await expect(entry.notification('Deleted document')).toBeVisible();
 
       /**
        * We're back on the list view and we can asser the document was correctly deleted.

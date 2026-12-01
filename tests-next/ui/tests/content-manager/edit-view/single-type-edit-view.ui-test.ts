@@ -111,10 +111,10 @@ test.describe('Edit View', () => {
       await expect(entry.publishButton).toBeDisabled();
       await expect(entry.documentActionsButton).not.toBeDisabled();
 
-      await entry.documentActionsButton.click();
+      await entry.openMenu(entry.documentActionsButton);
       await expect(entry.documentAction('Unpublish')).not.toBeDisabled();
       await expect(entry.documentAction('Discard changes')).toBeDisabled();
-      await page.keyboard.press('Escape'); // close the menu since we're not actioning on it atm.
+      await entry.closeMenu(); // close the menu since we're not actioning on it atm.
 
       const contentBlock = new BlocksField(page, 'content').editor;
       await contentBlock.click();
@@ -198,9 +198,9 @@ test.describe('Edit View', () => {
 
       await entry.publishAndWait();
 
-      await entry.documentActionsButton.click();
+      await entry.openMenu(entry.documentActionsButton);
       await expect(entry.documentAction('Discard changes')).toBeDisabled();
-      await page.keyboard.press('Escape'); // close the menu since we're not actioning on it atm.
+      await entry.closeMenu(); // close the menu since we're not actioning on it atm.
 
       await entry.textFieldAt('title').fill('International Shop');
       await entry.saveAndWait();
