@@ -1,4 +1,4 @@
-import { has, pickBy } from 'lodash';
+import { cloneDeep, has, isEqual, pick, pickBy } from 'lodash';
 import type { Core, UID, Struct } from '@strapi/types';
 import { createContentType, ContentTypeDefinition } from '../domain/content-type';
 import { warnLateRegistration } from '../utils/late-registration';
@@ -21,11 +21,12 @@ const validateKeySameToSingularName = (contentTypes: ContentTypesInput) => {
 };
 
 /**
- * The schema parts the database models are built from that an extend can change: the attribute
- * names and the indexes. A late extend that leaves them unchanged needs no warning.
+ * The schema parts that the database model is built from (see `transformContentTypesToModels`):
+ * the collection name, each attribute's full definition, the indexes and the foreign keys. A late
+ * extend that leaves them all unchanged needs no warning.
  */
 const databaseShapeOf = (contentType: Struct.ContentTypeSchema) =>
-  JSON.stringify([Object.keys(contentType.attributes).sort(), contentType.indexes ?? []]);
+  cloneDeep(pick(contentType, ['collectionName', 'attributes', 'indexes', 'foreignKeys']));
 
 const contentTypesRegistry = (strapi: Core.Strapi) => {
   const contentTypes: Record<string, Struct.ContentTypeSchema> = {};
@@ -103,15 +104,15 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
 
       if (
         areDatabaseModelsBuilt(strapi) === true &&
-        databaseShapeOf(currentContentType) !== shapeBefore
+        isEqual(databaseShapeOf(currentContentType), shapeBefore) === false
       ) {
         warnLateRegistration(strapi, {
           ...databaseModelsWindow,
           surface: 'content-types.extend',
           key: ctUID,
-          subject: `Attribute or index change made by contentTypes.extend("${ctUID}")`,
+          subject: `Database schema change made by contentTypes.extend("${ctUID}")`,
           effect:
-            'the registry has the changed schema, but the database keeps the previous one, so Strapi applies no column or index change and queries that rely on it fail',
+            'the registry has the changed schema, but the database keeps the previous one, so Strapi applies none of the change to its tables, columns, indexes or foreign keys, and queries that rely on it fail',
         });
       }
 
