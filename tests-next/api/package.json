@@ -10,6 +10,7 @@
   "devDependencies": {
     "@sinonjs/fake-timers": "10.0.2",
     "@strapi/content-releases": "workspace:*",
+    "@strapi/data-transfer": "workspace:*",
     "@strapi/database": "workspace:*",
     "@strapi/tests-shared": "workspace:*",
     "@strapi/types": "workspace:*",
