@@ -149,10 +149,12 @@ const MainNavMenuImpl = ({
   if (readOnly) {
     // 1080px is `theme.breakpoints.large`, where the trigger is a 4rem square too
     return withTooltip(
-      // Focusable, so keyboard users can read the tooltip too
+      // Focusable, so keyboard users can read the tooltip too. The radius rounds the focus ring
+      // like the profile button's
       <div
         tabIndex={0}
         className="flex items-center min-[1080px]:size-10 min-[1080px]:justify-center"
+        style={{ borderRadius: theme.borderRadius }}
       >
         {value}
       </div>

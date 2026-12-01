@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { lightTheme } from '@strapi/design-system';
 import { act, render, screen } from '@tests/utils';
 
 import { MainNav } from '../../../core/apis/MainNav';
@@ -130,6 +131,8 @@ describe('NavMenus', () => {
     await user.tab();
 
     expect((await screen.findAllByRole('tooltip'))[0]).toHaveTextContent('Space: Pebble & Pine');
+    // Its focus ring is rounded like the profile button's
+    expect(document.activeElement).toHaveStyle({ borderRadius: lightTheme.borderRadius });
   });
 
   it('shows the current value in the trigger and its accessible name', async () => {
