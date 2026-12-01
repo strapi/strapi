@@ -6,6 +6,7 @@ const models: Record<string, any> = {
       label: { type: 'string' },
       page: { type: 'relation', relation: 'oneToOne', target: 'api::page.page' },
       pages: { type: 'relation', relation: 'oneToMany', target: 'api::page.page' },
+      morph: { type: 'relation', relation: 'morphToMany' },
       nested: { type: 'component', component: 'default.link', repeatable: true },
     },
   },
@@ -83,6 +84,14 @@ describe('toComparableNonLocalizedData', () => {
     expect(
       toComparableNonLocalizedData(page, { link: { page: target(1, 'home', 'fr') } }, getModel)
     ).not.toEqual(before);
+  });
+
+  it('keeps the type of morph targets', () => {
+    const comparable = (type: string) =>
+      toComparableNonLocalizedData(page, { link: { morph: [{ id: 1, __type: type }] } }, getModel);
+
+    expect(comparable('api::a.a')).toEqual({ link: { morph: [{ id: 1, __type: 'api::a.a' }] } });
+    expect(comparable('api::b.b')).not.toEqual(comparable('api::a.a'));
   });
 
   it('does not change the data it is given', () => {

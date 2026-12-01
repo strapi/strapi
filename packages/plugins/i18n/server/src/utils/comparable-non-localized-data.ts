@@ -8,9 +8,10 @@ const toRelationIdentity = (value: unknown) => {
     return value;
   }
 
-  const { id, documentId, locale } = value as Record<string, unknown>;
+  const { id, documentId, locale, __type } = value as Record<string, unknown>;
+  const identity = documentId === undefined ? { id } : { documentId, locale };
 
-  return documentId === undefined ? { id } : { documentId, locale };
+  return __type === undefined ? identity : { ...identity, __type };
 };
 
 const toComparableEntry = (

@@ -77,8 +77,8 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     await builder.cleanup();
   });
 
-  // en and fr exist, the shared component links en to itself, and both locales are published
-  const createLinkedDocument = async (): Promise<Data.DocumentID> => {
+  // en and fr exist, the shared component links en to itself, and `locale` is published
+  const createLinkedDocument = async (locale = '*'): Promise<Data.DocumentID> => {
     const created = await rq({
       method: 'POST',
       url: CM_URL,
@@ -93,7 +93,7 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
       title: 'en',
       shared: { label: 'Self', page: { connect: [{ documentId, locale: 'en' }] } },
     });
-    await strapi.documents(PAGE_UID).publish({ documentId, locale: '*' });
+    await strapi.documents(PAGE_UID).publish({ documentId, locale });
 
     return documentId;
   };
@@ -159,6 +159,8 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     await updateLocale(documentId, 'en', { title: 'en edited' });
     await waitForNextSecond();
 
+    const frDraftBefore = await getShared(documentId, 'fr', 'draft');
+
     const discarded = await rq({
       method: 'POST',
       url: `${CM_URL}/${documentId}/actions/discard`,
@@ -169,9 +171,32 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     expect(await getStatus(documentId, 'en')).toBe('published');
     expect(await getStatus(documentId, 'fr')).toBe('modified');
 
+    const frDraftAfter = await getShared(documentId, 'fr', 'draft');
+    expect(frDraftAfter.updatedAt).toEqual(frDraftBefore.updatedAt);
+
     const enDraft = await getShared(documentId, 'en', 'draft');
     expect(enDraft.title).toBe('en');
     expect(enDraft.shared.page?.id).toBe(enDraft.id);
+  });
+
+  test('The first publish of a second locale drops the shared self-link (known limit)', async () => {
+    const documentId = await createLinkedDocument('en');
+
+    const enPublished = await getShared(documentId, 'en', 'published');
+    expect(enPublished.shared.page?.id).toBe(enPublished.id);
+
+    const published = await rq({
+      method: 'POST',
+      url: `${CM_URL}/${documentId}/actions/publish`,
+      qs: { locale: 'fr' },
+    });
+    expect(published.statusCode).toBe(200);
+
+    for (const locale of ['en', 'fr']) {
+      const localePublished = await getShared(documentId, locale, 'published');
+      expect(localePublished.shared.label).toBe('Self');
+      expect(localePublished.shared.page).toBeNull();
+    }
   });
 
   test('Publishing through update syncs a pending shared change to the other published locales', async () => {
