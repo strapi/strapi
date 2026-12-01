@@ -273,7 +273,8 @@ export default {
     const sanitizedQuery = await permissionChecker.sanitizedQuery.unpublish(query);
     const { locale } = await getDocumentLocaleAndStatus(body, model);
 
-    const document = await findDocument(sanitizedQuery, model, { locale });
+    // Can not unpublish a document that is not published
+    const document = await findDocument(sanitizedQuery, model, { locale, status: 'published' });
 
     if (!document) {
       return ctx.notFound();
