@@ -78,7 +78,9 @@ import {
   applyAttributeRenamesToSort,
 } from './utils/applyAttributeRenames';
 
-import type { Modules } from '@strapi/types';
+import type { MutateSelectionLabelArgs } from '../../constants/hooks';
+import type { Document } from '../../hooks/useDocument';
+import type { Modules, UID } from '@strapi/types';
 
 const { INJECT_COLUMN_IN_TABLE } = HOOKS;
 const NON_LINKABLE_TYPES = new Set(['media', 'relation', 'component', 'dynamiczone']);
@@ -841,7 +843,11 @@ const ActionsCell = styled(Table.Cell)`
  * -----------------------------------------------------------------------------------------------*/
 
 const TableActionsBar = () => {
+  const { formatMessage } = useIntl();
+  const { model } = useDoc();
+  const runHookWaterfall = useStrapiApp('TableActionsBar', (state) => state.runHookWaterfall);
   const selectRow = useTable('TableActionsBar', (state) => state.selectRow);
+  const selectedRows = useTable('TableActionsBar', (state) => state.selectedRows) as Document[];
   const [{ query }] = useQueryParams<{ plugins: { i18n: { locale: string } } }>();
   const locale = query?.plugins?.i18n?.locale;
   const prevLocale = usePrev(locale);
@@ -853,8 +859,27 @@ const TableActionsBar = () => {
     }
   }, [selectRow, prevLocale, locale]);
 
+  const label = React.useMemo(() => {
+    if (selectedRows.length === 0) return undefined;
+
+    const defaultLabel = formatMessage(
+      {
+        id: 'content-manager.components.TableDelete.label',
+        defaultMessage: '{number, plural, one {# row} other {# rows}} selected',
+      },
+      { number: selectedRows.length }
+    );
+
+    return runHookWaterfall<MutateSelectionLabelArgs>(HOOKS.MUTATE_SELECTION_LABEL, {
+      label: defaultLabel,
+      documents: selectedRows,
+      // From the URL
+      model: model as UID.ContentType,
+    }).label;
+  }, [selectedRows, model, formatMessage, runHookWaterfall]);
+
   return (
-    <Table.ActionBar>
+    <Table.ActionBar label={label}>
       <BulkActionsRenderer />
     </Table.ActionBar>
   );
@@ -933,4 +958,4 @@ const ProtectedListViewPage = () => {
   );
 };
 
-export { ListViewPage, ProtectedListViewPage };
+export { ListViewPage, ProtectedListViewPage, TableActionsBar };
