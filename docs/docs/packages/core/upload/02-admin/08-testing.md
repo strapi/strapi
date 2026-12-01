@@ -7,7 +7,6 @@ tags:
   - e2e
 status: draft
 review_notes:
-  - The e2e section moved to the ui suite (CMS-1976). Its commands for the ui suite were run; check the CI job names once the `e2e_media_library` job is removed.
   - The legacy suite's local command was checked against the runner source but not run. Run it, then remove this note and the status.
 ---
 

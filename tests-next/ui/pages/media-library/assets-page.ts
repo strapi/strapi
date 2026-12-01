@@ -326,6 +326,22 @@ export class AssetsPage {
     await (await chooser).setFiles(files);
   }
 
+  /**
+   * Resolves once `count` files have been uploaded. The page uploads one file per request, one
+   * after the other, so a large batch takes as long as the server needs: start this before the
+   * upload and await it before checking the dialog.
+   */
+  uploadResponses(count: number) {
+    let uploaded = 0;
+    return this.page.waitForResponse((response) => {
+      const request = response.request();
+      if (request.method() === 'POST' && response.url().split('?')[0].endsWith('/upload/files')) {
+        uploaded += 1;
+      }
+      return uploaded === count;
+    });
+  }
+
   /** New > File upload from URL, then the URLs (one per line). */
   async uploadFromUrl(urls: string | string[]) {
     await this.openNewMenu();
@@ -569,9 +585,43 @@ export class AssetsPage {
     return { x, y };
   }
 
+  /**
+   * Moves the dragged item onto `target`, then settles the pointer there. dnd-kit picks the drop
+   * target from its `over` state, which it sets in an effect one render after the move. A release
+   * sent before that render drops on the previous target (seen in WebKit on Linux CI: a sidebar
+   * row is small, so the previous target is "none" and the drag is cancelled). So: wait for the
+   * drag preview to reach the pointer, move once more inside the target, and wait again. React
+   * flushes the pending `over` update before it renders that second move.
+   */
   private async pointAt(target: Locator, steps = 12) {
     const { x, y } = await this.centre(target);
-    await this.page.mouse.move(x, y, { steps });
+    await this.page.mouse.move(x - 2, y, { steps });
+    await this.expectDragPreviewAt(x - 2, y);
+    await this.page.mouse.move(x, y);
+    await this.expectDragPreviewAt(x, y);
+  }
+
+  /**
+   * The drag preview is centred on the pointer (`snapCenterToCursor`) once dnd-kit has rendered the
+   * move. Reads the box without waiting for the preview, so a cancelled drag fails here.
+   */
+  private async expectDragPreviewAt(x: number, y: number) {
+    await expect
+      .poll(() =>
+        this.dragOverlayChip.evaluateAll(
+          (chips, pointer) => {
+            const box = chips[0]?.getBoundingClientRect();
+            return box
+              ? Math.max(
+                  Math.abs(box.x + box.width / 2 - pointer.x),
+                  Math.abs(box.y + box.height / 2 - pointer.y)
+                )
+              : Infinity;
+          },
+          { x, y }
+        )
+      )
+      .toBeLessThan(1);
   }
 
   private async centre(locator: Locator) {

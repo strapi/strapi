@@ -1,4 +1,4 @@
-// Stays in the legacy suite: it needs the server started with USE_LEGACY_MEDIA_LIBRARY=true (per-spec server config), which the ui suite can't set yet. CMS-1978 (ctb project) will move it.
+// Stays in the legacy suite: it needs the server started with USE_LEGACY_MEDIA_LIBRARY=true, until the ui suite can set server flags per spec.
 import { test, expect } from '../../../../fixtures';
 import path from 'path';
 

@@ -144,7 +144,9 @@ test.describe('Media Library - Journey 2: Organize my library', () => {
     await test.step('I scroll through a large library', async () => {
       // Enough assets to exceed the 20-item page size regardless of what the
       // base seed already holds.
+      const uploaded = assets.uploadResponses(22);
       await assets.uploadWithFilePicker(Array(22).fill(UPLOADS.image));
+      await uploaded;
       await assets.uploadProgress.complete();
 
       await assets.switchToTableView();
