@@ -100,6 +100,16 @@ describe('Document Service discardDraft', () => {
         expect.objectContaining({ title: 'Published', publishedAt: 'set' }),
       ]);
     });
+
+    test('returns no entries when no version matches', async () => {
+      const documentId: Data.DocumentID = 'unknowndocument0000000000';
+
+      await expect(discardDraft(NOTE_UID, { documentId })).resolves.toEqual({
+        documentId,
+        entries: [],
+      });
+      expect(await rowsOf(NOTE_UID, documentId)).toEqual([]);
+    });
   });
 
   describe('a localized document', () => {
