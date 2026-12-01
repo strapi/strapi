@@ -17,11 +17,11 @@ export class EmailRouteValidator {
   get sendEmailInput() {
     return z
       .object({
-        from: z.string().optional(),
+        from: this.address.optional(),
         to: this.recipients,
         cc: this.recipients.optional(),
         bcc: this.recipients.optional(),
-        replyTo: z.string().optional(),
+        replyTo: this.recipients.optional(),
         // Optional: template sends (e.g. `templateId`) and html-only sends omit them.
         subject: z.string().optional(),
         text: z.string().optional(),
@@ -31,18 +31,25 @@ export class EmailRouteValidator {
   }
 
   /**
-   * One recipient or a list of recipients, as providers pass them to their client:
-   * an address string, or an address object (`{ name, address }` for nodemailer,
-   * `{ name, email }` for SendGrid).
+   * One address, as providers pass it to their client: an address string, or an address object
+   * (`{ name, address }` for nodemailer, `{ name, email }` for SendGrid). Address objects keep
+   * unknown keys, like the body itself.
+   */
+  get address() {
+    return z.union([
+      z.string(),
+      z.looseObject({ name: z.string().optional(), address: z.string() }),
+      z.looseObject({ name: z.string().optional(), email: z.string() }),
+    ]);
+  }
+
+  /**
+   * One address or a list of addresses.
    */
   get recipients() {
-    const recipient = z.union([
-      z.string(),
-      z.object({ name: z.string().optional(), address: z.string() }),
-      z.object({ name: z.string().optional(), email: z.string() }),
-    ]);
+    const address = this.address;
 
-    return z.union([...recipient.options, z.array(recipient)]);
+    return z.union([...address.options, z.array(address)]);
   }
 
   get emailResponse() {
