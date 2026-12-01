@@ -402,7 +402,7 @@ describeIfFeature('cms-content-releases', getServer, 'Content Releases API', () 
       createEntry(productUID, { name: 'Invalid Product' }),
     ]);
 
-    invalidEntries = await Promise.all([createEntry(productUID, { name: 'Invalid Product' })]);
+    invalidEntries = [await createEntry(productUID, { name: 'Invalid Product' })];
   });
 
   beforeEach(async () => {
