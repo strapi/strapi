@@ -836,7 +836,6 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     // A draft without a published version has nothing to be restored from. Discarding it would
     // delete the document (or the locale) instead of resetting it, so refuse when no requested
     // locale has a published version, and keep the draft-only locales of a multi-locale call.
-    // A call that matches no version at all still returns no entries.
     const isLocalized = strapi.localization.isLocalizedContentType(contentType);
 
     if (versionsToDraft.length === 0 && drafts.length > 0) {
@@ -846,7 +845,6 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         throw new errors.ValidationError(message);
       }
 
-      // Other locales of the document can be published: name the requested ones
       const locales: string[] = [...new Set<string>(drafts.map((draft) => draft.locale))].sort();
       throw new errors.ValidationError(`${message} in ${locales.join(', ')}`, { locales });
     }
