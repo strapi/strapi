@@ -74,7 +74,7 @@ const queryBoolean = (schema: z.ZodBoolean) => {
   }, schema);
 };
 
-const NUMERIC_PAGINATION_MEMBERS = ['page', 'pageSize', 'start', 'limit'];
+const NUMERIC_PAGINATION_MEMBERS = new Set(['page', 'pageSize', 'start', 'limit']);
 
 /**
  * A value is empty when the query string has the key but no value: `''` for `?pagination[start]=`,
@@ -103,9 +103,7 @@ const omitEmptyPagination = (value: unknown) => {
 
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>).filter(([key, member]) => {
-      return (
-        NUMERIC_PAGINATION_MEMBERS.includes(key) === false || isEmptyQueryValue(member) === false
-      );
+      return NUMERIC_PAGINATION_MEMBERS.has(key) === false || isEmptyQueryValue(member) === false;
     })
   );
 };
