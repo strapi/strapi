@@ -436,7 +436,7 @@ describe('Upload plugin register', () => {
       expect(provider.replaceStream).toBeUndefined();
     });
 
-    test('keeps provider-specific methods and properties untouched', async () => {
+    test('keeps provider-specific methods untouched', async () => {
       const providerConfig = { bucket: 'b' };
       const uploadIfMatch = jest.fn();
       const getProviderConfig = jest.fn().mockReturnValue(providerConfig);
@@ -454,7 +454,8 @@ describe('Upload plugin register', () => {
 
       expect(provider.getProviderConfig()).toBe(providerConfig);
       expect(getProviderConfig.mock.contexts[0]).toBe(instance);
-      expect(provider.version).toBe(2);
+      // Data members are not exposed: a copy taken at register would go stale.
+      expect(provider.version).toBeUndefined();
 
       // Helpers get exactly the arguments they are called with: no actionOptions, no cut-off.
       await provider.uploadIfMatch(file);
@@ -463,6 +464,37 @@ describe('Upload plugin register', () => {
 
       await provider.uploadIfMatch(file, oldFile, 'etag');
       expect(uploadIfMatch).toHaveBeenLastCalledWith(file, oldFile, 'etag');
+    });
+
+    test('calls the method the provider holds at call time, not the one it had at register', async () => {
+      const instance: Record<string, unknown> = {
+        upload: jest.fn(),
+        delete: jest.fn(),
+        replace: jest.fn(),
+        isPrivate: () => false,
+        helper: jest.fn(),
+      };
+      const provider = await registerWithProvider(instance, {
+        upload: { fromUpload: true },
+        replace: { fromReplace: true },
+      });
+
+      const late = {
+        upload: jest.fn(),
+        replace: jest.fn(),
+        isPrivate: jest.fn().mockReturnValue(true),
+        helper: jest.fn().mockReturnValue('late'),
+      };
+      Object.assign(instance, late);
+
+      await provider.upload(file);
+      expect(late.upload).toHaveBeenCalledWith(file, { fromUpload: true });
+      expect(late.upload.mock.contexts[0]).toBe(instance);
+      await provider.replace(file, oldFile);
+      expect(late.replace).toHaveBeenCalledWith(file, oldFile, { fromReplace: true });
+      await expect(provider.isPrivate()).resolves.toBe(true);
+      expect(provider.helper(file)).toBe('late');
+      expect(late.helper.mock.contexts[0]).toBe(instance);
     });
 
     test('provider methods calling this.upload get the raw method, without actionOptions', async () => {

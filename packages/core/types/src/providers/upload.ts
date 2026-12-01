@@ -96,7 +96,8 @@ type UploadMethods =
  * A contract member that is not a function, such as `undefined`, `null` or `false`, counts as
  * omitted: the plugin falls back on `upload`, or on its own default. Provider-specific members must
  * be enumerable properties of this object: the plugin does not copy non-enumerable members, such
- * as the methods of a class.
+ * as the methods of a class. Data members are not exposed on
+ * `strapi.plugin('upload').provider`; methods are read from this object on each call.
  */
 export type Provider = UploadMethods & {
   /**

@@ -136,48 +136,44 @@ const createProvider = (config: Config) => {
 // `this.upload(file)` inside the provider does not receive `actionOptions`.
 const TWO_ARG_METHODS = ['upload', 'uploadStream', 'delete', 'checkFileSize', 'getSignedUrl'];
 const THREE_ARG_METHODS = ['replace', 'replaceStream'];
-const CONTRACT_METHODS = new Set([...TWO_ARG_METHODS, ...THREE_ARG_METHODS, 'isPrivate', 'extend']);
 
 const wrapWithActionOptions = (
   providerInstance: Record<string, unknown>,
   actionOptions: Config['actionOptions']
 ) => {
-  // A contract method declared with a non-function value (e.g. `uploadStream: undefined`,
-  // `isPrivate: false`, `getSignedUrl: null`) must stay missing, so callers fall back on `upload`
-  // and the base provider defaults still apply. Other members set to `undefined` are dropped too;
-  // other data members (e.g. `version: 2`) are kept.
-  const definedMembers = _.omitBy(
-    providerInstance,
-    (value, key) =>
-      value === undefined || (CONTRACT_METHODS.has(key) && typeof value !== 'function')
+  // Which members exist is decided here, at register; the member itself is read on each call, so
+  // a provider that reassigns one of its methods after `init` gets the new one called.
+  const call = (name: string, args: unknown[]) =>
+    (providerInstance[name] as (...args: unknown[]) => unknown).apply(providerInstance, args);
+  const implementsMethod = (name: string) => typeof providerInstance[name] === 'function';
+
+  // Only members that are functions are exposed, as on `develop`. A contract method declared with a
+  // non-function value (e.g. `uploadStream: undefined`, `isPrivate: false`) stays missing, so
+  // callers fall back on `upload` and the base provider defaults still apply. Data members (e.g.
+  // `version: 2`) are dropped: a copy taken here would go stale when the provider updates them.
+  const wrapped: Record<string, unknown> = _.mapValues(
+    _.pickBy(providerInstance, (value) => typeof value === 'function'),
+    (_method, name) =>
+      (...args: unknown[]) =>
+        call(name, args)
   );
-  const wrapped: Record<string, unknown> = _.mapValues(definedMembers, (value) =>
-    typeof value === 'function' ? value.bind(providerInstance) : value
-  );
-  const methodOf = (name: string) => {
-    const method = providerInstance[name];
-    return typeof method === 'function' ? (method as (...args: unknown[]) => unknown) : undefined;
-  };
 
   for (const name of TWO_ARG_METHODS) {
-    const method = methodOf(name);
-    if (method) {
+    if (implementsMethod(name)) {
       wrapped[name] = async (file: File, options = actionOptions[name]) =>
-        method.call(providerInstance, file, options);
+        call(name, [file, options]);
     }
   }
 
   for (const name of THREE_ARG_METHODS) {
-    const method = methodOf(name);
-    if (method) {
+    if (implementsMethod(name)) {
       wrapped[name] = async (newFile: File, oldFile: File, options = actionOptions[name]) =>
-        method.call(providerInstance, newFile, oldFile, options);
+        call(name, [newFile, oldFile, options]);
     }
   }
 
-  const isPrivate = methodOf('isPrivate');
-  if (isPrivate) {
-    wrapped.isPrivate = async () => isPrivate.call(providerInstance);
+  if (implementsMethod('isPrivate')) {
+    wrapped.isPrivate = async () => call('isPrivate', []);
   }
 
   return wrapped;
