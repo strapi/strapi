@@ -28,9 +28,20 @@ const menuLogo = {
   provider: 'local',
 };
 
+interface ProjectSettingsLogo {
+  url?: string;
+  provider?: string;
+  __transferBuffer?: string;
+}
+
+interface ProjectSettings {
+  menuLogo: ProjectSettingsLogo;
+  authLogo: ProjectSettingsLogo | null;
+}
+
 interface ConfigurationItem {
   type: string;
-  value: { key?: string; value?: any };
+  value: { key?: string; value?: unknown };
 }
 
 let ctx: TestApp;
@@ -46,7 +57,7 @@ const getPersistedProjectSettings = async () => {
     where: { key: PROJECT_SETTINGS_KEY },
   });
 
-  return JSON.parse(row.value);
+  return JSON.parse(row.value) as ProjectSettings;
 };
 
 const deleteProjectSettingsRow = () =>
@@ -91,10 +102,9 @@ describe('Data transfer | admin project-settings logos', () => {
     const projectSettings = findProjectSettings(items);
 
     expect(projectSettings).toBeDefined();
-    expect(projectSettings?.value.value.menuLogo.__transferBuffer).toBe(
-      menuLogoBytes.toString('base64')
-    );
-    expect(projectSettings?.value.value.authLogo).toBeNull();
+    const settings = projectSettings?.value.value as ProjectSettings;
+    expect(settings.menuLogo.__transferBuffer).toBe(menuLogoBytes.toString('base64'));
+    expect(settings.authLogo).toBeNull();
   });
 
   test('restore re-uploads the logo through the upload provider and strips the transfer buffer', async () => {
