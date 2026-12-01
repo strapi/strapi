@@ -457,13 +457,15 @@ const RelationModalRenderer = (props: RelationModalRendererProps) => {
  * RelationModal
  * -----------------------------------------------------------------------------------------------*/
 /**
- * Whether two metas point to the same document and locale. Compared by identity, not by URL:
- * the page URL and a rebuilt one can differ in param order and encoding.
+ * Whether two metas point to the same document, locale and status. Compared by identity, not by
+ * URL: the page URL and a rebuilt one can differ in param order and encoding. No status means the
+ * draft, as the API serves it: the page's Published tab is not the draft the modal shows.
  */
 const isSameDocument = (a: DocumentMeta, b: DocumentMeta) =>
   a.model === b.model &&
   a.documentId === b.documentId &&
-  (a.params?.locale ?? null) === (b.params?.locale ?? null);
+  (a.params?.locale ?? null) === (b.params?.locale ?? null) &&
+  (a.params?.status ?? 'draft') === (b.params?.status ?? 'draft');
 
 const generateCreateUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
   return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${getRelationQueryString(currentDocumentMeta, plugins)}`;

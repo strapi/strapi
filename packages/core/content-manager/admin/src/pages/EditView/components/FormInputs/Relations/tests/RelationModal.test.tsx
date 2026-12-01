@@ -549,6 +549,17 @@ describe('isSameDocument', () => {
     );
   });
 
+  it('treats no status as the draft, the version the modal shows', () => {
+    const withoutStatus = { ...root, params: { locale: 'en' } };
+
+    expect(
+      isSameDocument(withoutStatus, { ...root, params: { locale: 'en', status: 'draft' } })
+    ).toBe(true);
+    expect(
+      isSameDocument(withoutStatus, { ...root, params: { locale: 'en', status: 'published' } })
+    ).toBe(false);
+  });
+
   it('does not match another locale, document or model', () => {
     expect(isSameDocument({ ...root, params: { locale: 'fr' } }, root)).toBe(false);
     expect(isSameDocument({ ...root, documentId: 'def' }, root)).toBe(false);
@@ -574,6 +585,19 @@ describe('getGoToEntryUrl', () => {
         plugins,
       })
     ).toBeNull();
+  });
+
+  it("leads to the draft from the page's Published tab, as the modal shows the draft", () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: root,
+        rootDocumentMeta: { ...root, params: { locale: 'en', status: 'published' } },
+        isCreating: false,
+        plugins,
+      })
+    ).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en&plugins[spaces][space]=fr'
+    );
   });
 
   it('leads to another document, even one whose id starts like the page one', () => {
