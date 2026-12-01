@@ -42,6 +42,7 @@ const page = {
   draftAndPublish: true,
   attributes: {
     title: { type: 'string' },
+    related: { type: 'relation', relation: 'oneToMany', target: PAGE_UID },
     link: { type: 'component', repeatable: false, component: 'default.page-link' },
     links: { type: 'component', repeatable: true, component: 'default.page-link' },
     blocks: {
@@ -95,6 +96,86 @@ const runAction = async (documentId: Data.DocumentID, action: 'publish' | 'disca
 
 const getPage = (documentId: Data.DocumentID, status: 'draft' | 'published') =>
   strapi.documents(PAGE_UID).findOne({ documentId, status, populate });
+
+// Each list mixes self-links with links to another page and empty instances
+const mixedComponents = (home: Data.DocumentID, other: Data.DocumentID) => ({
+  links: [
+    { label: 'empty' },
+    { label: 'other', page: { connect: [{ documentId: other }] } },
+    { label: 'self', page: { connect: [{ documentId: home }] } },
+  ],
+  blocks: [
+    {
+      __component: 'default.page-link',
+      label: 'dz other',
+      page: { connect: [{ documentId: other }] },
+    },
+    {
+      __component: 'default.page-link',
+      label: 'dz self',
+      page: { connect: [{ documentId: home }] },
+    },
+    {
+      __component: 'default.page-section',
+      title: 'section',
+      links: [
+        { label: 'nested other', page: { connect: [{ documentId: other }] } },
+        { label: 'nested self', page: { connect: [{ documentId: home }] } },
+      ],
+    },
+  ],
+});
+
+// Each instance keeps its own target: a swap would move the self-link to another item
+const expectMixedComponents = (entry: any, otherId: Data.ID) => {
+  expect(entry.links.map((link: any) => link.label)).toEqual(['empty', 'other', 'self']);
+  expect(entry.links[0].page).toBeNull();
+  expect(entry.links[1].page?.id).toBe(otherId);
+  expect(entry.links[2].page?.id).toBe(entry.id);
+  expect(entry.blocks.map((block: any) => block.label ?? block.title)).toEqual([
+    'dz other',
+    'dz self',
+    'section',
+  ]);
+  expect(entry.blocks[0].page?.id).toBe(otherId);
+  expect(entry.blocks[1].page?.id).toBe(entry.id);
+  expect(entry.blocks[2].links[0].page?.id).toBe(otherId);
+  expect(entry.blocks[2].links[1].page?.id).toBe(entry.id);
+};
+
+const getRelatedIds = async (documentId: Data.DocumentID, status: 'draft' | 'published') => {
+  const entry = await strapi
+    .documents(PAGE_UID)
+    .findOne({ documentId, status, populate: ['related'] });
+
+  return { id: entry.id, related: entry.related.map((relation: any) => relation.id) };
+};
+
+// A raw id connect (or data left by older versions) can link one version of an entry to the
+// other version of the same entry
+const linkVersions = async (
+  documentId: Data.DocumentID,
+  from: 'draft' | 'published',
+  to: 'draft' | 'published'
+) => {
+  const source = await getPage(documentId, from);
+  const target = await getPage(documentId, to);
+  const { joinTable } = strapi.db.metadata.get(PAGE_UID).attributes.related;
+
+  await strapi.db.getConnection(joinTable.name).insert({
+    [joinTable.joinColumn.name]: source.id,
+    [joinTable.inverseJoinColumn.name]: target.id,
+  });
+};
+
+const createPublishedSelfRelatedPage = async () => {
+  const home = await createPage('Home');
+  await updatePage(home, { title: 'Home', related: { connect: [{ documentId: home }] } });
+  await runAction(home, 'publish');
+  await updatePage(home, { title: 'Home - edited' });
+
+  return home;
+};
 
 const toDocumentIds = (relations: Array<{ documentId: Data.DocumentID }> = []) =>
   relations.map((relation) => relation.documentId);
@@ -155,38 +236,31 @@ describe('CM API - Self-referential relations inside components with Draft & Pub
     await runAction(other, 'publish');
 
     const home = await createPage('Home');
-
-    await updatePage(home, {
-      title: 'Home',
-      links: [
-        { label: 'empty' },
-        { label: 'other', page: { connect: [{ documentId: other }] } },
-        { label: 'self', page: { connect: [{ documentId: home }] } },
-      ],
-      blocks: [
-        {
-          __component: 'default.page-link',
-          label: 'dz',
-          page: { connect: [{ documentId: home }] },
-        },
-        {
-          __component: 'default.page-section',
-          title: 'section',
-          links: [{ label: 'nested', page: { connect: [{ documentId: home }] } }],
-        },
-      ],
-    });
+    await updatePage(home, { title: 'Home', ...mixedComponents(home, other) });
 
     await runAction(home, 'publish');
 
-    const published = await getPage(home, 'published');
-    // Each instance keeps its own target: a swap would move the self-relation to another item
-    expect(published.links.map((link: any) => link.label)).toEqual(['empty', 'other', 'self']);
-    expect(published.links[0].page).toBeNull();
-    expect(published.links[1].page?.documentId).toBe(other);
-    expect(published.links[2].page?.id).toBe(published.id);
-    expect(published.blocks[0].page?.id).toBe(published.id);
-    expect(published.blocks[1].links[0].page?.id).toBe(published.id);
+    const otherPublished = await getPage(other, 'published');
+    expectMixedComponents(await getPage(home, 'published'), otherPublished.id);
+  });
+
+  test('Repeatable, dynamic zone and nested component self-relations are kept on discard draft', async () => {
+    const other = await createPage('Other');
+    await runAction(other, 'publish');
+
+    const home = await createPage('Home');
+    await updatePage(home, { title: 'Home', ...mixedComponents(home, other) });
+    await runAction(home, 'publish');
+
+    await updatePage(home, { title: 'Home - edited', links: [], blocks: [] });
+
+    await runAction(home, 'discard');
+
+    const draft = await getPage(home, 'draft');
+    expect(draft.title).toBe('Home');
+
+    const otherDraft = await getPage(other, 'draft');
+    expectMixedComponents(draft, otherDraft.id);
   });
 
   test('Order of a to-many component relation mixing self and other entries is kept on publish', async () => {
@@ -356,4 +430,23 @@ describe('CM API - Self-referential relations inside components with Draft & Pub
     // The discard response includes the restored relations
     expect(toDocumentIds(entries[0].link.pages)).toEqual([other, home, another]);
   });
+
+  test.each([
+    ['publish', 'draft', 'published'],
+    ['publish', 'published', 'draft'],
+    ['discard', 'published', 'draft'],
+    ['discard', 'draft', 'published'],
+  ] as const)(
+    'A content-type self-relation is kept on %s when the %s version also links to the %s version',
+    async (action, from, to) => {
+      const home = await createPublishedSelfRelatedPage();
+      await linkVersions(home, from, to);
+
+      await runAction(home, action);
+
+      // The version written by the action links to itself only
+      const written = await getRelatedIds(home, action === 'publish' ? 'published' : 'draft');
+      expect(written.related).toEqual([written.id]);
+    }
+  );
 });

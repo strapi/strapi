@@ -32,6 +32,7 @@ const page = {
   pluginOptions: { i18n: { localized: true } },
   attributes: {
     title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+    sharedText: { type: 'string', pluginOptions: { i18n: { localized: false } } },
     shared: {
       type: 'component',
       repeatable: false,
@@ -76,7 +77,8 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     await builder.cleanup();
   });
 
-  test('Publishing one locale keeps the pending draft edits of another locale visible', async () => {
+  // en and fr exist, the shared component links en to itself, and both locales are published
+  const createLinkedDocument = async (): Promise<Data.DocumentID> => {
     const created = await rq({
       method: 'POST',
       url: CM_URL,
@@ -93,6 +95,40 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     });
     await strapi.documents(PAGE_UID).publish({ documentId, locale: '*' });
 
+    return documentId;
+  };
+
+  const getShared = async (
+    documentId: Data.DocumentID,
+    locale: string,
+    status: 'draft' | 'published'
+  ) =>
+    strapi.documents(PAGE_UID).findOne({
+      documentId,
+      locale,
+      status,
+      populate: { shared: { populate: ['page'] } },
+    });
+
+  const getStatus = async (documentId: Data.DocumentID, locale: string) => {
+    const res = await rq({ method: 'GET', url: `${CM_URL}/${documentId}`, qs: { locale } });
+
+    return res.body.data.status;
+  };
+
+  test('Publishing every locale links each published locale to its own row', async () => {
+    const documentId = await createLinkedDocument();
+
+    for (const locale of ['en', 'fr']) {
+      const published = await getShared(documentId, locale, 'published');
+      expect(published.shared.page?.id).toBe(published.id);
+      expect(published.shared.page?.locale).toBe(locale);
+    }
+  });
+
+  test('Publishing one locale keeps the pending draft edits of another locale visible', async () => {
+    const documentId = await createLinkedDocument();
+
     await waitForNextSecond();
     await updateLocale(documentId, 'fr', { title: 'fr edited' });
     await waitForNextSecond();
@@ -108,13 +144,72 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     expect(fr.body.data.title).toBe('fr edited');
     expect(fr.body.data.status).toBe('modified');
 
-    // The self-relation is still kept on the published entry
-    const enPublished = await strapi.documents(PAGE_UID).findOne({
+    // Each published locale still links to its own row
+    for (const locale of ['en', 'fr']) {
+      const localePublished = await getShared(documentId, locale, 'published');
+      expect(localePublished.shared.page?.id).toBe(localePublished.id);
+    }
+  });
+
+  test('Discarding one locale keeps the pending draft edits of another locale visible', async () => {
+    const documentId = await createLinkedDocument();
+
+    await waitForNextSecond();
+    await updateLocale(documentId, 'fr', { title: 'fr edited' });
+    await updateLocale(documentId, 'en', { title: 'en edited' });
+    await waitForNextSecond();
+
+    const discarded = await rq({
+      method: 'POST',
+      url: `${CM_URL}/${documentId}/actions/discard`,
+      qs: { locale: 'en' },
+    });
+    expect(discarded.statusCode).toBe(200);
+
+    expect(await getStatus(documentId, 'en')).toBe('published');
+    expect(await getStatus(documentId, 'fr')).toBe('modified');
+
+    const enDraft = await getShared(documentId, 'en', 'draft');
+    expect(enDraft.title).toBe('en');
+    expect(enDraft.shared.page?.id).toBe(enDraft.id);
+  });
+
+  test('Publishing through update syncs a pending shared change to the other published locales', async () => {
+    const target = (
+      await rq({ method: 'POST', url: CM_URL, qs: { locale: 'en' }, body: { title: 'target' } })
+    ).body.data.documentId;
+    await updateLocale(target, 'fr', { title: 'target fr' });
+    await strapi.documents(PAGE_UID).publish({ documentId: target, locale: '*' });
+
+    const documentId = (
+      await rq({ method: 'POST', url: CM_URL, qs: { locale: 'en' }, body: { title: 'en' } })
+    ).body.data.documentId;
+    await updateLocale(documentId, 'fr', { title: 'fr' });
+
+    const shared = { label: 'a', page: { connect: [{ documentId: target, locale: 'en' }] } };
+    await updateLocale(documentId, 'en', { title: 'en', sharedText: 'a', shared });
+    await strapi.documents(PAGE_UID).publish({ documentId, locale: '*' });
+
+    // Shared change saved in the en draft only
+    await updateLocale(documentId, 'en', {
+      title: 'en',
+      sharedText: 'b',
+      shared: { ...shared, label: 'b' },
+    });
+
+    // Publish en through update without changing the shared fields, as REST PUT does
+    await strapi.documents(PAGE_UID).update({
       documentId,
       locale: 'en',
       status: 'published',
-      populate: { shared: { populate: ['page'] } },
+      data: { title: 'en 2' },
     });
-    expect(enPublished.shared.page?.id).toBe(enPublished.id);
+
+    for (const locale of ['en', 'fr']) {
+      const published = await getShared(documentId, locale, 'published');
+      expect(published.sharedText).toBe('b');
+      expect(published.shared.label).toBe('b');
+      expect(published.shared.page?.documentId).toBe(target);
+    }
   });
 });

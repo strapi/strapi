@@ -509,10 +509,10 @@ const sync = async (
       const newRelations = relations
         .map((relation) => {
           const oldTargetId = String(relation[targetColumn]);
+          // A side kept as is can still be one of the replaced versions, which are deleted
           const newSourceId = remap.source
             ? mapSourceId(relation[sourceColumn])
-            : relation[sourceColumn];
-          // A target kept as is can still be one of the replaced versions, which are deleted
+            : (idMapping[String(relation[sourceColumn])] ?? relation[sourceColumn]);
           const newTargetId = remap.target
             ? idMapping[oldTargetId]
             : (idMapping[oldTargetId] ?? relation[targetColumn]);
@@ -578,3 +578,4 @@ const sync = async (
 };
 
 export { load, sync };
+export type { DatabaseTransaction };

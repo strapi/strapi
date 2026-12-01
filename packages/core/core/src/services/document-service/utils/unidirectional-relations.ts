@@ -4,6 +4,8 @@ import type { Data, UID, Schema } from '@strapi/types';
 
 import type { JoinTable } from '@strapi/database';
 
+import type { DatabaseTransaction } from './self-referential-relations';
+
 // Stays under the bound parameter limit of every supported database
 const ID_CHUNK_SIZE = 500;
 
@@ -165,7 +167,7 @@ const load = async (
  * on its foreign key.
  */
 const getExistingSourceIds = async (
-  trx: any,
+  trx: DatabaseTransaction,
   joinTable: JoinTable,
   relations: Record<string, any>[]
 ): Promise<Set<string> | null> => {

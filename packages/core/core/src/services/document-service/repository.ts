@@ -8,7 +8,7 @@ import {
   createModelCache,
 } from '@strapi/utils';
 
-import type { UID, Modules } from '@strapi/types';
+import type { Data, UID, Modules } from '@strapi/types';
 import { wrapInTransaction, wrapWriteInTransaction, type RepositoryFactoryMethod } from './common';
 import * as DP from './draft-and-publish';
 import * as i18n from './internationalization';
@@ -904,17 +904,17 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
   }
 
   async function readBack(
-    entriesToRead: any[],
-    queryParams: any,
+    entriesToRead: Array<{ id: Data.ID }>,
+    queryParams: object,
     status: 'draft' | 'published'
-  ): Promise<any[]> {
+  ): Promise<Modules.Documents.AnyDocument[]> {
     const selectionQuery = transformParamsToQuery(
       uid,
       pickSelectionParams({ ...queryParams, status }) as any
     );
 
     // One at a time: a populate issues its own queries on this transaction's connection
-    const result: any[] = [];
+    const result: Modules.Documents.AnyDocument[] = [];
     for (const entry of entriesToRead) {
       result.push(
         await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })

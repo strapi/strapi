@@ -47,6 +47,7 @@ const registerModelsHooks = () => {
           : undefined,
       locale: localeParam,
       action: context.action,
+      status: 'status' in context.params ? context.params.status : undefined,
       hasDraftAndPublish: contentTypesUtils.hasDraftAndPublish(schema),
       defaultLocale,
     });
