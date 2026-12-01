@@ -70,6 +70,7 @@ import { createComponentUid, createUid } from './utils/createUid';
 import { getAttributesToDisplay } from './utils/getAttributesToDisplay';
 import { getFormInputNames } from './utils/getFormInputNames';
 import { getRenameStorageChange, type RenameStorageChange } from './utils/getRenameStorageChange';
+import { hasErrorForInputs } from './utils/hasErrorForInputs';
 
 import type { AnyAttribute, ContentType } from '../../types';
 import type { FormAPI } from '../../utils/formAPI';
@@ -1262,13 +1263,9 @@ export const FormModal = () => {
   const baseFormInputNames = getFormInputNames(baseForm);
 
   const advancedFormInputNames = getFormInputNames(advancedForm);
-  const doesBaseFormHasError = Object.keys(formErrors).some((key) =>
-    baseFormInputNames.includes(key)
-  );
+  const doesBaseFormHasError = hasErrorForInputs(formErrors, baseFormInputNames);
 
-  const doesAdvancedFormHasError = Object.keys(formErrors).some((key) =>
-    advancedFormInputNames.includes(key)
-  );
+  const doesAdvancedFormHasError = hasErrorForInputs(formErrors, advancedFormInputNames);
 
   const schemaKind = get(contentTypes, [targetUid, 'kind']);
 

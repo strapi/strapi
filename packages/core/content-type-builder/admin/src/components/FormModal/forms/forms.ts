@@ -318,12 +318,20 @@ export const forms = {
       );
     },
     form: {
-      base({ actionType }: { actionType?: string }) {
-        if (actionType === 'create') {
-          return contentTypeForm.base.create();
-        }
+      base({ actionType, extensions }: { actionType?: string; extensions?: FormAPI }) {
+        const form =
+          actionType === 'create' ? contentTypeForm.base.create() : contentTypeForm.base.edit();
+        // Plugin items go after the core ones, as on the Advanced settings tab
+        const itemsToAdd = extensions?.getBaseForm(['contentType']) ?? [];
 
-        return contentTypeForm.base.edit();
+        return {
+          sections: [
+            {
+              ...form.sections[0],
+              items: [...form.sections[0].items, ...itemsToAdd],
+            },
+          ],
+        };
       },
       advanced({ extensions }: { extensions: FormAPI }) {
         const baseForm = contentTypeForm.advanced

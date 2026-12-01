@@ -1,5 +1,6 @@
 import * as yup from 'yup';
 
+import { contentTypeForm } from '../../components/FormModal/contentType/contentTypeForm';
 import { forms } from '../../components/FormModal/forms/forms';
 import { formsAPI } from '../formAPI';
 
@@ -61,6 +62,136 @@ describe('formsAPI', () => {
 
       expect(mutation).toHaveBeenCalledWith({ ok: true }, { ok: false });
       expect(returnedData).toEqual({ ok: true });
+    });
+  });
+
+  describe('extendContentType with the Basic settings tab', () => {
+    const spacesItem = {
+      name: 'pluginOptions.spaces.mode',
+      type: 'text',
+      intlLabel: { id: 'spaces.mode', defaultMessage: 'Content availability' },
+    };
+
+    // A fresh forms API for each test: it is a module singleton
+    const loadFormsAPI = () => {
+      let api: typeof formsAPI;
+      jest.isolateModules(() => {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires -- isolateModules needs a fresh CommonJS load of the singleton
+        api = require('../formAPI').formsAPI;
+      });
+
+      return api!;
+    };
+
+    it('adds a plugin item after the core ones, on create and on edit', () => {
+      const api = loadFormsAPI();
+      api.extendContentType({ form: { base: () => [spacesItem] } });
+
+      for (const actionType of ['create', 'edit']) {
+        const { sections } = forms.contentType.form.base({ actionType, extensions: api });
+
+        expect(sections).toHaveLength(1);
+        expect(sections[0].items.at(0)).toMatchObject({ name: 'displayName' });
+        expect(sections[0].items.at(-1)).toBe(spacesItem);
+      }
+    });
+
+    it('shows the items of several plugins in the order they were registered', () => {
+      const api = loadFormsAPI();
+      const teamsItem = { name: 'pluginOptions.teams.owner', type: 'text' };
+      api.extendContentType({ form: { base: () => [spacesItem] } });
+      api.extendContentType({ form: { base: () => [teamsItem] } });
+
+      const { sections } = forms.contentType.form.base({ actionType: 'create', extensions: api });
+
+      expect(sections[0].items.slice(-2)).toEqual([spacesItem, teamsItem]);
+    });
+
+    it('lets a plugin extend only one of the two tabs', () => {
+      const api = loadFormsAPI();
+      api.extendContentType({ form: { base: () => [spacesItem] } });
+      api.extendContentType({
+        form: { advanced: () => [{ name: 'pluginOptions.i18n.localized' }] },
+      });
+
+      expect(api.getBaseForm(['contentType'])).toEqual([spacesItem]);
+      expect(api.getAdvancedForm(['contentType'])).toEqual([
+        { name: 'pluginOptions.i18n.localized' },
+      ]);
+    });
+
+    const fieldAdvancedForm = (api: typeof formsAPI) =>
+      forms.attribute.form.advanced({
+        data: {},
+        type: 'text',
+        step: '0',
+        extensions: api,
+        forTarget: 'contentType',
+        attributes: [],
+      });
+
+    it('lets a plugin extend only the Basic settings of a field, and its Advanced tab still opens', () => {
+      const api = loadFormsAPI();
+      api.extendFields(['text'], { form: { base: () => [] } });
+
+      // The modal swallows a crash into an empty form, so check the core items are there
+      expect(fieldAdvancedForm(api).sections.length).toBeGreaterThan(0);
+    });
+
+    it('skips a form handler that is not a function, with one warning per call, and keeps booting', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const api = loadFormsAPI();
+
+      expect(() => {
+        api.extendContentType({ form: { base: [spacesItem] as never } });
+        api.extendFields(['text', 'string'], { form: { advanced: 'items' as never } });
+        api.extendContentType({ form: { base: null as never } });
+        api.extendContentType({ validator: () => ({}) });
+      }).not.toThrow();
+
+      expect(warn).toHaveBeenCalledWith(
+        'formsAPI: extendContentType form.base is not a function and was ignored'
+      );
+      expect(warn).toHaveBeenCalledWith(
+        'formsAPI: extendFields form.advanced is not a function and was ignored'
+      );
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(api.getBaseForm(['contentType'])).toEqual([]);
+      expect(fieldAdvancedForm(api).sections.length).toBeGreaterThan(0);
+
+      warn.mockRestore();
+    });
+
+    it('skips a base handler that throws or returns no list, and keeps the other plugins items', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const api = loadFormsAPI();
+      // A string is iterable: spread, it would add one item per letter
+      api.extendContentType({ form: { base: (() => 'items') as never } });
+      api.extendContentType({
+        form: {
+          base: () => {
+            throw new Error('plugin bug');
+          },
+        },
+      });
+      api.extendContentType({ form: { base: () => [spacesItem] } });
+
+      expect(api.getBaseForm(['contentType'])).toEqual([spacesItem]);
+      expect(warn).toHaveBeenCalledTimes(2);
+
+      warn.mockRestore();
+    });
+
+    it('leaves the Basic settings tab as it is without a plugin item', () => {
+      const api = loadFormsAPI();
+      api.extendContentType({ form: { advanced: () => [] } });
+
+      expect(forms.contentType.form.base({ actionType: 'create', extensions: api })).toEqual(
+        contentTypeForm.base.create()
+      );
+      expect(forms.contentType.form.base({ actionType: 'edit', extensions: api })).toEqual(
+        contentTypeForm.base.edit()
+      );
     });
   });
 

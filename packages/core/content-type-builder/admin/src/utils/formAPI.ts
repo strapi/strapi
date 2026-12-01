@@ -24,10 +24,29 @@ type ExtensionDefinition = {
 
 type ExtensionInput = {
   validator?: FormValidator;
-  form: {
-    advanced: FormExtensionHandler;
-    base: FormExtensionHandler;
+  /** Items added to the Basic settings tab (`base`) and the Advanced settings tab (`advanced`) */
+  form?: {
+    advanced?: FormExtensionHandler;
+    base?: FormExtensionHandler;
   };
+};
+
+/**
+ * A plugin may extend only one tab. A handler that is not a function is skipped with a warning
+ * rather than refused: plugins written for the older API must keep booting.
+ */
+const getFormHandler = (handler: unknown, label: string): FormExtensionHandler | undefined => {
+  if (handler === undefined || handler === null) {
+    return undefined;
+  }
+
+  if (typeof handler !== 'function') {
+    console.warn(`formsAPI: ${label} is not a function and was ignored`);
+
+    return undefined;
+  }
+
+  return handler as FormExtensionHandler;
 };
 
 export type FormAPI = {
@@ -47,6 +66,7 @@ export type FormAPI = {
   extendContentType: (data: ExtensionInput) => void;
   extendFields: (fields: string[], data: ExtensionInput) => void;
   getAdvancedForm: (target: string[], props?: unknown) => FormSection[];
+  getBaseForm: (target: string[], props?: unknown) => FormSection[];
   makeCustomFieldValidator: (
     attributeShape: YupObjectSchema,
     validator: FormValidator | undefined,
@@ -105,17 +125,25 @@ export const formsAPI: FormAPI = {
   addContentTypeSchemaMutation(cb) {
     this.contentTypeSchemaMutations.push(cb);
   },
-  extendContentType({ validator, form: { advanced, base } }) {
+  extendContentType({ validator, form = {} }) {
     const { contentType } = this.types;
+    const advanced = getFormHandler(form.advanced, 'extendContentType form.advanced');
+    const base = getFormHandler(form.base, 'extendContentType form.base');
 
     if (validator !== undefined) {
       contentType.validators.push(validator);
     }
-    contentType.form.advanced.push(advanced);
-    contentType.form.base.push(base);
+    if (advanced) {
+      contentType.form.advanced.push(advanced);
+    }
+    if (base) {
+      contentType.form.base.push(base);
+    }
   },
-  extendFields(fields, { validator, form: { advanced, base } }) {
+  extendFields(fields, { validator, form = {} }) {
     const formType = this.types.attribute;
+    const advanced = getFormHandler(form.advanced, 'extendFields form.advanced');
+    const base = getFormHandler(form.base, 'extendFields form.base');
 
     fields.forEach((field) => {
       if (!formType[field]) {
@@ -131,8 +159,12 @@ export const formsAPI: FormAPI = {
       if (validator !== undefined) {
         formType[field].validators.push(validator);
       }
-      formType[field].form.advanced.push(advanced);
-      formType[field].form.base.push(base);
+      if (advanced) {
+        formType[field].form.advanced.push(advanced);
+      }
+      if (base) {
+        formType[field].form.base.push(base);
+      }
     });
   },
 
@@ -149,6 +181,30 @@ export const formsAPI: FormAPI = {
     }, []);
 
     return sectionsToAdd;
+  },
+
+  getBaseForm(target, props = null) {
+    const baseForms = get(this.types, [...target, 'form', 'base'], []) as FormExtensionHandler[];
+
+    // These handlers were never called before: one that throws or returns no list is skipped, so a
+    // plugin written for the older API cannot break the modal
+    return baseForms.reduce<FormSection[]>((acc, current) => {
+      try {
+        const items = current(props);
+
+        if (Array.isArray(items)) {
+          return [...acc, ...items];
+        }
+
+        console.warn(
+          'formsAPI: a form.base handler did not return a list of items and was ignored'
+        );
+      } catch (error) {
+        console.warn('formsAPI: a form.base handler threw and was ignored', error);
+      }
+
+      return acc;
+    }, []);
   },
 
   makeCustomFieldValidator(attributeShape, validator, ...validatorArgs) {
