@@ -570,6 +570,26 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
   });
 
+  test('makes the owner a one-way relation through the single-type route', async () => {
+    await createTypes();
+
+    // The GET response has the stored inversedBy next to targetAttribute
+    const res = await putBookFromGet((schema) => {
+      expect(schema.attributes.shelf).toMatchObject({ inversedBy: 'books' });
+      schema.attributes.shelf.targetAttribute = null;
+    });
+    expect(res.statusCode).toBe(201);
+
+    await restart();
+
+    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+      relation: 'manyToOne',
+      target: SHELF_UID,
+    });
+    expect(attributesOf(BOOK_UID).shelf).not.toHaveProperty('inversedBy');
+    expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
+  });
+
   test('rejects a save of Shelf alone that moves one side of a self relation and keeps the other side', async () => {
     await createTypes();
 

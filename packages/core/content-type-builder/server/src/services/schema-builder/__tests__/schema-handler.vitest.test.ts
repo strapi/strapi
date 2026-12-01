@@ -131,6 +131,33 @@ describe('schema-handler rollback', () => {
     expect(vi.mocked(fse.writeJSON).mock.calls[1][1]).not.toHaveProperty('attributes.extra');
   });
 
+  it('restores the file of a deleted schema that was removed', async () => {
+    const handler = createTestHandler();
+    handler.delete();
+    await handler.flush();
+
+    await handler.rollback();
+
+    expect(fse.remove).toHaveBeenCalledWith('/tmp/api/test/content-types/test/schema.json');
+    expect(fse.writeJSON).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fse.writeJSON).mock.calls[0][0]).toBe(
+      '/tmp/api/test/content-types/test/schema.json'
+    );
+    expect(vi.mocked(fse.writeJSON).mock.calls[0][1]).toMatchObject({
+      attributes: { test: { type: 'string' } },
+    });
+  });
+
+  it('writes nothing for a deleted schema that was not removed', async () => {
+    const handler = createTestHandler();
+    handler.delete();
+
+    await handler.rollback();
+
+    expect(fse.ensureFile).not.toHaveBeenCalled();
+    expect(fse.writeJSON).not.toHaveBeenCalled();
+  });
+
   it('writes nothing for an edited schema that was not written', async () => {
     // A plugin content type has no file until a save writes its extension schema
     const handler = createSchemaHandler({

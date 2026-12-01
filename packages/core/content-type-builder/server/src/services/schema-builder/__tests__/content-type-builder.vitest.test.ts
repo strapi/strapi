@@ -905,6 +905,30 @@ describe('content-type-builder editContentType with retargeted relations', () =>
         expectValidPair(builder, [bookUid, 'shelf'], [shelfUid, 'tomes']);
       });
 
+      it('makes the owner a one-way relation when the body sets targetAttribute to null', () => {
+        const builder = editAll(
+          {
+            [bookUid]: {
+              title: { type: 'string' },
+              shelf: {
+                ...relation(kind, shelfUid, 'books'),
+                targetAttribute: null,
+                inversedBy: 'books',
+              },
+            },
+          },
+          [bookUid]
+        );
+
+        expect(attributesOf(builder, bookUid).shelf).toMatchObject({
+          relation: kind,
+          target: shelfUid,
+        });
+        expect(attributesOf(builder, bookUid).shelf).not.toHaveProperty('inversedBy');
+        expect(attributesOf(builder, bookUid).shelf).not.toHaveProperty('mappedBy');
+        expect(attributesOf(builder, shelfUid)).not.toHaveProperty('books');
+      });
+
       it('writes only mappedBy when the kind change makes the owner a oneToMany inverse side', () => {
         const builder = editAll(
           {

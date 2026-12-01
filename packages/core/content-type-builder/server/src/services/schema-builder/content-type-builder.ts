@@ -128,9 +128,10 @@ const toTargetAttributeFormat = (attribute: InternalAttribute): InternalAttribut
   if (relation.targetAttribute !== undefined) {
     // A body in the format of the GET response of the single-type route also has the stored
     // `inversedBy` or `mappedBy`. `convertAttribute` writes the side for the relation kind from
-    // `targetAttribute`: the stored side would stay next to it when the save changes the kind
-    // (an `inversedBy` on a oneToMany fails the next boot)
-    return _.isNil(relation.targetAttribute) ? attribute : relation;
+    // `targetAttribute`, and no side when it is `null` (a one-way relation): the stored side
+    // would stay next to it when the save changes the kind or removes the other side (an
+    // `inversedBy` on a oneToMany, or one that names a removed attribute, fails the next boot)
+    return relation;
   }
 
   const targetAttribute = inversedBy || mappedBy;
