@@ -1,7 +1,7 @@
 /**
  * Whether a form error key belongs to an input: an error on the input itself, or on a nested key
- * of it, as a plugin input that holds an object (`pluginOptions.spaces`) gets errors at
- * `pluginOptions.spaces.availableIn`.
+ * of it, as a plugin input that holds an object (`pluginOptions.demo`) gets errors at
+ * `pluginOptions.demo.option`.
  */
 const isErrorOfInput = (key: string, inputName: string) =>
   key === inputName || key.startsWith(`${inputName}.`);

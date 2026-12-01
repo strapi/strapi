@@ -85,10 +85,10 @@ jest.mock('../../FormModalHeader', () => ({
 jest.mock('../../FormModalSubHeader', () => ({ FormModalSubHeader: () => null }));
 jest.mock('../../FormModalEndActions', () => ({ FormModalEndActions: () => null }));
 
-const spacesItem = {
-  name: 'pluginOptions.spaces.mode',
+const demoItem = {
+  name: 'pluginOptions.demo.mode',
   type: 'text',
-  intlLabel: { id: 'spaces.mode', defaultMessage: 'Content availability' },
+  intlLabel: { id: 'demo.mode', defaultMessage: 'Content availability' },
 };
 
 type BaseItem = { name: string; type: string; intlLabel: { id: string; defaultMessage: string } };
@@ -97,9 +97,15 @@ const setup = (
   state: Partial<typeof initialState> = {},
   {
     actionType = 'edit',
-    item = spacesItem,
+    item = demoItem,
     advancedItem,
-  }: { actionType?: string; item?: BaseItem; advancedItem?: BaseItem } = {}
+    extraBase,
+  }: {
+    actionType?: string;
+    item?: BaseItem;
+    advancedItem?: BaseItem;
+    extraBase?: () => unknown[];
+  } = {}
 ) => {
   mockActionType = actionType;
   mockDispatch.mockClear();
@@ -108,6 +114,9 @@ const setup = (
     mockFormsAPI = require('../../../utils/formAPI').formsAPI;
   });
   mockFormsAPI.extendContentType({ form: { base: () => [item] } });
+  if (extraBase) {
+    mockFormsAPI.extendContentType({ form: { base: extraBase as never } });
+  }
   if (advancedItem) {
     mockFormsAPI.extendContentType({
       form: { advanced: () => [advancedItem] },
@@ -118,7 +127,7 @@ const setup = (
     ...initialState,
     initialData: { displayName: 'Article' },
     pristineData: { displayName: 'Article' },
-    modifiedData: { displayName: 'Article', pluginOptions: { spaces: { mode: '' } } },
+    modifiedData: { displayName: 'Article', pluginOptions: { demo: { mode: '' } } },
     ...state,
   };
 
@@ -133,11 +142,11 @@ const setup = (
   );
 };
 
-// A plugin input that holds an object, as Spaces does, gets its errors on nested keys
-const spacesObjectItem = {
-  name: 'pluginOptions.spaces',
+// A plugin input that holds an object gets its errors on nested keys
+const demoObjectItem = {
+  name: 'pluginOptions.demo',
   type: 'text',
-  intlLabel: { id: 'spaces', defaultMessage: 'Content availability' },
+  intlLabel: { id: 'demo', defaultMessage: 'Content availability' },
 };
 
 // The design system marks a tab in error with its danger colour only
@@ -158,11 +167,25 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
     }
   );
 
+  it('does not crash on a handler that returns sections', () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    setup({}, { extraBase: () => [{ sectionTitle: null, items: [demoItem] }] });
+
+    const basicPanel = screen.getByRole('tabpanel', { name: /basic settings/i });
+
+    expect(within(basicPanel).getAllByRole('textbox').at(-1)).toHaveAccessibleName(
+      'Content availability'
+    );
+    expect(consoleError).toHaveBeenCalledTimes(1);
+
+    consoleError.mockRestore();
+  });
+
   it('shows their error on the Basic settings tab', () => {
     setup({
       formErrors: {
         // The modal shows an error by its id; without translations, the id itself
-        'pluginOptions.spaces.mode': { id: 'Pick a mode', defaultMessage: 'Pick a mode' },
+        'pluginOptions.demo.mode': { id: 'Pick a mode', defaultMessage: 'Pick a mode' },
       },
     });
 
@@ -175,13 +198,13 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
     setup(
       {
         formErrors: {
-          'pluginOptions.spaces.availableIn': {
-            id: 'Pick a space',
-            defaultMessage: 'Pick a space',
+          'pluginOptions.demo.option': {
+            id: 'Pick an option',
+            defaultMessage: 'Pick an option',
           },
         },
       },
-      { item: spacesObjectItem }
+      { item: demoObjectItem }
     );
 
     expect(screen.getByRole('tab', { name: /basic settings/i })).toHaveStyle({ color: DANGER_600 });
@@ -215,14 +238,14 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
     setup(
       {
         formErrors: {
-          'pluginOptions.spaces.availableIn': {
-            id: 'Pick a space',
-            defaultMessage: 'Pick a space',
+          'pluginOptions.demo.option': {
+            id: 'Pick an option',
+            defaultMessage: 'Pick an option',
           },
           pluralName: { id: 'Required', defaultMessage: 'Required' },
         },
       },
-      { item: spacesObjectItem }
+      { item: demoObjectItem }
     );
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Content availability' }), {

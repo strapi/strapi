@@ -66,10 +66,10 @@ describe('formsAPI', () => {
   });
 
   describe('extendContentType with the Basic settings tab', () => {
-    const spacesItem = {
-      name: 'pluginOptions.spaces.mode',
+    const demoItem = {
+      name: 'pluginOptions.demo.mode',
       type: 'text',
-      intlLabel: { id: 'spaces.mode', defaultMessage: 'Content availability' },
+      intlLabel: { id: 'demo.mode', defaultMessage: 'Content availability' },
     };
 
     // A fresh forms API for each test: it is a module singleton
@@ -85,36 +85,36 @@ describe('formsAPI', () => {
 
     it('adds a plugin item after the core ones, on create and on edit', () => {
       const api = loadFormsAPI();
-      api.extendContentType({ form: { base: () => [spacesItem] } });
+      api.extendContentType({ form: { base: () => [demoItem] } });
 
       for (const actionType of ['create', 'edit']) {
         const { sections } = forms.contentType.form.base({ actionType, extensions: api });
 
         expect(sections).toHaveLength(1);
         expect(sections[0].items.at(0)).toMatchObject({ name: 'displayName' });
-        expect(sections[0].items.at(-1)).toBe(spacesItem);
+        expect(sections[0].items.at(-1)).toBe(demoItem);
       }
     });
 
     it('shows the items of several plugins in the order they were registered', () => {
       const api = loadFormsAPI();
       const teamsItem = { name: 'pluginOptions.teams.owner', type: 'text' };
-      api.extendContentType({ form: { base: () => [spacesItem] } });
+      api.extendContentType({ form: { base: () => [demoItem] } });
       api.extendContentType({ form: { base: () => [teamsItem] } });
 
       const { sections } = forms.contentType.form.base({ actionType: 'create', extensions: api });
 
-      expect(sections[0].items.slice(-2)).toEqual([spacesItem, teamsItem]);
+      expect(sections[0].items.slice(-2)).toEqual([demoItem, teamsItem]);
     });
 
     it('lets a plugin extend only one of the two tabs', () => {
       const api = loadFormsAPI();
-      api.extendContentType({ form: { base: () => [spacesItem] } });
+      api.extendContentType({ form: { base: () => [demoItem] } });
       api.extendContentType({
         form: { advanced: () => [{ name: 'pluginOptions.i18n.localized' }] },
       });
 
-      expect(api.getBaseForm(['contentType'])).toEqual([spacesItem]);
+      expect(api.getBaseForm(['contentType'])).toEqual([demoItem]);
       expect(api.getAdvancedForm(['contentType'])).toEqual([
         { name: 'pluginOptions.i18n.localized' },
       ]);
@@ -143,7 +143,7 @@ describe('formsAPI', () => {
       const api = loadFormsAPI();
 
       expect(() => {
-        api.extendContentType({ form: { base: [spacesItem] as never } });
+        api.extendContentType({ form: { base: [demoItem] as never } });
         api.extendFields(['text', 'string'], { form: { advanced: 'items' as never } });
         api.extendContentType({ form: { base: null as never } });
         api.extendContentType({ validator: () => ({}) });
@@ -174,11 +174,11 @@ describe('formsAPI', () => {
           },
         },
       });
-      api.extendContentType({ form: { base: () => [spacesItem] } });
+      api.extendContentType({ form: { base: () => [demoItem] } });
 
       // The modal builds its form on every render
-      expect(api.getBaseForm(['contentType'])).toEqual([spacesItem]);
-      expect(api.getBaseForm(['contentType'])).toEqual([spacesItem]);
+      expect(api.getBaseForm(['contentType'])).toEqual([demoItem]);
+      expect(api.getBaseForm(['contentType'])).toEqual([demoItem]);
       expect(consoleError).toHaveBeenCalledWith(
         'formsAPI: a form.base handler did not return a list of items and was ignored'
       );
@@ -191,31 +191,21 @@ describe('formsAPI', () => {
       consoleError.mockRestore();
     });
 
-    it('reports a handler again when it fails for another reason', () => {
+    it('keeps only the items with a name, and reports the handler once', () => {
       const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
       const api = loadFormsAPI();
-      let shouldThrow = false;
+      // Sections, as `advanced` handlers of fields return, or items without a name
       api.extendContentType({
         form: {
-          base: (() => {
-            if (shouldThrow) {
-              throw new Error('plugin bug');
-            }
-
-            return undefined;
-          }) as never,
+          base: (() => [{ sectionTitle: null, items: [demoItem] }, demoItem, null, 'x']) as never,
         },
       });
 
-      api.getBaseForm(['contentType']);
-      shouldThrow = true;
-      api.getBaseForm(['contentType']);
-      api.getBaseForm(['contentType']);
-
-      expect(consoleError).toHaveBeenCalledTimes(2);
-      expect(consoleError).toHaveBeenLastCalledWith(
-        'formsAPI: a form.base handler threw and was ignored',
-        expect.any(Error)
+      expect(api.getBaseForm(['contentType'])).toEqual([demoItem]);
+      expect(api.getBaseForm(['contentType'])).toEqual([demoItem]);
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      expect(consoleError).toHaveBeenCalledWith(
+        'formsAPI: a form.base handler returned items without a name, which were ignored'
       );
 
       consoleError.mockRestore();

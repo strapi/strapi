@@ -51,26 +51,23 @@ const getFormHandler = (handler: unknown, label: string): FormExtensionHandler |
   return handler as FormExtensionHandler;
 };
 
-type BrokenHandlerReason = 'no list' | 'threw';
+// The modal builds its form on every render: each broken handler is reported once
+const reportedBrokenHandlers = new WeakSet<FormExtensionHandler>();
 
-// The reasons already reported for each handler: a handler that first returns no list and later
-// throws still gets its throw reported
-const reportedBrokenHandlers = new WeakMap<FormExtensionHandler, Set<BrokenHandlerReason>>();
-
-const reportBrokenHandlerOnce = (
-  handler: FormExtensionHandler,
-  reason: BrokenHandlerReason,
-  ...message: unknown[]
-) => {
-  const reasons = reportedBrokenHandlers.get(handler) ?? new Set<BrokenHandlerReason>();
-
-  if (reasons.has(reason)) {
+const reportBrokenHandlerOnce = (handler: FormExtensionHandler, ...message: unknown[]) => {
+  if (reportedBrokenHandlers.has(handler)) {
     return;
   }
 
-  reportedBrokenHandlers.set(handler, reasons.add(reason));
+  reportedBrokenHandlers.add(handler);
   console.error(...message);
 };
+
+// The modal reads `name` on every item, to show its value and errors
+const isFormItem = (item: unknown): item is { name: string } =>
+  typeof item === 'object' &&
+  item !== null &&
+  typeof (item as { name?: unknown }).name === 'string';
 
 export type FormAPI = {
   components: {
@@ -220,7 +217,6 @@ export const formsAPI: FormAPI = {
       } catch (error) {
         reportBrokenHandlerOnce(
           current,
-          'threw',
           'formsAPI: a form.base handler threw and was ignored',
           error
         );
@@ -228,18 +224,28 @@ export const formsAPI: FormAPI = {
         return acc;
       }
 
-      if (Array.isArray(items)) {
-        return [...acc, ...items];
+      // Reports run outside the try: one that throws, as console.error does in tests, is not
+      // swallowed
+      if (!Array.isArray(items)) {
+        reportBrokenHandlerOnce(
+          current,
+          'formsAPI: a form.base handler did not return a list of items and was ignored'
+        );
+
+        return acc;
       }
 
-      // Outside the try: a report that throws, as console.error does in tests, is not swallowed
-      reportBrokenHandlerOnce(
-        current,
-        'no list',
-        'formsAPI: a form.base handler did not return a list of items and was ignored'
-      );
+      // Sections, or items without a name, would crash the modal
+      const formItems = items.filter(isFormItem);
 
-      return acc;
+      if (formItems.length < items.length) {
+        reportBrokenHandlerOnce(
+          current,
+          'formsAPI: a form.base handler returned items without a name, which were ignored'
+        );
+      }
+
+      return [...acc, ...formItems];
     }, []);
   },
 

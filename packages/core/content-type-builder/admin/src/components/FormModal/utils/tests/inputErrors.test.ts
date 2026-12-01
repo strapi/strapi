@@ -3,15 +3,13 @@ import { hasErrorForInputs, omitErrorsForInput } from '../inputErrors';
 describe('hasErrorForInputs', () => {
   it('finds an error on an input or on a nested key of it', () => {
     expect(hasErrorForInputs({ displayName: {} }, ['displayName'])).toBe(true);
-    expect(
-      hasErrorForInputs({ 'pluginOptions.spaces.availableIn': {} }, ['pluginOptions.spaces'])
-    ).toBe(true);
+    expect(hasErrorForInputs({ 'pluginOptions.demo.option': {} }, ['pluginOptions.demo'])).toBe(
+      true
+    );
   });
 
   it('ignores errors of other inputs, including ones whose name starts the same', () => {
-    expect(hasErrorForInputs({ 'pluginOptions.spacesX': {} }, ['pluginOptions.spaces'])).toBe(
-      false
-    );
+    expect(hasErrorForInputs({ 'pluginOptions.demoX': {} }, ['pluginOptions.demo'])).toBe(false);
     expect(hasErrorForInputs({ pluralName: {} }, ['displayName'])).toBe(false);
     expect(hasErrorForInputs({}, ['displayName'])).toBe(false);
   });
@@ -20,14 +18,14 @@ describe('hasErrorForInputs', () => {
 describe('omitErrorsForInput', () => {
   it('removes the errors of an input and of its nested keys, and keeps the others', () => {
     const formErrors = {
-      'pluginOptions.spaces': { id: 'a' },
-      'pluginOptions.spaces.availableIn': { id: 'b' },
-      'pluginOptions.spacesX': { id: 'c' },
+      'pluginOptions.demo': { id: 'a' },
+      'pluginOptions.demo.option': { id: 'b' },
+      'pluginOptions.demoX': { id: 'c' },
       displayName: { id: 'd' },
     };
 
-    expect(omitErrorsForInput(formErrors, 'pluginOptions.spaces')).toEqual({
-      'pluginOptions.spacesX': { id: 'c' },
+    expect(omitErrorsForInput(formErrors, 'pluginOptions.demo')).toEqual({
+      'pluginOptions.demoX': { id: 'c' },
       displayName: { id: 'd' },
     });
     // The errors passed in are left as they are
