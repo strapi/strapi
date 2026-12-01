@@ -115,7 +115,24 @@ await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Li
 
 A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, entries and
 API tokens (content API and admin). The test plugin runs it in that order, so `seedApp` and
-`seed` behave the same. Examples: `api/tests/seed/` and `api/tests/scenarios/settings-spike`.
+`seed` behave the same. Media and entries can have a `ref`, a name unique in the plan, and
+entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's documentId):
+
+```ts
+await seed(server, {
+  media: [{ file: '/abs/path/ted.jpeg', ref: 'ted-photo' }],
+  entries: [
+    {
+      uid: 'api::author.author',
+      data: { name: 'Ted', profile: { $ref: 'ted-photo' } },
+      ref: 'ted',
+    },
+    { uid: 'api::article.article', data: { title: 'Hello', authors: [{ $ref: 'ted' }] } },
+  ],
+});
+```
+
+Examples: `api/tests/seed/` and `api/tests/scenarios/settings-spike`.
 
 ## Edition
 

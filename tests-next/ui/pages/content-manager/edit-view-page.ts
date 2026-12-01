@@ -14,12 +14,32 @@ export class EditViewPage {
     this.publishButton = page.getByRole('button', { name: 'Publish', exact: true });
   }
 
+  /** A text field of the entry, by its label (the attribute name by default). */
+  textField(label: string): Locator {
+    return this.page.getByRole('textbox', { name: label });
+  }
+
+  /** A notification, such as `Saved document` after a save. */
+  notification(text: string): Locator {
+    return this.page.getByRole('status').filter({ hasText: text });
+  }
+
+  /** Saves the entry. A new entry's URL then ends with its documentId. */
+  async save() {
+    await this.page.getByRole('button', { name: 'Save', exact: true }).click();
+  }
+
+  /** Goes back to the list view, with the Back link of the header. */
+  async back() {
+    await this.page.getByRole('link', { name: 'Back' }).click();
+  }
+
   /** The entry's title: the value of its main field. */
   heading(title: string) {
     return this.page.getByRole('heading', { name: title, level: 1 });
   }
 
-  /** Waits for the edit view of an entry, by its title. */
+  /** Waits for the edit view of an entry, by its title (`Create an entry` for a new one). */
   async waitFor(title: string) {
     await expect(this.heading(title)).toBeVisible();
   }

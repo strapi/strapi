@@ -69,7 +69,9 @@ export default (options = {}) => {
 
     async register(definition: ContentApiConditionDefinition) {
       if (strapi.isLoaded) {
-        throw new Error(`You can't register new conditions outside the bootstrap function.`);
+        throw new Error(
+          `You can't register new conditions after Strapi has loaded. Register conditions in a register or bootstrap function.`
+        );
       }
 
       const frozen = freezeConditionDefinition(definition);
