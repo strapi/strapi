@@ -1,5 +1,6 @@
 import _ from 'lodash';
 import type { Core } from '@strapi/types';
+import { routesOf } from '@strapi/utils';
 import { registerOpenAPIRoute } from './openapi';
 
 const createRouteScopeGenerator = (namespace: string) => (route: Core.RouteInput) => {
@@ -80,13 +81,15 @@ const registerPluginRoutes = (strapi: Core.Strapi) => {
       for (const router of Object.values(routers)) {
         router.type = router.type ?? 'admin';
         router.prefix = router.prefix ?? `/${pluginName}`;
-        router.routes.forEach((route) => {
+        // A router file may export an object without routes, e.g. `module.exports = {}`
+        const routes = routesOf(router);
+        routes.forEach((route) => {
           generateRouteScope(route);
           route.info = { pluginName };
         });
         // Extra params from contentAPI.addQueryParams/addInputParams are for content API routes only
         if (router.type === 'content-api') {
-          strapi.contentAPI.applyExtraParamsToRoutes(router.routes ?? []);
+          strapi.contentAPI.applyExtraParamsToRoutes(routes);
         }
 
         strapi.server.routes(router);

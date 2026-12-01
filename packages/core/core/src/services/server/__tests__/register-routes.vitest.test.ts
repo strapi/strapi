@@ -164,6 +164,42 @@ describe('registerPluginRoutes', () => {
       expect(applyExtraParamsToRoutes.mock.calls[0][0]).toBe(declared.routes);
     });
   });
+
+  describe('router object without routes', () => {
+    test('registers the router with no routes instead of throwing', () => {
+      const empty = {} as Core.RouterInput;
+      const declared: Core.RouterInput = {
+        type: 'content-api',
+        routes: [createRoute('controller.find')],
+      };
+      const plugin: Module = { routes: { 'content-api': empty, declared } };
+      const { strapi, serverRoutes, applyExtraParamsToRoutes } = createStrapi({
+        plugins: { 'my-plugin': plugin },
+      });
+
+      expect(() => registerAllRoutes(strapi)).not.toThrow();
+
+      expect(empty.type).toBe('admin');
+      expect(empty.prefix).toBe('/my-plugin');
+      expect(serverRoutes.mock.calls.map(([router]) => router)).toEqual([empty, declared]);
+      expect(declared.routes[0].info).toEqual({ pluginName: 'my-plugin' });
+      expect(applyExtraParamsToRoutes).toHaveBeenCalledTimes(1);
+      expect(applyExtraParamsToRoutes.mock.calls[0][0]).toBe(declared.routes);
+    });
+
+    test('merges no extra params for a content-api router without routes', () => {
+      const empty = { type: 'content-api' } as Core.RouterInput;
+      const plugin: Module = { routes: { 'content-api': empty } };
+      const { strapi, applyExtraParamsToRoutes } = createStrapi({
+        plugins: { 'my-plugin': plugin },
+      });
+
+      registerAllRoutes(strapi);
+
+      expect(applyExtraParamsToRoutes).toHaveBeenCalledTimes(1);
+      expect(applyExtraParamsToRoutes.mock.calls[0][0]).toEqual([]);
+    });
+  });
 });
 
 describe('registerAPIRoutes', () => {
