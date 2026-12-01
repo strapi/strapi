@@ -53,15 +53,16 @@ Hovering a collapsed tree folder that has subfolders for `SPRING_LOAD_DELAY_MS` 
 [`canDropItemOnFolder`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/utils/canDropItemOnFolder.ts) decides every drop. A folder target is valid when all of these hold:
 
 - The drag set is not empty.
-- No dragged folder is the target, and the target is not a descendant of a dragged folder. `isFolderDescendantOf` walks the tree from `getFolderStructure`.
+- No dragged folder is the target, and the target is not a descendant of a dragged folder. `isFolderDescendantOf` walks up from the target through the parents in the tree from `getFolderStructure`.
 - No item already lives in the target. One item that would not move blocks the whole drop.
+- The structure lists the target. Until it loads, or when its request fails, every drop on a folder is refused, silently, like the highlight.
 - The target is not [read-only](../index.md#read-only-items) in the folder structure. This check comes last.
 
 The root is valid when at least one item is not already at the root.
 
 `getDropRefusal` in the same file says why a drop is refused: `invalid` for the first rules, or `read-only` with the folder's reason. `handleDragEnd` shows that reason in a toast and stays silent on an invalid drop, so a drop where the items already are says nothing, even in a read-only folder. `canDropItemOnFolder` is `getDropRefusal(...) === null`.
 
-`computeValidDropTargets` evaluates the predicate once per drag set, for the root and for every folder of the structure, and returns a `Set`. Each droppable reads `isValidDropTarget(id)` from the context, so hovering does not walk the tree. `handleDragEnd` runs `canDropItemOnFolder` again before it sends the request, so the highlight is not the guard.
+`computeValidDropTargets` evaluates the predicate once per drag set, for the root and for every folder of the structure, and returns a `Set`. Each droppable reads `isValidDropTarget(id)` from the context, so hovering does not walk the tree. The predicate finds folders through an index of the structure (id to node and parent), built once per structure and kept in a `WeakMap`, so the drag start does not walk the tree once per folder either. `handleDragEnd` runs `getDropRefusal` again before it sends the request, so the highlight is not the guard.
 
 `BulkMoveDialog` filters its destinations with the same predicate, and `buildDragSetFromSelection` in `utils/buildDragSetFromSelection.ts` turns a selection into the same `DragItemData[]`. A change to `canDropItemOnFolder` applies to both paths. Do not add a rule to only one of them.
 

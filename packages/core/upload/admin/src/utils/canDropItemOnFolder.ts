@@ -9,35 +9,41 @@ export interface CanDropItemOnFolderParams {
   folderStructure: FolderNode[];
 }
 
-const findNode = (nodes: FolderNode[], id: number): FolderNode | null => {
-  for (const node of nodes) {
-    if (node.id === id) {
-      return node;
-    }
+interface IndexedFolder {
+  node: FolderNode;
+  parentId: number | null;
+}
 
-    const found = findNode(node.children, id);
-    if (found) {
-      return found;
-    }
+/**
+ * `computeValidDropTargets` runs the rule once per folder at the start of every drag, so the tree
+ * is indexed once per structure instead of walked on each call. The structure is the folder
+ * structure query's data, which is replaced, not changed in place, when it refetches.
+ */
+const indexes = new WeakMap<FolderNode[], Map<number, IndexedFolder>>();
+
+const getIndex = (folderStructure: FolderNode[]): Map<number, IndexedFolder> => {
+  const cached = indexes.get(folderStructure);
+
+  if (cached) {
+    return cached;
   }
 
-  return null;
-};
+  const index = new Map<number, IndexedFolder>();
 
-const collectDescendantIds = (node: FolderNode): Set<number> => {
-  const ids = new Set<number>();
-
-  const walk = (current: FolderNode) => {
-    for (const child of current.children) {
-      if (child.id != null) {
-        ids.add(child.id);
+  const walk = (nodes: FolderNode[], parentId: number | null) => {
+    for (const node of nodes) {
+      if (node.id != null) {
+        index.set(node.id, { node, parentId });
       }
-      walk(child);
+
+      walk(node.children ?? [], node.id ?? null);
     }
   };
 
-  walk(node);
-  return ids;
+  walk(folderStructure, null);
+  indexes.set(folderStructure, index);
+
+  return index;
 };
 
 export const isFolderDescendantOf = (
@@ -49,12 +55,18 @@ export const isFolderDescendantOf = (
     return true;
   }
 
-  const ancestorNode = findNode(folderStructure, ancestorId);
-  if (!ancestorNode) {
-    return false;
+  const index = getIndex(folderStructure);
+  let parentId = index.get(candidateId)?.parentId ?? null;
+
+  while (parentId !== null) {
+    if (parentId === ancestorId) {
+      return true;
+    }
+
+    parentId = index.get(parentId)?.parentId ?? null;
   }
 
-  return collectDescendantIds(ancestorNode).has(candidateId);
+  return false;
 };
 
 const isItemAtRoot = (item: DragItemData): boolean =>
@@ -108,10 +120,16 @@ export const getDropRefusal = ({
     }
   }
 
-  // Last, so a drop where the items already are stays silent even in a read-only folder
-  const target = findNode(folderStructure, targetFolderId);
+  const target = getIndex(folderStructure).get(targetFolderId)?.node;
 
-  if (target?.readOnly) {
+  // A folder the structure does not list yet (still loading, or its request failed) has no known
+  // flag. The drop highlight already refuses it, so the drop does too, silently.
+  if (!target) {
+    return INVALID;
+  }
+
+  // Last, so a drop where the items already are stays silent even in a read-only folder
+  if (target.readOnly) {
     return { kind: 'read-only', reason: target.readOnlyReason };
   }
 

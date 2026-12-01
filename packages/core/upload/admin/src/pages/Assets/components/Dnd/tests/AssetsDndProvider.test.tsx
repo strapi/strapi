@@ -13,6 +13,7 @@ const mockBulkMoveUnwrap = jest.fn().mockResolvedValue({});
 const mockBulkMove = jest.fn().mockReturnValue({ unwrap: mockBulkMoveUnwrap });
 
 let mockIsMovePending = false;
+let mockFolderStructureLoaded = true;
 
 const folderStructure: FolderNode[] = [
   {
@@ -25,7 +26,9 @@ const folderStructure: FolderNode[] = [
 
 jest.mock('../../../../../services/folders', () => ({
   useBulkMoveMutation: () => [mockBulkMove, { isLoading: mockIsMovePending }],
-  useGetFolderStructureQuery: () => ({ data: folderStructure }),
+  useGetFolderStructureQuery: () => ({
+    data: mockFolderStructureLoaded ? folderStructure : undefined,
+  }),
 }));
 
 jest.mock('@strapi/admin/strapi-admin', () => ({
@@ -518,6 +521,29 @@ describe('AssetsDndProvider', () => {
   });
 
   describe('Invalid drop guard', () => {
+    describe('before the folder structure loads', () => {
+      beforeEach(() => {
+        mockFolderStructureLoaded = false;
+      });
+
+      afterEach(() => {
+        mockFolderStructureLoaded = true;
+      });
+
+      // Its read-only flag is unknown yet, and the drop highlight already refuses it
+      it('moves nothing into a folder and stays silent', async () => {
+        setup();
+
+        await act(async () => {
+          triggerDragStart?.(fileDragStartEvent);
+          triggerDragEnd?.(validDragEndEvent);
+        });
+
+        expect(mockBulkMove).not.toHaveBeenCalled();
+        expect(mockToggleNotification).not.toHaveBeenCalled();
+      });
+    });
+
     it('does not call bulkMove when dropping a folder onto a descendant', async () => {
       setup();
 
