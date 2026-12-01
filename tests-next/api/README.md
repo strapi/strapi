@@ -152,8 +152,10 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
 
 What has no equivalent yet:
 
-- code that must run before Strapi creates its database or its services, for example shadowing
-  `strapi.ee` to fake license feature options;
+- code that must run before Strapi creates its database or its services, for example faking
+  license feature options that a plugin reads at boot. When the plugin reads the license on each
+  call, shadow `strapi.ee` in the `register` of a server script instead (review workflows limits:
+  `tests/core/review-workflows/server/license-limits.js`);
 - `strapi.eventHub.on()` for the events webhooks don't accept (`POST /admin/webhooks` answers 400
   `Webhook event <name> is not supported`, see `allowedEvents` in
   `packages/core/core/src/services/webhook-store.ts`): for example `admin.auth.error`,
@@ -162,8 +164,9 @@ What has no equivalent yet:
 
 ## Migrating a domain
 
-The legacy suite (`tests/api`) moves here domain by domain (`core/database` first, CMS-1958). A
-domain lives in one suite at a time: a migration PR moves its tests and deletes the old files.
+The legacy suite (`tests/api`) moves here domain by domain (`core/database` first, then the EE
+pilot `core/review-workflows`). A domain lives in one suite at a time: a migration PR moves its
+tests and deletes the old files.
 
 - **Same place, new suffix**: `tests/api/<path>/<name>.test.api.(js|ts)` becomes
   `tests/<path>/<name>.api-test.ts`, in TypeScript (`core/database/db.test.api.js` →
@@ -190,6 +193,40 @@ domain lives in one suite at a time: a migration PR moves its tests and deletes 
   it) and assert it in the test: `core/database` had one such assertion that was wrong.
 - **DB-specific tests keep their condition**: `describe.skipIf(databaseFromEnv().client !==
 'postgres')`. They run in the CI job of that database.
+- **Check the setup too**: a setup request whose status nobody reads can fail and leave the test
+  proving nothing. `core/review-workflows` moved entries with a Content Manager update sent to the
+  numeric `id` (404 for every entry), so its "moved to the nearest stage" check passed on entries
+  that never left that stage. Assert the status of setup requests.
+
+### EE-only domains
+
+What the `core/review-workflows` pilot settled, for content releases, audit logs and the other
+EE domains:
+
+- **Gate the file, not each test**: boot in a top-level `beforeAll`, and put the tests in
+  `describeIfFeature('<feature>', () => ctx?.server, …)`. A CE run skips every test, so Vitest
+  skips the file's hooks too and nothing boots. A second feature (`audit-logs` and
+  `review-workflows`) is a `requireServerFeature()` in the block's `beforeAll`.
+- **Drop the edition branches**: `if (hasRW) … else expect(404)` and `describeOnCondition` had a
+  CE half. The block only runs where the feature is, so keep the EE half.
+- **Package constants**: `import/no-relative-packages` refuses `../../packages/...`, and the
+  packages export no `server/src` paths. Copy the values the tests use into a `constants.ts` next
+  to them. A package helper that needs `strapi` (`getWorkflowContentTypeFilter` reads the
+  dialect) becomes a function of `ctx.database.client`.
+- **Fixtures**: roles and users the old file made with `createUtils` go in the seed plan
+  (`adminRoles` with a `code`, then `adminUsers` with that code). A permission change in the
+  middle of a test is `PUT /admin/roles/:id/permissions`.
+- **`jest.spyOn` on a service** (slow database, call count): a server script action wraps the
+  method, another restores it and returns the calls (`server/slow-stage-moves.js`).
+- **Side effects that only admin requests have** (audit logs): the test plugin's routes are
+  content API routes, so a service called through a server script or `queryDb` writes no audit
+  row. Use that for setup and for "no request" cases; use the admin client for what must be
+  logged.
+- **Cleanup for the next file goes**: `afterAll` blocks that deleted fixtures or restored the
+  default workflow for the next file of the shared app have nothing to do with one app per file.
+  So do the order dependencies between files.
+- **CI**: the api EE legs run on SQLite, Postgres and MySQL, like the legacy `[EE] API
+Integration` jobs, on pushes and local-branch PRs (the license secret).
 
 Checklist for each migration PR:
 
