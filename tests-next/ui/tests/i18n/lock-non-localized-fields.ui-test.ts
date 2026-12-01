@@ -25,6 +25,10 @@ test.describe('Lock non-localized fields on secondary locales', () => {
   test('As a user I want shared fields locked on secondary locales and editable on the default locale', async ({
     page,
   }) => {
+    // A long scenario: about 20 s on Chromium and 35 s on WebKit in CI, past the 30 s default. The
+    // legacy suite gave it 90 s.
+    test.slow();
+
     const list = new ListViewPage(page);
     const entry = new EditViewPage(page);
 

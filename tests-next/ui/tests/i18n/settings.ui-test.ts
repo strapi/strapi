@@ -62,11 +62,11 @@ test.describe('Settings', () => {
       if (features.edition === 'ee') {
         // Assert the menu state for enterprise edition
         await expect(entry.documentActionsButton).toBeEnabled();
-        await entry.documentActionsButton.click();
+        await entry.openMenu(entry.documentActionsButton);
         await expect(entry.documentAction('Add to release')).toBeEnabled();
         await expect(entry.documentAction('Unpublish')).toBeDisabled();
         await expect(entry.documentAction('Discard changes')).toBeDisabled();
-        await page.keyboard.press('Escape');
+        await entry.closeMenu();
       } else {
         // Otherwise, for community edition, the menu should be disabled
         await expect(entry.documentActionsButton).toBeDisabled();
@@ -75,12 +75,12 @@ test.describe('Settings', () => {
       /**
        * Assert the document header actions action are enabled
        */
-      await entry.headerActionsButton.click();
+      await entry.openMenu(entry.headerActionsButton);
       await expect(entry.headerAction('Edit the model')).toBeEnabled();
       await expect(entry.headerAction('Configure the view')).toBeEnabled();
       await expect(entry.headerAction('Delete entry (Italian (it))')).toBeDisabled();
       await expect(entry.headerAction('Delete entry')).toBeEnabled();
-      await page.keyboard.press('Escape');
+      await entry.closeMenu();
 
       /**
        * Now we create it.

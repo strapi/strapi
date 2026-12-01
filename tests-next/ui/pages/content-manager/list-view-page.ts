@@ -1,5 +1,3 @@
-import { URL } from 'node:url';
-
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../../components/navigation';
@@ -30,11 +28,6 @@ export class ListViewPage {
     await this.locales.click();
     await this.localeOption(name).click();
     await expect(this.locales).toHaveText(name);
-  }
-
-  /** The locale of the list, from the URL (`plugins[i18n][locale]`). */
-  locale() {
-    return new URL(this.page.url()).searchParams.get('plugins[i18n][locale]');
   }
 
   /**

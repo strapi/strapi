@@ -1,6 +1,6 @@
 import { BASE_SEED, expect, test } from '../../fixtures';
 import { ConfirmDialog, Navigation } from '../../components';
-import { EditViewPage, FillFromLocaleDialog, ListViewPage } from '../../pages';
+import { EditViewPage, FillFromLocaleDialog, ListViewPage, localeUrl } from '../../pages';
 
 const JERSEY = 'Nike Mens 23/24 Away Stadium Jersey';
 
@@ -15,6 +15,10 @@ test.describe('i18n - Fill from another locale', () => {
   test('As a user I want to retrieve localized relations with the fill from another locale feature', async ({
     page,
   }) => {
+    // A long scenario: about 20 s on Chromium and 35 s on WebKit in CI, past the 30 s default. The
+    // legacy suite gave it 90 s.
+    test.slow();
+
     const navigation = new Navigation(page);
     const list = new ListViewPage(page);
     const entry = new EditViewPage(page);
@@ -45,7 +49,7 @@ test.describe('i18n - Fill from another locale', () => {
     /**
      * Now we should be on a new document in the es locale with empty form
      */
-    expect(entry.locale()).toEqual('es');
+    await expect(page).toHaveURL(localeUrl('es'));
     await entry.waitFor('Shop');
     await expect(entry.textFieldAt('title')).toHaveValue('');
 
@@ -74,6 +78,7 @@ test.describe('i18n - Fill from another locale', () => {
     await list.openEntry(JERSEY);
     await entry.waitFor(JERSEY);
     await entry.switchLocale('Spanish (es)');
+    await entry.waitFor('Untitled');
     await fillFrom.fill('English (en)');
     /** Publish the document */
     await entry.publishAndWait();
@@ -90,6 +95,7 @@ test.describe('i18n - Fill from another locale', () => {
      * Switch to Spanish locale to create a new locale entry (empty form)
      */
     await entry.switchLocale('Spanish (es)');
+    await entry.waitFor('Shop');
 
     /**
      * Open "More document actions" and click "Fill in from another locale"
@@ -113,6 +119,7 @@ test.describe('i18n - Fill from another locale', () => {
     await entry.waitFor('West Ham post match analysis');
 
     await entry.switchLocale('Spanish (es)');
+    await entry.waitFor('Untitled');
     await fillFrom.fill('English (en)');
 
     /** We check that the relation is there after using the fill from another locale feature */

@@ -4,6 +4,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { ConfirmDialog, Notifications } from '../../components';
 
+import { localeCode, localeUrl } from './locale-url';
+
 /** Content Manager > an entry: the edit view. */
 export class EditViewPage {
   /** The Publish button of the Entry panel. */
@@ -205,9 +207,12 @@ export class EditViewPage {
     await this.page.getByRole('link', { name: 'Back' }).click();
   }
 
-  /** The entry's title: the value of its main field. */
+  /**
+   * The entry's title: the value of its main field. Exact: a new locale of the `UK Shop` single
+   * type is titled `Shop`.
+   */
   heading(title: string) {
-    return this.page.getByRole('heading', { name: title, level: 1 });
+    return this.page.getByRole('heading', { name: title, level: 1, exact: true });
   }
 
   /** Waits for the edit view of an entry, by its title (`Create an entry` for a new one). */
@@ -222,11 +227,6 @@ export class EditViewPage {
       throw new Error(`No documentId in ${this.page.url()}`);
     }
     return id;
-  }
-
-  /** The locale of the open entry, from the URL (`plugins[i18n][locale]`). */
-  locale() {
-    return new URL(this.page.url()).searchParams.get('plugins[i18n][locale]');
   }
 
   /** An option of the open locale switcher: `localeOption('Spanish (es)')`. */
@@ -247,10 +247,16 @@ export class EditViewPage {
     return this.page.getByRole('option');
   }
 
-  /** Switches the entry to another locale, from the locale switcher of the header. */
+  /**
+   * Switches the entry to another locale, from the locale switcher of the header, and waits for
+   * the URL and the switcher to show it. Wait for the entry's title (`waitFor`) before using the
+   * form: the other locale's document loads after.
+   */
   async switchLocale(name: string) {
     await this.locales.click();
     await this.localeOption(name).click();
+    await expect(this.page).toHaveURL(localeUrl(localeCode(name)));
+    await expect(this.locales).toHaveText(name);
   }
 
   /** An action of the Entry panel menu, once open: `documentAction('Unpublish')`. */
@@ -262,6 +268,25 @@ export class EditViewPage {
   async openDocumentAction(name: string) {
     await this.documentActionsButton.click();
     await this.documentAction(name).click();
+  }
+
+  /**
+   * Opens a menu (`documentActionsButton`, `headerActionsButton`) from the keyboard, to close it
+   * with `closeMenu`. A click leaves the pointer on the trigger, whose `More actions` tooltip then
+   * opens over the menu, and the next Escape closes the tooltip instead of the menu.
+   */
+  async openMenu(trigger: Locator) {
+    await trigger.press('Enter');
+    await expect(this.page.getByRole('menu')).toBeVisible();
+  }
+
+  /**
+   * Closes the menu opened with `openMenu` with Escape and waits for it to be gone: while a menu
+   * is open, the rest of the page is hidden from the accessibility tree.
+   */
+  async closeMenu() {
+    await this.page.keyboard.press('Escape');
+    await expect(this.page.getByRole('menu')).toBeHidden();
   }
 
   /** An action of the header menu, once open: `headerAction('Edit the model')`. */

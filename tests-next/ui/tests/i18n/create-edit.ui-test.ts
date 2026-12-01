@@ -1,5 +1,5 @@
 import { BASE_SEED, expect, test } from '../../fixtures';
-import { EditViewPage, ListViewPage } from '../../pages';
+import { EditViewPage, ListViewPage, localeUrl } from '../../pages';
 
 const PRODUCTS_URL = /\/admin\/content-manager\/collection-types\/api::product\.product(\?.*)?$/;
 const EDIT_URL =
@@ -49,7 +49,7 @@ test.describe('Create and Edit Operations', () => {
     await expect(page).toHaveURL(CREATE_URL);
     await entry.waitFor('Create an entry');
     await expect(entry.locales).toHaveText('Spanish (es)');
-    expect(entry.locale()).toEqual('es');
+    await expect(page).toHaveURL(localeUrl('es'));
     await entry.textField('name').fill(NAME_ES);
 
     /**
@@ -127,7 +127,7 @@ test.describe('Create and Edit Operations', () => {
      * Now we should be on a new document in the `es` locale
      */
     await entry.waitFor('Untitled');
-    expect(entry.locale()).toEqual('es');
+    await expect(page).toHaveURL(localeUrl('es'));
 
     await entry.textField('name').fill(NAME_ES);
 
