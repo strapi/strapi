@@ -49,7 +49,7 @@ const NavMenu = ({
 
   // Not rendered before the permission check, so the component only runs for users who see it, as
   // it may fetch data. The box keeps it to the size of the trigger, like the profile menu's, and
-  // clips anything larger. It is 4px larger on each side for the focus and open rings, and the
+  // clips anything larger. It is 4px larger on each side for the focus ring, and the
   // tooltip and menu render outside it. Without content, it takes no space.
   return (
     <div
@@ -88,8 +88,8 @@ interface MainNavMenuProps {
 }
 
 /**
- * A menu at the bottom of the main navigation, drawn like the profile menu: a round icon with the
- * current value, its name in a tooltip, or next to it in the mobile menu, and a ring while open
+ * A menu at the bottom of the main navigation, drawn like the profile menu: the icon of the current
+ * value, and its name in a tooltip, or next to it in the mobile menu
  */
 const MainNavMenuImpl = ({
   label,
@@ -140,15 +140,7 @@ const MainNavMenuImpl = ({
   const value = (
     // One line, cut with an ellipsis: the box around plugin menus clips a second line
     <Flex alignItems="center" gap={3} minWidth={0}>
-      {/* The ring shows while the trigger, the `nav-menu` group, is open, and not under any open
-          ancestor like the mobile menu. An outline with an offset leaves a gap that shows the
-          navigation background, tinted or not. Its colour comes from the admin theme, which apps
-          can customise */}
-      <span
-        aria-hidden
-        className="flex size-8 items-center justify-center rounded-full group-data-[state=open]/nav-menu:outline-2 group-data-[state=open]/nav-menu:outline-offset-2"
-        style={{ outlineColor: theme.colors.primary600 }}
-      >
+      <span aria-hidden className="flex size-8 items-center justify-center">
         {current.icon}
       </span>
       {showLabel ? (
@@ -177,12 +169,7 @@ const MainNavMenuImpl = ({
   return (
     <Menu.Root>
       {withTooltip(
-        <MenuTrigger
-          className="group/nav-menu"
-          endIcon={null}
-          fullWidth
-          justifyContent="flex-start"
-        >
+        <MenuTrigger endIcon={null} fullWidth justifyContent="flex-start">
           {value}
         </MenuTrigger>
       )}

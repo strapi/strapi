@@ -50,7 +50,7 @@ app.unstable_addMainNavMenu({
 
 - `id`: unique. Adding the same id twice throws.
 - `permissions` (optional): the menu shows to users who have one of them at least. Without, all users see it. The component only renders for users who see the menu, so it can fetch data.
-- `Component`: renders the menu, and gets `showLabel`, true in the mobile burger menu. It reads its data once, for the trigger and the items. Rendering `null` hides the menu. Core renders it in a box the size of the trigger, 4px larger on each side for the focus and open rings, and clips anything larger. The tooltip and the menu render outside the box.
+- `Component`: renders the menu, and gets `showLabel`, true in the mobile burger menu. It reads its data once, for the trigger and the items. Rendering `null` hides the menu. Core renders it in a box the size of the trigger, 4px larger on each side for the focus ring, and clips anything larger. The tooltip and the menu render outside the box.
 
 `unstable_MainNavMenu` draws the menu like the profile menu, so plugin menus look the same:
 
@@ -58,7 +58,7 @@ app.unstable_addMainNavMenu({
 - `loading`: shows a round placeholder instead of the menu, whatever `current` is. Pass it while the data first loads, not while it refetches, and keep passing the last value meanwhile: `null` or `loading` closes an open menu.
 - `readOnly`: shows the value with its tooltip, without a menu, for example when there is nothing to switch to.
 - `showLabel`: pass on the prop the component receives. The name then shows next to the icon, without a tooltip.
-- `children`: rendered inside the design system `Menu.Content`: `MainNavMenu.Item`, `MainNavMenu.Label` and `MainNavMenu.Separator`, the design system's `Menu` parts. It owns the placement, the keyboard and focus, and closing: on Escape, a click outside, or the selection of an item. While the menu is open, it draws a round ring around the trigger icon.
+- `children`: rendered inside the design system `Menu.Content`: `MainNavMenu.Item`, `MainNavMenu.Label` and `MainNavMenu.Separator`, the design system's `Menu` parts. It owns the placement, the keyboard and focus, and closing: on Escape, a click outside, or the selection of an item. Like the profile menu, the trigger has no open style.
 
 A plugin can render something else than `unstable_MainNavMenu`, but the navigation then loses this consistency. Add menus in the admin `register`: once the admin renders, adding one throws. Menus show in the order plugins add them. On desktop they sit above the profile menu, and their menu opens to the right of the navigation. On mobile they show in the burger menu, above the profile menu, with their name.
 
