@@ -212,7 +212,7 @@ The steps refer to the [register](#register-phase) and [bootstrap](#bootstrap-ph
 | `strapi.plugin('upload').provider`                                                           | The upload plugin `register`                                      | `undefined`                                                             |
 | `strapi.plugin('email').provider`                                                            | The email plugin `bootstrap`                                      | `undefined`                                                             |
 | Custom field attributes with their underlying type                                           | End of the register phase (`convertCustomFieldType()`)            | `type: 'customField'`                                                   |
-| `strapi.db.query()`, `strapi.documents(uid)` methods, `strapi.entityService`, `strapi.store` | Bootstrap step 3 (`strapi.db.init()`). Tables exist after step 6. | Throws `Model <uid> not found`                                          |
+| `strapi.db.query()`, `strapi.documents(uid)` methods, `strapi.entityService`, `strapi.store` | Bootstrap step 3 (`strapi.db.init()`). Tables exist after step 6. | Throws `Model <uid> not found: the database is not initialized yet.`    |
 | `strapi.contentAPI.getRoutesMap()`                                                           | Bootstrap step 11 (`initRouting()`)                               | Throws `contentAPI.getRoutesMap() called before routes are registered`  |
 | Content API permission actions                                                               | Bootstrap step 12                                                 | Empty map                                                               |
 | Running cron jobs, stored webhooks in the runner                                             | Bootstrap step 14 (provider `bootstrap`)                          | `strapi.cron.add()` queues the job. An event reaches no stored webhook. |
@@ -238,7 +238,7 @@ These calls are accepted in every phase. A call after the step below has no effe
 | `strapi.hook('strapi::app.afterBootstrap').register()`                                               | The end of bootstrap step 16         | Never called. Strapi warns.                                                                                                                                       |
 | `strapi.server.routes({ type, routes })`, `strapi.server.api(name).routes()`                         | `server.mount()` in `listen()`       | Never served. Strapi warns.                                                                                                                                       |
 
-Some registrations throw instead. The content API action and condition providers throw once `isLoaded` is `true`. The admin action provider also throws once the admin `strapi::app.afterBootstrap` handler locks it.
+Some registrations throw instead. The content API and admin action and condition providers throw once `isLoaded` is `true`, for example `You can't register new actions after Strapi has loaded. Register actions in a register or bootstrap function.` The admin action provider also throws once the admin `strapi::app.afterBootstrap` handler locks it: `You can't register new actions once the admin cleaned the stored permissions.`
 
 ## Idempotency guards
 
