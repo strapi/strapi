@@ -424,15 +424,19 @@ type InputPresence = { required?: boolean; default?: unknown };
 
 /**
  * Sets whether an input value can be missing or `null`:
- * - a non-required attribute is optional and nullable, `null` clears the field;
+ * - a non-required attribute is optional, and nullable unless `nullable` is `false`: `null`
+ *   clears the field;
  * - a required attribute with a default is optional, the entity validator applies the default
  *   on creation;
  * - any other required attribute must be present.
  */
-const maybeRequiredInput = ({ required, default: defaultValue }: InputPresence) => {
+const maybeRequiredInput = (
+  { required, default: defaultValue }: InputPresence,
+  { nullable = true }: { nullable?: boolean } = {}
+) => {
   return <T extends z.Schema>(schema: T) => {
     if (required !== true) {
-      return schema.nullable().optional();
+      return nullable === true ? schema.nullable().optional() : schema.optional();
     }
 
     if (defaultValue !== undefined) {
@@ -472,14 +476,27 @@ const numericStringSchema = (pattern: RegExp) => {
 export const bigIntegerToInputSchema = (attribute: Schema.Attribute.BigInteger) => {
   const { min, max } = attribute;
 
-  const stringSchema = augmentSchema(z.string(), [
-    (schema) => (min !== undefined ? schema.min(min as unknown as number) : schema),
-    (schema) => (max !== undefined ? schema.max(max as unknown as number) : schema),
-  ]);
+  // `min` and `max` bound the value, compared as big integers so large values keep their precision
+  const isWithinBounds = (value: string | number) => {
+    // The refinement also runs when the value failed the union, so it can get any value
+    let bigValue: bigint;
+    try {
+      bigValue = BigInt(typeof value === 'string' ? value.trim() : value);
+    } catch {
+      return false;
+    }
 
-  const schema = augmentSchema(z.union([stringSchema, z.number().int()]), [
-    maybeRequiredInput(attribute),
-  ]);
+    return (
+      (min === undefined || bigValue >= BigInt(min)) &&
+      (max === undefined || bigValue <= BigInt(max))
+    );
+  };
+
+  const baseSchema = z
+    .union([numericStringSchema(INTEGER_STRING_PATTERN), z.number().int()])
+    .refine(isWithinBounds, `Expected a value between ${min ?? '-∞'} and ${max ?? '∞'}`);
+
+  const schema = augmentSchema(baseSchema, [maybeRequiredInput(attribute)]);
 
   return schema.describe('A biginteger field');
 };
@@ -525,7 +542,8 @@ export const componentToInputSchema = (
   const schema = augmentSchema(baseSchema, [
     (schema) => (min !== undefined && schema instanceof z.ZodArray ? schema.min(min) : schema),
     (schema) => (max !== undefined && schema instanceof z.ZodArray ? schema.max(max) : schema),
-    maybeRequiredInput(attribute),
+    // The entity validator rejects `null` for a repeatable component
+    maybeRequiredInput(attribute, { nullable: repeatable !== true }),
   ]);
 
   return schema.describe('A component field');
@@ -583,7 +601,8 @@ export const dynamicZoneToInputSchema = (attribute: Schema.Attribute.DynamicZone
 
   const schema = augmentSchema(baseSchema, [
     maybeWithMinMax(min, max),
-    maybeRequiredInput(attribute),
+    // The entity validator rejects `null` for a dynamic zone
+    maybeRequiredInput(attribute, { nullable: false }),
   ]);
 
   return schema.describe('A dynamic zone field');
@@ -690,22 +709,23 @@ const relationReferenceSchema = z
   ])
   .describe('A related entry');
 
-const relationReferencesSchema = z.union([
-  relationReferenceSchema,
-  z.array(relationReferenceSchema),
-]);
+const relationReferencesSchema = z
+  .union([relationReferenceSchema, z.array(relationReferenceSchema)])
+  .nullable()
+  .optional();
 
 const RELATION_OPERATIONS = ['connect', 'disconnect', 'set'] as const;
 
 /**
  * Relation operations: `connect` and `disconnect` add or remove related entries, `set` replaces
- * them all. The object holds at least one of them. Other keys (for example `options`) are kept.
+ * them all, `null` skips an operation. The object holds at least one of them. Other keys (for
+ * example `options`) are kept.
  */
 const relationOperationsSchema = z
   .looseObject({
-    connect: relationReferencesSchema.optional(),
-    disconnect: relationReferencesSchema.optional(),
-    set: relationReferencesSchema.optional(),
+    connect: relationReferencesSchema,
+    disconnect: relationReferencesSchema,
+    set: relationReferencesSchema,
   })
   .refine(
     (value) => RELATION_OPERATIONS.some((operation) => value[operation] !== undefined),
@@ -714,38 +734,37 @@ const relationOperationsSchema = z
   .describe('Relation operations: connect, disconnect, or set related entries');
 
 /**
+ * Relation and media values: operations, a list of references, or one reference. To-one
+ * relations and single media accept a list too: the document service reads its entry.
+ */
+const relationInputSchema = z.union([
+  relationOperationsSchema,
+  z.array(relationReferenceSchema),
+  relationReferenceSchema,
+]);
+
+/**
+ * The entity validator checks required relations and media only with
+ * `api.documents.strictRelations`, which is off by default, so their input is always optional.
+ */
+const relationPresence: InputPresence = { required: false };
+
+/**
  * Converts a media attribute to a Zod schema for input validation.
- * @param attribute - The Media attribute object from the Strapi schema.
  * @returns A Zod schema for input validation of the media field.
  */
-export const mediaToInputSchema = (
-  attribute: Schema.Attribute.Media<Schema.Attribute.MediaKind | undefined, boolean>
-) => {
-  const { multiple } = attribute;
-
-  const baseSchema = multiple
-    ? z.union([relationOperationsSchema, z.array(z.any())])
-    : // A single file can be an ID, an object or relation operations
-      z.any();
-
-  const schema = augmentSchema(baseSchema, [maybeRequiredInput(attribute)]);
+export const mediaToInputSchema = () => {
+  const schema = augmentSchema(relationInputSchema, [maybeRequiredInput(relationPresence)]);
 
   return schema.describe('A media field');
 };
 
 /**
  * Converts a relation attribute to a Zod schema for input validation.
- * @param attribute - The Relation attribute object from the Strapi schema.
  * @returns A Zod schema for input validation of the relational field.
  */
-export const relationToInputSchema = (attribute: Schema.Attribute.Relation) => {
-  const isToMany = relations.isAnyToMany(attribute);
-
-  const baseSchema = isToMany
-    ? z.union([relationOperationsSchema, z.array(relationReferenceSchema), relationReferenceSchema])
-    : z.union([relationOperationsSchema, relationReferenceSchema]);
-
-  const schema = augmentSchema(baseSchema, [maybeRequiredInput(attribute)]);
+export const relationToInputSchema = () => {
+  const schema = augmentSchema(relationInputSchema, [maybeRequiredInput(relationPresence)]);
 
   return schema.describe('A relational field');
 };
