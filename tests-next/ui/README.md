@@ -332,6 +332,12 @@ copy. A copy is kept between runs until the template changes (it is regenerated,
 rebuilt, or its `package.json`, `src` or `config` change), so a rerun doesn't rewrite its `.env`
 (see [VS Code](#vs-code)). `TESTS_REGENERATE=true` recopies them too.
 
+The app has the preview config of the legacy test app: preview on, with a URL
+(`https://strapi.io/preview/<uid>/<documentId>/<locale>/<status>`) for every content type but
+`product`. Config scaffolded with `scaffoldConfig` is JSON and can't hold the handler function, so
+global setup copies the server script [`setup/server/preview.js`](./setup/server/preview.js),
+which sets `admin.preview` in the register phase.
+
 ## VS Code
 
 Install the Playwright Test extension (`ms-playwright.playwright`) and open the repo root. The
