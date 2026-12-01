@@ -10990,6 +10990,8 @@ __metadata:
     "@strapi/types": "workspace:*"
     "@strapi/utils": "workspace:*"
     "@types/node": "npm:22.20.0"
+    ajv: "npm:8.20.0"
+    ajv-formats: "npm:3.0.1"
     eslint-config-custom: "workspace:*"
     tsconfig: "workspace:*"
     vitest: "catalog:"

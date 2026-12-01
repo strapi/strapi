@@ -1,8 +1,20 @@
-import { createTestBuilder } from 'api-tests/builder';
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAgent } from 'api-tests/agent';
-import { createAuthRequest } from 'api-tests/request';
-import type { Core, UID } from '@strapi/types';
+import type { UID } from '@strapi/types';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import {
+  documents,
+  queryDb,
+  scaffoldConfig,
+  scaffoldContentType,
+  stopAllServers,
+} from '@strapi/tests-shared';
+
+import { createAdminClient, setupApp, SUPER_ADMIN, type Client, type TestApp } from '../../helpers';
+import {
+  createMcpClient,
+  type AdminPermission,
+  type AdminToken,
+  type JsonRpcResponse,
+} from './utils/mcp-client';
 
 /**
  * End-to-end coverage for the MCP relation-shaping output boundary:
@@ -16,54 +28,11 @@ import type { Core, UID } from '@strapi/types';
  *  - the `locale` input advertised in tools/list follows the localization provider.
  */
 
-const MCP_PROTOCOL_VERSION = '2025-06-18';
-
-const TARGET_UID = 'api::mcp-shape-target.mcp-shape-target';
-const SOURCE_UID = 'api::mcp-shape-source.mcp-shape-source';
-const LOCALIZED_UID = 'api::mcp-shape-localized.mcp-shape-localized';
+const TARGET_UID: UID.ContentType = 'api::mcp-shape-target.mcp-shape-target';
+const SOURCE_UID: UID.ContentType = 'api::mcp-shape-source.mcp-shape-source';
+const LOCALIZED_UID: UID.ContentType = 'api::mcp-shape-localized.mcp-shape-localized';
 
 const CM_READ_ACTION = 'plugin::content-manager.explorer.read';
-
-const targetCt = {
-  kind: 'collectionType',
-  displayName: 'mcp-shape-target',
-  singularName: 'mcp-shape-target',
-  pluralName: 'mcp-shape-targets',
-  draftAndPublish: false,
-  attributes: {
-    name: { type: 'string' },
-    secret: { type: 'string' },
-  },
-};
-
-const sourceCt = {
-  kind: 'collectionType',
-  displayName: 'mcp-shape-source',
-  singularName: 'mcp-shape-source',
-  pluralName: 'mcp-shape-sources',
-  draftAndPublish: false,
-  attributes: {
-    name: { type: 'string' },
-    // Unidirectional to-one / to-many (the CTB "oneWay"/"manyWay" forms are stored like this)
-    oneTarget: { type: 'relation', relation: 'oneToOne', target: TARGET_UID },
-    manyTargets: { type: 'relation', relation: 'oneToMany', target: TARGET_UID },
-    // morphToMany is the runtime relation kind `relations.isAnyToMany` ignores — the
-    // output schema used to declare a single object here while the runtime returns an array.
-    morphTargets: { type: 'relation', relation: 'morphToMany' },
-  },
-};
-
-const localizedCt = {
-  kind: 'collectionType',
-  displayName: 'mcp-shape-localized',
-  singularName: 'mcp-shape-localized',
-  pluralName: 'mcp-shape-localizeds',
-  draftAndPublish: true,
-  pluginOptions: { i18n: { localized: true } },
-  attributes: {
-    title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
-  },
-};
 
 const EXTRA_LOCALES = [
   { code: 'fr', name: 'French (fr)' },
@@ -72,19 +41,6 @@ const EXTRA_LOCALES = [
 
 // Identity-only relation shape at the MCP output boundary.
 const IDENTITY_KEYS = ['documentId', 'locale', '__type', 'status'];
-
-type AdminPermission = {
-  action: string;
-  subject: string | null;
-  conditions: string[];
-  properties: Record<string, unknown>;
-};
-
-type AdminToken = {
-  id: number;
-  name: string;
-  accessKey: string;
-};
 
 type JsonSchema = {
   type?: string | string[];
@@ -96,76 +52,79 @@ type JsonSchema = {
   description?: string;
 };
 
-type JsonRpcResponse = {
-  jsonrpc?: '2.0';
-  id?: number | string | null;
-  result?: {
-    tools?: Array<{ name: string; inputSchema?: JsonSchema; outputSchema?: JsonSchema }>;
-    structuredContent?: Record<string, unknown>;
-    content?: Array<{ type: string; text?: string }>;
-    isError?: boolean;
-  };
-  error?: {
-    code: number;
-    message: string;
-  };
-};
+type Document = { id: number; documentId: string };
 
 describe('MCP content-manager relation shaping (api)', () => {
-  const builder = createTestBuilder();
-  let strapi: Core.Strapi;
-  let rq: Awaited<ReturnType<typeof createAuthRequest>>;
-  const createdLocaleIds: number[] = [];
+  let ctx: TestApp;
+  let rq: Client;
+  let mcp: ReturnType<typeof createMcpClient>;
   let tokenCount = 0;
-  let rpcId = 0;
 
   const deleteAllAdminTokens = async () => {
-    await strapi.db.query('admin::api-token').deleteMany({ where: { kind: 'admin' } });
+    await queryDb(ctx.server, 'admin::api-token', 'deleteMany', { where: { kind: 'admin' } });
   };
 
   const deleteAllDocuments = async () => {
-    await strapi.db.query(SOURCE_UID).deleteMany({});
-    await strapi.db.query(TARGET_UID).deleteMany({});
-    await strapi.db.query(LOCALIZED_UID).deleteMany({});
+    await queryDb(ctx.server, SOURCE_UID, 'deleteMany', {});
+    await queryDb(ctx.server, TARGET_UID, 'deleteMany', {});
+    await queryDb(ctx.server, LOCALIZED_UID, 'deleteMany', {});
   };
 
   beforeAll(async () => {
-    await builder.addContentTypes([targetCt, sourceCt, localizedCt]).build();
-
-    strapi = await createStrapiInstance({
-      register({ strapi: instance }) {
-        instance.config.set('features.future.adminTokens', true);
-        instance.config.set('server.mcp.enabled', true);
+    ctx = await setupApp({
+      name: 'mcp-cm-shaping',
+      scaffold(app) {
+        scaffoldContentType(app, {
+          singularName: 'mcp-shape-target',
+          pluralName: 'mcp-shape-targets',
+          displayName: 'mcp-shape-target',
+          attributes: {
+            name: { type: 'string' },
+            secret: { type: 'string' },
+          },
+        });
+        scaffoldContentType(app, {
+          singularName: 'mcp-shape-source',
+          pluralName: 'mcp-shape-sources',
+          displayName: 'mcp-shape-source',
+          attributes: {
+            name: { type: 'string' },
+            // Unidirectional to-one / to-many (the CTB "oneWay"/"manyWay" forms are stored like this)
+            oneTarget: { type: 'relation', relation: 'oneToOne', target: TARGET_UID },
+            manyTargets: { type: 'relation', relation: 'oneToMany', target: TARGET_UID },
+            // morphToMany is the runtime relation kind `relations.isAnyToMany` ignores — the
+            // output schema used to declare a single object here while the runtime returns an array.
+            morphTargets: { type: 'relation', relation: 'morphToMany' },
+          },
+        });
+        scaffoldContentType(app, {
+          singularName: 'mcp-shape-localized',
+          pluralName: 'mcp-shape-localizeds',
+          displayName: 'mcp-shape-localized',
+          draftAndPublish: true,
+          pluginOptions: { i18n: { localized: true } },
+          attributes: {
+            title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+          },
+        });
+        scaffoldConfig(app, 'features', { future: { adminTokens: true } });
+        scaffoldConfig(app, 'server', { mcp: { enabled: true } });
+        scaffoldConfig(app, 'admin', { secrets: { encryptionKey: 'test-encryption-key' } });
       },
-      bootstrap() {},
     });
-    strapi.config.set('admin.secrets.encryptionKey', 'test-encryption-key');
 
-    rq = await createAuthRequest({ strapi });
-    await deleteAllAdminTokens();
+    rq = await createAdminClient(ctx.server, SUPER_ADMIN);
+    mcp = createMcpClient(ctx.server, 'strapi-mcp-shaping-test');
 
+    // Created after boot on purpose: the registered locale input reads the locale codes once, at
+    // bootstrap (see 'registered locale input comes from the localization provider').
     for (const locale of EXTRA_LOCALES) {
-      const res = await rq({
-        method: 'POST',
-        url: '/i18n/locales',
-        body: { ...locale, isDefault: false },
-      });
-      expect(res.statusCode).toBe(200);
-      createdLocaleIds.push(res.body.id);
+      const res = await rq.post('/i18n/locales', { body: { ...locale, isDefault: false } });
+      expect(res.status).toBe(200);
     }
   });
 
-  afterAll(async () => {
-    await deleteAllDocuments();
-    await deleteAllAdminTokens();
-
-    for (const id of createdLocaleIds) {
-      await rq({ method: 'DELETE', url: `/i18n/locales/${id}` });
-    }
-
-    await strapi.destroy();
-    await builder.cleanup();
-  });
+  afterAll(stopAllServers);
 
   afterEach(async () => {
     await deleteAllDocuments();
@@ -173,97 +132,25 @@ describe('MCP content-manager relation shaping (api)', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // Helpers (same MCP transport plumbing as mcp-content-manager-rbac.test.api.ts)
+  // Helpers
   // ---------------------------------------------------------------------------
-
-  const parseMcpResponse = (res: { body?: unknown; text?: string }): JsonRpcResponse => {
-    if (res.body !== undefined && Object.keys(res.body as Record<string, unknown>).length > 0) {
-      return res.body as JsonRpcResponse;
-    }
-
-    if (typeof res.text === 'string' && res.text.length > 0) {
-      const dataLines = res.text
-        .split('\n')
-        .filter((line) => line.startsWith('data: '))
-        .map((line) => line.slice('data: '.length).trim())
-        .filter((line) => line.length > 0 && line !== '[DONE]');
-
-      if (dataLines.length > 0) {
-        return JSON.parse(dataLines[dataLines.length - 1]);
-      }
-
-      return JSON.parse(res.text);
-    }
-
-    return {};
-  };
-
-  const mcpPost = async (accessKey: string, body: Record<string, unknown>) =>
-    createAgent(strapi)({
-      url: '/mcp',
-      method: 'POST',
-      headers: {
-        Accept: 'application/json, text/event-stream',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessKey}`,
-      },
-      body,
-    });
-
-  const mcpRpc = async (accessKey: string, method: string, params?: Record<string, unknown>) => {
-    rpcId += 1;
-    return mcpPost(accessKey, { jsonrpc: '2.0', id: rpcId, method, params });
-  };
-
-  const initializeMcpSession = async (accessKey: string): Promise<void> => {
-    rpcId += 1;
-    const initRes = await mcpPost(accessKey, {
-      jsonrpc: '2.0',
-      id: rpcId,
-      method: 'initialize',
-      params: {
-        protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: { name: 'strapi-mcp-shaping-test', version: '1.0.0' },
-      },
-    });
-
-    expect(initRes.statusCode).toBe(200);
-    expect(parseMcpResponse(initRes)).toMatchObject({ jsonrpc: '2.0', result: expect.any(Object) });
-
-    const notifiedRes = await mcpPost(accessKey, {
-      jsonrpc: '2.0',
-      method: 'notifications/initialized',
-    });
-    expect([200, 202]).toContain(notifiedRes.statusCode);
-  };
 
   const createAdminToken = async (adminPermissions: AdminPermission[]): Promise<AdminToken> => {
     tokenCount += 1;
-    const res = await rq({
-      url: '/admin/admin-tokens',
-      method: 'POST',
+    const res = await rq.post('/admin/admin-tokens', {
       body: { name: `mcp-shaping-token-${tokenCount}`, adminPermissions },
     });
-    expect(res.statusCode).toBe(201);
+    expect(res.status).toBe(201);
     return res.body.data;
   };
 
-  const callTool = async (
-    accessKey: string,
-    name: string,
-    args: Record<string, unknown>
-  ): Promise<JsonRpcResponse> => {
-    const res = await mcpRpc(accessKey, 'tools/call', { name, arguments: args });
-    return parseMcpResponse(res);
-  };
-
   const getRegisteredTool = async (accessKey: string, name: string) => {
-    const res = await mcpRpc(accessKey, 'tools/list');
-    expect(res.statusCode).toBe(200);
-    const parsed = parseMcpResponse(res);
-    expect(parsed.error).toBeUndefined();
-    const tool = parsed.result?.tools?.find((entry) => entry.name === name);
+    const tools = (await mcp.listTools(accessKey)) as Array<{
+      name: string;
+      inputSchema?: JsonSchema;
+      outputSchema?: JsonSchema;
+    }>;
+    const tool = tools.find((entry) => entry.name === name);
     expect(tool).toBeDefined();
     return tool!;
   };
@@ -305,14 +192,14 @@ describe('MCP content-manager relation shaping (api)', () => {
   };
 
   const seedSourceWithRelations = async () => {
-    const target1 = await strapi.documents(TARGET_UID as UID.CollectionType).create({
+    const target1 = await documents<Document>(ctx.server, TARGET_UID, 'create', {
       data: { name: 'Target 1', secret: 'SECRET-target-1' },
     });
-    const target2 = await strapi.documents(TARGET_UID as UID.CollectionType).create({
+    const target2 = await documents<Document>(ctx.server, TARGET_UID, 'create', {
       data: { name: 'Target 2', secret: 'SECRET-target-2' },
     });
 
-    const source = await strapi.documents(SOURCE_UID as UID.CollectionType).create({
+    const source = await documents<Document>(ctx.server, SOURCE_UID, 'create', {
       data: {
         name: 'Source',
         oneTarget: target1.documentId,
@@ -323,7 +210,7 @@ describe('MCP content-manager relation shaping (api)', () => {
             { documentId: target2.documentId, __type: TARGET_UID },
           ],
         },
-      } as Record<string, unknown>,
+      },
     });
 
     return { source, target1, target2 };
@@ -343,9 +230,9 @@ describe('MCP content-manager relation shaping (api)', () => {
     const { source, target1, target2 } = await seedSourceWithRelations();
 
     const token = await createSourceReadToken();
-    await initializeMcpSession(token.accessKey);
+    await mcp.initializeSession(token.accessKey);
 
-    const response = await callTool(token.accessKey, 'get_mcp-shape-source', {
+    const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
       documentId: source.documentId,
     });
 
@@ -384,7 +271,7 @@ describe('MCP content-manager relation shaping (api)', () => {
     // (MCP Inspector, Claude) validate against the outputSchema advertised in tools/list,
     // so a declared-vs-runtime cardinality mismatch breaks them. This pins the contract.
     const token = await createSourceReadToken();
-    await initializeMcpSession(token.accessKey);
+    await mcp.initializeSession(token.accessKey);
 
     const tool = await getRegisteredTool(token.accessKey, 'get_mcp-shape-source');
 
@@ -415,7 +302,7 @@ describe('MCP content-manager relation shaping (api)', () => {
       readPermission(LOCALIZED_UID, null, ['en']),
       readPermission(SOURCE_UID, null),
     ]);
-    await initializeMcpSession(token.accessKey);
+    await mcp.initializeSession(token.accessKey);
 
     // Locale codes are read once at bootstrap: the extra locales created in beforeAll come
     // later, so the boot-time default locale is the only enum member.
@@ -438,9 +325,9 @@ describe('MCP content-manager relation shaping (api)', () => {
     const { source } = await seedSourceWithRelations();
 
     const token = await createSourceReadToken();
-    await initializeMcpSession(token.accessKey);
+    await mcp.initializeSession(token.accessKey);
 
-    const response = await callTool(token.accessKey, 'list_mcp-shape-source', {});
+    const response = await mcp.callTool(token.accessKey, 'list_mcp-shape-source', {});
 
     expectSuccessfulToolCall(response);
 
@@ -455,45 +342,43 @@ describe('MCP content-manager relation shaping (api)', () => {
   });
 
   test('localizations carry the status computed BEFORE shaping strips timestamps', async () => {
-    const uid = LOCALIZED_UID as UID.CollectionType;
+    const localized = (method: 'create' | 'update' | 'publish', params: Record<string, unknown>) =>
+      documents<Document>(ctx.server, LOCALIZED_UID, method, params);
 
     // en: draft only → top-level status 'draft'
-    const document = await strapi.documents(uid).create({
-      data: { title: 'EN draft' },
-      locale: 'en',
-    });
+    const document = await localized('create', { data: { title: 'EN draft' }, locale: 'en' });
 
     // fr: published, then the draft is modified afterwards → status 'modified'
-    await strapi.documents(uid).update({
+    await localized('update', {
       documentId: document.documentId,
       locale: 'fr',
       data: { title: 'FR v1' },
     });
-    await strapi.documents(uid).publish({ documentId: document.documentId, locale: 'fr' });
+    await localized('publish', { documentId: document.documentId, locale: 'fr' });
     // Status 'modified' relies on draft.updatedAt > published.updatedAt — make the gap unambiguous.
     await new Promise((resolve) => {
       setTimeout(resolve, 50);
     });
-    await strapi.documents(uid).update({
+    await localized('update', {
       documentId: document.documentId,
       locale: 'fr',
       data: { title: 'FR v2' },
     });
 
     // it: published and untouched since → status 'published'
-    await strapi.documents(uid).update({
+    await localized('update', {
       documentId: document.documentId,
       locale: 'it',
       data: { title: 'IT v1' },
     });
-    await strapi.documents(uid).publish({ documentId: document.documentId, locale: 'it' });
+    await localized('publish', { documentId: document.documentId, locale: 'it' });
 
     const token = await createAdminToken([
       readPermission(LOCALIZED_UID, ['title'], ['en', 'fr', 'it']),
     ]);
-    await initializeMcpSession(token.accessKey);
+    await mcp.initializeSession(token.accessKey);
 
-    const response = await callTool(token.accessKey, 'get_mcp-shape-localized', {
+    const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-localized', {
       documentId: document.documentId,
       locale: 'en',
     });

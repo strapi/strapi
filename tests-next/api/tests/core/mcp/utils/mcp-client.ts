@@ -1,5 +1,8 @@
-import { createAgent } from 'api-tests/agent';
-import type { Core } from '@strapi/types';
+import { expect } from 'vitest';
+
+import type { Server } from '@strapi/tests-shared';
+
+import { request, type Response } from '../../../helpers';
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
@@ -147,14 +150,14 @@ export type AdminPermission = {
 
 export type AdminToken = { id: number; name: string; accessKey: string };
 
-// The MCP transport can answer as JSON or as an SSE stream; read both.
-const parseMcpResponse = (res: { body?: unknown; text?: string }): JsonRpcResponse => {
-  if (res.body !== undefined && Object.keys(res.body as Record<string, unknown>).length > 0) {
+/** The MCP transport can answer as JSON or as an SSE stream; read both. */
+export const parseMcpResponse = (res: Response): JsonRpcResponse => {
+  if (res.body !== null && typeof res.body === 'object') {
     return res.body as JsonRpcResponse;
   }
 
-  if (typeof res.text === 'string' && res.text.length > 0) {
-    const dataLines = res.text
+  if (typeof res.body === 'string' && res.body.length > 0) {
+    const dataLines = res.body
       .split('\n')
       .filter((line) => line.startsWith('data: '))
       .map((line) => line.slice('data: '.length).trim())
@@ -164,28 +167,25 @@ const parseMcpResponse = (res: { body?: unknown; text?: string }): JsonRpcRespon
       return JSON.parse(dataLines[dataLines.length - 1]);
     }
 
-    return JSON.parse(res.text);
+    return JSON.parse(res.body);
   }
 
   return {};
 };
 
 /**
- * Shared MCP API-test client: JSON-RPC transport, session init and tool calls
- * over `POST /mcp`. Bind it to a booted Strapi instance and an access key.
+ * Shared MCP API-test client: JSON-RPC transport, session init and tool calls over `POST /mcp`,
+ * with an admin token's access key. MCP is stateless here: each POST gets a fresh transport (no
+ * `mcp-session-id`), and clients still send `initialize` + `notifications/initialized` first.
  */
-export const createMcpClient = (strapi: Core.Strapi, clientName = 'strapi-mcp-test') => {
+export const createMcpClient = (server: Server, clientName = 'strapi-mcp-test') => {
   let rpcId = 0;
 
-  const post = async (accessKey: string, body: Record<string, unknown>) =>
-    createAgent(strapi)({
-      url: '/mcp',
+  const post = (accessKey: string, body: Record<string, unknown>) =>
+    request(server, '/mcp', {
       method: 'POST',
-      headers: {
-        Accept: 'application/json, text/event-stream',
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessKey}`,
-      },
+      token: accessKey,
+      headers: { Accept: 'application/json, text/event-stream' },
       body,
     });
 
@@ -207,16 +207,17 @@ export const createMcpClient = (strapi: Core.Strapi, clientName = 'strapi-mcp-te
       },
     });
 
-    expect(initRes.statusCode).toBe(200);
+    expect(initRes.status).toBe(200);
     const parsed = parseMcpResponse(initRes);
     expect(parsed.error).toBeUndefined();
     expect(parsed.result).toBeDefined();
+    expect(initRes.headers.get('mcp-session-id')).toBeNull();
 
     const notifiedRes = await post(accessKey, {
       jsonrpc: '2.0',
       method: 'notifications/initialized',
     });
-    expect([200, 202]).toContain(notifiedRes.statusCode);
+    expect([200, 202]).toContain(notifiedRes.status);
   };
 
   const callTool = async (
@@ -225,7 +226,7 @@ export const createMcpClient = (strapi: Core.Strapi, clientName = 'strapi-mcp-te
     args: Record<string, unknown>
   ): Promise<JsonRpcResponse> => {
     const res = await rpc(accessKey, 'tools/call', { name, arguments: args });
-    expect(res.statusCode).toBe(200);
+    expect(res.status).toBe(200);
     const parsed = parseMcpResponse(res);
     // A failed transport parses to {}; require a real JSON-RPC envelope.
     expect(parsed.result ?? parsed.error).toBeDefined();
@@ -234,13 +235,15 @@ export const createMcpClient = (strapi: Core.Strapi, clientName = 'strapi-mcp-te
 
   const listTools = async (accessKey: string): Promise<AdvertisedTool[]> => {
     const res = await rpc(accessKey, 'tools/list');
+    expect(res.status).toBe(200);
     const parsed = parseMcpResponse(res);
     expect(parsed.error).toBeUndefined();
+    expect(parsed.result?.tools).toEqual(expect.any(Array));
     return parsed.result?.tools ?? [];
   };
 
   const listToolNames = async (accessKey: string): Promise<string[]> =>
     (await listTools(accessKey)).map((tool) => tool.name);
 
-  return { post, rpc, initializeSession, callTool, listTools, listToolNames, parseMcpResponse };
+  return { post, rpc, initializeSession, callTool, listTools, listToolNames };
 };

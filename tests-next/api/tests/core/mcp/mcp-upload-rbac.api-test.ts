@@ -1,7 +1,15 @@
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
-import type { Core } from '@strapi/types';
+import path from 'node:path';
 
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import {
+  queryDb,
+  runInServer,
+  scaffoldConfig,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
+
+import { createAdminClient, setupApp, SUPER_ADMIN, type Client, type TestApp } from '../../helpers';
 import {
   createMcpClient,
   expectExecutionError,
@@ -12,7 +20,9 @@ import {
   type AdminToken,
 } from './utils/mcp-client';
 import { getStrictClientUsableTools, JSON_SCHEMA_2020_12 } from './utils/strict-tool-client';
-import { createMediaSeeder } from './utils/media-seed';
+
+/** The files the seeded assets are uploaded from. */
+const FIXTURES_DIR = path.join(__dirname, 'fixtures');
 
 /**
  * The distinguishing fragment of each failure message this surface produces, so an assertion can
@@ -79,53 +89,109 @@ const FORBIDDEN_ASSET_FIELDS = [
   'related',
 ] as const;
 
+type SeededFolder = {
+  id: number;
+  name: string;
+  path: string;
+  pathId: number;
+};
+
+type SeededAsset = {
+  id: number;
+  name: string;
+  mime: string;
+  url: string;
+  folder?: { id: number } | null;
+};
+
+type SeedAssetOptions = {
+  /** Fixture file name inside `fixtures/` (default: `strapi.jpg`). */
+  fixture?: string;
+  /** Stored asset name; defaults to the fixture's own file name. */
+  name?: string;
+  /** Containing folder id. Omit for an asset at the media library root. */
+  folderId?: number | null;
+  alternativeText?: string;
+  caption?: string;
+  /**
+   * Admin user to record as the asset's creator. Needed by tests that exercise permission
+   * conditions: `admin::is-creator` matches on `createdBy.id`, so an asset seeded without a
+   * creator can never satisfy it.
+   */
+  createdBy?: { id: number };
+};
+
+/** The stored rows, as `queryDb` reads them: the fields these tests check. */
+type FolderRow = { id: number; name: string; path: string; pathId: number };
+
+type FileRow = {
+  id: number;
+  name: string;
+  alternativeText: string | null;
+  caption: string | null;
+  url: string;
+  folderPath: string;
+  folder?: { id: number } | null;
+  updatedBy?: { id: number } | null;
+};
+
 describe('MCP upload tools RBAC (api)', () => {
-  let strapi: Core.Strapi;
-  let rq: Awaited<ReturnType<typeof createAuthRequest>>;
+  let ctx: TestApp;
+  let rq: Client;
   let mcp: ReturnType<typeof createMcpClient>;
-  let seeder: ReturnType<typeof createMediaSeeder>;
   let tokenCount = 0;
 
   const deleteAllAdminTokens = async () => {
-    await strapi.db.query('admin::api-token').deleteMany({ where: { kind: 'admin' } });
+    await queryDb(ctx.server, 'admin::api-token', 'deleteMany', { where: { kind: 'admin' } });
   };
 
+  /**
+   * Media Library fixtures go through the real upload and folder services, in the server
+   * (server/media-seed.js), rather than the HTTP API: a media asset is a provider-backed file
+   * plus a row, so the rows carry a real `hash`, `url`, `provider`, and `folderPath`.
+   */
+  const mediaSeed = <T = unknown>(action: string, args?: Record<string, unknown>) =>
+    runInServer<T>(ctx.server, 'media-seed', action, args);
+
+  /** Creates a media folder. `parentId` nests it under an existing folder. */
+  const seedFolder = (name: string, parentId: number | null = null) =>
+    mediaSeed<SeededFolder>('seedFolder', { name, parentId });
+
+  /** Uploads a fixture file and returns the persisted row. */
+  const seedAsset = ({ fixture = 'strapi.jpg', ...options }: SeedAssetOptions = {}) =>
+    mediaSeed<SeededAsset>('seedAsset', { file: path.join(FIXTURES_DIR, fixture), ...options });
+
+  /** Gives folder `from` the id `to`, straight on the row. */
+  const renumberFolder = (from: number, to: number) => mediaSeed('renumberFolder', { from, to });
+
   beforeAll(async () => {
-    strapi = await createStrapiInstance({
-      register({ strapi: instance }) {
-        instance.config.set('features.future.adminTokens', true);
-        instance.config.set('server.mcp.enabled', true);
+    ctx = await setupApp({
+      name: 'mcp-upload-rbac',
+      scaffold(app) {
+        scaffoldConfig(app, 'features', { future: { adminTokens: true } });
+        scaffoldConfig(app, 'server', { mcp: { enabled: true } });
+        scaffoldConfig(app, 'admin', { secrets: { encryptionKey: 'test-encryption-key' } });
+        scaffoldServerScript(app, path.join(__dirname, 'server/media-seed.js'));
       },
-      bootstrap() {},
     });
-    strapi.config.set('admin.secrets.encryptionKey', 'test-encryption-key');
 
-    rq = await createAuthRequest({ strapi });
-    mcp = createMcpClient(strapi, 'strapi-mcp-upload-test');
-    seeder = createMediaSeeder(strapi);
-
-    await deleteAllAdminTokens();
+    rq = await createAdminClient(ctx.server, SUPER_ADMIN);
+    mcp = createMcpClient(ctx.server, 'strapi-mcp-upload-test');
   });
 
-  afterAll(async () => {
-    await seeder.cleanup();
-    await deleteAllAdminTokens();
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   afterEach(async () => {
-    await seeder.cleanup();
+    await mediaSeed('cleanup');
     await deleteAllAdminTokens();
   });
 
   const createAdminToken = async (adminPermissions: AdminPermission[]): Promise<AdminToken> => {
     tokenCount += 1;
-    const res = await rq({
-      url: '/admin/admin-tokens',
-      method: 'POST',
+    const res = await rq.post('/admin/admin-tokens', {
       body: { name: `mcp-upload-token-${tokenCount}`, adminPermissions },
     });
-    expect(res.statusCode).toBe(201);
+    expect(res.status).toBe(201);
     return res.body.data;
   };
 
@@ -240,7 +306,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('a token without plugin::upload.read neither lists nor can call the read tools', async () => {
-      await seeder.seedAsset({ name: 'private.jpg' });
+      await seedAsset({ name: 'private.jpg' });
 
       // A valid admin token holding an unrelated upload permission: authenticated for the
       // plugin, but without `plugin::upload.read` it must not reach any asset.
@@ -301,7 +367,7 @@ describe('MCP upload tools RBAC (api)', () => {
 
   describe('media_list_assets', () => {
     test('returns the sanitized asset shape with no provider secrets or private metadata', async () => {
-      await seeder.seedAsset({ name: 'listed.jpg', alternativeText: 'alt text' });
+      await seedAsset({ name: 'listed.jpg', alternativeText: 'alt text' });
       const token = await createReadTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_list_assets', {});
@@ -333,9 +399,9 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('filters by folder, and folderId: null selects root-level assets', async () => {
-      const folder = await seeder.seedFolder('MCP folder');
-      await seeder.seedAsset({ name: 'in-folder.jpg', folderId: folder.id });
-      await seeder.seedAsset({ name: 'at-root.jpg' });
+      const folder = await seedFolder('MCP folder');
+      await seedAsset({ name: 'in-folder.jpg', folderId: folder.id });
+      await seedAsset({ name: 'at-root.jpg' });
 
       const token = await createReadTokenSession();
 
@@ -359,8 +425,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('filters by mime type, accepting both a bare prefix and a full type', async () => {
-      await seeder.seedAsset({ fixture: 'strapi.jpg', name: 'photo.jpg' });
-      await seeder.seedAsset({ fixture: 'rec.pdf', name: 'doc.pdf' });
+      await seedAsset({ fixture: 'strapi.jpg', name: 'photo.jpg' });
+      await seedAsset({ fixture: 'rec.pdf', name: 'doc.pdf' });
 
       const token = await createReadTokenSession();
 
@@ -382,8 +448,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('searches by name, case-insensitively', async () => {
-      await seeder.seedAsset({ name: 'Company-Logo.jpg' });
-      await seeder.seedAsset({ name: 'holiday.jpg' });
+      await seedAsset({ name: 'Company-Logo.jpg' });
+      await seedAsset({ name: 'holiday.jpg' });
 
       const token = await createReadTokenSession();
 
@@ -397,8 +463,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('paginates and sorts', async () => {
-      await seeder.seedAsset({ name: 'a.jpg' });
-      await seeder.seedAsset({ name: 'b.jpg' });
+      await seedAsset({ name: 'a.jpg' });
+      await seedAsset({ name: 'b.jpg' });
 
       const token = await createReadTokenSession();
 
@@ -436,8 +502,8 @@ describe('MCP upload tools RBAC (api)', () => {
 
   describe('media_get_asset', () => {
     test('returns one sanitized asset by numeric id, including its folder', async () => {
-      const folder = await seeder.seedFolder('Docs');
-      const seeded = await seeder.seedAsset({
+      const folder = await seedFolder('Docs');
+      const seeded = await seedAsset({
         name: 'single.jpg',
         folderId: folder.id,
         caption: 'a caption',
@@ -503,17 +569,17 @@ describe('MCP upload tools RBAC (api)', () => {
 
     /** The token is minted by the super-admin request, so that user is its creator. */
     const superAdminId = async (): Promise<number> => {
-      const user = await strapi.db
-        .query('admin::user')
-        .findOne({ where: { email: 'admin@strapi.io' } });
+      const user = await queryDb<{ id: number } | null>(ctx.server, 'admin::user', 'findOne', {
+        where: { email: SUPER_ADMIN.email },
+      });
 
       expect(user).not.toBeNull();
-      return user.id;
+      return user!.id;
     };
 
     test('media_get_asset returns an asset the token owner created', async () => {
       const ownerId = await superAdminId();
-      const seeded = await seeder.seedAsset({
+      const seeded = await seedAsset({
         name: 'mine.jpg',
         createdBy: { id: ownerId },
       });
@@ -531,7 +597,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('media_get_asset is forbidden on an asset created by somebody else', async () => {
-      const seeded = await seeder.seedAsset({ name: 'theirs.jpg' });
+      const seeded = await seedAsset({ name: 'theirs.jpg' });
 
       const token = await createOwnAssetsTokenSession();
 
@@ -542,8 +608,8 @@ describe('MCP upload tools RBAC (api)', () => {
 
     test('media_list_assets and media_get_asset agree on what the condition allows', async () => {
       const ownerId = await superAdminId();
-      const own = await seeder.seedAsset({ name: 'own.jpg', createdBy: { id: ownerId } });
-      await seeder.seedAsset({ name: 'other.jpg' });
+      const own = await seedAsset({ name: 'own.jpg', createdBy: { id: ownerId } });
+      await seedAsset({ name: 'other.jpg' });
 
       const token = await createOwnAssetsTokenSession();
 
@@ -567,8 +633,8 @@ describe('MCP upload tools RBAC (api)', () => {
 
   describe('media_list_folders', () => {
     test('returns the nested folder tree without internal path bookkeeping', async () => {
-      const parent = await seeder.seedFolder('Parent');
-      await seeder.seedFolder('Child', parent.id);
+      const parent = await seedFolder('Parent');
+      await seedFolder('Child', parent.id);
 
       const token = await createReadTokenSession();
 
@@ -613,7 +679,7 @@ describe('MCP upload tools RBAC (api)', () => {
     };
 
     test('round-trips a metadata update, confirmed by media_get_asset', async () => {
-      const seeded = await seeder.seedAsset({ name: 'before.jpg', alternativeText: 'old alt' });
+      const seeded = await seedAsset({ name: 'before.jpg', alternativeText: 'old alt' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_update_asset', {
@@ -644,7 +710,7 @@ describe('MCP upload tools RBAC (api)', () => {
       // Read the row directly, outside MCP: a symmetric bug across the read and write pair
       // would round-trip cleanly above while the stored row was wrong. This also pins the
       // `updatedBy` attribution, which the MCP-only assertions never observe.
-      const row = await strapi.db.query('plugin::upload.file').findOne({
+      const row = await queryDb<FileRow>(ctx.server, 'plugin::upload.file', 'findOne', {
         where: { id: seeded.id },
         populate: { updatedBy: true },
       });
@@ -658,7 +724,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('leaves the fields the caller omitted untouched', async () => {
-      const seeded = await seeder.seedAsset({
+      const seeded = await seedAsset({
         name: 'keep.jpg',
         alternativeText: 'keep alt',
         caption: 'keep caption',
@@ -678,7 +744,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('clears a text field passed as null', async () => {
-      const seeded = await seeder.seedAsset({
+      const seeded = await seedAsset({
         name: 'clear.jpg',
         alternativeText: 'to be cleared',
       });
@@ -694,8 +760,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('does not move the asset or change its url when renaming', async () => {
-      const folder = await seeder.seedFolder('Stays');
-      const seeded = await seeder.seedAsset({ name: 'renamed.jpg', folderId: folder.id });
+      const folder = await seedFolder('Stays');
+      const seeded = await seedAsset({ name: 'renamed.jpg', folderId: folder.id });
       const token = await createUpdateTokenSession();
 
       const before = await readBack(token.accessKey, seeded.id);
@@ -715,8 +781,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('reports the containing folder in its own response after a rename', async () => {
-      const folder = await seeder.seedFolder('Reported');
-      const seeded = await seeder.seedAsset({ name: 'in-folder.jpg', folderId: folder.id });
+      const folder = await seedFolder('Reported');
+      const seeded = await seedAsset({ name: 'in-folder.jpg', folderId: folder.id });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_update_asset', {
@@ -729,16 +795,17 @@ describe('MCP upload tools RBAC (api)', () => {
         folder: { id: folder.id, name: 'Reported' },
       });
 
-      const row: any = await strapi.db
-        .query('plugin::upload.file')
-        .findOne({ where: { id: seeded.id }, populate: { folder: true } });
+      const row = await queryDb<FileRow>(ctx.server, 'plugin::upload.file', 'findOne', {
+        where: { id: seeded.id },
+        populate: { folder: true },
+      });
 
       expect(row?.folder?.id).toBe(folder.id);
       expect(row?.folderPath).toBe(folder.path);
     });
 
     test('reports null only for an asset genuinely at the media library root', async () => {
-      const seeded = await seeder.seedAsset({ name: 'at-root.jpg' });
+      const seeded = await seedAsset({ name: 'at-root.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_update_asset', {
@@ -750,7 +817,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('returns the sanitized shape, with no provider secrets on the write path either', async () => {
-      const seeded = await seeder.seedAsset({ name: 'sanitized.jpg' });
+      const seeded = await seedAsset({ name: 'sanitized.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_update_asset', {
@@ -779,7 +846,7 @@ describe('MCP upload tools RBAC (api)', () => {
       ['files', ['new binary content']],
       ['focalPoint', { x: 10, y: 10 }],
     ])('rejects the out-of-scope field %s at the schema level', async (field, value) => {
-      const seeded = await seeder.seedAsset({ name: 'guarded.jpg', alternativeText: 'untouched' });
+      const seeded = await seedAsset({ name: 'guarded.jpg', alternativeText: 'untouched' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_update_asset', {
@@ -803,7 +870,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('rejects a patch with no writable field, naming the tool that does move assets', async () => {
-      const seeded = await seeder.seedAsset({ name: 'nothing.jpg' });
+      const seeded = await seedAsset({ name: 'nothing.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_update_asset', {
@@ -837,7 +904,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('denies the write to a token without plugin::upload.assets.update', async () => {
-      const seeded = await seeder.seedAsset({ name: 'readonly.jpg', alternativeText: 'untouched' });
+      const seeded = await seedAsset({ name: 'readonly.jpg', alternativeText: 'untouched' });
 
       // A read-granted token: it can see the asset but must not be able to edit it.
       const token = await createReadTokenSession();
@@ -855,7 +922,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('denies the write to a token holding an unrelated upload permission', async () => {
-      const seeded = await seeder.seedAsset({ name: 'unrelated.jpg' });
+      const seeded = await seedAsset({ name: 'unrelated.jpg' });
 
       const token = await createAdminToken([permission(UPLOAD_ACTIONS.settingsRead)]);
       await mcp.initializeSession(token.accessKey);
@@ -881,7 +948,7 @@ describe('MCP upload tools RBAC (api)', () => {
   };
 
   const folderRow = async (id: number) =>
-    strapi.db.query('plugin::upload.folder').findOne({ where: { id } });
+    queryDb<FolderRow>(ctx.server, 'plugin::upload.folder', 'findOne', { where: { id } });
 
   // ---------------------------------------------------------------------------
   // Folder CRUD
@@ -891,8 +958,9 @@ describe('MCP upload tools RBAC (api)', () => {
     const structured = (response: Awaited<ReturnType<typeof mcp.callTool>>) =>
       response.result?.structuredContent?.data as Record<string, unknown>;
 
-    const countFolders = async () => strapi.db.query('plugin::upload.folder').count({});
-    const countFiles = async () => strapi.db.query('plugin::upload.file').count({});
+    const countFolders = async () =>
+      queryDb<number>(ctx.server, 'plugin::upload.folder', 'count', {});
+    const countFiles = async () => queryDb<number>(ctx.server, 'plugin::upload.file', 'count', {});
 
     describe('media_create_folder', () => {
       test('creates a folder at the root, visible to media_list_folders', async () => {
@@ -912,7 +980,7 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('nests a folder under an existing parent', async () => {
-        const parent = await seeder.seedFolder('Parent');
+        const parent = await seedFolder('Parent');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_create_folder', {
@@ -945,8 +1013,8 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a duplicate name within the same parent', async () => {
-        const parent = await seeder.seedFolder('Parent');
-        await seeder.seedFolder('Taken', parent.id);
+        const parent = await seedFolder('Parent');
+        await seedFolder('Taken', parent.id);
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_create_folder', {
@@ -959,9 +1027,9 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('allows the same name under a different parent', async () => {
-        const first = await seeder.seedFolder('First');
-        const second = await seeder.seedFolder('Second');
-        await seeder.seedFolder('Shared', first.id);
+        const first = await seedFolder('First');
+        const second = await seedFolder('Second');
+        await seedFolder('Shared', first.id);
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_create_folder', {
@@ -1022,7 +1090,7 @@ describe('MCP upload tools RBAC (api)', () => {
 
     describe('media_rename_folder', () => {
       test('renames a folder, confirmed by media_list_folders', async () => {
-        const folder = await seeder.seedFolder('Before');
+        const folder = await seedFolder('Before');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_rename_folder', {
@@ -1038,9 +1106,9 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('leaves the folder location and its contents in place', async () => {
-        const parent = await seeder.seedFolder('Parent');
-        const folder = await seeder.seedFolder('Child', parent.id);
-        const asset = await seeder.seedAsset({ name: 'inside.jpg', folderId: folder.id });
+        const parent = await seedFolder('Parent');
+        const folder = await seedFolder('Child', parent.id);
+        const asset = await seedAsset({ name: 'inside.jpg', folderId: folder.id });
         const token = await createUpdateTokenSession();
 
         const before = await folderRow(folder.id);
@@ -1065,9 +1133,9 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a duplicate name within the same parent', async () => {
-        const parent = await seeder.seedFolder('Parent');
-        await seeder.seedFolder('Sibling', parent.id);
-        const folder = await seeder.seedFolder('Target', parent.id);
+        const parent = await seedFolder('Parent');
+        await seedFolder('Sibling', parent.id);
+        const folder = await seedFolder('Target', parent.id);
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_rename_folder', {
@@ -1081,7 +1149,7 @@ describe('MCP upload tools RBAC (api)', () => {
 
       test('accepts renaming a folder to its own current name', async () => {
         // The uniqueness check excludes the folder itself, so this must not self-collide.
-        const folder = await seeder.seedFolder('Unchanged');
+        const folder = await seedFolder('Unchanged');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_rename_folder', {
@@ -1093,8 +1161,8 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a parent, pointing the caller at media_move_folder', async () => {
-        const folder = await seeder.seedFolder('Fixed');
-        const destination = await seeder.seedFolder('Destination');
+        const folder = await seedFolder('Fixed');
+        const destination = await seedFolder('Destination');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_rename_folder', {
@@ -1119,7 +1187,7 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('denies the write to a token without plugin::upload.assets.update', async () => {
-        const folder = await seeder.seedFolder('Protected');
+        const folder = await seedFolder('Protected');
         const token = await createReadTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_rename_folder', {
@@ -1134,9 +1202,9 @@ describe('MCP upload tools RBAC (api)', () => {
 
     describe('media_move_folder', () => {
       test('re-parents a folder, confirmed by media_list_folders', async () => {
-        const source = await seeder.seedFolder('Source');
-        const destination = await seeder.seedFolder('Destination');
-        const moved = await seeder.seedFolder('Moving', source.id);
+        const source = await seedFolder('Source');
+        const destination = await seedFolder('Destination');
+        const moved = await seedFolder('Moving', source.id);
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1160,10 +1228,10 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('carries subfolders and files with it, rewriting their paths', async () => {
-        const destination = await seeder.seedFolder('Destination');
-        const moved = await seeder.seedFolder('Moving');
-        const child = await seeder.seedFolder('Deep', moved.id);
-        const asset = await seeder.seedAsset({ name: 'carried.jpg', folderId: child.id });
+        const destination = await seedFolder('Destination');
+        const moved = await seedFolder('Moving');
+        const child = await seedFolder('Deep', moved.id);
+        const asset = await seedAsset({ name: 'carried.jpg', folderId: child.id });
         const token = await createUpdateTokenSession();
 
         await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1177,9 +1245,9 @@ describe('MCP upload tools RBAC (api)', () => {
         const childRow = await folderRow(child.id);
         expect(childRow.path.startsWith(`${destinationRow.path}/`)).toBe(true);
 
-        const file = await strapi.db
-          .query('plugin::upload.file')
-          .findOne({ where: { id: asset.id } });
+        const file = await queryDb<FileRow>(ctx.server, 'plugin::upload.file', 'findOne', {
+          where: { id: asset.id },
+        });
         expect(file.folderPath.startsWith(`${destinationRow.path}/`)).toBe(true);
 
         // ...and the asset is still reachable through its folder.
@@ -1194,8 +1262,8 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('moves a folder to the media library root with parent: null', async () => {
-        const parent = await seeder.seedFolder('Parent');
-        const child = await seeder.seedFolder('Child', parent.id);
+        const parent = await seedFolder('Parent');
+        const child = await seedFolder('Child', parent.id);
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1211,7 +1279,7 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a move into the folder itself', async () => {
-        const folder = await seeder.seedFolder('Selfish');
+        const folder = await seedFolder('Selfish');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1224,8 +1292,8 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a move into its own subtree, leaving the tree intact', async () => {
-        const parent = await seeder.seedFolder('Ancestor');
-        const child = await seeder.seedFolder('Descendant', parent.id);
+        const parent = await seedFolder('Ancestor');
+        const child = await seedFolder('Descendant', parent.id);
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1241,7 +1309,7 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a destination that does not exist', async () => {
-        const folder = await seeder.seedFolder('Stuck');
+        const folder = await seedFolder('Stuck');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1254,9 +1322,9 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a move that would collide with a name in the destination', async () => {
-        const destination = await seeder.seedFolder('Destination');
-        await seeder.seedFolder('Clash', destination.id);
-        const moving = await seeder.seedFolder('Clash');
+        const destination = await seedFolder('Destination');
+        await seedFolder('Clash', destination.id);
+        const moving = await seedFolder('Clash');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1269,8 +1337,8 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects a name, pointing the caller at media_rename_folder', async () => {
-        const folder = await seeder.seedFolder('Named');
-        const destination = await seeder.seedFolder('Destination');
+        const folder = await seedFolder('Named');
+        const destination = await seedFolder('Destination');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1284,8 +1352,8 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('denies the write to a token without plugin::upload.assets.update', async () => {
-        const folder = await seeder.seedFolder('Protected');
-        const destination = await seeder.seedFolder('Destination');
+        const folder = await seedFolder('Protected');
+        const destination = await seedFolder('Destination');
         const token = await createReadTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_move_folder', {
@@ -1304,10 +1372,10 @@ describe('MCP upload tools RBAC (api)', () => {
        * deleting the root of it must cascade to 2 folders and 2 files.
        */
       const seedCascade = async () => {
-        const root = await seeder.seedFolder('Doomed');
-        const child = await seeder.seedFolder('Doomed child', root.id);
-        const rootAsset = await seeder.seedAsset({ name: 'top.jpg', folderId: root.id });
-        const childAsset = await seeder.seedAsset({ name: 'deep.jpg', folderId: child.id });
+        const root = await seedFolder('Doomed');
+        const child = await seedFolder('Doomed child', root.id);
+        const rootAsset = await seedAsset({ name: 'top.jpg', folderId: root.id });
+        const childAsset = await seedAsset({ name: 'deep.jpg', folderId: child.id });
 
         return { root, child, rootAsset, childAsset };
       };
@@ -1372,8 +1440,8 @@ describe('MCP upload tools RBAC (api)', () => {
         // `parent: null` means "at the media library root" in the output contract. The delete
         // lookup does not load the relation, so it must omit the key rather than assert null —
         // misdescribing the target's location in a destructive confirmation step.
-        const parent = await seeder.seedFolder('Parent');
-        const nested = await seeder.seedFolder('Nested', parent.id);
+        const parent = await seedFolder('Parent');
+        const nested = await seedFolder('Nested', parent.id);
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_delete_folder', {
@@ -1433,8 +1501,8 @@ describe('MCP upload tools RBAC (api)', () => {
 
       test('leaves folders outside the cascade untouched', async () => {
         const { root } = await seedCascade();
-        const survivor = await seeder.seedFolder('Survivor');
-        const survivingAsset = await seeder.seedAsset({
+        const survivor = await seedFolder('Survivor');
+        const survivingAsset = await seedAsset({
           name: 'safe.jpg',
           folderId: survivor.id,
         });
@@ -1447,13 +1515,15 @@ describe('MCP upload tools RBAC (api)', () => {
 
         expect(await folderRow(survivor.id)).toMatchObject({ name: 'Survivor' });
         expect(
-          await strapi.db.query('plugin::upload.file').findOne({ where: { id: survivingAsset.id } })
+          await queryDb<FileRow | null>(ctx.server, 'plugin::upload.file', 'findOne', {
+            where: { id: survivingAsset.id },
+          })
         ).toMatchObject({ name: 'safe.jpg' });
       });
 
       test('deletes several folders in one call', async () => {
-        const first = await seeder.seedFolder('First');
-        const second = await seeder.seedFolder('Second');
+        const first = await seedFolder('First');
+        const second = await seedFolder('Second');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_delete_folder', {
@@ -1469,7 +1539,7 @@ describe('MCP upload tools RBAC (api)', () => {
       });
 
       test('rejects the whole call when one id does not resolve, deleting nothing', async () => {
-        const folder = await seeder.seedFolder('Real');
+        const folder = await seedFolder('Real');
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_delete_folder', {
@@ -1489,9 +1559,9 @@ describe('MCP upload tools RBAC (api)', () => {
         // The case the all-or-nothing rule exists for: the two id namespaces are
         // indistinguishable integers, so a mixed list is an agent mistake that must not
         // cascade through the folders that happened to match.
-        const folder = await seeder.seedFolder('Keep me');
-        const inside = await seeder.seedAsset({ name: 'inside.jpg', folderId: folder.id });
-        const asset = await seeder.seedAsset({ name: 'not-a-folder.jpg' });
+        const folder = await seedFolder('Keep me');
+        const inside = await seedAsset({ name: 'inside.jpg', folderId: folder.id });
+        const asset = await seedAsset({ name: 'not-a-folder.jpg' });
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_delete_folder', {
@@ -1506,13 +1576,15 @@ describe('MCP upload tools RBAC (api)', () => {
         expect(await countFolders()).toBe(1);
         expect(await countFiles()).toBe(2);
         expect(
-          await strapi.db.query('plugin::upload.file').findOne({ where: { id: inside.id } })
+          await queryDb<FileRow | null>(ctx.server, 'plugin::upload.file', 'findOne', {
+            where: { id: inside.id },
+          })
         ).toMatchObject({ name: 'inside.jpg' });
       });
 
       test('rejects an unresolvable id on the dry run too, before reporting any cascade', async () => {
-        const folder = await seeder.seedFolder('Real');
-        await seeder.seedAsset({ name: 'inside.jpg', folderId: folder.id });
+        const folder = await seedFolder('Real');
+        await seedAsset({ name: 'inside.jpg', folderId: folder.id });
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_delete_folder', {
@@ -1528,7 +1600,7 @@ describe('MCP upload tools RBAC (api)', () => {
       test('rejects an asset id, naming media_delete_assets', async () => {
         // Folder and asset ids are indistinguishable integers, so an asset id here is a likely
         // agent mistake that must be refused rather than reported as an empty cascade.
-        const asset = await seeder.seedAsset({ name: 'not-a-folder.jpg' });
+        const asset = await seedAsset({ name: 'not-a-folder.jpg' });
         const token = await createUpdateTokenSession();
 
         const response = await mcp.callTool(token.accessKey, 'media_delete_folder', {
@@ -1595,7 +1667,10 @@ describe('MCP upload tools RBAC (api)', () => {
 
     /** The stored row, so the private `folderPath` can be asserted alongside the relation. */
     const fileRow = async (id: number) =>
-      strapi.db.query('plugin::upload.file').findOne({ where: { id }, populate: ['folder'] });
+      queryDb<FileRow | null>(ctx.server, 'plugin::upload.file', 'findOne', {
+        where: { id },
+        populate: ['folder'],
+      });
 
     const readBack = async (accessKey: string, id: number) => {
       const response = await mcp.callTool(accessKey, 'media_get_asset', { id });
@@ -1605,7 +1680,12 @@ describe('MCP upload tools RBAC (api)', () => {
 
     /** Highest asset id currently in the database, or 0 when there are none. */
     const maxAssetId = async (): Promise<number> => {
-      const rows = await strapi.db.query('plugin::upload.file').findMany({ select: ['id'] });
+      const rows = await queryDb<Array<{ id: number }>>(
+        ctx.server,
+        'plugin::upload.file',
+        'findMany',
+        { select: ['id'] }
+      );
       return rows.reduce((highest: number, row: { id: number }) => Math.max(highest, row.id), 0);
     };
 
@@ -1624,15 +1704,12 @@ describe('MCP upload tools RBAC (api)', () => {
      * its original id, and a destination seeded first can be sitting on the asset id this needs.
      */
     const seedIdCollision = async (assetName: string) => {
-      const asset = await seeder.seedAsset({ name: assetName });
-      const folder = await seeder.seedFolder(`Collides with ${assetName}`);
+      const asset = await seedAsset({ name: assetName });
+      const folder = await seedFolder(`Collides with ${assetName}`);
 
       // Renumber the folder onto the asset's id. `id` is not writable through the folder service,
       // so this goes straight to the row — the collision is the fixture, not the behaviour.
-      await strapi.db
-        .connection(strapi.getModel('plugin::upload.folder').collectionName)
-        .where({ id: folder.id })
-        .update({ id: asset.id });
+      await renumberFolder(folder.id, asset.id);
 
       const renumbered = await folderRow(asset.id);
       expect(renumbered).toMatchObject({ id: asset.id, name: `Collides with ${assetName}` });
@@ -1642,10 +1719,10 @@ describe('MCP upload tools RBAC (api)', () => {
     };
 
     test('moves several assets across folders in one call, confirmed by media_get_asset', async () => {
-      const source = await seeder.seedFolder('Source');
-      const destination = await seeder.seedFolder('Destination');
-      const first = await seeder.seedAsset({ name: 'first.jpg', folderId: source.id });
-      const second = await seeder.seedAsset({ name: 'second.jpg', folderId: source.id });
+      const source = await seedFolder('Source');
+      const destination = await seedFolder('Destination');
+      const first = await seedAsset({ name: 'first.jpg', folderId: source.id });
+      const second = await seedAsset({ name: 'second.jpg', folderId: source.id });
 
       const token = await createUpdateTokenSession();
 
@@ -1678,8 +1755,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('moves an asset to the media library root with folder: null', async () => {
-      const folder = await seeder.seedFolder('Somewhere');
-      const seeded = await seeder.seedAsset({ name: 'homeward.jpg', folderId: folder.id });
+      const folder = await seedFolder('Somewhere');
+      const seeded = await seedAsset({ name: 'homeward.jpg', folderId: folder.id });
 
       const token = await createUpdateTokenSession();
 
@@ -1707,8 +1784,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('moves a single asset through the same bulk contract', async () => {
-      const destination = await seeder.seedFolder('Solo');
-      const seeded = await seeder.seedAsset({ name: 'alone.jpg' });
+      const destination = await seedFolder('Solo');
+      const seeded = await seedAsset({ name: 'alone.jpg' });
 
       const token = await createUpdateTokenSession();
 
@@ -1723,9 +1800,9 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('moves assets into a nested folder, recording its full path', async () => {
-      const parent = await seeder.seedFolder('Parent');
-      const nested = await seeder.seedFolder('Nested', parent.id);
-      const seeded = await seeder.seedAsset({ name: 'deep.jpg' });
+      const parent = await seedFolder('Parent');
+      const nested = await seedFolder('Nested', parent.id);
+      const seeded = await seedAsset({ name: 'deep.jpg' });
 
       const token = await createUpdateTokenSession();
 
@@ -1743,8 +1820,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('changes the folder only, leaving metadata and the public URL untouched', async () => {
-      const destination = await seeder.seedFolder('Elsewhere');
-      const seeded = await seeder.seedAsset({
+      const destination = await seedFolder('Elsewhere');
+      const seeded = await seedAsset({
         name: 'keep.jpg',
         alternativeText: 'keep alt',
         caption: 'keep caption',
@@ -1772,8 +1849,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('returns the sanitized asset shape, with no provider secrets or private metadata', async () => {
-      const destination = await seeder.seedFolder('Sanitized');
-      const seeded = await seeder.seedAsset({ name: 'clean.jpg' });
+      const destination = await seedFolder('Sanitized');
+      const seeded = await seedAsset({ name: 'clean.jpg' });
 
       const token = await createUpdateTokenSession();
 
@@ -1790,9 +1867,9 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('reports a partial failure per id and leaves the valid moves applied', async () => {
-      const destination = await seeder.seedFolder('Partial');
-      const good = await seeder.seedAsset({ name: 'good.jpg' });
-      const alsoGood = await seeder.seedAsset({ name: 'also-good.jpg' });
+      const destination = await seedFolder('Partial');
+      const good = await seedAsset({ name: 'good.jpg' });
+      const alsoGood = await seedAsset({ name: 'also-good.jpg' });
 
       const token = await createUpdateTokenSession();
 
@@ -1836,7 +1913,7 @@ describe('MCP upload tools RBAC (api)', () => {
       const { collidingId, assetName, folderName } = await seedIdCollision('collides.jpg');
       // Seeded last: the renumbered folder released its original id, which a destination created
       // earlier could have been holding.
-      const destination = await seeder.seedFolder('Destination');
+      const destination = await seedFolder('Destination');
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_move_assets', {
@@ -1864,9 +1941,9 @@ describe('MCP upload tools RBAC (api)', () => {
       //
       // The id is forced past every asset id in the database, so the assertion holds on the id
       // itself rather than on whichever sequence values this test happened to draw.
-      const destination = await seeder.seedFolder('Assets only');
-      const bystander = await seeder.seedFolder('Not an asset');
-      const seeded = await seeder.seedAsset({ name: 'real.jpg' });
+      const destination = await seedFolder('Assets only');
+      const bystander = await seedFolder('Not an asset');
+      const seeded = await seedAsset({ name: 'real.jpg' });
       const unmatchedId = (await maxAssetId()) + 1000;
 
       const token = await createUpdateTokenSession();
@@ -1892,8 +1969,8 @@ describe('MCP upload tools RBAC (api)', () => {
       // only, so a folder passed in `ids` keeps its parent either way. Asserted on the folder
       // tree, which is what an agent would see next.
       const { collidingId, folderName } = await seedIdCollision('shares-a-number.jpg');
-      const destination = await seeder.seedFolder('Destination');
-      const untouched = await seeder.seedFolder('No asset shares this');
+      const destination = await seedFolder('Destination');
+      const untouched = await seedFolder('No asset shares this');
       const unmatchedId = (await maxAssetId()) + 1000;
 
       // The second folder is the non-colliding case, so its id must genuinely match no asset —
@@ -1922,7 +1999,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('still reports per id when no id resolved at all', async () => {
-      const destination = await seeder.seedFolder('Nothing moved');
+      const destination = await seedFolder('Nothing moved');
       const token = await createUpdateTokenSession();
 
       // Nothing to preserve: an OK result would let an agent read a wholly rejected request as
@@ -1944,8 +2021,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('rejects the whole call for a destination folder that does not exist', async () => {
-      const source = await seeder.seedFolder('Stay put');
-      const seeded = await seeder.seedAsset({ name: 'unmoved.jpg', folderId: source.id });
+      const source = await seedFolder('Stay put');
+      const seeded = await seedAsset({ name: 'unmoved.jpg', folderId: source.id });
 
       const token = await createUpdateTokenSession();
 
@@ -1965,9 +2042,9 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('rejects an asset id used as the destination folder, moving nothing', async () => {
-      const source = await seeder.seedFolder('Origin');
-      const seeded = await seeder.seedAsset({ name: 'stays.jpg', folderId: source.id });
-      const notAFolder = await seeder.seedAsset({ name: 'not-a-folder.jpg' });
+      const source = await seedFolder('Origin');
+      const seeded = await seedAsset({ name: 'stays.jpg', folderId: source.id });
+      const notAFolder = await seedAsset({ name: 'not-a-folder.jpg' });
 
       const token = await createUpdateTokenSession();
 
@@ -1981,7 +2058,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('requires the destination, so a mistyped move cannot become a silent no-op', async () => {
-      const seeded = await seeder.seedAsset({ name: 'needs-destination.jpg' });
+      const seeded = await seedAsset({ name: 'needs-destination.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_move_assets', {
@@ -1992,8 +2069,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('rejects a scalar id, pointing the caller at the bulk ids array', async () => {
-      const destination = await seeder.seedFolder('Bulk only');
-      const seeded = await seeder.seedAsset({ name: 'scalar.jpg' });
+      const destination = await seedFolder('Bulk only');
+      const seeded = await seedAsset({ name: 'scalar.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_move_assets', {
@@ -2006,7 +2083,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('rejects a documentId in place of the numeric ids', async () => {
-      const destination = await seeder.seedFolder('Numeric ids');
+      const destination = await seedFolder('Numeric ids');
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_move_assets', {
@@ -2018,7 +2095,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('rejects an empty id list', async () => {
-      const destination = await seeder.seedFolder('Empty');
+      const destination = await seedFolder('Empty');
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_move_assets', {
@@ -2030,9 +2107,9 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('denies the move to a token without plugin::upload.assets.update', async () => {
-      const source = await seeder.seedFolder('Read only');
-      const destination = await seeder.seedFolder('Off limits');
-      const seeded = await seeder.seedAsset({ name: 'protected.jpg', folderId: source.id });
+      const source = await seedFolder('Read only');
+      const destination = await seedFolder('Off limits');
+      const seeded = await seedAsset({ name: 'protected.jpg', folderId: source.id });
 
       // A read-granted token: it can see the asset but must not be able to move it.
       const token = await createReadTokenSession();
@@ -2049,8 +2126,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('denies the move to a token holding an unrelated upload permission', async () => {
-      const destination = await seeder.seedFolder('Unrelated');
-      const seeded = await seeder.seedAsset({ name: 'unrelated.jpg' });
+      const destination = await seedFolder('Unrelated');
+      const seeded = await seedAsset({ name: 'unrelated.jpg' });
 
       const token = await createAdminToken([permission(UPLOAD_ACTIONS.settingsRead)]);
       await mcp.initializeSession(token.accessKey);
@@ -2080,14 +2157,19 @@ describe('MCP upload tools RBAC (api)', () => {
         totalFileNumber: number;
       };
 
-    const countFiles = async () => strapi.db.query('plugin::upload.file').count({});
+    const countFiles = async () => queryDb<number>(ctx.server, 'plugin::upload.file', 'count', {});
 
     const fileRow = async (id: number) =>
-      strapi.db.query('plugin::upload.file').findOne({ where: { id } });
+      queryDb<FileRow | null>(ctx.server, 'plugin::upload.file', 'findOne', { where: { id } });
 
     /** Highest asset id currently in the database, or 0 when there are none. */
     const maxAssetId = async (): Promise<number> => {
-      const rows = await strapi.db.query('plugin::upload.file').findMany({ select: ['id'] });
+      const rows = await queryDb<Array<{ id: number }>>(
+        ctx.server,
+        'plugin::upload.file',
+        'findMany',
+        { select: ['id'] }
+      );
       return rows.reduce((highest: number, row: { id: number }) => Math.max(highest, row.id), 0);
     };
 
@@ -2103,15 +2185,12 @@ describe('MCP upload tools RBAC (api)', () => {
      * collision by luck proved nothing, and hid a real data-loss bug from review.
      */
     const seedIdCollision = async (assetName: string) => {
-      const asset = await seeder.seedAsset({ name: assetName });
-      const folder = await seeder.seedFolder(`Collides with ${assetName}`);
+      const asset = await seedAsset({ name: assetName });
+      const folder = await seedFolder(`Collides with ${assetName}`);
 
       // Renumber the folder onto the asset's id. `id` is not writable through the folder service,
       // so this goes straight to the row — the collision is the fixture, not the behaviour.
-      await strapi.db
-        .connection(strapi.getModel('plugin::upload.folder').collectionName)
-        .where({ id: folder.id })
-        .update({ id: asset.id });
+      await renumberFolder(folder.id, asset.id);
 
       const renumbered = await folderRow(asset.id);
       expect(renumbered).toMatchObject({ id: asset.id });
@@ -2121,8 +2200,8 @@ describe('MCP upload tools RBAC (api)', () => {
     };
 
     test('dry-runs by default: lists what would be deleted and deletes nothing', async () => {
-      const first = await seeder.seedAsset({ name: 'doomed-one.jpg' });
-      const second = await seeder.seedAsset({ name: 'doomed-two.jpg' });
+      const first = await seedAsset({ name: 'doomed-one.jpg' });
+      const second = await seedAsset({ name: 'doomed-two.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2145,7 +2224,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('dry-runs with dryRun: true, leaving everything in place', async () => {
-      const asset = await seeder.seedAsset({ name: 'still-here.jpg' });
+      const asset = await seedAsset({ name: 'still-here.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2158,8 +2237,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('describes the assets it would delete, not just their count', async () => {
-      const folder = await seeder.seedFolder('Preview');
-      const asset = await seeder.seedAsset({ name: 'described.jpg', folderId: folder.id });
+      const folder = await seedFolder('Preview');
+      const asset = await seedAsset({ name: 'described.jpg', folderId: folder.id });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2180,8 +2259,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('deletes with dryRun: false, removing the rows', async () => {
-      const first = await seeder.seedAsset({ name: 'gone-one.jpg' });
-      const second = await seeder.seedAsset({ name: 'gone-two.jpg' });
+      const first = await seedAsset({ name: 'gone-one.jpg' });
+      const second = await seedAsset({ name: 'gone-two.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2200,8 +2279,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('deletes a single asset through the same bulk contract', async () => {
-      const asset = await seeder.seedAsset({ name: 'single.jpg' });
-      const survivor = await seeder.seedAsset({ name: 'survivor.jpg' });
+      const asset = await seedAsset({ name: 'single.jpg' });
+      const survivor = await seedAsset({ name: 'survivor.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2220,8 +2299,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('the dry-run report matches what the destructive call then deletes', async () => {
-      const first = await seeder.seedAsset({ name: 'match-one.jpg' });
-      const second = await seeder.seedAsset({ name: 'match-two.jpg' });
+      const first = await seedAsset({ name: 'match-one.jpg' });
+      const second = await seedAsset({ name: 'match-two.jpg' });
       const token = await createUpdateTokenSession();
 
       const preview = structured(
@@ -2243,8 +2322,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('leaves the containing folder in place — this tool deletes assets only', async () => {
-      const folder = await seeder.seedFolder('Keeps its folder');
-      const asset = await seeder.seedAsset({ name: 'inside.jpg', folderId: folder.id });
+      const folder = await seedFolder('Keeps its folder');
+      const asset = await seedAsset({ name: 'inside.jpg', folderId: folder.id });
       const token = await createUpdateTokenSession();
 
       await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2257,8 +2336,8 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('applies the valid deletions and reports the bad id, without rolling back', async () => {
-      const first = await seeder.seedAsset({ name: 'valid-one.jpg' });
-      const second = await seeder.seedAsset({ name: 'valid-two.jpg' });
+      const first = await seedAsset({ name: 'valid-one.jpg' });
+      const second = await seedAsset({ name: 'valid-two.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2287,8 +2366,8 @@ describe('MCP upload tools RBAC (api)', () => {
       //
       // The folder id is forced past every asset id in the database, so the assertion holds on
       // the id itself rather than on whichever sequence values this test happened to draw.
-      const folder = await seeder.seedFolder('Not an asset');
-      const inside = await seeder.seedAsset({ name: 'inside.jpg', folderId: folder.id });
+      const folder = await seedFolder('Not an asset');
+      const inside = await seedAsset({ name: 'inside.jpg', folderId: folder.id });
       const unusedId = (await maxAssetId()) + 1000;
       const token = await createUpdateTokenSession();
 
@@ -2362,7 +2441,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('reports an unresolvable id on the dry run too, before anything is destroyed', async () => {
-      const asset = await seeder.seedAsset({ name: 'real.jpg' });
+      const asset = await seedAsset({ name: 'real.jpg' });
       const token = await createUpdateTokenSession();
 
       const response = await mcp.callTool(token.accessKey, 'media_delete_assets', {
@@ -2418,7 +2497,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('denies the deletion to a token without plugin::upload.assets.update', async () => {
-      const asset = await seeder.seedAsset({ name: 'protected.jpg' });
+      const asset = await seedAsset({ name: 'protected.jpg' });
 
       // A read-granted token: it can see the asset but must not be able to delete it.
       const token = await createReadTokenSession();
@@ -2434,7 +2513,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('denies even the dry run to a read-only token', async () => {
-      const asset = await seeder.seedAsset({ name: 'protected.jpg' });
+      const asset = await seedAsset({ name: 'protected.jpg' });
       const token = await createReadTokenSession();
 
       // The preview reveals which ids exist and what they are, so it takes the write action too.
@@ -2447,7 +2526,7 @@ describe('MCP upload tools RBAC (api)', () => {
     });
 
     test('denies the deletion to a token holding an unrelated upload permission', async () => {
-      const asset = await seeder.seedAsset({ name: 'unrelated.jpg' });
+      const asset = await seedAsset({ name: 'unrelated.jpg' });
 
       const token = await createAdminToken([permission(UPLOAD_ACTIONS.settingsRead)]);
       await mcp.initializeSession(token.accessKey);
