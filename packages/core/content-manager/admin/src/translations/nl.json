@@ -333,7 +333,7 @@
   "history.sidebar.show-older": "Oudere versies tonen",
   "history.sidebar.title": "Versies",
   "history.sidebar.version-card.aria-label": "Versiekaart",
-  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { door {author}}}{isCurrent, select, true { <b>(huidig)</b>} other {}}",
+  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { door {author}}}",
   "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(huidig)</b>} other {}}",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}, in {locale}} other {{subtitle}}}",
   "link-to-ctb": "Pas het model aan",

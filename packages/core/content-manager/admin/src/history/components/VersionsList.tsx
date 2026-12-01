@@ -20,12 +20,6 @@ import type { HistoryVersions } from '../../../../shared/contracts';
  * -----------------------------------------------------------------------------------------------*/
 
 const BlueText = (children: React.ReactNode) => (
-  <Typography textColor="primary600" variant="pi">
-    {children}
-  </Typography>
-);
-
-const BlueTitleText = (children: React.ReactNode) => (
   <Typography textColor="primary600">{children}</Typography>
 );
 
@@ -167,12 +161,10 @@ const VersionAuthorName = ({
 
 const VersionAuthor = ({
   version,
-  isCurrent = false,
   isNameTooltipOpen,
   onNameTooltipOpenChange,
 }: {
   version: HistoryVersions.HistoryVersionDataResponse;
-  isCurrent?: boolean;
   isNameTooltipOpen?: boolean;
   onNameTooltipOpenChange?: (open: boolean) => void;
 }) => {
@@ -183,8 +175,7 @@ const VersionAuthor = ({
       {formatMessage(
         {
           id: 'content-manager.history.sidebar.versionDescription',
-          defaultMessage:
-            '{distanceToNow}{isAnonymous, select, true {} other { by {author}}}{isCurrent, select, true { <b>(current)</b>} other {}}',
+          defaultMessage: '{distanceToNow}{isAnonymous, select, true {} other { by {author}}}',
         },
         {
           distanceToNow: <RelativeTime timestamp={new Date(version.createdAt)} />,
@@ -196,8 +187,6 @@ const VersionAuthor = ({
             />
           ),
           isAnonymous: !version.author,
-          isCurrent,
-          b: BlueText,
         }
       )}
     </>
@@ -311,7 +300,7 @@ const VersionCard = ({ version, isCurrent }: VersionCardProps) => {
                 minute: '2-digit',
               }),
               isCurrent,
-              b: BlueTitleText,
+              b: BlueText,
             }
           )}
         </Typography>
@@ -418,10 +407,7 @@ const VersionsListItems = () => {
 
 const VersionsList = () => {
   const { formatMessage } = useIntl();
-  const { versions, page } = useHistoryContext('VersionsList', (state) => ({
-    versions: state.versions,
-    page: state.page,
-  }));
+  const versions = useHistoryContext('VersionsList', (state) => state.versions);
   const isMobile = useIsMobile();
 
   const [{ query }] = useQueryParams<{ id?: string }>();
@@ -474,10 +460,7 @@ const VersionsList = () => {
             <Flex gap={2} overflow="hidden">
               <Box flex={1} overflow="hidden">
                 <VersionDescription variant="omega" textColor="neutral600">
-                  <VersionAuthor
-                    version={currentVersion}
-                    isCurrent={page === 1 && versions.data.indexOf(currentVersion) === 0}
-                  />
+                  <VersionAuthor version={currentVersion} />
                 </VersionDescription>
               </Box>
               {currentVersion.status && <DocumentStatus status={currentVersion.status} size="XS" />}

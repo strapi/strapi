@@ -52,6 +52,7 @@ describe('VersionsList', () => {
     // Displays the right info for each version
     const versions = screen.getAllByRole('link');
     expect(within(versions[0]).getByRole('heading')).toHaveTextContent(/current/i);
+    expect(within(versions[0]).getAllByText(/current/i)).toHaveLength(1);
     expect(within(versions[0]).queryByText(/by/i)).not.toBeInTheDocument();
     expect(within(versions[1]).queryByText(/current/i)).not.toBeInTheDocument();
     expect(within(versions[1]).getByText(/draft/i)).toBeInTheDocument();
