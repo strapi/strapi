@@ -2,6 +2,7 @@ import {
   hideAuditLogsWidgetWhenDisabled,
   hideCloudDeployMenuLinkInProduction,
   hideDeployNowWidgetInProduction,
+  hideWidgetsForMissingRoles,
   AUDIT_LOGS_WIDGET_UID,
   CLOUD_DEPLOY_MENU_LINK,
   DEPLOY_NOW_WIDGET_UID,
@@ -57,6 +58,46 @@ describe('hideAuditLogsWidgetWhenDisabled', () => {
     expect(hideAuditLogsWidgetWhenDisabled(widgetsWithAuditLogs, false)).toEqual(
       widgetsWithAuditLogs
     );
+  });
+});
+
+describe('hideWidgetsForMissingRoles', () => {
+  const superAdminWidget: WidgetWithUID = {
+    ...createMockWidget('super-admin', 'Super admin'),
+    roles: ['strapi-super-admin'],
+  };
+  const editorOrAuthorWidget: WidgetWithUID = {
+    ...createMockWidget('editor-or-author', 'Editor or author'),
+    roles: ['strapi-editor', 'strapi-author'],
+  };
+  const emptyRolesWidget: WidgetWithUID = {
+    ...createMockWidget('empty-roles', 'Empty roles'),
+    roles: [],
+  };
+  const widgets = [...mockWidgets, superAdminWidget, editorOrAuthorWidget, emptyRolesWidget];
+
+  it('hides the widgets restricted to roles the user does not have', () => {
+    expect(hideWidgetsForMissingRoles(widgets, [{ code: 'strapi-editor' }])).toEqual([
+      ...mockWidgets,
+      editorOrAuthorWidget,
+      emptyRolesWidget,
+    ]);
+  });
+
+  it('keeps a widget when the user has one of its roles', () => {
+    expect(
+      hideWidgetsForMissingRoles(widgets, [
+        { code: 'strapi-author' },
+        { code: 'strapi-super-admin' },
+      ])
+    ).toEqual(widgets);
+  });
+
+  it('hides every role-restricted widget when the user is unknown', () => {
+    expect(hideWidgetsForMissingRoles(widgets, undefined)).toEqual([
+      ...mockWidgets,
+      emptyRolesWidget,
+    ]);
   });
 });
 
