@@ -1,7 +1,8 @@
 import { errors } from '@strapi/utils';
 import * as z from 'zod/v4';
 
-import type { Data } from '@strapi/types';
+import type { Ability } from '@casl/ability';
+import type { Core, Data } from '@strapi/types';
 import type { AdminUser } from '../../../shared/contracts/shared';
 
 /** The admin forms whose body can carry plugin values, under `plugins.<pluginId>` */
@@ -12,8 +13,13 @@ type ExtensibleForm = (typeof FORMS)[number];
 type FormData = Record<string, unknown>;
 
 interface FormContext {
-  /** The admin user who sends the form */
+  /** The admin user who sends the form. With an admin token, the token's owner */
   user?: AdminUser;
+  /**
+   * What the request may do: the user's permissions, or an admin token's own, narrower ones.
+   * Authorise with it, not with `user.roles`: a token can do less than its owner
+   */
+  ability?: Ability;
   /** The id of the entity the form updates, as core matched it. Missing on create */
   entityId?: Data.ID;
 }
@@ -80,7 +86,7 @@ const runPluginStep = async <T>(pluginId: string, step: () => T | Promise<T>) =>
   }
 };
 
-const formExtensionsService = () => {
+const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
   const params = Object.fromEntries(FORMS.map((form) => [form, new Map()])) as Record<
     ExtensibleForm,
     Map<string, ResolvedInputParam>
@@ -126,7 +132,11 @@ const formExtensionsService = () => {
       throw fieldError('plugins must be an object', ['plugins']);
     }
 
-    const values: Record<string, unknown> = isRecord(input) ? { ...input } : {};
+    // No prototype: a plugin id such as `constructor` must not read an inherited value
+    const values: Record<string, unknown> = Object.assign(
+      Object.create(null),
+      isRecord(input) ? input : {}
+    );
 
     for (const key of Object.keys(values)) {
       if (!params[form].has(key)) {
@@ -135,8 +145,14 @@ const formExtensionsService = () => {
     }
 
     for (const [pluginId, { schema, validate }] of params[form]) {
-      if (schema && values[pluginId] !== undefined) {
-        const result = await schema.safeParseAsync(values[pluginId]);
+      if (values[pluginId] !== undefined) {
+        // Without a schema, core would hand any JSON to the plugin unchecked
+        if (!schema) {
+          throw fieldError(`plugins.${pluginId} takes no values`, ['plugins', pluginId]);
+        }
+
+        // An async refine can throw a ValidationError, which then lands on the plugin's field
+        const result = await runPluginStep(pluginId, () => schema.safeParseAsync(values[pluginId]));
 
         if (!result.success) {
           throw new errors.ValidationError(result.error.issues[0]?.message ?? 'Validation error', {

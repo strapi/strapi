@@ -35,7 +35,7 @@ Object.defineProperty(globalThis, 'strapi', {
 
     // Controllers run every save through the form extensions: tests that do not mock them get
     // the real service with no plugin params, which saves the core values as they are
-    const formExtensions = formExtensionsService();
+    const formExtensions = formExtensionsService({ strapi: strapiInstance });
 
     strapiInstance.service = (name = '') => {
       if (name.startsWith('admin::')) {

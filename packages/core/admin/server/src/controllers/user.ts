@@ -27,6 +27,7 @@ export default {
     const { data: body, save } = await getService('form-extensions').internal_prepare('user', {
       body: (ctx.request as Create.Request).body,
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
     });
     const cleanData = { ...body, email: get(body, `email`, ``).toLowerCase() };
 
@@ -112,6 +113,7 @@ export default {
     const { data: body, save } = await getService('form-extensions').internal_prepare('user', {
       body: (ctx.request as Update.Request).body,
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
       entityId: id,
     });
     const data = normalizeEmail(body);

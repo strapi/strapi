@@ -17,4 +17,10 @@ describe('parseRouteId', () => {
     expect(parseRouteId(undefined)).toBeNull();
     expect(parseRouteId(-7)).toBeNull();
   });
+
+  test('refuses ids larger than an integer column holds', () => {
+    expect(parseRouteId('2147483647')).toBe(2147483647);
+    expect(parseRouteId('2147483648')).toBeNull();
+    expect(parseRouteId(2147483648)).toBeNull();
+  });
 });

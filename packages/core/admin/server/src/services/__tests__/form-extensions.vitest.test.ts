@@ -7,14 +7,15 @@ const saveRole = (data: Record<string, unknown>) => Promise.resolve({ id: 7, ...
 
 describe('Form extensions service', () => {
   const logError = vi.fn();
+  const createService = () =>
+    formExtensionsService({ strapi: { log: { error: logError } } as any });
 
   beforeEach(() => {
     logError.mockReset();
-    global.strapi = { log: { error: logError } } as any;
   });
 
   test('returns the core values as they are when no plugin added params', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     const { data, save } = await formExtensions.internal_prepare('role', {
       body: { name: 'Editor' },
     });
@@ -24,7 +25,7 @@ describe('Form extensions service', () => {
   });
 
   test('reports a plugin ValidationError without field errors at plugins.<pluginId>', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       spaces: {
         validate() {
@@ -46,7 +47,7 @@ describe('Form extensions service', () => {
     ]);
 
     // Field errors a plugin sets itself are kept as they are
-    const teamsOnly = formExtensionsService();
+    const teamsOnly = createService();
     teamsOnly.unstable_addInputParams('role', {
       teams: {
         validate() {
@@ -63,7 +64,7 @@ describe('Form extensions service', () => {
   });
 
   test('refuses values of a plugin that added no params to the form', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('user', { spaces: {} });
 
     await expect(
@@ -72,7 +73,7 @@ describe('Form extensions service', () => {
   });
 
   test('checks the values with the schema and reports the path under plugins', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       spaces: { schema: (z) => z.object({ availableIn: z.array(z.string()).min(1) }) },
     });
@@ -87,7 +88,7 @@ describe('Form extensions service', () => {
 
   test('runs the plugin steps before core, then saves and runs afterSave', async () => {
     const steps: string[] = [];
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     const user = { id: 1 } as never;
 
     formExtensions.unstable_addInputParams('user', {
@@ -130,7 +131,7 @@ describe('Form extensions service', () => {
   });
 
   test('runs a plugin check also when the body has none of its values', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('content-api-token', {
       spaces: {
         validate({ values }) {
@@ -147,7 +148,7 @@ describe('Form extensions service', () => {
   });
 
   test('does not call afterSave when nothing was saved, and fails the save when it throws', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     const afterSave = vi.fn().mockRejectedValue(new Error('Plugin save failed'));
     formExtensions.unstable_addInputParams('role', { spaces: { afterSave } });
 
@@ -162,7 +163,7 @@ describe('Form extensions service', () => {
   });
 
   test('refuses an unknown form and a param added twice', () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', { spaces: {} });
 
     expect(() =>
@@ -175,7 +176,7 @@ describe('Form extensions service', () => {
   });
 
   test('keeps the details of a plugin ValidationError', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       spaces: {
         validate() {
@@ -195,7 +196,7 @@ describe('Form extensions service', () => {
   });
 
   test('reports a refused plugins value with a path under plugins', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
 
     const notAnObject = await formExtensions
       .internal_prepare('role', { body: { plugins: 'spaces' } })
@@ -209,7 +210,7 @@ describe('Form extensions service', () => {
   });
 
   test('chains beforeSave steps and refuses one that returns no object', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('user', {
       spaces: { beforeSave: ({ data }) => ({ ...data, roles: [1] }) },
       teams: { beforeSave: ({ data }) => ({ ...data, firstname: `${data.firstname} (team)` }) },
@@ -221,7 +222,7 @@ describe('Form extensions service', () => {
 
     expect(data).toEqual({ firstname: 'Kai (team)', roles: [1] });
 
-    const broken = formExtensionsService();
+    const broken = createService();
     // @ts-expect-error - a plugin that forgot to return the core values
     broken.unstable_addInputParams('role', { spaces: { beforeSave: () => undefined } });
 
@@ -231,7 +232,7 @@ describe('Form extensions service', () => {
   });
 
   test('answers an afterSave ValidationError as a server error, the entity being saved', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       spaces: {
         afterSave() {
@@ -248,7 +249,7 @@ describe('Form extensions service', () => {
   });
 
   test('checks plugin values with an async schema', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       spaces: {
         schema: z.object({ space: z.string() }).refine(async ({ space }) => space !== 'full', {
@@ -267,7 +268,7 @@ describe('Form extensions service', () => {
   });
 
   test('hands a body that is not an object to core as sent, without plugin steps', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     const validate = vi.fn();
     formExtensions.unstable_addInputParams('role', { spaces: { validate } });
 
@@ -279,7 +280,7 @@ describe('Form extensions service', () => {
   });
 
   test('runs every afterSave when one fails, then answers one server error naming the failures', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     const teamsAfterSave = vi.fn();
     formExtensions.unstable_addInputParams('role', {
       spaces: {
@@ -317,7 +318,7 @@ describe('Form extensions service', () => {
   });
 
   test('deletes a created entity when an afterSave fails, and still answers a server error', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       spaces: {
         afterSave() {
@@ -336,7 +337,7 @@ describe('Form extensions service', () => {
   });
 
   test('logs a failed delete and answers the afterSave error', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       spaces: {
         afterSave() {
@@ -361,7 +362,7 @@ describe('Form extensions service', () => {
   });
 
   test('does not delete the entity when every afterSave succeeds', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', { spaces: { afterSave: vi.fn() } });
     const undo = vi.fn();
 
@@ -372,7 +373,7 @@ describe('Form extensions service', () => {
   });
 
   test('refuses a validate step that returns a value instead of throwing', async () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
     formExtensions.unstable_addInputParams('role', {
       // @ts-expect-error - a plugin that returns false to refuse, as with yup's test()
       spaces: { validate: () => false },
@@ -384,7 +385,7 @@ describe('Form extensions service', () => {
   });
 
   test('refuses a schema that is not a Zod schema when the param is added', () => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
 
     expect(() =>
       formExtensions.unstable_addInputParams('role', {
@@ -399,7 +400,7 @@ describe('Form extensions service', () => {
     ['null', null],
     ['false', false],
   ])('refuses %s as a schema', (_, schema) => {
-    const formExtensions = formExtensionsService();
+    const formExtensions = createService();
 
     expect(() =>
       formExtensions.unstable_addInputParams('role', {
@@ -407,5 +408,66 @@ describe('Form extensions service', () => {
         spaces: { schema },
       })
     ).toThrow('the schema of "spaces" must be a Zod schema');
+  });
+
+  test('gives no values to a plugin whose id is an Object.prototype key', async () => {
+    const formExtensions = createService();
+    const validate = vi.fn();
+    formExtensions.unstable_addInputParams('role', { constructor: { validate } });
+
+    await formExtensions.internal_prepare('role', { body: { name: 'Editor' } });
+
+    expect(validate).toHaveBeenCalledWith(expect.objectContaining({ values: undefined }));
+  });
+
+  test('reports a ValidationError thrown by an async refine at plugins.<pluginId>', async () => {
+    const formExtensions = createService();
+    formExtensions.unstable_addInputParams('role', {
+      spaces: {
+        schema: z.object({}).refine(async () => {
+          throw new errors.ValidationError('Space lookup refused');
+        }),
+      },
+    });
+
+    const error = await formExtensions
+      .internal_prepare('role', { body: { plugins: { spaces: {} } } })
+      .catch((e) => e);
+
+    expect(error).toBeInstanceOf(errors.ValidationError);
+    expect(error.details.errors?.[0]?.path).toEqual(['plugins', 'spaces']);
+  });
+
+  test('refuses values for a plugin that added no schema', async () => {
+    const formExtensions = createService();
+    const validate = vi.fn();
+    formExtensions.unstable_addInputParams('role', { spaces: { validate } });
+
+    const error = await formExtensions
+      .internal_prepare('role', { body: { plugins: { spaces: { any: 'json' } } } })
+      .catch((e) => e);
+
+    expect(error).toBeInstanceOf(errors.ValidationError);
+    expect(error.details.errors[0].path).toEqual(['plugins', 'spaces']);
+    expect(validate).not.toHaveBeenCalled();
+
+    await formExtensions.internal_prepare('role', { body: {} });
+
+    expect(validate).toHaveBeenCalledWith(expect.objectContaining({ values: undefined }));
+  });
+
+  test('hands the request ability and user to every plugin step', async () => {
+    const formExtensions = createService();
+    const steps = { validate: vi.fn(), beforeSave: vi.fn(({ data }) => data), afterSave: vi.fn() };
+    formExtensions.unstable_addInputParams('role', { spaces: steps });
+    const ability = { can: () => false } as any;
+    const user = { id: 1 } as any;
+
+    const { save } = await formExtensions.internal_prepare('role', { body: {}, ability, user });
+    await save(() => saveRole({}));
+
+    for (const step of Object.values(steps)) {
+      expect(step).toHaveBeenCalledWith(expect.objectContaining({ ability, user }));
+    }
   });
 });
