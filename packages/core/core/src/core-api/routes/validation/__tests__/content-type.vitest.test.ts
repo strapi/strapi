@@ -1,5 +1,5 @@
 import { describe, test, expect, vi } from 'vitest';
-import type { Core, Schema } from '@strapi/types';
+import type { Core } from '@strapi/types';
 
 import { CoreContentTypeRouteValidator } from '../content-type';
 import { relationToInputSchema } from '../attributes';
@@ -65,22 +65,14 @@ describe('CoreContentTypeRouteValidator document IDs', () => {
     expect(validator.document.safeParse({ id: 1, documentId, title: 'Hello' }).success).toBe(true);
   });
 
-  test('to-one relation input accepts a generated document ID', () => {
-    const schema = relationToInputSchema({
-      type: 'relation',
-      relation: 'manyToOne',
-      target: 'api::category.category',
-    } as Schema.Attribute.Relation);
+  test('relation input accepts a generated document ID', () => {
+    const schema = relationToInputSchema();
 
     expect(schema.safeParse(documentId).success).toBe(true);
   });
 
-  test('to-many relation input accepts generated document IDs', () => {
-    const schema = relationToInputSchema({
-      type: 'relation',
-      relation: 'manyToMany',
-      target: 'api::tag.tag',
-    } as Schema.Attribute.Relation);
+  test('relation input accepts generated document IDs', () => {
+    const schema = relationToInputSchema();
 
     expect(schema.safeParse([documentId, createDocumentId()]).success).toBe(true);
   });

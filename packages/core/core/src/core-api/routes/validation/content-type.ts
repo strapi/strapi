@@ -183,7 +183,11 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
    * comma-separated list, an array of those, or `{ field: 'desc' }` objects, nested for relations.
    */
   protected get schemaAwareQuerySort() {
-    const orderDirection = z.enum(['asc', 'desc', 'ASC', 'DESC']);
+    // The runtime compares directions case-insensitively: `Desc` is valid
+    const orderDirection = z
+      .string()
+      .regex(/^(?:asc|desc)$/i)
+      .describe('A sort direction: asc or desc, in any case');
     const sortObject = z
       .record(z.string(), z.union([orderDirection, z.record(z.string(), z.unknown())]))
       .describe('Sort directions by field, nested for relations: { title: "desc" }');
@@ -210,7 +214,15 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
    * `$or`, `$not`) as keys. The query validator checks them against the model.
    */
   protected get schemaAwareFilters() {
-    return z.record(z.string(), z.unknown()).describe('Filters to apply to the query');
+    const filtersObject = z.record(z.string(), z.unknown());
+
+    return z
+      .union([
+        filtersObject,
+        // A root array holds filters the runtime applies one by one
+        z.array(filtersObject),
+      ])
+      .describe('Filters to apply to the query');
   }
 
   get locale() {
@@ -288,11 +300,13 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
    * ```
    */
   queryParams(params: QueryParam[]): Partial<Record<QueryParam, z.Schema>> {
+    // A bare `?fields`, `?populate`, `?sort` or `?filters` is `null` (the query parser uses
+    // `strictNullHandling`), and the runtime ignores it
     const map: Record<QueryParam, () => z.Schema> = {
-      fields: () => this.schemaAwareQueryFields.optional(),
-      populate: () => this.schemaAwareQueryPopulate.optional(),
-      sort: () => this.schemaAwareQuerySort.optional(),
-      filters: () => this.schemaAwareFilters.optional(),
+      fields: () => this.schemaAwareQueryFields.nullable().optional(),
+      populate: () => this.schemaAwareQueryPopulate.nullable().optional(),
+      sort: () => this.schemaAwareQuerySort.nullable().optional(),
+      filters: () => this.schemaAwareFilters.nullable().optional(),
       locale: () => this.locale.optional(),
       pagination: () => this.pagination.optional(),
       status: () => this.status.optional(),

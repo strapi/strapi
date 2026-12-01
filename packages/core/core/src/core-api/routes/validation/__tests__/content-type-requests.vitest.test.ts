@@ -212,8 +212,12 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
       isActive: { type: 'boolean', required: true, default: true },
       isPinned: { type: 'boolean', required: true },
       stock: { type: 'biginteger' },
+      boundedStock: { type: 'biginteger', min: '-10', max: '9007199254740993' },
       content: { type: 'blocks' },
       requiredContent: { type: 'blocks', required: true },
+      seo: { type: 'component', component: 'shared.seo', repeatable: false },
+      sections: { type: 'component', component: 'shared.section', repeatable: true },
+      widgets: { type: 'dynamiczone', components: ['shared.quote'] },
       cover: { type: 'media', multiple: false },
       gallery: { type: 'media', multiple: true },
       requiredGallery: { type: 'media', multiple: true, required: true },
@@ -235,15 +239,13 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     name: 'Chair',
     isPinned: false,
     requiredContent: [],
-    requiredGallery: [1],
-    owner: documentId,
   };
 
   test('a create body with every required attribute passes', () => {
     expect(productValidator.body.parse({ data: required })).toEqual({ data: required });
   });
 
-  test.each([['name'], ['isPinned'], ['requiredContent'], ['requiredGallery'], ['owner']])(
+  test.each([['name'], ['isPinned'], ['requiredContent']])(
     'a create body without the required attribute %s fails',
     (attributeName) => {
       const data: Record<string, unknown> = { ...required };
@@ -252,6 +254,15 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
       expect(productValidator.body.safeParse({ data }).success).toBe(false);
     }
   );
+
+  // The entity validator checks them only with `api.documents.strictRelations`, off by default
+  test('required relations and media can be omitted or null', () => {
+    expect(productValidator.body.parse({ data: required })).toEqual({ data: required });
+    expect(
+      productValidator.body.safeParse({ data: { ...required, owner: null, requiredGallery: null } })
+        .error
+    ).toBeUndefined();
+  });
 
   test('a required attribute with a default can be omitted on create', () => {
     expect(productValidator.body.safeParse({ data: required }).success).toBe(true);
@@ -272,17 +283,29 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
 
   test.each([
     ['biginteger as string', { stock: '9007199254740993' }],
+    ['biginteger as signed string', { stock: ' -42 ' }],
     ['biginteger as number', { stock: 42 }],
     ['biginteger null', { stock: null }],
+    ['biginteger at its min', { boundedStock: '-10' }],
+    ['biginteger at its max, beyond the safe integer range', { boundedStock: '9007199254740993' }],
     ['blocks', { content: [{ type: 'paragraph', children: [] }] }],
     ['blocks null', { content: null }],
+    ['single component', { seo: { title: 'Chair' } }],
+    ['single component null', { seo: null }],
+    ['repeatable component', { sections: [{ title: 'Intro' }] }],
+    ['dynamic zone', { widgets: [{ __component: 'shared.quote', text: 'Hi' }] }],
     ['single media by ID', { cover: 1 }],
     ['single media null', { cover: null }],
     ['multiple media by IDs', { gallery: [1, 2] }],
+    ['multiple media by a bare ID', { gallery: 1 }],
+    ['multiple media by objects', { gallery: [{ id: 1, url: '/a.png' }] }],
     ['multiple media null', { gallery: null }],
     ['multiple media connect', { gallery: { connect: [1] } }],
     ['multiple media disconnect', { gallery: { disconnect: [{ id: 2 }] } }],
     ['multiple media set', { gallery: { set: [1, 2] } }],
+    ['multiple media operations with null', { gallery: { connect: null, set: [1] } }],
+    ['to-one relation as an array', { owner: [documentId] }],
+    ['to-one relation connect null', { owner: { connect: null, disconnect: [documentId] } }],
   ])('%s', (_label, data) => {
     expect(productValidator.body.safeParse({ data: { ...required, ...data } }).error).toBe(
       undefined
@@ -292,9 +315,17 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
 
   test.each([
     ['biginteger as boolean', { stock: true }],
+    ['biginteger as a non-numeric string', { stock: 'abc' }],
+    ['biginteger as a decimal string', { stock: '1.5' }],
+    ['biginteger below its min', { boundedStock: '-11' }],
+    ['biginteger above its max', { boundedStock: '9007199254740994' }],
     ['blocks as string', { content: 'text' }],
+    ['repeatable component null', { sections: null }],
+    ['dynamic zone null', { widgets: null }],
     ['multiple media connect as boolean', { gallery: { connect: true } }],
-    ['multiple media as string', { gallery: 'cover.png' }],
+    ['multiple media as junk values', { gallery: [true] }],
+    ['single media as boolean', { cover: true }],
+    ['multiple media as an operations object without operations', { gallery: { options: {} } }],
   ])('%s fails', (_label, data) => {
     expect(productValidator.partialBody.safeParse({ data }).success).toBe(false);
   });
@@ -308,16 +339,19 @@ describe('CoreContentTypeRouteValidator rejects malformed relation operations', 
     ['connect with an object without id or documentId', { tags: { connect: [{ locale: 'fr' }] } }],
     ['an object without id, documentId or operations', { author: { locale: 'fr' } }],
     ['an empty object', { author: {} }],
+    ['only null operations', { author: { connect: undefined } }],
   ])('%s', (_label, data) => {
     expect(validator.partialBody.safeParse({ data }).success).toBe(false);
   });
 });
 
 describe('CoreContentTypeRouteValidator numeric strings', () => {
+  const MAX_LENGTH = 100;
+
   test.each([['rating'], ['price'], ['views']])(
-    'a 50,000-digit %s string is rejected fast',
+    'a valid 50,000-digit %s string is rejected fast by the length cap',
     (attributeName) => {
-      const data = { [attributeName]: `${'1'.repeat(50_000)}x` };
+      const data = { [attributeName]: '1'.repeat(50_000) };
 
       const start = performance.now();
       const result = validator.partialBody.safeParse({ data });
@@ -325,6 +359,21 @@ describe('CoreContentTypeRouteValidator numeric strings', () => {
 
       expect(result.success).toBe(false);
       expect(duration).toBeLessThan(50);
+    }
+  );
+
+  test.each([['rating'], ['price'], ['views']])(
+    'a %s string of exactly 100 characters passes, 101 fails',
+    (attributeName) => {
+      const atCap = '1'.repeat(MAX_LENGTH);
+      const overCap = '1'.repeat(MAX_LENGTH + 1);
+
+      expect(
+        validator.partialBody.safeParse({ data: { [attributeName]: atCap } }).error
+      ).toBeUndefined();
+      expect(validator.partialBody.safeParse({ data: { [attributeName]: overCap } }).success).toBe(
+        false
+      );
     }
   );
 
@@ -337,5 +386,67 @@ describe('CoreContentTypeRouteValidator numeric strings', () => {
 
   test.each([['1.2.3'], ['e3'], ['1e'], ['--1'], ['']])('float rejects %j', (value) => {
     expect(validator.partialBody.safeParse({ data: { rating: value } }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator query shapes', () => {
+  const query = validator.queryParams(['fields', 'populate', 'sort', 'filters']);
+
+  test('root-array filters pass', () => {
+    const { filters } = parseQuery('filters[0][title][$eq]=a&filters[1][views][$gt]=1');
+
+    expect(Array.isArray(filters)).toBe(true);
+    expect(query.filters?.parse(filters)).toEqual(filters);
+  });
+
+  test.each([['fields'], ['populate'], ['sort'], ['filters']])(
+    'a bare ?%s parses to null and passes',
+    (param) => {
+      // The query middleware parses with `strictNullHandling`
+      const parsed = qs.parse(param, { strictNullHandling: true }) as Record<string, unknown>;
+
+      expect(parsed[param]).toBeNull();
+      expect(query[param as 'fields']?.safeParse(parsed[param]).error).toBeUndefined();
+    }
+  );
+
+  test.each([['sort=title:Desc'], ['sort[title]=Desc'], ['sort[author][name]=aSc']])(
+    'sort accepts a direction in any case: %s',
+    (queryString) => {
+      const { sort } = parseQuery(queryString);
+
+      expect(query.sort?.safeParse(sort).error).toBeUndefined();
+    }
+  );
+});
+
+describe('CoreContentTypeRouteValidator and __proto__ keys', () => {
+  test('filters keep a __proto__ key as data and do not pollute prototypes', () => {
+    const filters = JSON.parse('{"__proto__": {"polluted": true}, "title": {"$eq": "a"}}');
+    const { filters: schema } = validator.queryParams(['filters']);
+
+    const parsed = schema?.parse(filters) as Record<string, unknown>;
+
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+    expect(parsed.title).toEqual({ $eq: 'a' });
+  });
+
+  test('a relation reference with a __proto__ key does not pollute prototypes', () => {
+    const data = JSON.parse(
+      '{"author": {"documentId": "abc", "__proto__": {"polluted": true}}, "__proto__": {"polluted": true}}'
+    );
+
+    const parsed = validator.partialBody.parse({ data }) as { data: Record<string, unknown> };
+
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(parsed.data)).toBe(Object.prototype);
+    expect(parsed.data.author).toMatchObject({ documentId: 'abc' });
+  });
+});
+
+describe('CoreContentTypeRouteValidator biginteger input', () => {
+  test.each([[{}], [[1]], [1.5], ['']])('rejects %j without throwing', (value) => {
+    expect(validator.partialBody.safeParse({ data: { bigCount: value } }).success).toBe(false);
   });
 });
