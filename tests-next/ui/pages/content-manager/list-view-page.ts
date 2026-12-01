@@ -114,4 +114,67 @@ export class ListViewPage {
     // The toolbar's Publish button shows above the list, before any other one.
     await this.page.getByRole('button', { name: 'Publish', exact: true }).first().click();
   }
+
+  /**
+   * The header cell of a column, by its label: clicking it sorts the list, and its `aria-sort`
+   * tells the order (`ascending`, `descending`).
+   */
+  columnHeader(label: string): Locator {
+    return this.page
+      .getByRole('main')
+      .getByRole('row')
+      .filter({ has: this.page.getByRole('checkbox', { name: 'Select all entries' }) })
+      .getByRole('gridcell', { name: label, exact: true });
+  }
+
+  /** The checkbox of the header row that selects every entry of the page. */
+  get selectAll(): Locator {
+    return this.page.getByRole('main').getByRole('checkbox', { name: 'Select all entries' });
+  }
+
+  /** A bulk action of the toolbar, shown once entries are selected: `Publish`, `Delete`… */
+  bulkAction(name: string): Locator {
+    return this.page.getByRole('main').getByRole('button', { name, exact: true });
+  }
+
+  /** A link of the pagination: `Go to next page`, `Go to previous page`, `Go to page 2`. */
+  paginationLink(name: string): Locator {
+    return this.page
+      .getByRole('navigation', { name: 'Pagination' })
+      .getByRole('link', { name, exact: true });
+  }
+
+  /** Opens the Configure the view page (ListConfigurationPage) from the View settings menu. */
+  async configureView() {
+    await this.page.getByRole('button', { name: 'View settings' }).click();
+    await this.page.getByRole('link', { name: 'Configure the view' }).click();
+  }
+
+  /** The rows of the entries, without the header row, in the order of the list. */
+  get entryRows(): Locator {
+    return this.rows.filter({
+      hasNot: this.page.getByRole('checkbox', { name: 'Select all entries' }),
+    });
+  }
+
+  /** The Create new entry link of the header. */
+  get createEntryLink(): Locator {
+    // The list shows this link twice when it has no entry: in its header and in the empty state.
+    return this.page.getByRole('link', { name: 'Create new entry' }).first();
+  }
+
+  /**
+   * Selects every entry of the page and waits for the bulk actions to render. They render after
+   * the selection (the bar's descriptions update through effects), so a check that one is absent
+   * right after the click would pass before they show: this waits for the selection, then for two
+   * rendered frames.
+   */
+  async selectAllEntries() {
+    await this.selectAll.check();
+    await expect(this.selectAll).toBeChecked();
+    // A string: the ui suite's TypeScript has no DOM types
+    await this.page.evaluate(
+      'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))'
+    );
+  }
 }

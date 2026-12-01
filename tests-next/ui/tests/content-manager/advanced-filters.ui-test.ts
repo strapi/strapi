@@ -1,9 +1,7 @@
-import { type APIRequestContext, type Page } from '@playwright/test';
-import { test, expect } from '../../../fixtures';
-import { loginWithApi } from '../../../utils/login';
-import { navToHeader } from '../../../utils/shared';
-import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
-import { ADMIN_EMAIL_ADDRESS, ADMIN_PASSWORD } from '../../constants';
+import type { APIRequestContext } from '@playwright/test';
+
+import { accessToken, BASE_SEED, expect, test } from '../../fixtures';
+import { ListFilters, ListViewPage } from '../../pages';
 
 // Critical path #21 — cm.advanced-filters (@extended)
 //
@@ -40,26 +38,13 @@ const cases = [
 const ALL_AUTHORS = ['Ted Lasso', 'Coach Beard', 'Led Tasso'];
 
 test.describe('Content Manager - advanced filters', { tag: ['@extended'] }, () => {
-  test.beforeEach(async ({ page }) => {
-    await resetDatabaseAndImportDataFromPath('with-admin');
-    await loginWithApi({ page });
+  // The authors of the base seed. The test only reads them.
+  test.use({ seedPlan: BASE_SEED });
+
+  test.beforeEach(async ({ page, seeded }) => {
+    expect(seeded.entries.some(({ uid }) => uid === AUTHOR_UID)).toBe(true);
     await page.goto('/admin');
   });
-
-  const applyFilter = async (
-    page: Page,
-    fieldLabel: string,
-    operatorLabel: string,
-    value: string
-  ) => {
-    await page.getByRole('button', { name: 'Filters' }).click();
-    await page.getByRole('combobox', { name: 'Select field' }).click();
-    await page.getByRole('option', { name: fieldLabel, exact: true }).click();
-    await page.getByRole('combobox', { name: 'Select filter' }).click();
-    await page.getByRole('option', { name: operatorLabel, exact: true }).click();
-    await page.getByRole('textbox', { name: fieldLabel }).fill(value);
-    await page.getByRole('button', { name: 'Add filter' }).click();
-  };
 
   const apiFilterNames = async (
     request: APIRequestContext,
@@ -70,35 +55,37 @@ test.describe('Content Manager - advanced filters', { tag: ['@extended'] }, () =
       headers,
     });
     expect(res.ok(), `admin CM query failed: ${query}`).toBeTruthy();
-    return (await res.json()).results.map((r: any) => r.name).sort();
+    const { results } = (await res.json()) as { results: Array<{ name: string }> };
+    return results.map((r) => r.name).sort();
   };
 
-  test('list-view filters and the API return the same rows for each operator', async ({ page }) => {
-    const adminLogin = await page.request.post('/admin/login', {
-      data: { email: ADMIN_EMAIL_ADDRESS, password: ADMIN_PASSWORD },
-    });
-    const adminToken = (await adminLogin.json()).data?.token;
-    expect(adminToken, 'admin API login failed').toBeTruthy();
-    const adminHeaders = { Authorization: `Bearer ${adminToken}` };
+  test('list-view filters and the API return the same rows for each operator', async ({
+    page,
+    storageStates,
+  }) => {
+    const list = new ListViewPage(page);
+    const filters = new ListFilters(page);
+    // The Super Admin's token, from its storage state
+    const adminHeaders = { Authorization: `Bearer ${accessToken(storageStates.admin)}` };
 
     // Sanity: all three authors are present before filtering.
-    await navToHeader(page, ['Content Manager', 'Author'], 'Author');
+    await list.open('Author');
     for (const name of ALL_AUTHORS) {
-      await expect(page.getByRole('gridcell', { name, exact: true })).toBeVisible();
+      await expect(list.cell(name)).toBeVisible();
     }
 
     for (const { operatorLabel, query, value, expected } of cases) {
       await test.step(`name ${operatorLabel} "${value}"`, async () => {
-        await applyFilter(page, 'name', operatorLabel, value);
+        await filters.addText('name', value, operatorLabel);
 
-        // The filter is applied — its chip is shown.
-        const chip = page.getByRole('button', { name: `name ${operatorLabel} ${value}` });
-        await expect(chip).toBeVisible();
+        // The filter is applied — its tag is shown.
+        const tag = filters.tag(`name ${operatorLabel} ${value}`);
+        await expect(tag).toBeVisible();
 
         // UI: exactly the expected rows are shown.
         for (const name of ALL_AUTHORS) {
-          const cell = page.getByRole('gridcell', { name, exact: true });
-          if (expected.includes(name)) {
+          const cell = list.cell(name);
+          if ((expected as readonly string[]).includes(name)) {
             await expect(cell, `${name} should be visible`).toBeVisible();
           } else {
             await expect(cell, `${name} should be filtered out`).toHaveCount(0);
@@ -109,11 +96,11 @@ test.describe('Content Manager - advanced filters', { tag: ['@extended'] }, () =
         const apiNames = await apiFilterNames(page.request, adminHeaders, query);
         expect(apiNames, `API rows for "${operatorLabel}"`).toEqual([...expected].sort());
 
-        // Remove the filter chip so the next case starts from an unfiltered list.
+        // Remove the filter tag so the next case starts from an unfiltered list.
         // (The CM persists the list query, so navigating wouldn't clear it.)
-        await chip.click();
-        await expect(chip).toHaveCount(0);
-        await expect(page.getByRole('gridcell', { name: 'Ted Lasso', exact: true })).toBeVisible();
+        await tag.click();
+        await expect(tag).toHaveCount(0);
+        await expect(list.cell('Ted Lasso')).toBeVisible();
       });
     }
   });
