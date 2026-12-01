@@ -145,6 +145,8 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
 | `createStrapiInstance({ bootstrap })`           | `bootstrap` of a server script                                                                                                                                                                 |
 | `createStrapiInstance({ register })` on config  | `scaffoldConfig()` (database config is read before any plugin registers)                                                                                                                       |
 | `jest.spyOn(strapi.log, 'error')`               | a server script action that wraps `strapi.log.error` and returns the calls                                                                                                                     |
+| `jest.useFakeTimers()` + `jest.setSystemTime()` | a server script that freezes `Date` in the server (`tests/plugins/content-releases/server/frozen-clock.js`) and `vi.useFakeTimers({ toFake: ['Date'] })` in the test, at the same time         |
+| `documents.use()`, `db.lifecycles.subscribe()`  | a server script action that adds them after boot, with their state set by other actions (`tests/plugins/content-releases/server/releases.js`)                                                  |
 | `dotenv` + `DATABASE_CLIENT` for DB conditions  | `databaseFromEnv().client` with `describe.skipIf` / `test.skipIf`                                                                                                                              |
 | `strapi.eventHub.on()`, webhook events          | `createWebhookReceiver()` and a webhook created through the admin API, for the events webhooks accept (`entry.*`, `media.*`; EE only: `releases.publish`, `review-workflows.updateEntryStage`) |
 | `describeOnCondition(edition === 'EE')`         | `describeEE()` / `describeIfFeature()` from `@strapi/tests-shared/vitest`                                                                                                                      |
@@ -197,6 +199,15 @@ tests and deletes the old files.
   proving nothing. `core/review-workflows` moved entries with a Content Manager update sent to the
   numeric `id` (404 for every entry), so its "moved to the nearest stage" check passed on entries
   that never left that stage. Assert the status of setup requests.
+- **A step in the middle of a run** (the old suite paused a publish on a promise): the server
+  script keeps named signals. A pause sends one when it is reached, then waits for another; the
+  test waits for and sends them through actions, which keep their HTTP request open
+  (`tests/plugins/content-releases/server/releases.js`).
+- **Code a plugin runs on a boot hook** (the content releases migrations, on
+  `strapi::content-types.afterSync`): call the hook from a server script as the boot does,
+  instead of importing the function from the package's source.
+- **Long files**: a local `rq({ url, method, body, qs })` adapter over the admin client keeps the
+  old file's request calls as they were (`tests/plugins/content-releases/releases.api-test.ts`).
 
 ### EE-only domains
 

@@ -76,6 +76,8 @@ const seedAdminUsers = async (strapi, users, result) => {
       lastname,
       password,
       isActive: true,
+      // A registered user: without it, the service leaves an invitation token pending.
+      registrationToken: null,
       roles: roleIds,
     });
     result.adminUsers.push({ id: user.id, email });

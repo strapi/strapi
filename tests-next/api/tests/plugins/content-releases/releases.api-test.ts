@@ -1,196 +1,221 @@
-'use strict';
-
-import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import { parse } from 'dotenv';
-
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest, createContentAPIRequest } from 'api-tests/request';
-import { createUtils, describeOnCondition } from 'api-tests/utils';
-import { createTestBuilder } from 'api-tests/builder';
-
-import type {
-  CreateRelease,
-  ReleaseCondition,
-} from '../../../../packages/core/content-releases/shared/contracts/releases';
+import type { UID } from '@strapi/types';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
-  addOutcomesToReleasedReleases,
-  migrateReleaseConditionReleases,
-} from '../../../../packages/core/content-releases/server/src/migrations';
-import createSchedulingService from '../../../../packages/core/content-releases/server/src/services/scheduling';
+  databaseFromEnv,
+  documents,
+  queryDb,
+  runInServer,
+  scaffoldContentType,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
+import { describeIfFeature } from '@strapi/tests-shared/vitest';
 
-const edition = process.env.STRAPI_DISABLE_EE === 'true' ? 'CE' : 'EE';
+import {
+  createAdminClient,
+  createContentAPIClient,
+  setupApp,
+  SUPER_ADMIN,
+  type Client,
+  type Method,
+  type Response,
+  type TestApp,
+} from '../../helpers';
 
-// The test app's database, as the server reads it at startup
-const databaseClient =
-  process.env.DATABASE_CLIENT ??
-  parse(readFileSync(process.env.ENV_PATH as string)).DATABASE_CLIENT;
+/**
+ * What the old test did with the Strapi of its process (document middleware, database failures,
+ * pauses, the release and scheduling services, event listeners) runs in the server:
+ * server/releases.js. The clock is frozen in the server and in this process (server/frozen-clock.js
+ * and Vitest's fake `Date`), as `jest.useFakeTimers()` froze it for both.
+ */
 
-const productUID = 'api::product.product';
-const productModel = {
-  draftAndPublish: true,
-  pluginOptions: {},
-  singularName: 'product',
-  pluralName: 'products',
-  displayName: 'Product',
-  kind: 'collectionType',
-  attributes: {
-    name: {
-      type: 'string',
-    },
-    description: {
-      type: 'string',
-      required: true,
-    },
-    // Checked at publish only: drafts skip unique and minimum length checks
-    sku: {
-      type: 'string',
-      unique: true,
-    },
-    code: {
-      type: 'string',
-      minLength: 3,
-    },
-  },
-};
+/** `ReleaseCondition` of `@strapi/content-releases` (`shared/constants`), which it doesn't export. */
+type ReleaseCondition = 'all_or_nothing' | 'allow_partial';
 
-const categoryUID = 'api::category.category';
-const categoryModel = {
-  draftAndPublish: true,
-  pluginOptions: {},
-  singularName: 'category',
-  pluralName: 'categories',
-  displayName: 'Category',
-  kind: 'collectionType',
-  attributes: {
-    name: { type: 'string' },
-  },
-};
+const databaseClient = databaseFromEnv().client;
 
-const articleUID = 'api::article.article';
-const articleModel = {
-  draftAndPublish: true,
-  pluginOptions: {},
-  singularName: 'article',
-  pluralName: 'articles',
-  displayName: 'Article',
-  kind: 'collectionType',
-  attributes: {
-    title: { type: 'string' },
-    categories: {
-      type: 'relation',
-      relation: 'manyToMany',
-      target: 'api::category.category',
-    },
-  },
-};
-
-const pageUID = 'api::page.page';
-const pageModel = {
-  draftAndPublish: true,
-  pluginOptions: {},
-  singularName: 'page',
-  pluralName: 'pages',
-  displayName: 'Page',
-  kind: 'collectionType',
-  attributes: {
-    title: { type: 'string' },
-    parent: {
-      type: 'relation',
-      relation: 'manyToOne',
-      target: 'api::page.page',
-      targetAttribute: 'children',
-    },
-  },
-};
-
+const productUID: UID.ContentType = 'api::product.product';
+const categoryUID: UID.ContentType = 'api::category.category';
+const articleUID: UID.ContentType = 'api::article.article';
+const pageUID: UID.ContentType = 'api::page.page';
 // Only used by the review-workflow stage tests, so the workflow they assign doesn't affect the others
-const reviewItemUID = 'api::review-item.review-item';
-const reviewItemModel = {
-  draftAndPublish: true,
-  pluginOptions: {},
-  singularName: 'review-item',
-  pluralName: 'review-items',
-  displayName: 'Review Item',
-  kind: 'collectionType',
-  attributes: {
-    name: { type: 'string' },
-    // Checked at publish only: a draft can hold a code too short to publish
-    code: { type: 'string', minLength: 3 },
-  },
-};
-
+const reviewItemUID: UID.ContentType = 'api::review-item.review-item';
 // Only used by the unique-value tests: a `uid` field must be unique among published entries
-const slugItemUID = 'api::slug-item.slug-item';
-const slugItemModel = {
-  draftAndPublish: true,
-  pluginOptions: {},
-  singularName: 'slug-item',
-  pluralName: 'slug-items',
-  displayName: 'Slug Item',
-  kind: 'collectionType',
-  attributes: {
-    title: { type: 'string' },
-    slug: { type: 'uid' },
-  },
-};
-
+const slugItemUID: UID.ContentType = 'api::slug-item.slug-item';
 // Each locale of a document gets its own release action
-const localizedItemUID = 'api::localized-item.localized-item';
-const localizedItemModel = {
-  draftAndPublish: true,
-  pluginOptions: { i18n: { localized: true } },
-  singularName: 'localized-item',
-  pluralName: 'localized-items',
-  displayName: 'Localized Item',
-  kind: 'collectionType',
-  attributes: {
-    name: { type: 'string', pluginOptions: { i18n: { localized: true } } },
-    // Drafts without it can't be published
-    description: { type: 'string', required: true, pluginOptions: { i18n: { localized: true } } },
-  },
-};
+const localizedItemUID: UID.ContentType = 'api::localized-item.localized-item';
 
 const INVALID_PRODUCT_MESSAGE =
   'description must be a `string` type, but the final value was: `null`.';
 // What a release action stores: the message without the value it ends with
 const INVALID_PRODUCT_RECORDED_MESSAGE = 'description must be a `string` type';
-describeOnCondition(edition === 'EE')('Content Releases API', () => {
-  const builder = createTestBuilder();
-  let strapi;
-  let rq;
-  let rqContent;
-  let validEntries = [];
-  let invalidEntries = [];
-  // Publishing one of these documents throws, through a test-only document middleware
-  const documentIdsFailingToPublish = new Set<string>();
-  // Publishing one of these documents runs a query that fails in the database, inside the run's
-  // transaction: Postgres aborts the transaction, SQLite and MySQL only fail the statement
-  const documentIdsFailingInDatabase = new Set<string>();
-  // Reading one of these documents throws, so checking it before a run fails
-  const documentIdsFailingToRead = new Set<string>();
-  // Publishing one of these documents waits for its pause first, through the same middleware
-  const publishPauses = new Map<string, () => Promise<void>>();
-  // Reading one of these drafts in full (as a validity check does) waits for its pause after
-  // the read, through the same middleware
-  const draftCheckPauses = new Map<string, () => Promise<void>>();
-  // The next release-action query of this kind fails in the database
-  const failNextActionQuery: { kind: 'findMany' | 'updateMany' | 'count' | null } = {
-    kind: null,
+
+// The suite's clock, frozen in the server and here
+const FROZEN_AT = new Date('2024-01-01T00:00:00.000Z').getTime();
+
+// The users of 'Create a release from skipped entries > permissions', one role each
+const PERMISSION_USERS = {
+  'create-only': ['plugin::content-releases.create'],
+  'add-only': ['plugin::content-releases.create-action'],
+  'create-and-add': ['plugin::content-releases.create', 'plugin::content-releases.create-action'],
+};
+const permissionUser = (name: keyof typeof PERMISSION_USERS) => ({
+  email: `releases-${name}@strapi.io`,
+  password: 'Testing123!',
+  firstname: name,
+  lastname: 'User',
+  roles: [`releases-${name}`],
+});
+
+type Rq = (options: {
+  url: string;
+  method?: Method;
+  body?: unknown;
+  qs?: Record<string, unknown>;
+}) => Promise<{ statusCode: number; body: Response['body'] }>;
+
+type FailureKind = 'publish' | 'database' | 'read';
+
+let ctx: TestApp;
+const getServer = () => ctx?.server;
+
+beforeAll(async () => {
+  ctx = await setupApp({
+    name: 'releases',
+    scaffold(app) {
+      const content = (
+        singularName: string,
+        pluralName: string,
+        displayName: string,
+        attributes: Record<string, Record<string, unknown>>,
+        pluginOptions: Record<string, unknown> = {}
+      ) =>
+        scaffoldContentType(app, {
+          singularName,
+          pluralName,
+          displayName,
+          draftAndPublish: true,
+          pluginOptions,
+          attributes,
+        });
+
+      content('product', 'products', 'Product', {
+        name: { type: 'string' },
+        description: { type: 'string', required: true },
+        // Checked at publish only: drafts skip unique and minimum length checks
+        sku: { type: 'string', unique: true },
+        code: { type: 'string', minLength: 3 },
+      });
+      content('category', 'categories', 'Category', { name: { type: 'string' } });
+      content('article', 'articles', 'Article', {
+        title: { type: 'string' },
+        categories: { type: 'relation', relation: 'manyToMany', target: categoryUID },
+      });
+      content('page', 'pages', 'Page', {
+        title: { type: 'string' },
+        parent: {
+          type: 'relation',
+          relation: 'manyToOne',
+          target: pageUID,
+          inversedBy: 'children',
+        },
+        children: { type: 'relation', relation: 'oneToMany', target: pageUID, mappedBy: 'parent' },
+      });
+      content('review-item', 'review-items', 'Review Item', {
+        name: { type: 'string' },
+        // Checked at publish only: a draft can hold a code too short to publish
+        code: { type: 'string', minLength: 3 },
+      });
+      content('slug-item', 'slug-items', 'Slug Item', {
+        title: { type: 'string' },
+        slug: { type: 'uid' },
+      });
+      content(
+        'localized-item',
+        'localized-items',
+        'Localized Item',
+        {
+          name: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+          // Drafts without it can't be published
+          description: {
+            type: 'string',
+            required: true,
+            pluginOptions: { i18n: { localized: true } },
+          },
+        },
+        { i18n: { localized: true } }
+      );
+
+      scaffoldServerScript(app, path.join(__dirname, 'server/releases.js'));
+      scaffoldServerScript(app, path.join(__dirname, 'server/frozen-clock.js'));
+    },
+    seed: {
+      locales: [{ code: 'fr', name: 'French (fr)' }],
+      adminRoles: Object.entries(PERMISSION_USERS).map(([name, actions]) => ({
+        name: `releases-${name}`,
+        code: `releases-${name}`,
+        description: name,
+        permissions: actions.map((action) => ({ action })),
+      })),
+      adminUsers: [
+        SUPER_ADMIN,
+        ...Object.keys(PERMISSION_USERS).map((name) =>
+          permissionUser(name as keyof typeof PERMISSION_USERS)
+        ),
+      ],
+      apiTokens: [{ name: 'full-access', type: 'full-access' }],
+    },
+  });
+});
+
+afterAll(stopAllServers);
+
+describeIfFeature('cms-content-releases', getServer, 'Content Releases API', () => {
+  let rq: Rq;
+  let rqContent: Rq;
+  let validEntries: Array<Response['body']> = [];
+  let invalidEntries: Array<Response['body']> = [];
+
+  const run = <T = unknown>(action: string, args?: Record<string, unknown>) =>
+    runInServer<T>(ctx.server, 'releases', action, args);
+
+  // The old suite's request helper: `{ url, method, body, qs }` in, `{ statusCode, body }` out.
+  const asRq =
+    (client: Client): Rq =>
+    async ({ url, method = 'GET', body, qs }) => {
+      const res = await client.request(url, { method, body, query: qs });
+      return { statusCode: res.status, body: res.body };
+    };
+
+  // Publishing, publishing in the database or reading a document fails while it is listed
+  const failures = {
+    add: (kind: FailureKind, documentId: string) => run('addFailure', { kind, documentId }),
+    delete: (kind: FailureKind, documentId: string) => run('removeFailure', { kind, documentId }),
   };
-  let unsubscribeFailingActionQueries: () => void;
 
-  const failInDatabase = async () => {
-    if (!strapi.db.inTransaction()) {
-      throw new Error('failInDatabase is meant to run inside a transaction');
-    }
-
-    const { get } = await strapi.db.transaction();
-    await strapi.db.connection.raw('SELECT * FROM table_that_does_not_exist').transacting(get());
+  // Sets the frozen clock, in the server and here
+  const setSystemTime = async (now: number) => {
+    vi.setSystemTime(now);
+    await runInServer(ctx.server, 'frozen-clock', 'setSystemTime', { now });
   };
 
-  const createRelease = async (params: Partial<CreateRelease.Request['body']> = {}) => {
+  // The payloads of an event since `watchEvents`, as `jest.fn().mock.calls` held them
+  const watchEvents = async (name: string) => {
+    await run('watchEvents', { name });
+    const calls = async () =>
+      (await run<Array<Response['body']>>('watchedEvents')).map((payload) => [payload]);
+    return {
+      calls,
+      async stop() {
+        await run('stopWatchingEvents');
+      },
+    };
+  };
+
+  const createRelease = async (params: Record<string, unknown> = {}) => {
     return rq({
       method: 'POST',
       url: '/content-releases/',
@@ -202,7 +227,14 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     });
   };
 
-  const createReleaseAction = async (releaseId, { contentType, entryDocumentId, type }) => {
+  const createReleaseAction = async (
+    releaseId: number,
+    {
+      contentType,
+      entryDocumentId,
+      type,
+    }: { contentType: string; entryDocumentId: string; type: string }
+  ) => {
     return rq({
       method: 'POST',
       url: `/content-releases/${releaseId}/actions`,
@@ -239,7 +271,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     });
 
     await Promise.all(
-      releases.body.data.map(async (release) => {
+      releases.body.data.map(async (release: { id: number }) => {
         await rq({
           method: 'DELETE',
           url: `/content-releases/${release.id}`,
@@ -248,7 +280,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     );
   };
 
-  const createEntry = async (uid, data) => {
+  const createEntry = async (uid: string, data: Record<string, unknown>) => {
     const { body } = await rq({
       method: 'POST',
       url: `/content-manager/collection-types/${uid}`,
@@ -287,32 +319,30 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     return release;
   };
 
-  const getRelease = async (id) => {
+  const getRelease = async (id: number) => {
     const res = await rq({ method: 'GET', url: `/content-releases/${id}` });
 
     return res.body.data;
   };
 
-  const hasPublishedVersion = async (uid, documentId) => {
-    const published = await strapi.documents(uid).findOne({ documentId, status: 'published' });
+  const hasPublishedVersion = async (uid: UID.ContentType, documentId: string) => {
+    const published = await documents(ctx.server, uid, 'findOne', {
+      documentId,
+      status: 'published',
+    });
 
     return published !== null;
   };
 
-  const publishManually = (releaseId) => {
+  const publishManually = (releaseId: number) => {
     return rq({ method: 'POST', url: `/content-releases/${releaseId}/publish` });
   };
 
   // What the scheduler's task runs when the release date is reached
-  const runScheduled = (releaseId) => {
-    return strapi
-      .plugin('content-releases')
-      .service('release')
-      .publish(releaseId, { trigger: 'scheduled' });
-  };
+  const runScheduled = (releaseId: number) => run<Response['body']>('runScheduled', { releaseId });
 
   // The release's actions as the admin reads them, by entry
-  const getActionsByEntry = async (releaseId) => {
+  const getActionsByEntry = async (releaseId: number) => {
     const res = await rq({
       method: 'GET',
       url: `/content-releases/${releaseId}/actions`,
@@ -323,7 +353,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     return Object.fromEntries(
       Object.values(res.body.data)
         .flat()
-        .map((action: { entryDocumentId: string }) => [action.entryDocumentId, action])
+        .map((action: Response['body']) => [action.entryDocumentId, action])
     );
   };
 
@@ -342,91 +372,26 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
   // The release status update counts the release's actions: that count fails during `request`
   const withFailingStatusUpdate = async <T>(request: () => Promise<T>) => {
-    failNextActionQuery.kind = 'count';
+    await run('failNextActionQuery', { kind: 'count' });
     try {
       return await request();
     } finally {
-      failNextActionQuery.kind = null;
+      await run('failNextActionQuery', { kind: null });
     }
   };
 
   beforeAll(async () => {
-    await builder
-      .addContentType(productModel)
-      .addContentTypes([
-        categoryModel,
-        articleModel,
-        pageModel,
-        reviewItemModel,
-        slugItemModel,
-        localizedItemModel,
-      ])
-      .addFixtures('plugin::i18n.locale', [{ name: 'French (fr)', code: 'fr' }])
-      .build();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-    rqContent = createContentAPIRequest({ strapi });
+    rq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
+    rqContent = asRq(
+      createContentAPIClient(ctx.server, { token: ctx.seeded.apiTokens[0].accessKey })
+    );
 
-    strapi.documents.use(async (ctx, next) => {
-      if (ctx.action === 'publish') {
-        await publishPauses.get(ctx.params?.documentId)?.();
-      }
-
-      if (ctx.action === 'publish' && documentIdsFailingToPublish.has(ctx.params?.documentId)) {
-        throw new Error('Test-only publish failure');
-      }
-
-      if (ctx.action === 'publish' && documentIdsFailingInDatabase.has(ctx.params?.documentId)) {
-        await failInDatabase();
-      }
-
-      if (ctx.action === 'findOne' && documentIdsFailingToRead.has(ctx.params?.documentId)) {
-        throw new Error('Test-only read failure');
-      }
-
-      const draftCheckPause =
-        ctx.action === 'findOne' && ctx.params?.populate
-          ? draftCheckPauses.get(ctx.params?.documentId)
-          : undefined;
-      if (draftCheckPause) {
-        const result = await next();
-        await draftCheckPause();
-        return result;
-      }
-
-      return next();
-    });
-
-    const failIfArmed = async (kind: NonNullable<(typeof failNextActionQuery)['kind']>) => {
-      if (failNextActionQuery.kind !== kind) {
-        return;
-      }
-
-      failNextActionQuery.kind = null;
-      await failInDatabase();
-    };
-    unsubscribeFailingActionQueries = strapi.db.lifecycles.subscribe({
-      models: ['plugin::content-releases.release-action'],
-      beforeFindMany: () => failIfArmed('findMany'),
-      beforeUpdateMany: () => failIfArmed('updateMany'),
-      beforeCount: () => failIfArmed('count'),
-    });
+    await run('setup');
 
     // Freeze Date for scheduledAt checks. Leave the timer functions real so the
-    // Postgres pool and release cron can acquire connections and shut down.
-    jest.useFakeTimers({
-      doNotFake: [
-        'setTimeout',
-        'clearTimeout',
-        'setInterval',
-        'clearInterval',
-        'setImmediate',
-        'clearImmediate',
-        'nextTick',
-        'queueMicrotask',
-      ],
-    });
-    jest.setSystemTime(new Date('2024-01-01T00:00:00.000Z'));
+    // database pool and release cron can acquire connections and shut down.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await setSystemTime(FROZEN_AT);
 
     // Create products
     validEntries = await Promise.all([
@@ -444,14 +409,8 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     await deleteAllReleases();
   });
 
-  afterAll(async () => {
-    jest.useRealTimers();
-    unsubscribeFailingActionQueries?.();
-    // The homepage suite expects only its own pending releases
-    await deleteAllReleases();
-
-    await strapi.destroy();
-    await builder.cleanup();
+  afterAll(() => {
+    vi.useRealTimers();
   });
 
   describe('Create Release', () => {
@@ -780,7 +739,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     });
 
     describe('filtered', () => {
-      const findFiltered = async (releaseId, filter: string) => {
+      const findFiltered = async (releaseId: number, filter: string) => {
         const res = await rq({
           method: 'GET',
           url: `/content-releases/${releaseId}/actions`,
@@ -822,7 +781,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       test('by what the run did, on a release that ran', async () => {
         const publishedId = await createProduct({ valid: true });
         const unpublishedId = await createProduct({ valid: true });
-        await strapi.documents(productUID).publish({ documentId: unpublishedId });
+        await documents(ctx.server, productUID, 'publish', { documentId: unpublishedId });
         const skippedId = await createProduct({ valid: false });
         const release = await createReleaseWithActions('allow_partial', [
           { documentId: publishedId },
@@ -873,7 +832,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           { documentId: neverValidatedId },
         ]);
         // As an action stored before validation existed
-        await strapi.db.query('plugin::content-releases.release-action').update({
+        await queryDb(ctx.server, 'plugin::content-releases.release-action', 'update', {
           where: { release: release.id, entryDocumentId: neverValidatedId },
           data: { isEntryValid: null },
         });
@@ -924,7 +883,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           { documentId: unpublishId, type: 'unpublish' },
         ]);
         // As a release done before outcomes and totals existed
-        await strapi.db.query('plugin::content-releases.release').update({
+        await queryDb(ctx.server, 'plugin::content-releases.release', 'update', {
           where: { id: release.id },
           data: { releasedAt: new Date(), status: 'done' },
         });
@@ -932,7 +891,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         // Nothing recorded yet: no entry reads as skipped
         expect(await findFiltered(release.id, 'skipped')).toEqual({ documentIds: [], total: 0 });
 
-        await addOutcomesToReleasedReleases({ strapi });
+        await run('runSyncMigrations');
 
         expect(await findFiltered(release.id, 'released')).toEqual({
           documentIds: [publishId, unpublishId].sort(),
@@ -955,11 +914,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           { documentId: invalidId },
           { documentId: failingId },
         ]);
-        documentIdsFailingToPublish.add(failingId);
+        await failures.add('publish', failingId);
         try {
           expect((await publishManually(release.id)).statusCode).toBe(200);
         } finally {
-          documentIdsFailingToPublish.delete(failingId);
+          await failures.delete('publish', failingId);
         }
 
         const res = await rq({
@@ -985,11 +944,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           { documentId: heldId },
           { documentId: failingId },
         ]);
-        documentIdsFailingToPublish.add(failingId);
+        await failures.add('publish', failingId);
         try {
           expect((await publishManually(release.id)).statusCode).toBe(400);
         } finally {
-          documentIdsFailingToPublish.delete(failingId);
+          await failures.delete('publish', failingId);
         }
 
         // Both were skipped, only the failing one for a reason of its own
@@ -1103,7 +1062,10 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       const { release, documentId, releaseAction } = await createReleaseWithPublishAction();
 
       const failedRes = await withFailingStatusUpdate(() =>
-        rq({ method: 'DELETE', url: `/content-releases/${release.id}/actions/${releaseAction.id}` })
+        rq({
+          method: 'DELETE',
+          url: `/content-releases/${release.id}/actions/${releaseAction.id}`,
+        })
       );
 
       expect(failedRes.statusCode).toBe(500);
@@ -1259,9 +1221,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         })
       ).body.data;
 
-      expect(
-        strapi.plugin('content-releases').service('scheduling').getAll().has(String(release.id))
-      ).toBe(true);
+      expect((await run<string[]>('scheduledReleaseIds')).includes(String(release.id))).toBe(true);
 
       const res = await rq({
         method: 'PUT',
@@ -1271,9 +1231,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
       expect(res.statusCode).toBe(200);
       expect(res.body.data).toMatchObject({ scheduledAt: null, timezone: null });
-      expect(
-        strapi.plugin('content-releases').service('scheduling').getAll().has(String(release.id))
-      ).toBe(false);
+      expect((await run<string[]>('scheduledReleaseIds')).includes(String(release.id))).toBe(false);
     });
 
     test('changes the release condition and keeps it when omitted', async () => {
@@ -1322,12 +1280,12 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       const allowPartial = (await createRelease({ releaseCondition: 'allow_partial' })).body.data;
 
       // Releases created before the field existed have no value in the column
-      await strapi.db.query('plugin::content-releases.release').update({
+      await queryDb(ctx.server, 'plugin::content-releases.release', 'update', {
         where: { id: legacy.id },
         data: { releaseCondition: null },
       });
 
-      await migrateReleaseConditionReleases({ strapi });
+      await run('runSyncMigrations');
 
       const legacyRes = await rq({ method: 'GET', url: `/content-releases/${legacy.id}` });
       const allowPartialRes = await rq({
@@ -1472,7 +1430,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
     test('publishes a release when a self-relation target was modified between related sources', async () => {
       const parentPage = await createEntry(pageUID, { title: 'Initial Parent Page' });
-      await strapi.documents(pageUID).publish({ documentId: parentPage.data.documentId });
+      await documents(ctx.server, pageUID, 'publish', { documentId: parentPage.data.documentId });
       const firstChildPage = await createEntry(pageUID, {
         title: 'First child with modified relation target',
         parent: { documentId: parentPage.data.documentId, locale: null },
@@ -1491,7 +1449,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         type: 'publish',
       });
 
-      await strapi.documents(pageUID).update({
+      await documents(ctx.server, pageUID, 'update', {
         documentId: parentPage.data.documentId,
         data: { title: 'Updated Parent Page' },
       });
@@ -1574,7 +1532,10 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
   });
 
   describe('Release status with a release condition', () => {
-    const switchCondition = (release, releaseCondition: ReleaseCondition) => {
+    const switchCondition = (
+      release: { id: number; name: string },
+      releaseCondition: ReleaseCondition
+    ) => {
       return rq({
         method: 'PUT',
         url: `/content-releases/${release.id}`,
@@ -1616,21 +1577,22 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
     test('an unpublish entry whose draft became invalid does not block the release', async () => {
       const toUnpublishId = await createProduct({ valid: true });
-      await strapi.documents(productUID).publish({ documentId: toUnpublishId });
+      await documents(ctx.server, productUID, 'publish', { documentId: toUnpublishId });
       const release = await createReleaseWithActions('all_or_nothing', [
         { documentId: await createProduct({ valid: true }) },
         { documentId: toUnpublishId, type: 'unpublish' },
       ]);
 
-      await strapi
-        .documents(productUID)
-        .update({ documentId: toUnpublishId, data: { description: null } });
+      await documents(ctx.server, productUID, 'update', {
+        documentId: toUnpublishId,
+        data: { description: null },
+      });
       // Edits no longer mark unpublish actions invalid; earlier versions did, so such rows exist
-      await strapi.db.query('plugin::content-releases.release-action').updateMany({
+      await queryDb(ctx.server, 'plugin::content-releases.release-action', 'updateMany', {
         where: { release: { id: release.id }, entryDocumentId: toUnpublishId },
         data: { isEntryValid: false },
       });
-      await strapi.plugin('content-releases').service('release').updateReleaseStatus(release.id);
+      await run('updateReleaseStatus', { releaseId: release.id });
 
       expect((await getRelease(release.id)).status).toBe('ready');
 
@@ -1653,7 +1615,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         await createProduct({ valid: false }),
       ];
       const failingId = await createProduct({ valid: true });
-      documentIdsFailingToPublish.add(failingId);
+      await failures.add('publish', failingId);
 
       try {
         // The failing entry sits in the middle of the run, with valid entries on both sides
@@ -1700,14 +1662,17 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           expect(await hasPublishedVersion(productUID, documentId)).toBe(false);
         }
       } finally {
-        documentIdsFailingToPublish.delete(failingId);
+        await failures.delete('publish', failingId);
       }
     });
 
     test('allow_partial keeps the published version of an entry whose draft became invalid', async () => {
       const documentId = await createProduct({ valid: true });
-      await strapi.documents(productUID).publish({ documentId });
-      await strapi.documents(productUID).update({ documentId, data: { description: null } });
+      await documents(ctx.server, productUID, 'publish', { documentId });
+      await documents(ctx.server, productUID, 'update', {
+        documentId,
+        data: { description: null },
+      });
 
       const release = await createReleaseWithActions('allow_partial', [
         { documentId },
@@ -1719,16 +1684,21 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body.data.status).toBe('partial');
 
-      const published = await strapi.documents(productUID).findOne({
-        documentId,
-        status: 'published',
-      });
+      const published = await documents<{ description: string } | null>(
+        ctx.server,
+        productUID,
+        'findOne',
+        {
+          documentId,
+          status: 'published',
+        }
+      );
       expect(published?.description).toBe('Description');
     });
 
     test('allow_partial with only an unpublish entry released ends partial', async () => {
       const publishedId = await createProduct({ valid: true });
-      await strapi.documents(productUID).publish({ documentId: publishedId });
+      await documents(ctx.server, productUID, 'publish', { documentId: publishedId });
 
       const release = await createReleaseWithActions('allow_partial', [
         { documentId: await createProduct({ valid: false }) },
@@ -1752,20 +1722,20 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     test('allow_partial where every entry is released ends done', async () => {
       const toPublishId = await createProduct({ valid: true });
       const toUnpublishId = await createProduct({ valid: true });
-      await strapi.documents(productUID).publish({ documentId: toUnpublishId });
+      await documents(ctx.server, productUID, 'publish', { documentId: toUnpublishId });
 
       const release = await createReleaseWithActions('allow_partial', [
         { documentId: toPublishId },
         { documentId: toUnpublishId, type: 'unpublish' },
       ]);
 
-      const onPublishEvent = jest.fn();
-      const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
+      const onPublishEvent = await watchEvents('releases.publish');
+      const stopListening = onPublishEvent.stop;
       let res;
       try {
         res = await publishManually(release.id);
       } finally {
-        stopListening();
+        await stopListening();
       }
 
       expect(res.statusCode).toBe(200);
@@ -1777,7 +1747,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         totalSkippedEntries: 0,
       });
       expect(
-        onPublishEvent.mock.calls.filter(([payload]) => payload.release?.id === release.id)
+        (await onPublishEvent.calls()).filter(([payload]) => payload.release?.id === release.id)
       ).toEqual([
         [
           expect.objectContaining({
@@ -1802,7 +1772,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         description: 'Description',
         sku,
       });
-      await strapi.documents(productUID).publish({ documentId: holder.documentId });
+      await documents(ctx.server, productUID, 'publish', { documentId: holder.documentId });
       const { data } = await createEntry(productUID, {
         name: 'Same sku',
         description: 'Description',
@@ -1856,7 +1826,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
       // Removed without the hooks that take a deleted entry out of its releases, so its action
       // stays and points at nothing
-      await strapi.db.query(productUID).delete({ where: { documentId: vanishedId } });
+      await queryDb(ctx.server, productUID, 'delete', { where: { documentId: vanishedId } });
 
       const res = await publishManually(release.id);
 
@@ -1925,7 +1895,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         await createProduct({ valid: true }),
         await createProduct({ valid: true }),
       ];
-      failingIds.forEach((documentId) => documentIdsFailingToPublish.add(documentId));
+      for (const documentId of failingIds) {
+        await failures.add('publish', documentId);
+      }
 
       try {
         const release = await createReleaseWithActions(
@@ -1953,7 +1925,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           totalSkippedEntries: 2,
         });
       } finally {
-        failingIds.forEach((documentId) => documentIdsFailingToPublish.delete(documentId));
+        for (const documentId of failingIds) {
+          await failures.delete('publish', documentId);
+        }
       }
     });
 
@@ -1988,10 +1962,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
       // The stored validity no longer matches the entry, as when the entry changes through a
       // path that doesn't revalidate its release actions
-      await strapi.db
-        .query('plugin::content-releases.release-action')
-        .updateMany({ where: { release: { id: release.id } }, data: { isEntryValid: true } });
-      await strapi.plugin('content-releases').service('release').updateReleaseStatus(release.id);
+      await queryDb(ctx.server, 'plugin::content-releases.release-action', 'updateMany', {
+        where: { release: { id: release.id } },
+        data: { isEntryValid: true },
+      });
+      await run('updateReleaseStatus', { releaseId: release.id });
       expect((await getRelease(release.id)).status).toBe('ready');
 
       const res = await publishManually(release.id);
@@ -1999,9 +1974,12 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       expect(res.statusCode).toBe(400);
       expect(res.body.error.message).toBe(INVALID_PRODUCT_MESSAGE);
 
-      const invalidAction = await strapi.db
-        .query('plugin::content-releases.release-action')
-        .findOne({ where: { release: { id: release.id }, entryDocumentId: invalidId } });
+      const invalidAction = await queryDb<{ isEntryValid: boolean }>(
+        ctx.server,
+        'plugin::content-releases.release-action',
+        'findOne',
+        { where: { release: { id: release.id }, entryDocumentId: invalidId } }
+      );
       expect(invalidAction.isEntryValid).toBe(false);
 
       const found = await getRelease(release.id);
@@ -2015,7 +1993,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       for (let i = 0; i < 5; i += 1) {
         documentIds.push(await createProduct({ valid: true }));
       }
-      documentIdsFailingToPublish.add(documentIds[2]);
+      await failures.add('publish', documentIds[2]);
 
       try {
         const release = await createReleaseWithActions(
@@ -2044,7 +2022,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           expect(await hasPublishedVersion(productUID, documentId)).toBe(false);
         }
       } finally {
-        documentIdsFailingToPublish.delete(documentIds[2]);
+        await failures.delete('publish', documentIds[2]);
       }
     });
 
@@ -2053,7 +2031,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         await createProduct({ valid: true }),
         await createProduct({ valid: true }),
       ];
-      documentIdsFailingToPublish.add(documentIds[0]);
+      await failures.add('publish', documentIds[0]);
 
       try {
         const release = await createReleaseWithActions(
@@ -2072,7 +2050,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           expect(await hasPublishedVersion(productUID, documentId)).toBe(false);
         }
       } finally {
-        documentIdsFailingToPublish.delete(documentIds[0]);
+        await failures.delete('publish', documentIds[0]);
       }
     });
 
@@ -2081,9 +2059,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     test('allow_partial run with a database error skips the entry and keeps the others', async () => {
       const publishedId = await createProduct({ valid: true });
       const failingId = await createProduct({ valid: true });
-      documentIdsFailingInDatabase.add(failingId);
-      const onPublishEvent = jest.fn();
-      const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
+      await failures.add('database', failingId);
+      const onPublishEvent = await watchEvents('releases.publish');
+      const stopListening = onPublishEvent.stop;
 
       try {
         const release = await createReleaseWithActions('allow_partial', [
@@ -2097,8 +2075,8 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         expect(res.body.data.status).toBe('partial');
         expect(await hasPublishedVersion(productUID, publishedId)).toBe(true);
         expect(await hasPublishedVersion(productUID, failingId)).toBe(false);
-        expect(onPublishEvent).toHaveBeenCalledTimes(1);
-        expect(onPublishEvent.mock.calls[0][0]).toMatchObject({
+        expect(await onPublishEvent.calls()).toHaveLength(1);
+        expect((await onPublishEvent.calls())[0][0]).toMatchObject({
           isPublished: true,
           release: {
             id: release.id,
@@ -2109,17 +2087,17 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           },
         });
       } finally {
-        stopListening();
-        documentIdsFailingInDatabase.delete(failingId);
+        await stopListening();
+        await failures.delete('database', failingId);
       }
     });
 
     test('all_or_nothing run with a database error publishes nothing and ends failed', async () => {
       const publishedFirstId = await createProduct({ valid: true });
       const failingId = await createProduct({ valid: true });
-      documentIdsFailingInDatabase.add(failingId);
-      const onPublishEvent = jest.fn();
-      const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
+      await failures.add('database', failingId);
+      const onPublishEvent = await watchEvents('releases.publish');
+      const stopListening = onPublishEvent.stop;
 
       try {
         const release = await createReleaseWithActions('all_or_nothing', [
@@ -2134,8 +2112,8 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         expect(found.status).toBe('failed');
         expect(found.releasedAt).not.toBeNull();
         expect(await hasPublishedVersion(productUID, publishedFirstId)).toBe(false);
-        expect(onPublishEvent).toHaveBeenCalledTimes(1);
-        expect(onPublishEvent.mock.calls[0][0]).toMatchObject({
+        expect(await onPublishEvent.calls()).toHaveLength(1);
+        expect((await onPublishEvent.calls())[0][0]).toMatchObject({
           isPublished: false,
           release: {
             id: release.id,
@@ -2146,27 +2124,27 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           },
         });
       } finally {
-        stopListening();
-        documentIdsFailingInDatabase.delete(failingId);
+        await stopListening();
+        await failures.delete('database', failingId);
       }
     });
 
     describe('a database error outside the entries rolls the whole run back', () => {
       const publishWithFailure = async (
-        releaseId,
+        releaseId: number,
         kind: 'findMany' | 'updateMany'
       ): Promise<{ statusCode: number; publishEvents: unknown[] }> => {
-        const onPublishEvent = jest.fn();
-        const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
-        failNextActionQuery.kind = kind;
+        const onPublishEvent = await watchEvents('releases.publish');
+        const stopListening = onPublishEvent.stop;
+        await run('failNextActionQuery', { kind });
 
         try {
           const res = await publishManually(releaseId);
 
-          return { statusCode: res.statusCode, publishEvents: onPublishEvent.mock.calls };
+          return { statusCode: res.statusCode, publishEvents: await onPublishEvent.calls() };
         } finally {
-          failNextActionQuery.kind = null;
-          stopListening();
+          await run('failNextActionQuery', { kind: null });
+          await stopListening();
         }
       };
 
@@ -2199,7 +2177,10 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           const { statusCode, publishEvents } = await publishWithFailure(release.id, 'updateMany');
 
           expect(statusCode).toBe(500);
-          expect(await getRelease(release.id)).toMatchObject({ status: 'ready', releasedAt: null });
+          expect(await getRelease(release.id)).toMatchObject({
+            status: 'ready',
+            releasedAt: null,
+          });
           for (const documentId of ids) {
             expect(await hasPublishedVersion(productUID, documentId)).toBe(false);
           }
@@ -2213,27 +2194,30 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           { documentId: await createProduct({ valid: true }) },
           { documentId: await createProduct({ valid: false }) },
         ]);
-        const onPublishEvent = jest.fn();
-        const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
+        const onPublishEvent = await watchEvents('releases.publish');
+        const stopListening = onPublishEvent.stop;
 
-        failNextActionQuery.kind = 'updateMany';
+        await run('failNextActionQuery', { kind: 'updateMany' });
 
         try {
           await expect(runScheduled(release.id)).rejects.toThrow();
         } finally {
-          failNextActionQuery.kind = null;
-          stopListening();
+          await run('failNextActionQuery', { kind: null });
+          await stopListening();
         }
 
-        expect(await getRelease(release.id)).toMatchObject({ status: 'blocked', releasedAt: null });
-        expect(onPublishEvent).not.toHaveBeenCalled();
+        expect(await getRelease(release.id)).toMatchObject({
+          status: 'blocked',
+          releasedAt: null,
+        });
+        expect(await onPublishEvent.calls()).toEqual([]);
 
         // Left planned, the release is frozen by the overdue sweep once its date has passed
-        await strapi.db.query('plugin::content-releases.release').update({
+        await queryDb(ctx.server, 'plugin::content-releases.release', 'update', {
           where: { id: release.id },
           data: { scheduledAt: new Date(Date.now() - 10 * 60 * 1000) },
         });
-        await strapi.plugin('content-releases').service('scheduling').freezeOverdueReleases();
+        await run('freezeOverdueReleases');
 
         expect(await getRelease(release.id)).toMatchObject({
           status: 'failed',
@@ -2253,7 +2237,10 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         const { statusCode, publishEvents } = await publishWithFailure(release.id, 'updateMany');
 
         expect(statusCode).toBe(500);
-        expect(await getRelease(release.id)).toMatchObject({ status: 'blocked', releasedAt: null });
+        expect(await getRelease(release.id)).toMatchObject({
+          status: 'blocked',
+          releasedAt: null,
+        });
         expect(await hasPublishedVersion(productUID, validId)).toBe(false);
         expect(publishEvents).toHaveLength(0);
       });
@@ -2280,7 +2267,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         });
 
         expect(res.statusCode).toBe(200);
-        expect(res.body.data.map(({ id }) => id)).not.toContain(release.id);
+        expect(res.body.data.map(({ id }: { id: number }) => id)).not.toContain(release.id);
         expect(res.body.meta.pendingReleasesCount).toBe(0);
       });
 
@@ -2313,7 +2300,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
         for (const res of [attached, notAttached, upcoming]) {
           expect(res.statusCode).toBe(200);
-          expect(res.body.data.map(({ id }) => id)).not.toContain(release.id);
+          expect(res.body.data.map(({ id }: { id: number }) => id)).not.toContain(release.id);
         }
         expect(mapped.statusCode).toBe(200);
         expect(mapped.body.data[invalidId]).toBeUndefined();
@@ -2338,7 +2325,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           )
         ).toBe(true);
 
-        await strapi.plugin('content-releases').service('release').updateReleaseStatus(release.id);
+        await run('updateReleaseStatus', { releaseId: release.id });
 
         expect((await getRelease(release.id)).status).toBe('failed');
         expect((await getActionsByEntry(release.id))[invalidId]).toMatchObject({
@@ -2424,7 +2411,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await strapi.plugin('content-releases').service('release').updateReleaseStatus(release.id);
+      await run('updateReleaseStatus', { releaseId: release.id });
 
       expect(await getRelease(release.id)).toMatchObject({
         status: 'done',
@@ -2461,7 +2448,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     });
 
     describe('with a required review stage', () => {
-      let workflow;
+      let workflow: Response['body'];
 
       const createReviewItem = async ({
         approved,
@@ -2625,10 +2612,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       // Published with this slug, then its draft edited: both versions hold the slug
       const createPublishedSlugItemWithEditedDraft = async (slug: string): Promise<string> => {
         const { data } = await createEntry(slugItemUID, { title: 'Published', slug });
-        await strapi.documents(slugItemUID).publish({ documentId: data.documentId });
-        await strapi
-          .documents(slugItemUID)
-          .update({ documentId: data.documentId, data: { title: 'Edited' } });
+        await documents(ctx.server, slugItemUID, 'publish', { documentId: data.documentId });
+        await documents(ctx.server, slugItemUID, 'update', {
+          documentId: data.documentId,
+          data: { title: 'Edited' },
+        });
 
         return data.documentId;
       };
@@ -2645,10 +2633,16 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
         expect(res.statusCode).toBe(200);
         expect(res.body.data.status).toBe('done');
-        const published = await strapi
-          .documents(slugItemUID)
-          .findOne({ documentId, status: 'published' });
-        expect(published.title).toBe('Edited');
+        const published = await documents<{ title: string; slug: string } | null>(
+          ctx.server,
+          slugItemUID,
+          'findOne',
+          {
+            documentId,
+            status: 'published',
+          }
+        );
+        expect(published?.title).toBe('Edited');
       });
 
       test('an entry whose slug another published entry holds is not publishable', async () => {
@@ -2680,18 +2674,25 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           title: 'Published',
           slug: `${prefix}-original`,
         });
-        await strapi.documents(slugItemUID).publish({ documentId: second.documentId });
-        await strapi
-          .documents(slugItemUID)
-          .update({ documentId: second.documentId, data: { slug: `${prefix}-contested` } });
+        await documents(ctx.server, slugItemUID, 'publish', { documentId: second.documentId });
+        await documents(ctx.server, slugItemUID, 'update', {
+          documentId: second.documentId,
+          data: { slug: `${prefix}-contested` },
+        });
 
         return { firstId: first.documentId, secondId: second.documentId };
       };
 
       const getPublishedSlug = async (documentId: string) => {
-        const published = await strapi
-          .documents(slugItemUID)
-          .findOne({ documentId, status: 'published' });
+        const published = await documents<{ title: string; slug: string } | null>(
+          ctx.server,
+          slugItemUID,
+          'findOne',
+          {
+            documentId,
+            status: 'published',
+          }
+        );
 
         return published?.slug ?? null;
       };
@@ -2715,7 +2716,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         expect((await getActionsByEntry(release.id))[secondId]).toMatchObject({
           outcome: 'skipped_invalid',
           reason: {
-            validation: { errors: [{ path: ['slug'], message: 'This attribute must be unique' }] },
+            validation: {
+              errors: [{ path: ['slug'], message: 'This attribute must be unique' }],
+            },
           },
         });
       });
@@ -2726,8 +2729,8 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           { documentId: firstId, contentType: slugItemUID },
           { documentId: secondId, contentType: slugItemUID },
         ]);
-        const onEntryPublish = jest.fn();
-        const stopListening = strapi.eventHub.on('entry.publish', onEntryPublish);
+        const onEntryPublish = await watchEvents('entry.publish');
+        const stopListening = onEntryPublish.stop;
 
         try {
           const res = await publishManually(release.id);
@@ -2738,7 +2741,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           expect(await getPublishedSlug(firstId)).toBeNull();
           expect(await getPublishedSlug(secondId)).toBe('all-or-nothing-original');
           // The rolled-back publish of the first entry announces nothing
-          expect(onEntryPublish).not.toHaveBeenCalled();
+          expect(await onEntryPublish.calls()).toEqual([]);
           const actions = await getActionsByEntry(release.id);
           expect(actions[secondId]).toMatchObject({
             outcome: 'skipped_invalid',
@@ -2750,7 +2753,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           });
           expect(actions[firstId]).toMatchObject({ outcome: 'skipped_held', reason: null });
         } finally {
-          stopListening();
+          await stopListening();
         }
       });
     });
@@ -2769,7 +2772,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
     test('an unpublish entry is recorded as unpublished, even when it was not published', async () => {
       const publishedId = await createProduct({ valid: true });
-      await strapi.documents(productUID).publish({ documentId: publishedId });
+      await documents(ctx.server, productUID, 'publish', { documentId: publishedId });
       const neverPublishedId = await createProduct({ valid: true });
       const release = await createReleaseWithActions('all_or_nothing', [
         { documentId: publishedId, type: 'unpublish' },
@@ -2792,11 +2795,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       ]);
 
       // Changed through paths that don't revalidate the release actions
-      await strapi.db.query('plugin::content-releases.release-action').updateMany({
+      await queryDb(ctx.server, 'plugin::content-releases.release-action', 'updateMany', {
         where: { release: { id: release.id }, entryDocumentId: fixedId },
         data: { isEntryValid: false },
       });
-      await strapi.db.query(productUID).updateMany({
+      await queryDb(ctx.server, productUID, 'updateMany', {
         where: { documentId: brokenId },
         data: { description: null },
       });
@@ -2805,7 +2808,10 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
       const actions = await getActionsByEntry(release.id);
       expect(actions[fixedId]).toMatchObject({ outcome: 'published', isEntryValid: true });
-      expect(actions[brokenId]).toMatchObject({ outcome: 'skipped_invalid', isEntryValid: false });
+      expect(actions[brokenId]).toMatchObject({
+        outcome: 'skipped_invalid',
+        isEntryValid: false,
+      });
     });
 
     test('an invalid entry is recorded as skipped_invalid with its field errors, without the submitted values', async () => {
@@ -2828,7 +2834,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
     test('an allow_partial entry that errors at publish is recorded as skipped_error with only the error name', async () => {
       const failingId = await createProduct({ valid: true });
-      documentIdsFailingToPublish.add(failingId);
+      await failures.add('publish', failingId);
 
       try {
         const release = await createReleaseWithActions('allow_partial', [
@@ -2840,11 +2846,14 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
         const actions = await getActionsByEntry(release.id);
         // It had passed the check: only releasing it threw
-        expect(actions[failingId]).toMatchObject({ outcome: 'skipped_error', isEntryValid: true });
+        expect(actions[failingId]).toMatchObject({
+          outcome: 'skipped_error',
+          isEntryValid: true,
+        });
         // The test middleware throws a plain Error; its message must not be kept
         expect(actions[failingId].reason).toEqual({ error: { name: 'Error' } });
       } finally {
-        documentIdsFailingToPublish.delete(failingId);
+        await failures.delete('publish', failingId);
       }
     });
 
@@ -2852,7 +2861,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       const validId = await createProduct({ valid: true });
       const invalidId = await createProduct({ valid: false });
       const toUnpublishId = await createProduct({ valid: true });
-      await strapi.documents(productUID).publish({ documentId: toUnpublishId });
+      await documents(ctx.server, productUID, 'publish', { documentId: toUnpublishId });
       const release = await createReleaseWithActions('all_or_nothing', [
         { documentId: validId },
         { documentId: invalidId },
@@ -2882,7 +2891,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         await createProduct({ valid: true }),
       ];
       const [releasedBeforeId, failingId, notReachedId] = documentIds;
-      documentIdsFailingToPublish.add(failingId);
+      await failures.add('publish', failingId);
 
       try {
         const release = await createReleaseWithActions(
@@ -2898,10 +2907,13 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           reason: { error: { name: 'Error' } },
         });
         // Rolled back with the run, so held back like the entry the run never reached
-        expect(actions[releasedBeforeId]).toMatchObject({ outcome: 'skipped_held', reason: null });
+        expect(actions[releasedBeforeId]).toMatchObject({
+          outcome: 'skipped_held',
+          reason: null,
+        });
         expect(actions[notReachedId]).toMatchObject({ outcome: 'skipped_held', reason: null });
       } finally {
-        documentIdsFailingToPublish.delete(failingId);
+        await failures.delete('publish', failingId);
       }
     });
 
@@ -2913,11 +2925,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         { documentId: validId },
       ]);
 
-      documentIdsFailingToRead.add(uncheckableId);
+      await failures.add('read', uncheckableId);
       try {
         expect((await publishManually(release.id)).statusCode).toBe(200);
       } finally {
-        documentIdsFailingToRead.delete(uncheckableId);
+        await failures.delete('read', uncheckableId);
       }
 
       const actions = await getActionsByEntry(release.id);
@@ -2936,12 +2948,12 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         { documentId: await createProduct({ valid: true }) },
       ]);
 
-      documentIdsFailingToRead.add(uncheckableId);
+      await failures.add('read', uncheckableId);
       let res;
       try {
         res = await publishManually(release.id);
       } finally {
-        documentIdsFailingToRead.delete(uncheckableId);
+        await failures.delete('read', uncheckableId);
       }
 
       expect(res.statusCode).toBe(400);
@@ -3052,7 +3064,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       const recorded = (await getActionsByEntry(ranRelease.id))[deletedId];
 
       // All locales: deleting a single locale of a non-localized entry keeps its actions (EE-254)
-      await strapi.documents(productUID).delete({ documentId: deletedId, locale: '*' });
+      await documents(ctx.server, productUID, 'delete', { documentId: deletedId, locale: '*' });
 
       // The deletion removes release actions without awaiting it
       expect(
@@ -3074,7 +3086,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
   describe('Create a release from skipped entries', () => {
     const createFromSkippedEntries = (
-      releaseId,
+      releaseId: number,
       body: Record<string, unknown> = {},
       request: typeof rq = rq
     ) =>
@@ -3095,11 +3107,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         { documentId: failingId },
       ]);
 
-      documentIdsFailingToPublish.add(failingId);
+      await failures.add('publish', failingId);
       try {
         expect((await publishManually(release.id)).statusCode).toBe(200);
       } finally {
-        documentIdsFailingToPublish.delete(failingId);
+        await failures.delete('publish', failingId);
       }
       expect((await getRelease(release.id)).status).toBe('partial');
 
@@ -3118,10 +3130,15 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         status: 'blocked',
         actions: { meta: { count: 2 } },
       });
-      const actions = await strapi.db.query('plugin::content-releases.release-action').findMany({
-        where: { release: { id: newRelease.id } },
-        orderBy: { id: 'asc' },
-      });
+      const actions = await queryDb<Array<Record<string, unknown> & { entryDocumentId: string }>>(
+        ctx.server,
+        'plugin::content-releases.release-action',
+        'findMany',
+        {
+          where: { release: { id: newRelease.id } },
+          orderBy: { id: 'asc' },
+        }
+      );
       expect(actions.map((action) => action.entryDocumentId)).toEqual([invalidId, failingId]);
       for (const action of actions) {
         expect(action).toMatchObject({ type: 'publish', outcome: null });
@@ -3207,7 +3224,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       ] as const) {
         const bodyRes = await createFromSkippedEntries(release.id, body);
         expect(bodyRes.statusCode).toBe(400);
-        expect(bodyRes.body.error.details.errors.map((error) => error.path)).toEqual([path]);
+        expect(
+          bodyRes.body.error.details.errors.map((error: { path: string[] }) => error.path)
+        ).toEqual([path]);
       }
     });
 
@@ -3215,7 +3234,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       const validId = await createProduct({ valid: true });
       const invalidId = await createProduct({ valid: false });
       const toUnpublishId = await createProduct({ valid: true });
-      await strapi.documents(productUID).publish({ documentId: toUnpublishId });
+      await documents(ctx.server, productUID, 'publish', { documentId: toUnpublishId });
       const release = await createReleaseWithActions('all_or_nothing', [
         { documentId: validId },
         { documentId: invalidId },
@@ -3241,10 +3260,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         ids.map((documentId) => ({ documentId }))
       );
       // As a failed run left it before failed runs were frozen
-      await strapi.db
-        .query('plugin::content-releases.release')
-        .update({ where: { id: release.id }, data: { status: 'failed' } });
-      await strapi.plugin('content-releases').service('scheduling').freezeOverdueReleases();
+      await queryDb(ctx.server, 'plugin::content-releases.release', 'update', {
+        where: { id: release.id },
+        data: { status: 'failed' },
+      });
+      await run('freezeOverdueReleases');
 
       const res = await createFromSkippedEntries(release.id);
 
@@ -3276,7 +3296,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         expect(updateRes.statusCode).toBe(200);
       }
 
-      const res = await createFromSkippedEntries(release.id, { releaseCondition: 'allow_partial' });
+      const res = await createFromSkippedEntries(release.id, {
+        releaseCondition: 'allow_partial',
+      });
 
       expect(res.statusCode).toBe(201);
       const actions = await getActionsByEntry(res.body.data.id);
@@ -3294,7 +3316,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     test('leaves out an entry deleted since the run', async () => {
       const { release, invalidId, failingId } = await createPartialRelease();
       const { id: invalidActionId } = (await getActionsByEntry(release.id))[invalidId];
-      await strapi.documents(productUID).delete({ documentId: invalidId, locale: '*' });
+      await documents(ctx.server, productUID, 'delete', { documentId: invalidId, locale: '*' });
 
       const res = await createFromSkippedEntries(release.id);
 
@@ -3312,17 +3334,29 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
     test('each entry keeps its locale, and a locale deleted since the run is left out', async () => {
       // No description: neither locale can be published
-      const bothLocales = await strapi
-        .documents(localizedItemUID)
-        .create({ data: { name: 'Both locales' }, locale: 'en' });
-      await strapi.documents(localizedItemUID).update({
+      const bothLocales = await documents<{ documentId: string }>(
+        ctx.server,
+        localizedItemUID,
+        'create',
+        {
+          data: { name: 'Both locales' },
+          locale: 'en',
+        }
+      );
+      await documents(ctx.server, localizedItemUID, 'update', {
         documentId: bothLocales.documentId,
         locale: 'fr',
         data: { name: 'Les deux' },
       });
-      const frenchOnly = await strapi
-        .documents(localizedItemUID)
-        .create({ data: { name: 'Français' }, locale: 'fr' });
+      const frenchOnly = await documents<{ documentId: string }>(
+        ctx.server,
+        localizedItemUID,
+        'create',
+        {
+          data: { name: 'Français' },
+          locale: 'fr',
+        }
+      );
 
       const release = (await createRelease({ releaseCondition: 'allow_partial' })).body.data;
       for (const [documentId, locale] of [
@@ -3344,9 +3378,10 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       }
       await expect(runScheduled(release.id)).rejects.toThrow('No entries were published');
 
-      await strapi
-        .documents(localizedItemUID)
-        .delete({ documentId: bothLocales.documentId, locale: 'fr' });
+      await documents(ctx.server, localizedItemUID, 'delete', {
+        documentId: bothLocales.documentId,
+        locale: 'fr',
+      });
 
       const res = await createFromSkippedEntries(release.id);
 
@@ -3356,12 +3391,15 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         url: `/content-releases/${res.body.data.id}/actions`,
         qs: { pageSize: 100 },
       });
-      const carried = Object.values(actionsRes.body.data)
-        .flat()
-        .map(
-          (action: { entryDocumentId: string; locale: { code: string } | null }) =>
-            `${action.entryDocumentId}:${action.locale?.code}`
-        );
+      const carried = (
+        Object.values(actionsRes.body.data).flat() as Array<{
+          entryDocumentId: string;
+          locale: { code: string } | null;
+        }>
+      ).map(
+        (action: { entryDocumentId: string; locale: { code: string } | null }) =>
+          `${action.entryDocumentId}:${action.locale?.code}`
+      );
       expect(carried.sort()).toEqual(
         [`${bothLocales.documentId}:en`, `${frenchOnly.documentId}:fr`].sort()
       );
@@ -3427,31 +3465,12 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     });
 
     describe('permissions', () => {
-      const utils = () => createUtils(strapi);
-      const created: { roleIds: number[]; userIds: number[] } = { roleIds: [], userIds: [] };
+      // The role of each user holds only these actions (PERMISSION_USERS, in the seed plan)
+      const createRequestWith = async (name: keyof typeof PERMISSION_USERS, actions: string[]) => {
+        expect(PERMISSION_USERS[name]).toEqual(actions);
 
-      const createRequestWith = async (name: string, actions: string[]) => {
-        const role = await utils().createRole({ name: `releases-${name}`, description: name });
-        created.roleIds.push(role.id);
-        await utils().assignPermissionsToRole(
-          role.id,
-          actions.map((action) => ({ action }))
-        );
-        const user = await utils().createUser({
-          firstname: name,
-          lastname: 'User',
-          email: `releases-${name}@strapi.io`,
-          roles: [role.id],
-        });
-        created.userIds.push(user.id);
-
-        return createAuthRequest({ strapi, userInfo: user });
+        return asRq(await createAdminClient(ctx.server, permissionUser(name)));
       };
-
-      afterAll(async () => {
-        await utils().deleteUsersById(created.userIds);
-        await utils().deleteRolesById(created.roleIds);
-      });
 
       test('needs the permissions to create a release and add its entries', async () => {
         const { release } = await createPartialRelease();
@@ -3585,7 +3604,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         });
         expect(res.statusCode).toBe(200);
 
-        return res.body.data.map((release) => release.id).sort();
+        return res.body.data.map((release: { id: number }) => release.id).sort();
       };
 
       expect(await findIds({ status: { $in: ['blocked'] } })).toEqual([blocked.id]);
@@ -3616,15 +3635,20 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     test('sorts by schedule with the unscheduled releases first, most recently updated first', async () => {
       // Straight to the database: the default license caps pending releases at three
       const insert = async (name: string, scheduledAt: string | null, updatedAt: string) => {
-        const release = await strapi.db.query('plugin::content-releases.release').create({
-          data: {
-            name,
-            scheduledAt,
-            updatedAt,
-            status: 'empty',
-            releaseCondition: 'all_or_nothing',
-          },
-        });
+        const release = await queryDb<{ id: number }>(
+          ctx.server,
+          'plugin::content-releases.release',
+          'create',
+          {
+            data: {
+              name,
+              scheduledAt,
+              updatedAt,
+              status: 'empty',
+              releaseCondition: 'all_or_nothing',
+            },
+          }
+        );
 
         return release.id;
       };
@@ -3650,7 +3674,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         pages.forEach((res) => expect(res.statusCode).toBe(200));
 
         return {
-          names: pages.flatMap((res) => res.body.data.map((release) => release.name)),
+          names: pages.flatMap((res) =>
+            res.body.data.map((release: { name: string }) => release.name)
+          ),
           pagination: pages[0].body.meta.pagination,
         };
       };
@@ -3749,10 +3775,10 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     });
   });
   describe('Planned entries: why an entry is not publishable', () => {
-    const getAction = async (releaseId, documentId) =>
+    const getAction = async (releaseId: number, documentId: string) =>
       (await getActionsByEntry(releaseId))[documentId];
 
-    const fixProduct = (documentId) =>
+    const fixProduct = (documentId: string) =>
       rq({
         method: 'PUT',
         url: `/content-manager/collection-types/${productUID}/${documentId}`,
@@ -3791,7 +3817,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       // A published product, in a planned all_or_nothing release
       const createPublishedProductInRelease = async () => {
         const documentId = await createProduct({ valid: true });
-        await strapi.documents(productUID).publish({ documentId });
+        await documents(ctx.server, productUID, 'publish', { documentId });
         const release = await createReleaseWithActions('all_or_nothing', [{ documentId }]);
 
         return { documentId, release };
@@ -3799,12 +3825,15 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
       test('an invalid draft replaced by its valid published version makes the action valid', async () => {
         const { documentId, release } = await createPublishedProductInRelease();
-        await strapi.documents(productUID).update({ documentId, data: { description: null } });
+        await documents(ctx.server, productUID, 'update', {
+          documentId,
+          data: { description: null },
+        });
         expect(await waitFor(async () => (await getRelease(release.id)).status === 'blocked')).toBe(
           true
         );
 
-        await strapi.documents(productUID).discardDraft({ documentId });
+        await documents(ctx.server, productUID, 'discardDraft', { documentId });
 
         expect(
           await waitFor(async () => (await getAction(release.id, documentId)).isEntryValid === true)
@@ -3818,13 +3847,13 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       test('a valid draft replaced by an invalid published version stores the reason', async () => {
         const { documentId, release } = await createPublishedProductInRelease();
         // Publishing validates, so make the published version invalid behind its back
-        await strapi.db.query(productUID).updateMany({
+        await queryDb(ctx.server, productUID, 'updateMany', {
           where: { documentId, publishedAt: { $notNull: true } },
           data: { description: null },
         });
         expect((await getRelease(release.id)).status).toBe('ready');
 
-        await strapi.documents(productUID).discardDraft({ documentId });
+        await documents(ctx.server, productUID, 'discardDraft', { documentId });
 
         expect(
           await waitFor(
@@ -3843,22 +3872,22 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
       test('an unpublish action stays publishable, whatever the published version', async () => {
         const documentId = await createProduct({ valid: true });
-        await strapi.documents(productUID).publish({ documentId });
+        await documents(ctx.server, productUID, 'publish', { documentId });
         const release = await createReleaseWithActions('all_or_nothing', [
           { documentId, type: 'unpublish' },
         ]);
         // As stored by an earlier version, which validated unpublish actions too
-        await strapi.db.query('plugin::content-releases.release-action').updateMany({
+        await queryDb(ctx.server, 'plugin::content-releases.release-action', 'updateMany', {
           where: { release: release.id },
           data: { isEntryValid: false },
         });
         // An invalid published version replaces the draft
-        await strapi.db.query(productUID).updateMany({
+        await queryDb(ctx.server, productUID, 'updateMany', {
           where: { documentId, publishedAt: { $notNull: true } },
           data: { description: null },
         });
 
-        await strapi.documents(productUID).discardDraft({ documentId });
+        await documents(ctx.server, productUID, 'discardDraft', { documentId });
 
         expect(
           await waitFor(async () => (await getAction(release.id, documentId)).isEntryValid === true)
@@ -3873,30 +3902,26 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       const release = await createReleaseWithActions('all_or_nothing', [{ documentId }]);
 
       // The revalidation reads the invalid draft, then waits while the draft is fixed
-      let reachedPause: () => void;
-      const pauseReached = new Promise<void>((resolve) => {
-        reachedPause = resolve;
-      });
-      let resume: () => void;
-      const resumed = new Promise<void>((resolve) => {
-        resume = resolve;
-      });
-      draftCheckPauses.set(documentId, async () => {
-        draftCheckPauses.delete(documentId);
-        reachedPause();
-        await resumed;
+      await run('resetSignals');
+      await run('pause', {
+        documentId,
+        draftCheck: true,
+        reached: 'draftChecked',
+        resumeOn: 'draftFixed',
+        label: 'the draft to be fixed',
       });
 
-      const staleRevalidation = strapi
-        .plugin('content-releases')
-        .service('release-action')
-        .revalidatePlannedActions({ contentType: productUID, entryDocumentId: documentId });
+      const staleRevalidation = run('callService', {
+        service: 'release-action',
+        method: 'revalidatePlannedActions',
+        args: [{ contentType: productUID, entryDocumentId: documentId }],
+      });
       // The suite's clock is frozen: without a tick, the save would keep the draft's `updatedAt`,
       // which tells the revalidation the draft changed
       const frozenAt = Date.now();
       try {
-        await pauseReached;
-        jest.setSystemTime(frozenAt + 1000);
+        await run('waitSignal', { name: 'draftChecked', label: 'the draft check' });
+        await setSystemTime(frozenAt + 1000);
 
         // The save's own revalidation stores the fixed draft's result first
         expect((await fixProduct(documentId)).statusCode).toBe(200);
@@ -3904,9 +3929,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
           await waitFor(async () => (await getAction(release.id, documentId)).isEntryValid === true)
         ).toBe(true);
       } finally {
-        jest.setSystemTime(frozenAt);
-        draftCheckPauses.delete(documentId);
-        resume!();
+        await setSystemTime(frozenAt);
+        await run('removePauses', { documentId });
+        await run('sendSignal', { name: 'draftFixed' });
       }
       await staleRevalidation;
 
@@ -4009,7 +4034,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       });
 
       expect(res.statusCode).toBe(200);
-      const listed = res.body.data.find(({ id }) => id === release.id);
+      const listed = res.body.data.find(({ id }: { id: number }) => id === release.id);
       expect(listed.actions.meta).toEqual({ count: 2, notReadyCount: 1 });
     });
 
@@ -4062,9 +4087,9 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     });
 
     describe('with a required review stage', () => {
-      let workflow;
+      let workflow: Response['body'];
 
-      const getStageReason = async (releaseId, documentId) =>
+      const getStageReason = async (releaseId: number, documentId: string) =>
         (await getAction(releaseId, documentId)).reason?.stage;
 
       beforeAll(async () => {
@@ -4148,7 +4173,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
   describe('Planned entries: review workflow changes', () => {
     const createdWorkflowIds: number[] = [];
 
-    const createWorkflow = async (data) => {
+    const createWorkflow = async (data: Record<string, unknown>) => {
       const res = await rq({
         method: 'POST',
         url: '/review-workflows/workflows?populate=*',
@@ -4160,7 +4185,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       return res.body.data;
     };
 
-    const getPublishAction = async (releaseId, documentId) =>
+    const getPublishAction = async (releaseId: number, documentId: string) =>
       (await getActionsByEntry(releaseId))[documentId];
 
     const createBlockedRelease = async () => {
@@ -4187,7 +4212,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       });
       const { release, documentId } = await createBlockedRelease();
 
-      const done = workflow.stages.find(({ name }) => name === 'Done');
+      const done = workflow.stages.find(({ name }: { name: string }) => name === 'Done');
       const res = await rq({
         method: 'PUT',
         url: `/review-workflows/workflows/${workflow.id}?populate=*`,
@@ -4228,75 +4253,62 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
 
     // Each test holds one transaction open while another runs: SQLite's single connection would
     // run them one after the other, so the interleaving can't happen there
-    describeOnCondition(databaseClient !== 'sqlite')('while other transactions run', () => {
+    describe.skipIf(databaseClient === 'sqlite')('while other transactions run', () => {
       const WORKFLOW_MODEL_UID = 'plugin::review-workflows.workflow';
 
-      // Fails the test after a while, instead of hanging it on a lock wait
-      const createSignal = () => {
-        let send!: () => void;
-        const sent = new Promise<void>((resolve) => {
-          send = resolve;
-        });
-        const wait = (label: string) =>
-          Promise.race([
-            sent,
-            sleep(15_000).then(() => {
-              throw new Error(`Timed out waiting for ${label}`);
-            }),
-          ]);
-
-        return { send, wait };
-      };
+      // The signals live in the server (server/releases.js), and a wait fails the test after a
+      // while, instead of hanging it on a lock wait
+      beforeEach(async () => {
+        await run('resetSignals');
+      });
 
       test("a workflow change during a scheduled run doesn't stop the run", async () => {
         await createWorkflow({ contentTypes: [reviewItemUID], stages: [{ name: 'Review' }] });
         // Published, then edited: the run replaces the published version
         const { data } = await createEntry(reviewItemUID, { name: 'Version 1' });
         const { documentId } = data;
-        await strapi.documents(reviewItemUID).publish({ documentId });
-        await strapi.documents(reviewItemUID).update({ documentId, data: { name: 'Version 2' } });
+        await documents(ctx.server, reviewItemUID, 'publish', { documentId });
+        await documents(ctx.server, reviewItemUID, 'update', {
+          documentId,
+          data: { name: 'Version 2' },
+        });
         const release = await createReleaseWithActions('all_or_nothing', [
           { documentId, contentType: reviewItemUID },
         ]);
 
-        const runPublishing = createSignal();
-        const stagesMoved = createSignal();
         // The run holds the release lock here, and hasn't written the entry yet
-        publishPauses.set(documentId, async () => {
-          publishPauses.delete(documentId);
-          runPublishing.send();
-          await stagesMoved.wait('the workflow change');
+        await run('pause', {
+          documentId,
+          reached: 'runPublishing',
+          resumeOn: 'stagesMoved',
+          label: 'the workflow change',
         });
         // The workflow's transaction has moved the entries' stages here, and goes on
-        let armed = true;
-        const unsubscribe = strapi.db.lifecycles.subscribe({
-          models: [WORKFLOW_MODEL_UID],
-          afterCreate() {
-            if (armed) {
-              armed = false;
-              stagesMoved.send();
-            }
-          },
+        await run('signalOnLifecycle', {
+          model: WORKFLOW_MODEL_UID,
+          lifecycle: 'afterCreate',
+          send: 'stagesMoved',
         });
 
         try {
-          const run = runScheduled(release.id);
-          await runPublishing.wait('the run');
+          const scheduledRun = runScheduled(release.id);
+          await run('waitSignal', { name: 'runPublishing', label: 'the run' });
 
           // Takes the content type over: every entry moves to the new workflow's first stage
           const [released] = await Promise.all([
-            run,
+            scheduledRun,
             createWorkflow({ contentTypes: [reviewItemUID], stages: [{ name: 'Draft' }] }),
           ]);
           expect(released.status).toBe('done');
         } finally {
-          unsubscribe();
-          publishPauses.delete(documentId);
+          await run('stopLifecycleSignal');
+          await run('removePauses', { documentId });
         }
 
-        const published = await strapi
-          .documents(reviewItemUID)
-          .findOne({ documentId, status: 'published' });
+        const published = await documents<{ name: string }>(ctx.server, reviewItemUID, 'findOne', {
+          documentId,
+          status: 'published',
+        });
         expect(published.name).toBe('Version 2');
       });
 
@@ -4309,34 +4321,28 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         // Not at the required stage, but valid
         const { release, documentId } = await createBlockedRelease();
         // Too short a code to publish, whatever the stage
-        const { data: invalid } = await createEntry(reviewItemUID, { name: 'Invalid', code: 'ab' });
+        const { data: invalid } = await createEntry(reviewItemUID, {
+          name: 'Invalid',
+          code: 'ab',
+        });
 
-        const workflowWritten = createSignal();
-        const entryAdded = createSignal();
         // Inside the workflow's transaction, after its first reads
-        let armed = true;
-        const unsubscribe = strapi.db.lifecycles.subscribe({
-          models: [WORKFLOW_MODEL_UID],
-          async afterUpdate() {
-            if (armed) {
-              armed = false;
-              workflowWritten.send();
-              await entryAdded.wait('the entry to be added');
-            }
-          },
+        await run('signalOnLifecycle', {
+          model: WORKFLOW_MODEL_UID,
+          lifecycle: 'afterUpdate',
+          send: 'workflowWritten',
+          resumeOn: 'entryAdded',
+          label: 'the entry to be added',
         });
 
         try {
           // The entry is now at the required stage: its action becomes publishable
-          // (Promise.resolve sends the request: it's only sent once awaited)
-          const workflowChange = Promise.resolve(
-            rq({
-              method: 'PUT',
-              url: `/review-workflows/workflows/${workflow.id}?populate=*`,
-              body: { data: { stageRequiredToPublishName: 'Review' } },
-            })
-          );
-          await workflowWritten.wait('the workflow change');
+          const workflowChange = rq({
+            method: 'PUT',
+            url: `/review-workflows/workflows/${workflow.id}?populate=*`,
+            body: { data: { stageRequiredToPublishName: 'Review' } },
+          });
+          await run('waitSignal', { name: 'workflowWritten', label: 'the workflow change' });
 
           const res = await createReleaseAction(release.id, {
             contentType: reviewItemUID,
@@ -4344,11 +4350,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
             type: 'publish',
           });
           expect(res.statusCode).toBe(201);
-          entryAdded.send();
+          await run('sendSignal', { name: 'entryAdded' });
 
           expect((await workflowChange).statusCode).toBe(200);
         } finally {
-          unsubscribe();
+          await run('stopLifecycleSignal');
         }
 
         // Revalidated once the workflow change commits, after the response
@@ -4364,30 +4370,29 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
   });
 
   describe('Overdue releases', () => {
-    const RELEASE_UID = 'plugin::content-releases.release';
+    const RELEASE_UID: UID.ContentType = 'plugin::content-releases.release';
     const minutesFromNow = (minutes: number) => new Date(Date.now() + minutes * 60 * 1000);
 
-    const sweep = () =>
-      strapi.plugin('content-releases').service('scheduling').freezeOverdueReleases();
+    const sweep = () => run<Array<{ id: number }>>('freezeOverdueReleases');
 
-    beforeAll(() => {
-      strapi.cron.remove('content-releases::freezeOverdueReleases');
+    beforeAll(async () => {
+      await run('removeCron', { name: 'content-releases::freezeOverdueReleases' });
     });
 
-    const setReleaseState = (id, data) =>
-      strapi.db.query(RELEASE_UID).update({ where: { id }, data });
+    const setReleaseState = (id: number, data: Record<string, unknown>) =>
+      queryDb(ctx.server, RELEASE_UID, 'update', { where: { id }, data });
 
-    const sweepListeningToWebhooks = async (releaseId) => {
-      const onPublishEvent = jest.fn();
-      const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
+    const sweepListeningToWebhooks = async (releaseId: number) => {
+      const onPublishEvent = await watchEvents('releases.publish');
+      const stopListening = onPublishEvent.stop;
 
       try {
         await sweep();
       } finally {
-        stopListening();
+        await stopListening();
       }
 
-      return onPublishEvent.mock.calls
+      return (await onPublishEvent.calls())
         .map(([payload]) => payload)
         .filter((payload) => payload.release?.id === releaseId);
     };
@@ -4465,26 +4470,19 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       ]);
       await setReleaseState(release.id, { scheduledAt: minutesFromNow(-10) });
 
-      const onPublishEvent = jest.fn();
-      const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
-      // Each node has its own scheduling service
-      const [firstNode, secondNode] = [
-        createSchedulingService({ strapi }),
-        createSchedulingService({ strapi }),
-      ];
+      const onPublishEvent = await watchEvents('releases.publish');
+      const stopListening = onPublishEvent.stop;
       try {
-        const [first, second] = await Promise.all([
-          firstNode.freezeOverdueReleases(),
-          secondNode.freezeOverdueReleases(),
-        ]);
+        // Each node has its own scheduling service (server/releases.js `sweepWithTwoNodes`)
+        const [first, second] = await run<Array<Array<{ id: number }>>>('sweepWithTwoNodes');
 
         expect([...first, ...second].filter((frozen) => frozen.id === release.id)).toHaveLength(1);
       } finally {
-        stopListening();
+        await stopListening();
       }
 
       expect(
-        onPublishEvent.mock.calls.filter(([payload]) => payload.release?.id === release.id)
+        (await onPublishEvent.calls()).filter(([payload]) => payload.release?.id === release.id)
       ).toHaveLength(1);
       expect(await getRelease(release.id)).toMatchObject({ totalSkippedEntries: 1 });
     });
@@ -4548,25 +4546,20 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       const release = await createReleaseWithActions('all_or_nothing', [{ documentId: productId }]);
       await setReleaseState(release.id, { scheduledAt: minutesFromNow(-2) });
 
-      const onPublishEvent = jest.fn();
-      const stopListening = strapi.eventHub.on('releases.publish', onPublishEvent);
-      // Each node has its own scheduling service, and boots as bootstrap does: sweep, then sync
-      const boot = async () => {
-        const node = createSchedulingService({ strapi });
-        const now = new Date();
-        await node.freezeOverdueReleases({ now });
-        await node.syncFromDatabase({ now });
-      };
+      const onPublishEvent = await watchEvents('releases.publish');
+      const stopListening = onPublishEvent.stop;
       try {
-        await Promise.all([boot(), boot()]);
+        // Each node has its own scheduling service, and boots as bootstrap does: sweep, then sync
+        // (server/releases.js `bootTwoNodes`)
+        await run('bootTwoNodes');
       } finally {
-        stopListening();
+        await stopListening();
       }
 
       expect(await getRelease(release.id)).toMatchObject({ status: 'done', failureReason: null });
       expect(await hasPublishedVersion(productUID, productId)).toBe(true);
       expect(
-        onPublishEvent.mock.calls.filter(([payload]) => payload.release?.id === release.id)
+        (await onPublishEvent.calls()).filter(([payload]) => payload.release?.id === release.id)
       ).toEqual([[expect.objectContaining({ isPublished: true })]]);
     });
 
@@ -4624,14 +4617,17 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
       });
     });
 
+    // The last item names the write that fails (server/releases.js `FREEZE_WRITES`):
+    // `outcomeSkippedMissed` is `data.outcome === 'skipped_missed'`, `failureReason` is a data
+    // with a `failureReason`
     test.each([
       [
         "the entries' outcomes",
         'beforeUpdateMany',
         'plugin::content-releases.release-action',
-        (data) => data?.outcome === 'skipped_missed',
+        'outcomeSkippedMissed',
       ],
-      ['the release', 'beforeUpdate', RELEASE_UID, (data) => Boolean(data?.failureReason)],
+      ['the release', 'beforeUpdate', RELEASE_UID, 'failureReason'],
     ])(
       'a release whose freeze fails writing %s is left planned, and frozen by the next sweep',
       async (_, lifecycle, model, isFreezeWrite) => {
@@ -4640,20 +4636,11 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
         ]);
         await setReleaseState(release.id, { scheduledAt: minutesFromNow(-10) });
 
-        let failNextFreeze = true;
-        const unsubscribe = strapi.db.lifecycles.subscribe({
-          models: [model],
-          async [lifecycle](event) {
-            if (failNextFreeze && isFreezeWrite(event.params.data)) {
-              failNextFreeze = false;
-              await failInDatabase();
-            }
-          },
-        });
+        await run('failNextFreezeWrite', { model, lifecycle, when: isFreezeWrite });
 
         try {
           await sweep();
-          expect(failNextFreeze).toBe(false);
+          expect(await run('isFreezeWriteFailurePending')).toBe(false);
           expect(await getRelease(release.id)).toMatchObject({
             status: 'ready',
             releasedAt: null,
@@ -4674,26 +4661,39 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
             expect.objectContaining({ outcome: 'skipped_missed' }),
           ]);
         } finally {
-          unsubscribe();
+          await run('stopFailingFreezeWrites');
         }
       }
     );
   });
 
   describe('Delete an entry that is in a release', () => {
-    const getActions = (releaseId) =>
-      strapi.db
-        .query('plugin::content-releases.release-action')
-        .findMany({ where: { release: { id: releaseId } } });
+    const getActions = (releaseId: number) =>
+      queryDb<Array<{ entryDocumentId: string; locale: string | null }>>(
+        ctx.server,
+        'plugin::content-releases.release-action',
+        'findMany',
+        {
+          where: { release: { id: releaseId } },
+        }
+      );
 
     // A document with an `en` and a `fr` locale, both in one release
     const createLocalizedItemInRelease = async () => {
-      const { documentId } = await strapi
-        .documents(localizedItemUID)
-        .create({ data: { name: 'English' }, locale: 'en' });
-      await strapi
-        .documents(localizedItemUID)
-        .update({ documentId, locale: 'fr', data: { name: 'Français' } });
+      const { documentId } = await documents<{ documentId: string }>(
+        ctx.server,
+        localizedItemUID,
+        'create',
+        {
+          data: { name: 'English' },
+          locale: 'en',
+        }
+      );
+      await documents(ctx.server, localizedItemUID, 'update', {
+        documentId,
+        locale: 'fr',
+        data: { name: 'Français' },
+      });
 
       const release = (await createRelease()).body.data;
       for (const locale of ['en', 'fr']) {
@@ -4783,7 +4783,7 @@ describeOnCondition(edition === 'EE')('Content Releases API', () => {
     test('deleting a localized entry without a locale takes the default locale out', async () => {
       const { documentId, release } = await createLocalizedItemInRelease();
 
-      await strapi.documents(localizedItemUID).delete({ documentId });
+      await documents(ctx.server, localizedItemUID, 'delete', { documentId });
 
       expect(await waitFor(async () => (await getActions(release.id)).length === 1)).toBe(true);
       expect((await getActions(release.id))[0].locale).toBe('fr');

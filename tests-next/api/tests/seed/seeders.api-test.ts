@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
   databaseFromEnv,
   generateApp,
+  queryDb,
   resetDatabase,
   scaffoldContentType,
   seed,
@@ -157,6 +158,16 @@ describe('seedApp, before boot', () => {
 
     const users = await request(server, '/admin/users', { token: reader });
     expect(users.status).toBe(403);
+  });
+
+  test('admin users are registered, with no pending invitation', async () => {
+    const users = await queryDb<Array<{ registrationToken: string | null }>>(
+      server,
+      'admin::user',
+      'findMany',
+      { select: ['registrationToken'] }
+    );
+    expect(users.map((user) => user.registrationToken)).toEqual([null, null]);
   });
 
   test('end users', async () => {
