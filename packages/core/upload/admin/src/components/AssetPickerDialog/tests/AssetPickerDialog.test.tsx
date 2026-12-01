@@ -252,6 +252,51 @@ describe('AssetPickerDialog', () => {
     });
   });
 
+  describe('asset usage filter', () => {
+    const originalFuture = window.strapi.future;
+
+    beforeEach(() => {
+      window.strapi.future = { isEnabled: () => true };
+    });
+
+    afterEach(() => {
+      window.strapi.future = originalFuture;
+    });
+
+    it('filters the assets by usage and hides the folders', async () => {
+      const fileRequests: string[] = [];
+      server.use(
+        http.get('*/upload/files', ({ request }) => {
+          fileRequests.push(decodeURIComponent(new URL(request.url).search));
+          return HttpResponse.json({
+            results: [createAsset(1, 'hero.png')],
+            pagination: { page: 1, pageSize: 20, pageCount: 1, total: 1 },
+          });
+        })
+      );
+
+      const { user } = renderDialog();
+
+      expect(await screen.findByText('Blog content')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Filter' }));
+      await user.click(screen.getByText('Usage status'));
+      await user.click(await screen.findByRole('menuitemradio', { name: 'Unused' }));
+
+      await waitFor(() =>
+        expect(fileRequests.some((search) => search.includes('[isUsed][$eq]=false'))).toBe(true)
+      );
+      expect(screen.getByTestId('filter-badge')).toHaveTextContent('Usage statusisUnused');
+      expect(
+        screen.getByText(
+          "Rich text isn't checked yet, so assets used only in rich text count as unused."
+        )
+      ).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText('Blog content')).not.toBeInTheDocument());
+      expect(screen.getByTestId('location')).toHaveTextContent(ENTRY_URL);
+    });
+  });
+
   describe('breadcrumbs', () => {
     const findTrail = () => screen.findByRole('navigation', { name: 'Folder navigation' });
 

@@ -1,10 +1,21 @@
 import { useState } from 'react';
 
+import { within } from '@testing-library/react';
 import { render, screen } from '@tests/utils';
 
 import { FilterBadges } from '../components/FilterBadges';
 
 import type { ListFilter, ListFilters } from '../hooks/useListFilters';
+
+const mockTrackUsage = jest.fn();
+
+jest.mock('../../../hooks/useTracking', () => ({
+  ...jest.requireActual('../../../hooks/useTracking'),
+  useTracking: () => ({ trackUsage: mockTrackUsage }),
+}));
+
+const RICH_TEXT_NOTE =
+  "Rich text isn't checked yet, so assets used only in rich text count as unused.";
 
 const makeListFilters = (filters: ListFilter[]): ListFilters => ({
   filters,
@@ -162,5 +173,92 @@ describe('FilterBadges', () => {
 
     await user.click(screen.getByRole('button', { name: /Jan/ }));
     expect(await screen.findByTestId('date-range-calendar')).toBeInTheDocument();
+  });
+
+  describe('asset usage badge', () => {
+    beforeEach(() => {
+      mockTrackUsage.mockClear();
+    });
+
+    it('reads "Usage status is Used"', () => {
+      render(
+        <FilterBadges
+          listFilters={makeListFilters([{ kind: 'usage', condition: 'is', value: 'inUse' }])}
+        />
+      );
+
+      expect(screen.getByTestId('filter-badge')).toHaveTextContent('Usage statusisUsed');
+    });
+
+    it('flips to "is not" and tracks the unused value', async () => {
+      const listFilters = makeListFilters([{ kind: 'usage', condition: 'is', value: 'inUse' }]);
+      const { user } = render(<FilterBadges listFilters={listFilters} />);
+
+      await user.click(screen.getByRole('button', { name: 'is' }));
+      await user.click(await screen.findByRole('button', { name: 'is not' }));
+
+      expect(listFilters.updateFilter).toHaveBeenCalledWith(0, {
+        kind: 'usage',
+        condition: 'isNot',
+        value: 'inUse',
+      });
+      expect(mockTrackUsage).toHaveBeenCalledWith('didFilterMediaLibraryElements', {
+        location: 'upload',
+        filter: 'usage',
+        value: 'unused',
+      });
+    });
+
+    it('switches the value and tracks its meaning', async () => {
+      const listFilters = makeListFilters([{ kind: 'usage', condition: 'isNot', value: 'inUse' }]);
+      const { user } = render(<FilterBadges listFilters={listFilters} />);
+
+      await user.click(screen.getByRole('button', { name: 'Used' }));
+      await user.click(await screen.findByRole('button', { name: 'Unused' }));
+
+      expect(listFilters.updateFilter).toHaveBeenCalledWith(0, {
+        kind: 'usage',
+        condition: 'isNot',
+        value: 'notInUse',
+      });
+      // "is not Unused" selects the assets in use.
+      expect(mockTrackUsage).toHaveBeenCalledWith('didFilterMediaLibraryElements', {
+        location: 'upload',
+        filter: 'usage',
+        value: 'used',
+      });
+    });
+
+    it('does not track when the current condition is picked again', async () => {
+      const listFilters = makeListFilters([{ kind: 'usage', condition: 'isNot', value: 'inUse' }]);
+      const { user } = render(<FilterBadges listFilters={listFilters} />);
+
+      await user.click(screen.getByRole('button', { name: 'is not' }));
+      const popover = await screen.findByRole('dialog');
+      await user.click(within(popover).getByRole('button', { name: 'is not' }));
+
+      expect(listFilters.updateFilter).not.toHaveBeenCalled();
+      expect(mockTrackUsage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['is', 'inUse'],
+      ['is', 'notInUse'],
+      ['isNot', 'inUse'],
+    ] as const)('shows the rich text note for %s %s', (condition, value) => {
+      render(<FilterBadges listFilters={makeListFilters([{ kind: 'usage', condition, value }])} />);
+
+      expect(screen.getByText(RICH_TEXT_NOTE)).toBeInTheDocument();
+    });
+
+    it('does not show the rich text note without an asset badge', () => {
+      render(
+        <FilterBadges
+          listFilters={makeListFilters([{ kind: 'type', condition: 'is', values: ['picture'] }])}
+        />
+      );
+
+      expect(screen.queryByText(RICH_TEXT_NOTE)).not.toBeInTheDocument();
+    });
   });
 });

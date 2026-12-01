@@ -78,6 +78,37 @@ describe('useListFilters codec', () => {
     it('rejects ranges with malformed dates', () => {
       expect(parseFiltersParam('created:rangeis:2024-01-01..sometime')).toEqual([]);
     });
+
+    describe('asset badges', () => {
+      const enabled = { isAssetUsageEnabled: true };
+
+      it.each([
+        ['usage:is:used', 'is', 'inUse'],
+        ['usage:is:unused', 'is', 'notInUse'],
+        ['usage:not:used', 'isNot', 'inUse'],
+        ['usage:not:unused', 'isNot', 'notInUse'],
+      ] as const)('parses %s', (raw, condition, value) => {
+        expect(parseFiltersParam(raw, enabled)).toEqual([{ kind: 'usage', condition, value }]);
+      });
+
+      it('drops them while the future flag is off', () => {
+        expect(
+          parseFiltersParam('usage:is:used;type:is:video', { isAssetUsageEnabled: false })
+        ).toEqual([{ kind: 'type', condition: 'is', values: ['video'] }]);
+        expect(parseFiltersParam('usage:is:used')).toEqual([]);
+      });
+
+      it('rejects an unknown value or condition', () => {
+        expect(parseFiltersParam('usage:is:sometimes;usage:maybe:used', enabled)).toEqual([]);
+      });
+
+      it('keeps only the last one, because the server rejects two', () => {
+        expect(parseFiltersParam('usage:is:used;type:is:video;usage:is:unused', enabled)).toEqual([
+          { kind: 'type', condition: 'is', values: ['video'] },
+          { kind: 'usage', condition: 'is', value: 'notInUse' },
+        ]);
+      });
+    });
   });
 
   describe('serializeFilters', () => {
@@ -109,6 +140,21 @@ describe('useListFilters codec', () => {
       ];
 
       expect(parseFiltersParam(serializeFilters(filters))).toEqual(filters);
+    });
+
+    it('round-trips asset badges', () => {
+      const filters: ListFilter[] = [
+        { kind: 'usage', condition: 'isNot', value: 'notInUse' },
+        { kind: 'type', condition: 'is', values: ['picture'] },
+      ];
+
+      expect(serializeFilters(filters)).toBe('usage:not:unused;type:is:picture');
+      expect(serializeFilters([{ kind: 'usage', condition: 'is', value: 'inUse' }])).toBe(
+        'usage:is:used'
+      );
+      expect(parseFiltersParam(serializeFilters(filters), { isAssetUsageEnabled: true })).toEqual(
+        filters
+      );
     });
 
     it('allows duplicate badges for the same field', () => {
@@ -184,5 +230,31 @@ describe('useListFilters URL writes', () => {
     // Clearing must not drop the search along with the filters.
     expect(result.current.location.search).toContain(`_q=${encoded}`);
     expect(result.current.location.search).not.toContain('filters=');
+  });
+});
+
+describe('useListFilters asset badges', () => {
+  const originalFuture = window.strapi.future;
+
+  afterEach(() => {
+    window.strapi.future = originalFuture;
+  });
+
+  it('reads an asset badge from the URL while the future flag is on', () => {
+    window.strapi.future = { isEnabled: () => true };
+
+    const { result } = renderHook(() => useListFilters(), {
+      initialEntries: ['/?filters=usage:is:unused'],
+    });
+
+    expect(result.current.filters).toEqual([{ kind: 'usage', condition: 'is', value: 'notInUse' }]);
+  });
+
+  it('ignores an asset badge from the URL while the future flag is off', () => {
+    const { result } = renderHook(() => useListFilters(), {
+      initialEntries: ['/?filters=usage:is:unused'],
+    });
+
+    expect(result.current.filters).toEqual([]);
   });
 });

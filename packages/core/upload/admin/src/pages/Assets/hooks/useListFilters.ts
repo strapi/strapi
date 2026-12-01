@@ -1,5 +1,7 @@
 import { withEncodedUserParams } from '@strapi/admin/strapi-admin';
 
+import { isAssetUsageFeatureEnabled } from '../../../utils/isAssetUsageFeatureEnabled';
+
 import { useListQueryParams } from './useListQueryParams';
 
 /**
@@ -12,6 +14,7 @@ import { useListQueryParams } from './useListQueryParams';
  * - `type:is:picture,audio` / `type:not:folder`
  * - `created:within:1week` / `updated:notwithin:3months` / `created:exact:1day`
  * - `created:rangeis:2024-01-01..2024-04-07` / `created:rangenot:...`
+ * - `usage:is:used` / `usage:not:unused` (`is` / `not`, then `used` / `unused`)
  *
  * Relative presets stay relative in the URL on purpose: the badge label
  * ("1 week ago") remains truthful forever and a shared link means "within the
@@ -20,7 +23,8 @@ import { useListQueryParams } from './useListQueryParams';
  *
  * Several badges for the same field are allowed, even contradictory ones —
  * everything is combined with AND; contradictions simply produce the filtered
- * empty state.
+ * empty state. The asset badge is the exception: the files endpoint rejects a
+ * second `isUsed` clause, so only the last one is kept.
  */
 
 export const TYPE_VALUES = ['folder', 'picture', 'audio', 'video', 'document'] as const;
@@ -38,6 +42,10 @@ export const DATE_PRESETS = [
 export type DatePreset = (typeof DATE_PRESETS)[number];
 
 export type TypeCondition = 'is' | 'isNot';
+export type UsageCondition = 'is' | 'isNot';
+
+export const USAGE_VALUES = ['inUse', 'notInUse'] as const;
+export type UsageValue = (typeof USAGE_VALUES)[number];
 export type PresetCondition = 'isExactly' | 'withinLast' | 'notWithinLast';
 export type RangeCondition = 'is' | 'isNot';
 
@@ -68,7 +76,27 @@ export interface DateRangeFilter {
 }
 
 export type DateFilter = DatePresetFilter | DateRangeFilter;
-export type ListFilter = TypeFilter | DateFilter;
+
+/**
+ * "Usage status is Used / is Unused". Both segments are editable, so "is not
+ * Unused" also exists and means "Used".
+ */
+export interface UsageFilter {
+  kind: 'usage';
+  condition: UsageCondition;
+  value: UsageValue;
+}
+
+export type ListFilter = TypeFilter | DateFilter | UsageFilter;
+
+const USAGE_VALUE_TOKENS: Record<string, UsageValue> = {
+  used: 'inUse',
+  unused: 'notInUse',
+};
+const USAGE_TOKEN_BY_VALUE: Record<UsageValue, string> = {
+  inUse: 'used',
+  notInUse: 'unused',
+};
 
 const FIELD_TOKENS: Record<string, DateField> = {
   created: 'createdAt',
@@ -107,11 +135,21 @@ const isTypeValue = (value: string): value is TypeValue =>
 const isDatePreset = (value: string): value is DatePreset =>
   (DATE_PRESETS as readonly string[]).includes(value);
 
-const parseBadge = (raw: string): ListFilter | null => {
+const parseBadge = (raw: string, { isAssetUsageEnabled }: ParseOptions): ListFilter | null => {
   const [field, condition, value] = raw.split(':');
 
   if (!field || !condition || !value) {
     return null;
+  }
+
+  if (field === 'usage') {
+    const usageValue = USAGE_VALUE_TOKENS[value];
+
+    if (!isAssetUsageEnabled || !usageValue || (condition !== 'is' && condition !== 'not')) {
+      return null;
+    }
+
+    return { kind: 'usage', condition: condition === 'is' ? 'is' : 'isNot', value: usageValue };
   }
 
   if (field === 'type') {
@@ -160,25 +198,44 @@ const parseBadge = (raw: string): ListFilter | null => {
   return null;
 };
 
+interface ParseOptions {
+  /**
+   * Without the future flag the server drops `isUsed`, and an asset badge
+   * would label an unfiltered list as filtered.
+   */
+  isAssetUsageEnabled: boolean;
+}
+
 /**
  * `unknown` on purpose: the query string is user-editable, and qs parses
  * shapes like `?filters[]=a&filters[]=b` into arrays — the guard is what
  * makes the caller's `?filters=` type an assertion rather than a crash.
  */
-export const parseFiltersParam = (raw: unknown): ListFilter[] => {
+export const parseFiltersParam = (
+  raw: unknown,
+  options: ParseOptions = { isAssetUsageEnabled: false }
+): ListFilter[] => {
   if (typeof raw !== 'string' || raw === '') {
     return [];
   }
 
-  return raw
+  const filters = raw
     .split(';')
-    .map(parseBadge)
+    .map((badge) => parseBadge(badge, options))
     .filter((filter): filter is ListFilter => filter !== null);
+
+  const lastUsageFilter = filters.findLast((filter) => filter.kind === 'usage');
+
+  return filters.filter((filter) => filter.kind !== 'usage' || filter === lastUsageFilter);
 };
 
 const serializeBadge = (filter: ListFilter): string => {
   if (filter.kind === 'type') {
     return `type:${filter.condition === 'is' ? 'is' : 'not'}:${filter.values.join(',')}`;
+  }
+
+  if (filter.kind === 'usage') {
+    return `usage:${filter.condition === 'is' ? 'is' : 'not'}:${USAGE_TOKEN_BY_VALUE[filter.value]}`;
   }
 
   const field = FIELD_TOKEN_BY_FIELD[filter.field];
@@ -207,7 +264,9 @@ export interface ListFilters {
 export const useListFilters = (): ListFilters => {
   const [{ query }, setQuery] = useListQueryParams<{ filters?: string; _q?: string }>();
 
-  const filters = parseFiltersParam(query?.filters);
+  const filters = parseFiltersParam(query?.filters, {
+    isAssetUsageEnabled: isAssetUsageFeatureEnabled(),
+  });
 
   // `replace: true` on every write: filters are edited in rapid micro-steps
   // (each checkbox of the keep-open Type submenu, each badge segment edit), so

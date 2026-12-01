@@ -299,6 +299,48 @@ describe('buildAssetFilters', () => {
     expect(built.showFolders).toBe(false);
   });
 
+  describe('asset usage filters', () => {
+    it.each([
+      ['is', 'inUse', true],
+      ['isNot', 'notInUse', true],
+      ['is', 'notInUse', false],
+      ['isNot', 'inUse', false],
+    ] as const)(
+      'sends %s %s as an isUsed $eq %s clause on files only',
+      (condition, value, isUsed) => {
+        expect(buildAssetFilters([{ kind: 'usage', condition, value }], NOW)).toEqual({
+          fileClauses: [{ isUsed: { $eq: isUsed } }],
+          folderClauses: [],
+          showFolders: false,
+          showFiles: true,
+        });
+      }
+    );
+
+    it('combines with a type badge', () => {
+      const filters: ListFilter[] = [
+        { kind: 'type', condition: 'is', values: ['picture'] },
+        { kind: 'usage', condition: 'is', value: 'notInUse' },
+      ];
+
+      expect(buildAssetFilters(filters, NOW).fileClauses).toEqual([
+        { mime: { $contains: 'image' } },
+        { isUsed: { $eq: false } },
+      ]);
+    });
+
+    // Folders have no usage, so an asset badge hides them even when a type
+    // badge selects them.
+    it('hides folders even when a type badge selects them', () => {
+      const filters: ListFilter[] = [
+        { kind: 'type', condition: 'is', values: ['folder', 'picture'] },
+        { kind: 'usage', condition: 'is', value: 'inUse' },
+      ];
+
+      expect(buildAssetFilters(filters, NOW).showFolders).toBe(false);
+    });
+  });
+
   describe('parseCalendarDate', () => {
     it('parses YYYY-MM-DD as a LOCAL calendar date, never UTC midnight', () => {
       // `new Date('2024-01-01')` is UTC midnight — Dec 31 in every timezone
