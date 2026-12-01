@@ -4,12 +4,12 @@
  * Delete removes every version of a document (draft and published), so deleting only the draft
  * is rejected with a 400. Without a status, or with `status=published`, delete works as usual.
  */
+import type { UID } from '@strapi/types';
 import { createTestBuilder } from 'api-tests/builder';
 import { createStrapiInstance } from 'api-tests/strapi';
 import { createContentAPIRequest } from 'api-tests/request';
 
-const DRAFT_DELETE_ERROR_MESSAGE =
-  'Cannot delete only the draft of a document. delete() removes every version: use unpublish() to remove the published version or discardDraft() to reset the draft.';
+const DRAFT_DELETE_ERROR_MESSAGE = 'Cannot delete only the draft of a document.';
 
 const collectionTypeModel = {
   kind: 'collectionType',
@@ -59,13 +59,13 @@ const putHomepage = async (title: string) => {
   expect(res.statusCode).toBe(200);
 };
 
-const countVersions = async (uid: string) => {
+const countVersions = async (uid: UID.ContentType) => {
   return strapi.db.query(uid).count();
 };
 
 describe('REST delete with status=draft on draft and publish content types', () => {
-  const articleUid = `api::${collectionTypeModel.singularName}.${collectionTypeModel.singularName}`;
-  const homepageUid = `api::${singleTypeModel.singularName}.${singleTypeModel.singularName}`;
+  const articleUid: UID.ContentType = 'api::dp-delete-article.dp-delete-article';
+  const homepageUid: UID.ContentType = 'api::dp-delete-homepage.dp-delete-homepage';
 
   beforeAll(async () => {
     await builder.addContentTypes([collectionTypeModel, singleTypeModel]).build();

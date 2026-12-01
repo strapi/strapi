@@ -399,9 +399,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     )(params);
 
     if (hasDraftAndPublish && params.status === 'draft') {
-      throw new errors.ValidationError(
-        'Cannot delete only the draft of a document. delete() removes every version: use unpublish() to remove the published version or discardDraft() to reset the draft.'
-      );
+      throw new errors.ValidationError('Cannot delete only the draft of a document.');
     }
 
     const entriesToDelete = await strapi.db.query(uid).findMany(lookupQuery);
