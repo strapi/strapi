@@ -197,3 +197,145 @@ describe('CoreContentTypeRouteValidator still rejects invalid content API input'
     expect(validator.partialBody.safeParse({ data }).success).toBe(false);
   });
 });
+
+describe('CoreContentTypeRouteValidator body presence rules', () => {
+  const documentId = 'wv7wthxsdxj4jvqasrg8soyl';
+
+  const product = {
+    uid: 'api::product.product',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    options: { draftAndPublish: false },
+    attributes: {
+      name: { type: 'string', required: true },
+      code: { type: 'string', required: true, default: 'none' },
+      isActive: { type: 'boolean', required: true, default: true },
+      isPinned: { type: 'boolean', required: true },
+      stock: { type: 'biginteger' },
+      content: { type: 'blocks' },
+      requiredContent: { type: 'blocks', required: true },
+      cover: { type: 'media', multiple: false },
+      gallery: { type: 'media', multiple: true },
+      requiredGallery: { type: 'media', multiple: true, required: true },
+      owner: {
+        type: 'relation',
+        relation: 'manyToOne',
+        target: 'api::author.author',
+        required: true,
+      },
+    },
+  } as unknown as Schema.ContentType;
+
+  const productValidator = new CoreContentTypeRouteValidator(
+    { getModel: vi.fn(() => product) } as unknown as Core.Strapi,
+    'api::product.product'
+  );
+
+  const required = {
+    name: 'Chair',
+    isPinned: false,
+    requiredContent: [],
+    requiredGallery: [1],
+    owner: documentId,
+  };
+
+  test('a create body with every required attribute passes', () => {
+    expect(productValidator.body.parse({ data: required })).toEqual({ data: required });
+  });
+
+  test.each([['name'], ['isPinned'], ['requiredContent'], ['requiredGallery'], ['owner']])(
+    'a create body without the required attribute %s fails',
+    (attributeName) => {
+      const data: Record<string, unknown> = { ...required };
+      delete data[attributeName];
+
+      expect(productValidator.body.safeParse({ data }).success).toBe(false);
+    }
+  );
+
+  test('a required attribute with a default can be omitted on create', () => {
+    expect(productValidator.body.safeParse({ data: required }).success).toBe(true);
+    expect(productValidator.body.parse({ data: required }).data).not.toHaveProperty('code');
+  });
+
+  test('a required attribute rejects null', () => {
+    expect(productValidator.body.safeParse({ data: { ...required, name: null } }).success).toBe(
+      false
+    );
+  });
+
+  test('a required boolean accepts null', () => {
+    expect(
+      productValidator.body.safeParse({ data: { ...required, isPinned: null } }).error
+    ).toBeUndefined();
+  });
+
+  test.each([
+    ['biginteger as string', { stock: '9007199254740993' }],
+    ['biginteger as number', { stock: 42 }],
+    ['biginteger null', { stock: null }],
+    ['blocks', { content: [{ type: 'paragraph', children: [] }] }],
+    ['blocks null', { content: null }],
+    ['single media by ID', { cover: 1 }],
+    ['single media null', { cover: null }],
+    ['multiple media by IDs', { gallery: [1, 2] }],
+    ['multiple media null', { gallery: null }],
+    ['multiple media connect', { gallery: { connect: [1] } }],
+    ['multiple media disconnect', { gallery: { disconnect: [{ id: 2 }] } }],
+    ['multiple media set', { gallery: { set: [1, 2] } }],
+  ])('%s', (_label, data) => {
+    expect(productValidator.body.safeParse({ data: { ...required, ...data } }).error).toBe(
+      undefined
+    );
+    expect(productValidator.partialBody.parse({ data })).toEqual({ data });
+  });
+
+  test.each([
+    ['biginteger as boolean', { stock: true }],
+    ['blocks as string', { content: 'text' }],
+    ['multiple media connect as boolean', { gallery: { connect: true } }],
+    ['multiple media as string', { gallery: 'cover.png' }],
+  ])('%s fails', (_label, data) => {
+    expect(productValidator.partialBody.safeParse({ data }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator rejects malformed relation operations', () => {
+  test.each([
+    ['connect as boolean', { author: { connect: true } }],
+    ['disconnect as boolean', { tags: { disconnect: false } }],
+    ['set with a boolean', { tags: { set: [true] } }],
+    ['connect with an object without id or documentId', { tags: { connect: [{ locale: 'fr' }] } }],
+    ['an object without id, documentId or operations', { author: { locale: 'fr' } }],
+    ['an empty object', { author: {} }],
+  ])('%s', (_label, data) => {
+    expect(validator.partialBody.safeParse({ data }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator numeric strings', () => {
+  test.each([['rating'], ['price'], ['views']])(
+    'a 50,000-digit %s string is rejected fast',
+    (attributeName) => {
+      const data = { [attributeName]: `${'1'.repeat(50_000)}x` };
+
+      const start = performance.now();
+      const result = validator.partialBody.safeParse({ data });
+      const duration = performance.now() - start;
+
+      expect(result.success).toBe(false);
+      expect(duration).toBeLessThan(50);
+    }
+  );
+
+  test.each([['1'], ['-1.5'], ['.5'], ['1.'], ['1e3'], [' 2.5E-3 ']])(
+    'float accepts %j',
+    (value) => {
+      expect(validator.partialBody.safeParse({ data: { rating: value } }).error).toBeUndefined();
+    }
+  );
+
+  test.each([['1.2.3'], ['e3'], ['1e'], ['--1'], ['']])('float rejects %j', (value) => {
+    expect(validator.partialBody.safeParse({ data: { rating: value } }).success).toBe(false);
+  });
+});
