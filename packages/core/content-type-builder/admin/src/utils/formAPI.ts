@@ -51,14 +51,24 @@ const getFormHandler = (handler: unknown, label: string): FormExtensionHandler |
   return handler as FormExtensionHandler;
 };
 
-const reportedBrokenHandlers = new WeakSet<FormExtensionHandler>();
+type BrokenHandlerReason = 'no list' | 'threw';
 
-const reportBrokenHandlerOnce = (handler: FormExtensionHandler, ...message: unknown[]) => {
-  if (reportedBrokenHandlers.has(handler)) {
+// The reasons already reported for each handler: a handler that first returns no list and later
+// throws still gets its throw reported
+const reportedBrokenHandlers = new WeakMap<FormExtensionHandler, Set<BrokenHandlerReason>>();
+
+const reportBrokenHandlerOnce = (
+  handler: FormExtensionHandler,
+  reason: BrokenHandlerReason,
+  ...message: unknown[]
+) => {
+  const reasons = reportedBrokenHandlers.get(handler) ?? new Set<BrokenHandlerReason>();
+
+  if (reasons.has(reason)) {
     return;
   }
 
-  reportedBrokenHandlers.add(handler);
+  reportedBrokenHandlers.set(handler, reasons.add(reason));
   console.error(...message);
 };
 
@@ -203,24 +213,31 @@ export const formsAPI: FormAPI = {
     // plugin written for the older API cannot break the modal. The modal builds its form on every
     // render, so each handler is reported once.
     return baseForms.reduce<FormSection[]>((acc, current) => {
+      let items: unknown;
+
       try {
-        const items = current(props);
-
-        if (Array.isArray(items)) {
-          return [...acc, ...items];
-        }
-
-        reportBrokenHandlerOnce(
-          current,
-          'formsAPI: a form.base handler did not return a list of items and was ignored'
-        );
+        items = current(props);
       } catch (error) {
         reportBrokenHandlerOnce(
           current,
+          'threw',
           'formsAPI: a form.base handler threw and was ignored',
           error
         );
+
+        return acc;
       }
+
+      if (Array.isArray(items)) {
+        return [...acc, ...items];
+      }
+
+      // Outside the try: a report that throws, as console.error does in tests, is not swallowed
+      reportBrokenHandlerOnce(
+        current,
+        'no list',
+        'formsAPI: a form.base handler did not return a list of items and was ignored'
+      );
 
       return acc;
     }, []);

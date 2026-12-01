@@ -191,6 +191,46 @@ describe('formsAPI', () => {
       consoleError.mockRestore();
     });
 
+    it('reports a handler again when it fails for another reason', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const api = loadFormsAPI();
+      let shouldThrow = false;
+      api.extendContentType({
+        form: {
+          base: (() => {
+            if (shouldThrow) {
+              throw new Error('plugin bug');
+            }
+
+            return undefined;
+          }) as never,
+        },
+      });
+
+      api.getBaseForm(['contentType']);
+      shouldThrow = true;
+      api.getBaseForm(['contentType']);
+      api.getBaseForm(['contentType']);
+
+      expect(consoleError).toHaveBeenCalledTimes(2);
+      expect(consoleError).toHaveBeenLastCalledWith(
+        'formsAPI: a form.base handler threw and was ignored',
+        expect.any(Error)
+      );
+
+      consoleError.mockRestore();
+    });
+
+    it('does not swallow its own report when the console throws, as it does in tests', () => {
+      const api = loadFormsAPI();
+      api.extendContentType({ form: { base: (() => undefined) as never } });
+
+      // The test setup makes console.error throw, so a broken handler fails a test that renders it
+      expect(() => api.getBaseForm(['contentType'])).toThrow(
+        /^formsAPI: a form\.base handler did not return a list of items/
+      );
+    });
+
     it('leaves the Basic settings tab as it is without a plugin item', () => {
       const api = loadFormsAPI();
       api.extendContentType({ form: { advanced: () => [] } });

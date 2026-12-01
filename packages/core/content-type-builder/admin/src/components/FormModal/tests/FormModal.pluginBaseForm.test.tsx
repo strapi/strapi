@@ -1,4 +1,4 @@
-import { DesignSystemProvider } from '@strapi/design-system';
+import { DesignSystemProvider, lightTheme } from '@strapi/design-system';
 import { fireEvent, render as renderRTL, screen, within } from '@testing-library/react';
 import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router-dom';
@@ -95,7 +95,11 @@ type BaseItem = { name: string; type: string; intlLabel: { id: string; defaultMe
 
 const setup = (
   state: Partial<typeof initialState> = {},
-  { actionType = 'edit', item = spacesItem }: { actionType?: string; item?: BaseItem } = {}
+  {
+    actionType = 'edit',
+    item = spacesItem,
+    advancedItem,
+  }: { actionType?: string; item?: BaseItem; advancedItem?: BaseItem } = {}
 ) => {
   mockActionType = actionType;
   mockDispatch.mockClear();
@@ -104,6 +108,11 @@ const setup = (
     mockFormsAPI = require('../../../utils/formAPI').formsAPI;
   });
   mockFormsAPI.extendContentType({ form: { base: () => [item] } });
+  if (advancedItem) {
+    mockFormsAPI.extendContentType({
+      form: { advanced: () => [advancedItem] },
+    });
+  }
 
   mockReducerState = {
     ...initialState,
@@ -132,7 +141,7 @@ const spacesObjectItem = {
 };
 
 // The design system marks a tab in error with its danger colour only
-const DANGER_600 = '#d02b20';
+const DANGER_600 = lightTheme.colors.danger600;
 
 describe('FormModal | plugin items on the Basic settings tab of a content type', () => {
   it.each(['create', 'edit'])(
@@ -176,7 +185,28 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
     );
 
     expect(screen.getByRole('tab', { name: /basic settings/i })).toHaveStyle({ color: DANGER_600 });
-    expect(screen.getByRole('tab', { name: /advanced settings/i })).not.toHaveStyle({
+  });
+
+  it('marks the Advanced settings tab, and only it, for an error on a nested key of an advanced plugin input', () => {
+    setup(
+      {
+        formErrors: {
+          'pluginOptions.teams.owner': { id: 'Pick an owner', defaultMessage: 'Pick an owner' },
+        },
+      },
+      {
+        advancedItem: {
+          name: 'pluginOptions.teams',
+          type: 'text',
+          intlLabel: { id: 'teams', defaultMessage: 'Teams' },
+        },
+      }
+    );
+
+    expect(screen.getByRole('tab', { name: /advanced settings/i })).toHaveStyle({
+      color: DANGER_600,
+    });
+    expect(screen.getByRole('tab', { name: /basic settings/i })).not.toHaveStyle({
       color: DANGER_600,
     });
   });
