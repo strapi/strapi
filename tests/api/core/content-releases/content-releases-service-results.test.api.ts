@@ -1,7 +1,9 @@
 /**
  * Pins the runtime shape of the content releases service results, which `strapi.db.query` returns
  * untyped, as the runtime shapes behind the shared contracts `Release`
- * (`shared/contracts/releases.ts`) and `ReleaseAction` (`shared/contracts/release-actions.ts`).
+ * (`shared/contracts/releases.ts`) and `ReleaseAction` (`shared/contracts/release-actions.ts`). The
+ * strict typing of these results in `packages/core/content-releases/server/src/types/index.ts`
+ * relies on what these tests record.
  * The read shapes depend on the caller's populate: each read below is called as a CR controller
  * calls it.
  */
