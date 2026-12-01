@@ -54,11 +54,11 @@ app.unstable_addMainNavMenu({
 
 - `label` and `current`: `label` is a translated string. The trigger shows `current.icon`, and its tooltip and accessible name read "Space: Control center". While `current` is `null`, the menu is hidden.
 - `loading`: shows a round placeholder instead of the menu, whatever `current` is. Pass it while the data first loads, not while it refetches, and keep passing the last value meanwhile: `null` or `loading` closes an open menu.
-- `readOnly`: shows the value with its tooltip, without a menu, for example when there is nothing to switch to.
+- `readOnly`: shows the value with its tooltip, without a menu, for example when there is nothing to switch to. The value stays focusable, so keyboard users can read the tooltip.
 - `showLabel`: pass on the prop the component receives. The name then shows next to the icon, without a tooltip.
-- `children`: rendered inside the design system `Menu.Content`: `MainNavMenu.Item`, `MainNavMenu.Label` and `MainNavMenu.Separator`, the design system's `Menu` parts. It owns the placement, the keyboard and focus, and closing: on Escape, a click outside, or the selection of an item. Like the profile menu, the trigger has no open style.
+- `children`: rendered inside the design system `Menu.Content`: `MainNavMenu.Item`, `MainNavMenu.Label` and `MainNavMenu.Separator`. `MainNavMenu.Item` is the design system `Menu.Item` that also closes the mobile burger menu once selected, even when the selection does not navigate. Calling `event.preventDefault()` in `onSelect` keeps both open. The others are the design system's `Menu` parts. It owns the placement, the keyboard and focus, and closing: on Escape, a click outside, or the selection of an item. Like the profile menu, the trigger has no open style.
 
-A plugin can render something else than `unstable_MainNavMenu`, but the navigation then loses this consistency. Add menus in the admin `register`: once the admin renders, adding one throws. Menus show in the order plugins add them. On desktop they sit above the profile menu, and their menu opens to the right of the navigation. On mobile they show in the burger menu, above the profile menu, with their name.
+A plugin can render something else than `unstable_MainNavMenu`, but the navigation then loses this consistency. Add menus in the admin `register`: once the admin renders, adding one throws. Menus show in the order plugins add them. On desktop they sit above the profile menu, and their menu opens to the right of the navigation. On mobile they show in the burger menu, above the profile menu, with their name, and render only there.
 
 ## Related
 

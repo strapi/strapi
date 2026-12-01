@@ -182,7 +182,8 @@ const LeftMenu = ({
             padding={3}
           >
             <Flex direction="column" gap={3}>
-              <NavMenus />
+              {/* Hidden with CSS below the large breakpoint, where the burger menu renders them */}
+              {isDesktop && <NavMenus />}
               <NavUser />
             </Flex>
           </Box>

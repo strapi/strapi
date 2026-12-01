@@ -15,7 +15,7 @@ const CONTROL_CENTER = { label: 'Control center', icon: <span>CC</span> };
 
 const renderMenu = (
   props: Partial<Omit<MainNavMenuProps, 'showLabel'>> = {},
-  { showLabel = false }: { showLabel?: boolean } = {}
+  { showLabel = false, onItemSelect }: { showLabel?: boolean; onItemSelect?: () => void } = {}
 ) => {
   const mainNav = new MainNav();
   mainNav.addMenu({
@@ -32,7 +32,9 @@ const renderMenu = (
     ),
   });
 
-  return render(<NavMenus showLabel={showLabel} />, { providerOptions: { mainNav } });
+  return render(<NavMenus showLabel={showLabel} onItemSelect={onItemSelect} />, {
+    providerOptions: { mainNav },
+  });
 };
 
 describe('NavMenus', () => {
@@ -118,6 +120,18 @@ describe('NavMenus', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('shows the tooltip of a read-only value to keyboard users', async () => {
+    const { user } = renderMenu({
+      current: { label: 'Pebble & Pine', icon: <span>PP</span> },
+      readOnly: true,
+    });
+
+    await screen.findByText('PP');
+    await user.tab();
+
+    expect((await screen.findAllByRole('tooltip'))[0]).toHaveTextContent('Space: Pebble & Pine');
+  });
+
   it('shows the current value in the trigger and its accessible name', async () => {
     renderMenu();
 
@@ -156,6 +170,37 @@ describe('NavMenus', () => {
 
     expect(onSelect).toHaveBeenCalledWith('france');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('lets the mobile menu close once an item is selected, unless the item keeps it open', async () => {
+    const onItemSelect = jest.fn();
+    const mainNav = new MainNav();
+    mainNav.addMenu({
+      id: 'spaces',
+      Component: ({ showLabel }) => (
+        <MainNavMenu label="Space" current={CONTROL_CENTER} showLabel={showLabel}>
+          <MainNavMenu.Item onSelect={(event) => event.preventDefault()}>
+            Stays open
+          </MainNavMenu.Item>
+          <MainNavMenu.Item onSelect={() => onSelect('france')}>France</MainNavMenu.Item>
+        </MainNavMenu>
+      ),
+    });
+
+    const { user } = render(<NavMenus showLabel onItemSelect={onItemSelect} />, {
+      providerOptions: { mainNav },
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Space: Control center' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Stays open' }));
+
+    expect(onItemSelect).not.toHaveBeenCalled();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('menuitem', { name: 'France' }));
+
+    expect(onSelect).toHaveBeenCalledWith('france');
+    expect(onItemSelect).toHaveBeenCalledTimes(1);
   });
 
   it('closes on Escape', async () => {

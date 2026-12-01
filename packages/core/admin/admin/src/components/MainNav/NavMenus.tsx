@@ -1,3 +1,5 @@
+import * as React from 'react';
+
 import { Flex, Menu, Typography, VisuallyHidden } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 import { styled, useTheme } from 'styled-components';
@@ -147,7 +149,11 @@ const MainNavMenuImpl = ({
   if (readOnly) {
     // 1080px is `theme.breakpoints.large`, where the trigger is a 4rem square too
     return withTooltip(
-      <div className="flex items-center min-[1080px]:size-10 min-[1080px]:justify-center">
+      // Focusable, so keyboard users can read the tooltip too
+      <div
+        tabIndex={0}
+        className="flex items-center min-[1080px]:size-10 min-[1080px]:justify-center"
+      >
         {value}
       </div>
     );
@@ -167,35 +173,69 @@ const MainNavMenuImpl = ({
   );
 };
 
+// Closes the mobile menu once an item is selected, see `MainNavMenuItem`
+const ItemSelectContext = React.createContext<(() => void) | undefined>(undefined);
+
 interface NavMenusProps {
   /** Shows the name next to the trigger icon, as in the mobile menu */
   showLabel?: boolean;
+  /** Called once an item is selected, to close the mobile menu around the menus */
+  onItemSelect?: () => void;
 }
 
 /**
  * The menus plugins add at the bottom of the main navigation, above the profile menu
  */
-const NavMenus = ({ showLabel = false }: NavMenusProps) => {
+const NavMenus = ({ showLabel = false, onItemSelect }: NavMenusProps) => {
   const menus = useStrapiApp('NavMenus', (state) => state.mainNav.menus);
 
   return (
-    <>
+    <ItemSelectContext.Provider value={onItemSelect}>
       {menus.map((menu) => (
         <NavMenu key={menu.id} menu={menu} showLabel={showLabel} />
       ))}
-    </>
+    </ItemSelectContext.Provider>
   );
+};
+
+type MenuItemProps = React.ComponentProps<typeof Menu.Item>;
+
+// Keeps the button and link variants apart, which a plain `Omit` would merge
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+type MainNavMenuItemProps = DistributiveOmit<MenuItemProps, 'onSelect'> & {
+  /** Called with the select event, `event.preventDefault()` keeps the menu open */
+  onSelect?: (event: Event) => void;
+};
+
+/**
+ * The design system `Menu.Item`, which also closes the mobile menu once selected, unless
+ * `onSelect` calls `event.preventDefault()`, which keeps the menu open
+ */
+const MainNavMenuItem = ({ onSelect, ...props }: MainNavMenuItemProps) => {
+  const onItemSelect = React.useContext(ItemSelectContext);
+
+  const handleSelect = (event: Event) => {
+    onSelect?.(event);
+
+    if (!event.defaultPrevented) {
+      onItemSelect?.();
+    }
+  };
+
+  // Radix calls `onSelect` with a DOM event for every kind of item, links included
+  return <Menu.Item {...({ ...props, onSelect: handleSelect } as MenuItemProps)} />;
 };
 
 /**
  * The menu parts come from the design system `Menu`, so a plugin imports them from one place
  */
 const MainNavMenu: React.FC<MainNavMenuProps> & {
-  Item: typeof Menu.Item;
+  Item: typeof MainNavMenuItem;
   Label: typeof Menu.Label;
   Separator: typeof Menu.Separator;
 } = Object.assign(MainNavMenuImpl, {
-  Item: Menu.Item,
+  Item: MainNavMenuItem,
   Label: Menu.Label,
   Separator: Menu.Separator,
 });

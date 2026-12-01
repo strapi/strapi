@@ -78,7 +78,7 @@ export const NavBurgerMenu = ({
                     </Box>
                     <Box paddingLeft={2} paddingRight={2} paddingTop={1} paddingBottom={1} tag="li">
                       <Flex direction="column" alignItems="stretch" gap={3}>
-                        <NavMenus showLabel />
+                        <NavMenus showLabel onItemSelect={onClose} />
                         <NavUser showDisplayName />
                       </Flex>
                     </Box>

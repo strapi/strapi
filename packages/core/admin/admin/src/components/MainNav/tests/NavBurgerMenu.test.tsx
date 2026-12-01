@@ -34,4 +34,31 @@ describe('NavBurgerMenu', () => {
     expect(menuTriggers).toHaveLength(2);
     expect(menuTriggers[0]).toBe(spaces);
   });
+
+  it('closes once an item of a plugin menu is selected, even without navigating', async () => {
+    const onClose = jest.fn();
+    const mainNav = new MainNav();
+    mainNav.addMenu({
+      id: 'spaces',
+      Component: ({ showLabel }) => (
+        <MainNavMenu
+          label="Space"
+          current={{ label: 'Control center', icon: <Earth /> }}
+          showLabel={showLabel}
+        >
+          <MainNavMenu.Item>France</MainNavMenu.Item>
+        </MainNavMenu>
+      ),
+    });
+
+    const { user } = render(
+      <NavBurgerMenu isShown listLinks={[]} handleClickOnLink={jest.fn()} onClose={onClose} />,
+      { providerOptions: { mainNav } }
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Space: Control center' }));
+    await user.click(screen.getByRole('menuitem', { name: 'France' }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

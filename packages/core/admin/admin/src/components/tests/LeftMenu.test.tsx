@@ -2,6 +2,7 @@ import { Earth, House } from '@strapi/icons';
 import { render as renderRTL, screen } from '@tests/utils';
 
 import { MainNav } from '../../core/apis/MainNav';
+import { useIsDesktop } from '../../hooks/useMediaQuery';
 import { LeftMenu } from '../LeftMenu';
 import { MainNavMenu } from '../MainNav/NavMenus';
 
@@ -75,5 +76,30 @@ describe('LeftMenu', () => {
     // Next comes the profile menu trigger, with no name here as no user is logged in
     expect(profile).toHaveAttribute('aria-haspopup', 'menu');
     expect(profile).toHaveTextContent('');
+  });
+
+  it('renders plugin menus once on mobile, in the burger menu only', async () => {
+    jest.mocked(useIsDesktop).mockReturnValue(false);
+    const Spaces = jest.fn(() => null);
+    const mainNav = new MainNav();
+    mainNav.addMenu({ id: 'spaces', Component: Spaces });
+
+    try {
+      renderRTL(
+        <LeftMenu
+          generalSectionLinks={[]}
+          pluginsSectionLinks={[]}
+          topMobileNavigation={[]}
+          burgerMobileNavigation={[]}
+        />,
+        { providerOptions: { mainNav } }
+      );
+
+      // The burger menu is closed, and the desktop section is hidden with CSS
+      expect(await screen.findByRole('button', { name: 'Menu', hidden: true })).toBeInTheDocument();
+      expect(Spaces).not.toHaveBeenCalled();
+    } finally {
+      jest.mocked(useIsDesktop).mockReturnValue(true);
+    }
   });
 });
