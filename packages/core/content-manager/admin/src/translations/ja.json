@@ -273,7 +273,7 @@
   "history.sidebar.show-older": "古いバージョンを表示",
   "history.sidebar.title": "バージョン",
   "history.sidebar.version-card.aria-label": "バージョンカード",
-  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { by {author}}}{isCurrent, select, true { <b>（現在）</b>} other {}}",
+  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { by {author}}}",
   "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>（現在）</b>} other {}}",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}、{locale}} other {{subtitle}}}",
   "link-to-ctb": "モデルを編集",

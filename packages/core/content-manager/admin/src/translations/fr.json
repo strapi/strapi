@@ -369,7 +369,7 @@
   "history.page-title": "Historique de {contentType}",
   "history.sidebar.title": "Versions",
   "history.sidebar.version-card.aria-label": "Carte de version",
-  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { par {author}}}{isCurrent, select, true { <b>(actuelle)</b>} other {}}",
+  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { par {author}}}",
   "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>(actuelle)</b>} other {}}",
   "history.content.new-field.title": "Nouveau champ",
   "history.content.unknown-fields.title": "Champs inconnus",
