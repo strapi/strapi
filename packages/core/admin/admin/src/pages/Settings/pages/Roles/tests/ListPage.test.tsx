@@ -148,10 +148,16 @@ describe('<ListPage /> | plugin columns and filters', () => {
     });
 
     const cell = await screen.findByText('places of Super Admin');
-    const cells = Array.from(cell.closest('tr')!.querySelectorAll('td'));
-    const headers = Array.from(document.querySelectorAll('thead th'), (th) => th.textContent);
+    const row = screen
+      .getAllByRole('row')
+      .find((tr) => within(tr).queryByText('places of Super Admin'));
+    const cells = within(row!).getAllByRole('gridcell');
+    // The design system's table gives header cells the gridcell role too
+    const headers = within(screen.getAllByRole('row')[0])
+      .getAllByRole('gridcell')
+      .map((th) => th.textContent);
 
-    expect(cells.indexOf(cell.closest('td')!)).toBe(2);
+    expect(cells.findIndex((td) => td.contains(cell))).toBe(2);
     expect(headers.slice(0, 4)).toEqual(['Name', 'Description', 'Available in', 'Users']);
   });
 
