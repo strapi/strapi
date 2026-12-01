@@ -337,4 +337,12 @@ export class EditViewPage {
     // Named `Empty entry Start with blank fields`.
     await this.page.getByRole('menuitem', { name: 'Empty entry' }).click();
   }
+
+  /**
+   * A tab of a draft-and-publish entry: its `Draft` version or its `Published` one. The tabs are
+   * named in lower case (`published`), hence no `exact`.
+   */
+  tab(name: 'Draft' | 'Published'): Locator {
+    return this.page.getByRole('tab', { name });
+  }
 }
