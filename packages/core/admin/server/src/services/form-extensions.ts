@@ -70,19 +70,44 @@ const fieldError = (message: string, path: string[], details: object = {}) =>
     errors: [{ path, message, name: 'ValidationError' }],
   });
 
+const toPath = (path: unknown): string[] => {
+  if (Array.isArray(path)) {
+    return path.map(String);
+  }
+
+  return typeof path === 'string' && path !== '' ? path.split('.') : [];
+};
+
 /**
- * Runs a plugin step. A `ValidationError` without field errors is reported at
- * `plugins.<pluginId>`, so the admin shows it on the plugin's field instead of dropping it.
+ * Runs a plugin step. A `ValidationError` is reported under `plugins.<pluginId>`, like the
+ * schema's errors: at `plugins.<pluginId>` without field errors, else each path is put under it.
+ * The admin then shows it on the plugin's field, and a plugin cannot set an error on a core field.
  */
 const runPluginStep = async <T>(pluginId: string, step: () => T | Promise<T>) => {
   try {
     return await step();
   } catch (error) {
-    if (error instanceof errors.ValidationError && !error.details?.errors?.length) {
-      throw fieldError(error.message, ['plugins', pluginId], error.details);
+    if (!(error instanceof errors.ValidationError)) {
+      throw error;
     }
 
-    throw error;
+    const details: Record<string, unknown> = isRecord(error.details) ? error.details : {};
+    const fieldErrors: unknown[] = Array.isArray(details.errors) ? details.errors : [];
+
+    if (fieldErrors.length === 0) {
+      throw fieldError(error.message, ['plugins', pluginId], details);
+    }
+
+    throw new errors.ValidationError(error.message, {
+      ...details,
+      errors: fieldErrors.map((fieldErr) => {
+        const { path, ...rest }: Record<string, unknown> = isRecord(fieldErr)
+          ? fieldErr
+          : { message: error.message, name: 'ValidationError' };
+
+        return { ...rest, path: ['plugins', pluginId, ...toPath(path)] };
+      }),
+    });
   }
 };
 
@@ -138,19 +163,20 @@ const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
       isRecord(input) ? input : {}
     );
 
+    // Refused before any plugin code runs
     for (const key of Object.keys(values)) {
       if (!params[form].has(key)) {
         throw fieldError(`Invalid key plugins.${key}`, ['plugins', key]);
       }
+
+      // Without a schema, core would hand any JSON to the plugin unchecked
+      if (values[key] !== undefined && !params[form].get(key)?.schema) {
+        throw fieldError(`plugins.${key} takes no values`, ['plugins', key]);
+      }
     }
 
     for (const [pluginId, { schema, validate }] of params[form]) {
-      if (values[pluginId] !== undefined) {
-        // Without a schema, core would hand any JSON to the plugin unchecked
-        if (!schema) {
-          throw fieldError(`plugins.${pluginId} takes no values`, ['plugins', pluginId]);
-        }
-
+      if (schema && values[pluginId] !== undefined) {
         // An async refine can throw a ValidationError, which then lands on the plugin's field
         const result = await runPluginStep(pluginId, () => schema.safeParseAsync(values[pluginId]));
 

@@ -49,6 +49,13 @@ describe('Admin form extensions (api)', () => {
       if (values?.space === 'forbidden') {
         throw new errors.ValidationError('This space is not allowed');
       }
+
+      // A field error the plugin sets itself, at a path named like a core field
+      if (values?.space === 'own-path') {
+        throw new errors.ValidationError('This name is not allowed in the space', {
+          errors: [{ path: ['name'], message: 'Not allowed', name: 'ValidationError' }],
+        });
+      }
     },
     afterSave,
   };
@@ -652,6 +659,8 @@ describe('Admin form extensions (api)', () => {
           // A ValidationError without field errors is reported on the plugin's field
           { space: 'forbidden', path: ['plugins', 'spaces'] },
           { space: 'refused-before-save', path: ['plugins', 'spaces'] },
+          // Field errors from validate or beforeSave go under the plugin, like the schema's
+          { space: 'own-path', path: ['plugins', 'spaces', 'name'] },
         ];
 
         for (const { space, path } of refusals) {
