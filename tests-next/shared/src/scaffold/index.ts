@@ -20,6 +20,7 @@ export interface ContentTypeDefinition {
   singularName: string;
   pluralName?: string;
   displayName?: string;
+  description?: string;
   kind?: 'collectionType' | 'singleType';
   collectionName?: string;
   /** Default: false. */
@@ -33,6 +34,11 @@ export interface ComponentDefinition {
   /** `<category>.<name>`, for example `default.address`. */
   uid: string;
   displayName?: string;
+  description?: string;
+  /** A Strapi design-system icon name, shown in the Content-Type Builder. */
+  icon?: string;
+  /** Default: `components_<category>_<name>s`. */
+  collectionName?: string;
   attributes: Attributes;
 }
 
@@ -58,6 +64,7 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
     singularName,
     pluralName = `${singularName}s`,
     displayName = toTitle(singularName),
+    description,
     kind = 'collectionType',
     collectionName = pluralName.replace(/-/g, '_'),
     draftAndPublish = false,
@@ -83,7 +90,7 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
   writeJson(path.join(apiDir, 'content-types', singularName, 'schema.json'), {
     kind,
     collectionName,
-    info: { singularName, pluralName, displayName },
+    info: { singularName, pluralName, displayName, ...(description ? { description } : {}) },
     options: { draftAndPublish },
     pluginOptions,
     attributes,
@@ -107,7 +114,7 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
 
 /** Write a component to `src/components/<category>/<name>.json`. Returns its uid. */
 export const scaffoldComponent = (app: App, definition: ComponentDefinition): string => {
-  const { uid, attributes } = definition;
+  const { uid, description, icon, attributes } = definition;
   const [category, name, ...rest] = uid.split('.');
 
   if (
@@ -121,8 +128,13 @@ export const scaffoldComponent = (app: App, definition: ComponentDefinition): st
   }
 
   writeJson(path.join(app.dir, 'src', 'components', category, `${name}.json`), {
-    collectionName: `components_${category}_${name}s`.replace(/-/g, '_'),
-    info: { displayName: definition.displayName ?? toTitle(name) },
+    collectionName:
+      definition.collectionName ?? `components_${category}_${name}s`.replace(/-/g, '_'),
+    info: {
+      displayName: definition.displayName ?? toTitle(name),
+      ...(description ? { description } : {}),
+      ...(icon ? { icon } : {}),
+    },
     options: {},
     attributes,
   });

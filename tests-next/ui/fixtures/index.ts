@@ -8,8 +8,10 @@
  * - `ROLES`, `CREDENTIALS`: the role users every worker logs in before its snapshot.
  * - `logIn`, `accessToken`: an API login for a seeded admin user, and the bearer token of a
  *   storage state.
+ * - `BASE_SEED`: the seed plan of the legacy `with-admin` entries, for `test.use({ seedPlan })`.
  */
 export { test } from './seed';
+export { BASE_SEED } from './base-seed';
 export { expect } from '@playwright/test';
 export { CREDENTIALS, GUIDED_TOUR_OFF, ROLES, accessToken, logIn } from './auth';
 

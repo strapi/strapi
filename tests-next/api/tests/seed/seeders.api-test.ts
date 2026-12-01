@@ -24,6 +24,7 @@ const database = databaseFromEnv();
 
 const PASSWORD = 'Testing123!';
 const ARTICLE = 'api::article.article';
+const AUTHOR = 'api::author.author';
 // With i18n, a Content Manager permission without `locales` grants no locale at all.
 const READ_ARTICLES = {
   action: 'plugin::content-manager.explorer.read',
@@ -40,6 +41,7 @@ let app: App;
 let server: Server;
 let seeded: SeedResult;
 let fullAccess: string;
+let image: string;
 // Shell values the test apps must not see (README, Database), set while seedApp runs.
 const SHELL_ENV = {
   STRAPI_TEST_AI_PROVIDER: 'fake',
@@ -60,7 +62,17 @@ beforeAll(async () => {
     },
   });
 
-  const image = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seed-media-')), 'pixel.png');
+  // For refs: a media field, and a relation to an earlier entry.
+  scaffoldContentType(app, {
+    singularName: 'author',
+    attributes: {
+      name: { type: 'string' },
+      photo: { type: 'media', multiple: false, allowedTypes: ['images'] },
+      mentor: { type: 'relation', relation: 'oneToOne', target: 'api::author.author' },
+    },
+  });
+
+  image = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seed-media-')), 'pixel.png');
   fs.writeFileSync(image, PNG);
 
   // Before boot, in one Strapi load. With the shell values above reaching the seed process,
@@ -241,6 +253,43 @@ describe('seed, in the running server', () => {
     });
     expect(res.body.data).toMatchObject({ title: 'Live' });
     expect((await request(server, '/api/tests/boot')).body.bootId).toBe(bootId);
+  });
+
+  test('entries point to media and earlier entries by ref', async () => {
+    const result = await seed(server, {
+      media: [{ file: image, name: 'mentor.png', ref: 'mentor-photo' }],
+      entries: [
+        { uid: AUTHOR, data: { name: 'Mentor', photo: { $ref: 'mentor-photo' } }, ref: 'mentor' },
+        { uid: AUTHOR, data: { name: 'Mentee', mentor: { $ref: 'mentor' } }, ref: 'mentee' },
+      ],
+    });
+    expect(result.media).toEqual([expect.objectContaining({ ref: 'mentor-photo' })]);
+    expect(result.entries.map((entry) => entry.ref)).toEqual(['mentor', 'mentee']);
+
+    const [mentor, mentee] = result.entries;
+    const res = await request(server, `/api/authors/${mentee.documentId}?populate=mentor`, {
+      token: fullAccess,
+    });
+    expect(res.body.data.mentor).toMatchObject({ documentId: mentor.documentId, name: 'Mentor' });
+
+    const photo = await request(server, `/api/authors/${mentor.documentId}?populate=photo`, {
+      token: fullAccess,
+    });
+    expect(photo.body.data.photo).toMatchObject({ id: result.media[0].id, name: 'mentor.png' });
+  });
+
+  test('a ref must be known and unique in the plan', async () => {
+    await expect(
+      seed(server, { entries: [{ uid: AUTHOR, data: { mentor: { $ref: 'nobody' } } }] })
+    ).rejects.toThrow('Unknown ref "nobody"');
+    await expect(
+      seed(server, {
+        entries: [
+          { uid: AUTHOR, data: { name: 'A' }, ref: 'same' },
+          { uid: AUTHOR, data: { name: 'B' }, ref: 'same' },
+        ],
+      })
+    ).rejects.toThrow('Duplicate ref "same"');
   });
 
   test('a mistake in the plan fails with its cause', async () => {
