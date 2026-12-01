@@ -4,8 +4,9 @@ import { describe, expect, test } from 'vitest';
 import { paginationSchema } from '../validation/route-validators/query-params';
 
 /**
- * The route schema parses `ctx.query.pagination` as Koa's query parser produces it:
- * every value is a string (e.g. `?pagination[page]=2` gives `{ page: '2' }`).
+ * Inputs are `pagination` objects as Strapi's query parser (qs) produces them from a query string:
+ * every value is a string (e.g. `?pagination[page]=2` gives `{ page: '2' }`), and a member without
+ * a value (`?pagination[page]`) is `null`.
  */
 describe('paginationSchema', () => {
   describe('accepts valid query-string pagination', () => {
@@ -46,6 +47,17 @@ describe('paginationSchema', () => {
         { page: 1, pageSize: 10, withCount: false },
       ],
       ['no pagination member', {}, {}],
+      ['empty page as absent (?pagination[page]=)', { page: '' }, {}],
+      ['empty pageSize as absent (?pagination[pageSize]=)', { pageSize: '' }, {}],
+      ['empty start as absent (?pagination[start]=)', { start: '' }, {}],
+      ['empty limit as absent (?pagination[limit]=)', { limit: '' }, {}],
+      ['member without a value as absent (?pagination[start])', { start: null }, {}],
+      [
+        'empty member next to a set one (?pagination[page]=&pagination[pageSize]=10)',
+        { page: '', pageSize: '10' },
+        { pageSize: 10 },
+      ],
+      ['empty offset member next to page pagination', { page: '2', start: '' }, { page: 2 }],
     ])('%s', (_label, input, expected) => {
       const result = paginationSchema.safeParse(input);
 
@@ -77,14 +89,13 @@ describe('paginationSchema', () => {
       ['non-integer page', { page: '1.5' }],
       ['non-numeric page', { page: 'abc' }],
       ['numeric notation other than an integer', { start: '1e3' }],
-      ['empty page (?pagination[page]=)', { page: '' }],
-      ['empty start (?pagination[start]=)', { start: '' }],
-      ['empty limit (?pagination[limit]=)', { limit: '' }],
       ['withCount outside the accepted literals', { withCount: 'yes' }],
       ['empty withCount', { withCount: '' }],
       ['withCount in another case', { withCount: 'FALSE' }],
       ['page and offset pagination together', { page: '1', start: '0' }],
       ['pageSize and limit together', { pageSize: '10', limit: '10' }],
+      ['page and limit together', { page: '1', limit: '10' }],
+      ['pageSize and start together', { pageSize: '10', start: '0' }],
     ])('%s', (_label, input) => {
       expect(paginationSchema.safeParse(input).success).toBe(false);
     });
@@ -92,18 +103,43 @@ describe('paginationSchema', () => {
 
   // OpenAPI generation reads the output JSON schema: members stay typed and optional
   test('documents typed, optional members and limit >= -1', () => {
-    const jsonSchema = z.toJSONSchema(paginationSchema, { io: 'output' });
-
-    expect(jsonSchema).toMatchObject({
-      type: 'object',
-      properties: {
-        withCount: { type: 'boolean' },
-        page: { type: 'integer', exclusiveMinimum: 0 },
-        pageSize: { type: 'integer', exclusiveMinimum: 0 },
-        start: { type: 'integer', minimum: 0 },
-        limit: { type: 'integer', minimum: -1 },
-      },
-    });
-    expect(jsonSchema.required).toBeUndefined();
+    expect(z.toJSONSchema(paginationSchema, { io: 'output' })).toMatchInlineSnapshot(`
+      {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Pagination parameters",
+        "properties": {
+          "limit": {
+            "description": "Maximum number of entries to return. -1 returns every entry, or api.rest.maxLimit entries when it is set",
+            "maximum": 9007199254740991,
+            "minimum": -1,
+            "type": "integer",
+          },
+          "page": {
+            "description": "Page number (1-based)",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer",
+          },
+          "pageSize": {
+            "description": "Number of entries per page",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer",
+          },
+          "start": {
+            "description": "Number of entries to skip",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer",
+          },
+          "withCount": {
+            "description": "Include total count in response",
+            "type": "boolean",
+          },
+        },
+        "type": "object",
+      }
+    `);
   });
 });

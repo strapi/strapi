@@ -79,6 +79,17 @@ describe('Upload content API request schemas', () => {
     });
 
     test.each([
+      ['GET', '/files?pagination[start]=', {}],
+      ['GET', '/files/page?pagination[page]=&pagination[pageSize]=10', { pageSize: 10 }],
+      ['GET', '/folders?pagination[limit]', {}],
+    ] as const)('treats an empty pagination value as absent on %s %s', (method, url, expected) => {
+      const result = parseQuery(method, url);
+
+      expect(result.error).toBeUndefined();
+      expect(result.data).toEqual({ pagination: expected });
+    });
+
+    test.each([
       ['GET', '/files?pagination[page]=1&pagination[limit]=10'],
       ['GET', '/files/page?pagination[page]=0'],
       ['GET', '/folders?pagination[limit]=-2'],

@@ -40,17 +40,23 @@ const INTEGER_PATTERN = /^-?\d+$/;
 
 /**
  * Query string values arrive as strings (e.g. `?pagination[page]=2` gives `'2'`).
- * Converts an integer string to a number and leaves any other value as is, so the number schema
- * rejects it: an empty value (`?pagination[start]=`), `'abc'`, `'1.5'` or `'1e3'` is an error.
+ * Converts an integer string to a number. An empty value (`?pagination[start]=`, or `null` for
+ * `?pagination[start]` with the query parser's `strictNullHandling`) counts as absent, as the
+ * runtime ignores it. Any other value is left as is, so the number schema rejects it
+ * (e.g. `'abc'`, `'1.5'` or `'1e3'`).
  */
 const queryInteger = (schema: z.ZodNumber) => {
   return z.preprocess((value) => {
+    if (value === '' || value === null) {
+      return undefined;
+    }
+
     if (typeof value === 'string' && INTEGER_PATTERN.test(value)) {
       return Number(value);
     }
 
     return value;
-  }, schema);
+  }, schema.optional());
 };
 
 const TRUTHY_QUERY_VALUES = new Set<unknown>(['true', 't', '1']);
@@ -79,7 +85,8 @@ const queryBoolean = (schema: z.ZodBoolean) => {
  * Supports both page-based and offset-based pagination.
  *
  * Every member is optional: the runtime fills a missing one with its default
- * (`page` alone uses the default page size). A `limit` of -1 means no limit.
+ * (`page` alone uses the default page size). A `limit` of -1 means no limit, or `api.rest.maxLimit`
+ * when that is set.
  * Page-based and offset-based members cannot be used together, as the runtime rejects that.
  */
 export const paginationSchema = z
@@ -91,7 +98,13 @@ export const paginationSchema = z
     ).optional(),
     start: queryInteger(z.number().int().min(0).describe('Number of entries to skip')).optional(),
     limit: queryInteger(
-      z.number().int().min(-1).describe('Maximum number of entries to return, -1 for no limit')
+      z
+        .number()
+        .int()
+        .min(-1)
+        .describe(
+          'Maximum number of entries to return. -1 returns every entry, or api.rest.maxLimit entries when it is set'
+        )
     ).optional(),
   })
   .refine(
