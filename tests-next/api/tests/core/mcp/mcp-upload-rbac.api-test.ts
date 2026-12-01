@@ -274,7 +274,7 @@ describe('MCP upload tools RBAC (api)', () => {
       const token = await createReadTokenSession();
 
       const advertisedTools = await mcp.listTools(token.accessKey);
-      const mediaTools = advertisedTools.filter((tool) => /^media_/.test(tool.name));
+      const mediaTools = advertisedTools.filter((tool) => tool.name.startsWith('media_'));
 
       expect(mediaTools.map((tool) => tool.name).sort()).toEqual([...READ_TOOLS].sort());
       expect(getStrictClientUsableTools(mediaTools)).toHaveLength(mediaTools.length);
@@ -296,7 +296,7 @@ describe('MCP upload tools RBAC (api)', () => {
       const token = await createUpdateTokenSession();
 
       const advertisedTools = await mcp.listTools(token.accessKey);
-      const mediaTools = advertisedTools.filter((tool) => /^media_/.test(tool.name));
+      const mediaTools = advertisedTools.filter((tool) => tool.name.startsWith('media_'));
 
       // The full media surface, so the strict gate covers the write schemas too.
       expect(mediaTools.map((tool) => tool.name).sort()).toEqual(
@@ -332,7 +332,7 @@ describe('MCP upload tools RBAC (api)', () => {
 
       // Anchored on the media_ prefix every upload tool carries, so this stays exact as the
       // surface grows. A loose /media|folder/ would match content-manager tools too.
-      expect(toolNames.filter((name) => /^media_/.test(name)).sort()).toEqual(
+      expect(toolNames.filter((name) => name.startsWith('media_')).sort()).toEqual(
         [...READ_TOOLS].sort()
       );
       for (const tool of WRITE_TOOLS) {
@@ -409,7 +409,7 @@ describe('MCP upload tools RBAC (api)', () => {
         folderId: folder.id,
       });
       expect(
-        (inFolder.result?.structuredContent?.results as Record<string, unknown>[]).map(
+        (inFolder.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
           (asset) => asset.name
         )
       ).toEqual(['in-folder.jpg']);
@@ -418,7 +418,7 @@ describe('MCP upload tools RBAC (api)', () => {
         folderId: null,
       });
       expect(
-        (atRoot.result?.structuredContent?.results as Record<string, unknown>[]).map(
+        (atRoot.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
           (asset) => asset.name
         )
       ).toEqual(['at-root.jpg']);
@@ -432,7 +432,7 @@ describe('MCP upload tools RBAC (api)', () => {
 
       const images = await mcp.callTool(token.accessKey, 'media_list_assets', { mime: 'image' });
       expect(
-        (images.result?.structuredContent?.results as Record<string, unknown>[]).map(
+        (images.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
           (asset) => asset.name
         )
       ).toEqual(['photo.jpg']);
@@ -441,7 +441,7 @@ describe('MCP upload tools RBAC (api)', () => {
         mime: 'application/pdf',
       });
       expect(
-        (pdfs.result?.structuredContent?.results as Record<string, unknown>[]).map(
+        (pdfs.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
           (asset) => asset.name
         )
       ).toEqual(['doc.pdf']);
@@ -456,7 +456,7 @@ describe('MCP upload tools RBAC (api)', () => {
       const response = await mcp.callTool(token.accessKey, 'media_list_assets', { name: 'logo' });
 
       expect(
-        (response.result?.structuredContent?.results as Record<string, unknown>[]).map(
+        (response.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
           (asset) => asset.name
         )
       ).toEqual(['Company-Logo.jpg']);
@@ -1126,7 +1126,7 @@ describe('MCP upload tools RBAC (api)', () => {
           folderId: folder.id,
         });
         expect(
-          (listed.result?.structuredContent?.results as Record<string, unknown>[]).map(
+          (listed.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
             (file) => file.id
           )
         ).toEqual([asset.id]);
@@ -1255,7 +1255,7 @@ describe('MCP upload tools RBAC (api)', () => {
           folderId: child.id,
         });
         expect(
-          (listed.result?.structuredContent?.results as Record<string, unknown>[]).map(
+          (listed.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
             (entry) => entry.id
           )
         ).toEqual([asset.id]);
@@ -1777,7 +1777,7 @@ describe('MCP upload tools RBAC (api)', () => {
       // media_list_assets's root filter is the read side of the same claim.
       const atRoot = await mcp.callTool(token.accessKey, 'media_list_assets', { folderId: null });
       expect(
-        (atRoot.result?.structuredContent?.results as Record<string, unknown>[]).map(
+        (atRoot.result?.structuredContent?.results as Record<string, unknown>[] | undefined)?.map(
           (asset) => asset.name
         )
       ).toEqual(['homeward.jpg']);
