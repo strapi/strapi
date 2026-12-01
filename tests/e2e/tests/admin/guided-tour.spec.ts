@@ -1,6 +1,6 @@
 // Stays in the legacy suite: it saves a content type in the Content-Type Builder (server restart),
-// which the ui suite doesn't support yet. CMS-1978 (ctb) will move it. The overview test moved to
-// tests-next/ui/tests/admin/guided-tour.ui-test.ts.
+// which the ui suite doesn't support yet. The Content-Type Builder migration will move it. The
+// overview test moved to tests-next/ui/tests/admin/guided-tour.ui-test.ts.
 import { test, expect } from '../../../fixtures';
 import { sharedSetup } from '../../../utils/setup';
 import { STRAPI_GUIDED_TOUR_CONFIG, setGuidedTourLocalStorage } from '../../../utils/global-setup';

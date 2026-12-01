@@ -63,10 +63,7 @@ test.describe('Home as editor', () => {
     await new HomePage(page).goto(CREDENTIALS.editor.firstname);
   });
 
-  // fixme: the Editor sees the widget. Its `roles: ['strapi-super-admin']` (StrapiApp.tsx) is no
-  // longer read since the home page filters widgets by `permissions` (#24068). The legacy test
-  // passed because it asserted right after the login click, before the home page rendered.
-  test.fixme('a user should not see the key statistics widget if they are not a super admin', async ({
+  test('a user should not see the key statistics widget if they are not a super admin', async ({
     page,
   }) => {
     const home = new HomePage(page);

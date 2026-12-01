@@ -1,7 +1,7 @@
 // Stays in the legacy suite: the key statistics test saves a content type in the Content-Type
 // Builder (server restart), which the ui suite doesn't support yet, and the deploy now widget only
-// shows with the strapi-cloud plugin, which the ui app doesn't have. CMS-1978 (ctb) will move
-// them. The other tests moved to tests-next/ui/tests/admin/home.ui-test.ts.
+// shows with the strapi-cloud plugin, which the ui app doesn't have. The Content-Type Builder
+// migration will move them. The other tests moved to tests-next/ui/tests/admin/home.ui-test.ts.
 import { test, expect } from '../../../fixtures';
 import { login, loginWithApi } from '../../../utils/login';
 import {
