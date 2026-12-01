@@ -14,7 +14,7 @@ const mockUploadStream = (
 ) =>
   vi.spyOn(cloudinary.uploader, method).mockImplementation(
     ((
-      options: { folder?: string; public_id: string; resource_type?: string },
+      options: { folder?: string; public_id: string; resource_type?: string; type?: string },
       callback: UploadCallback
     ) =>
       new Writable({
@@ -27,7 +27,12 @@ const mockUploadStream = (
             options.resource_type && options.resource_type !== 'auto'
               ? options.resource_type
               : detectedResourceType;
-          callback(null, { public_id: publicId, resource_type: resourceType, secure_url: 'url' });
+          callback(null, {
+            public_id: publicId,
+            resource_type: resourceType,
+            type: options.type ?? 'upload',
+            secure_url: 'url',
+          });
           done();
         },
       })) as unknown as typeof cloudinary.uploader.upload_stream
@@ -81,6 +86,39 @@ describe('Cloudinary provider', () => {
     });
 
     expect(destroy).toHaveBeenCalledWith('photo_123', { resource_type: 'image', invalidate: true });
+  });
+
+  test('delete destroys the asset with its stored delivery type', async () => {
+    const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+    const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+
+    await provider.delete({
+      name: 'photo.png',
+      hash: 'photo_123',
+      mime: 'image/png',
+      size: 1,
+      sizeInBytes: 1000,
+      url: 'https://res.cloudinary.com/demo/image/private/photo_123.png',
+      provider_metadata: { public_id: 'photo_123', resource_type: 'image', type: 'private' },
+    });
+
+    expect(destroy).toHaveBeenCalledWith('photo_123', {
+      resource_type: 'image',
+      type: 'private',
+      invalidate: true,
+    });
+  });
+
+  test('upload stores the delivery type', async () => {
+    mockUploadStream();
+    const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+    const { newFile } = createFiles('photo_123');
+
+    await provider.upload(newFile, { type: 'private' });
+
+    expect(newFile).toMatchObject({
+      provider_metadata: { public_id: 'photo_123', resource_type: 'image', type: 'private' },
+    });
   });
 
   describe('replace', () => {
@@ -286,6 +324,81 @@ describe('Cloudinary provider', () => {
 
       expect(destroy).toHaveBeenCalledWith('assets/photo_123', {
         resource_type: 'image',
+        invalidate: true,
+      });
+    });
+
+    test('keeps an image without stored resource_type in place', async () => {
+      const uploadStream = mockUploadStream();
+      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('photo_123');
+      const legacyOldFile = { ...oldFile, provider_metadata: { public_id: 'photo_123' } };
+
+      await provider.replaceStream(newFile, legacyOldFile);
+
+      expect(uploadStream.mock.calls[0][0]).toMatchObject({
+        public_id: 'photo_123',
+        resource_type: 'auto',
+      });
+      expect(newFile).toMatchObject({
+        provider_metadata: { public_id: 'photo_123', resource_type: 'image' },
+      });
+      expect(destroy).not.toHaveBeenCalled();
+    });
+
+    test('keeps the stored delivery type when it overwrites in place', async () => {
+      const uploadStream = mockUploadStream();
+      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('photo_123');
+      const privateOldFile = {
+        ...oldFile,
+        provider_metadata: { ...oldFile.provider_metadata, type: 'private' },
+      };
+
+      await provider.replaceStream(newFile, privateOldFile, { type: 'authenticated' });
+
+      expect(uploadStream.mock.calls[0][0]).toMatchObject({
+        public_id: 'photo_123',
+        type: 'private',
+      });
+      expect(newFile).toMatchObject({ provider_metadata: { type: 'private' } });
+      expect(destroy).not.toHaveBeenCalled();
+    });
+
+    test('destroys the old asset when the new one has another delivery type', async () => {
+      mockUploadStream();
+      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('assets/photo_123');
+
+      await provider.replaceStream(newFile, oldFile, { folder: 'assets', type: 'private' });
+
+      expect(newFile).toMatchObject({
+        provider_metadata: { public_id: 'assets/photo_123', type: 'private' },
+      });
+      expect(destroy).toHaveBeenCalledWith('assets/photo_123', {
+        resource_type: 'image',
+        invalidate: true,
+      });
+    });
+
+    test('destroys a moved old asset with its stored delivery type', async () => {
+      mockUploadStream();
+      const destroy = vi.spyOn(cloudinary.uploader, 'destroy').mockResolvedValue({ result: 'ok' });
+      const provider = cloudinaryProvider.init({ cloud_name: 'demo' });
+      const { newFile, oldFile } = createFiles('old/photo_123');
+      const privateOldFile = {
+        ...oldFile,
+        provider_metadata: { ...oldFile.provider_metadata, type: 'private' },
+      };
+
+      await provider.replaceStream(newFile, privateOldFile, { folder: 'new', type: 'private' });
+
+      expect(destroy).toHaveBeenCalledWith('old/photo_123', {
+        resource_type: 'image',
+        type: 'private',
         invalidate: true,
       });
     });

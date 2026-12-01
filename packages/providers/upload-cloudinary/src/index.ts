@@ -97,6 +97,7 @@ const providerModule = {
           file.provider_metadata = {
             public_id: image.public_id,
             resource_type: image.resource_type,
+            type: image.type,
           };
 
           resolve();
@@ -113,8 +114,11 @@ const providerModule = {
     };
 
     const replace = async (newFile: File, oldFile: File, customConfig = {}): Promise<void> => {
-      const { public_id: oldPublicId, resource_type: oldResourceType } =
-        oldFile.provider_metadata ?? {};
+      const {
+        public_id: oldPublicId,
+        resource_type: oldResourceType,
+        type: oldType,
+      } = oldFile.provider_metadata ?? {};
 
       // A replace must overwrite the bytes and invalidate the CDN cache wherever the new asset
       // lands, including on the old public_id through options such as `folder`, where the old
@@ -123,8 +127,8 @@ const providerModule = {
       const replaceConfig = { overwrite: true, invalidate: true };
 
       // If the public_id is preserved, overwrite in place. `public_id` comes after the options so
-      // it cannot be overridden, and `folder` (from the options or `file.path`) is dropped, so the
-      // asset never moves. A move would destroy the old asset below before the upload plugin
+      // it cannot be overridden, `folder` (from the options or `file.path`) is dropped, and the
+      // stored delivery `type` is kept, so the asset never moves. A move would destroy the old asset below before the upload plugin
       // updates the file row, and a failed sibling format replace would then leave the row on a
       // destroyed asset. On the other branch `resource_type` stays `auto`, so a type change makes
       // the new asset a different one and the old asset is destroyed below.
@@ -135,26 +139,38 @@ const providerModule = {
             ...(oldResourceType ? { resource_type: oldResourceType } : {}),
             ...customConfig,
           },
-          { public_id: oldPublicId as string, folder: undefined, ...replaceConfig }
+          {
+            public_id: oldPublicId as string,
+            folder: undefined,
+            ...(oldType ? { type: oldType as string } : {}),
+            ...replaceConfig,
+          }
         );
       } else {
         await upload(newFile, customConfig, replaceConfig);
       }
 
-      // Cloudinary identifies an asset by its public_id and resource_type together. Options such
-      // as `folder` prefix the public_id (`folder/hash`), and a new mime can change the
-      // resource_type, so the new asset can land on the old one or next to it. Destroy the old
-      // asset only when it is a different one, or the new asset would be deleted.
-      const { public_id: newPublicId, resource_type: newResourceType } =
-        newFile.provider_metadata ?? {};
+      // Cloudinary identifies an asset by its public_id, resource_type and delivery type together.
+      // Options such as `folder` prefix the public_id (`folder/hash`), a new mime can change the
+      // resource_type, and options can set another `type`, so the new asset can land on the old one
+      // or next to it. Destroy the old asset only when it is a different one, or the new asset would
+      // be deleted. Rows stored before `type` was recorded default to Cloudinary's `upload`.
+      const {
+        public_id: newPublicId,
+        resource_type: newResourceType,
+        type: newType,
+      } = newFile.provider_metadata ?? {};
       const oldAssetResourceType = oldResourceType || 'image';
       if (
         oldPublicId &&
-        (newPublicId !== oldPublicId || newResourceType !== oldAssetResourceType)
+        (newPublicId !== oldPublicId ||
+          newResourceType !== oldAssetResourceType ||
+          (newType || 'upload') !== (oldType || 'upload'))
       ) {
         try {
           await cloudinary.uploader.destroy(`${oldPublicId}`, {
             resource_type: oldAssetResourceType as string,
+            ...(oldType ? { type: oldType as string } : {}),
             invalidate: true,
           });
         } catch (error) {
@@ -181,9 +197,14 @@ const providerModule = {
       },
       async delete(file: File, customConfig = {}) {
         try {
-          const { resource_type: resourceType, public_id: publicId } = file.provider_metadata ?? {};
+          const {
+            resource_type: resourceType,
+            public_id: publicId,
+            type,
+          } = file.provider_metadata ?? {};
           const deleteConfig = {
             resource_type: (resourceType || 'image') as string,
+            ...(type ? { type: type as string } : {}),
             invalidate: true,
             ...customConfig,
           };
