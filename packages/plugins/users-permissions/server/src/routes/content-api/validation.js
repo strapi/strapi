@@ -247,8 +247,9 @@ class UsersPermissionsRouteValidator extends AbstractRouteValidator {
   get createRoleBodySchema() {
     return z.object({
       name: z.string(),
-      description: z.string().optional(),
-      type: z.string(),
+      description: z.string().nullable().optional(),
+      // Optional: the role service derives `type` from `name` when it is missing.
+      type: z.string().optional(),
       permissions: z.record(z.string(), z.unknown()).optional(),
     });
   }
@@ -256,7 +257,7 @@ class UsersPermissionsRouteValidator extends AbstractRouteValidator {
   get updateRoleBodySchema() {
     return z.object({
       name: z.string().optional(),
-      description: z.string().optional(),
+      description: z.string().nullable().optional(),
       type: z.string().optional(),
       permissions: z.record(z.string(), z.unknown()).optional(),
     });
