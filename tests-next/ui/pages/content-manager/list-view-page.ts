@@ -103,4 +103,15 @@ export class ListViewPage {
   async openEntry(cellText: string) {
     await this.page.getByRole('gridcell', { name: cellText, exact: true }).click();
   }
+
+  /** The checkbox of an entry's row, to select it for a bulk action. */
+  rowCheckbox(cellText: string): Locator {
+    return this.row(cellText).getByRole('checkbox');
+  }
+
+  /** With entries selected: the Publish button of the bulk actions, which lists them first. */
+  async bulkPublish() {
+    // The toolbar's Publish button shows above the list, before any other one.
+    await this.page.getByRole('button', { name: 'Publish', exact: true }).first().click();
+  }
 }
