@@ -6,8 +6,8 @@ test.use({ resetScope: 'test' });
 
 // Before this file, the database holds the previous file's data, or the worker's probe (written
 // after the snapshot) when this file is the first one the worker runs (single file, --grep,
-// shard). Both have the probe: in the default order the previous file is reset-file-scope-3,
-// whose `beforeAll` writes it. `beforeAll` writes it again, so each test, even alone, only gets
+// shard). Both have the probe: in the default order the previous file is reset-repeat, whose
+// `beforeAll` writes it. `beforeAll` writes it again, so each test, even alone, only gets
 // an empty probe when a restore ran right before it.
 
 test.beforeAll(async ({ server }) => {
