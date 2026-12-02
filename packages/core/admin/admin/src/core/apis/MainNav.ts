@@ -16,17 +16,23 @@ interface MainNavMenuArgs {
   Component: React.ComponentType<MainNavMenuComponentProps>;
 }
 
-/** A hook that returns a CSS colour to tint the main navigation with, or `null` */
-type UseMainNavTint = () => string | null;
+interface MainNavTintArgs {
+  id: string;
+  /**
+   * Renders `unstable_MainNavTint` with the colour to tint the main navigation with, or `null`.
+   * Rendered out of sight, inside the navigation
+   */
+  Component: React.ComponentType;
+}
 
 class MainNav {
   menus: MainNavMenuArgs[] = [];
-  tints: UseMainNavTint[] = [];
+  tints: MainNavTintArgs[] = [];
   private isLocked = false;
 
   /**
-   * Called once the admin renders: the navigation reads the registry on every render, so a menu
-   * added later would not show, and a tint added later would change the hooks it calls
+   * Called once the admin renders: the navigation reads the registry when it renders, so a menu
+   * or a tint added later would not show
    */
   lock = () => {
     this.isLocked = true;
@@ -47,16 +53,21 @@ class MainNav {
     this.menus.push(menu);
   };
 
-  addTint = (useTint: UseMainNavTint) => {
+  addTint = (tint: MainNavTintArgs) => {
     invariant(
       !this.isLocked,
       'Main navigation tints must be added in register, before the admin renders'
     );
-    invariant(typeof useTint === 'function', 'A tint must be a hook that returns a colour or null');
+    invariant(tint.id, 'An id must be provided');
+    invariant(tint.Component, 'A Component must be provided');
+    invariant(
+      !this.tints.some(({ id }) => id === tint.id),
+      `A main navigation tint with the id "${tint.id}" has already been added`
+    );
 
-    this.tints.push(useTint);
+    this.tints.push(tint);
   };
 }
 
 export { MainNav };
-export type { MainNavMenuArgs, MainNavMenuComponentProps, UseMainNavTint };
+export type { MainNavMenuArgs, MainNavMenuComponentProps, MainNavTintArgs };

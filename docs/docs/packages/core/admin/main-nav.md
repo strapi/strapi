@@ -62,16 +62,24 @@ A plugin can render something else than `unstable_MainNavMenu`, but the navigati
 
 ## Tinting the navigation
 
-```ts
-app.unstable_addMainNavTint(() => {
-  const space = useCurrentSpace();
+A plugin adds a tint in its admin `register`, with a component that renders `unstable_MainNavTint`:
 
-  return space?.tintNavigation ? space.color : null;
+```tsx
+import { unstable_MainNavTint as MainNavTint } from '@strapi/admin/strapi-admin';
+
+app.unstable_addMainNavTint({
+  id: 'my-plugin.space-colour',
+  Component: () => {
+    const space = useCurrentSpace();
+
+    return <MainNavTint color={space?.tintNavigation ? space.color : null} />;
+  },
 });
 ```
 
-- The argument is a hook: it can call other hooks, and returns a CSS colour value, such as `#2e5e3a` or `rgb(46 94 58)`, or `null`. Add tints in the admin `register`: once the admin renders, adding one throws.
-- Every tint runs on every render, in the order plugins added them. The first one that returns a valid CSS colour wins. Other values are skipped, including keywords like `inherit`, which `color-mix()` cannot use, and `var()` or `env()`: they cannot be checked before render, and one that does not resolve would make the navigation transparent. With none, the navigation keeps its colours. The mobile burger panel renders outside the navigation, so it is not tinted.
+- `id`: unique. Adding the same id twice, or a tint once the admin renders, throws.
+- `Component`: renders one `unstable_MainNavTint` with a CSS colour value, such as `#2e5e3a` or `rgb(46 94 58)`, or `null`. Core renders it out of sight, inside the navigation, so it renders on desktop and mobile, and anything else it renders stays hidden. `unstable_MainNavTint` reports the colour before the browser paints, so the navigation never shows untinted first.
+- The first tint with a valid CSS colour wins, in the order plugins added them. Other values are skipped, including keywords like `inherit`, which `color-mix()` cannot use, and `var()` or `env()`: they cannot be checked before render, and one that does not resolve would make the navigation transparent. With none, the navigation keeps its colours. The mobile burger panel renders outside the navigation, so it is not tinted.
 - Core sets the colour as `--main-nav-tint` on the navigation, and mixes it with the theme's colours with `color-mix()`: a light wash of it on the background and the border, and on the hover and active links. Icons turn a shade darker, and the active link icon is half the colour, half the theme's text colour, so icons keep a 3:1 contrast on the wash with light colours too. Badges on links, like the license lightning, keep their own colour. Text keeps the theme's colours, so it stays readable in light and dark mode.
 
 ## Related

@@ -38,19 +38,24 @@ describe('MainNav', () => {
     );
   });
 
-  test('keeps the tints in the order plugins add them, and refuses one that is not a hook', () => {
+  test('keeps the tints in the order plugins add them, and refuses a wrong or late one', () => {
     const mainNav = new MainNav();
-    const useSpaceTint = () => '#2e7d32';
+    const spaces = { id: 'spaces', Component: () => null };
+    const environments = { id: 'environments', Component: () => null };
 
-    mainNav.addTint(useSpaceTint);
+    mainNav.addTint(spaces);
+    mainNav.addTint(environments);
 
-    expect(mainNav.tints).toEqual([useSpaceTint]);
-    expect(() => mainNav.addTint('#c62828' as never)).toThrow(
-      'A tint must be a hook that returns a colour or null'
+    expect(mainNav.tints).toEqual([spaces, environments]);
+    expect(() => mainNav.addTint({ id: 'other', Component: undefined as never })).toThrow(
+      'A Component must be provided'
+    );
+    expect(() => mainNav.addTint(spaces)).toThrow(
+      'A main navigation tint with the id "spaces" has already been added'
     );
 
     mainNav.lock();
-    expect(() => mainNav.addTint(useSpaceTint)).toThrow(
+    expect(() => mainNav.addTint({ id: 'late', Component: () => null })).toThrow(
       'Main navigation tints must be added in register'
     );
   });

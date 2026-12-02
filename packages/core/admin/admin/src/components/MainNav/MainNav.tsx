@@ -1,3 +1,5 @@
+import * as React from 'react';
+
 import { Flex, FlexProps } from '@strapi/design-system';
 import { styled } from 'styled-components';
 
@@ -84,7 +86,7 @@ const NOT_A_COLOUR = /^(inherit|initial|unset|revert|revert-layer)$|\b(var|env)\
 
 /**
  * A value that is not a colour would make every `color-mix()` rule invalid, and the navigation
- * transparent. Checks the type too, as JS plugins can return `false`, as in `tinted && color`.
+ * transparent. Checks the type too, as JS plugins can pass `false`, as in `tinted && color`.
  * Accepted where the browser cannot check it
  */
 const isColor = (value: unknown): value is string =>
@@ -94,22 +96,69 @@ const isColor = (value: unknown): value is string =>
     typeof CSS.supports !== 'function' ||
     CSS.supports('color', value));
 
+type ReportTint = (color: unknown) => void;
+
+const TintContext = React.createContext<ReportTint | null>(null);
+
+interface MainNavTintProps {
+  /** A CSS colour, such as `#2e5e3a`, or `null` for no tint */
+  color: string | null;
+}
+
 /**
- * The first tint that returns a colour wins
+ * Tints the main navigation, from a component added with `unstable_addMainNavTint`. The colour is
+ * reported in a layout effect, before the browser paints, so the navigation never shows untinted
+ * first
  */
-const useMainNavTint = (): string | null => {
-  const tints = useStrapiApp('MainNav', (state) => state.unstable_mainNav.tints);
+const MainNavTint = ({ color }: MainNavTintProps) => {
+  const report = React.useContext(TintContext);
 
-  // The registry is locked once the admin renders, and every tint runs on every render, so the
-  // hooks keep their order even when one returns null
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  const colors = tints.map((useTint) => useTint());
+  React.useLayoutEffect(() => {
+    report?.(color);
 
-  return colors.find(isColor) ?? null;
+    return () => report?.(null);
+  }, [report, color]);
+
+  return null;
 };
 
-const MainNav = ({ style, ...props }: FlexProps<'nav'>) => {
-  const tint = useMainNavTint();
+/**
+ * Renders the tint components out of sight and returns the colour of the first one that reports
+ * one. The registry is locked once the admin renders, so the tints do not change
+ */
+const useMainNavTint = () => {
+  const tints = useStrapiApp('MainNav', (state) => state.unstable_mainNav.tints);
+  const [colors, setColors] = React.useState<Record<string, unknown>>({});
+
+  const reporters = React.useMemo(
+    () =>
+      Object.fromEntries(
+        tints.map(({ id }): [string, ReportTint] => [
+          id,
+          (color) =>
+            setColors((prev) => (Object.is(prev[id], color) ? prev : { ...prev, [id]: color })),
+        ])
+      ),
+    [tints]
+  );
+
+  const tint = tints.map(({ id }) => colors[id]).find(isColor) ?? null;
+
+  const slots = (
+    <div hidden>
+      {tints.map(({ id, Component }) => (
+        <TintContext.Provider key={id} value={reporters[id]}>
+          <Component />
+        </TintContext.Provider>
+      ))}
+    </div>
+  );
+
+  return { tint, slots };
+};
+
+const MainNav = ({ style, children, ...props }: FlexProps<'nav'>) => {
+  const { tint, slots } = useMainNavTint();
 
   return (
     <MainNavWrapper
@@ -127,8 +176,12 @@ const MainNav = ({ style, ...props }: FlexProps<'nav'>) => {
       data-tinted={tint ? '' : undefined}
       style={tint ? { ...style, ['--main-nav-tint' as string]: tint } : style}
       {...props}
-    />
+    >
+      {children}
+      {slots}
+    </MainNavWrapper>
   );
 };
 
-export { MainNav };
+export { MainNav, MainNavTint };
+export type { MainNavTintProps };

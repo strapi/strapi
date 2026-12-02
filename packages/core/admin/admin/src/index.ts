@@ -34,6 +34,10 @@ export {
   MainNavMenu as unstable_MainNavMenu,
   type MainNavMenuProps as unstable_MainNavMenuProps,
 } from './components/MainNav/NavMenus';
+export {
+  MainNavTint as unstable_MainNavTint,
+  type MainNavTintProps as unstable_MainNavTintProps,
+} from './components/MainNav/MainNav';
 
 /** @internal */
 export { tours } from './components/GuidedTour/Tours';
@@ -124,7 +128,7 @@ export type { WidgetWithUID as WidgetType, WidgetArgs } from './core/apis/Widget
 export type {
   MainNavMenuArgs as unstable_MainNavMenuArgs,
   MainNavMenuComponentProps as unstable_MainNavMenuComponentProps,
-  UseMainNavTint as unstable_UseMainNavTint,
+  MainNavTintArgs as unstable_MainNavTintArgs,
 } from './core/apis/MainNav';
 
 /**

@@ -1,11 +1,19 @@
-import { render, screen } from '@tests/utils';
+import * as React from 'react';
+
+import { act, render, screen } from '@tests/utils';
 
 import { MainNav as MainNavApi } from '../../../core/apis/MainNav';
-import { MainNav } from '../MainNav';
+import { MainNav, MainNavTint } from '../MainNav';
 
-const renderTinted = (...tints: Array<() => string | null>) => {
+// `unknown`, as a JS plugin can pass anything
+const renderTinted = (...colors: unknown[]) => {
   const mainNav = new MainNavApi();
-  tints.forEach((useTint) => mainNav.addTint(useTint));
+  colors.forEach((color, index) =>
+    mainNav.addTint({
+      id: `tint-${index}`,
+      Component: () => <MainNavTint color={color as string | null} />,
+    })
+  );
 
   return render(<MainNav />, { providerOptions: { mainNav } });
 };
@@ -20,23 +28,66 @@ describe('MainNav', () => {
     expect(nav.style.getPropertyValue('--main-nav-tint')).toBe('');
   });
 
-  it('is not tinted when every tint returns null', () => {
-    renderTinted(() => null);
+  it('is not tinted when every tint is null', () => {
+    renderTinted(null);
 
     expect(screen.getByRole('navigation')).not.toHaveAttribute('data-tinted');
   });
 
-  it('takes the colour of the first tint that returns one', () => {
-    renderTinted(
-      () => null,
-      () => '#2e7d32',
-      () => '#c62828'
-    );
+  it('takes the colour of the first tint that has one, as soon as it renders', () => {
+    renderTinted(null, '#2e7d32', '#c62828');
 
+    // Checked right after the render, with no waiting: the colour is reported before paint
     const nav = screen.getByRole('navigation');
 
     expect(nav).toHaveAttribute('data-tinted');
     expect(nav.style.getPropertyValue('--main-nav-tint')).toBe('#2e7d32');
+  });
+
+  it('follows a colour that changes, and drops it once null', () => {
+    let color: string | null = '#2e7d32';
+    const listeners = new Set<() => void>();
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const setColor = (next: string | null) =>
+      act(() => {
+        color = next;
+        listeners.forEach((listener) => listener());
+      });
+
+    const mainNav = new MainNavApi();
+    mainNav.addTint({
+      id: 'spaces',
+      Component: () => <MainNavTint color={React.useSyncExternalStore(subscribe, () => color)} />,
+    });
+
+    render(<MainNav />, { providerOptions: { mainNav } });
+    const nav = screen.getByRole('navigation');
+
+    setColor('#5b3ea8');
+    expect(nav.style.getPropertyValue('--main-nav-tint')).toBe('#5b3ea8');
+
+    setColor(null);
+    expect(nav).not.toHaveAttribute('data-tinted');
+  });
+
+  it('keeps what a tint component renders out of sight', () => {
+    const mainNav = new MainNavApi();
+    mainNav.addTint({
+      id: 'spaces',
+      Component: () => (
+        <>
+          <span>Space colour</span>
+          <MainNavTint color="#2e7d32" />
+        </>
+      ),
+    });
+
+    render(<MainNav />, { providerOptions: { mainNav } });
+
+    expect(screen.getByText('Space colour')).not.toBeVisible();
   });
 
   it('skips a tint that is not a colour, or that color-mix() cannot use', () => {
@@ -45,14 +96,8 @@ describe('MainNav', () => {
     Object.defineProperty(CSS, 'supports', { value: supports, configurable: true });
 
     try {
-      renderTinted(
-        // A JS plugin returning `tinted && color`
-        () => false as unknown as null,
-        () => 'space-green',
-        () => 'inherit',
-        () => 'var(--space-color)',
-        () => '#2e7d32'
-      );
+      // `false` is what a JS plugin passing `tinted && color` gives
+      renderTinted(false, 'space-green', 'inherit', 'var(--space-color)', '#2e7d32');
 
       expect(screen.getByRole('navigation').style.getPropertyValue('--main-nav-tint')).toBe(
         '#2e7d32'
@@ -66,7 +111,7 @@ describe('MainNav', () => {
 
   it('darkens the link icon but leaves its badge colour alone', () => {
     const mainNav = new MainNavApi();
-    mainNav.addTint(() => '#2e7d32');
+    mainNav.addTint({ id: 'spaces', Component: () => <MainNavTint color="#2e7d32" /> });
 
     render(
       <MainNav>
