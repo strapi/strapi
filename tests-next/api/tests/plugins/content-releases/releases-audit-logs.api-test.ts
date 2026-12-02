@@ -1,9 +1,23 @@
-import { describeOnCondition, createUtils } from 'api-tests/utils';
-import { createTestBuilder } from 'api-tests/builder';
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
-import { errors } from '@strapi/utils';
-import type { Core } from '@strapi/types';
+import path from 'node:path';
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  queryDb,
+  runInServer,
+  scaffoldContentType,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
+import { describeIfFeature, requireServerFeature } from '@strapi/tests-shared/vitest';
+
+import {
+  createAdminClient,
+  setupApp,
+  SUPER_ADMIN,
+  type Client,
+  type Method,
+  type TestApp,
+} from '../../helpers';
 
 /**
  * Every action on a release should appear in Audit Logs following the payload
@@ -21,35 +35,57 @@ import type { Core } from '@strapi/types';
  * Audit logs require the EE license, so the suite is skipped in CE.
  */
 
-const edition = process.env.STRAPI_DISABLE_EE === 'true' ? 'CE' : 'EE';
-
 const PRODUCT_UID = 'api::product.product';
 
-const productModel = {
-  kind: 'collectionType',
-  displayName: 'Product',
-  singularName: 'product',
-  pluralName: 'products',
-  draftAndPublish: true,
-  attributes: {
-    name: { type: 'string' },
-  },
+const actingAdmin = {
+  email: 'releases-audit-actor@test.com',
+  firstname: 'Releases',
+  lastname: 'Actor',
+  password: 'Password123',
+  roles: ['strapi-super-admin'],
 };
 
-describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
-  const builder = createTestBuilder();
-  let strapi: Core.Strapi;
-  let rq: Awaited<ReturnType<typeof createAuthRequest>>;
-  let utils: ReturnType<typeof createUtils>;
-  let actingAdminId: number;
-  // Publishing one of these documents throws, through a test-only document middleware
-  const documentIdsFailingToPublish = new Set<string>();
+let ctx: TestApp;
+const getServer = () => ctx?.server;
 
-  const actingAdmin = {
-    email: 'releases-audit-actor@test.com',
-    firstname: 'Releases',
-    lastname: 'Actor',
-    password: 'Password123',
+beforeAll(async () => {
+  ctx = await setupApp({
+    name: 'releases-audit-logs',
+    scaffold(app) {
+      scaffoldContentType(app, {
+        singularName: 'product',
+        pluralName: 'products',
+        displayName: 'Product',
+        draftAndPublish: true,
+        attributes: { name: { type: 'string' } },
+      });
+      scaffoldServerScript(app, path.join(__dirname, 'server/releases-audit-logs.js'));
+    },
+    seed: { adminUsers: [SUPER_ADMIN, actingAdmin] },
+  });
+});
+
+afterAll(stopAllServers);
+
+describeIfFeature('audit-logs', getServer, 'Releases in audit logs (api)', () => {
+  let admin: Client;
+  let actingAdminId: number;
+
+  const run = <T = unknown>(action: string, args?: Record<string, unknown>) =>
+    runInServer<T>(ctx.server, 'releases-audit-logs', action, args);
+
+  // The old suite's request helper: `{ url, method, body }` in, `{ statusCode, body }` out.
+  const rq = async ({
+    url,
+    method = 'GET',
+    body,
+  }: {
+    url: string;
+    method?: Method;
+    body?: unknown;
+  }) => {
+    const res = await admin.request(url, { method, body });
+    return { statusCode: res.status, body: res.body };
   };
 
   // What the stored actor snapshot of the acting admin has to look like
@@ -58,10 +94,29 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
     user: { id: actingAdminId, email: actingAdmin.email, name: 'Releases Actor' },
   });
 
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep = (ms: number) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+
+  // The payload fields the tests read; the rest is compared whole with `toEqual`.
+  type AuditPayload = Record<string, unknown> & {
+    origin: string;
+    resource: { type: string; id: number; name?: string };
+    details: Record<string, unknown> & {
+      changes: Record<string, { before: unknown; after: unknown }>;
+      entry: { contentType: string; documentId: string; locale: string | null };
+    };
+  };
+
+  type AuditLog = {
+    action: string;
+    payload: AuditPayload;
+    user: { id: number } | null;
+  };
 
   const findLogs = async (action: string) =>
-    strapi.db.query('admin::audit-log').findMany({
+    queryDb<AuditLog[]>(ctx.server, 'admin::audit-log', 'findMany', {
       where: { action },
       populate: ['user'],
       orderBy: { id: 'asc' },
@@ -94,10 +149,10 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
   };
 
   const clearAuditLogs = async () => {
-    await strapi.db.query('admin::audit-log').deleteMany();
+    await queryDb(ctx.server, 'admin::audit-log', 'deleteMany');
     // Drain a deferred write still in flight so it can't leak into the next test.
     await sleep(100);
-    await strapi.db.query('admin::audit-log').deleteMany();
+    await queryDb(ctx.server, 'admin::audit-log', 'deleteMany');
   };
 
   const createRelease = async (body: Record<string, unknown>) => {
@@ -131,54 +186,31 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
    * scheduled; firing it directly keeps these tests off the clock.
    */
   const runScheduledJob = async (releaseId: number) => {
-    const spec = strapi.cron.jobs.find(
-      (jobSpec: { name: string | null }) => jobSpec.name === `publishRelease_${releaseId}`
-    );
-    expect(spec).toBeDefined();
-    await spec.job.invoke();
+    const { found } = await run<{ found: boolean }>('invokeCronJob', {
+      name: `publishRelease_${releaseId}`,
+    });
+    expect(found).toBe(true);
   };
 
   beforeAll(async () => {
-    await builder.addContentType(productModel).build();
-    strapi = await createStrapiInstance();
+    await requireServerFeature(ctx.server, 'cms-content-releases');
 
     // A second admin performs the requests, so the actor assertions fail if the recorded
     // user is anyone else — including the default super admin.
-    utils = createUtils(strapi);
-    const superAdminRole = await utils.getSuperAdminRole();
-    const actor = await utils.createUser({ ...actingAdmin, roles: [superAdminRole.id] });
-    actingAdminId = actor.id;
+    actingAdminId = ctx.seeded.adminUsers.find(({ email }) => email === actingAdmin.email)!.id;
+    admin = await createAdminClient(ctx.server, actingAdmin);
 
-    rq = await createAuthRequest({ strapi, userInfo: actingAdmin });
-
-    strapi.cron.remove('content-releases::freezeOverdueReleases');
-
-    strapi.documents.use((ctx, next) => {
-      if (ctx.action === 'publish' && documentIdsFailingToPublish.has(ctx.params?.documentId)) {
-        throw new errors.ValidationError('Test-only publish failure');
-      }
-
-      return next();
-    });
-  });
-
-  afterAll(async () => {
-    await strapi.db.query('plugin::content-releases.release').deleteMany();
-    await strapi.db.query(PRODUCT_UID).deleteMany();
-    await clearAuditLogs();
-    // Remove the acting admin so reruns don't accumulate duplicates
-    await utils.deleteUserById(actingAdminId);
-    await strapi.destroy();
-    await builder.cleanup();
+    // Removes the overdue releases sweep, and makes the publishes of chosen documents fail
+    await run('setup');
   });
 
   beforeEach(async () => {
     // Releases are capped per license (3 pending by default), so each test starts
     // from an empty slate rather than accumulating them
-    await strapi.db.query('plugin::content-releases.release-action').deleteMany();
-    await strapi.db.query('plugin::content-releases.release').deleteMany();
+    await queryDb(ctx.server, 'plugin::content-releases.release-action', 'deleteMany');
+    await queryDb(ctx.server, 'plugin::content-releases.release', 'deleteMany');
     await clearAuditLogs();
-    documentIdsFailingToPublish.clear();
+    await run('clearPublishFailures');
   });
 
   describe('release', () => {
@@ -195,7 +227,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
         details: { isScheduled: false, releaseCondition: 'all_or_nothing' },
       });
       // The admin who made the request, not merely some admin
-      expect(log.user.id).toBe(actingAdminId);
+      expect(log.user?.id).toBe(actingAdminId);
     });
 
     it('records a name change with its previous value', async () => {
@@ -337,7 +369,11 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
       expect(res.statusCode).toBe(200);
 
       const log = await expectExactlyOneLog('release.delete');
-      expect(log.payload.resource).toEqual({ type: 'release', id: release.id, name: 'To delete' });
+      expect(log.payload.resource).toEqual({
+        type: 'release',
+        id: release.id,
+        name: 'To delete',
+      });
       // The two actions were removed along with the release, without their own entries
       await expectNoLog('release.entry.remove');
     });
@@ -375,7 +411,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
         method: 'POST',
         body: releaseAction(entry.documentId),
       });
-      documentIdsFailingToPublish.add(entry.documentId);
+      await run('failPublish', { documentId: entry.documentId });
       await clearAuditLogs();
 
       // The only entry fails to publish, so the run fails inside the publish service
@@ -392,7 +428,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
       // The error's name and nothing else from it: no message, no driver properties, and no
       // entry counts, since a failed run released nothing
       expect(log.payload.details).toEqual({ reason: 'ValidationError' });
-      expect(log.user.id).toBe(actingAdminId);
+      expect(log.user?.id).toBe(actingAdminId);
     });
 
     it('records an allow_partial run that left an entry out as partial, with what it released', async () => {
@@ -410,7 +446,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
           body: releaseAction(entry.documentId),
         });
       }
-      documentIdsFailingToPublish.add(failing.documentId);
+      await run('failPublish', { documentId: failing.documentId });
       await clearAuditLogs();
 
       const res = await rq({ url: `/content-releases/${release.id}/publish`, method: 'POST' });
@@ -455,29 +491,23 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
       });
       await clearAuditLogs();
       // The run records its entries' outcomes: failing that write loses the whole run
-      let armed = true;
-      const unsubscribe = strapi.db.lifecycles.subscribe({
-        models: ['plugin::content-releases.release-action'],
-        beforeUpdateMany() {
-          if (armed) {
-            armed = false;
-            throw new Error('Test-only write failure');
-          }
-        },
+      await run('failNextActionQuery', {
+        lifecycle: 'beforeUpdateMany',
+        message: 'Test-only write failure',
       });
 
       try {
         const res = await rq({ url: `/content-releases/${release.id}/publish`, method: 'POST' });
         expect(res.statusCode).toBe(500);
       } finally {
-        unsubscribe();
+        await run('stopFailingActionQueries');
       }
 
       await expectNoLog('release.trigger');
       expect(
-        await strapi.db
-          .query('plugin::content-releases.release')
-          .findOne({ where: { id: release.id } })
+        await queryDb(ctx.server, 'plugin::content-releases.release', 'findOne', {
+          where: { id: release.id },
+        })
       ).toMatchObject({ releasedAt: null });
     });
 
@@ -499,11 +529,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
         scheduledAt: inFuture(60),
       });
 
-      expect(
-        strapi.cron.jobs.some(
-          (jobSpec: { name: string | null }) => jobSpec.name === `publishRelease_${release.id}`
-        )
-      ).toBe(true);
+      expect(await run('hasCronJob', { name: `publishRelease_${release.id}` })).toBe(true);
     });
 
     it('records a publish run by the scheduler, with a system actor and no user', async () => {
@@ -526,14 +552,17 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
       // Who scheduled it is recorded here, which is what makes the userless publish
       // entry below traceable back to a person.
       const scheduleLog = await waitForLog('release.update');
-      expect(scheduleLog.user.id).toBe(actingAdminId);
+      expect(scheduleLog.user?.id).toBe(actingAdminId);
       expect(scheduleLog.payload.details.changes.scheduledAt.after).toBeTruthy();
 
       await runScheduledJob(release.id);
 
-      const publishedRelease = await strapi.db
-        .query('plugin::content-releases.release')
-        .findOne({ where: { id: release.id } });
+      const publishedRelease = await queryDb<{ releasedAt: string | null }>(
+        ctx.server,
+        'plugin::content-releases.release',
+        'findOne',
+        { where: { id: release.id } }
+      );
       expect(publishedRelease.releasedAt).toBeTruthy();
 
       const log = await waitForLog('release.trigger');
@@ -547,12 +576,19 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
       });
 
       // The publish ran in a system execution context, so the per-entry legacy
-      // events it fired are recorded too, with no user
-      const entryLog = (await findLogs('entry.publish')).find(
-        (entry: { payload: { origin: string } }) => entry.payload.origin === 'scheduler'
+      // events it fired are recorded too, with no user. Their rows land on their own, after the
+      // trigger's: wait for them too.
+      let entryLog: AuditLog | undefined;
+      await vi.waitFor(
+        async () => {
+          entryLog = (await findLogs('entry.publish')).find(
+            (entry) => entry.payload.origin === 'scheduler'
+          );
+          expect(entryLog).toBeDefined();
+        },
+        { timeout: 2000, interval: 50 }
       );
-      expect(entryLog).toBeDefined();
-      expect(entryLog.user).toBeNull();
+      expect(entryLog?.user).toBeNull();
     });
 
     it('records a failed scheduled publish with a system actor', async () => {
@@ -568,7 +604,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
         body: releaseAction(entry.documentId),
       });
       // The only entry fails to publish, so the run fails inside the publish service
-      documentIdsFailingToPublish.add(entry.documentId);
+      await run('failPublish', { documentId: entry.documentId });
       await clearAuditLogs();
 
       await expect(runScheduledJob(release.id)).rejects.toThrow();
@@ -596,13 +632,13 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
         method: 'POST',
         body: releaseAction(entry.documentId),
       });
-      await strapi.db.query('plugin::content-releases.release').update({
+      await queryDb(ctx.server, 'plugin::content-releases.release', 'update', {
         where: { id: release.id },
         data: { scheduledAt: new Date(Date.now() - 10 * 60_000) },
       });
       await clearAuditLogs();
 
-      await strapi.plugin('content-releases').service('scheduling').freezeOverdueReleases();
+      await run('freezeOverdueReleases');
 
       const log = await expectExactlyOneLog('release.trigger');
       expect(log.user).toBeNull();
@@ -621,13 +657,13 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
         timezone: 'Europe/Paris',
         scheduledAt: inFuture(60),
       });
-      await strapi.db.query('plugin::content-releases.release').update({
+      await queryDb(ctx.server, 'plugin::content-releases.release', 'update', {
         where: { id: release.id },
         data: { scheduledAt: new Date(Date.now() - 10 * 60_000) },
       });
       await clearAuditLogs();
 
-      await strapi.plugin('content-releases').service('scheduling').freezeOverdueReleases();
+      await run('freezeOverdueReleases');
 
       const log = await expectExactlyOneLog('release.trigger');
       expect(log.user).toBeNull();
@@ -641,18 +677,18 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
 
     it('records nothing when it freezes a release that failed before the upgrade', async () => {
       const release = await createRelease({ name: 'Failed before', timezone: 'Europe/Paris' });
-      await strapi.db.query('plugin::content-releases.release').update({
+      await queryDb(ctx.server, 'plugin::content-releases.release', 'update', {
         where: { id: release.id },
         data: { status: 'failed', scheduledAt: new Date(Date.now() - 10 * 60_000) },
       });
       await clearAuditLogs();
 
-      await strapi.plugin('content-releases').service('scheduling').freezeOverdueReleases();
+      await run('freezeOverdueReleases');
 
       expect(
-        await strapi.db
-          .query('plugin::content-releases.release')
-          .findOne({ where: { id: release.id } })
+        await queryDb(ctx.server, 'plugin::content-releases.release', 'findOne', {
+          where: { id: release.id },
+        })
       ).toMatchObject({ status: 'failed', failureReason: 'failed_before_upgrade' });
 
       await expectNoLog('release.trigger');
@@ -679,7 +715,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
       await rq({ url: `/content-releases/${release.id}/publish`, method: 'POST' });
 
       await sleep(400);
-      const logs = await strapi.db.query('admin::audit-log').findMany({});
+      const logs = await queryDb<AuditLog[]>(ctx.server, 'admin::audit-log', 'findMany', {});
       const releaseLogs = logs.filter((log: { action: string }) =>
         log.action.startsWith('release')
       );
@@ -737,7 +773,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
       const logs = await findLogs('release.entry.add');
 
       expect(logs).toHaveLength(3);
-      expect(logs.map((log: any) => log.payload.details.entry.documentId).sort()).toEqual(
+      expect(logs.map((log) => log.payload.details.entry.documentId).sort()).toEqual(
         entries.map((entry) => entry.documentId).sort()
       );
     });
@@ -919,10 +955,10 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
           body: releaseAction(entry.documentId),
         });
       }
-      documentIdsFailingToPublish.add(skipped.documentId);
+      await run('failPublish', { documentId: skipped.documentId });
       const res = await rq({ url: `/content-releases/${release.id}/publish`, method: 'POST' });
       expect(res.body.data.status).toBe('partial');
-      documentIdsFailingToPublish.delete(skipped.documentId);
+      await run('stopFailingPublish', { documentId: skipped.documentId });
       await waitForLog('release.trigger');
       await clearAuditLogs();
 
@@ -962,41 +998,29 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
     it('records nothing when the new release is rolled back', async () => {
       const { release } = await createPartialRelease();
       // The status update counts the new release's actions: failing it rolls everything back
-      let armed = true;
-      const unsubscribe = strapi.db.lifecycles.subscribe({
-        models: ['plugin::content-releases.release-action'],
-        beforeCount() {
-          if (armed) {
-            armed = false;
-            throw new Error('Test-only count failure');
-          }
-        },
+      await run('failNextActionQuery', {
+        lifecycle: 'beforeCount',
+        message: 'Test-only count failure',
       });
 
       try {
         const res = await createFromSkippedEntries(release.id);
         expect(res.statusCode).toBe(500);
       } finally {
-        unsubscribe();
+        await run('stopFailingActionQueries');
       }
 
       await expectNoLog('release.create');
       await expectNoLog('release.entry.add');
       expect(
-        await strapi.db
-          .query('plugin::content-releases.release')
-          .count({ where: { name: 'Second try' } })
+        await queryDb(ctx.server, 'plugin::content-releases.release', 'count', {
+          where: { name: 'Second try' },
+        })
       ).toBe(0);
     });
   });
 
   describe('release settings', () => {
-    beforeAll(async () => {
-      // Other suites can leave settings behind, and the first test expects none
-      const store = await strapi.store({ type: 'core', name: 'content-releases' });
-      await store.set({ key: 'settings', value: null });
-    });
-
     it('records a settings change with its previous value', async () => {
       const res = await rq({
         url: '/content-releases/settings',
@@ -1014,7 +1038,7 @@ describeOnCondition(edition === 'EE')('Releases in audit logs (api)', () => {
         resource: { type: 'release' },
         details: { changes: { defaultTimezone: { before: null, after: 'Europe/Paris' } } },
       });
-      expect(log.user.id).toBe(actingAdminId);
+      expect(log.user?.id).toBe(actingAdminId);
     });
 
     it('records nothing when the settings do not change', async () => {
