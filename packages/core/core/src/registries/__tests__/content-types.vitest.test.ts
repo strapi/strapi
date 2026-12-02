@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Core, Schema, Struct } from '@strapi/types';
 
 import type { ContentTypeDefinition } from '../../domain/content-type';
-import contentTypesRegistry from '../content-types';
+import contentTypesRegistry, {
+  DATABASE_ATTRIBUTE_KEYS,
+  DATABASE_CONTENT_TYPE_KEYS,
+} from '../content-types';
 import { markDatabaseModelsBuilt } from '../database-models';
 
 const createStrapi = (environment = 'development') =>
@@ -37,7 +40,7 @@ const lateAddWarning = (uid: string) =>
   `[strapi] Content type "${uid}" was registered after Strapi built the database models at the start of the bootstrap phase: the registry lists it, but the database does not know it, so Strapi creates no table for it and its queries throw "Model ${uid} not found". Register it from a register function.`;
 
 const lateExtendWarning = (uid: string) =>
-  `[strapi] Database schema change made by contentTypes.extend("${uid}") was registered after Strapi built the database models at the start of the bootstrap phase: the registry has the changed schema, but the database keeps the previous one, so Strapi applies none of the change to its tables, columns, indexes or foreign keys, and queries that rely on it fail. Register it from a register function.`;
+  `[strapi] Database model change made by contentTypes.extend("${uid}") was registered after Strapi built the database models at the start of the bootstrap phase: the registry has the changed schema, but the database keeps the model it took at init, so none of the change reaches its tables, columns, indexes, foreign keys, defaults or search. Register it from a register function.`;
 
 const setDescription = (schema: Struct.ContentTypeSchema) => {
   schema.info.description = 'Articles';
@@ -208,6 +211,58 @@ describe('Content types registry', () => {
       contentTypes.add('api::article', { article });
       markDatabaseModelsBuilt(strapi);
       contentTypes.extend('api::article.article', extendFn);
+
+      expect(strapi.log.warn).not.toHaveBeenCalled();
+    });
+
+    test.each(DATABASE_ATTRIBUTE_KEYS)(
+      'warns on an extend that sets the attribute key %s',
+      (key) => {
+        const strapi = createStrapi();
+        const contentTypes = contentTypesRegistry(strapi);
+
+        contentTypes.add('api::article', { article: definition('article') });
+        markDatabaseModelsBuilt(strapi);
+        contentTypes.extend('api::article.article', (schema) => {
+          Object.assign(schema.attributes.title, { [key]: `changed ${key}` });
+          return schema;
+        });
+
+        expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+        expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
+      }
+    );
+
+    test.each(DATABASE_CONTENT_TYPE_KEYS)(
+      'warns on an extend that sets the content type key %s',
+      (key) => {
+        const strapi = createStrapi();
+        const contentTypes = contentTypesRegistry(strapi);
+
+        contentTypes.add('api::article', { article: definition('article') });
+        markDatabaseModelsBuilt(strapi);
+        contentTypes.extend('api::article.article', (schema) => {
+          Object.assign(schema, { [key]: `changed ${key}` });
+          return schema;
+        });
+
+        expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+        expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
+      }
+    );
+
+    test('does not warn on an extend that keeps a default function', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+      const article = definition('article');
+      article.schema.attributes.slug = {
+        type: 'string',
+        default: () => 'slug',
+      } as Schema.Attribute.AnyAttribute;
+
+      contentTypes.add('api::article', { article });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', setDescription);
 
       expect(strapi.log.warn).not.toHaveBeenCalled();
     });
