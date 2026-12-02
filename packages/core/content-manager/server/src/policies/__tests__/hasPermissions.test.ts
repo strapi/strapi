@@ -10,38 +10,19 @@ const run = (model: string, can: jest.Mock) =>
   );
 
 describe('hasPermissions policy', () => {
-  beforeEach(() => {
-    global.strapi = {
-      contentTypes: {
-        'api::article.article': { uid: 'api::article.article' },
-        'plugin::users-permissions.role': {
-          uid: 'plugin::users-permissions.role',
-          pluginOptions: { 'content-manager': { visible: false } },
-        },
-      },
-    } as any;
-  });
-
-  test('authorizes a displayed content type the user can access', () => {
+  test('authorizes when the user holds the permission on the model', () => {
     const can = jest.fn(() => true);
 
     expect(run('api::article.article', can)).toBe(true);
     expect(can).toHaveBeenCalledWith(READ, 'api::article.article');
   });
 
-  test('refuses a displayed content type the user cannot access', () => {
+  test('refuses when the user does not hold the permission on the model', () => {
     expect(
       run(
         'api::article.article',
         jest.fn(() => false)
       )
     ).toBe(false);
-  });
-
-  test('refuses a hidden content type even when the user holds the permission', () => {
-    const can = jest.fn(() => true);
-
-    expect(run('plugin::users-permissions.role', can)).toBe(false);
-    expect(can).not.toHaveBeenCalled();
   });
 });

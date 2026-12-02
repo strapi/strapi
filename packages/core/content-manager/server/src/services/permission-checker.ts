@@ -4,6 +4,8 @@ import { isEmpty } from 'lodash';
 
 import type { Core, UID, Modules } from '@strapi/types';
 
+import { isHiddenContentType } from '../utils';
+
 export const ACTIONS = {
   read: 'plugin::content-manager.explorer.read',
   create: 'plugin::content-manager.explorer.create',
@@ -30,6 +32,10 @@ type Query = {
 const createPermissionChecker =
   (strapi: Core.Strapi) =>
   ({ userAbility, model }: { userAbility: Ability; model: string }) => {
+    // Hidden content types are registered as explorer.read subjects so relations can resolve
+    // their labels, but their documents stay unreachable through the Content Manager.
+    const isHidden = isHiddenContentType(strapi.getModel(model as UID.ContentType));
+
     const permissionsManager = strapi.service('admin::permission').createPermissionsManager({
       ability: userAbility,
       model,
@@ -42,6 +48,10 @@ const createPermissionChecker =
     };
 
     const can = (action: string, entity?: Entity, field?: string) => {
+      if (isHidden) {
+        return false;
+      }
+
       const subject = toSubject(entity);
       const aliases = actionProvider.unstable_aliases(action, model) as string[];
 
@@ -54,6 +64,10 @@ const createPermissionChecker =
     };
 
     const cannot = (action: string, entity?: Entity, field?: string) => {
+      if (isHidden) {
+        return true;
+      }
+
       const subject = toSubject(entity);
       const aliases = actionProvider.unstable_aliases(action, model) as string[];
 

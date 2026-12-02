@@ -1,7 +1,5 @@
 import type { Context } from 'koa';
-import type { UID } from '@strapi/types';
 import { policy } from '@strapi/utils';
-import { isHiddenContentType } from '../utils';
 import { validateHasPermissionsInput } from '../validation/policies/hasPermissions';
 
 const { createPolicy } = policy;
@@ -19,13 +17,7 @@ export default createPolicy({
       config;
 
     const { userAbility } = ctx.state;
-    const { model }: { model: UID.ContentType } = ctx.params;
-
-    // Hidden content types hold explorer.read so relations can resolve their labels,
-    // but their documents must not be reachable through the Content Manager routes.
-    if (isHiddenContentType(strapi.contentTypes[model])) {
-      return false;
-    }
+    const { model }: { model: string } = ctx.params;
 
     const isAuthorized = hasAtLeastOne
       ? actions.some((action) => userAbility.can(action, model))
