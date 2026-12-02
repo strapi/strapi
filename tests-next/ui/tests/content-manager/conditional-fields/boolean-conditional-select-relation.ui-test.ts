@@ -44,7 +44,9 @@ test.describe('Conditional Fields - Boolean-controlled conditional relation fiel
     await entry.save();
     await notifications.dismiss('Saved document');
 
-    // Verify the relation was saved
+    // Verify the relation was saved, from the server: a picked relation shows before the save
+    await page.reload();
+    await entry.waitFor('Luna');
     await expect(entry.relation('Whiskers')).toBeVisible();
   });
 

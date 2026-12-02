@@ -2,6 +2,9 @@ import { expect, test } from '../../../fixtures';
 import { Notifications } from '../../../components';
 import { EditViewPage, ListViewPage } from '../../../pages';
 
+// A saved dog's edit view: the create view navigates there after the first save.
+const DOG_EDIT_URL = /\/api::dog\.dog\/(?!create)[^/?]+/;
+
 test.describe('Conditional Fields - Enum-controlled conditional text fields and value are cleared when hidden', () => {
   test.use({ resetScope: 'test' });
 
@@ -37,6 +40,10 @@ test.describe('Conditional Fields - Enum-controlled conditional text fields and 
 
     // Wait for save notification
     await notifications.dismiss('Saved document');
+    // The first save of a new entry reloads the form on the entry's URL: a change made before that
+    // would be lost.
+    await expect(page).toHaveURL(DOG_EDIT_URL);
+    await entry.waitFor('Rucola');
 
     // Switch enum value back so favoriteToy field should reappear
     await entry.selectEnum('personality', 'playful');
@@ -53,12 +60,15 @@ test.describe('Conditional Fields - Enum-controlled conditional text fields and 
     // Wait for save notification
     await notifications.dismiss('Saved document');
 
-    // Verify the saved value persists
+    // Verify the saved value persists, from the server: the input still shows what was typed
+    await page.reload();
+    await entry.waitFor('Rucola');
     await expect(entry.textField('favoriteToy')).toHaveValue('kong');
   });
 
   // The legacy spec built the Link component and the article's `links` in the Content-Type
-  // Builder: they are in the ui schema (setup/schema/conditional-fields.ts).
+  // Builder: they are in the ui schema (the component in setup/schema/conditional-fields.ts, the
+  // attribute in setup/schema/content-types.ts).
   test('As a user I can publish an entry that has some hidden required conditional fields', async ({
     page,
   }) => {

@@ -2,6 +2,9 @@ import { expect, test } from '../../../fixtures';
 import { Notifications } from '../../../components';
 import { EditViewPage, ListViewPage } from '../../../pages';
 
+// A saved product's edit view: the create view navigates there after the first save.
+const PRODUCT_EDIT_URL = /\/api::product\.product\/(?!create)[^/?]+/;
+
 test.describe('Conditional Fields - Boolean-controlled conditional text fields', () => {
   test.use({ resetScope: 'test' });
 
@@ -28,6 +31,10 @@ test.describe('Conditional Fields - Boolean-controlled conditional text fields',
     await expect(entry.textField('sku')).toBeHidden();
     await entry.save();
     await new Notifications(page).dismiss('Saved document');
+    // The first save of a new entry reloads the form on the entry's URL: a click made before that
+    // would be lost.
+    await expect(page).toHaveURL(PRODUCT_EDIT_URL);
+    await entry.waitFor('T-shirt');
     await entry.checkbox('isAvailable').click();
     // The legacy spec read the input's textContent, which is always empty: its value is checked.
     await expect(entry.textField('sku')).toHaveValue('');

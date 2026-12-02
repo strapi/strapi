@@ -251,12 +251,14 @@ Components: `component-category.component`, `component-category.component-two`, 
 
 One component and one attribute the legacy app didn't have, built in the Content-Type Builder by
 the legacy conditional-fields spec: `navigation.link` (two required text fields, each shown for one
-value of its `target` enumeration) and the repeatable `links` of `article`, in
-[`setup/schema/conditional-fields.ts`](./setup/schema/conditional-fields.ts).
+value of its `target` enumeration), in
+[`setup/schema/conditional-fields.ts`](./setup/schema/conditional-fields.ts), and the repeatable
+`links` of `article`, in [`setup/schema/content-types.ts`](./setup/schema/content-types.ts).
 
 Left out: `condition` and the `single-type-*` types, which no CE spec uses. A migrated spec
-finds what it had in the legacy app, so a domain migration doesn't edit the schema. Add a
-content type only when a spec needs one the legacy app didn't have.
+finds what it had in the legacy app. Add a content type, component or attribute only when a
+migrated spec needs one the legacy app didn't have, such as one it built in the Content-Type
+Builder.
 
 **The base seed** ([`fixtures/base-seed.ts`](./fixtures/base-seed.ts), `BASE_SEED` from the
 fixtures) rebuilds the entries of the legacy `with-admin` data that the specs rely on:
