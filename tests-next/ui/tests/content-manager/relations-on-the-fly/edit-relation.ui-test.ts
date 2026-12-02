@@ -1,4 +1,5 @@
 import { BASE_SEED, expect, test } from '../../../fixtures';
+import { Notifications } from '../../../components';
 import { DraftRelationsDialog, EditViewPage, RelationField, RelationModal } from '../../../pages';
 
 import { WEST_HAM, openEntry, openShop, openWestHam } from './steps';
@@ -33,6 +34,9 @@ test.describe('Relations on the fly - Edit a Relation', () => {
     // Save the related document as draft
     await name.fill('Mr. Coach Beard');
     await modal.saveButton.click();
+    // The save has no other visible end: publishing before it lands publishes the old draft. The
+    // modal's overlay covers the notification's Close button, so it isn't dismissed.
+    await expect(new Notifications(page).get('Saved document')).toBeVisible();
     await expect(name).toHaveValue('Mr. Coach Beard');
     await expect(modal.status('draft')).toBeVisible();
 
