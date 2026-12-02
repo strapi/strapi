@@ -163,9 +163,8 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   await saved; // throws when the response isn't a success
   ```
 
-- **Content types**: tests use the content types of [`setup/schema.ts`](./setup/schema.ts),
-  written into the app by global setup before any server starts (the role specs need `article`
-  in the permission matrix). Add one there when a migrated spec needs it.
+- **Content types and data**: tests use the content types of the [schema](#the-schema-and-the-base-seed),
+  and start from an empty database unless they opt in to the base seed.
 
 ## Migrating a domain
 
@@ -209,7 +208,7 @@ Checklist for each migration PR:
    `tests/e2e/shard-weights.json` and any legacy helper only they used. When the whole domain
    goes, also remove it from `DOMAIN_WEIGHTS` in `tests/scripts/run-tests.js` and from examples
    that name it. The legacy runner lists its domains from the folders of `tests/e2e/tests`, so
-   no list needs editing; check it still starts (`yarn test:e2e --domains search -- --list`).
+   no list needs editing; check it still starts (`yarn test:e2e --domains admin -- --list`).
 3. **Runtime**: give the runtime of the migrated tests next to the legacy baseline (a local run
    of the legacy specs, or their `tests/e2e/shard-weights.json` CI weights). Run the legacy
    suite with its own `HOME` (`HOME=$PWD/.e2e-home`, keeping `PLAYWRIGHT_BROWSERS_PATH`):
@@ -217,6 +216,73 @@ Checklist for each migration PR:
    machine.
 4. **Check that each migrated test can fail**: break the step it checks (skip the save, the
    permission change) and see it fail on the assertion it exists for.
+
+## The schema and the base seed
+
+[`setup/schema.ts`](./setup/schema.ts) holds the content types and components of the ui app,
+written by global setup before any server starts, so the database snapshot and the default
+Editor and Author roles include them. They are those of the legacy test app
+(`tests/app-template`) that the CE domains use (search, admin, i18n, content-manager,
+media-library), with the same names, attributes and options (i18n localization, draft and
+publish), in [`setup/schema/content-types.ts`](./setup/schema/content-types.ts) and
+[`setup/schema/components.ts`](./setup/schema/components.ts):
+
+| Content type      | Kind       | Draft and publish | Localized |
+| ----------------- | ---------- | ----------------- | --------- |
+| `article`         | collection | yes               | yes       |
+| `author`          | collection | yes               | no        |
+| `cat`, `dog`      | collection | yes               | no        |
+| `category`        | collection | no                | yes       |
+| `complex`         | collection | no                | yes       |
+| `country`         | collection | no                | yes       |
+| `homepage`        | single     | yes               | yes       |
+| `match`           | collection | yes               | no        |
+| `product`         | collection | yes               | yes       |
+| `relation-lab`    | collection | yes               | no        |
+| `relation-target` | collection | yes               | no        |
+| `shop`            | single     | yes               | yes       |
+| `team`            | collection | yes               | yes       |
+| `unique`          | collection | yes               | yes       |
+| `upcoming-match`  | single     | yes               | no        |
+
+Components: `component-category.component`, `component-category.component-two`, `match.player`,
+`meta.seo`, `page-blocks.content-and-image`, `page-blocks.hero-image`,
+`page-blocks.product-carousel`, `product.variations`, `unique.all`, `unique.top-level`.
+
+Left out: `condition` and the `single-type-*` types, which no CE spec uses. A migrated spec
+finds what it had in the legacy app, so a domain migration doesn't edit the schema. Add a
+content type only when a spec needs one the legacy app didn't have.
+
+**The base seed** ([`fixtures/base-seed.ts`](./fixtures/base-seed.ts), `BASE_SEED` from the
+fixtures) rebuilds the entries of the legacy `with-admin` data that the specs rely on:
+
+- locales `fr`, `de` and `es` (`en` is the default locale of the app);
+- the 9 media files, from [`fixtures/media`](./fixtures/media) (`ted_lasso_profile.jpeg`…);
+- 3 authors with their profile pictures, 4 articles (2 `en`, 2 `fr`, each its own document as in
+  `with-admin`) with their authors, 3 products (the first with its image, SEO and variations),
+  the `en` shop with its dynamic zone, and the upcoming match. Every entry is a draft.
+
+A file opts in with its `seedPlan`; the others start from an empty database. It costs about 2 s
+per seed (9 uploads), so once per file with `file` scope, once per test with `test` scope:
+
+```ts
+import { BASE_SEED, test } from '../../fixtures';
+
+test.use({ seedPlan: BASE_SEED });
+// Or with data of its own on top, in the same seed:
+test.use({ seedPlan: { ...BASE_SEED, adminRoles: [{ name: 'Reviewer' }] } });
+
+test('opens an article', async ({ page, seeded }) => {
+  // Each entry and media file of the base seed has a `ref`.
+  const article = seeded.entries.find(({ ref }) => ref === 'article-west-ham');
+  // ...
+});
+```
+
+The base seed doesn't rebuild the admin users, roles and API tokens of `with-admin` (the app has
+its own, see [Roles](#roles)), its releases and review workflows (EE), its media folders, or its
+Content Manager view configuration (the app uses the default layouts). A spec that relies on one
+of these seeds it.
 
 ## The app
 

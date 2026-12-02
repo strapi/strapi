@@ -372,17 +372,20 @@ MCP emits its own server-side telemetry events (`didStartMcpServer`, `didUseMcpS
 
 ## Tests
 
-| Path                                                                                           | Covers                                                     |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `packages/core/core/src/services/mcp/__tests__/`                                               | Route registration, disabled skip, service integration     |
-| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                         | Bearer parsing, missing/invalid/valid token                |
-| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                    | Auth failure, timeouts, transport wiring                   |
-| `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries |
-| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                           |
-| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                           |
-| `tests/api/core/mcp/mcp-auth.test.api.ts`                                                      | End-to-end admin-token auth + `tools/list`                 |
-| `tests/api/core/mcp/mcp-content-manager-rbac.test.api.ts`                                      | RBAC on derived tools                                      |
-| `tests/api/core/mcp/mcp-content-manager-shaping.test.api.ts`                                   | Relation shaping, end to end                               |
+| Path                                                                                           | Covers                                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `packages/core/core/src/services/mcp/__tests__/`                                               | Route registration, disabled skip, service integration        |
+| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                         | Bearer parsing, missing/invalid/valid token                   |
+| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                    | Auth failure, timeouts, transport wiring                      |
+| `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries    |
+| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                              |
+| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                              |
+| `tests-next/api/tests/core/mcp/mcp-auth.api-test.ts`                                           | End-to-end admin-token auth + `tools/list`                    |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                           | RBAC on derived tools                                         |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                        | Relation shaping, end to end                                  |
+| `tests-next/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                    | Media Library tools: exposure, RBAC, read and write contracts |
+| `tests-next/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                               | `server.mcp.maxToolInputElements`                             |
+| `tests-next/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                     | Audit logs of MCP actions (Enterprise Edition)                |
 
 ## Alternatives
 

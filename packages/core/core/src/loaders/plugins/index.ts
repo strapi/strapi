@@ -15,7 +15,9 @@ interface Plugins {
   [key: string]: Plugin.LoadedPlugin;
 }
 
-const defaultPlugin = {
+// A factory, so that each plugin gets its own objects: a shared default would let a write
+// through one plugin (e.g. an extension adding a service) show up on every plugin that omits it
+const createDefaultPlugin = () => ({
   bootstrap() {},
   destroy() {},
   register() {},
@@ -28,7 +30,7 @@ const defaultPlugin = {
   policies: {},
   middlewares: {},
   contentTypes: {},
-};
+});
 
 const applyUserExtension = async (plugins: Plugins) => {
   const extensionsDir = strapi.dirs.dist.extensions;
@@ -130,6 +132,7 @@ export default async function loadPlugins(strapi: Core.Strapi) {
     }
 
     const pluginServer = loadConfigFile(serverEntrypointPath);
+    const defaultPlugin = createDefaultPlugin();
     plugins[pluginName] = {
       ...defaultPlugin,
       ...pluginServer,

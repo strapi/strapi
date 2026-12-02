@@ -78,8 +78,8 @@ describe('test plugin routes', () => {
     expect(Array.isArray(body.ee.features)).toBe(true);
   });
 
-  test('turns the admin rate limit on and off', async () => {
-    // The admin login rate limit allows 5 attempts per email, path and IP every 5 minutes.
+  test('turns the admin and Users & Permissions login rate limits on and off', async () => {
+    // The admin login allows 5 attempts per email, path and IP every 5 minutes.
     const failedLogins = async (email: string) => {
       const statuses: number[] = [];
       for (let i = 0; i < 8; i += 1) {
@@ -92,17 +92,36 @@ describe('test plugin routes', () => {
       }
       return statuses;
     };
+    // The Users & Permissions login allows 10 attempts per IP every minute.
+    const failedUserLogins = async () => {
+      const statuses: number[] = [];
+      for (let i = 0; i < 11; i += 1) {
+        const res = await fetch(`${server.url}/api/auth/local`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            identifier: 'nobody@tests.strapi.io',
+            password: 'wrong-password',
+          }),
+        });
+        statuses.push(res.status);
+      }
+      return statuses;
+    };
 
     // Off by default when the plugin loads.
     expect(await failedLogins('rate-limit-off@tests.strapi.io')).not.toContain(429);
+    expect(await failedUserLogins()).not.toContain(429);
 
     expect(await (await call(server, 'POST', '/rate-limit', { enabled: true })).json()).toEqual({
       enabled: true,
     });
     expect(await failedLogins('rate-limit-on@tests.strapi.io')).toContain(429);
+    expect(await failedUserLogins()).toContain(429);
 
     expect((await call(server, 'POST', '/rate-limit', { enabled: false })).status).toBe(200);
     expect(await failedLogins('rate-limit-off-again@tests.strapi.io')).not.toContain(429);
+    expect(await failedUserLogins()).not.toContain(429);
 
     expect((await call(server, 'POST', '/rate-limit', { enabled: 'yes' })).status).toBe(400);
   });
