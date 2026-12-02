@@ -304,7 +304,8 @@ EE domains:
   default workflow for the next file of the shared app have nothing to do with one app per file.
   So do the order dependencies between files.
 - **CI**: the api EE legs run on SQLite, Postgres and MySQL, like the legacy `[EE] API
-Integration` jobs, on pushes and local-branch PRs (the license secret).
+Integration` jobs, on pushes and local-branch PRs (the license secret). Each edition and
+  database runs in 3 jobs: Vitest splits the test files across them (`--shard`).
 
 Checklist for each migration PR:
 
