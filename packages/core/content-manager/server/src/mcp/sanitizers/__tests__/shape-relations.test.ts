@@ -459,7 +459,7 @@ describe('shapeRelationsForMcp with opt-in inlining', () => {
   // target permissionChecker.sanitizeOutput. Relations on the entry are left for the
   // outer traversal to stub.
   const inlineRelation = jest.fn(async (_targetUid: string, entry: Record<string, unknown>) => {
-    const { secret, ...rest } = entry;
+    const { secret: _secret, ...rest } = entry;
     return rest;
   });
 
@@ -588,7 +588,7 @@ describe('shapeRelationsForMcp — opt-in inlining', () => {
 
     // Resolver simulates the related type's permissionChecker: strips a non-readable field.
     const inlineRelation = jest.fn(async (_uid: string, entry: Record<string, unknown>) => {
-      const { email, ...rest } = entry;
+      const { email: _email, ...rest } = entry;
       return rest;
     });
 

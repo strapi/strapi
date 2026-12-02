@@ -93,7 +93,28 @@ describe('buildPopulateSchema', () => {
 
   it('accepts an object form with boolean and nested specs', () => {
     expect(
-      schema.safeParse({ author: true, tags: { fields: ['name'], sort: 'name:asc' } }).success
+      schema.safeParse({
+        author: true,
+        tags: { fields: ['name'], populate: { avatar: { fields: ['url'] } } },
+      }).success
+    ).toBe(true);
+  });
+
+  // The permission checker sanitizes nested filters/sort against the SOURCE type's fields,
+  // not the related type's, so they would let a caller probe related fields it cannot read.
+  it.each([
+    ['filters', { tags: { filters: { name: { $eq: 'x' } } } }],
+    ['sort', { tags: { sort: 'name:asc' } }],
+    ['nested filters', { tags: { populate: { avatar: { filters: { url: { $eq: 'x' } } } } } }],
+    ['nested sort', { tags: { populate: { avatar: { sort: ['url:asc'] } } } }],
+    ['filters in an "on" fragment', { tags: { on: { 'shared.hero': { filters: { a: 1 } } } } }],
+  ])('rejects %s in a nested populate spec', (_label, populate) => {
+    expect(schema.safeParse(populate).success).toBe(false);
+  });
+
+  it('accepts dynamic-zone "on" fragments with a nested populate', () => {
+    expect(
+      schema.safeParse({ tags: { on: { 'shared.hero': { populate: ['author'] } } } }).success
     ).toBe(true);
   });
 

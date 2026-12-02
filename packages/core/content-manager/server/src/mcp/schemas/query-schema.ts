@@ -70,14 +70,50 @@ export const buildFieldsSchema = (
 };
 
 /**
+ * Nested populate spec for one attribute: `{ fields?, populate?, on? }`, recursively.
+ *
+ * `filters` and `sort` are not accepted, at any depth: the permission checker sanitizes the
+ * query against the fields of the SOURCE content type, not of the related one, so a nested
+ * filter or sort on a related field would let a caller probe values its own read permission
+ * on the related type does not grant (through result membership or order). Top-level relation
+ * filters are cut for the same reason (see filters-schema.ts).
+ *
+ * The getter is memoized: zod's JSON Schema conversion calls it for every node that reaches
+ * the lazy, bypassing zod's own cache.
+ */
+let resolvedNestedPopulateSpec: z.ZodTypeAny | undefined;
+const nestedPopulateSpec: z.ZodTypeAny = z.lazy(() => {
+  if (resolvedNestedPopulateSpec !== undefined) {
+    return resolvedNestedPopulateSpec;
+  }
+
+  resolvedNestedPopulateSpec = z
+    .object({
+      fields: z.union([z.literal('*'), z.array(z.string())]).optional(),
+      populate: z
+        .union([
+          z.literal('*'),
+          z.array(z.string()),
+          z.record(z.string(), z.union([z.boolean(), nestedPopulateSpec])),
+        ])
+        .optional(),
+      // Dynamic-zone / morph fragments, one spec per component type.
+      on: z.record(z.string(), nestedPopulateSpec).optional(),
+    })
+    .strict();
+
+  return resolvedNestedPopulateSpec;
+});
+
+/**
  * Builds the `populate` Zod schema constrained to the model's populatable attributes
  * (relations, components, dynamic zones, media).
  *
  * Accepts (mirroring Strapi's entityService/documents `populate` parameter):
  *   - `"*"`     — populate every populatable attribute one level deep,
  *   - `string[]`— an explicit subset of populatable attribute names,
- *   - object    — `{ <attr>: true | { fields?, populate?, filters?, sort? } }` for
- *                 finer-grained control per attribute.
+ *   - object    — `{ <attr>: true | { fields?, populate?, on? } }` for finer-grained
+ *                 control per attribute (no nested `filters`/`sort`, see nestedPopulateSpec).
  *
  * Relations are inlined as full (RBAC-sanitized) entries as deep as the populate spec
  * asks — e.g. `{ author: { populate: ["avatar"] } }` inlines `author` and `author.avatar`.
@@ -97,28 +133,12 @@ export const buildPopulateSchema = (
 
   const keyEnum = z.enum(populatableKeys as [string, ...string[]]);
 
-  // Nested populate spec for a single attribute. Kept loose so callers can pass the
-  // standard Strapi nested query shape ({ fields, populate, filters, sort }); a nested
-  // `populate` drives inlining of that deeper relation (see buildInlinePathMatcher).
-  const nestedSpec = z
-    .object({
-      fields: z.union([z.literal('*'), z.array(z.string())]).optional(),
-      populate: z
-        .union([z.literal('*'), z.array(z.string()), z.record(z.string(), z.unknown())])
-        .optional(),
-      filters: z.record(z.string(), z.unknown()).optional(),
-      sort: z
-        .union([z.string(), z.array(z.string()), z.record(z.string(), z.unknown())])
-        .optional(),
-    })
-    .loose();
-
   // Per-key-optional object (a partial record) — constrains keys to populatable attrs while
   // still allowing any subset. A plain z.record with an enum key would require every key.
   const objectForm = z
     .object(
       Object.fromEntries(
-        populatableKeys.map((key) => [key, z.union([z.boolean(), nestedSpec]).optional()])
+        populatableKeys.map((key) => [key, z.union([z.boolean(), nestedPopulateSpec]).optional()])
       )
     )
     .strict();
@@ -128,7 +148,8 @@ export const buildPopulateSchema = (
     .optional()
     .describe(
       `Relations/components/media to populate. "*" for all one level deep, a subset ` +
-        `[${populatableKeys.join(', ')}], or an object { <attr>: true | { fields, populate, filters, sort } }. ` +
+        `[${populatableKeys.join(', ')}], or an object { <attr>: true | { fields, populate, on } }. ` +
+        `Nested "filters" and "sort" are not supported. ` +
         `Relations are inlined as full entries (each sanitized against the related type's own read ` +
         `permissions) as deep as the spec asks — e.g. { author: { populate: ["avatar"] } } inlines ` +
         `author and author.avatar. Relations not covered by the spec are returned as { documentId } stubs.`
@@ -188,7 +209,6 @@ export const buildInlinePathMatcher = (populate: unknown): InlinePathMatcher => 
     if (typeof node === 'object') {
       for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
         if (value === false || value === undefined || value === null) {
-          // eslint-disable-next-line no-continue
           continue;
         }
         const path = joinPath(prefix, key);

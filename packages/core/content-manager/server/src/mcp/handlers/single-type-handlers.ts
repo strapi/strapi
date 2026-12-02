@@ -9,7 +9,14 @@ import { MCP_NOT_FOUND_DOCUMENT } from './constants';
 import { isContentTypeLocalized } from '../permissions';
 import { shapeRelationsForMcp } from '../sanitizers/shape-relations';
 import { buildInlinePathMatcher } from '../schemas/query-schema';
-import { ok, sanitizeFormatShape, buildInlineOptions, composePopulate } from '../utils';
+import {
+  ok,
+  sanitizeFormatShape,
+  buildInlineOptions,
+  composePopulate,
+  trimToRequest,
+  withConditionPopulate,
+} from '../utils';
 
 type McpDocumentQuery = {
   populate?: unknown;
@@ -164,30 +171,45 @@ export const createSingleGetHandler =
       ...(fields !== undefined && { fields }),
       ...(populateArg !== undefined && { populate: populateArg }),
     });
+    const { fields: sanitizedFields, ...queryWithoutFields } = permissionQuery as {
+      fields?: unknown;
+    } & Record<string, unknown>;
     const sanitizedPopulate = (permissionQuery as { populate?: unknown }).populate;
     const localizationsOverride = getPopulateForLocalizations(typedUid);
+    const { attributes } = strapi.getModel(typedUid);
     const { locale: resolvedLocale, status: resolvedStatus } = await getDocumentLocaleAndStatus(
       { locale, status },
       uid
     );
 
-    // Explicit populate → forward the sanitized shape as-is (composed only with the
-    // localizations override). Otherwise keep the legacy infinite-depth auto-populate.
-    // Inlining is opt-in, off the sanitized populate.
-    const populate =
+    // Explicit populate → forward the sanitized shape (composed with the localizations
+    // override, and with the relations the permission conditions read, such as `createdBy`
+    // for `admin::is-creator`). Otherwise keep the legacy infinite-depth auto-populate, which
+    // loads those relations already. Inlining is opt-in, off the sanitized populate.
+    const { populate, conditionKeys } =
       populateArg !== undefined
-        ? composePopulate(sanitizedPopulate, localizationsOverride)
-        : await getService('populate-builder')(typedUid)
-            .populateFromQuery(permissionQuery)
-            .populateDeep(Infinity)
-            .withPopulateOverride(localizationsOverride)
-            .build();
+        ? await withConditionPopulate(
+            typedUid,
+            attributes,
+            permissionQuery,
+            composePopulate(sanitizedPopulate, localizationsOverride)
+          )
+        : {
+            populate: await getService('populate-builder')(typedUid)
+              .populateFromQuery(permissionQuery)
+              .populateDeep(Infinity)
+              .withPopulateOverride(localizationsOverride)
+              .build(),
+            conditionKeys: [],
+          };
 
     const inlineMatcher = buildInlinePathMatcher(sanitizedPopulate ?? populateArg);
     const inlineOptions = buildInlineOptions(inlineMatcher, context);
 
+    // `fields` is not forwarded: the permission conditions and the status computation read
+    // fields the caller may not ask for. The projection is applied after both, below.
     const versionFindQuery: McpDocumentQuery = {
-      ...permissionQuery,
+      ...queryWithoutFields,
       populate,
       locale: resolvedLocale,
       status: resolvedStatus,
@@ -233,7 +255,14 @@ export const createSingleGetHandler =
       inlineOptions
     );
 
-    return ok(result as Record<string, unknown>);
+    return ok({
+      ...result,
+      data: trimToRequest(result.data as Record<string, unknown>, {
+        attributes,
+        fields: sanitizedFields,
+        conditionKeys,
+      }),
+    });
   };
 
 /**

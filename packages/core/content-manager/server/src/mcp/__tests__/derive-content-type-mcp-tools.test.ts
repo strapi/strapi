@@ -3040,19 +3040,104 @@ describe('read tools: fields / populate wiring', () => {
     expect(getBuilder().populateDeep).toHaveBeenCalledWith(1);
   });
 
-  it('get_ forwards the sanitized fields shape into findOne', async () => {
-    mockDocumentManager.findOne.mockResolvedValueOnce({ documentId: 'doc-1' });
+  // `getModel` must return the attributes: the read handlers trim the output against them.
+  const strapiWithModel = {
+    ...strapiForTest,
+    getModel: jest.fn(() => ({
+      uid,
+      attributes: {
+        ...relationAttributes,
+        secret: { type: 'string' },
+        createdAt: { type: 'datetime' },
+        updatedAt: { type: 'datetime' },
+        publishedAt: { type: 'datetime' },
+      },
+    })),
+  } as unknown as Core.Strapi;
+
+  const storedVersion = {
+    id: 1,
+    documentId: 'doc-1',
+    locale: 'en',
+    title: 'Title',
+    secret: 'readable but not requested',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    publishedAt: null,
+  };
+
+  it('get_ fetches every field, then returns only the requested ones', async () => {
+    mockDocumentManager.findOne.mockResolvedValueOnce({ ...storedVersion });
     const tools = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [model]);
     const getTool = tools.find((t) => t.name === 'get_article')!;
-    const handler = getTool.createHandler(strapiForTest, context);
-    await handler({ args: { documentId: 'doc-1', fields: ['title'] }, extra: mockExtra });
+    const handler = getTool.createHandler(strapiWithModel, context);
+    const response = await handler({
+      args: { documentId: 'doc-1', fields: ['title'] },
+      extra: mockExtra,
+    });
 
-    // Previously `fields` was sanitized but never reached the findOne options.
+    // The permission conditions and the status computation read fields the caller may not
+    // request (createdBy, publishedAt, updatedAt…), so `fields` is applied after both.
+    expect(mockDocumentManager.findOne.mock.calls.at(-1)?.[2]).not.toHaveProperty('fields');
+    expect(response.structuredContent?.data).toEqual({
+      id: 1,
+      documentId: 'doc-1',
+      title: 'Title',
+    });
+  });
+
+  it('get_ loads what the permission conditions read when populate is explicit, then strips it', async () => {
+    // `populateFromQuery(permissionQuery)` turns the condition filters into populate.
+    getBuilder().build.mockResolvedValueOnce({ createdBy: { populate: { roles: {} } } });
+    mockDocumentManager.findOne.mockResolvedValueOnce({
+      ...storedVersion,
+      author: { documentId: 'author-1' },
+      createdBy: { id: 7, roles: [{ id: 1 }] },
+    });
+    const tools = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [model]);
+    const getTool = tools.find((t) => t.name === 'get_article')!;
+    const handler = getTool.createHandler(strapiWithModel, context);
+    const response = await handler({
+      args: { documentId: 'doc-1', populate: ['author'] },
+      extra: mockExtra,
+    });
+
     expect(mockDocumentManager.findOne).toHaveBeenCalledWith(
       'doc-1',
       uid,
-      expect.objectContaining({ fields: ['title'] })
+      expect.objectContaining({
+        populate: { createdBy: { populate: { roles: {} } }, author: true },
+      })
     );
+    // The entity check ran on the version WITH createdBy loaded.
+    expect(mockPermissionChecker.cannot.read).toHaveBeenCalledWith(
+      expect.objectContaining({ createdBy: { id: 7, roles: [{ id: 1 }] } })
+    );
+    // createdBy was only needed by the check: the response matches the request.
+    expect(response.structuredContent?.data).not.toHaveProperty('createdBy');
+    expect(response.structuredContent?.data).toHaveProperty('author');
+  });
+
+  it('list_ fetches the status fields with an explicit fields list, then strips them', async () => {
+    mockDocumentManager.findPage.mockResolvedValueOnce({
+      results: [{ ...storedVersion }],
+      pagination: {},
+    });
+    const tools = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [model]);
+    const listTool = tools.find((t) => t.name === 'list_article')!;
+    const handler = listTool.createHandler(strapiWithModel, context);
+    const response = await handler({ args: { fields: ['title'] }, extra: mockExtra });
+
+    const findPageQuery = mockDocumentManager.findPage.mock.calls.at(-1)?.[0] as
+      { fields: string[] } | undefined;
+    const fields = findPageQuery?.fields;
+    expect(fields).toEqual(
+      expect.arrayContaining(['title', 'documentId', 'locale', 'publishedAt', 'updatedAt'])
+    );
+
+    const results = response.structuredContent?.results as
+      Array<Record<string, unknown>> | undefined;
+    expect(results?.[0]).toEqual({ id: 1, documentId: 'doc-1', title: 'Title', status: 'draft' });
   });
 
   it('get_ forwards the sanitized explicit populate shape unchanged to findOne', async () => {

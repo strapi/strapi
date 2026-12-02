@@ -303,8 +303,7 @@ describe('MCP content-manager CRUD RBAC (api)', () => {
     });
     expect(payloadResponse.result?.isError).not.toBe(true);
     const payloadData = payloadResponse.result?.structuredContent?.data as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
     expect(payloadData?.payload).toEqual({ role: 'admin', flags: ['a', 'b'] });
 
     const bodyResponse = await mcp.callTool(token.accessKey, `get_${SLUG}`, {
@@ -313,8 +312,7 @@ describe('MCP content-manager CRUD RBAC (api)', () => {
     });
     expect(bodyResponse.result?.isError).not.toBe(true);
     const bodyData = bodyResponse.result?.structuredContent?.data as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
     expect(bodyData?.body).toEqual([
       { type: 'paragraph', children: [{ type: 'text', text: 'Hello' }] },
     ]);

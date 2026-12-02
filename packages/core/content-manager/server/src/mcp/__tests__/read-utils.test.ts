@@ -53,7 +53,7 @@ describe('createInlineRelationResolver', () => {
 
   it('sanitizes and returns the entry when readable', async () => {
     const sanitizeOutput = jest.fn(async (doc: Record<string, unknown>) => {
-      const { secret, ...rest } = doc;
+      const { secret: _secret, ...rest } = doc;
       return rest;
     });
     mockPermissionCheckerCreate.mockReturnValue({

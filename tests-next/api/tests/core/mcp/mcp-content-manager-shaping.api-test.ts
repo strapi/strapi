@@ -184,11 +184,12 @@ describe('MCP content-manager relation shaping (api)', () => {
     subject: string,
     // null → all fields permitted (admin "all fields" semantics)
     fields: string[] | null,
-    locales?: string[]
+    locales?: string[],
+    conditions: string[] = []
   ): AdminPermission => ({
     action: CM_READ_ACTION,
     subject,
-    conditions: [],
+    conditions,
     properties: { fields, ...(locales !== undefined ? { locales } : {}) },
   });
 
@@ -539,7 +540,7 @@ describe('MCP content-manager relation shaping (api)', () => {
 
   describe('nested relation filters are rejected (scope cut)', () => {
     test('filtering on a related entry field is rejected by input validation', async () => {
-      const { target1 } = await seedSourceWithRelations();
+      await seedSourceWithRelations();
 
       const token = await createSourceReadToken();
       await mcp.initializeSession(token.accessKey);
@@ -635,6 +636,162 @@ describe('MCP content-manager relation shaping (api)', () => {
       const blocks = data.blocks as Array<Record<string, unknown>>;
       expect(blocks).toHaveLength(1);
       expect(blocks[0]).not.toHaveProperty('author');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Explicit populate / fields vs. permission conditions and status
+  // ---------------------------------------------------------------------------
+
+  describe('explicit populate and fields keep the permission check and status intact', () => {
+    const IS_CREATOR = 'admin::is-creator';
+
+    const getAdminId = async () => {
+      const res = await rq.get('/admin/users/me');
+      expect(res.status).toBe(200);
+      return res.body.data.id as number;
+    };
+
+    const setCreator = (documentId: string, adminId: number) =>
+      queryDb(ctx.server, SOURCE_UID, 'update', {
+        where: { documentId },
+        data: { createdBy: adminId },
+      });
+
+    test('get tool lets an is-creator grant read its own document with an explicit populate', async () => {
+      const { source, target1 } = await seedSourceWithRelations();
+      await setCreator(source.documentId, await getAdminId());
+
+      const token = await createAdminToken([
+        readPermission(SOURCE_UID, null, undefined, [IS_CREATOR]),
+        readPermission(TARGET_UID, ['name']),
+      ]);
+      await mcp.initializeSession(token.accessKey);
+
+      // Previously: explicit populate skipped the populate-builder, so `createdBy` was not
+      // loaded and the is-creator condition denied the creator its own document.
+      for (const args of [
+        { populate: ['oneTarget'] },
+        { populate: ['oneTarget'], fields: ['name'] },
+        { populate: { oneTarget: { fields: ['name'] } } },
+      ]) {
+        const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+          documentId: source.documentId,
+          ...args,
+        });
+
+        expectSuccessfulToolCall(response);
+        const data = response.result?.structuredContent?.data as Record<string, unknown>;
+        expect(data.oneTarget).toMatchObject({ documentId: target1.documentId, name: 'Target 1' });
+        // createdBy was loaded for the check only: the response matches the request.
+        expect(data).not.toHaveProperty('createdBy');
+      }
+    });
+
+    test('get tool still denies an is-creator grant a document it did not create', async () => {
+      // Created without a creator: the is-creator condition cannot match.
+      const { source } = await seedSourceWithRelations();
+
+      const token = await createAdminToken([
+        readPermission(SOURCE_UID, null, undefined, [IS_CREATOR]),
+        readPermission(TARGET_UID, ['name']),
+      ]);
+      await mcp.initializeSession(token.accessKey);
+
+      const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+        documentId: source.documentId,
+        populate: ['oneTarget'],
+      });
+
+      expect(response.result?.isError).toBe(true);
+      expect(JSON.stringify(response.result)).not.toContain('Target 1');
+    });
+
+    test('fields keeps the computed status of a published, then edited document', async () => {
+      const localized = (
+        method: 'create' | 'update' | 'publish',
+        params: Record<string, unknown>
+      ) => documents<Document>(ctx.server, LOCALIZED_UID, method, params);
+
+      const document = await localized('create', { data: { title: 'v1' }, locale: 'en' });
+      await localized('publish', { documentId: document.documentId, locale: 'en' });
+      // Status 'modified' relies on draft.updatedAt > published.updatedAt — make the gap unambiguous.
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      await localized('update', {
+        documentId: document.documentId,
+        locale: 'en',
+        data: { title: 'v2' },
+      });
+
+      const token = await createAdminToken([readPermission(LOCALIZED_UID, ['title'], ['en'])]);
+      await mcp.initializeSession(token.accessKey);
+
+      // Previously: `fields: ['title']` dropped publishedAt/updatedAt from the fetched rows, so
+      // the status computation treated the document as a draft.
+      const listResponse = await mcp.callTool(token.accessKey, 'list_mcp-shape-localized', {
+        locale: 'en',
+        fields: ['title'],
+      });
+      expectSuccessfulToolCall(listResponse);
+      const results = listResponse.result?.structuredContent?.results as Array<
+        Record<string, unknown>
+      >;
+      const listed = results.find((entry) => entry.documentId === document.documentId);
+      expect(listed).toMatchObject({ title: 'v2', status: 'modified' });
+      // Fetched for the status only: not part of the requested projection.
+      expect(listed).not.toHaveProperty('publishedAt');
+      expect(listed).not.toHaveProperty('updatedAt');
+
+      const getResponse = await mcp.callTool(token.accessKey, 'get_mcp-shape-localized', {
+        documentId: document.documentId,
+        locale: 'en',
+        fields: ['title'],
+      });
+      expectSuccessfulToolCall(getResponse);
+      const structured = getResponse.result?.structuredContent as
+        | {
+            data: Record<string, unknown>;
+            meta: { availableStatus: Array<Record<string, unknown>> };
+          }
+        | undefined;
+      expect(structured).toBeDefined();
+      const { data, meta } = structured!;
+      expect(data).toMatchObject({ title: 'v2', status: 'modified' });
+      expect(data).not.toHaveProperty('publishedAt');
+      expect(data).not.toHaveProperty('updatedAt');
+      // The other version is the published row, not a second draft.
+      expect(meta.availableStatus[0].publishedAt).not.toBeNull();
+    });
+
+    test('nested populate filters and sort are rejected for a field the role cannot read', async () => {
+      const { source } = await seedSourceWithRelations();
+
+      // The role can read the target's `name`, but not its `secret`.
+      const token = await createSourceReadToken();
+      await mcp.initializeSession(token.accessKey);
+
+      // Previously: nested filters/sort were checked against the SOURCE type's fields, so
+      // they could probe the target's `secret` through result membership or order.
+      for (const populate of [
+        { oneTarget: { filters: { secret: { $eq: 'SECRET-target-1' } } } },
+        { manyTargets: { sort: ['secret:asc'] } },
+        // Deeper: a dynamic-zone fragment's relation to the same target type.
+        {
+          blocks: {
+            on: { [HERO_UID]: { populate: { author: { filters: { secret: { $null: false } } } } } },
+          },
+        },
+      ]) {
+        const response = await mcp.callTool(token.accessKey, 'get_mcp-shape-source', {
+          documentId: source.documentId,
+          populate,
+        });
+
+        expect(response.result?.isError).toBe(true);
+        expect(JSON.stringify(response.result)).not.toContain('SECRET-');
+      }
     });
   });
 });

@@ -94,20 +94,17 @@ const buildNestedTargetFilter = (
 
   for (const [key, attr] of Object.entries(attributes)) {
     if ((attr as { private?: boolean }).private === true || key === 'id') {
-      // eslint-disable-next-line no-continue
       continue;
     }
 
     if (getScalarAttributeKeys({ [key]: attr } as Struct.SchemaAttributes).length === 1) {
       fieldShapes[key] = buildScalarFieldFilter(attr).optional();
-      // eslint-disable-next-line no-continue
       continue;
     }
 
     if (attr.type === 'component' && (attr as { component?: string }).component !== undefined) {
       const componentUid = (attr as { component: string }).component;
       if (visited.has(componentUid) === true) {
-        // eslint-disable-next-line no-continue
         continue;
       }
       const component = getModel(componentUid);
@@ -161,7 +158,6 @@ export const buildFiltersSchema = (
   if (getModel !== undefined) {
     for (const [key, attr] of Object.entries(attributes)) {
       if ((attr as { private?: boolean }).private === true) {
-        // eslint-disable-next-line no-continue
         continue;
       }
       if (
@@ -169,7 +165,6 @@ export const buildFiltersSchema = (
         permittedFields !== undefined &&
         permittedFields.has(key) === false
       ) {
-        // eslint-disable-next-line no-continue
         continue;
       }
 

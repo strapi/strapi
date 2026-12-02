@@ -1,3 +1,4 @@
+import { omit } from 'lodash';
 import { traverseEntity } from '@strapi/utils';
 import type { UID } from '@strapi/types';
 
@@ -181,8 +182,7 @@ const createShapeVisitor =
         // must match, since the output schema declares `locale` as string-or-absent, not
         // string-or-null.
         if ('locale' in sanitized && typeof sanitized.locale !== 'string') {
-          const { locale, ...rest } = sanitized;
-          return rest;
+          return omit(sanitized, 'locale');
         }
         return sanitized;
       };
@@ -192,19 +192,16 @@ const createShapeVisitor =
         const inlined = (await Promise.all(arr.map(inlineEntry))).filter(
           (v) => v !== undefined && v !== null
         );
-        // @ts-expect-error — inlined entries are plain records; traverseEntity Data allows unknown
         set(key, inlined);
         return;
       }
 
       const single = Array.isArray(value) ? value[0] : value;
       const inlined = (await inlineEntry(single)) ?? null;
-      // @ts-expect-error — inlined entry is a plain record or null; traverseEntity Data allows unknown
       set(key, inlined);
       return;
     }
 
-    // @ts-expect-error — reduceToIdentity returns a narrower type; traverseEntity Data allows unknown
     set(key, reduceToIdentity(relAttr, value));
   };
 

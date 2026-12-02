@@ -14,7 +14,15 @@ import {
 import { isContentTypeLocalized } from '../permissions';
 import { shapeRelationsForMcp } from '../sanitizers/shape-relations';
 import { buildInlinePathMatcher } from '../schemas/query-schema';
-import { ok, sanitizeFormatShape, buildInlineOptions, composePopulate } from '../utils';
+import {
+  ok,
+  sanitizeFormatShape,
+  buildInlineOptions,
+  composePopulate,
+  trimToRequest,
+  withConditionPopulate,
+  withMetadataFields,
+} from '../utils';
 
 type McpDocumentQuery = {
   populate?: unknown;
@@ -100,6 +108,7 @@ export const createCollectionListHandler =
     };
 
     const permissionQuery = await permissionChecker.sanitizedQuery.read(query);
+    const sanitizedFields = (permissionQuery as { fields?: unknown }).fields;
     const sanitizedPopulate = (permissionQuery as { populate?: unknown }).populate;
     const localizationsOverride = getPopulateForLocalizations(uid);
 
@@ -126,6 +135,9 @@ export const createCollectionListHandler =
 
     const findPageQuery: McpDocumentQuery = {
       ...permissionQuery,
+      // The status computation reads publishedAt/updatedAt: fetch them even when `fields`
+      // leaves them out, and strip them again below.
+      ...(sanitizedFields !== undefined && { fields: withMetadataFields(sanitizedFields) }),
       populate,
       locale: resolvedLocale,
       status: resolvedStatus,
@@ -135,7 +147,8 @@ export const createCollectionListHandler =
       uid
     );
 
-    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(strapi.getModel(uid));
+    const model = strapi.getModel(uid);
+    const hasDraftAndPublish = contentTypes.hasDraftAndPublish(model);
     const statusByDocumentId = hasDraftAndPublish
       ? indexByDocumentId(await documentMetadata.getManyAvailableStatus(uid, documents))
       : new Map();
@@ -153,6 +166,8 @@ export const createCollectionListHandler =
       asyncPipe.pipe(
         (doc: unknown) => permissionChecker.sanitizeOutput(doc),
         setStatus,
+        (doc: Record<string, unknown>) =>
+          trimToRequest(doc, { attributes: model.attributes, fields: sanitizedFields }),
         (doc: Record<string, unknown>) => shapeRelationsForMcp(uid, doc, inlineOptions)
       )
     );
@@ -166,7 +181,7 @@ export const createCollectionListHandler =
  */
 export const createCollectionGetHandler =
   (uid: UID.CollectionType) =>
-  (_strapi: Core.Strapi, context: Modules.MCP.McpHandlerContext) =>
+  (strapi: Core.Strapi, context: Modules.MCP.McpHandlerContext) =>
   async ({
     args,
   }: {
@@ -174,6 +189,7 @@ export const createCollectionGetHandler =
   }): Promise<Modules.MCP.McpToolHandlerReturn> => {
     const { userAbility } = context;
     const { documentId, locale, status, fields, populate: populateArg } = args as CollectionGetArgs;
+    const { attributes } = strapi.getModel(uid);
 
     const documentManager = getService('document-manager');
     const permissionChecker = getService('permission-checker').create({ userAbility, model: uid });
@@ -192,17 +208,26 @@ export const createCollectionGetHandler =
     const sanitizedPopulate = (permissionQuery as { populate?: unknown }).populate;
     const localizationsOverride = getPopulateForLocalizations(uid);
 
-    // Explicit populate → forward the sanitized shape as-is (composed only with the
-    // localizations override). Otherwise keep the legacy infinite-depth auto-populate.
-    // Inlining is opt-in, off the sanitized populate.
-    const populate =
+    // Explicit populate → forward the sanitized shape (composed with the localizations
+    // override, and with the relations the permission conditions read, such as `createdBy`
+    // for `admin::is-creator`). Otherwise keep the legacy infinite-depth auto-populate, which
+    // loads those relations already. Inlining is opt-in, off the sanitized populate.
+    const { populate, conditionKeys } =
       populateArg !== undefined
-        ? composePopulate(sanitizedPopulate, localizationsOverride)
-        : await getService('populate-builder')(uid)
-            .populateFromQuery(permissionQuery)
-            .populateDeep(Infinity)
-            .withPopulateOverride(localizationsOverride)
-            .build();
+        ? await withConditionPopulate(
+            uid,
+            attributes,
+            permissionQuery,
+            composePopulate(sanitizedPopulate, localizationsOverride)
+          )
+        : {
+            populate: await getService('populate-builder')(uid)
+              .populateFromQuery(permissionQuery)
+              .populateDeep(Infinity)
+              .withPopulateOverride(localizationsOverride)
+              .build(),
+            conditionKeys: [],
+          };
 
     const inlineMatcher = buildInlinePathMatcher(sanitizedPopulate ?? populateArg);
     const inlineOptions = buildInlineOptions(inlineMatcher, context);
@@ -212,8 +237,9 @@ export const createCollectionGetHandler =
       uid
     );
 
+    // `fields` is not forwarded: the permission conditions and the status computation read
+    // fields the caller may not ask for. The projection is applied after both, below.
     const version = await documentManager.findOne(documentId, uid, {
-      ...(sanitizedFields !== undefined && { fields: sanitizedFields }),
       populate,
       locale: resolvedLocale,
       status: resolvedStatus,
@@ -249,7 +275,14 @@ export const createCollectionGetHandler =
       inlineOptions
     );
 
-    return ok(result as Record<string, unknown>);
+    return ok({
+      ...result,
+      data: trimToRequest(result.data as Record<string, unknown>, {
+        attributes,
+        fields: sanitizedFields,
+        conditionKeys,
+      }),
+    });
   };
 
 /**
