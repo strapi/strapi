@@ -32,4 +32,28 @@ describe('Registries provider', () => {
 
     expect(strapi.log.warn).toHaveBeenCalledTimes(1);
   });
+
+  test('gives the content types registry the app, so a late content type warns on its log', () => {
+    const strapi = createStrapi();
+    // createContentType reads the global app for the experimental firstPublishedAt flag
+    vi.stubGlobal('strapi', strapi);
+
+    registriesProvider.init?.(strapi);
+    markDatabaseModelsBuilt(strapi);
+    strapi.get('content-types').add('api::article', {
+      article: {
+        schema: {
+          kind: 'collectionType',
+          collectionName: 'articles',
+          info: { singularName: 'article', pluralName: 'articles', displayName: 'article' },
+          attributes: {},
+        },
+        actions: {},
+        lifecycles: {},
+      },
+    });
+    vi.unstubAllGlobals();
+
+    expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+  });
 });

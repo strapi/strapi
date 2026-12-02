@@ -1,4 +1,4 @@
-import { cloneDeepWith, has, isEqual, isUndefined, mapValues, omitBy, pick, pickBy } from 'lodash';
+import { cloneDeep, has, isEqual, isUndefined, mapValues, omitBy, pick, pickBy } from 'lodash';
 import type { Core, UID, Struct } from '@strapi/types';
 import { createContentType, ContentTypeDefinition } from '../domain/content-type';
 import { warnLateRegistration } from '../utils/late-registration';
@@ -53,8 +53,10 @@ export const DATABASE_ATTRIBUTE_KEYS = [
 ];
 
 /**
- * The content type keys that the database model reads (see `transformContentTypesToModels`),
- * apart from `uid` and `lifecycles`: lifecycles are no schema, and the uid cannot change.
+ * The content type keys that the database reads, from the copy of the models it takes at
+ * `db.init` (see `transformContentTypesToModels` and `metadata.loadModels`), apart from `uid`,
+ * which cannot change. `lifecycles` is in: the model carries them, so lifecycles set late never
+ * run.
  */
 export const DATABASE_CONTENT_TYPE_KEYS = [
   'collectionName',
@@ -62,6 +64,7 @@ export const DATABASE_CONTENT_TYPE_KEYS = [
   'modelType',
   'indexes',
   'foreignKeys',
+  'lifecycles',
 ];
 
 /**
@@ -80,15 +83,11 @@ const databaseShapeOf = (contentType: Struct.ContentTypeSchema) => ({
   ),
 });
 
-/**
- * Deep-clones the shape, keeping functions (such as a `default` function) as they are:
- * `cloneDeep` turns them into `{}`, which would never equal the function again.
- */
-const snapshotOf = (shape: ReturnType<typeof databaseShapeOf>) =>
-  cloneDeepWith(shape, (value) => (typeof value === 'function' ? value : undefined));
-
 const contentTypesRegistry = (strapi: Core.Strapi) => {
   const contentTypes: Record<string, Struct.ContentTypeSchema> = {};
+  // Content types added after the database models were built: the database never had them, so
+  // the add warning already covers a later extend
+  const lateAddedUids = new Set<string>();
 
   return {
     /**
@@ -136,6 +135,7 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
         contentTypes[uid] = createContentType(uid, newContentTypes[rawCtName]);
 
         if (areDatabaseModelsBuilt(strapi) === true) {
+          lateAddedUids.add(uid);
           warnLateRegistration(strapi, {
             ...databaseModelsWindow,
             surface: 'content-types',
@@ -160,9 +160,10 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
       // Only a late extend in development can warn: skip the snapshot everywhere else
       const canWarn =
         areDatabaseModelsBuilt(strapi) === true &&
+        lateAddedUids.has(ctUID) === false &&
         strapi.config.get('environment') === 'development';
       const shapeBefore =
-        canWarn === true ? snapshotOf(databaseShapeOf(currentContentType)) : undefined;
+        canWarn === true ? cloneDeep(databaseShapeOf(currentContentType)) : undefined;
 
       extendFn(currentContentType);
 
