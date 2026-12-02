@@ -3,6 +3,7 @@ import { errors } from '@strapi/utils';
 // @ts-expect-error - types are not generated for this file
 // eslint-disable-next-line import/no-relative-packages
 import createContext from '../../../../../../../tests/helpers/create-context';
+import formExtensionsService from '../../services/form-extensions';
 import userController from '../user';
 
 describe('User Controller', () => {
@@ -286,6 +287,37 @@ describe('User Controller', () => {
       expect(exists).toHaveBeenCalledWith({ id: fakeId });
       expect(updateById).not.toHaveBeenCalled();
       expect(notFound).toHaveBeenCalledWith('User does not exist');
+    });
+
+    test('answers 404 when the user is deleted during the update, without afterSave', async () => {
+      const afterSave = vi.fn();
+      const notFound = vi.fn();
+      const formExtensions = formExtensionsService({ strapi: { log: { error: vi.fn() } } as any });
+      formExtensions.unstable_addInputParams('user', { spaces: { afterSave } });
+      // Another request deleted the user after the existence check
+      const updateById = vi.fn(() => Promise.resolve(null));
+
+      const ctx = createContext(
+        { params: { id: user.id }, body: { firstname: 'Kai' } },
+        {
+          notFound,
+        }
+      ) as any;
+
+      global.strapi = {
+        admin: {
+          services: {
+            'form-extensions': formExtensions,
+            user: { exists: vi.fn(() => Promise.resolve(true)), updateById },
+          },
+        },
+      } as any;
+
+      await userController.update(ctx);
+
+      expect(updateById).toHaveBeenCalledWith(user.id, { firstname: 'Kai' });
+      expect(notFound).toHaveBeenCalledWith('User does not exist');
+      expect(afterSave).not.toHaveBeenCalled();
     });
 
     test('Validation error', async () => {
