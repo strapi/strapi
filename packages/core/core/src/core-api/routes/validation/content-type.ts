@@ -1,6 +1,6 @@
 import type { Schema, UID } from '@strapi/types';
 
-import { contentTypes } from '@strapi/utils';
+import { contentTypes, hasSort } from '@strapi/utils';
 import * as z from 'zod/v4';
 
 // eslint-disable-next-line import/no-cycle
@@ -19,6 +19,59 @@ export type QueryParam =
   | 'pagination'
   | 'filters'
   | '_q';
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  return typeof value === 'object' && value !== null && Array.isArray(value) === false;
+};
+
+const isSortDirection = (value: string) => /^(?:asc|desc)$/i.test(value.trim());
+
+/**
+ * Whether a sort string is valid for the runtime (`convertStringSortQueryParam`): each
+ * comma-separated segment is `field` or `field:direction`. Blank segments are ignored.
+ */
+const isValidSortString = (sort: string) => {
+  return sort
+    .split(',')
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && segment.split(':')[0].trim().length > 0)
+    .every((segment) => isSortDirection(segment.split(':')[1] ?? 'asc'));
+};
+
+/**
+ * Whether a sort object is valid for the runtime (`convertNestedSortQueryParam`): each value is a
+ * direction, a blank string (ignored), or a nested sort object.
+ */
+const isValidSortObject = (sort: Record<string, unknown>): boolean => {
+  return Object.values(sort).every((order) => {
+    if (typeof order === 'string') {
+      return order.trim().length === 0 || isSortDirection(order);
+    }
+
+    return isPlainRecord(order) === true && isValidSortObject(order);
+  });
+};
+
+/**
+ * Whether a sort that holds a field to sort on is valid for the runtime (`convertSortQueryParams`).
+ */
+const isValidSort = (sort: unknown): boolean => {
+  if (typeof sort === 'string') {
+    return isValidSortString(sort);
+  }
+
+  if (Array.isArray(sort) === true) {
+    const items = sort as unknown[];
+
+    if (items.every((item) => typeof item === 'string') === true) {
+      return items.every((item) => isValidSortString(item as string));
+    }
+
+    return items.every((item) => isPlainRecord(item) === true && isValidSortObject(item));
+  }
+
+  return isPlainRecord(sort) === true && isValidSortObject(sort);
+};
 
 /**
  * A validator for core content-type routes.
@@ -181,24 +234,27 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
    *
    * Accepts every shape the content API reads (`convert-query-params`): `field`, `field:desc`, a
    * comma-separated list, an array of those, or `{ field: 'desc' }` objects, nested for relations.
+   * A sort with no field to sort on (`sort[title]=`, a bare `sort[]`) is ignored by the runtime,
+   * so it passes. Otherwise the directions must be valid, as the runtime throws on any other.
    */
   protected get schemaAwareQuerySort() {
-    // The runtime compares directions case-insensitively: `Desc` is valid
-    const orderDirection = z
-      .string()
-      .regex(/^(?:asc|desc)$/i)
-      .describe('A sort direction: asc or desc, in any case');
     const sortObject = z
-      .record(z.string(), z.union([orderDirection, z.record(z.string(), z.unknown())]))
+      .record(z.string(), z.union([z.string(), z.record(z.string(), z.unknown())]).nullable())
       .describe('Sort directions by field, nested for relations: { title: "desc" }');
 
     return z
       .union([
         z.string().describe('A field, with an optional direction: "title" or "title:desc"'),
-        z.array(z.string()).describe('A list of fields, each with an optional direction'),
+        z
+          .array(z.string().nullable())
+          .describe('A list of fields, each with an optional direction'),
         sortObject,
-        z.array(sortObject),
+        z.array(sortObject.nullable()),
       ])
+      .refine(
+        (sort) => hasSort(sort) === false || isValidSort(sort),
+        'Invalid sort: directions must be asc or desc'
+      )
       .describe(
         this.describeFieldNames(
           'Sort the result. Separate several fields with commas: "title:asc,createdAt:desc"',

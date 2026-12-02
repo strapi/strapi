@@ -420,21 +420,31 @@ export const uidToSchema = (attribute: Schema.Attribute.UID): z.Schema => {
  *   would reset defaulted fields on every partial update.
  */
 
-type InputPresence = { required?: boolean; default?: unknown };
+type InputPresence = {
+  required?: boolean;
+  default?: unknown;
+  conditions?: { visible?: unknown };
+};
 
 /**
  * Sets whether an input value can be missing or `null`:
  * - a non-required attribute is optional, and nullable unless `nullable` is `false`: `null`
  *   clears the field;
+ * - an attribute with a `conditions.visible` rule is optional and nullable: the entity validator
+ *   skips every check while the rule hides it, and the rule depends on the rest of the entry;
  * - a required attribute with a default is optional, the entity validator applies the default
  *   on creation;
  * - any other required attribute must be present.
  */
 const maybeRequiredInput = (
-  { required, default: defaultValue }: InputPresence,
+  { required, default: defaultValue, conditions }: InputPresence,
   { nullable = true }: { nullable?: boolean } = {}
 ) => {
   return <T extends z.Schema>(schema: T) => {
+    if (conditions?.visible !== undefined) {
+      return schema.nullable().optional();
+    }
+
     if (required !== true) {
       return nullable === true ? schema.nullable().optional() : schema.optional();
     }
@@ -469,32 +479,48 @@ const numericStringSchema = (pattern: RegExp) => {
 };
 
 /**
+ * A list of repeatable component or dynamic zone entries, with the entity validator's count
+ * bounds (`addMinMax`): `max` always applies, `min` applies to a required attribute or to a
+ * non-empty list, so an empty list still clears a non-required attribute.
+ */
+const entryListSchema = ({
+  required,
+  min,
+  max,
+}: {
+  required?: boolean;
+  min?: number;
+  max?: number;
+}) => {
+  let schema = z.array(z.any());
+
+  if (Number.isInteger(max) === true) {
+    schema = schema.max(max as number);
+  }
+
+  if (Number.isInteger(min) === true) {
+    const minCount = min as number;
+
+    schema =
+      required === true
+        ? schema.min(minCount)
+        : schema.refine(
+            (entries) => entries.length === 0 || entries.length >= minCount,
+            `Expected no entries or at least ${minCount}`
+          );
+  }
+
+  return schema;
+};
+
+/**
  * Converts a BigInteger attribute to a Zod schema for input validation.
  * @param attribute - The BigInteger attribute object from the Strapi schema.
  * @returns A Zod schema for input validation of the BigInteger field.
  */
 export const bigIntegerToInputSchema = (attribute: Schema.Attribute.BigInteger) => {
-  const { min, max } = attribute;
-
-  // `min` and `max` bound the value, compared as big integers so large values keep their precision
-  const isWithinBounds = (value: string | number) => {
-    // The refinement also runs when the value failed the union, so it can get any value
-    let bigValue: bigint;
-    try {
-      bigValue = BigInt(typeof value === 'string' ? value.trim() : value);
-    } catch {
-      return false;
-    }
-
-    return (
-      (min === undefined || bigValue >= BigInt(min)) &&
-      (max === undefined || bigValue <= BigInt(max))
-    );
-  };
-
-  const baseSchema = z
-    .union([numericStringSchema(INTEGER_STRING_PATTERN), z.number().int()])
-    .refine(isWithinBounds, `Expected a value between ${min ?? '-∞'} and ${max ?? '∞'}`);
+  // The entity validator does not apply `min` and `max` to big integers, so neither does the schema
+  const baseSchema = z.union([numericStringSchema(INTEGER_STRING_PATTERN), z.number().int()]);
 
   const schema = augmentSchema(baseSchema, [maybeRequiredInput(attribute)]);
 
@@ -535,13 +561,11 @@ export const booleanToInputSchema = (attribute: Schema.Attribute.Boolean) => {
 export const componentToInputSchema = (
   attribute: Schema.Attribute.Component<UID.Component, boolean>
 ) => {
-  const { repeatable, min, max } = attribute;
+  const { repeatable } = attribute;
 
-  const baseSchema = repeatable ? z.array(z.any()) : z.any();
+  const baseSchema = repeatable === true ? entryListSchema(attribute) : z.any();
 
   const schema = augmentSchema(baseSchema, [
-    (schema) => (min !== undefined && schema instanceof z.ZodArray ? schema.min(min) : schema),
-    (schema) => (max !== undefined && schema instanceof z.ZodArray ? schema.max(max) : schema),
     // The entity validator rejects `null` for a repeatable component
     maybeRequiredInput(attribute, { nullable: repeatable !== true }),
   ]);
@@ -595,12 +619,7 @@ export const decimalToInputSchema = (attribute: Schema.Attribute.Decimal) => {
  * @returns A Zod schema for input validation of the dynamic zone field.
  */
 export const dynamicZoneToInputSchema = (attribute: Schema.Attribute.DynamicZone) => {
-  const { min, max } = attribute;
-
-  const baseSchema = z.array(z.any());
-
-  const schema = augmentSchema(baseSchema, [
-    maybeWithMinMax(min, max),
+  const schema = augmentSchema(entryListSchema(attribute), [
     // The entity validator rejects `null` for a dynamic zone
     maybeRequiredInput(attribute, { nullable: false }),
   ]);
