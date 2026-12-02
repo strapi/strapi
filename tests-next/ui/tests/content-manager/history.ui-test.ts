@@ -1,5 +1,5 @@
-import { BASE_SEED, expect, test } from '../../fixtures';
-import { EditViewPage, HistoryPage, ListViewPage, RelationField } from '../../pages';
+import { BASE_SEED, CREDENTIALS, expect, test } from '../../fixtures';
+import { EditViewPage, HistoryPage, HomePage, ListViewPage, RelationField } from '../../pages';
 import { Navigation } from '../../components';
 
 const ARTICLE_EDIT_URL =
@@ -30,7 +30,7 @@ test.describe('History', { tag: '@ee' }, () => {
   test.beforeEach(async ({ page, seeded }) => {
     // Using `seeded` seeds the plan, again after each reset.
     expect(seeded.entries).not.toHaveLength(0);
-    await page.goto('/admin');
+    await new HomePage(page).goto(CREDENTIALS.admin.firstname);
   });
 
   test('A user should be able to restore a history version', async ({ page }) => {
@@ -94,7 +94,7 @@ test.describe('History', { tag: '@ee' }, () => {
       await expect(titleInput).toHaveValue(frenchTitle);
 
       // Go back to the CM to create a new english entry
-      await page.goto('/admin');
+      await new HomePage(page).goto(CREDENTIALS.admin.firstname);
       await list.open('Article');
       await list.createEntry();
       await entry.waitFor('Create an entry');

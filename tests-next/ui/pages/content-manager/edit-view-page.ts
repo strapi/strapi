@@ -422,13 +422,14 @@ export class EditViewPage {
   }
 
   /**
-   * Deletes the entry (`Delete entry` in the header menu), waits for the `Deleted document`
-   * notification and closes it.
+   * Deletes the entry (`Delete entry` in the header menu) and waits for the `Deleted document`
+   * notification. It isn't closed: on WebKit its Close button can keep moving while the page
+   * goes back to the list, and the click never lands.
    */
   async deleteEntry() {
     await this.headerActionsButton.click();
     await this.page.getByRole('menuitem', { name: /^Delete entry/ }).click();
     await new ConfirmDialog(this.page).confirm();
-    await new Notifications(this.page).dismiss('Deleted document');
+    await expect(new Notifications(this.page).get('Deleted document')).toBeVisible();
   }
 }

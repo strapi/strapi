@@ -1,16 +1,17 @@
-import { BASE_SEED, expect, test } from '../../fixtures';
+import { BASE_SEED, CREDENTIALS, expect, test } from '../../fixtures';
 import { EditViewPage, EntriesWidgets, HomePage, ListViewPage } from '../../pages';
 
 const WEST_HAM = 'West Ham post match analysis';
 
-test.describe('Homepage - Content Manager Widgets', () => {
+// `@smoke`: the widgets show in EE too, so these tests run there as well.
+test.describe('Homepage - Content Manager Widgets', { tag: '@smoke' }, () => {
   // The legacy spec reset before each test: tests edit and publish the seeded entries.
   test.use({ seedPlan: BASE_SEED, resetScope: 'test' });
 
   test.beforeEach(async ({ page, seeded }) => {
     // Using `seeded` seeds the plan, again after each reset.
     expect(seeded.entries).not.toHaveLength(0);
-    await page.goto('/admin');
+    await new HomePage(page).goto(CREDENTIALS.admin.firstname);
   });
 
   test('a user should see the last edited entries', async ({ page }) => {

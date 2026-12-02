@@ -25,8 +25,8 @@ export class PreviewPage {
   /** The Publish button: the one of the Entry panel in advanced preview (EE), the header's else. */
   readonly publishButton: Locator;
 
-  /** The Save button of the form, in advanced preview (EE). */
-  readonly saveButton: Locator;
+  /** The header of the preview: the entry's title, its status, the tabs and the actions. */
+  readonly header: Locator;
 
   private readonly page: Page;
 
@@ -37,7 +37,7 @@ export class PreviewPage {
     this.draftTab = page.getByRole('tab', { name: /^Draft$/i });
     this.publishedTab = page.getByRole('tab', { name: /^Published$/i });
     this.publishButton = page.getByRole('button', { name: 'Publish', exact: true });
-    this.saveButton = page.getByRole('button', { name: 'Save', exact: true });
+    this.header = page.getByRole('banner');
   }
 
   /**
@@ -94,9 +94,12 @@ export class PreviewPage {
     return this.page.getByRole('heading', { name: title });
   }
 
-  /** The status badge of the document: `status('draft')`, `status('published')`. */
+  /**
+   * The status badge of the document, in the header: `status('draft')`, `status('published')`.
+   * Advanced preview (EE) shows the status of related entries in its form too.
+   */
   status(name: string | RegExp): Locator {
-    return this.page.getByRole('status', { name });
+    return this.header.getByRole('status', { name });
   }
 
   /**
@@ -120,12 +123,6 @@ export class PreviewPage {
   async selectTab(tab: Locator) {
     await tab.click();
     await expect(tab).toHaveAttribute('aria-selected', 'true');
-  }
-
-  /** Saves the form (advanced preview, EE), waits for `Saved document` and closes it. */
-  async save() {
-    await this.saveButton.click();
-    await new Notifications(this.page).dismiss('Saved document');
   }
 
   /**
