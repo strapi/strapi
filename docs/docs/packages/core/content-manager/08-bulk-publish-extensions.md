@@ -15,7 +15,7 @@ Both hooks are experimental, hence the `unstable_` prefix on their names and on 
 
 ## Bulk publish modal column
 
-`Admin/CM/pages/ListView/unstable_inject-column-in-bulk-publish` gets `{ displayedHeaders, model }` and returns it, like the list view hook `Admin/CM/pages/ListView/inject-column-in-table`. A header a plugin adds renders its cell with `cellFormatter(row, header, meta)`. `meta` is the list view's `ListCellMeta`, `{ collectionType, model }`, so one formatter can serve both tables.
+`Admin/CM/pages/ListView/unstable_inject-column-in-bulk-publish` gets `{ displayedHeaders, model }` and returns it, like the list view hook `Admin/CM/pages/ListView/inject-column-in-table`. A header a plugin adds renders its cell with `cellFormatter(row, header, meta)`. `meta` is the list view's `ListCellMeta`, `{ collectionType, model }`, so a formatter that returns a component can serve both tables.
 
 ```tsx
 import type { unstable_InjectBulkPublishColumnsArgs as InjectBulkPublishColumnsArgs } from '@strapi/content-manager/strapi-admin';
@@ -45,11 +45,12 @@ app.registerHook(
 ```
 
 - The core headers, in order: `documentId`, `name` (the main field, only when it is not `id` or `documentId`), `status`, `publicationStatus`. The edit button column always stays last.
-- `label` is a string or a message descriptor. Any other value shows the header `name`.
-- Give plugin headers a name no core column uses, for example prefixed with the plugin id. When two headers have the same name, the modal keeps the first one in the list and drops the other.
-- The hook returns the whole header list: a handler that drops core headers removes those columns. Keep the core headers and add yours. When a handler returns no `displayedHeaders` array, the modal shows its core columns and logs a warning.
+- `label` is a string or a message descriptor.
+- Give plugin headers a name no core column uses, for example prefixed with the plugin id.
+- The hook returns the whole header list: a handler that drops core headers removes those columns. Keep the core headers and add yours.
+- Like `inject-column-in-table`, the modal uses what the handlers return without checking it. Each handler gets what the previous one returned, so a handler that returns nothing, or throws, breaks the plugins after it and the modal.
 - The row is the document the modal fetched for validation, not the list view row. It has no field a plugin adds on the server unless the plugin adds it to that response. A cell that needs more data loads it in a component, as `SpaceCell` above, and shows a loading state meanwhile.
-- Core renders each `cellFormatter` as its own component, so the rows can change (they fill in once the validation fetch returns) without breaking a formatter that calls hooks. Returning a component, as above, is still the clearer way.
+- Core calls `cellFormatter` as a plain function, in the modal and in the list view. Never call hooks in it: the rows change while the modal is open (they fill in once the validation fetch returns), and a formatter with hooks breaks. Return a component that calls them, as `SpaceCell` above.
 - As in the list view, pass the fields the cell needs and never spread the row: read the caution in [Layouts](./02-layouts.md).
 
 ## Selection label
@@ -89,7 +90,7 @@ app.registerHook(
 
 - `documents` are the selected list view rows. The selection survives pagination and is not refreshed when the list refetches, so it can hold rows from other pages, in the state they had when they were selected. Rely on `id`, `documentId` and `locale` only, and load the rest.
 - `label` is a React node. Return the label you were given inside yours so that other plugins and the count still show. A `null` or `undefined` label shows the count again: return an empty fragment to show nothing.
-- A label React cannot render (for example a plain object) is replaced by the default label, with a warning, so a plugin cannot break the list.
+- The list uses what the handlers return without checking it, as for the columns: a label React cannot render breaks the list.
 - `model` is typed `UID.ContentType`.
 - The handler runs during render: never call hooks in it. Return a component that loads its data with hooks, as above.
 - The label renders inside a `Typography` in `Table.ActionBar`. `Table.ActionBar` from `@strapi/admin/strapi-admin` takes the same node as its `label` prop (experimental too), for lists outside the Content Manager.

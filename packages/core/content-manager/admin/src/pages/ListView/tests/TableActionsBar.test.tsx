@@ -6,6 +6,7 @@ import { TableActionsBar } from '../ListViewPage';
 
 import type { MutateSelectionLabelArgs } from '../../../constants/hooks';
 import type { Document } from '../../../hooks/useDocument';
+import type { UID } from '@strapi/types';
 
 type Waterfall = (args: MutateSelectionLabelArgs) => MutateSelectionLabelArgs;
 
@@ -25,16 +26,11 @@ jest.mock('@strapi/admin/strapi-admin', () => ({
   ),
 }));
 
-// Not `requireActual`: the module imports itself back through `useDocumentLayout`
-jest.mock('../../../hooks/useDocument', () => ({
-  useDoc: () => ({ model: 'api::article.article', collectionType: 'collection-types' }),
-  useDocument: jest.fn(),
-  useContentManagerContext: jest.fn(),
-}));
-
 jest.mock('../components/BulkActions/Actions', () => ({
   BulkActionsRenderer: () => null,
 }));
+
+const MODEL: UID.ContentType = 'api::article.article';
 
 const DOCUMENTS = [
   { id: 1, documentId: 'doc-a', status: 'draft' },
@@ -44,7 +40,7 @@ const DOCUMENTS = [
 const setup = (selected: Document[] = DOCUMENTS) =>
   render(
     <Table.Root rows={DOCUMENTS} defaultSelectedRows={selected} headers={[]}>
-      <TableActionsBar />
+      <TableActionsBar model={MODEL} />
     </Table.Root>
   );
 
@@ -73,7 +69,7 @@ describe('ListView | MUTATE_SELECTION_LABEL', () => {
     setup();
 
     expect(screen.getByText('2 rows selected, in 2 spaces')).toBeInTheDocument();
-    expect(seen.at(-1)).toEqual({ documents: DOCUMENTS, model: 'api::article.article' });
+    expect(seen.at(-1)).toEqual({ documents: DOCUMENTS, model: MODEL });
   });
 
   it('gives each plugin the label of the previous one', () => {
@@ -98,31 +94,11 @@ describe('ListView | MUTATE_SELECTION_LABEL', () => {
     expect(plugin).not.toHaveBeenCalled();
   });
 
-  describe('what a plugin returns', () => {
-    let warn: jest.SpyInstance;
+  it('shows the core label when a plugin returns a null label', () => {
+    mockHooks[HOOKS.MUTATE_SELECTION_LABEL] = [(args) => ({ ...args, label: null })];
 
-    beforeEach(() => {
-      warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    });
+    setup();
 
-    afterEach(() => {
-      warn.mockRestore();
-    });
-
-    it.each([
-      ['nothing', () => undefined],
-      ['a label React cannot render', (args: MutateSelectionLabelArgs) => ({ ...args, label: {} })],
-      [
-        'a list with a label React cannot render',
-        (args: MutateSelectionLabelArgs) => ({ ...args, label: ['ok', { not: 'a node' }] }),
-      ],
-    ])('shows the core label when a plugin returns %s', (_name, plugin) => {
-      mockHooks[HOOKS.MUTATE_SELECTION_LABEL] = [plugin as unknown as Waterfall];
-
-      setup();
-
-      expect(screen.getByText('2 rows selected')).toBeInTheDocument();
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(HOOKS.MUTATE_SELECTION_LABEL));
-    });
+    expect(screen.getByText('2 rows selected')).toBeInTheDocument();
   });
 });

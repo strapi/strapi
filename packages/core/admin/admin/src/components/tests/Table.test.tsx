@@ -185,6 +185,16 @@ describe('Table', () => {
       expect(screen.queryByText('2 rows selected')).not.toBeInTheDocument();
     });
 
+    it('shows the selection count when the label is null', () => {
+      render(
+        <Table.Root rows={mockRows} defaultSelectedRows={mockRows} headers={mockHeaders}>
+          <Table.ActionBar label={null} />
+        </Table.Root>
+      );
+
+      expect(screen.getByText('2 rows selected')).toBeInTheDocument();
+    });
+
     it('shows nothing when no row is selected, even with a label', () => {
       render(
         <Table.Root rows={mockRows} headers={mockHeaders}>

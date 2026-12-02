@@ -676,7 +676,7 @@ const ListViewPage = () => {
                   headers={tableHeaders}
                   isLoading={isFetching && !customOrder.isMoving}
                 >
-                  <TableActionsBar />
+                  <TableActionsBar model={model as UID.ContentType} />
                   <Table.Content>
                     <Table.Head>
                       <Table.HeaderCheckboxCell />
@@ -842,20 +842,13 @@ const ActionsCell = styled(Table.Cell)`
  * TableActionsBar
  * -----------------------------------------------------------------------------------------------*/
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+interface TableActionsBarProps {
+  /** The list view's model, from the URL */
+  model: UID.ContentType;
+}
 
-const isRenderableLabel = (label: unknown): label is React.ReactNode =>
-  label == null ||
-  typeof label === 'string' ||
-  typeof label === 'number' ||
-  typeof label === 'boolean' ||
-  React.isValidElement(label) ||
-  (Array.isArray(label) && label.every(isRenderableLabel));
-
-const TableActionsBar = () => {
+const TableActionsBar = ({ model }: TableActionsBarProps) => {
   const { formatMessage } = useIntl();
-  const { model } = useDoc();
   const runHookWaterfall = useStrapiApp('TableActionsBar', (state) => state.runHookWaterfall);
   const selectRow = useTable('TableActionsBar', (state) => state.selectRow);
   const selectedRows = useTable('TableActionsBar', (state) => state.selectedRows) as Document[];
@@ -881,26 +874,11 @@ const TableActionsBar = () => {
       { number: selectedRows.length }
     );
 
-    const result: unknown = runHookWaterfall<MutateSelectionLabelArgs>(
-      HOOKS.MUTATE_SELECTION_LABEL,
-      {
-        label: defaultLabel,
-        documents: selectedRows,
-        // From the URL
-        model: model as UID.ContentType,
-      }
-    );
-
-    // A label React cannot render would break the whole list
-    if (!isRecord(result) || !isRenderableLabel(result.label)) {
-      console.warn(
-        `[content-manager] A plugin returned a label React cannot render from ${HOOKS.MUTATE_SELECTION_LABEL}: the list shows the default label.`
-      );
-
-      return defaultLabel;
-    }
-
-    return result.label;
+    return runHookWaterfall<MutateSelectionLabelArgs>(HOOKS.MUTATE_SELECTION_LABEL, {
+      label: defaultLabel,
+      documents: selectedRows,
+      model,
+    }).label;
   }, [selectedRows, model, formatMessage, runHookWaterfall]);
 
   return (

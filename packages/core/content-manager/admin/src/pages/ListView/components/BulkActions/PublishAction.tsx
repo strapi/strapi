@@ -24,7 +24,7 @@ import {
   Tbody,
 } from '@strapi/design-system';
 import { ArrowsCounterClockwise, CheckCircle, CrossCircle, Pencil } from '@strapi/icons';
-import { useIntl, type IntlShape, type MessageDescriptor } from 'react-intl';
+import { useIntl, type IntlShape } from 'react-intl';
 import { Link, useLocation } from 'react-router-dom';
 import { styled } from 'styled-components';
 import { ValidationError } from 'yup';
@@ -227,13 +227,9 @@ const TABLE_HEADERS = [
  */
 const EDIT_COLUMN: BulkPublishTableHeader = { name: '__bulkPublishEdit', label: '' };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
-
 /**
- * Runs `INJECT_COLUMN_IN_BULK_PUBLISH_TABLE` and keeps the headers the modal can render: a plugin
- * that returns something else falls back to the core headers, headers without a name are dropped
- * and a name used twice keeps its first header.
+ * Runs `INJECT_COLUMN_IN_BULK_PUBLISH_TABLE`. Like `INJECT_COLUMN_IN_TABLE`, it trusts what the
+ * plugins return.
  */
 const useBulkPublishHeaders = (model: UID.ContentType): BulkPublishTableHeader[] => {
   const { formatMessage } = useIntl();
@@ -249,65 +245,25 @@ const useBulkPublishHeaders = (model: UID.ContentType): BulkPublishTableHeader[]
     mainField != null && mainField !== 'id' && mainField !== 'documentId';
 
   return React.useMemo(() => {
-    const coreHeaders = TABLE_HEADERS.filter(
-      (head) => head.name !== 'name' || shouldDisplayMainField
-    );
-
-    const result: unknown = runHookWaterfall<InjectBulkPublishColumnsArgs>(
+    const { displayedHeaders } = runHookWaterfall<InjectBulkPublishColumnsArgs>(
       HOOKS.INJECT_COLUMN_IN_BULK_PUBLISH_TABLE,
-      { displayedHeaders: coreHeaders, model }
+      {
+        displayedHeaders: TABLE_HEADERS.filter(
+          (head) => head.name !== 'name' || shouldDisplayMainField
+        ),
+        model,
+      }
     );
 
-    let displayedHeaders: unknown[] = coreHeaders;
-
-    if (isRecord(result) && Array.isArray(result.displayedHeaders)) {
-      displayedHeaders = result.displayedHeaders;
-    } else {
-      console.warn(
-        `[content-manager] A plugin returned no \`displayedHeaders\` array from ${HOOKS.INJECT_COLUMN_IN_BULK_PUBLISH_TABLE}: the bulk publish modal shows its core columns.`
-      );
-    }
-
-    const names = new Set<string>([EDIT_COLUMN.name]);
-    const headers: BulkPublishTableHeader[] = [];
-
-    for (const header of displayedHeaders) {
-      if (!isRecord(header) || typeof header.name !== 'string' || names.has(header.name)) {
-        continue;
-      }
-
-      names.add(header.name);
-
-      const { label } = header;
-
-      headers.push({
-        ...(header as unknown as InjectableBulkPublishHeader),
-        label:
-          typeof label === 'string'
-            ? label
-            : isRecord(label) && typeof label.id === 'string'
-              ? formatMessage(label as MessageDescriptor)
-              : header.name,
-      });
-    }
-
-    return [...headers, EDIT_COLUMN];
+    return [
+      ...displayedHeaders.map((header) => ({
+        ...header,
+        label: typeof header.label === 'string' ? header.label : formatMessage(header.label),
+      })),
+      EDIT_COLUMN,
+    ];
   }, [runHookWaterfall, shouldDisplayMainField, model, formatMessage]);
 };
-
-interface PluginCellProps {
-  header: BulkPublishTableHeader;
-  row: TableRow;
-  meta: ListCellMeta;
-}
-
-/**
- * Renders a plugin's `cellFormatter` as its own component, so the hooks a formatter calls belong to
- * its cell and not to the table, whose rows change while the modal is open
- */
-const PluginCell = ({ header, row, meta }: PluginCellProps) => (
-  <>{header.cellFormatter?.(row, header, meta)}</>
-);
 
 const SelectedEntriesTableContent = ({
   isPublishing,
@@ -379,11 +335,9 @@ const SelectedEntriesTableContent = ({
             <Table.CheckboxCell id={row.id} />
             {headers.map((header) => (
               <Table.Cell key={header.name}>
-                {typeof header.cellFormatter === 'function' ? (
-                  <PluginCell header={header} row={row} meta={meta} />
-                ) : (
-                  renderCoreCell(header.name, row)
-                )}
+                {typeof header.cellFormatter === 'function'
+                  ? header.cellFormatter(row, header, meta)
+                  : renderCoreCell(header.name, row)}
               </Table.Cell>
             ))}
             <Table.Cell>
