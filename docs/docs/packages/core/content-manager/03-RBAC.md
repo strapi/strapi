@@ -65,3 +65,13 @@ Using all this information, we can disabled & hide fields in the application bas
 `GET /content-manager/single-types/:model` answers 404 to every user who can read the single type when it has no entry at all. When an entry exists, but none the user can read matches the requested locale or status (another locale or status, or read conditions such as `admin::is-creator`), only a user who can create it gets an empty `data` with the entry's metadata; the others get 403. A reader limited by locales or conditions can therefore tell "nothing exists" (404) from "something exists that they cannot read" (403). No content, id or locale is sent.
 
 For that 404, the edit view shows the form to a user who has a create permission on the single type, in any locale (a permission on no field does not count, as on the server), so they can create it. Others get an empty state ("This entry has not been created yet.").
+
+## Content types hidden from the Content Manager
+
+A content type with `pluginOptions['content-manager'].visible: false` (for example `plugin::users-permissions.role`) is registered as a subject of `plugin::content-manager.explorer.read` only. The other explorer actions are limited to displayed content types. The Roles page does not list hidden content types, and the default Editor and Author roles do not get a read permission on them.
+
+The read permission exists so that relations pointing to a hidden content type can resolve the `mainField` of the target. It does not make the content type reachable by route:
+
+- The `plugin::content-manager.hasPermissions` policy refuses every route whose `:model` is a hidden content type, for every admin including Super Admin.
+- `GET /content-manager/relations/:model/...` answers 403 when `:model` is a hidden content type. A hidden content type is only valid as a relation target.
+- The admin UI does not fetch the document of a hidden relation target. It uses the label and status the relation already carries.
