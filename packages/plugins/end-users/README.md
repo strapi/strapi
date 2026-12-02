@@ -35,9 +35,11 @@ export default {
 
 `has-role` names roles by name or `documentId`; `mode: 'any'` (the default) needs one of them, `mode: 'all'` every
 one. A `has-role` with no roles stops the start. A refusal is a 403 whose `error.name` is `PolicyError` and whose
-`error.details.code` is the code above. A caller who is not signed in, an API token included, is refused with
-`AUTHENTICATION_REQUIRED` by all four. The route still needs its action granted to the roles that call it, and it must
-not set `auth: false`, since then nobody is signed in. GraphQL does not run route policies, so a rule that must hold
+`error.details.code` is the code above. A caller who reaches a policy without being signed in, an API token included,
+is refused with `AUTHENTICATION_REQUIRED` by all four. The route still needs its action granted to the roles that call
+it, and it must not set `auth: false`, since then nobody is signed in. Strapi checks that grant before any policy runs,
+so a request with no token on a route the Public role is not granted answers a 403 `ForbiddenError`, not
+`AUTHENTICATION_REQUIRED`. A client should read a 403 with no token sent as "signed out". GraphQL does not run route policies, so a rule that must hold
 on both APIs belongs in a condition.
 
 ## Custom controllers and routes
@@ -84,6 +86,75 @@ before the write and `assertWritten` inside the transaction that wrote (see the 
 In development the plugin logs one warning per route when an end user's write on an action whose permission has a
 condition succeeds and none of these checks ran in that request, so a controller that skipped them shows up in the
 log. Nothing is logged in production, and API tokens are not affected.
+
+## Sessions
+
+A session lasts `session.expiresIn` (7 days by default) from the last time it was extended. A request made once
+`session.updateAge` (1 day by default) has passed since then extends it by `expiresIn` again, so a session used at
+least once every 7 days never expires. Both are set in `config/plugins.ts`, as a number of seconds or a number and a
+unit (`s`, `m`, `h`, `d`, `w`), and the Sign-in settings show them read-only:
+
+```ts
+// config/plugins.ts
+export default () => ({
+  'end-users': {
+    config: {
+      session: { expiresIn: '30d', updateAge: '12h' },
+    },
+  },
+});
+```
+
+`session.cookieCache` (off by default, or a duration such as `'5m'`) lets Better Auth's `/get-session` answer from a
+signed cookie for that long without reading the database, so a revoked session or a banned user still looks signed in
+to it until the cache runs out. Strapi's own authorization always reads the database.
+
+A session ends when it expires, when the user signs out or signs it out from another device, when an administrator
+signs the user out, when the user is banned, and, for every session but the one that made the change, when the user
+changes their password or email address. A client cannot tell these apart: every one answers the same 401.
+
+## What a client gets back
+
+| Request                                                                          | Answer                                                                                                                            |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Content API, a token that names no live session                                  | 401, `error.name` `UnauthorizedError`, message `Invalid credentials`, no code                                                     |
+| Content API, no token                                                            | 403 `ForbiddenError` when the Public role is not granted the action (see Route policies)                                          |
+| Content API, the user's role requires two-factor and the session did not pass it | 403 `PolicyError`, `error.details.code` `TWO_FACTOR_REQUIRED`                                                                     |
+| Content API, a banned user                                                       | 403 `PolicyError`, `error.details.code` `USER_BANNED`                                                                             |
+| Content API, email verification required and not done                            | 403 `PolicyError`, `error.details.code` `EMAIL_NOT_VERIFIED`                                                                      |
+| Content API, the cookie sent from an origin not trusted                          | 403 `PolicyError`, `error.details.code` `ORIGIN_NOT_TRUSTED`                                                                      |
+| `GET /api/auth/get-session`, signed out or the session ended                     | 200 with the body `null`, not a 401                                                                                               |
+| `/api/auth/*`, too many requests                                                 | 429 with Better Auth's body `{ "message": "Too many requests. Please try again later." }` and an `X-Retry-After` header (seconds) |
+| Users & Permissions compatibility routes, too many requests                      | 429 with Strapi's envelope, `error.name` `RateLimitError`                                                                         |
+| `/api/auth/*`, any other refusal                                                 | Better Auth's own status and `{ "code", "message" }` body                                                                         |
+
+The Content API has no rate limit of its own.
+
+**Native apps.** A native app signs in through `/api/auth` and sends the value of the `set-auth-token` response header
+as `Authorization: Bearer` (see "Only the signed session token works as a Bearer token" below). A `redirectTo` or
+`callbackURL` with a custom scheme, such as `myapp://reset`, is refused with a 403 `INVALID_REDIRECT_URL` until the
+scheme is in `trustedOrigins`: `'myapp://'` allows every address of that scheme, and `'myapp://reset'` only that path
+and below it. Another app on the device can register the same scheme and receive the link, so for emailed links prefer
+an `https` address the app opens as an Android App Link or an iOS Universal Link.
+
+**Tests.** The rate limits are on in every environment, so an integration suite that signs up and signs in several
+users from one address is answered 429 within a few tests. Turn them off for the test run:
+
+```ts
+// config/plugins.ts
+export default ({ env }) => ({
+  'end-users': {
+    config: {
+      rateLimit: { enabled: env.bool('END_USERS_RATE_LIMIT', true) },
+    },
+  },
+});
+```
+
+Better Auth is published as ES modules only. Jest without an ESM transform cannot load it, and Strapi then reports an
+`Unknown error` from loading the configuration with no file or message. Compile `better-auth`, `@better-auth/*` and
+their ES module dependencies with a transform in Jest (`transformIgnorePatterns` and a transform for `.mjs`), or use
+Vitest.
 
 ## Things to know before you deploy
 
