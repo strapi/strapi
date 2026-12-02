@@ -28,16 +28,23 @@ test.describe('Login', () => {
       expect(refreshCookie).toBeDefined();
       expect(refreshCookie?.httpOnly).toBe(true);
 
+      // Each check opens a fresh tab: navigating the same tab again can hang WebKit's renderer.
+      const openAdmin = async () => {
+        const tab = await context.newPage();
+        await tab.goto('/admin');
+        return tab;
+      };
+
       // Close page but keep context (simulates tab close, not browser restart)
       await page.close();
-      const newPage = await context.newPage();
-      await newPage.goto('/admin');
+      const reopened = await openAdmin();
       // TODO: should still be logged in as browser context persists ?
-      await expect(newPage).toHaveTitle(HomePage.title);
+      await expect(reopened).toHaveTitle(HomePage.title);
 
       // Clear cookies to simulate session expiry
       await context.clearCookies();
-      await newPage.goto('/admin');
+      await reopened.close();
+      const newPage = await openAdmin();
       await expect(newPage).toHaveTitle(LoginPage.title);
 
       // Test with making user authentication persistent
@@ -54,8 +61,8 @@ test.describe('Login', () => {
       // Clear both the refresh cookie and persisted access token to simulate session expiry.
       await context.clearCookies();
       await newPage.evaluate(() => localStorage.removeItem('jwtToken'));
-      await newPage.goto('/admin');
-      await expect(newPage).toHaveTitle(LoginPage.title);
+      await newPage.close();
+      await expect(await openAdmin()).toHaveTitle(LoginPage.title);
     });
   });
 
