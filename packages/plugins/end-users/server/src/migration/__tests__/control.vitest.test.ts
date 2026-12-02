@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { decideMigration } from '../control';
+import { countEndUsersRows, decideMigration, registerMigrationControl } from '../control';
 import type { MigrationState } from '../control';
 import type { MigrationRecord } from '../record';
 
@@ -36,6 +36,7 @@ const state = (patch: Partial<Omit<MigrationState, 'config'>> & { config?: objec
     record: null,
     upUsersTable: false,
     euUsersRows: null,
+    euRows: null,
     ...rest,
   } as MigrationState;
 };
@@ -53,10 +54,24 @@ describe('decideMigration', () => {
   it('refuses check mode when eu_users holds users or a migration is recorded, and goes on when it is empty or missing', () => {
     const check = { config: { fromUsersPermissions: 'check' }, upLoaded: true };
 
-    expect(refusal(decideMigration(state({ ...check, euUsersRows: 2 })))).toContain('eu_users');
+    expect(refusal(decideMigration(state({ ...check, euUsersRows: 2, euRows: 2 })))).toContain(
+      'eu_users'
+    );
     expect(refusal(decideMigration(state({ ...check, record: record() })))).toContain('eu_users');
-    expect(decideMigration(state({ ...check, euUsersRows: 0 }))).toEqual({ kind: 'check' });
-    expect(decideMigration(state({ ...check, euUsersRows: null }))).toEqual({ kind: 'check' });
+    expect(decideMigration(state({ ...check, euUsersRows: 0, euRows: 0 }))).toEqual({
+      kind: 'check',
+    });
+    expect(decideMigration(state({ ...check, euUsersRows: null, euRows: null }))).toEqual({
+      kind: 'check',
+    });
+  });
+
+  it('refuses check mode when roles or permissions hold rows while eu_users is empty', () => {
+    const check = { config: { fromUsersPermissions: 'check' }, upLoaded: true };
+
+    expect(refusal(decideMigration(state({ ...check, euUsersRows: 0, euRows: 4 })))).toContain(
+      'eu_roles'
+    );
   });
 
   it('allows check mode again after a completed rollback, when eu_users is gone', () => {
@@ -66,8 +81,12 @@ describe('decideMigration', () => {
       record: record({ status: 'rolled-back' }),
     };
 
-    expect(decideMigration(state({ ...check, euUsersRows: null }))).toEqual({ kind: 'check' });
-    expect(refusal(decideMigration(state({ ...check, euUsersRows: 3 })))).toContain('eu_users');
+    expect(decideMigration(state({ ...check, euUsersRows: null, euRows: null }))).toEqual({
+      kind: 'check',
+    });
+    expect(refusal(decideMigration(state({ ...check, euUsersRows: 3, euRows: 3 })))).toContain(
+      'eu_users'
+    );
   });
 
   it('refuses check mode for a migration that stopped part-way', () => {
@@ -271,5 +290,121 @@ describe('decideMigration', () => {
 
   it('does nothing when there is nothing to migrate', () => {
     expect(decideMigration(state())).toEqual({ kind: 'none' });
+  });
+});
+
+const countingStrapi = (counts: Record<string, number>) =>
+  ({
+    db: {
+      dialect: {
+        schemaInspector: {
+          getTables: async () => ['strapi_core_store_settings', ...Object.keys(counts)],
+        },
+      },
+      connection: (table: string) => ({
+        count: () => ({ first: async () => ({ count: counts[table] }) }),
+      }),
+    },
+  }) as never;
+
+describe('countEndUsersRows', () => {
+  it('is null when no end-users table exists', async () => {
+    expect(await countEndUsersRows(countingStrapi({}))).toBeNull();
+  });
+
+  it('counts every eu_ table, so roles and permissions count with no users', async () => {
+    expect(
+      await countEndUsersRows(
+        countingStrapi({ eu_users: 0, eu_roles: 2, eu_permissions: 5, eu_sessions: 0 })
+      )
+    ).toBe(7);
+  });
+});
+
+const claim = vi.hoisted(() => ({ held: true, calls: [] as string[] }));
+
+vi.mock('../record', () => ({
+  claimMigration: vi.fn(async () => {
+    claim.calls.push('claim');
+
+    return claim.held;
+  }),
+  releaseMigration: vi.fn(async () => {
+    claim.calls.push('release');
+  }),
+  readRecord: vi.fn(async () => ({
+    status: 'completed',
+    attempt: 1,
+    cleanedUpAt: null,
+    rollbackStartedAt: null,
+  })),
+}));
+
+vi.mock('../config', () => ({
+  readMigrationConfig: () => ({
+    fromUsersPermissions: false,
+    duplicates: 'keep-oldest',
+    registrationFields: null,
+    rollback: false,
+  }),
+}));
+
+vi.mock('../../compat/config', () => ({
+  readCompatConfig: () => ({ usersPermissions: false }),
+}));
+
+describe('start control cleanup', () => {
+  const register = (cleanup: () => Promise<void>) => {
+    let handler: (() => Promise<void>) | undefined;
+    const strapi = {
+      hook: () => ({
+        register(fn: () => Promise<void>) {
+          handler = fn;
+        },
+      }),
+      log: { warn: vi.fn(), info: vi.fn() },
+      plugin: () => undefined,
+      db: {
+        transaction: async (fn: (ctx: { trx: unknown }) => Promise<void>) => fn({ trx: {} }),
+        getSchemaConnection: () => ({ hasTable: async () => true }),
+        dialect: { schemaInspector: { getTables: async () => ['eu_users'] } },
+        connection: () => ({ count: () => ({ first: async () => ({ count: 0 }) }) }),
+      },
+    } as never;
+
+    registerMigrationControl(strapi, { cleanup });
+
+    return handler as () => Promise<void>;
+  };
+
+  it('takes the claim, runs the cleanup inside it and releases it', async () => {
+    claim.calls.length = 0;
+    claim.held = true;
+    const cleanup = vi.fn(async () => {
+      claim.calls.push('cleanup');
+    });
+
+    await register(cleanup)();
+
+    expect(claim.calls).toEqual(['claim', 'cleanup', 'release']);
+  });
+
+  it('releases the claim when the cleanup fails', async () => {
+    claim.calls.length = 0;
+    claim.held = true;
+    const cleanup = vi.fn().mockRejectedValue(new Error('boom'));
+
+    await expect(register(cleanup)()).rejects.toThrow('boom');
+    expect(claim.calls).toEqual(['claim', 'release']);
+  });
+
+  it('stops without cleaning up when another start holds the claim', async () => {
+    claim.calls.length = 0;
+    claim.held = false;
+    const cleanup = vi.fn();
+
+    await expect(register(cleanup)()).rejects.toThrow('Another start holds the migration');
+    expect(cleanup).not.toHaveBeenCalled();
+    expect(claim.calls).toEqual(['claim']);
   });
 });

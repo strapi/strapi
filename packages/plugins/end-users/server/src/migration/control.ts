@@ -28,6 +28,8 @@ export interface MigrationState {
   upUsersTable: boolean;
   /** `null` when the table does not exist */
   euUsersRows: number | null;
+  /** Rows across every `eu_` table, so roles and permissions count too; `null` when there is none */
+  euRows: number | null;
 }
 
 export type MigrationDecision =
@@ -53,7 +55,7 @@ const ROLLBACK_INTERRUPTED =
   'then deploy again.';
 
 export const decideMigration = (state: MigrationState): MigrationDecision => {
-  const { config, compat, upLoaded, record, upUsersTable, euUsersRows } = state;
+  const { config, compat, upLoaded, record, upUsersTable, euUsersRows, euRows } = state;
   const from = config.fromUsersPermissions;
   const notCleanedUp = record !== null && record.cleanedUpAt === null;
   // The rollback marks its start before its first rename, which MySQL commits on its own
@@ -65,12 +67,11 @@ export const decideMigration = (state: MigrationState): MigrationDecision => {
     // A rolled-back migration has none: its `eu_users` went with the rollback.
     if (
       upLoaded &&
-      ((euUsersRows !== null && euUsersRows > 0) ||
-        (record !== null && record.status !== 'rolled-back'))
+      ((euRows !== null && euRows > 0) || (record !== null && record.status !== 'rolled-back'))
     ) {
       return refuse(
         'migration.fromUsersPermissions is "check", but this database already holds end-users data ' +
-          '(eu_users has users or a migration is recorded), and check mode would drop those tables. ' +
+          '(a table such as eu_users or eu_roles has rows, or a migration is recorded), and check mode would drop those tables. ' +
           'Set migration.fromUsersPermissions to false or remove it to keep running end-users, or ' +
           'restore a database without them.'
       );
@@ -221,6 +222,30 @@ const endTransaction = async (trx: Knex.Transaction): Promise<void> => {
   }
 };
 
+/**
+ * The rows held by every table the end-users plugin owns (`eu_` prefix: users, roles, permissions,
+ * sessions and the rest), or `null` when the database has none of them.
+ */
+export const countEndUsersRows = async (strapi: Core.Strapi): Promise<number | null> => {
+  const tables = (await strapi.db.dialect.schemaInspector.getTables()).filter((name) =>
+    name.startsWith('eu_')
+  );
+
+  if (tables.length === 0) {
+    return null;
+  }
+
+  let total = 0;
+
+  for (const table of tables) {
+    const row = await strapi.db.connection(table).count({ count: '*' }).first();
+
+    total += Number(row?.count ?? 0);
+  }
+
+  return total;
+};
+
 const readState = async (strapi: Core.Strapi): Promise<MigrationState> => {
   // A schema builder accumulates what is called on it: each question gets its own
   const hasTable = (name: string) => strapi.db.getSchemaConnection().hasTable(name);
@@ -241,6 +266,7 @@ const readState = async (strapi: Core.Strapi): Promise<MigrationState> => {
     record: (await hasTable(STORE_TABLE)) ? await readRecord(strapi) : null,
     upUsersTable,
     euUsersRows,
+    euRows: await countEndUsersRows(strapi),
   };
 };
 
@@ -316,7 +342,18 @@ export const registerMigrationControl = (
             'remove migration.rollback, and deploy again.'
         );
       case 'cleanup':
-        await strapi.db.transaction(({ trx }) => run.cleanup(trx, strapi.db, ctx));
+        // The cleanup drops tables and columns, so it takes the claim like the migration does
+        if (!(await claimMigration(strapi, ctx.owner))) {
+          throw new MigrationStop(
+            'Another start holds the migration right now. Wait a few minutes and deploy again.'
+          );
+        }
+
+        try {
+          await strapi.db.transaction(({ trx }) => run.cleanup(trx, strapi.db, ctx));
+        } finally {
+          await giveClaimBack(strapi, ctx.owner);
+        }
         break;
       case 'refuse':
         throw new MigrationStop(decision.message);
