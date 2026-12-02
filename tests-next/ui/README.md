@@ -76,9 +76,9 @@ test('blocks an end user', async ({ seed, unique }) => {
 - **`role`**: the page starts logged in as `'admin'` (default, Super Admin), `'editor'` or
   `'author'` with `test.use({ role })`, or logged out with `null`. `ROLES` and `CREDENTIALS`
   come from the entry too. See [Roles](#roles).
-- **`resetScope`**: the database goes back to the worker's snapshot before each file (`'file'`,
-  default), so a file's `beforeAll` and tests share data, or before each test
-  (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
+- **`resetScope`**: the database goes back to the worker's snapshot before each file, and each
+  `--repeat-each` run of it (`'file'`, default), so a file's `beforeAll` and tests share data, or
+  before each test (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
 - **Seeding**: a `SeedPlan` (locales, admin roles and users, end users, media, entries, API
   tokens; see [Set up an app](../README.md#set-up-an-app)) goes through the running server.
   - `test.use({ seedPlan })` + `seeded`: seeded on the first use after a reset, then reused:
@@ -196,9 +196,9 @@ The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first, CM
   `browser.newContext({ storageState: storageStates.author })`; a seeded user logs in with
   `logIn` (see [Roles](#roles)). A logout and a login form in the middle of a legacy test become
   that second context, unless the login itself is what the test checks.
-- **Names the test creates**: `--repeat-each` runs a file again before its next reset, so a
-  test that creates a user, role or end user with a fixed name fails on its second run. Use
-  `unique(label)` (legacy tests used `Date.now()` because nothing reset end users).
+- **Names the test creates**: each `--repeat-each` run of a file starts on the snapshot, so a
+  fixed name the file creates once is fine. A user, role or end user the file creates more than
+  once needs `unique(label)` (legacy tests used `Date.now()` because nothing reset end users).
 
 Checklist for each migration PR:
 

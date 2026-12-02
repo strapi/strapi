@@ -200,6 +200,10 @@ export const test = base.extend<
 
   databaseReset: [
     async ({ server, resetScope, databaseOwner }, use, testInfo) => {
+      // Each `--repeat-each` run of a file also starts here as a new file: Playwright runs each
+      // repeat index in its own worker, so `databaseOwner` starts empty. Two repeats can't share a
+      // worker (the worker loads the tests of one repeat index only). `reset-repeat.ui-test.ts`
+      // checks it.
       const newFile = databaseOwner.file !== testInfo.file;
       if (newFile || (resetScope === 'test' && currentHookType(testInfo) !== 'afterAll')) {
         await restoreDatabase(server);
