@@ -35,7 +35,9 @@ test.describe('Relations on the fly - Create a Relation inside a new component a
     await page.goto('/admin');
   });
 
-  test('I want to create a relation inside a new component, and save', async ({ page }) => {
+  test('I want to create a relation inside a new component, unsaved until the parent is saved', async ({
+    page,
+  }) => {
     const entry = new EditViewPage(page);
     const modal = new RelationModal(page);
     const zone = new DynamicZone(page, 'content');
@@ -83,8 +85,13 @@ test.describe('Relations on the fly - Create a Relation inside a new component a
     await entry.waitFor('UK Shop');
     await expect(zone.items).toHaveCount(3);
     await expect(newCarousel).toBeHidden();
+  });
 
-    // Redo the same steps and this time explicitly save the parent to persist everything.
+  test('I want to create a relation inside a new component, and save', async ({ page }) => {
+    const entry = new EditViewPage(page);
+    const modal = new RelationModal(page);
+
+    await openShop(page);
     const persistedCarousel = await addTitledCarousel(page);
     await new RelationField(page, 'products', persistedCarousel).createRelation();
     await modal.textField('name').fill(PRODUCT_NAME);
