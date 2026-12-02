@@ -126,19 +126,21 @@ describe('i18n - non-localized components holding relations', () => {
 
     const french = await readArticle(article.documentId, 'fr');
 
-    // Written without its relation, the row would spread back on the next French save
+    // Written without its relation, the row would spread back on the next change to it from fr
     expect(french.blocks).toEqual([]);
     // The other shared fields still sync
     expect(french.rating).toBe(5);
 
+    // Change another shared field from fr, sending the whole form as an admin save does
     await strapi.documents(ARTICLE_UID).update({
       documentId: article.documentId,
       locale: 'fr',
-      data: { blocks: french.blocks },
+      data: { rating: 6, blocks: french.blocks },
     });
 
     const english = await readArticle(article.documentId, 'en');
 
+    expect(english.rating).toBe(6);
     expect(english.blocks).toHaveLength(1);
     expect(english.blocks[0].tag.documentId).toBe(tag.documentId);
   });

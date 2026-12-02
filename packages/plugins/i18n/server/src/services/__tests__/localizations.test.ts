@@ -182,10 +182,11 @@ describe('localizations service', () => {
         documents: global.strapi.documents,
       };
 
-      const sync = (data: Record<string, unknown>) =>
+      const sync = (data: Record<string, unknown>, attributeNames?: string[]) =>
         syncNonLocalizedAttributes(
           { id: 1, documentId: 'Doc1', locale: defaultLocale, ...data },
-          modelWithSharedComponents
+          modelWithSharedComponents,
+          attributeNames
         );
 
       beforeAll(() => {
@@ -311,6 +312,17 @@ describe('localizations service', () => {
         await sync({ blocks: [{ mode: 'a', tag: null, tags: [] }] });
 
         expect(updateComponents).toHaveBeenCalledWith(expect.anything(), transformed);
+      });
+
+      test('Leaves a component alone when it is not one of the attributes to sync', async () => {
+        transformData.mockResolvedValue({ stars: 6 });
+
+        // A locale where blocks were skipped still holds its own value of them
+        await sync({ stars: 6, blocks: [] }, ['stars']);
+
+        expect(transformData).toHaveBeenCalledWith({ stars: 6 }, expect.anything());
+        expect(updateComponents).toHaveBeenCalledWith(expect.anything(), { stars: 6 });
+        expect(update).toHaveBeenCalledWith(expect.objectContaining({ data: { stars: 6 } }));
       });
     });
   });

@@ -1,4 +1,4 @@
-import { isEmpty, cloneDeep, omit } from 'lodash';
+import { isEmpty, cloneDeep, omit, pick } from 'lodash';
 
 import type { Schema } from '@strapi/types';
 import { getService } from '../utils';
@@ -131,11 +131,20 @@ const hasDroppedRelationTarget = (
 
 /**
  * Update non localized fields of all the related localizations of an entry with the entry values
+ *
+ * `attributeNames` limits the sync to those fields. Every non localized field is synced without it.
  */
-const syncNonLocalizedAttributes = async (sourceEntry: any, model: Schema.ContentType) => {
+const syncNonLocalizedAttributes = async (
+  sourceEntry: any,
+  model: Schema.ContentType,
+  attributeNames?: string[]
+) => {
   const { copyNonLocalizedAttributes } = getService('content-types');
 
-  const nonLocalizedAttributes = copyNonLocalizedAttributes(model, sourceEntry);
+  const nonLocalizedAttributes = copyNonLocalizedAttributes(
+    model,
+    attributeNames ? pick(sourceEntry, attributeNames) : sourceEntry
+  );
   if (isEmpty(nonLocalizedAttributes)) {
     return;
   }
@@ -174,8 +183,8 @@ const syncNonLocalizedAttributes = async (sourceEntry: any, model: Schema.Conten
     );
 
     // A shared component that loses a relation here would be written without it, and the next
-    // save from this locale would copy that loss to every other locale. Component rows are
-    // specific to a locale, so the whole field is left as it is in this locale.
+    // change to it from this locale would copy that loss to every other locale. Component rows
+    // are specific to a locale, so the whole field is left as it is in this locale.
     const attributesToSkip = Object.keys(transformedData).filter((attributeName) =>
       hasDroppedRelationTarget(
         model,
