@@ -1,5 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 
+import type { Model } from '@strapi/database';
+import type { Core } from '@strapi/types';
+
 import { registry as modelsRegistry } from '../models';
 import { markDatabaseModelsBuilt } from '../database-models';
 
@@ -7,9 +10,9 @@ const createStrapi = (environment = 'development') =>
   ({
     config: { get: (key: string) => (key === 'environment' ? environment : undefined) },
     log: { warn: vi.fn() },
-  }) as any;
+  }) as unknown as Core.Strapi;
 
-const model = (uid: string) => ({
+const model = (uid: string): Model => ({
   uid,
   singularName: uid,
   tableName: uid.replace(/\W/g, '_'),

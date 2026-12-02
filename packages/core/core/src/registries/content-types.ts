@@ -1,4 +1,4 @@
-import { cloneDeep, has, isEqual, isUndefined, mapValues, omitBy, pick, pickBy } from 'lodash';
+import { cloneDeepWith, has, isEqual, isUndefined, mapValues, omitBy, pick, pickBy } from 'lodash';
 import type { Core, UID, Struct } from '@strapi/types';
 import { createContentType, ContentTypeDefinition } from '../domain/content-type';
 import { warnLateRegistration } from '../utils/late-registration';
@@ -21,13 +21,15 @@ const validateKeySameToSingularName = (contentTypes: ContentTypesInput) => {
 };
 
 /**
- * The attribute keys that the database model reads (see `transformAttribute` and `createTable`
- * in `@strapi/database`): the column name, type and options, and the relation, media and
- * component inputs. A dynamic zone's `components` list is left out: its database model is a
- * `morphToMany` without a target. App-level keys such as `private`, `required`, `unique` or
- * `visible` are left out too: the entity validator and the services read them at runtime.
+ * The attribute keys that the database reads, from the copy of the models it takes at
+ * `db.init` (see `transformAttribute`, `createTable` and `metadata.loadModels` in
+ * `@strapi/database`): the column name, type and options, the relation, media and component
+ * inputs, and `default`, `searchable` and `unstable_virtual`. A dynamic zone's `components` list
+ * is left out: its database model is a `morphToMany` without a target. App-level keys such as
+ * `private`, `required`, `unique` or `visible` are left out too: the entity validator and the
+ * services read them from the registry at runtime.
  */
-const DATABASE_ATTRIBUTE_KEYS = [
+export const DATABASE_ATTRIBUTE_KEYS = [
   'type',
   'column',
   'columnType',
@@ -45,13 +47,16 @@ const DATABASE_ATTRIBUTE_KEYS = [
   'multiple',
   'component',
   'repeatable',
+  'default',
+  'searchable',
+  'unstable_virtual',
 ];
 
 /**
  * The content type keys that the database model reads (see `transformContentTypesToModels`),
  * apart from `uid` and `lifecycles`: lifecycles are no schema, and the uid cannot change.
  */
-const DATABASE_CONTENT_TYPE_KEYS = [
+export const DATABASE_CONTENT_TYPE_KEYS = [
   'collectionName',
   'modelName',
   'modelType',
@@ -65,8 +70,8 @@ const DATABASE_CONTENT_TYPE_KEYS = [
 const pickDefined = (value: object, keys: string[]) => omitBy(pick(value, keys), isUndefined);
 
 /**
- * The part of a content type that its database model is built from. It shares nested objects
- * with the content type: clone it before an extend can mutate them.
+ * The part of a content type that the database reads. It shares nested objects with the content
+ * type: snapshot it before an extend can mutate them.
  */
 const databaseShapeOf = (contentType: Struct.ContentTypeSchema) => ({
   ...pickDefined(contentType, DATABASE_CONTENT_TYPE_KEYS),
@@ -74,6 +79,13 @@ const databaseShapeOf = (contentType: Struct.ContentTypeSchema) => ({
     pickDefined(attribute, DATABASE_ATTRIBUTE_KEYS)
   ),
 });
+
+/**
+ * Deep-clones the shape, keeping functions (such as a `default` function) as they are:
+ * `cloneDeep` turns them into `{}`, which would never equal the function again.
+ */
+const snapshotOf = (shape: ReturnType<typeof databaseShapeOf>) =>
+  cloneDeepWith(shape, (value) => (typeof value === 'function' ? value : undefined));
 
 const contentTypesRegistry = (strapi: Core.Strapi) => {
   const contentTypes: Record<string, Struct.ContentTypeSchema> = {};
@@ -150,7 +162,7 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
         areDatabaseModelsBuilt(strapi) === true &&
         strapi.config.get('environment') === 'development';
       const shapeBefore =
-        canWarn === true ? cloneDeep(databaseShapeOf(currentContentType)) : undefined;
+        canWarn === true ? snapshotOf(databaseShapeOf(currentContentType)) : undefined;
 
       extendFn(currentContentType);
 
@@ -162,9 +174,9 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
           ...databaseModelsWindow,
           surface: 'content-types.extend',
           key: ctUID,
-          subject: `Database schema change made by contentTypes.extend("${ctUID}")`,
+          subject: `Database model change made by contentTypes.extend("${ctUID}")`,
           effect:
-            'the registry has the changed schema, but the database keeps the previous one, so Strapi applies none of the change to its tables, columns, indexes or foreign keys, and queries that rely on it fail',
+            'the registry has the changed schema, but the database keeps the model it took at init, so none of the change reaches its tables, columns, indexes, foreign keys, defaults or search',
         });
       }
 
