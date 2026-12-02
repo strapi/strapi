@@ -594,6 +594,37 @@ describe('Authenticated User Controller', () => {
         expect(updateById).toHaveBeenCalledWith(42, { email: 'new@example.com' });
       });
 
+      test('a password change also needs a second-factor code', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        const { badRequest } = await call({ password: 'NewPassw0rd!', currentPassword: 'right' });
+
+        expect(badRequest).toHaveBeenCalledWith('A two-factor code is required for this action', {
+          code: 'MFA_REAUTH_REQUIRED',
+        });
+        expect(assertFactor).not.toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('a password change applies with the current password and a valid code', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        await call({ password: 'NewPassw0rd!', currentPassword: 'right', code: '123456' });
+
+        expect(assertFactor).toHaveBeenCalledWith('42', '123456');
+        expect(updateById).toHaveBeenCalledWith(42, { password: 'NewPassw0rd!' });
+      });
+
+      test('other profile fields need no code', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        const { badRequest } = await call({ firstname: 'Kim' });
+
+        expect(badRequest).not.toHaveBeenCalled();
+        expect(assertFactor).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(42, { firstname: 'Kim' });
+      });
+
       test('the code is not asked for while the feature is off', async () => {
         const { updateById, assertFactor } = setup({ mfaEnabled: false, enrolled: true });
 

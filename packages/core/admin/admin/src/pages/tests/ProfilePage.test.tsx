@@ -244,6 +244,53 @@ describe('Profile page', () => {
       });
     });
 
+    const typeNewPassword = async (user: ReturnType<typeof render>['user']) => {
+      await user.type(screen.getByLabelText(/^current password/i), 'Secret123');
+      await user.type(screen.getByLabelText(/^password$/i), 'NewSecret123');
+      await user.type(screen.getByLabelText(/confirm password/i), 'NewSecret123');
+    };
+
+    it('asks for a code before saving a new password when two-factor authentication is set up', async () => {
+      server.use(
+        http.get('/admin/mfa/me', () =>
+          HttpResponse.json({ data: { ...MFA_STATUS, enabled: true, recoveryCodesRemaining: 10 } })
+        )
+      );
+      const bodies = capturePut();
+      const { user } = render(<ProfilePage />);
+      await screen.findByText('Interface language');
+
+      await typeNewPassword(user);
+      await clickSave();
+
+      expect(await screen.findByText('Confirm your password change')).toBeInTheDocument();
+      expect(bodies).toHaveLength(0);
+      await user.type(screen.getByLabelText(/authentication code/i), '123456');
+      await user.click(screen.getByRole('button', { name: 'Change password' }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({
+        password: 'NewSecret123',
+        currentPassword: 'Secret123',
+        code: '123456',
+      });
+    });
+
+    it('saves a new password with the current one alone without two-factor authentication', async () => {
+      server.use(http.get('/admin/mfa/me', () => HttpResponse.json({ data: MFA_STATUS })));
+      const bodies = capturePut();
+      const { user } = render(<ProfilePage />);
+      await screen.findByText('Interface language');
+
+      await typeNewPassword(user);
+      await clickSave();
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ password: 'NewSecret123', currentPassword: 'Secret123' });
+      expect(bodies[0]).not.toHaveProperty('code');
+      expect(screen.queryByText('Confirm your password change')).not.toBeInTheDocument();
+    });
+
     it('saves other fields without asking when the email is unchanged', async () => {
       const bodies = capturePut();
       const { user } = render(<ProfilePage />);

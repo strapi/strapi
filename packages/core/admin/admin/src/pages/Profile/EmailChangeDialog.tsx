@@ -10,6 +10,8 @@ import { CredentialFields } from './CredentialFields';
 interface EmailChangeDialogProps {
   open: boolean;
   onClose: () => void;
+  /** What is being changed: an email change (with or without a new password), or only the password. */
+  change?: 'email' | 'password';
   /** Ask for a second-factor code as well: the feature is on and the account has it set up. */
   requiresCode: boolean;
   /** The current password typed in the password section, if any, so it is not asked twice. */
@@ -24,12 +26,14 @@ interface EmailChangeDialogProps {
 }
 
 /**
- * Confirms an email change with the current password, and a code when two-factor authentication
- * is set up: the same credentials, fields and dialog as the other re-authenticated profile actions.
+ * Confirms a sign-in credential change (email or password) with the current password, and a code
+ * when two-factor authentication is set up: the same credentials, fields and dialog as the other
+ * re-authenticated profile actions.
  */
 const EmailChangeDialog = ({
   open,
   onClose,
+  change = 'email',
   requiresCode,
   initialPassword = '',
   onConfirm,
@@ -76,14 +80,28 @@ const EmailChangeDialog = ({
     <FormConfirmDialog
       open={open}
       onClose={onClose}
-      title={formatMessage({
-        id: 'Settings.profile.form.email.confirm.title',
-        defaultMessage: 'Confirm your email change',
-      })}
-      confirmLabel={formatMessage({
-        id: 'Settings.profile.form.email.confirm.submit',
-        defaultMessage: 'Change email',
-      })}
+      title={
+        change === 'password'
+          ? formatMessage({
+              id: 'Settings.profile.form.password.confirm.title',
+              defaultMessage: 'Confirm your password change',
+            })
+          : formatMessage({
+              id: 'Settings.profile.form.email.confirm.title',
+              defaultMessage: 'Confirm your email change',
+            })
+      }
+      confirmLabel={
+        change === 'password'
+          ? formatMessage({
+              id: 'Settings.profile.form.password.confirm.submit',
+              defaultMessage: 'Change password',
+            })
+          : formatMessage({
+              id: 'Settings.profile.form.email.confirm.submit',
+              defaultMessage: 'Change email',
+            })
+      }
       variant="default"
       iconTone="primary"
       canSubmit={canSubmit}
@@ -101,17 +119,23 @@ const EmailChangeDialog = ({
       }
     >
       <Typography>
-        {requiresCode
+        {change === 'password'
           ? formatMessage({
-              id: 'Settings.profile.form.email.confirm.intro.code',
+              id: 'Settings.profile.form.password.confirm.intro.code',
               defaultMessage:
-                'Confirm your password and a code from your authenticator app or an unused recovery code. Your previous address gets a message about the change.',
+                'Confirm your current password and a code from your authenticator app or an unused recovery code.',
             })
-          : formatMessage({
-              id: 'Settings.profile.form.email.confirm.intro',
-              defaultMessage:
-                'Confirm your password. Your previous address gets a message about the change.',
-            })}
+          : requiresCode
+            ? formatMessage({
+                id: 'Settings.profile.form.email.confirm.intro.code',
+                defaultMessage:
+                  'Confirm your password and a code from your authenticator app or an unused recovery code. Your previous address gets a message about the change.',
+              })
+            : formatMessage({
+                id: 'Settings.profile.form.email.confirm.intro',
+                defaultMessage:
+                  'Confirm your password. Your previous address gets a message about the change.',
+              })}
       </Typography>
     </FormConfirmDialog>
   );

@@ -121,9 +121,10 @@ const ProfilePage = () => {
   const { data: mfaStatus } = useGetMfaStatusQuery(undefined, {
     skip: !mfaFeature || isLoading || (dataSSO?.isSSOLocked ?? false),
   });
-  const emailChangeNeedsCode = mfaFeature && Boolean(mfaStatus?.enabled);
+  const credentialChangeNeedsCode = mfaFeature && Boolean(mfaStatus?.enabled);
 
   const [pendingEmailChange, setPendingEmailChange] = React.useState<{
+    change: 'email' | 'password';
     data: UpdateMe.Request['body'];
     currentTheme: AppState['theme']['currentTheme'];
     setErrors: FormHelpers<UpdateUsersMeBody>['setErrors'];
@@ -201,16 +202,27 @@ const ProfilePage = () => {
       } = dataToSend;
       dataToSend = passwordRequestBodyRest;
     }
+    if (dataToSend.currentPassword === '') {
+      const { currentPassword: _empty, ...withoutCurrentPassword } = dataToSend;
+      dataToSend = withoutCurrentPassword;
+    }
 
     // A new email is confirmed with the current password (and a code with two-factor
-    // authentication) first. Resending the stored address is not a change.
+    // authentication) first. Resending the stored address is not a change. A new password already
+    // carries the current one from the form, so it only needs the dialog for the code.
     const isChangingEmail =
       hasLocalPassword &&
       typeof dataToSend.email === 'string' &&
       dataToSend.email.toLowerCase() !== (user?.email ?? '').toLowerCase();
+    const isChangingPassword = typeof dataToSend.password === 'string';
 
-    if (isChangingEmail) {
-      setPendingEmailChange({ data: dataToSend, currentTheme, setErrors });
+    if (isChangingEmail || (isChangingPassword && credentialChangeNeedsCode)) {
+      setPendingEmailChange({
+        change: isChangingEmail ? 'email' : 'password',
+        data: dataToSend,
+        currentTheme,
+        setErrors,
+      });
       return;
     }
 
@@ -231,6 +243,7 @@ const ProfilePage = () => {
     preferedLanguage,
     currentTheme,
     confirmPassword: '',
+    currentPassword: '',
     password: '',
   };
 
@@ -281,7 +294,8 @@ const ProfilePage = () => {
         <EmailChangeDialog
           open={pendingEmailChange !== null}
           onClose={() => setPendingEmailChange(null)}
-          requiresCode={emailChangeNeedsCode}
+          change={pendingEmailChange?.change}
+          requiresCode={credentialChangeNeedsCode}
           initialPassword={pendingEmailChange?.data.currentPassword ?? ''}
           loading={isSubmittingForm}
           onConfirm={async (credentials) => {

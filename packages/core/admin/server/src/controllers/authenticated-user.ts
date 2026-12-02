@@ -107,10 +107,10 @@ export default {
       }
     }
 
-    // With two-factor authentication on, an email change also needs the second factor, through the
-    // same check as the other re-authenticated profile actions. After the password, so a wrong
-    // password costs no attempt.
-    if (isChangingEmail) {
+    // With two-factor authentication on, changing a sign-in credential (email or password) also
+    // needs the second factor, through the same check as the other re-authenticated profile
+    // actions. After the password, so a wrong password costs no attempt.
+    if (isChangingEmail || isChangingPassword) {
       const mfa = getService('mfa');
       if (mfa.isEnabled() && (await mfa.isEnrolled(String(currentUser.id)))) {
         if (!code?.trim()) {
