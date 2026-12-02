@@ -458,11 +458,17 @@ const maybeRequiredInput = (
 };
 
 /**
- * Numbers can be sent as JSON numbers or as numeric strings, which the entity validator casts.
+ * Numbers can be sent as JSON numbers or as numeric strings, which the entity validator casts with
+ * yup `number()` (decimals and exponents, as in `1e3` or `1.0`). Each part of the pattern matches
+ * a different character class, so it never backtracks. It has no flags, because the OpenAPI
+ * document keeps the pattern source without them.
  */
-// Each part of the patterns matches a different character class, so they never backtrack
-const NUMERIC_STRING_PATTERN = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?\s*$/i;
-const INTEGER_STRING_PATTERN = /^\s*[-+]?\d+\s*$/;
+const NUMERIC_STRING_PATTERN = /^\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?\s*$/;
+
+/**
+ * Big integers are cast by the entity validator from digits only (`BIG_INTEGER_REGEX`).
+ */
+const BIG_INTEGER_STRING_PATTERN = /^\s*[-+]?\d+\s*$/;
 
 /**
  * Longer strings are rejected before the pattern runs. 100 characters hold any value a database
@@ -470,12 +476,78 @@ const INTEGER_STRING_PATTERN = /^\s*[-+]?\d+\s*$/;
  */
 const MAX_NUMERIC_STRING_LENGTH = 100;
 
-const numericStringSchema = (pattern: RegExp) => {
-  return z
+/**
+ * Reads a `min` or `max` option as the entity validator does (`toNumberSafe`): a number or a
+ * numeric string, anything else means no bound.
+ */
+const toNumberBound = (value: unknown): number | undefined => {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  const bound = Number(value);
+  return Number.isFinite(bound) === true ? bound : undefined;
+};
+
+/**
+ * A number sent as a JSON number or as a numeric string. Like the entity validator, it checks
+ * `min` and `max` on their own, on the number the string casts to, and integers truncate them.
+ */
+const numberInputSchema = (
+  { min, max }: { min?: unknown; max?: unknown },
+  { integer }: { integer: boolean }
+) => {
+  const toBound = (value: unknown) => {
+    const bound = toNumberBound(value);
+    return bound !== undefined && integer === true ? Math.trunc(bound) : bound;
+  };
+
+  const lower = toBound(min);
+  const upper = toBound(max);
+
+  const isValidNumber = (value: number) => {
+    return (
+      Number.isFinite(value) === true &&
+      (integer === false || Number.isInteger(value) === true) &&
+      (lower === undefined || value >= lower) &&
+      (upper === undefined || value <= upper)
+    );
+  };
+
+  let numberSchema = integer === true ? z.number().int() : z.number();
+  if (lower !== undefined) {
+    numberSchema = numberSchema.min(lower);
+  }
+  if (upper !== undefined) {
+    numberSchema = numberSchema.max(upper);
+  }
+
+  const stringSchema = z
     .string()
     .max(MAX_NUMERIC_STRING_LENGTH, { abort: true })
-    .regex(pattern)
+    .regex(NUMERIC_STRING_PATTERN, { abort: true })
+    .refine((value) => isValidNumber(Number(value.trim())), {
+      message: `Expected ${integer === true ? 'an integer' : 'a number'} within the bounds`,
+    })
     .describe('A number sent as a string');
+
+  return z.union([numberSchema, stringSchema]);
+};
+
+/**
+ * Applies `minLength` and `maxLength` on their own, as the entity validator does.
+ */
+const withLengthBounds = (minLength?: number, maxLength?: number) => {
+  return <T extends z.ZodString | z.ZodEmail>(schema: T): T => {
+    let next = schema;
+    if (Number.isInteger(minLength) === true) {
+      next = next.min(minLength as number) as T;
+    }
+    if (Number.isInteger(maxLength) === true) {
+      next = next.max(maxLength as number) as T;
+    }
+    return next;
+  };
 };
 
 /**
@@ -520,7 +592,14 @@ const entryListSchema = ({
  */
 export const bigIntegerToInputSchema = (attribute: Schema.Attribute.BigInteger) => {
   // The entity validator does not apply `min` and `max` to big integers, so neither does the schema
-  const baseSchema = z.union([numericStringSchema(INTEGER_STRING_PATTERN), z.number().int()]);
+  const baseSchema = z.union([
+    z
+      .string()
+      .max(MAX_NUMERIC_STRING_LENGTH, { abort: true })
+      .regex(BIG_INTEGER_STRING_PATTERN)
+      .describe('An integer sent as a string'),
+    z.number().int(),
+  ]);
 
   const schema = augmentSchema(baseSchema, [maybeRequiredInput(attribute)]);
 
@@ -601,14 +680,9 @@ export const datetimeToInputSchema = (attribute: Schema.Attribute.DateTime) => {
  * @returns A Zod schema for input validation of the decimal field.
  */
 export const decimalToInputSchema = (attribute: Schema.Attribute.Decimal) => {
-  const { min, max } = attribute;
-
-  const numberSchema = augmentSchema(z.number(), [maybeWithMinMax(min, max)]);
-
-  const schema = augmentSchema(
-    z.union([numberSchema, numericStringSchema(NUMERIC_STRING_PATTERN)]),
-    [maybeRequiredInput(attribute)]
-  );
+  const schema = augmentSchema(numberInputSchema(attribute, { integer: false }), [
+    maybeRequiredInput(attribute),
+  ]);
 
   return schema.describe('A decimal field');
 };
@@ -638,7 +712,7 @@ export const emailToInputSchema = (attribute: Schema.Attribute.Email) => {
   const baseSchema = z.email();
 
   const schema = augmentSchema(baseSchema, [
-    maybeWithMinMax(minLength, maxLength),
+    withLengthBounds(minLength, maxLength),
     maybeRequiredInput(attribute),
   ]);
 
@@ -664,14 +738,9 @@ export const enumerationToInputSchema = (attribute: Schema.Attribute.Enumeration
  * @returns A Zod schema for input validation of the float field.
  */
 export const floatToInputSchema = (attribute: Schema.Attribute.Float) => {
-  const { min, max } = attribute;
-
-  const numberSchema = augmentSchema(z.number(), [maybeWithMinMax(min, max)]);
-
-  const schema = augmentSchema(
-    z.union([numberSchema, numericStringSchema(NUMERIC_STRING_PATTERN)]),
-    [maybeRequiredInput(attribute)]
-  );
+  const schema = augmentSchema(numberInputSchema(attribute, { integer: false }), [
+    maybeRequiredInput(attribute),
+  ]);
 
   return schema.describe('A float field');
 };
@@ -682,14 +751,9 @@ export const floatToInputSchema = (attribute: Schema.Attribute.Float) => {
  * @returns A Zod schema for input validation of the integer field.
  */
 export const integerToInputSchema = (attribute: Schema.Attribute.Integer) => {
-  const { min, max } = attribute;
-
-  const numberSchema = augmentSchema(z.number().int(), [maybeWithMinMax(min, max)]);
-
-  const schema = augmentSchema(
-    z.union([numberSchema, numericStringSchema(INTEGER_STRING_PATTERN)]),
-    [maybeRequiredInput(attribute)]
-  );
+  const schema = augmentSchema(numberInputSchema(attribute, { integer: true }), [
+    maybeRequiredInput(attribute),
+  ]);
 
   return schema.describe('An integer field');
 };
@@ -803,7 +867,7 @@ export const textToInputSchema = (
   const { minLength, maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
-    maybeWithMinMax(minLength, maxLength),
+    withLengthBounds(minLength, maxLength),
     maybeRequiredInput(attribute),
   ]);
 
@@ -843,7 +907,7 @@ export const uidToInputSchema = (attribute: Schema.Attribute.UID) => {
   const { minLength, maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
-    maybeWithMinMax(minLength, maxLength),
+    withLengthBounds(minLength, maxLength),
     maybeRequiredInput(attribute),
   ]);
 

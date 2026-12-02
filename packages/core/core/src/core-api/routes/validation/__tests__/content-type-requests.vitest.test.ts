@@ -1,6 +1,7 @@
 import { describe, test, expect, vi } from 'vitest';
 import type { Core, Schema } from '@strapi/types';
 import qs from 'qs';
+import * as z from 'zod/v4';
 
 import { CoreContentTypeRouteValidator } from '../content-type';
 
@@ -558,4 +559,91 @@ describe('CoreContentTypeRouteValidator conditionally visible attributes', () =>
   ])('a required attribute with a visibility rule can be %s', (_label, data) => {
     expect(pageValidator.body.parse({ data })).toEqual({ data });
   });
+});
+
+describe('CoreContentTypeRouteValidator numeric bounds follow the entity validator', () => {
+  const stats = {
+    uid: 'api::stat.stat',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    options: { draftAndPublish: false },
+    attributes: {
+      maxOnly: { type: 'integer', max: 10 },
+      minOnly: { type: 'float', min: 1.5 },
+      bounded: { type: 'decimal', min: 0, max: 100 },
+      stringBounds: { type: 'integer', min: '2', max: '4' },
+      shortName: { type: 'string', maxLength: 3 },
+      longName: { type: 'string', minLength: 2 },
+    },
+  } as unknown as Schema.ContentType;
+
+  const statsValidator = new CoreContentTypeRouteValidator(
+    { getModel: vi.fn(() => stats) } as unknown as Core.Strapi,
+    'api::stat.stat'
+  );
+
+  const parses = (data: Record<string, unknown>) => {
+    return statsValidator.partialBody.safeParse({ data }).success;
+  };
+
+  test.each([
+    [{ maxOnly: 10 }, true],
+    [{ maxOnly: '10' }, true],
+    [{ maxOnly: 11 }, false],
+    [{ maxOnly: '11' }, false],
+    [{ minOnly: 1.5 }, true],
+    [{ minOnly: '1.4' }, false],
+    [{ minOnly: 1.4 }, false],
+    [{ bounded: '100' }, true],
+    [{ bounded: '100.01' }, false],
+    [{ bounded: '-1' }, false],
+    [{ stringBounds: '3' }, true],
+    [{ stringBounds: 5 }, false],
+    [{ shortName: 'abcd' }, false],
+    [{ shortName: 'abc' }, true],
+    [{ longName: 'a' }, false],
+    [{ longName: 'ab' }, true],
+  ])('%j passes: %s', (data, expected) => {
+    expect(parses(data)).toBe(expected);
+  });
+});
+
+describe('CoreContentTypeRouteValidator numeric strings follow the yup cast', () => {
+  // The entity validator casts with yup `number()`, which reads exponents and decimals
+  test.each([['1e3'], ['1.0'], ['1.'], ['1.5e1'], [' +5 '], ['00012'], ['1E3']])(
+    'integer accepts %j',
+    (value) => {
+      expect(validator.partialBody.safeParse({ data: { views: value } }).error).toBeUndefined();
+    }
+  );
+
+  test.each([['1.5'], ['-.5'], ['1e1000'], ['1e'], ['abc'], ['']])(
+    'integer rejects %j',
+    (value) => {
+      expect(validator.partialBody.safeParse({ data: { views: value } }).success).toBe(false);
+    }
+  );
+
+  test('float rejects a value that is not finite', () => {
+    expect(validator.partialBody.safeParse({ data: { rating: '1e1000' } }).success).toBe(false);
+  });
+
+  // The OpenAPI document keeps the pattern without its flags, so it must not rely on them
+  test.each([['rating'], ['price'], ['views']])(
+    'the %s pattern matches upper-case exponents without flags',
+    (attributeName) => {
+      const jsonSchema = z.toJSONSchema(validator.partialBody, { io: 'input' }) as {
+        properties: { data: { properties: Record<string, unknown> } };
+      };
+      const patterns = JSON.stringify(jsonSchema.properties.data.properties[attributeName]).match(
+        /"pattern":"((?:[^"\\]|\\.)*)"/g
+      );
+
+      expect(patterns).not.toBeNull();
+      for (const entry of patterns ?? []) {
+        const source = JSON.parse(`{${entry}}`).pattern as string;
+        expect(new RegExp(source).test('2E3')).toBe(true);
+      }
+    }
+  );
 });
