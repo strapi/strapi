@@ -70,7 +70,7 @@ For that 404, the edit view shows the form to a user who has a create permission
 
 A content type with `pluginOptions['content-manager'].visible: false` (for example `plugin::users-permissions.role`) is registered as a subject of `plugin::content-manager.explorer.read` only. The other explorer actions are limited to displayed content types. The Roles page does not list hidden content types, and the default Editor and Author roles do not get a read permission on them.
 
-The read permission exists so that relations pointing to a hidden content type can resolve the `mainField` of the target. It does not make the content type reachable: the content-manager permission checker refuses every action when its model is a hidden content type, for every admin including Super Admin. The `mainField` lookup is not affected, because it checks the ability directly.
+The read permission exists so that relations pointing to a hidden content type can resolve the `mainField` of the target. It does not make the content type reachable: the content-manager permission checker refuses every action when its model is a hidden content type, for every admin including Super Admin. The `mainField` lookup is not affected: it creates its permission checker with `allowHidden: true`, which skips the refusal (and keeps the action aliases) so the label of the target still resolves.
 
 That covers every caller of the permission checker, including the history versions route, the i18n non-localized-fields route and the review-workflows stage routes, not only the routes whose path carries the model.
 

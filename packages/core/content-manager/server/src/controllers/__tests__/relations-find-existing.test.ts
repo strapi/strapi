@@ -100,7 +100,7 @@ const createCtx = (targetField: string) =>
       params: { model: SHOP_UID, targetField, id: 'shop-document-id' },
       query: { page: '1', pageSize: '5' },
     },
-    { state: { userAbility: { can: jest.fn().mockReturnValue(true) } } }
+    { state: { userAbility: {} } }
   );
 
 describe('findExisting', () => {
@@ -170,7 +170,7 @@ describe('findExisting', () => {
 
       const ctx = createContext(
         { params: { model: SHOP_UID, targetField: 'tags', id: 'shop-document-id' }, query: {} },
-        { state: { userAbility: { can: jest.fn().mockReturnValue(true) } } }
+        { state: { userAbility: {} } }
       );
       await relations.findExisting(ctx);
 
@@ -278,7 +278,7 @@ describe('findExisting', () => {
           params: { model: SHOP_UID, targetField: 'tags', id: 'shop-document-id' },
           query: { page: '2', pageSize: '20' },
         },
-        { state: { userAbility: { can: jest.fn().mockReturnValue(true) } } }
+        { state: { userAbility: {} } }
       );
       await relations.findExisting(ctx);
 
@@ -311,7 +311,7 @@ describe('findExisting', () => {
           params: { model: SHOP_UID, targetField: 'tags', id: 'shop-document-id' },
           query: { page: '3', pageSize: '5' },
         },
-        { state: { userAbility: { can: jest.fn().mockReturnValue(true) } } }
+        { state: { userAbility: {} } }
       );
       await relations.findExisting(ctx);
 
