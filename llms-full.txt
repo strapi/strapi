@@ -2183,7 +2183,7 @@ Strapi resolves the policies, the route middlewares and the controller action wh
 
 ### Authentication and authorization
 
-The `auth` container service ([`services/auth/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/auth/index.ts)) stores strategies by route type. A strategy has a `name`, an `authenticate(ctx)` function and an optional `verify(auth, config)` function.
+The `auth` container service ([`services/auth/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/auth/index.ts)) stores strategies by route type. A strategy has a `name`, an `authenticate(ctx)` function and an optional `verify(auth, config)` function. `@strapi/types` exports its type as `Modules.Auth.Strategy`. `register` infers the types of `auth.ability` and `auth.credentials` in `verify` from what `authenticate` returns. When a successful `authenticate` omits them, the service stores `ability: null` and `credentials: undefined`, so their types in `verify` include `null` and `undefined`. The inference covers every branch of `authenticate`, and works only when `authenticate` comes before `verify` in the strategy object. `verify` receives its config as `Modules.Auth.StrategyVerifyConfig`: its `scope` may be a single string, because core passes one when it calls `strapi.auth.verify` directly, so strategies normalise it with `castArray`.
 
 `authenticate` does this:
 
