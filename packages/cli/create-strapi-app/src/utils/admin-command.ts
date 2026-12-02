@@ -14,7 +14,7 @@ const STRAPI_BIN: Record<PackageManager, [string, ...string[]]> = {
 export const DEFAULT_ADMIN_FIRSTNAME = 'Admin';
 
 /** `strapi admin:create-user` reads the password from this variable when `--password` is missing. */
-export const ADMIN_PASSWORD_ENV = 'STRAPI_ADMIN_PASSWORD';
+export const ADMIN_PASSWORD_ENV = 'STRAPI_INITIAL_ADMIN_PASSWORD';
 
 // Same rules as `strapi admin:create-user`, checked here so a bad value fails before the project
 // is created instead of after the install. The email pattern is a copy of the core one.
@@ -31,7 +31,7 @@ export type AdminOptionsResult =
 
 /**
  * Reads `--admin-email`, `--admin-password` and `--admin-firstname`. The password can also come
- * from `STRAPI_ADMIN_PASSWORD`, which keeps it out of the shell history and the process list.
+ * from `STRAPI_INITIAL_ADMIN_PASSWORD`, which keeps it out of the shell history and the process list.
  * No email means no admin: the project is created without one. A password in the environment
  * alone does not ask for an admin, so a variable left set in a shell does not break other runs.
  */
@@ -44,11 +44,13 @@ export const parseAdminOptions = (
   env: NodeJS.ProcessEnv = process.env
 ): AdminOptionsResult => {
   const email = adminEmail?.trim() ?? '';
-  const password = adminPassword || env[ADMIN_PASSWORD_ENV] || '';
+  // Read the environment only when the flag is missing: an empty `--admin-password` must fail
+  // the password rules, not fall back to the variable.
+  const password = adminPassword ?? (env[ADMIN_PASSWORD_ENV] || undefined);
   const firstname = adminFirstname?.trim() || DEFAULT_ADMIN_FIRSTNAME;
 
   if (email === '') {
-    if (adminPassword) {
+    if (adminPassword !== undefined) {
       return { ok: false, error: '--admin-password needs --admin-email' };
     }
 
@@ -59,7 +61,7 @@ export const parseAdminOptions = (
     return { ok: true, admin: null };
   }
 
-  if (password === '') {
+  if (password === undefined) {
     return {
       ok: false,
       error: `--admin-email needs --admin-password or the ${ADMIN_PASSWORD_ENV} environment variable`,
@@ -77,6 +79,22 @@ export const parseAdminOptions = (
   }
 
   return { ok: true, admin: { email: email.toLowerCase(), password, firstname } };
+};
+
+/**
+ * `parseAdminOptions`, then removes the password variable from `env`. The parsed admin keeps the
+ * password, and only the `admin:create-user` process gets it again (see `getCreateAdminArgs`).
+ * Without this, every child process inherits it: install scripts, the seed and `develop`.
+ */
+export const readAdminOptions = (
+  options: Pick<Options, 'adminEmail' | 'adminPassword' | 'adminFirstname'>,
+  env: NodeJS.ProcessEnv = process.env
+): AdminOptionsResult => {
+  const result = parseAdminOptions(options, env);
+
+  delete env[ADMIN_PASSWORD_ENV];
+
+  return result;
 };
 
 /**

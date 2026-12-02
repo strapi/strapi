@@ -6,6 +6,7 @@ import {
   getCreateAdminCommandTemplate,
   getFailureReason,
   parseAdminOptions,
+  readAdminOptions,
 } from '../admin-command';
 
 const noEnv = {};
@@ -15,8 +16,8 @@ describe('parseAdminOptions', () => {
     expect(parseAdminOptions({}, noEnv)).toEqual({ ok: true, admin: null });
   });
 
-  it('returns no admin when only STRAPI_ADMIN_PASSWORD is set', () => {
-    expect(parseAdminOptions({}, { STRAPI_ADMIN_PASSWORD: 'Secret123' })).toEqual({
+  it('returns no admin when only STRAPI_INITIAL_ADMIN_PASSWORD is set', () => {
+    expect(parseAdminOptions({}, { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret123' })).toEqual({
       ok: true,
       admin: null,
     });
@@ -43,10 +44,10 @@ describe('parseAdminOptions', () => {
     });
   });
 
-  it('reads the password from STRAPI_ADMIN_PASSWORD', () => {
+  it('reads the password from STRAPI_INITIAL_ADMIN_PASSWORD', () => {
     const result = parseAdminOptions(
       { adminEmail: 'dev@example.com' },
-      { STRAPI_ADMIN_PASSWORD: 'EnvSecret123' }
+      { STRAPI_INITIAL_ADMIN_PASSWORD: 'EnvSecret123' }
     );
 
     expect(result).toEqual({
@@ -55,13 +56,28 @@ describe('parseAdminOptions', () => {
     });
   });
 
-  it('uses --admin-password over STRAPI_ADMIN_PASSWORD', () => {
+  it('uses --admin-password over STRAPI_INITIAL_ADMIN_PASSWORD', () => {
     const result = parseAdminOptions(
       { adminEmail: 'dev@example.com', adminPassword: 'FlagSecret123' },
-      { STRAPI_ADMIN_PASSWORD: 'EnvSecret123' }
+      { STRAPI_INITIAL_ADMIN_PASSWORD: 'EnvSecret123' }
     );
 
     expect(result.ok && result.admin?.password).toBe('FlagSecret123');
+  });
+
+  it('rejects an empty --admin-password instead of using STRAPI_INITIAL_ADMIN_PASSWORD', () => {
+    const result = parseAdminOptions(
+      { adminEmail: 'dev@example.com', adminPassword: '' },
+      { STRAPI_INITIAL_ADMIN_PASSWORD: 'EnvSecret123' }
+    );
+
+    expect(result.ok === false && result.error).toContain('at least 8 characters');
+  });
+
+  it('rejects an empty --admin-password without --admin-email', () => {
+    const result = parseAdminOptions({ adminPassword: '' }, noEnv);
+
+    expect(result.ok === false && result.error).toContain('--admin-password needs --admin-email');
   });
 
   it.each([
@@ -100,6 +116,27 @@ describe('parseAdminOptions', () => {
   });
 });
 
+describe('readAdminOptions', () => {
+  it('removes STRAPI_INITIAL_ADMIN_PASSWORD from the environment and keeps it on the admin', () => {
+    const env: NodeJS.ProcessEnv = { STRAPI_INITIAL_ADMIN_PASSWORD: 'EnvSecret123', OTHER: 'kept' };
+
+    const result = readAdminOptions({ adminEmail: 'dev@example.com' }, env);
+
+    expect(result.ok && result.admin?.password).toBe('EnvSecret123');
+    expect(env).toEqual({ OTHER: 'kept' });
+  });
+
+  it('removes the variable when no admin is asked for, or when the flags are invalid', () => {
+    const noAdminEnv: NodeJS.ProcessEnv = { STRAPI_INITIAL_ADMIN_PASSWORD: 'EnvSecret123' };
+    const invalidEnv: NodeJS.ProcessEnv = { STRAPI_INITIAL_ADMIN_PASSWORD: 'EnvSecret123' };
+
+    expect(readAdminOptions({}, noAdminEnv)).toEqual({ ok: true, admin: null });
+    expect(readAdminOptions({ adminEmail: 'not-an-email' }, invalidEnv).ok).toBe(false);
+    expect(noAdminEnv).toEqual({});
+    expect(invalidEnv).toEqual({});
+  });
+});
+
 describe('getCreateAdminArgs', () => {
   const admin = { email: 'dev@example.com', password: 'Secret 123', firstname: 'Kai' };
 
@@ -111,7 +148,7 @@ describe('getCreateAdminArgs', () => {
     expect(getCreateAdminArgs(packageManager, admin)).toEqual({
       file,
       args: ['strapi', 'admin:create-user', '--firstname=Kai', '--email=dev@example.com'],
-      env: { STRAPI_ADMIN_PASSWORD: 'Secret 123' },
+      env: { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret 123' },
     });
   });
 
@@ -180,7 +217,7 @@ describe('createAdminUser', () => {
       expect.objectContaining({
         cwd: '/tmp/my-app',
         stdin: 'ignore',
-        env: { STRAPI_ADMIN_PASSWORD: 'Secret123' },
+        env: { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret123' },
       })
     );
   });

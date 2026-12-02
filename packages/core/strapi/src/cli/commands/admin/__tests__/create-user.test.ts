@@ -60,15 +60,15 @@ describe('admin:create command', () => {
     consoleLog.mockRestore();
   });
 
-  describe('STRAPI_ADMIN_PASSWORD', () => {
+  describe('STRAPI_INITIAL_ADMIN_PASSWORD', () => {
     const user = { email: 'email@email.fr', firstname: 'John', lastname: 'Doe' };
 
     afterEach(() => {
-      delete process.env.STRAPI_ADMIN_PASSWORD;
+      delete process.env.STRAPI_INITIAL_ADMIN_PASSWORD;
     });
 
     test('uses the environment password when --password is missing', async () => {
-      process.env.STRAPI_ADMIN_PASSWORD = 'envPassword123';
+      process.env.STRAPI_INITIAL_ADMIN_PASSWORD = 'envPassword123';
 
       const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
       const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -85,7 +85,7 @@ describe('admin:create command', () => {
     });
 
     test('uses --password over the environment password', async () => {
-      process.env.STRAPI_ADMIN_PASSWORD = 'envPassword123';
+      process.env.STRAPI_INITIAL_ADMIN_PASSWORD = 'envPassword123';
 
       const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
       const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -96,6 +96,26 @@ describe('admin:create command', () => {
 
       mockExit.mockRestore();
       consoleLog.mockRestore();
+    });
+
+    test('rejects an empty --password instead of using the environment password', async () => {
+      process.env.STRAPI_INITIAL_ADMIN_PASSWORD = 'envPassword123';
+
+      // throw so the code will stop executing
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+        throw new Error('exit');
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      await expect(createAdminCommand({ ...user, password: '' })).rejects.toThrow('exit');
+
+      expect(consoleError).toHaveBeenCalledWith('Password must be at least 8 characters long');
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(load).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+
+      mockExit.mockRestore();
+      consoleError.mockRestore();
     });
   });
 
