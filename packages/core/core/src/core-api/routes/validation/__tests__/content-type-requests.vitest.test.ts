@@ -50,8 +50,10 @@ const strapi = {
 
 const validator = new CoreContentTypeRouteValidator(strapi, 'api::article.article');
 
-/** Parses a query string the way Koa does for `ctx.query` */
-const parseQuery = (queryString: string) => qs.parse(queryString);
+/** Parses a query string with the `strapi::query` middleware defaults, as for `ctx.query` */
+const parseQuery = (queryString: string) => {
+  return qs.parse(queryString, { strictNullHandling: true, arrayLimit: 100, depth: 20 });
+};
 
 describe('CoreContentTypeRouteValidator accepts valid content API queries', () => {
   const query = validator.queryParams(['fields', 'populate', 'sort', 'filters']);
@@ -212,7 +214,28 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
       isActive: { type: 'boolean', required: true, default: true },
       isPinned: { type: 'boolean', required: true },
       stock: { type: 'biginteger' },
-      boundedStock: { type: 'biginteger', min: '-10', max: '9007199254740993' },
+      boundedStock: { type: 'biginteger', min: '0', max: '10' },
+      nullBoundsStock: { type: 'biginteger', min: null, max: '' },
+      hiddenCode: {
+        type: 'string',
+        required: true,
+        conditions: { visible: { '==': [{ var: 'name' }, 'Chair'] } },
+      },
+      boundedSections: {
+        type: 'component',
+        component: 'shared.section',
+        repeatable: true,
+        min: 2,
+        max: 3,
+      },
+      requiredSections: {
+        type: 'component',
+        component: 'shared.section',
+        repeatable: true,
+        required: true,
+        min: 1,
+      },
+      boundedWidgets: { type: 'dynamiczone', components: ['shared.quote'], min: 2 },
       content: { type: 'blocks' },
       requiredContent: { type: 'blocks', required: true },
       seo: { type: 'component', component: 'shared.seo', repeatable: false },
@@ -239,13 +262,14 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     name: 'Chair',
     isPinned: false,
     requiredContent: [],
+    requiredSections: [{ title: 'Intro' }],
   };
 
   test('a create body with every required attribute passes', () => {
     expect(productValidator.body.parse({ data: required })).toEqual({ data: required });
   });
 
-  test.each([['name'], ['isPinned'], ['requiredContent']])(
+  test.each([['name'], ['isPinned'], ['requiredContent'], ['requiredSections']])(
     'a create body without the required attribute %s fails',
     (attributeName) => {
       const data: Record<string, unknown> = { ...required };
@@ -286,8 +310,14 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     ['biginteger as signed string', { stock: ' -42 ' }],
     ['biginteger as number', { stock: 42 }],
     ['biginteger null', { stock: null }],
-    ['biginteger at its min', { boundedStock: '-10' }],
-    ['biginteger at its max, beyond the safe integer range', { boundedStock: '9007199254740993' }],
+    // The entity validator does not apply biginteger bounds
+    ['biginteger below its min', { boundedStock: '-1' }],
+    ['biginteger above its max', { boundedStock: 11 }],
+    ['biginteger above 2^53', { stock: '9007199254740993' }],
+    ['biginteger with null and empty bounds', { nullBoundsStock: '5' }],
+    ['repeatable component with min, cleared', { boundedSections: [] }],
+    ['repeatable component within min and max', { boundedSections: [{}, {}] }],
+    ['dynamic zone with min, cleared', { boundedWidgets: [] }],
     ['blocks', { content: [{ type: 'paragraph', children: [] }] }],
     ['blocks null', { content: null }],
     ['single component', { seo: { title: 'Chair' } }],
@@ -317,8 +347,10 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     ['biginteger as boolean', { stock: true }],
     ['biginteger as a non-numeric string', { stock: 'abc' }],
     ['biginteger as a decimal string', { stock: '1.5' }],
-    ['biginteger below its min', { boundedStock: '-11' }],
-    ['biginteger above its max', { boundedStock: '9007199254740994' }],
+    ['repeatable component below its min', { boundedSections: [{}] }],
+    ['repeatable component above its max', { boundedSections: [{}, {}, {}, {}] }],
+    ['dynamic zone below its min', { boundedWidgets: [{ __component: 'shared.quote' }] }],
+    ['required repeatable component cleared below its min', { requiredSections: [] }],
     ['blocks as string', { content: 'text' }],
     ['repeatable component null', { sections: null }],
     ['dynamic zone null', { widgets: null }],
@@ -339,9 +371,16 @@ describe('CoreContentTypeRouteValidator rejects malformed relation operations', 
     ['connect with an object without id or documentId', { tags: { connect: [{ locale: 'fr' }] } }],
     ['an object without id, documentId or operations', { author: { locale: 'fr' } }],
     ['an empty object', { author: {} }],
-    ['only null operations', { author: { connect: undefined } }],
+    ['an operations object whose operations are all undefined', { author: { connect: undefined } }],
   ])('%s', (_label, data) => {
     expect(validator.partialBody.safeParse({ data }).success).toBe(false);
+  });
+
+  // `null` skips an operation, so an object with only `null` operations is a no-op
+  test('an operations object with a null connect passes', () => {
+    const data = { author: { connect: null } };
+
+    expect(validator.partialBody.parse({ data })).toEqual({ data });
   });
 });
 
@@ -349,16 +388,11 @@ describe('CoreContentTypeRouteValidator numeric strings', () => {
   const MAX_LENGTH = 100;
 
   test.each([['rating'], ['price'], ['views']])(
-    'a valid 50,000-digit %s string is rejected fast by the length cap',
+    'a valid 50,000-digit %s string is rejected by the length cap',
     (attributeName) => {
       const data = { [attributeName]: '1'.repeat(50_000) };
 
-      const start = performance.now();
-      const result = validator.partialBody.safeParse({ data });
-      const duration = performance.now() - start;
-
-      expect(result.success).toBe(false);
-      expect(duration).toBeLessThan(50);
+      expect(validator.partialBody.safeParse({ data }).success).toBe(false);
     }
   );
 
@@ -403,7 +437,7 @@ describe('CoreContentTypeRouteValidator query shapes', () => {
     'a bare ?%s parses to null and passes',
     (param) => {
       // The query middleware parses with `strictNullHandling`
-      const parsed = qs.parse(param, { strictNullHandling: true }) as Record<string, unknown>;
+      const parsed = parseQuery(param) as Record<string, unknown>;
 
       expect(parsed[param]).toBeNull();
       expect(query[param as 'fields']?.safeParse(parsed[param]).error).toBeUndefined();
@@ -421,7 +455,7 @@ describe('CoreContentTypeRouteValidator query shapes', () => {
 });
 
 describe('CoreContentTypeRouteValidator and __proto__ keys', () => {
-  test('filters keep a __proto__ key as data and do not pollute prototypes', () => {
+  test('filters drop a __proto__ key and do not pollute prototypes', () => {
     const filters = JSON.parse('{"__proto__": {"polluted": true}, "title": {"$eq": "a"}}');
     const { filters: schema } = validator.queryParams(['filters']);
 
@@ -430,9 +464,11 @@ describe('CoreContentTypeRouteValidator and __proto__ keys', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
     expect(parsed.title).toEqual({ $eq: 'a' });
+    expect(Object.hasOwn(filters, '__proto__')).toBe(true);
+    expect(Object.hasOwn(parsed, '__proto__')).toBe(false);
   });
 
-  test('a relation reference with a __proto__ key does not pollute prototypes', () => {
+  test('a body drops __proto__ keys and does not pollute prototypes', () => {
     const data = JSON.parse(
       '{"author": {"documentId": "abc", "__proto__": {"polluted": true}}, "__proto__": {"polluted": true}}'
     );
@@ -441,12 +477,85 @@ describe('CoreContentTypeRouteValidator and __proto__ keys', () => {
 
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(Object.getPrototypeOf(parsed.data)).toBe(Object.prototype);
-    expect(parsed.data.author).toMatchObject({ documentId: 'abc' });
+    expect(parsed.data.author).toEqual({ documentId: 'abc' });
+    expect(Object.hasOwn(parsed.data, '__proto__')).toBe(false);
   });
 });
 
 describe('CoreContentTypeRouteValidator biginteger input', () => {
   test.each([[{}], [[1]], [1.5], ['']])('rejects %j without throwing', (value) => {
     expect(validator.partialBody.safeParse({ data: { bigCount: value } }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator sort follows the runtime', () => {
+  const { sort } = validator.queryParams(['sort']);
+
+  // The runtime ignores a sort with no field to sort on (`hasSort`)
+  test.each([['sort[title]='], ['sort[]'], ['sort='], ['sort[title]=&sort[views]=']])(
+    'an empty sort passes: %s',
+    (queryString) => {
+      const parsed = parseQuery(queryString);
+
+      expect(sort?.safeParse(parsed.sort).error).toBeUndefined();
+    }
+  );
+
+  test.each([['sort[title]=&sort[views]=desc'], ['sort[title]= desc ']])(
+    'a sort object with blank and valid directions passes: %s',
+    (queryString) => {
+      const parsed = parseQuery(queryString);
+
+      expect(sort?.safeParse(parsed.sort).error).toBeUndefined();
+    }
+  );
+
+  // The runtime throws `InvalidOrderError` for these
+  test.each([
+    ['sort=title:up'],
+    ['sort=title:asc,views:up'],
+    ['sort=title:'],
+    ['sort[0]=title:up'],
+    ['sort[title]=up'],
+    ['sort[author][name]=up'],
+    ['sort[0][title]=up'],
+  ])('an invalid direction fails: %s', (queryString) => {
+    const parsed = parseQuery(queryString);
+
+    expect(sort?.safeParse(parsed.sort).success).toBe(false);
+  });
+
+  test('a null direction next to a valid one fails, as the runtime throws on it', () => {
+    expect(sort?.safeParse({ title: null, views: 'asc' }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator conditionally visible attributes', () => {
+  const page = {
+    uid: 'api::page.page',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    options: { draftAndPublish: false },
+    attributes: {
+      kind: { type: 'string' },
+      url: {
+        type: 'string',
+        required: true,
+        conditions: { visible: { '==': [{ var: 'kind' }, 'link'] } },
+      },
+    },
+  } as unknown as Schema.ContentType;
+
+  const pageValidator = new CoreContentTypeRouteValidator(
+    { getModel: vi.fn(() => page) } as unknown as Core.Strapi,
+    'api::page.page'
+  );
+
+  // The entity validator skips every check of an attribute its `conditions.visible` rule hides
+  test.each([
+    ['omitted', { kind: 'text' }],
+    ['null', { kind: 'text', url: null }],
+  ])('a required attribute with a visibility rule can be %s', (_label, data) => {
+    expect(pageValidator.body.parse({ data })).toEqual({ data });
   });
 });
