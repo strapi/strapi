@@ -135,9 +135,7 @@ describe('MCP content-manager relation shaping (api)', () => {
       const res = await rq.post('/i18n/locales', { body: { ...locale, isDefault: false } });
       expect(res.status).toBe(200);
     }
-    // Default 60s hook timeout is too tight for this suite: 1 component + 3 content types
-    // via the CTB API, a full Strapi boot, and 2 locale creations.
-  }, 120000);
+  });
 
   afterAll(stopAllServers);
 
