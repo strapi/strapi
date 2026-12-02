@@ -157,9 +157,10 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   [`editViewField`](./pages/content-manager/component-field.ts) takes the innermost `div` that
   holds the label and a control (`.last()`), and
   [`EditViewPage.textFieldAt`](./pages/content-manager/edit-view-page.ts) a textbox by its `name`
-  attribute. The other exception is the i18n lock icon
-  ([`EditViewPage.sharedFieldLock`](./pages/content-manager/edit-view-page.ts)), which is
-  `aria-hidden`. Page objects build on these; specs don't.
+  attribute. [`EditViewPage.addRepeatableEntry`](./pages/content-manager/edit-view-page.ts)
+  finds the empty-entry button of a repeatable field the same way. The other exception is the
+  i18n lock icon ([`EditViewPage.sharedFieldLock`](./pages/content-manager/edit-view-page.ts)),
+  which is `aria-hidden`. Page objects build on these; specs don't.
   [`RolesPage.row`](./pages/settings/roles-page.ts) replaces a substring row match,
   [`Navigation.settingsLink`](./components/navigation.ts) replaces the XPath of `navToHeader`.
 - **Waits**: no `networkidle`, no `clickAndWait`, no `waitForTimeout`. After a click, wait for
