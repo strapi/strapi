@@ -213,6 +213,47 @@ describe('TwoFactorPanel', () => {
     expect(await screen.findByText('Two-factor authentication reset.')).toBeInTheDocument();
   });
 
+  // A required user gets a new grace period at their next login, then the lock (Product, round 4).
+  it('tells the administrator about the new deadline when the user is required', async () => {
+    settings({ mode: 'required', requiredRoles: [] });
+    const { user } = render(
+      <TwoFactorPanel
+        user={
+          { ...ENROLLED, mfaRequired: true } as React.ComponentProps<typeof TwoFactorPanel>['user']
+        }
+        canUpdate
+      />,
+      { providerOptions: withSecurityRead() }
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Reset' }));
+
+    expect(
+      await screen.findByText(
+        /Their role requires two-factor authentication, so they have 5 days from their next login to set it up again\./
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/password alone/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the password-alone copy when the user is not required', async () => {
+    settings({ mode: 'optional', requiredRoles: [] });
+    const { user } = render(
+      <TwoFactorPanel
+        user={
+          { ...ENROLLED, mfaRequired: false } as React.ComponentProps<typeof TwoFactorPanel>['user']
+        }
+        canUpdate
+      />,
+      { providerOptions: withSecurityRead() }
+    );
+
+    await user.click(await screen.findByRole('button', { name: 'Reset' }));
+
+    expect(await screen.findByText(/They log in with their password alone/)).toBeInTheDocument();
+    expect(screen.queryByText(/Their role requires/)).not.toBeInTheDocument();
+  });
+
   it('asks a viewer without a second factor for the password alone', async () => {
     viewer({ enabled: false });
     const { user } = renderPanel();

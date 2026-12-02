@@ -259,11 +259,29 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
                 defaultMessage: 'Reset',
               })}
               description={reauthDescription(
-                formatMessage({
-                  id: 'Settings.permissions.users.mfa.reset.body',
-                  defaultMessage:
-                    'Their authenticator app, recovery codes, passkeys and trusted devices are all removed, and they are logged out everywhere. They log in with their password alone until they set up two-factor authentication again. Use this when a user has lost their authenticator and their recovery codes.',
-                })
+                // A required user does not keep logging in on their password alone: the reset
+                // starts a new grace period at their next login, then the lock. Saying otherwise
+                // would let an administrator reset someone straight into a lockout unwarned.
+                requiredBySettings
+                  ? settings
+                    ? formatMessage(
+                        {
+                          id: 'Settings.permissions.users.mfa.reset.body.required',
+                          defaultMessage:
+                            'Their authenticator app, recovery codes, passkeys and trusted devices are all removed, and they are logged out everywhere. Their role requires two-factor authentication, so they have {days} days from their next login to set it up again. Use this when a user has lost their authenticator and their recovery codes.',
+                        },
+                        { days: settings.mfa.graceDays }
+                      )
+                    : formatMessage({
+                        id: 'Settings.permissions.users.mfa.reset.body.requiredNoDays',
+                        defaultMessage:
+                          'Their authenticator app, recovery codes, passkeys and trusted devices are all removed, and they are logged out everywhere. Their role requires two-factor authentication, so they have a grace period from their next login to set it up again. Use this when a user has lost their authenticator and their recovery codes.',
+                      })
+                  : formatMessage({
+                      id: 'Settings.permissions.users.mfa.reset.body',
+                      defaultMessage:
+                        'Their authenticator app, recovery codes, passkeys and trusted devices are all removed, and they are logged out everywhere. They log in with their password alone until they set up two-factor authentication again. Use this when a user has lost their authenticator and their recovery codes.',
+                    })
               )}
             />
           </>

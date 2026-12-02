@@ -387,6 +387,8 @@
   "Settings.permissions.users.mfa.title": "Two-factor authentication",
   "Settings.permissions.users.mfa.reset": "Reset",
   "Settings.permissions.users.mfa.reset.body": "Their authenticator app, recovery codes, passkeys and trusted devices are all removed, and they are logged out everywhere. They log in with their password alone until they set up two-factor authentication again. Use this when a user has lost their authenticator and their recovery codes.",
+  "Settings.permissions.users.mfa.reset.body.required": "Their authenticator app, recovery codes, passkeys and trusted devices are all removed, and they are logged out everywhere. Their role requires two-factor authentication, so they have {days} days from their next login to set it up again. Use this when a user has lost their authenticator and their recovery codes.",
+  "Settings.permissions.users.mfa.reset.body.requiredNoDays": "Their authenticator app, recovery codes, passkeys and trusted devices are all removed, and they are logged out everywhere. Their role requires two-factor authentication, so they have a grace period from their next login to set it up again. Use this when a user has lost their authenticator and their recovery codes.",
   "Settings.permissions.users.mfa.reset.success": "Two-factor authentication reset.",
   "Settings.permissions.users.mfa.reset.title": "Reset this user's two-factor authentication?",
   "Settings.permissions.users.mfa.state.enrolled": "Enabled since {date}",
