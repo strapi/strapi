@@ -77,10 +77,11 @@ const queryBoolean = (schema: z.ZodBoolean) => {
 const NUMERIC_PAGINATION_MEMBERS = new Set(['page', 'pageSize', 'start', 'limit']);
 
 /**
- * A value is empty when the query string has the key but no value: `''` for `?pagination[start]=`,
- * or `null` for `?pagination[start]` with the query parser's `strictNullHandling`.
+ * A value is empty, as for `isParamEmpty` in the document service, when it is `undefined`, or when
+ * the query string has the key but no value: `''` for `?pagination[start]=`, or `null` for
+ * `?pagination[start]` with the query parser's `strictNullHandling`.
  */
-const isEmptyQueryValue = (value: unknown) => value === '' || value === null;
+const isEmptyQueryValue = (value: unknown) => value === undefined || value === null || value === '';
 
 /**
  * Leaves empty pagination values out, as the document service does for empty params
@@ -88,9 +89,11 @@ const isEmptyQueryValue = (value: unknown) => value === '' || value === null;
  * - an empty container (`?pagination`, `?pagination=`) becomes `{}`
  * - an empty `page`, `pageSize`, `start` or `limit` is removed, so its key is absent from the output
  *   (the pagination services check key presence to pick page-based or offset-based meta)
+ * - an `undefined` `withCount` is removed, as an own `withCount: undefined` key reads as `false`
  *
  * This differs from `withDefaultPagination`, which treats `''` as present (`{ limit: '' }` gives a
- * limit of 1). An empty `withCount` is kept, so the boolean schema rejects it as the runtime does.
+ * limit of 1). An empty-string or `null` `withCount` is kept, so the boolean schema rejects it as
+ * the runtime does.
  */
 const omitEmptyPagination = (value: unknown) => {
   if (isEmptyQueryValue(value) === true) {
@@ -103,6 +106,10 @@ const omitEmptyPagination = (value: unknown) => {
 
   return Object.fromEntries(
     Object.entries(value as Record<string, unknown>).filter(([key, member]) => {
+      if (member === undefined) {
+        return false;
+      }
+
       return NUMERIC_PAGINATION_MEMBERS.has(key) === false || isEmptyQueryValue(member) === false;
     })
   );

@@ -63,6 +63,17 @@ describe('paginationSchema', () => {
         { page: 2 },
       ],
       ['container without a value as absent (?pagination)', null, {}],
+      [
+        'undefined offset member next to page pagination',
+        { page: 2, start: undefined },
+        { page: 2 },
+      ],
+      [
+        'undefined page member next to offset pagination',
+        { start: '5', page: undefined },
+        { start: 5 },
+      ],
+      ['undefined withCount', { withCount: undefined }, {}],
       ['empty container as absent (?pagination=)', '', {}],
     ])('%s', (_label, input, expected) => {
       const result = paginationSchema.safeParse(input);
