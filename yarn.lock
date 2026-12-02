@@ -9143,7 +9143,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@sinonjs/fake-timers@npm:^10.0.2":
+"@sinonjs/fake-timers@npm:10.0.2, @sinonjs/fake-timers@npm:^10.0.2":
   version: 10.0.2
   resolution: "@sinonjs/fake-timers@npm:10.0.2"
   dependencies:
@@ -9966,7 +9966,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/content-releases@npm:5.64.0, @strapi/content-releases@workspace:packages/core/content-releases":
+"@strapi/content-releases@npm:5.64.0, @strapi/content-releases@workspace:*, @strapi/content-releases@workspace:packages/core/content-releases":
   version: 0.0.0-use.local
   resolution: "@strapi/content-releases@workspace:packages/core/content-releases"
   dependencies:
@@ -10983,9 +10983,12 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@strapi/tests-api@workspace:tests-next/api"
   dependencies:
+    "@sinonjs/fake-timers": "npm:10.0.2"
+    "@strapi/content-releases": "workspace:*"
     "@strapi/database": "workspace:*"
     "@strapi/tests-shared": "workspace:*"
     "@strapi/types": "workspace:*"
+    "@strapi/utils": "workspace:*"
     "@types/node": "npm:22.20.0"
     eslint-config-custom: "workspace:*"
     tsconfig: "workspace:*"
@@ -11237,7 +11240,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/utils@npm:5.64.0, @strapi/utils@workspace:packages/core/utils":
+"@strapi/utils@npm:5.64.0, @strapi/utils@workspace:*, @strapi/utils@workspace:packages/core/utils":
   version: 0.0.0-use.local
   resolution: "@strapi/utils@workspace:packages/core/utils"
   dependencies:

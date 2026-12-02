@@ -8,9 +8,12 @@
     "test:ts": "run -T tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@sinonjs/fake-timers": "10.0.2",
+    "@strapi/content-releases": "workspace:*",
     "@strapi/database": "workspace:*",
     "@strapi/tests-shared": "workspace:*",
     "@strapi/types": "workspace:*",
+    "@strapi/utils": "workspace:*",
     "@types/node": "22.20.0",
     "eslint-config-custom": "workspace:*",
     "tsconfig": "workspace:*",
