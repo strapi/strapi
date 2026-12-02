@@ -271,6 +271,57 @@ for it, but after `isBuiltRouter` the type still says that `routes` is set, so r
 `routesOf` only. Read [The HTTP request path](../architecture/06-http-request-path.md) for when the
 routes are registered.
 
+### The bootstrap view
+
+Strapi registers the routes (`server.initRouting()`) before it runs the `bootstrap` functions of
+plugins, APIs, the admin and the application
+([`Strapi.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/Strapi.ts)).
+With strict types, a `bootstrap` function receives `Core.BootstrapStrapi`, a subtype of
+`Core.Strapi` that types this state. Only the `routes` of plugins and APIs are narrower:
+
+- `strapi.plugin(name).routes` and `strapi.plugins[name].routes` are `Core.BuiltPluginRoutes`:
+  built routers keyed by name, or the one array of routes the plugin declared.
+- `strapi.api(name).routes` and `strapi.apis[name].routes` are `Core.BuiltModuleRoutes`: built
+  routers, or the arrays of routes that API router files export.
+- Every route has `info`. A router has no factory branch, and `type` and `prefix` are readable
+  without `isBuiltRouter`.
+
+The declared `bootstrap` types take the view: `Core.AppModule['bootstrap']`,
+`Plugin.Config.ServerObject['bootstrap']`, `Plugin.LoadedPlugin['bootstrap']` and
+`Core.AdminModule['bootstrap']`. A function typed by one of them gets the view without an
+annotation, e.g. `{ bootstrap({ strapi }) {} } satisfies Core.AppModule`. An untyped export opts in
+with `bootstrap({ strapi }: { strapi: Core.BootstrapStrapi })`. A function typed
+`{ strapi: Core.Strapi }` still fits every declared type, and the view goes wherever a
+`Core.Strapi` is expected, so helpers keep `Core.Strapi`. `@strapi/core` casts `strapi` to the view
+at the two call sites that run after `initRouting()`: `createModule` (plugins and APIs) and the
+admin provider. The application's call site takes the module untyped and needs no cast.
+
+Without strict types, `Core.BootstrapStrapi` is `Core.Strapi`, and every declared type is
+unchanged. Strict types are beta and off by default.
+
+What the view does not claim:
+
+- Arrays stay arrays. Check `Array.isArray(plugin.routes)` before reading a plugin's routers, and
+  `Array.isArray(router)` before reading an API router. The view removes only factories and the
+  optional `info`.
+- A route added after `initRouting()` is never served. Strapi does not register a route pushed
+  into a router in `bootstrap`: the request gets a 404. The view rejects a pushed route without
+  `info`, but a route with `info`, or a copy of a registered route, compiles. In development,
+  Strapi warns only about routes without `info`
+  ([`late-routes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/late-routes.ts)).
+  Add routes in `register`.
+- A router object may still have no routes. An API router file that exports `{}` keeps
+  `routes: undefined` after routing
+  ([`register-routes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/register-routes.ts)).
+  Keep reading routes with `routesOf`.
+- `register` and `destroy` keep `Core.Strapi`. The routes are not registered during `register`,
+  and `destroy` also runs in commands that never register them, such as `strapi content-types:list`.
+- The view does not mean that Strapi is loaded. `strapi.isLoaded` is still `false`, nothing listens
+  until `listen()`, and values that other `bootstrap` functions set may be missing, such as the
+  email provider (read [Plugin providers](#plugin-providers)).
+- Code that holds a `Core.Strapi`, the same object, can replace a router or `plugin.routes` after
+  routing. The view cannot see these writes.
+
 ### Request input is not covered by strict types
 
 Strict types check the contracts that code calls, not the request data that it passes. The Koa

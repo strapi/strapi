@@ -61,3 +61,17 @@ export type ModuleRoutes = Record<string, ModuleRouter | RouteInput[]>;
  * by name, or the one array of routes the plugin declared, which stays an array in every phase.
  */
 export type PluginRoutes = Record<string, ModuleRouter> | RouteInput[];
+
+/**
+ * The routers of a loaded API once Strapi registered the routes (`server.initRouting()`), as
+ * `BootstrapStrapi` types them: built routers, whose routes carry `info`. A router file that exports
+ * an array of routes stays an array; its routes carry `info` too.
+ */
+export type BuiltModuleRoutes = Record<string, Router | Route[]>;
+
+/**
+ * The routes of a loaded plugin once Strapi registered the routes (`server.initRouting()`), as
+ * `BootstrapStrapi` types them: built routers keyed by name, or the one array of routes the plugin
+ * declared, which stays an array. Every route carries `info`.
+ */
+export type BuiltPluginRoutes = Record<string, Router> | Route[];

@@ -1,8 +1,8 @@
 import type { PropertyPath } from 'lodash';
-import type { Router, Controller, Service, Policy, Middleware, Strapi } from '.';
+import type { BootstrapStrapi, Router, Controller, Service, Policy, Middleware, Strapi } from '.';
 import type { Attribute, ContentType } from '../schema';
 import type { ContentTypeSchema } from '../struct';
-import type { ModuleRoutes } from './router';
+import type { BuiltModuleRoutes, ModuleRoutes } from './router';
 import type { ControllerFor, RegisteredControllerUID } from './controller';
 import type {
   MiddlewareConfigFor,
@@ -406,6 +406,38 @@ interface StrictModuleOf<TNamespace extends string>
 }
 
 /**
+ * A loaded API module once Strapi registered the routes, with strict mode: as `BootstrapStrapi`
+ * returns it. A subtype of `StrictModuleOf`: only `routes` is narrower.
+ */
+interface StrictBootstrapModuleOf<TNamespace extends string> extends StrictModuleOf<TNamespace> {
+  /**
+   * The routers Strapi built when it registered the routes (`server.initRouting()`, in the bootstrap
+   * phase, before the bootstrap functions of plugins and APIs). An API router file that exports an
+   * array of routes stays an array. Routes added after that have no `info` and are never served.
+   */
+  routes: BuiltModuleRoutes;
+}
+
+/**
+ * A loaded module of the namespace `TNamespace` once Strapi registered the routes. Without strict
+ * types, it is `ModuleOf<TNamespace>`.
+ */
+export type BootstrapModuleOf<TNamespace extends string> = IsStrict extends false
+  ? ModuleOf<TNamespace>
+  : StrictBootstrapModuleOf<TNamespace>;
+
+/**
+ * APIs keyed by name once Strapi registered the routes, as `BootstrapStrapi['apis']`. Without strict
+ * types, it is `ApiMap`.
+ */
+export type BootstrapApiMap = IsStrict extends false
+  ? ApiMap
+  : RegisteredRecord<
+      { [TApi in RegisteredApiName]: StrictBootstrapModuleOf<`api::${TApi}`> },
+      StrictBootstrapModuleOf<string>
+    >;
+
+/**
  * A loaded module of any namespace, e.g. `strapi.admin`. Not generic, so it prints `Module` as on
  * develop; `ModuleOf<namespace>` types a module from the registries.
  */
@@ -419,7 +451,7 @@ export interface Module extends ModuleOf<string> {}
  * lookups and its `config` is the declared config object.
  */
 export interface AdminModule {
-  bootstrap: ({ strapi }: { strapi: Strapi }) => void | Promise<void>;
+  bootstrap: ({ strapi }: { strapi: BootstrapStrapi }) => void | Promise<void>;
   destroy: ({ strapi }: { strapi: Strapi }) => void | Promise<void>;
   register: ({ strapi }: { strapi: Strapi }) => void | Promise<void>;
   config: Record<string, unknown>;

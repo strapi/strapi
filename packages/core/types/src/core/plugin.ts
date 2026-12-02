@@ -7,7 +7,7 @@ import type {
 } from './middleware';
 import type { Module, ModuleOf } from './module';
 import type { Route } from './route';
-import type { PluginRoutes, Router } from './router';
+import type { BuiltPluginRoutes, PluginRoutes, Router } from './router';
 import type { Policy, PolicyConfigFor, RegisteredPolicyName } from './policy';
 import type { RegisteredServiceUID, ServiceFor } from './service';
 import type {
@@ -212,38 +212,44 @@ type PluginMembers<TName extends string> = IsStrict extends false
       routes: Route[] | Record<string, Router>;
       [key: string]: any;
     }
-  : {
-      /**
-       * The routers as the plugin declared them until Strapi registers the routes, in the bootstrap
-       * phase; the routers built from them after. Check `Array.isArray` first, then read them with
-       * `routesOf` (`@strapi/utils`).
-       */
-      routes: PluginRoutes;
-      service<
-        T = unknown,
-        TServiceName extends SuggestedString<ServiceNames<TName>> = SuggestedString<
-          ServiceNames<TName>
-        >,
-      >(
-        name: TServiceName
-      ): PluginServiceLookup<TName, TServiceName, NoInfer<T>>;
-      controller<
-        T = unknown,
-        TControllerName extends SuggestedString<ControllerNames<TName>> = SuggestedString<
-          ControllerNames<TName>
-        >,
-      >(
-        name: TControllerName
-      ): PluginControllerLookup<TName, TControllerName, NoInfer<T>>;
-      /**
-       * Keys the plugin object does not declare: `undefined` at runtime unless a plugin sets them.
-       * A registered provider is typed by `provider`; an unregistered one is `unknown`.
-       */
-      [key: string]: unknown;
-    } & StrictPluginConfigGetter<TName> &
-      StrictPluginPolicyGetter<TName> &
-      StrictPluginMiddlewareGetter<TName> &
-      StrictPluginProvider<TName>;
+  : StrictPluginMembers<TName, PluginRoutes>;
+
+/**
+ * The plugin's own members with strict types, `TRoutes` being its routes: `PluginRoutes` in any
+ * phase, `BuiltPluginRoutes` once Strapi registered the routes.
+ */
+type StrictPluginMembers<TName extends string, TRoutes extends PluginRoutes> = {
+  /**
+   * The routers as the plugin declared them until Strapi registers the routes, in the bootstrap
+   * phase; the routers built from them after. Check `Array.isArray` first, then read them with
+   * `routesOf` (`@strapi/utils`).
+   */
+  routes: TRoutes;
+  service<
+    T = unknown,
+    TServiceName extends SuggestedString<ServiceNames<TName>> = SuggestedString<
+      ServiceNames<TName>
+    >,
+  >(
+    name: TServiceName
+  ): PluginServiceLookup<TName, TServiceName, NoInfer<T>>;
+  controller<
+    T = unknown,
+    TControllerName extends SuggestedString<ControllerNames<TName>> = SuggestedString<
+      ControllerNames<TName>
+    >,
+  >(
+    name: TControllerName
+  ): PluginControllerLookup<TName, TControllerName, NoInfer<T>>;
+  /**
+   * Keys the plugin object does not declare: `undefined` at runtime unless a plugin sets them.
+   * A registered provider is typed by `provider`; an unregistered one is `unknown`.
+   */
+  [key: string]: unknown;
+} & StrictPluginConfigGetter<TName> &
+  StrictPluginPolicyGetter<TName> &
+  StrictPluginMiddlewareGetter<TName> &
+  StrictPluginProvider<TName>;
 
 /**
  * The loaded plugin `TName`. With strict types enabled, a literal `TName` types its lookups and maps
@@ -282,3 +288,23 @@ export type RegisteredPluginName = PluginNameOf<
 export type PluginMap = IsStrict extends false
   ? Record<string, Plugin>
   : RegisteredRecord<{ [TPlugin in RegisteredPluginName]: PluginOf<TPlugin> }, Plugin>;
+
+/**
+ * The loaded plugin `TName` once Strapi registered the routes, as `BootstrapStrapi` returns it: its
+ * `routes` are the routers Strapi built, or the one array of routes it declared. Without strict
+ * types, it is `PluginOf<TName>`.
+ */
+export type BootstrapPluginOf<TName extends string> = IsStrict extends false
+  ? PluginOf<TName>
+  : PluginModule<TName> & StrictPluginMembers<TName, BuiltPluginRoutes>;
+
+/**
+ * Plugins keyed by name once Strapi registered the routes, as `BootstrapStrapi['plugins']`. Without
+ * strict types, it is `PluginMap`.
+ */
+export type BootstrapPluginMap = IsStrict extends false
+  ? PluginMap
+  : RegisteredRecord<
+      { [TPlugin in RegisteredPluginName]: BootstrapPluginOf<TPlugin> },
+      BootstrapPluginOf<string>
+    >;

@@ -1,3 +1,4 @@
+import type { Core } from '@strapi/types';
 import { getService } from './utils';
 import { ALLOWED_WEBHOOK_EVENTS } from './constants';
 import history from './history';
@@ -6,7 +7,7 @@ import customOrder from './custom-order';
 import { registerContentManagerMcpTools } from './mcp/register-content-manager-mcp-tools';
 import { registerAuditEvents } from './audit-logs';
 
-export default async () => {
+export default async ({ strapi }: { strapi: Core.BootstrapStrapi }) => {
   Object.entries(ALLOWED_WEBHOOK_EVENTS).forEach(([key, value]) => {
     strapi.get('webhookStore').addAllowedEvent(key, value);
   });

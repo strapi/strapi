@@ -23,7 +23,10 @@ import type { PolicyLookup, PolicyLookupName, PolicyMap } from './policy';
 import type { ServiceLookup, ServiceLookupName, ServiceMap } from './service';
 import type { SuggestedString } from '../utils/string';
 import type { IsStrict } from './strictness';
-import type { LifecycleMethod } from '../plugin/config/strapi-server/lifecycle';
+import type {
+  BootstrapLifecycleMethod,
+  LifecycleMethod,
+} from '../plugin/config/strapi-server/lifecycle';
 
 /**
  * Root lookups without strict mode: develop's signatures, verbatim, so mocks such as
@@ -406,10 +409,39 @@ export interface Strapi extends StrapiContainer, Lookups {
   query(uid: UID.Schema): ReturnType<Database['query']>;
 }
 
+/**
+ * `Strapi` once Strapi registered the routes (`server.initRouting()`, in the bootstrap phase, before
+ * the bootstrap functions of plugins, APIs and the app), with strict types. A subtype of `Strapi`:
+ * only the `routes` of plugins and APIs are narrower, the routers Strapi built instead of the
+ * routers as the modules declared them. It goes wherever a `Strapi` is expected.
+ */
+interface StrictBootstrapStrapi extends Strapi {
+  /** Plugins with registered contracts are listed for completion. */
+  plugin<TName extends SuggestedString<RegisteredPluginName>>(
+    name: TName
+  ): Core.BootstrapPluginOf<TName>;
+  /** APIs with registered contracts are listed for completion. */
+  api<TName extends SuggestedString<RegisteredApiName>>(
+    name: TName
+  ): Core.BootstrapModuleOf<`api::${TName}`>;
+  plugins: Core.BootstrapPluginMap;
+  apis: Core.BootstrapApiMap;
+}
+
+/**
+ * The Strapi instance the bootstrap functions of plugins, APIs and the app receive: the routes are
+ * registered, so `strapi.plugin(name).routes` and `strapi.api(name).routes` hold built routers
+ * (arrays of routes stay arrays). Opt in by typing the lifecycle parameter:
+ * `bootstrap({ strapi }: { strapi: Core.BootstrapStrapi })`. Without strict types, it is `Strapi`.
+ *
+ * Types only: routes pushed into a router after that are accepted and never served.
+ */
+export type BootstrapStrapi = IsStrict extends false ? Strapi : StrictBootstrapStrapi;
+
 /** The application's `src/index` module, as `loaders/src-index.ts` in `@strapi/core` validates it. */
 export interface AppModule {
   register?: LifecycleMethod;
-  bootstrap?: LifecycleMethod;
+  bootstrap?: BootstrapLifecycleMethod;
   destroy?: LifecycleMethod;
 }
 

@@ -1,6 +1,15 @@
 import { env } from '@strapi/utils';
 
-import type { Strapi, Router, Controller, Service, Policy, Middleware } from '../core';
+import type {
+  BootstrapStrapi,
+  IsStrict as IsStrictMode,
+  Strapi,
+  Router,
+  Controller,
+  Service,
+  Policy,
+  Middleware,
+} from '../core';
 import type { ContentTypeSchema } from '../struct';
 import type { Schemas } from '../schema';
 import type * as Public from '../public';
@@ -29,7 +38,9 @@ export type LoadedPlugin = {
     default: Record<string, unknown> | ((opts: { env: typeof env }) => Record<string, unknown>);
     validator: (config: Record<string, unknown>) => void;
   };
-  bootstrap: ({ strapi }: { strapi: Strapi }) => void | Promise<void>;
+  bootstrap: IsStrictMode extends false
+    ? ({ strapi }: { strapi: Strapi }) => void | Promise<void>
+    : ({ strapi }: { strapi: BootstrapStrapi }) => void | Promise<void>;
   destroy: ({ strapi }: { strapi: Strapi }) => void | Promise<void>;
   register: ({ strapi }: { strapi: Strapi }) => void | Promise<void>;
   routes: Record<string, Factory<Router>>;

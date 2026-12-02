@@ -1,7 +1,7 @@
 import type * as Struct from '../../struct';
 import type { Controller } from '../controller';
 import type { ModuleRoutes, PluginRoutes, Router } from '../router';
-import type { Strapi as StrapiInstance } from '../strapi';
+import type { BootstrapStrapi, Strapi as StrapiInstance } from '../strapi';
 import type { Equal, Expect } from '../../../tests/helpers/assert';
 
 declare const strapi: StrapiInstance;
@@ -70,6 +70,10 @@ declare const adminSchemaChecks: [
   Expect<Equal<AdminSchema['info'], Struct.ContentTypeSchema['info']>>,
 ];
 adminSchemaChecks satisfies unknown;
+// Strapi calls it once the routes are registered.
+declare const loaded: BootstrapStrapi;
+admin.bootstrap({ strapi: loaded }) satisfies void | Promise<void>;
+// @ts-expect-error `routes` may still hold declared routers
 admin.bootstrap({ strapi }) satisfies void | Promise<void>;
 admin.register({ strapi }) satisfies void | Promise<void>;
 admin.destroy({ strapi }) satisfies void | Promise<void>;

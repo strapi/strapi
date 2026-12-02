@@ -22,7 +22,8 @@ export default defineProvider({
   },
 
   async bootstrap(strapi) {
-    await strapi.get('admin')?.bootstrap({ strapi });
+    // Runs after `server.initRouting()`: the routes of every module are built.
+    await strapi.get('admin')?.bootstrap({ strapi: strapi as Core.BootstrapStrapi });
   },
 
   async destroy(strapi) {

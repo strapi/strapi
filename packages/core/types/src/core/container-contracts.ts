@@ -13,7 +13,7 @@ import type { Policy } from './policy';
 import type { RouteInput } from './route';
 import type { ModuleRoutes } from './router';
 import type { Service } from './service';
-import type { Strapi } from './strapi';
+import type { BootstrapStrapi, Strapi } from './strapi';
 
 /*
  * Contracts of the values `@strapi/core` adds to the container under a name, for the values whose
@@ -249,7 +249,7 @@ export interface RawModuleInput {
   contentTypes?: Record<string, { schema: ContentType }>;
   policies?: Module['policies'];
   middlewares?: Module['middlewares'];
-  bootstrap?: (params: { strapi: Strapi }) => void | Promise<void>;
+  bootstrap?: (params: { strapi: BootstrapStrapi }) => void | Promise<void>;
   register?: (params: { strapi: Strapi }) => void | Promise<void>;
   destroy?: (params: { strapi: Strapi }) => void | Promise<void>;
 }

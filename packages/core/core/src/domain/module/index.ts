@@ -31,7 +31,7 @@ export interface RawModule {
   policies?: Core.Module['policies'];
   middlewares?: Core.Module['middlewares'];
   // `createModule` awaits the result: a lifecycle may be synchronous.
-  bootstrap?: (params: { strapi: Core.Strapi }) => void | Promise<void>;
+  bootstrap?: (params: { strapi: Core.BootstrapStrapi }) => void | Promise<void>;
   register?: (params: { strapi: Core.Strapi }) => void | Promise<void>;
   destroy?: (params: { strapi: Core.Strapi }) => void | Promise<void>;
 }
@@ -96,7 +96,9 @@ export const createModule = (
         throw new Error(`Bootstrap for ${namespace} has already been called`);
       }
       called.bootstrap = true;
-      await (rawModule.bootstrap && rawModule.bootstrap({ strapi }));
+      // Bootstrap runs after `server.initRouting()`: the routes of every module are built.
+      await (rawModule.bootstrap &&
+        rawModule.bootstrap({ strapi: strapi as Core.BootstrapStrapi }));
     },
     async register() {
       if (called.register) {

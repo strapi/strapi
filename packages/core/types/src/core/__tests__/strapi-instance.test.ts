@@ -1,4 +1,7 @@
-import type { LifecycleMethod } from '../../plugin/config/strapi-server/lifecycle';
+import type {
+  BootstrapLifecycleMethod,
+  LifecycleMethod,
+} from '../../plugin/config/strapi-server/lifecycle';
 import type { AppModule, Strapi as StrapiInstance } from '../strapi';
 import type { Equal, Expect } from '../../../tests/helpers/assert';
 
@@ -10,7 +13,11 @@ declare const appChecks: [
   Expect<
     Equal<
       AppModule,
-      { register?: LifecycleMethod; bootstrap?: LifecycleMethod; destroy?: LifecycleMethod }
+      {
+        register?: LifecycleMethod;
+        bootstrap?: BootstrapLifecycleMethod;
+        destroy?: LifecycleMethod;
+      }
     >
   >,
 ];
