@@ -311,8 +311,9 @@ starts from a fresh checkout, so it always generates and builds.
 
 No server runs on `test-apps/next/ui` itself: each worker copies it to `test-apps/next/ui-<n>`
 (`cloneApp`, `n` the worker's `parallelIndex`), without its database and uploads, and runs the
-copy. A copy is kept between runs until the template changes (its generation or admin build,
-`package.json`, `src` or `config`), so a rerun doesn't rewrite its `.env` (see [VS Code](#vs-code)).
+copy. A copy is kept between runs until the template changes (it is regenerated, its admin is
+rebuilt, or its `package.json`, `src` or `config` change), so a rerun doesn't rewrite its `.env`
+(see [VS Code](#vs-code)). `TESTS_REGENERATE=true` recopies them too.
 
 ## VS Code
 
@@ -360,8 +361,9 @@ CI runs each project in two `tests-next ui` jobs, one per shard (`--project=<nam
 
 Each worker runs its own copy of the app (see [The app](#the-app)) on its own port and SQLite
 database, so spec files run in parallel. The tests of a file run in order in one worker: the
-`file` reset scope needs it (`fullyParallel` stays off). Playwright's default worker count
-applies (half the CPU cores); pick another with `--workers`, up to 20 (the ui port range).
+`file` reset scope needs it (`fullyParallel` stays off). The config runs half the CPU cores
+(Playwright's default), capped to 20, the ports of the ui range (`SUITE_PORT_RANGE` in
+`@strapi/tests-shared`). Pick another count with `--workers`, up to 20.
 
 ```bash
 yarn test --workers=4

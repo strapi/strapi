@@ -3,6 +3,7 @@ import { extendPiwiFixtures } from '@piwitests/reporter';
 
 import {
   SQLITE,
+  SUITE_PORT_RANGE,
   appPaths,
   appPort,
   cloneApp,
@@ -39,9 +40,6 @@ const base: typeof playwrightTest = piwiFixtures
  * server runs on it: each worker runs its own copy (`workerAppName`).
  */
 export const UI_APP_NAME = 'ui';
-
-/** Ports of the ui suite before the api suite's (see `appPort`). */
-const MAX_WORKERS = 20;
 
 /**
  * The app of a worker: a copy of the template (`ui-0`, `ui-1`…), with its own SQLite database,
@@ -130,9 +128,10 @@ export const test = base.extend<
 
   server: [
     async ({ serverMode }, use, workerInfo) => {
-      if (workerInfo.config.workers > MAX_WORKERS) {
+      // playwright.config.ts caps the default; this catches a larger --workers.
+      if (workerInfo.config.workers > SUITE_PORT_RANGE) {
         throw new Error(
-          `The ui suite runs at most ${MAX_WORKERS} workers, one port each (got --workers=${workerInfo.config.workers}).`
+          `The ui suite runs at most ${SUITE_PORT_RANGE} workers, one port each (got --workers=${workerInfo.config.workers}).`
         );
       }
 

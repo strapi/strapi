@@ -9,13 +9,18 @@ import { MARKER_FILE as APP_MARKER_FILE } from './prepare';
 const MARKER_FILE = '.tests-clone.json';
 
 /**
- * What a clone is copied from: the template's own marker (its generation and admin build, see
- * prepareApp), its package.json, and what the scaffolders write (`src`, `config`). Not `build`:
- * the marker already says when it changed, and hashing it is slow.
+ * What a clone is copied from: the template's own marker (the inputs of its generation and admin
+ * build, see prepareApp), its `.env`, its package.json, and what the scaffolders write (`src`,
+ * `config`). The `.env` gets new secrets on every generation, so a regeneration
+ * (`TESTS_REGENERATE=true`) recopies the clones even when the marker stays the same. Not `build`:
+ * hashing it is slow, and the marker or the `.env` changes whenever it is rebuilt from other
+ * inputs.
  */
 const templateFingerprint = (template: App) => {
   const hash = createHash('sha256');
-  const files = [APP_MARKER_FILE, 'package.json'].map((file) => path.join(template.dir, file));
+  const files = [APP_MARKER_FILE, '.env', 'package.json'].map((file) =>
+    path.join(template.dir, file)
+  );
   for (const dir of ['src', 'config']) {
     const root = path.join(template.dir, dir);
     if (fs.existsSync(root)) {
