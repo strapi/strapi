@@ -315,6 +315,8 @@ export class AssetsPage {
     await this.folderNameField.fill(name);
     await this.submitCreateFolder();
     await expect(this.createFolderDialog).toBeHidden();
+    // Closed, so a later "Folder has been created" check only sees its own notification.
+    await new Notifications(this.page).dismiss('Folder has been created');
     await expect(this.item(name)).toBeVisible();
   }
 
