@@ -338,7 +338,7 @@ describe('mfa controller', () => {
     expect(ctx.body).toEqual({
       data: { recoveryCodes: ['AAAAA-BBBBB', 'CCCCC-DDDDD'], replaced: false },
     });
-    expect(recordEvent).toHaveBeenCalledWith('7', 'enabled', expect.any(Object));
+    expect(recordEvent).toHaveBeenCalledWith('7', 'enabled', expect.any(Object), { seen: true });
     // Notified after being recorded: `notify` is the eventHub/best-effort-email half,
     // `recordEvent` is the in-app notice feed -- both run, in that order.
     expect(notify).toHaveBeenCalledWith('7', 'enabled');
@@ -404,9 +404,32 @@ describe('mfa controller', () => {
 
     await mfaController.verifyEnrolment(ctx);
 
-    expect(recordEvent).toHaveBeenCalledWith('7', 'authenticator_replaced', expect.any(Object));
+    expect(recordEvent).toHaveBeenCalledWith('7', 'authenticator_replaced', expect.any(Object), {
+      seen: false,
+    });
     expect(notify).toHaveBeenCalledWith('7', 'authenticator_replaced');
     expect(ctx.body).toEqual({ data: { recoveryCodes: ['A'], replaced: true } });
+  });
+
+  // The user just set it up themselves; a notice about it at every later login was noise.
+  test('verifyEnrolment records a first enrolment as already seen', async () => {
+    const recordEvent = vi.fn(() => Promise.resolve());
+    const notify = vi.fn();
+    const completeEnrolment = vi.fn(() =>
+      Promise.resolve({ recoveryCodes: ['A'], replaced: false })
+    );
+    setStrapi({
+      admin: {
+        services: { mfa: { isEnabled: () => true, completeEnrolment, recordEvent, notify } },
+      },
+    });
+    const { ctx } = buildCtx({ code: '123456' });
+
+    await mfaController.verifyEnrolment(ctx);
+
+    expect(recordEvent).toHaveBeenCalledWith('7', 'enabled', expect.any(Object), { seen: true });
+    // Still emailed and audited.
+    expect(notify).toHaveBeenCalledWith('7', 'enabled');
   });
 
   test('disable requires both the password and a valid code', async () => {

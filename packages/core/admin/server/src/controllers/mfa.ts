@@ -145,7 +145,13 @@ export default {
 
     const { recoveryCodes, replaced } = await mfa.completeEnrolment(userId, code);
     const event = replaced ? 'authenticator_replaced' : 'enabled';
-    await mfa.recordEvent(userId, event, buildSessionMetadataFromContext(ctx));
+    // A first enrolment is recorded already seen: the user just did it, and every other login
+    // learns of it anyway, by the email and by being asked for a code at its next login. Raising
+    // it as a security notice after every login only taught people to ignore the notice. A
+    // replaced authenticator stays a notice: it is the step an attacker holding the session takes.
+    await mfa.recordEvent(userId, event, buildSessionMetadataFromContext(ctx), {
+      seen: event === 'enabled',
+    });
     mfa.notify(userId, event);
 
     ctx.body = { data: { recoveryCodes, replaced } } satisfies VerifyEnrolment.Response;

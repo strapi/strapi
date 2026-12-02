@@ -1246,7 +1246,7 @@ describe('mfa service: enrolment', () => {
           details: { code: 'MFA_INVALID_CODE' },
         });
 
-        expect(events.filter((e) => e.type === 'challenge_failed')).toHaveLength(2);
+        expect(events.filter((e) => e.type === 'setup_code_failed')).toHaveLength(2);
         // Still mid-enrolment: a wrong code costs an attempt, not the pending secret.
         expect(users.get('1')!.mfaPendingSecret).not.toBeNull();
         expect(users.get('1')!.mfaEnabledAt).toBeNull();
@@ -1274,6 +1274,21 @@ describe('mfa service: enrolment', () => {
         expect(events.filter((e) => e.type === 'challenge_failed')).toHaveLength(
           MFA_DEFAULTS.maxUserAttempts
         );
+        expect(events.filter((e) => e.type === 'setup_code_failed')).toHaveLength(0);
+      });
+
+      // A typo while scanning the QR code is the user's own action, not a security event: it must
+      // not raise the notice at the next login or sit in Recent security events (Product, round 4).
+      test('a wrong setup code counts against the account but never reaches the notice or events list', async () => {
+        const { service } = await beginFresh();
+
+        for (let i = 0; i < MFA_DEFAULTS.maxUserAttempts; i += 1) {
+          await expect(service.completeEnrolment('1', '000000')).rejects.toThrow(/invalid code/i);
+        }
+
+        expect(await service.isAccountThrottled('1')).toBe(true);
+        expect(await service.unseenEvents('1')).toEqual([]);
+        expect(await service.recentEvents('1')).toEqual([]);
       });
     });
 

@@ -79,6 +79,19 @@ export type VerifyChallengeResult =
   | { ok: true; userId: string; pendingPasswordHash?: string }
   | { ok: false; reason: 'unusable' | 'exhausted' | 'invalid' | 'throttled' };
 
+/**
+ * A wrong code typed while setting up 2FA. It counts against the account like `challenge_failed`,
+ * so setup cannot be used to guess codes, but it is not a security event: the user is holding the
+ * phone and typing the code themselves. So it never reaches the in-app surfaces (the security
+ * notice, the events list); the audit log still records it. Server-only, which is why it is not
+ * in the shared `MfaEventType`.
+ */
+export type MfaStoredEventType = MfaEventType | 'setup_code_failed';
+
+/** The row types `isAccountThrottled` and `reserveAttempt` count, and `pruneEvents` keeps. */
+const ATTEMPT_EVENT_TYPES = ['challenge_failed', 'setup_code_failed'] as const;
+type AttemptEventType = (typeof ATTEMPT_EVENT_TYPES)[number];
+
 /** See `reserveAttempt`. */
 export interface AttemptReservation {
   /** Keep the reserved row as this attempt's failure, and send the notice. */
@@ -680,8 +693,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   const completeEnrolment = async (userId: string, code: string) => {
     // Charged at the account tier like every other code check, so the bound on guesses against
-    // this account does not depend on how the route limiter happens to key the request.
-    const attempt = await reserveAttempt(userId);
+    // this account does not depend on how the route limiter happens to key the request. Recorded
+    // as `setup_code_failed`: a typo while scanning the QR code is not a security event.
+    const attempt = await reserveAttempt(userId, 'setup_code_failed');
     if (!attempt) {
       throw new RateLimitError();
     }
@@ -927,13 +941,20 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * not notified of its own actions. */
   const recordEvent = async (
     userId: string,
-    type: MfaEventType,
-    metadata: MfaEventMetadata = {}
+    type: MfaStoredEventType,
+    metadata: MfaEventMetadata = {},
+    { seen = false }: { seen?: boolean } = {}
   ): Promise<Data.ID | undefined> => {
     const request = currentRequest();
     const sessionId = await currentFamilyId();
     const row = await eventQuery().create({
-      data: { userId: String(userId), type, metadata, seenAt: null, sessionId },
+      data: {
+        userId: String(userId),
+        type,
+        metadata,
+        seenAt: seen ? new Date() : null,
+        sessionId,
+      },
     });
     if (request && !sessionId && row?.id !== undefined) {
       pendingRequestEvents.set(request, [...(pendingRequestEvents.get(request) ?? []), row.id]);
@@ -1071,7 +1092,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * Caps the `admin::mfa-event` rows one account can accumulate. Two exemptions, at any age:
    *  - the *newest* `recovery_codes_issued` row, the only marker `areCodesAcknowledged` reads.
    *    Exempting every marker instead would let a repeatedly regenerating account grow forever.
-   *  - a `challenge_failed` row inside `userAttemptWindow`, which `isAccountThrottled` counts.
+   *  - an attempt row (`challenge_failed`, `setup_code_failed`) inside `userAttemptWindow`, which
+   *    `isAccountThrottled` counts.
    *    Pruning one early lets an attacker outlast the throttle by generating other traffic.
    */
   const pruneEvents = async (userId: string): Promise<void> => {
@@ -1112,7 +1134,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
             : { type: { $ne: 'recovery_codes_issued' } },
           {
             $or: [
-              { type: { $ne: 'challenge_failed' } },
+              { type: { $notIn: [...ATTEMPT_EVENT_TYPES] } },
               { createdAt: { $lte: attemptWindowStart } },
             ],
           },
@@ -1131,8 +1153,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     notify,
   });
 
-  /** Only `acknowledgeCodes` may ever clear the marker, even if a caller passes its id in `ids`. */
-  const NOT_ACKNOWLEDGEMENT_MARKER = { $ne: 'recovery_codes_issued' as const };
+  /** Only `acknowledgeCodes` may ever clear the marker, even if a caller passes its id in `ids`.
+   * `setup_code_failed` rows are throttle bookkeeping, never shown: see `MfaStoredEventType`. */
+  const NOT_ACKNOWLEDGEMENT_MARKER = {
+    $notIn: ['recovery_codes_issued', 'setup_code_failed'] as const,
+  };
 
   /** Matches every event except the ones login family `familyId` caused. Spelled with the null
    * branch because SQL's `<>` never matches a NULL column. */
@@ -1298,7 +1323,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const since = new Date(Date.now() - userAttemptWindow * 1000);
 
     const failures = await eventQuery().count({
-      where: { userId: String(userId), type: 'challenge_failed', createdAt: { $gt: since } },
+      where: {
+        userId: String(userId),
+        type: { $in: [...ATTEMPT_EVENT_TYPES] },
+        createdAt: { $gt: since },
+      },
     });
 
     return failures >= maxUserAttempts;
@@ -1315,9 +1344,12 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * anything else -- a success, a refusal that verified nothing, an error -- deletes the row, so
    * only wrong codes count against the account.
    */
-  const reserveAttempt = async (userId: string): Promise<AttemptReservation | null> => {
+  const reserveAttempt = async (
+    userId: string,
+    type: AttemptEventType = 'challenge_failed'
+  ): Promise<AttemptReservation | null> => {
     const { maxUserAttempts, userAttemptWindow } = config();
-    const id = await recordEvent(userId, 'challenge_failed');
+    const id = await recordEvent(userId, type);
     const release = async () => {
       if (id !== undefined) {
         await eventQuery().deleteMany({ where: { id } });
@@ -1326,7 +1358,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     const since = new Date(Date.now() - userAttemptWindow * 1000);
     const failures = await eventQuery().count({
-      where: { userId: String(userId), type: 'challenge_failed', createdAt: { $gt: since } },
+      where: {
+        userId: String(userId),
+        type: { $in: [...ATTEMPT_EVENT_TYPES] },
+        createdAt: { $gt: since },
+      },
     });
     if (failures > maxUserAttempts) {
       await release();
@@ -1338,6 +1374,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     return {
       spend() {
         spent = true;
+        // Announced for both types: the hub event is what the EE audit log records, and a setup
+        // attempt against a pending secret belongs in that trail. It is not emailed either way.
         notify(userId, 'challenge_failed');
       },
       async settle() {
