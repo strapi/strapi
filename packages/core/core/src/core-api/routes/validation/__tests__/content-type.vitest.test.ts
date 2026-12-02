@@ -1,8 +1,10 @@
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, expectTypeOf, vi } from 'vitest';
+import * as z from 'zod/v4';
 import type { Core } from '@strapi/types';
 
 import { CoreContentTypeRouteValidator } from '../content-type';
 import { relationToInputSchema } from '../attributes';
+import { createCoreValidator } from '../../../../factories';
 import { createDocumentId } from '../../../../utils/transform-content-types-to-models';
 
 // The private-attribute helpers read the `strapi` global; declare it so they take the
@@ -75,5 +77,30 @@ describe('CoreContentTypeRouteValidator document IDs', () => {
     const schema = relationToInputSchema();
 
     expect(schema.safeParse([documentId, createDocumentId()]).success).toBe(true);
+  });
+});
+
+describe('AbstractCoreRouteValidator deprecated members', () => {
+  const strapi = {
+    getModel: vi.fn(() => ({
+      attributes: {
+        title: { type: 'string' },
+        author: { type: 'relation', relation: 'manyToOne', target: 'api::author.author' },
+      },
+    })),
+  } as unknown as Core.Strapi;
+
+  // `factories.createCoreValidator` returns this class, so these members stay available
+  const validator = createCoreValidator('api::article.article', strapi);
+
+  test('scalar and populatable field schemas still work', () => {
+    expectTypeOf(validator.scalarFieldsEnum).toEqualTypeOf<z.ZodEnum<{ [x: string]: string }>>();
+
+    expect(validator.scalarFieldsEnum.parse('title')).toBe('title');
+    expect(validator.scalarFieldsEnum.safeParse('author').success).toBe(false);
+    expect(validator.populatableFieldsEnum.parse('author')).toBe('author');
+    expect(validator.scalarFieldsArray.parse(['title'])).toEqual(['title']);
+    expect(validator.populatableFieldsArray.parse(['author'])).toEqual(['author']);
+    expect(validator.fieldRecord(z.string()).parse({ title: 'asc' })).toEqual({ title: 'asc' });
   });
 });

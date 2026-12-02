@@ -1,6 +1,7 @@
 import type { Core, UID } from '@strapi/types';
 
 import { contentTypes, AbstractRouteValidator } from '@strapi/utils';
+import * as z from 'zod/v4';
 
 /**
  * AbstractCoreRouteValidator provides the foundation for validating and managing core routes within a Strapi context for a specific model.
@@ -39,6 +40,50 @@ export abstract class AbstractCoreRouteValidator<
     super();
     this._strapi = strapi;
     this._uid = uid;
+  }
+
+  /**
+   * Retrieves an enum schema constructed from the keys of the scalar fields.
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Build the enum from the model attributes if you need it.
+   *
+   * @return A Zod enum containing the keys from the scalar fields.
+   */
+  public get scalarFieldsEnum() {
+    return z.enum(Object.keys(this._scalarFields) as [string]);
+  }
+
+  /**
+   * Retrieves an enum schema constructed from the keys of fields that can be populated (relations, components, files, etc.)
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Build the enum from the model attributes if you need it.
+   *
+   * @return A ZodEnum object containing the list of populatable field keys.
+   */
+  public get populatableFieldsEnum() {
+    return z.enum(Object.keys(this._populatableFields) as [string]);
+  }
+
+  /**
+   * Retrieves an array representation of the scalar fields.
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Use `queryParams(['fields'])` for the `fields` query parameter.
+   *
+   * @return An array containing the scalar fields as defined by {@link scalarFieldsEnum}.
+   */
+  public get scalarFieldsArray() {
+    return z.array(this.scalarFieldsEnum);
+  }
+
+  /**
+   * Retrieves an array of populatable fields.
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Use `queryParams(['populate'])` for the `populate` query parameter.
+   *
+   * @return A Zod array schema representing the available populatable fields as defined by {@link populatableFieldsEnum}.
+   */
+  public get populatableFieldsArray() {
+    return z.array(this.populatableFieldsEnum);
   }
 
   /**
@@ -85,5 +130,18 @@ export abstract class AbstractCoreRouteValidator<
       .filter(([attributeName]) => !contentTypes.isPrivateAttribute(this._schema, attributeName));
 
     return Object.fromEntries(populatableEntries);
+  }
+
+  /**
+   * Creates a sparse Zod record with scalar fields as keys and the specified type as values.
+   *
+   * @deprecated The core route schemas no longer use it: they check query shapes, and `validateQuery` checks attribute names at runtime. Use `queryParams(['sort'])` or `queryParams(['filters'])` for those query
+   * parameters.
+   *
+   * @param type - The Zod type to use for the record's values.
+   * @return A sparse Zod record schema with scalar fields as keys and the specified type as values.
+   */
+  public fieldRecord(type: z.ZodTypeAny) {
+    return z.partialRecord(this.scalarFieldsEnum, type);
   }
 }
