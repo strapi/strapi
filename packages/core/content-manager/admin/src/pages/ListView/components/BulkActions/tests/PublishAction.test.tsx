@@ -219,6 +219,35 @@ describe('Bulk publish modal | INJECT_COLUMN_IN_BULK_PUBLISH_TABLE', () => {
     expect(cells[4]).toHaveTextContent('doc-a in');
   });
 
+  it('gives each modal its own copy of the core headers', async () => {
+    // A plugin that edits a core header in place instead of returning a new one
+    mockHooks[HOOKS.INJECT_COLUMN_IN_BULK_PUBLISH_TABLE] = [
+      (args) => {
+        const status = args.displayedHeaders.find(({ name }) => name === 'status');
+
+        if (status) {
+          status.label = 'Edited status';
+        }
+
+        return args;
+      },
+    ];
+
+    const { unmount } = setup();
+
+    await screen.findByText('Article A');
+
+    expect(getHeaderTexts()).toContain('Edited status');
+
+    unmount();
+    mockHooks = {};
+    setup();
+
+    await screen.findByText('Article A');
+
+    expect(getHeaderTexts()).toEqual(['documentId', 'name', 'status', 'Publication status']);
+  });
+
   it('runs the plugins in registration order', async () => {
     mockHooks[HOOKS.INJECT_COLUMN_IN_BULK_PUBLISH_TABLE] = [
       addColumns(spaceHeader),

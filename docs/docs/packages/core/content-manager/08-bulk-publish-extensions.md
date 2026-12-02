@@ -47,7 +47,7 @@ app.registerHook(
 - The core headers, in order: `documentId`, `name` (the main field, only when it is not `id` or `documentId`), `status`, `publicationStatus`. The edit button column always stays last.
 - `label` is a string or a message descriptor.
 - Give plugin headers a name no core column uses, for example prefixed with the plugin id.
-- The hook returns the whole header list: a handler that drops core headers removes those columns. Keep the core headers and add yours.
+- The hook returns the whole header list: a handler that drops core headers removes those columns. Keep the core headers and add yours. Each modal gets its own copies of the core headers, so editing one in place only changes that modal.
 - Like `inject-column-in-table`, the modal uses what the handlers return without checking it. Each handler gets what the previous one returned, so a handler that returns nothing, or throws, breaks the plugins after it and the modal.
 - The row is the document the modal fetched for validation, not the list view row. It has no field a plugin adds on the server unless the plugin adds it to that response. A cell that needs more data loads it in a component, as `SpaceCell` above, and shows a loading state meanwhile.
 - Core calls `cellFormatter` as a plain function, in the modal and in the list view. Never call hooks in it: the rows change while the modal is open (they fill in once the validation fetch returns), and a formatter with hooks breaks. Return a component that calls them, as `SpaceCell` above.

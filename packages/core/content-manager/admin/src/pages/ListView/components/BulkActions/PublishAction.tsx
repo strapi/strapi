@@ -248,9 +248,10 @@ const useBulkPublishHeaders = (model: UID.ContentType): BulkPublishTableHeader[]
     const { displayedHeaders } = runHookWaterfall<InjectBulkPublishColumnsArgs>(
       HOOKS.INJECT_COLUMN_IN_BULK_PUBLISH_TABLE,
       {
+        // Copies, so a plugin that edits a core header in place does not change later modals
         displayedHeaders: TABLE_HEADERS.filter(
           (head) => head.name !== 'name' || shouldDisplayMainField
-        ),
+        ).map((header) => ({ ...header })),
         model,
       }
     );
