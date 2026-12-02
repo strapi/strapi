@@ -76,9 +76,9 @@ test('blocks an end user', async ({ seed, unique }) => {
 - **`role`**: the page starts logged in as `'admin'` (default, Super Admin), `'editor'` or
   `'author'` with `test.use({ role })`, or logged out with `null`. `ROLES` and `CREDENTIALS`
   come from the entry too. See [Roles](#roles).
-- **`resetScope`**: the database goes back to the worker's snapshot before each file (`'file'`,
-  default), so a file's `beforeAll` and tests share data, or before each test
-  (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
+- **`resetScope`**: the database goes back to the worker's snapshot before each file, and each
+  `--repeat-each` run of it (`'file'`, default), so a file's `beforeAll` and tests share data, or
+  before each test (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
 - **Seeding**: a `SeedPlan` (locales, admin roles and users, end users, media, entries, API
   tokens; see [Set up an app](../README.md#set-up-an-app)) goes through the running server.
   - `test.use({ seedPlan })` + `seeded`: seeded on the first use after a reset, then reused:
@@ -196,9 +196,9 @@ The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first, CM
   `browser.newContext({ storageState: storageStates.author })`; a seeded user logs in with
   `logIn` (see [Roles](#roles)). A logout and a login form in the middle of a legacy test become
   that second context, unless the login itself is what the test checks.
-- **Names the test creates**: `--repeat-each` runs a file again before its next reset, so a
-  test that creates a user, role or end user with a fixed name fails on its second run. Use
-  `unique(label)` (legacy tests used `Date.now()` because nothing reset end users).
+- **Names the test creates**: each `--repeat-each` run of a file starts on the snapshot, so a
+  fixed name the file creates once is fine. A user, role or end user the file creates more than
+  once needs `unique(label)` (legacy tests used `Date.now()` because nothing reset end users).
 
 Checklist for each migration PR:
 
@@ -249,9 +249,16 @@ Components: `component-category.component`, `component-category.component-two`, 
 `meta.seo`, `page-blocks.content-and-image`, `page-blocks.hero-image`,
 `page-blocks.product-carousel`, `product.variations`, `unique.all`, `unique.top-level`.
 
+One component and one attribute the legacy app didn't have, built in the Content-Type Builder by
+the legacy conditional-fields spec: `navigation.link` (two required text fields, each shown for one
+value of its `target` enumeration), in
+[`setup/schema/conditional-fields.ts`](./setup/schema/conditional-fields.ts), and the repeatable
+`links` of `article`, in [`setup/schema/content-types.ts`](./setup/schema/content-types.ts).
+
 Left out: `condition` and the `single-type-*` types, which no CE spec uses. A migrated spec
-finds what it had in the legacy app, so a domain migration doesn't edit the schema. Add a
-content type only when a spec needs one the legacy app didn't have.
+finds what it had in the legacy app. Add a content type, component or attribute only when a
+migrated spec needs one the legacy app didn't have, such as one it built in the Content-Type
+Builder.
 
 **The base seed** ([`fixtures/base-seed.ts`](./fixtures/base-seed.ts), `BASE_SEED` from the
 fixtures) rebuilds the entries of the legacy `with-admin` data that the specs rely on:
