@@ -26,6 +26,12 @@ describe('Admin form extensions (api)', () => {
   let keptRoleId: number;
 
   const spacesSchema = zod.object({ space: zod.string().min(1) });
+  const otherErrors = {
+    'policy-error': errors.PolicyError,
+    'not-found-error': errors.NotFoundError,
+    'forbidden-error': errors.ForbiddenError,
+    'application-error': errors.ApplicationError,
+  };
   const spacesParam = {
     schema: spacesSchema,
     validate: ({
@@ -36,18 +42,24 @@ describe('Admin form extensions (api)', () => {
     }: {
       values?: zod.infer<typeof spacesSchema>;
       entityId?: unknown;
-      ability?: { can: (action: string) => boolean };
-      user?: { id: number };
+      ability: { can: (action: string) => boolean };
+      user: { id: number };
     }) => {
       validatedIds(entityId);
       validatedRequests({
-        userId: user?.id,
-        canUpdateRoles: ability?.can('admin::roles.update'),
-        canCreateUsers: ability?.can('admin::users.create'),
+        userId: user.id,
+        canUpdateRoles: ability.can('admin::roles.update'),
+        canCreateUsers: ability.can('admin::users.create'),
       });
 
       if (values?.space === 'forbidden') {
         throw new errors.ValidationError('This space is not allowed');
+      }
+
+      // Other errors answer as they do anywhere in Strapi
+      const OtherError = otherErrors[values?.space as keyof typeof otherErrors];
+      if (OtherError) {
+        throw new OtherError(`Refused with ${values?.space}`);
       }
 
       // A field error the plugin sets itself, at a path named like a core field
@@ -679,6 +691,58 @@ describe('Admin form extensions (api)', () => {
           expect(await route.isSaved(body)).toBe(false);
         }
 
+        expect(afterSave).not.toHaveBeenCalled();
+      }
+    );
+
+    test.each(routes)(
+      '$name answers other plugin errors as Strapi does, and saves nothing',
+      async (route) => {
+        const answers = [];
+
+        for (const space of Object.keys(otherErrors)) {
+          const body = { ...route.body(), plugins: { spaces: { space } } };
+          const res = await send(route, body);
+
+          answers.push({
+            space,
+            status: res.statusCode,
+            message: res.body.error?.message,
+            path: res.body.error?.details?.errors?.[0]?.path,
+            saved: await route.isSaved(body),
+          });
+        }
+
+        expect(answers).toEqual([
+          {
+            space: 'policy-error',
+            status: 403,
+            message: 'Refused with policy-error',
+            path: undefined,
+            saved: false,
+          },
+          {
+            space: 'not-found-error',
+            status: 404,
+            message: 'Refused with not-found-error',
+            path: undefined,
+            saved: false,
+          },
+          {
+            space: 'forbidden-error',
+            status: 403,
+            message: 'Forbidden',
+            path: undefined,
+            saved: false,
+          },
+          {
+            space: 'application-error',
+            status: 400,
+            message: 'Refused with application-error',
+            path: undefined,
+            saved: false,
+          },
+        ]);
         expect(afterSave).not.toHaveBeenCalled();
       }
     );

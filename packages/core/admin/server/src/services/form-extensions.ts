@@ -1,3 +1,4 @@
+import { toPath } from 'lodash';
 import { errors } from '@strapi/utils';
 import * as z from 'zod/v4';
 
@@ -13,13 +14,16 @@ type ExtensibleForm = (typeof FORMS)[number];
 type FormData = Record<string, unknown>;
 
 interface FormContext {
-  /** The admin user who sends the form. With an admin token, the token's owner */
-  user?: AdminUser;
+  /**
+   * The admin user who sends the form. With an admin token, the token's owner. Always set: every
+   * route that runs the plugin steps requires an authenticated admin
+   */
+  user: AdminUser;
   /**
    * What the request may do: the user's permissions, or an admin token's own, narrower ones.
    * Authorise with it, not with `user.roles`: a token can do less than its owner
    */
-  ability?: Ability;
+  ability: Ability;
   /** The id of the entity the form updates, as core matched it. Missing on create */
   entityId?: Data.ID;
 }
@@ -70,12 +74,13 @@ const fieldError = (message: string, path: string[], details: object = {}) =>
     errors: [{ path, message, name: 'ValidationError' }],
   });
 
-const toPath = (path: unknown): string[] => {
+/** A field error's path as segments: `teams[0].id` and `['teams', 0, 'id']` give the same one */
+const fieldPath = (path: unknown): string[] => {
   if (Array.isArray(path)) {
     return path.map(String);
   }
 
-  return typeof path === 'string' && path !== '' ? path.split('.') : [];
+  return typeof path === 'string' || typeof path === 'number' ? toPath(path) : [];
 };
 
 /**
@@ -101,11 +106,14 @@ const runPluginStep = async <T>(pluginId: string, step: () => T | Promise<T>) =>
     throw new errors.ValidationError(error.message, {
       ...details,
       errors: fieldErrors.map((fieldErr) => {
-        const { path, ...rest }: Record<string, unknown> = isRecord(fieldErr)
-          ? fieldErr
-          : { message: error.message, name: 'ValidationError' };
-
-        return { ...rest, path: ['plugins', pluginId, ...toPath(path)] };
+        const { path, ...rest }: Record<string, unknown> = isRecord(fieldErr) ? fieldErr : {};
+        return {
+          name: 'ValidationError',
+          ...rest,
+          // The admin shows the message on the field: without one, the error's own
+          message: typeof rest.message === 'string' ? rest.message : error.message,
+          path: ['plugins', pluginId, ...fieldPath(path)],
+        };
       }),
     });
   }
