@@ -1,4 +1,4 @@
-import { render, server } from '@tests/utils';
+import { fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { ProfilePage } from '../ProfilePage';
@@ -146,5 +146,144 @@ describe('Profile page', () => {
 
     expect(queryByRole('heading', { name: 'Two-factor authentication' })).not.toBeInTheDocument();
     expect(statusRequested).toBe(false);
+  });
+
+  describe('changing the email', () => {
+    /**
+     * Submits the profile form once Save is enabled. Through the form element: in this harness a
+     * click on the header's Save button does not reach the form's submit handler.
+     */
+    const clickSave = async () => {
+      const save = screen.getByRole('button', { name: 'Save' });
+      await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'));
+      fireEvent.submit(save.closest('form')!);
+    };
+
+    const capturePut = () => {
+      const bodies: Array<Record<string, unknown>> = [];
+      server.use(
+        http.put('/admin/users/me', async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          bodies.push(body);
+          return HttpResponse.json({
+            data: {
+              id: 1,
+              email: body.email,
+              firstname: 'michoko',
+              lastname: 'ronronscelestes',
+              username: 'yolo',
+              preferedLanguage: 'en',
+              roles: [{ id: 2 }],
+              hasLocalPassword: true,
+            },
+          });
+        })
+      );
+      return bodies;
+    };
+
+    it('asks for the current password before saving a new email', async () => {
+      server.use(http.get('/admin/mfa/me', () => HttpResponse.json({ data: MFA_STATUS })));
+      const bodies = capturePut();
+      const { user } = render(<ProfilePage />);
+      await screen.findByText('Interface language');
+
+      const email = screen.getByLabelText(/^email/i);
+      // Replaced by selecting, not cleared: the form stores an emptied field as null.
+      await user.tripleClick(email);
+      await user.keyboard('new@michka.fr');
+      await clickSave();
+
+      expect(await screen.findByText('Confirm your email change')).toBeInTheDocument();
+      expect(bodies).toHaveLength(0);
+      // Not enrolled: the password alone.
+      expect(screen.queryByLabelText(/authentication code/i)).not.toBeInTheDocument();
+
+      await user.type(
+        screen.getByLabelText(/^current password/i, {
+          selector: 'input[autocomplete="current-password"]',
+        }),
+        'Secret123'
+      );
+      await user.click(screen.getByRole('button', { name: 'Change email' }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ email: 'new@michka.fr', currentPassword: 'Secret123' });
+    });
+
+    it('also asks for a code when two-factor authentication is set up', async () => {
+      server.use(
+        http.get('/admin/mfa/me', () =>
+          HttpResponse.json({ data: { ...MFA_STATUS, enabled: true, recoveryCodesRemaining: 10 } })
+        )
+      );
+      const bodies = capturePut();
+      const { user } = render(<ProfilePage />);
+      await screen.findByText('Interface language');
+
+      const email = screen.getByLabelText(/^email/i);
+      // Replaced by selecting, not cleared: the form stores an emptied field as null.
+      await user.tripleClick(email);
+      await user.keyboard('new@michka.fr');
+      await clickSave();
+
+      await user.type(
+        await screen.findByLabelText(/^current password/i, {
+          selector: 'input[autocomplete="current-password"]',
+        }),
+        'Secret123'
+      );
+      await user.type(screen.getByLabelText(/authentication code/i), ' 123456 ');
+      await user.click(screen.getByRole('button', { name: 'Change email' }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({
+        email: 'new@michka.fr',
+        currentPassword: 'Secret123',
+        code: '123456',
+      });
+    });
+
+    it('saves other fields without asking when the email is unchanged', async () => {
+      const bodies = capturePut();
+      const { user } = render(<ProfilePage />);
+      await screen.findByText('Interface language');
+
+      const firstname = screen.getByLabelText(/^first name/i);
+      await user.tripleClick(firstname);
+      await user.keyboard('Kim');
+      await clickSave();
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ email: 'michka@michka.fr', firstname: 'Kim' });
+      expect(bodies[0]).not.toHaveProperty('currentPassword');
+      expect(screen.queryByText('Confirm your email change')).not.toBeInTheDocument();
+    });
+
+    it('shows the email as managed by the identity provider for an account with no password', async () => {
+      server.use(
+        http.get('/admin/users/me', () =>
+          HttpResponse.json({
+            data: {
+              id: 1,
+              email: 'michka@michka.fr',
+              firstname: 'michoko',
+              lastname: 'ronronscelestes',
+              username: 'yolo',
+              preferedLanguage: 'en',
+              roles: [{ id: 2 }],
+              hasLocalPassword: false,
+            },
+          })
+        )
+      );
+      render(<ProfilePage />);
+      await screen.findByText('Interface language');
+
+      await waitFor(() => expect(screen.getByLabelText(/^email/i)).toBeDisabled());
+      expect(
+        screen.getByText('Managed by your identity provider. Ask an administrator to change it.')
+      ).toBeInTheDocument();
+    });
   });
 });
