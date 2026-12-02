@@ -1,9 +1,7 @@
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures';
-import { EditViewPage, ListViewPage } from '../../pages';
-import { ComponentField } from '../../pages/content-manager/component-field';
-import { DynamicZone } from '../../pages/content-manager/dynamic-zone';
+import { ComponentField, DynamicZone, EditViewPage, ListViewPage } from '../../pages';
 
 /**
  * What a test fills in a new match: its own fields, and a player (`full_name`) in one of the

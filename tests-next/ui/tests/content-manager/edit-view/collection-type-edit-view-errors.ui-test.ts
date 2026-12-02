@@ -1,12 +1,14 @@
 import type { AdminPermission } from '@strapi/tests-shared';
 
 import { accessToken, expect, logIn, test } from '../../../fixtures';
-import { EditViewPage, ListViewPage } from '../../../pages';
-import { ComponentField } from '../../../pages/content-manager/component-field';
+import { ComponentField, EditViewPage, ListViewPage } from '../../../pages';
 
 const PRODUCT_UID = 'api::product.product';
 
 test.describe('Edit View', () => {
+  // Each test creates an entry with a fixed title or slug: back to an empty database before each.
+  test.use({ resetScope: 'test' });
+
   test.beforeEach(async ({ page }) => {
     await page.goto('/admin');
   });
@@ -63,7 +65,9 @@ test.describe('Edit View', () => {
                 conditions,
                 properties: {
                   ...properties,
-                  fields: (properties?.fields as string[]).filter((field) => field !== 'name'),
+                  fields: ((properties?.fields ?? []) as string[]).filter(
+                    (field) => field !== 'name'
+                  ),
                 },
               }
             : { action, subject, properties, conditions }
@@ -72,11 +76,15 @@ test.describe('Edit View', () => {
         'plugin::content-manager.explorer.publish'
       );
 
+      // `unique`: the role name and code are new on every run of the test (the admin rejects a
+      // duplicate name), and each email has its own login rate limit.
+      const roleName = unique('Product editor');
+      const roleCode = roleName.toLowerCase().replace(/\s+/g, '-');
       const credentials = { email: `${unique('editor')}@tests.strapi.io`, password: 'Testing123!' };
       await seed({
-        adminRoles: [{ name: 'Product editor', code: 'product-editor', permissions }],
+        adminRoles: [{ name: roleName, code: roleCode, permissions }],
         adminUsers: [
-          { ...credentials, firstname: 'Product', lastname: 'Editor', roles: ['product-editor'] },
+          { ...credentials, firstname: 'Product', lastname: 'Editor', roles: [roleCode] },
         ],
         // The draft the Super Admin saved with its slug only.
         entries: [{ uid: PRODUCT_UID, locale: 'en', data: { slug } }],

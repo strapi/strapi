@@ -1,8 +1,7 @@
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures';
-import { EditViewPage, ListViewPage } from '../../pages';
-import { ComponentField } from '../../pages/content-manager/component-field';
+import { ComponentField, EditViewPage, ListViewPage } from '../../pages';
 
 type Field = {
   name: string;
@@ -136,7 +135,7 @@ test.describe('Uniqueness', () => {
         await entry.publishButton.click();
         await entry.dismissError('2 errors occurred');
 
-        await repeatable.deleteEntry(2);
+        await repeatable.deleteExpandedEntry();
       }
 
       await clickSave(entry);

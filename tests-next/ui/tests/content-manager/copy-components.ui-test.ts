@@ -1,10 +1,13 @@
 import type { APIRequestContext, Page } from '@playwright/test';
 
 import { accessToken, expect, test } from '../../fixtures';
-import { EditViewPage, ListViewPage } from '../../pages';
-import { ComponentField } from '../../pages/content-manager/component-field';
-import { CopyComponentDialog } from '../../pages/content-manager/copy-component-dialog';
-import { DynamicZone } from '../../pages/content-manager/dynamic-zone';
+import {
+  ComponentField,
+  CopyComponentDialog,
+  DynamicZone,
+  EditViewPage,
+  ListViewPage,
+} from '../../pages';
 import { Notifications } from '../../components';
 
 /**

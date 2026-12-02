@@ -1,7 +1,6 @@
 import { expect, test } from '../../fixtures';
-import { EditViewPage } from '../../pages';
+import { BlocksField, EditViewPage } from '../../pages';
 import { adminResponse } from '../../pages/responses';
-import { BlocksField } from '../../pages/content-manager/blocks-field';
 import { Navigation, Notifications } from '../../components';
 
 test.describe('Blocks editor', () => {

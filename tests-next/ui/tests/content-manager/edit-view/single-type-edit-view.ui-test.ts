@@ -1,7 +1,5 @@
 import { BASE_SEED, expect, test } from '../../../fixtures';
-import { EditViewPage } from '../../../pages';
-import { BlocksField } from '../../../pages/content-manager/blocks-field';
-import { DynamicZone } from '../../../pages/content-manager/dynamic-zone';
+import { BlocksField, DynamicZone, EditViewPage } from '../../../pages';
 import { ConfirmDialog, Navigation, Notifications } from '../../../components';
 
 test.describe('Edit View', () => {
@@ -33,25 +31,19 @@ test.describe('Edit View', () => {
 
       await entry.publishButton.click();
       await expect(confirmationDialog).toBeVisible();
+      await expect(entry.confirmationText(/This entry is related to 1 draft entry/)).toBeVisible();
       await expect(
-        confirmationDialog.getByText(/This entry is related to 1 draft entry/)
+        entry.confirmationText(/not be included in the published version/)
       ).toBeVisible();
-      await expect(
-        confirmationDialog.getByText(/not be included in the published version/)
-      ).toBeVisible();
-      await expect(
-        confirmationDialog.getByRole('button', { name: 'Publish without relations' })
-      ).toBeVisible();
+      await expect(entry.confirmationButton('Publish without relations')).toBeVisible();
       await new ConfirmDialog(page).cancel();
       await expect(confirmationDialog).not.toBeVisible();
 
       await entry.publishButton.click();
       await expect(confirmationDialog).toBeVisible();
+      await expect(entry.confirmationText(/This entry is related to 1 draft entry/)).toBeVisible();
       await expect(
-        confirmationDialog.getByText(/This entry is related to 1 draft entry/)
-      ).toBeVisible();
-      await expect(
-        confirmationDialog.getByText(/not be included in the published version/)
+        entry.confirmationText(/not be included in the published version/)
       ).toBeVisible();
     });
 
@@ -260,7 +252,7 @@ test.describe('Edit View', () => {
       const dynamicZone = new DynamicZone(page);
       const components = dynamicZone.components;
 
-      // There should be a dynamic zone with two components
+      // There should be a dynamic zone with three components
       await expect(components).toHaveText([
         /product carousel/i,
         /content and image/i,

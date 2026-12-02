@@ -1,8 +1,7 @@
 import type { Page } from '@playwright/test';
 
 import { BASE_SEED, expect, test } from '../../../fixtures';
-import { EditViewPage, ListViewPage } from '../../../pages';
-import { BlocksField } from '../../../pages/content-manager/blocks-field';
+import { BlocksField, EditViewPage, ListViewPage } from '../../../pages';
 import { ConfirmDialog, Navigation, Notifications } from '../../../components';
 
 test.describe('Edit View', () => {
@@ -48,9 +47,9 @@ test.describe('Edit View', () => {
 
       // Verify that a warning about a single draft relation is displayed
       await expect(confirmationDialog).toBeVisible();
-      await expect(confirmationDialog.getByText(/1 linked entry is still in draft/)).toBeVisible();
+      await expect(entry.confirmationText(/1 linked entry is still in draft/)).toBeVisible();
       await expect(
-        confirmationDialog.getByText(/will appear on the live site once that entry is published/)
+        entry.confirmationText(/will appear on the live site once that entry is published/)
       ).toBeVisible();
       await new ConfirmDialog(page).cancel();
 
@@ -65,13 +64,9 @@ test.describe('Edit View', () => {
 
       // Verify that a warning about two draft relations is displayed
       await expect(confirmationDialog).toBeVisible();
+      await expect(entry.confirmationText(/2 linked entries are still in draft/)).toBeVisible();
       await expect(
-        confirmationDialog.getByText(/2 linked entries are still in draft/)
-      ).toBeVisible();
-      await expect(
-        confirmationDialog.getByText(
-          /will appear on the live site once those entries are published/
-        )
+        entry.confirmationText(/will appear on the live site once those entries are published/)
       ).toBeVisible();
       await new ConfirmDialog(page).cancel();
 
@@ -86,13 +81,9 @@ test.describe('Edit View', () => {
 
       // Verify that a warning about three draft relations is displayed
       await expect(confirmationDialog).toBeVisible();
+      await expect(entry.confirmationText(/3 linked entries are still in draft/)).toBeVisible();
       await expect(
-        confirmationDialog.getByText(/3 linked entries are still in draft/)
-      ).toBeVisible();
-      await expect(
-        confirmationDialog.getByText(
-          /will appear on the live site once those entries are published/
-        )
+        entry.confirmationText(/will appear on the live site once those entries are published/)
       ).toBeVisible();
     });
 
@@ -288,10 +279,7 @@ test.describe('Edit View', () => {
         // Press Ctrl + Shift + Enter to publish the document
         await page.keyboard.press('Control+Shift+Enter');
         await expect(entry.confirmationDialog).toBeVisible();
-        await entry.confirmationDialog
-          .getByRole('button', { name: 'Publish', exact: true })
-          .click();
-        await notifications.dismiss('Published document');
+        await entry.confirmPublish();
 
         /**
          * Now we go back to the list view to confirm our new entry has been correctly added to the database.

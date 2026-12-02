@@ -139,18 +139,19 @@ test.describe('Cloning', () => {
     /**
      * This wil fail because the author document type has a UID for its slug.
      */
-    const dialog = list.duplicateDialog;
-    await expect(dialog.getByText(/This entry can't be duplicated directly./)).toBeVisible();
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('heading', { name: 'Duplicate' })).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible();
-    await expect(dialog.getByRole('link', { name: 'Create', exact: true })).toBeVisible();
-    await expect(dialog.getByText('slug')).toBeVisible();
-    await dialog.getByRole('link', { name: 'Create', exact: true }).click();
+    await expect(
+      list.duplicateDialogText(/This entry can't be duplicated directly./)
+    ).toBeVisible();
+    await expect(list.duplicateDialog).toBeVisible();
+    await expect(list.duplicateDialogHeading).toBeVisible();
+    await expect(list.duplicateDialogCancel).toBeVisible();
+    await expect(list.duplicateDialogCreate).toBeVisible();
+    await expect(list.duplicateDialogText('slug')).toBeVisible();
+    await list.duplicateDialogCreate.click();
 
     /**
-     * Now we should be in our edit view with the new document already saved.
-     * The save button should be disabled and the publish button enabled.
+     * Now we should be in the create view of the clone, not saved yet.
+     * The save button should be enabled and the publish button disabled.
      */
     await expect(page).toHaveURL(CLONE_URL_ARTICLE);
     await expect(entry.saveButton).toBeEnabled();
