@@ -106,7 +106,7 @@ design-system update), only Page Objects change.
 | Folder                                       | What                                                                                                                                                                                         |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`pages/`](./pages/index.ts)                 | One class per page of the panel, grouped like the panel's URLs (`pages/settings/roles-page.ts`, `pages/settings/users-permissions/roles-page.ts`, `pages/content-manager/edit-view-page.ts`) |
-| [`components/`](./components/index.ts)       | UI shared by pages: `Navigation` (main menu, Settings menu), `ConfirmDialog`                                                                                                                 |
+| [`components/`](./components/index.ts)       | UI shared by pages: `Navigation` (main menu, Settings menu), `ConfirmDialog`, `Notifications` (wait for one and close it)                                                                    |
 | [`pages/responses.ts`](./pages/responses.ts) | `adminResponse(page, method, pathname)`: waits for the admin API call a click causes                                                                                                         |
 
 Tests create Page Objects with `new`, from the page they drive. Example from
