@@ -11,7 +11,7 @@ import { appPaths, generateApp, type App } from './generate';
  * Stored in the app folder. Its name must not match `*.env*`: the VS Code Playwright extension
  * restarts its test server when such a file changes, which drops the run in progress.
  */
-const MARKER_FILE = '.tests-app.json';
+export const MARKER_FILE = '.tests-app.json';
 
 /** `TESTS_REGENERATE=true` deletes and regenerates the app, then builds its admin panel. */
 const REGENERATE_ENV_VAR = 'TESTS_REGENERATE';
