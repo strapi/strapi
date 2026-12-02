@@ -125,6 +125,22 @@ export const HOOKS = {
   INJECT_LIST_VIEW_FILTERS: 'Admin/CM/pages/ListView/inject-in-filters',
 
   /**
+   * Hook that allows to mutate the displayed headers of the API tokens, roles, users and audit logs lists
+   * Experimental: it can change in a minor release
+   * @constant
+   * @type {string}
+   */
+  INJECT_COLUMN_IN_SETTINGS_TABLE: 'Admin/Settings/pages/ListPage/unstable_inject-column-in-table',
+
+  /**
+   * Hook that allows to mutate the displayed filters of the API tokens, roles, users and audit logs lists
+   * Experimental: it can change in a minor release
+   * @constant
+   * @type {string}
+   */
+  INJECT_SETTINGS_LIST_FILTERS: 'Admin/Settings/pages/ListPage/unstable_inject-in-filters',
+
+  /**
    * Hook that allows to mutate the CM's collection types links pre-set filters
    * @constant
    * @type {string}
@@ -146,8 +162,10 @@ export const HOOKS = {
   MUTATE_SINGLE_TYPES_LINKS: 'Admin/CM/pages/App/mutate-single-types-links',
 };
 
-export interface SettingsMenuLink
-  extends Omit<StrapiAppSettingLink, 'Component' | 'permissions' | 'licenseOnly'> {
+export interface SettingsMenuLink extends Omit<
+  StrapiAppSettingLink,
+  'Component' | 'permissions' | 'licenseOnly'
+> {
   licenseOnly?: boolean;
 }
 
@@ -196,6 +214,7 @@ export const SETTINGS_LINKS_CE = (): SettingsMenu => ({
             to: '/settings/purchase-single-sign-on',
             id: 'sso-purchase-page',
             licenseOnly: true,
+            licenseFeature: 'sso',
           },
         ]
       : []),
@@ -206,6 +225,7 @@ export const SETTINGS_LINKS_CE = (): SettingsMenu => ({
             to: '/settings/purchase-content-history',
             id: 'content-history-purchase-page',
             licenseOnly: true,
+            licenseFeature: 'cms-content-history',
           },
         ]
       : []),
@@ -236,6 +256,7 @@ export const SETTINGS_LINKS_CE = (): SettingsMenu => ({
             to: '/settings/purchase-audit-logs',
             id: 'auditLogs-purchase-page',
             licenseOnly: true,
+            licenseFeature: 'audit-logs',
           },
         ]
       : []),

@@ -22,11 +22,11 @@ The package has one entry point per runtime. `./strapi-admin` is the React code,
 
 ### `StrapiApp`
 
-`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook` and `registerHook`. The app also holds the `router`, the `widgets` and the `customFields` APIs.
+`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. Plugins add columns and filters to the API tokens, roles, users and audit logs lists with two hooks. Read [Settings list columns and filters](./list-extensions.md). The app also holds the `router`, the `widgets` and the `customFields` APIs. Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests.
 
 ### Shared UI and state
 
-`admin/src/index.ts` exports the components, hooks and features that plugins reuse: `Form`, `Table`, `Filters`, `useFetchClient`, `useRBAC`, `useAuth`, `useTracking`, `useNotification` and others. The store uses Redux Toolkit. `adminApi` is the shared RTK Query API, and plugins add their endpoints to it with `injectEndpoints`. Plugins add reducers with `addReducers`, and the store injects them at runtime. Read the hook pages [`useContentTypes`](./hooks/use-content-types.md) and [`usePersistentState`](./hooks/use-persistent-state.md).
+`admin/src/index.ts` exports the components, hooks and features that plugins reuse: `Form`, `Table`, `Filters`, `useFetchClient`, `useRBAC`, `useAuth`, `useTracking`, `useNotification` and others. The store uses Redux Toolkit. `adminApi` is the shared RTK Query API, and plugins add their endpoints to it with `injectEndpoints`. Plugins add reducers with `addReducers`, and the store injects them at runtime. Read the hook pages [`useContentTypes`](./hooks/use-content-types.md) and [`usePersistentState`](./hooks/use-persistent-state.md), and [Filters](./filters.md).
 
 ### RBAC
 
@@ -42,7 +42,7 @@ The `ee/admin` and `ee/server` folders hold the Enterprise code, with their own 
 
 ### Built-in features
 
-The admin part ships features that plugins can use or extend. The [guided tour](./guided-tour.md) teaches new users the panel. The [NPS survey](./features/nps.md) collects feedback. The [admin telemetry](./features/telemetry.md) sends usage events from the browser with `useTracking`. The home page shows widgets, and plugins add their own with `app.widgets.register`.
+The admin part ships features that plugins can use or extend. The [guided tour](./guided-tour.md) teaches new users the panel. The [NPS survey](./features/nps.md) collects feedback. The [admin telemetry](./features/telemetry.md) sends usage events from the browser with `useTracking`. The home page shows widgets, and plugins add their own with `app.widgets.register`. A widget can declare `roles` (role codes, such as `strapi-super-admin`) and `permissions`. The home page shows it only when the user has at least one of its `roles` and all of its `permissions`. A widget without `roles` or `permissions` skips that check. [`pages/Home/HomePage.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/pages/Home/HomePage.tsx) applies both checks, with the role check in [`utils/widgetVisibility.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/utils/widgetVisibility.ts).
 
 ## Related
 

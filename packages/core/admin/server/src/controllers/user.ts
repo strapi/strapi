@@ -1,6 +1,6 @@
 import type { Context } from 'koa';
 
-import * as _ from 'lodash';
+import { get, has, pick } from 'lodash';
 import { errors } from '@strapi/utils';
 import {
   validateUserCreationInput,
@@ -24,11 +24,11 @@ const { ApplicationError } = errors;
 export default {
   async create(ctx: Context) {
     const { body } = ctx.request as Create.Request;
-    const cleanData = { ...body, email: _.get(body, `email`, ``).toLowerCase() };
+    const cleanData = { ...body, email: get(body, `email`, ``).toLowerCase() };
 
     await validateUserCreationInput(cleanData);
 
-    const attributes = _.pick(cleanData, [
+    const attributes = pick(cleanData, [
       'firstname',
       'lastname',
       'email',
@@ -64,8 +64,11 @@ export default {
       model: 'admin::user',
     });
 
-    await permissionsManager.validateQuery(ctx.query);
-    const sanitizedQuery = await permissionsManager.sanitizeQuery(ctx.query);
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...query } = ctx.query;
+
+    await permissionsManager.validateQuery(query);
+    const sanitizedQuery = await permissionsManager.sanitizeQuery(query);
 
     // @ts-expect-error update the service type
     const { results, pagination } = await userService.findPage(sanitizedQuery);
@@ -98,7 +101,7 @@ export default {
 
     await validateUserUpdateInput(data);
 
-    if (_.has(data, 'email')) {
+    if (has(data, 'email')) {
       const uniqueEmailCheck = await getService('user').exists({
         id: { $ne: id },
         email: data.email,

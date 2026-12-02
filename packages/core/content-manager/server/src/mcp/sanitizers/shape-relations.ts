@@ -232,7 +232,6 @@ export const shapeRelationsForMcp = async (
       schema: strapi.getModel(uid),
       getModel: strapi.getModel.bind(strapi),
     },
-    // @ts-expect-error — traverseEntity expects Data; post-sanitize documents are compatible at runtime
     data
   );
 };

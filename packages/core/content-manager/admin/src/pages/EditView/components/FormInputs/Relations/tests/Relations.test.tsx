@@ -68,12 +68,30 @@ const render = (
     }
   );
 
+/**
+ * The global `IntersectionObserver` mock never reports an intersection, so fields are considered
+ * close to the viewport unless a test says otherwise.
+ */
+const mockHasBeenNearViewport = jest.fn(() => true);
+
+jest.mock('../../../../../../hooks/useHasBeenNearViewport', () => ({
+  ...jest.requireActual('../../../../../../hooks/useHasBeenNearViewport'),
+  useHasBeenNearViewport: () => mockHasBeenNearViewport(),
+}));
+
 describe('Relations', () => {
-  const renderRelationNavigation = (relation: {
-    documentId: string;
-    locale: string | null;
-    name: string;
-  }) => {
+  afterEach(() => {
+    mockHasBeenNearViewport.mockReturnValue(true);
+  });
+
+  const renderRelationNavigation = (
+    relation: {
+      documentId: string;
+      locale: string | null;
+      name: string;
+    },
+    search = '?plugins[i18n][locale]=en'
+  ) => {
     server.use(
       http.get<{ model: string; id: string; fieldName: string }>(
         '/content-manager/relations/:model/:id/:fieldName',
@@ -132,9 +150,7 @@ describe('Relations', () => {
             </Routes>
           ),
         },
-        initialEntries: [
-          '/content-manager/collection-types/api::address.address/12345?plugins[i18n][locale]=en',
-        ],
+        initialEntries: [`/content-manager/collection-types/api::address.address/12345${search}`],
       }
     );
   };
@@ -241,6 +257,106 @@ describe('Relations', () => {
     });
 
     expect(screen.getByText('This is a hint')).toBeInTheDocument();
+  });
+
+  describe('requests', () => {
+    let connectedRequests: number;
+    let searchRequests: number;
+
+    beforeEach(() => {
+      connectedRequests = 0;
+      searchRequests = 0;
+
+      server.use(
+        http.get('/content-manager/relations/:model/:id/:fieldName', () => {
+          connectedRequests += 1;
+
+          return HttpResponse.json({
+            results: [{ id: 1, documentId: 'abc', name: 'Relation entity 1', status: 'draft' }],
+            pagination: { page: 1, pageCount: 1, pageSize: 5, total: 1 },
+          });
+        }),
+        http.get('/content-manager/relations/:model/:fieldName', () => {
+          searchRequests += 1;
+
+          return HttpResponse.json({
+            results: [{ id: 2, documentId: 'def', name: 'Relation entity 2', status: 'draft' }],
+            pagination: { page: 1, pageCount: 1, pageSize: 10, total: 1 },
+          });
+        })
+      );
+    });
+
+    it('only lets a single relation be replaced once its saved relation is loaded', async () => {
+      let respond: () => void = () => {};
+      const isAnswered = new Promise<void>((resolve) => {
+        respond = resolve;
+      });
+
+      server.use(
+        http.get('/content-manager/relations/:model/:id/:fieldName', async () => {
+          await isAnswered;
+
+          return HttpResponse.json({
+            results: [{ id: 1, documentId: 'abc', name: 'Relation entity 1', status: 'draft' }],
+            pagination: { page: 1, pageCount: 1, pageSize: 5, total: 1 },
+          });
+        })
+      );
+
+      const { user } = render({
+        attribute: {
+          type: 'relation',
+          relation: 'manyToOne',
+          target: 'api::category.category',
+          // @ts-expect-error – this is what the API returns
+          targetModel: 'api::category.category',
+          relationType: 'manyToOne',
+        },
+        initialValues: { relations: { connect: [], disconnect: [] } },
+      });
+
+      // The saved relation isn't known yet: picking an entry couldn't disconnect it
+      expect(await screen.findByRole('combobox')).toBeDisabled();
+
+      respond();
+
+      await screen.findByRole('button', { name: 'Relation entity 1' });
+      await waitFor(() => expect(screen.getByRole('combobox')).toBeEnabled());
+
+      await user.click(screen.getByRole('combobox'));
+      await user.click(await screen.findByRole('option', { name: /Relation entity 2/ }));
+
+      expect(await screen.findByRole('button', { name: 'Relation entity 2' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Relation entity 1' })).not.toBeInTheDocument();
+    });
+
+    it('only searches for options once the combobox is opened', async () => {
+      const { user } = render({});
+
+      await screen.findByRole('button', { name: 'Relation entity 1' });
+      expect(searchRequests).toBe(0);
+
+      await user.click(screen.getByRole('combobox'));
+
+      expect(await screen.findByRole('option', { name: /Relation entity 2/ })).toBeInTheDocument();
+      // let the debounced search params settle (300ms)
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(searchRequests).toBe(1);
+    });
+
+    it("doesn't fetch the connected relations while the field is far from the viewport", async () => {
+      mockHasBeenNearViewport.mockReturnValue(false);
+
+      render({});
+
+      await screen.findByRole('combobox');
+      // leave time for a request that should not be sent
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      expect(connectedRequests).toBe(0);
+      expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+    });
   });
 
   it.todo(
@@ -486,14 +602,86 @@ describe('Relations', () => {
 
     await user.click(await screen.findByRole('combobox', { name: /relations/i }));
 
-    expect(
-      await screen.findByText(
-        'Whoops! Something went wrong. Please, try again.',
-        {},
-        { timeout: 3000 }
-      )
-    ).toBeInTheDocument();
+    // Opening the list searches again once the search debounce has passed. That search
+    // replaces the message with the loading state, then renders a new one when it fails,
+    // so query the message again rather than holding on to the first element found.
+    await waitFor(
+      () => {
+        expect(
+          screen.getByText('Whoops! Something went wrong. Please, try again.')
+        ).toBeInTheDocument();
+      },
+      { timeout: 3000 }
+    );
     expect(screen.queryByText('No relations available')).not.toBeInTheDocument();
+  });
+
+  it('keeps the error visible while opening the dropdown retries a failed search', async () => {
+    let searchRequests = 0;
+    let releaseRetry = () => {};
+    const retryGate = new Promise<void>((resolve) => {
+      releaseRetry = resolve;
+    });
+
+    server.use(
+      http.get('/content-manager/relations/:model/:fieldName', async () => {
+        searchRequests += 1;
+
+        if (searchRequests === 1) {
+          return HttpResponse.json(
+            {
+              data: null,
+              error: { status: 500, name: 'InternalServerError', message: 'Internal Server Error' },
+            },
+            { status: 500 }
+          );
+        }
+
+        await retryGate;
+
+        return HttpResponse.json({
+          results: [
+            {
+              id: 1,
+              documentId: 'category-1',
+              locale: 'en',
+              status: 'published',
+              name: 'Category 1',
+            },
+          ],
+          pagination: { page: 1, pageCount: 1, pageSize: 10, total: 1 },
+        });
+      })
+    );
+
+    const { user } = render({});
+
+    const combobox = await screen.findByRole('combobox', { name: /relations/i });
+    await user.click(combobox);
+
+    expect(
+      await screen.findByText('Whoops! Something went wrong. Please, try again.')
+    ).toBeInTheDocument();
+    expect(searchRequests).toBe(1);
+
+    // Reopening the dropdown retries the failed search.
+    await user.keyboard('{Escape}');
+    await user.click(combobox);
+
+    await waitFor(() => expect(searchRequests).toBe(2));
+
+    expect(
+      screen.getByText('Whoops! Something went wrong. Please, try again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Relations are loading')).not.toBeInTheDocument();
+    expect(screen.queryByText('No relations available')).not.toBeInTheDocument();
+
+    releaseRetry();
+
+    expect(await screen.findByRole('option', { name: /Category 1/ })).toBeInTheDocument();
+    expect(
+      screen.queryByText('Whoops! Something went wrong. Please, try again.')
+    ).not.toBeInTheDocument();
   });
 
   describe('reopening the dropdown after selecting a relation', () => {
@@ -604,6 +792,118 @@ describe('Relations', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(
       '/content-manager/collection-types/api::category.category/localized-intermediate?plugins[i18n][locale]=fr'
     );
+  });
+
+  describe('plugin URL params', () => {
+    // The whole location, not a part of it
+    const exactly = (text: string) =>
+      new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+
+    // Two plugins, one value with characters that must stay encoded in the URL
+    const pluginsSearch =
+      '?plugins[i18n][locale]=en&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25';
+
+    it('keeps them when opening a related entry in full page, with its own locale', async () => {
+      const { user } = renderRelationNavigation(
+        { documentId: 'localized-intermediate', locale: 'fr', name: 'Localized intermediate' },
+        pluginsSearch
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Localized intermediate' }));
+      await user.click(screen.getByRole('button', { name: 'Go to entry' }));
+
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        exactly(
+          '/content-manager/collection-types/api::category.category/localized-intermediate?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+        )
+      );
+    });
+
+    it('sends them with the requests of a related entry opened in the modal', async () => {
+      const requestedParams: URLSearchParams[] = [];
+      server.use(
+        http.get(
+          '/content-manager/collection-types/:model/localized-intermediate',
+          ({ request }) => {
+            requestedParams.push(new URL(request.url).searchParams);
+
+            return HttpResponse.json({
+              data: {
+                id: 1,
+                documentId: 'localized-intermediate',
+                locale: 'fr',
+                name: 'Localized intermediate',
+              },
+              meta: { availableLocales: [], availableStatus: [] },
+            });
+          }
+        )
+      );
+
+      const { user } = renderRelationNavigation(
+        { documentId: 'localized-intermediate', locale: 'fr', name: 'Localized intermediate' },
+        // The admin fetch client sends param values unencoded, so no & or % here
+        '?plugins[i18n][locale]=en&plugins[spaces][space]=fr&plugins[teams][team]=core'
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Localized intermediate' }));
+
+      await waitFor(() => expect(requestedParams.length).toBeGreaterThan(0));
+      expect(Object.fromEntries(requestedParams[0])).toMatchObject({
+        locale: 'fr',
+        space: 'fr',
+        team: 'core',
+      });
+    });
+
+    it('keeps them in the link of a relation opened in a new tab', async () => {
+      server.use(
+        http.get('/content-manager/content-types/:model/configuration', () =>
+          HttpResponse.json({
+            data: {
+              ...mockData.contentManager.collectionTypeConfiguration,
+              contentType: {
+                ...mockData.contentManager.collectionTypeConfiguration.contentType,
+                settings: {
+                  ...mockData.contentManager.collectionTypeConfiguration.contentType.settings,
+                  relationOpenMode: 'newTab',
+                },
+              },
+            },
+          })
+        )
+      );
+
+      renderRelationNavigation(
+        { documentId: 'localized-intermediate', locale: 'fr', name: 'Localized intermediate' },
+        pluginsSearch
+      );
+
+      expect(await screen.findByRole('link', { name: /Localized intermediate/ })).toHaveAttribute(
+        'href',
+        '/content-manager/collection-types/api::category.category/localized-intermediate?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+      );
+    });
+
+    it('adds no query to the full page URL when there is no locale or plugin param', async () => {
+      const { user } = renderRelationNavigation(
+        {
+          documentId: 'non-localized-intermediate',
+          locale: null,
+          name: 'Non-localized intermediate',
+        },
+        ''
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Non-localized intermediate' }));
+      await user.click(screen.getByRole('button', { name: 'Go to entry' }));
+
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        exactly(
+          '/content-manager/collection-types/api::category.category/non-localized-intermediate'
+        )
+      );
+    });
   });
 
   describe('Load More', () => {

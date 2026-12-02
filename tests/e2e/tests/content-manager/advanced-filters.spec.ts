@@ -1,5 +1,6 @@
-import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
-import { login } from '../../../utils/login';
+import { type APIRequestContext, type Page } from '@playwright/test';
+import { test, expect } from '../../../fixtures';
+import { loginWithApi } from '../../../utils/login';
 import { navToHeader } from '../../../utils/shared';
 import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
 import { ADMIN_EMAIL_ADDRESS, ADMIN_PASSWORD } from '../../constants';
@@ -39,12 +40,10 @@ const cases = [
 const ALL_AUTHORS = ['Ted Lasso', 'Coach Beard', 'Led Tasso'];
 
 test.describe('Content Manager - advanced filters', { tag: ['@extended'] }, () => {
-  test.describe.configure({ timeout: 300000 });
-
   test.beforeEach(async ({ page }) => {
     await resetDatabaseAndImportDataFromPath('with-admin');
+    await loginWithApi({ page });
     await page.goto('/admin');
-    await login({ page });
   });
 
   const applyFilter = async (

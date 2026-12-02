@@ -20,6 +20,7 @@ import { useWarnIfUnsavedChanges } from '../hooks/useWarnIfUnsavedChanges';
 import { getIn, setIn } from '../utils/objects';
 
 import { createContext } from './Context';
+import { useUnsavedChangesModalDirty } from './UnsavedChangesModal';
 
 import type {
   InputProps as InputPropsImpl,
@@ -68,8 +69,9 @@ const isMultipleSelectTarget = (target: FormFieldTarget): target is MultipleSele
   );
 };
 
-interface FormContextValue<TFormValues extends FormValues = FormValues>
-  extends FormState<TFormValues> {
+interface FormContextValue<
+  TFormValues extends FormValues = FormValues,
+> extends FormState<TFormValues> {
   disabled: boolean;
   getValues: () => TFormValues;
   initialValues: TFormValues;
@@ -150,11 +152,14 @@ const [FormProvider, useForm] = createContext<FormContextValue>('Form', {
  * Form
  * -----------------------------------------------------------------------------------------------*/
 
-interface FormHelpers<TFormValues extends FormValues = FormValues>
-  extends Pick<FormContextValue<TFormValues>, 'setErrors' | 'setValues' | 'resetForm'> {}
+interface FormHelpers<TFormValues extends FormValues = FormValues> extends Pick<
+  FormContextValue<TFormValues>,
+  'setErrors' | 'setValues' | 'resetForm'
+> {}
 
 interface FormProps<TFormValues extends FormValues = FormValues>
-  extends Partial<Pick<FormContextValue<TFormValues>, 'disabled' | 'initialValues'>>,
+  extends
+    Partial<Pick<FormContextValue<TFormValues>, 'disabled' | 'initialValues'>>,
     Pick<BoxProps, 'width' | 'height'> {
   children:
     | React.ReactNode
@@ -357,6 +362,9 @@ const Form = React.forwardRef<HTMLFormElement, FormProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [state.values, initialValues.current]
     );
+
+    // Only has an effect when the form is rendered inside an `UnsavedChangesModal`.
+    useUnsavedChangesModalDirty(modified && !state.isSubmitting);
 
     const handleChange: FormContextValue['onChange'] = useCallbackRef((eventOrPath, v) => {
       if (typeof eventOrPath === 'string') {

@@ -59,11 +59,20 @@ export const FILTER_OPERATORS = [
 /** Minimal model shape needed to resolve nested filter targets (relations, components). */
 type GetModel = (uid: string) => { attributes?: Struct.SchemaAttributes } | undefined;
 
+const NULL_OPERATORS = new Set<(typeof FILTER_OPERATORS)[number]>(['$null', '$notNull']);
+
 /** Builds the per-field schema: a direct value (implicit $eq) or an operator object. */
 const buildScalarFieldFilter = (attr: Schema.Attribute.AnyAttribute): z.ZodTypeAny => {
   const valueSchema = attributeTypeToFilterValue(attr);
   const operatorObject = z.object(
-    Object.fromEntries(FILTER_OPERATORS.map((op) => [op, valueSchema.optional()]))
+    Object.fromEntries(
+      FILTER_OPERATORS.map((op) => [
+        op,
+        // `$null` / `$notNull` take a boolean whatever the field type. The query layer also
+        // reads `'true'`, `1` and the like, but rejects other values, such as an enum value.
+        NULL_OPERATORS.has(op) === true ? z.boolean().optional() : valueSchema.optional(),
+      ])
+    )
   );
   return z.union([valueSchema, operatorObject]);
 };

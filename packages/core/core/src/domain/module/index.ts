@@ -28,6 +28,7 @@ export interface Module {
   bootstrap: () => Promise<void>;
   register: () => Promise<void>;
   destroy: () => Promise<void>;
+  isDestroyed: () => boolean;
   load: () => void;
   routes: Core.Module['routes'];
   config<T = unknown>(key: PropertyPath, defaultVal?: T): T; // TODO: this mirrors ConfigProvider.get, we should use it directly
@@ -48,7 +49,9 @@ const removeNamespacedKeys = <T extends Record<string, unknown>>(map: T, namespa
   return _.mapKeys(map, (value, key) => removeNamespace(key, namespace));
 };
 
-const defaultModule = {
+// A factory, so that each module gets its own objects: a shared default would let a write
+// through one module (e.g. a config value) show up on every module that omits it
+const createDefaultModule = () => ({
   config: {},
   routes: [],
   controllers: {},
@@ -56,14 +59,14 @@ const defaultModule = {
   contentTypes: {},
   policies: {},
   middlewares: {},
-};
+});
 
 export const createModule = (
   namespace: string,
   rawModule: RawModule,
   strapi: Core.Strapi
 ): Module => {
-  _.defaults(rawModule, defaultModule);
+  _.defaults(rawModule, createDefaultModule());
 
   try {
     validateModule(rawModule);
@@ -94,7 +97,15 @@ export const createModule = (
         throw new Error(`Destroy for ${namespace} has already been called`);
       }
       called.destroy = true;
-      await (rawModule.destroy && rawModule.destroy({ strapi }));
+      try {
+        await (rawModule.destroy && rawModule.destroy({ strapi }));
+      } catch (error) {
+        called.destroy = false;
+        throw error;
+      }
+    },
+    isDestroyed() {
+      return called.destroy === true;
     },
     load() {
       strapi.get('content-types').add(namespace, rawModule.contentTypes);
