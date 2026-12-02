@@ -17,7 +17,7 @@ import { addDatabaseDependencies, getDatabaseInfos } from './utils/database';
 
 import type { Options, Scope } from './types';
 import { logger } from './utils/logger';
-import { DEFAULT_ADMIN_FIRSTNAME, parseAdminOptions } from './utils/admin-command';
+import { DEFAULT_ADMIN_FIRSTNAME, readAdminOptions } from './utils/admin-command';
 
 const { version } = fse.readJSONSync(join(__dirname, '..', 'package.json'));
 
@@ -85,11 +85,11 @@ const command = new commander.Command('create-strapi-app')
   // Admin user options
   .option(
     '--admin-email <email>',
-    'Email of the first admin user. Needs --admin-password or STRAPI_ADMIN_PASSWORD'
+    'Email of the first admin user. Needs --admin-password or STRAPI_INITIAL_ADMIN_PASSWORD'
   )
   .option(
     '--admin-password <password>',
-    'Password of the first admin user. Needs --admin-email. To keep it out of your shell history, set STRAPI_ADMIN_PASSWORD instead'
+    'Password of the first admin user. Needs --admin-email. To keep it out of your shell history, set STRAPI_INITIAL_ADMIN_PASSWORD instead'
   )
   .option(
     '--admin-firstname <first name>',
@@ -163,7 +163,8 @@ async function run(args: string[]): Promise<void> {
     );
   }
 
-  const adminOptions = parseAdminOptions(options);
+  // Also removes the password variable, so no child process inherits it.
+  const adminOptions = readAdminOptions(options);
 
   if (!adminOptions.ok) {
     return logger.fatal(adminOptions.error);

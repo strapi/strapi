@@ -47,7 +47,9 @@ When you pass `--template`, the CLI does not add `typescript` or `@types/*` depe
 
 The CLI never asks for the admin user. By default, it creates the project with no admin user.
 
-To create a super admin, pass `--admin-email` and `--admin-password`. Instead of `--admin-password`, you can set the `STRAPI_ADMIN_PASSWORD` environment variable, which keeps the password out of the shell history and the process list. If you pass both, `--admin-password` wins. `--admin-firstname` is optional, and its default value is `Admin`.
+To create a super admin, pass `--admin-email` and `--admin-password`. Instead of `--admin-password`, you can set the `STRAPI_INITIAL_ADMIN_PASSWORD` environment variable, which keeps the password out of the shell history and the process list. If you pass both, `--admin-password` wins. If `--admin-password` is missing, the CLI reads the variable. An empty `--admin-password=` does not fall back to the variable: it fails the password rules. `--admin-firstname` is optional, and its default value is `Admin`.
+
+The variable name must not start with `STRAPI_ADMIN_`. `getStrapiAdminEnvVars()` in `@strapi/strapi` copies every `STRAPI_ADMIN_*` variable into the admin panel bundle. With such a name, a later `strapi develop` in the same shell puts the password in the browser code. `STRAPI_TRANSFER_TOKEN` follows the same rule.
 
 `utils/admin-command.ts` checks the values before the CLI creates the project folder. It uses the same password rules as `strapi admin:create-user`, and a copy of the `EMAIL_REGEX` pattern from `@strapi/utils`. A test checks that the copy stays identical. The CLI stops with an error in these cases:
 
@@ -56,9 +58,11 @@ To create a super admin, pass `--admin-email` and `--admin-password`. Instead of
 - `--admin-password` or `--admin-firstname` has no `--admin-email`.
 - You use the admin flags with `--no-install`, or you answer "no" to the install prompt. The admin flags need the dependencies.
 
-`STRAPI_ADMIN_PASSWORD` alone does not ask for an admin user. If the variable stays set in a shell, other runs still work.
+`STRAPI_INITIAL_ADMIN_PASSWORD` alone does not ask for an admin user. If the variable stays set in a shell, other runs still work.
 
-After the install and the seed, the CLI runs `strapi admin:create-user` in the project, with stdin closed. The email and the first name go as flags, so the command does not prompt. The password goes through `STRAPI_ADMIN_PASSWORD`, so it is never in the command arguments. `admin:create-user` reads this variable when `--password` is missing.
+`readAdminOptions()` reads the flags, then removes `STRAPI_INITIAL_ADMIN_PASSWORD` from `process.env` of the CLI. The password stays only on `scope.admin`. The install scripts, the seed and `develop` do not inherit it. The variable in your shell does not change.
+
+After the install and the seed, the CLI runs `strapi admin:create-user` in the project, with stdin closed. The email and the first name go as flags, so the command does not prompt. The password goes through `STRAPI_INITIAL_ADMIN_PASSWORD` in the env of this one process only, so it is never in the command arguments. If `--password` is missing, `admin:create-user` reads this variable. An empty `--password=` fails validation.
 
 If the command fails, the CLI keeps the project. It logs the first error line of the command output, and the command to run again with the email and first name filled in. It does not log "No admin user yet.", and it does not start the app. The CLI then exits with code 1, because the run did not create the admin user that you asked for.
 

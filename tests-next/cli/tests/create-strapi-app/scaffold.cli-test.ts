@@ -399,14 +399,14 @@ describe.concurrent('create-strapi-app', () => {
         'strapi admin:create-user --firstname="<first name>" --email="<email>" --password="<password>"'
       );
       expect(result.stdout).toMatch(/(npx|yarn|pnpm) strapi admin:create-user/);
-      expect(result.stdout).toContain('STRAPI_ADMIN_PASSWORD');
+      expect(result.stdout).toContain('STRAPI_INITIAL_ADMIN_PASSWORD');
       expect(result.stdout).toContain('AI agents: ask the developer');
     });
 
-    it('ignores STRAPI_ADMIN_PASSWORD without --admin-email', async () => {
+    it('ignores STRAPI_INITIAL_ADMIN_PASSWORD without --admin-email', async () => {
       const projectDir = tempDir();
       const result = await csa([projectDir, ...baseScaffoldArgs], {
-        env: { STRAPI_ADMIN_PASSWORD: 'Secret123' },
+        env: { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret123' },
       });
 
       expectExitCode(result, 0);
