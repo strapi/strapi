@@ -65,6 +65,49 @@ describe('ADMIN | Pages | ADMIN TOKENS | EditView', () => {
       await findByText('Plugins');
     });
 
+    it('keeps showing the access key returned on creation after the token is fetched', async () => {
+      server.use(
+        http.get('/admin/admin-tokens/:id', () => {
+          return HttpResponse.json({
+            data: {
+              id: '1',
+              name: 'My admin token',
+              description: 'Fetched from the server',
+              kind: 'admin',
+              adminPermissions: [],
+              adminUserOwner: {
+                id: 1,
+                firstname: 'John',
+                lastname: 'Doe',
+                email: 'john@example.com',
+              },
+              createdAt: '2021-11-15T00:00:00.000Z',
+            },
+          });
+        })
+      );
+
+      const { findByText, getByText } = render(<EditView />, {
+        initialEntries: [
+          {
+            pathname: '/settings/admin-tokens/1',
+            state: {
+              apiToken: {
+                id: '1',
+                name: 'My admin token',
+                description: 'This is an admin token',
+                kind: 'admin',
+                accessKey: 'fresh-access-key',
+              },
+            },
+          },
+        ],
+      });
+
+      await findByText('Fetched from the server');
+      expect(getByText('fresh-access-key')).toBeInTheDocument();
+    });
+
     it('hides admin permissions matrix when owner-permissions request fails for non-owner edit', async () => {
       server.use(
         http.get('/admin/admin-tokens/:id', () => {
