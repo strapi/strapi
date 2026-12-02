@@ -98,7 +98,7 @@ const createCtx = (query: Record<string, unknown>) => {
       params: { model: SHOP_UID, targetField: 'tags' },
       query,
     },
-    { state: { userAbility: {} } }
+    { state: { userAbility: { can: jest.fn().mockReturnValue(true) } } }
   );
 };
 
