@@ -74,9 +74,13 @@ export interface File {
     | {
         thumbnail: {
           url: string;
+          width?: number;
+          height?: number;
         };
         small?: {
           url: string;
+          width?: number;
+          height?: number;
         };
       }
     | null;
