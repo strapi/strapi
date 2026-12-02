@@ -64,7 +64,10 @@ const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
       // See: https://github.com/strapi/strapi/issues/27393
       const [{ results: versionRows, pagination }, localeDictionary] = await Promise.all([
         query.findPage({
-          ...params.query,
+          // Only pagination comes from the request: other query keys would apply to the history
+          // version model, whose `data` column holds every field of the entry.
+          page: params.query.page,
+          pageSize: params.query.pageSize,
           select: ['id'],
           where: {
             $and: [

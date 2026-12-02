@@ -632,6 +632,70 @@ describeOnCondition(edition === 'EE')('History API', () => {
       ).toBe(false);
     });
 
+    test('Ignores filters on the version data, so hidden fields cannot be probed', async () => {
+      const utils = createUtils(strapi);
+      const hiddenValue = 'zq-hidden-marker-7f3a';
+
+      // The role can read `name` only. `description` is a field it cannot read.
+      const role = await utils.createRole({
+        name: 'role-history-name-only',
+        description: 'Can only read the name field of products',
+      });
+      await utils.assignPermissionsToRole(role.id, [
+        {
+          action: 'plugin::content-manager.explorer.read',
+          subject: collectionTypeUid,
+          properties: { fields: ['name'], locales: ['en'] },
+        },
+      ]);
+      const user = await utils.createUser({
+        firstname: 'nameonly',
+        lastname: 'User',
+        email: 'nameonly.user@strapi.io',
+        roles: [role.id],
+      });
+      const restrictedRq = await createAuthRequest({ strapi, userInfo: user });
+
+      try {
+        const entry = await createEntry({
+          uid: collectionTypeUid,
+          data: { name: 'Probe product', description: hiddenValue },
+        });
+        const { documentId } = entry.data;
+
+        await updateEntry({
+          documentId,
+          uid: collectionTypeUid,
+          data: { name: 'Probe product 2' },
+        });
+        await settleHistory();
+
+        const baseUrl = `/content-manager/history-versions?contentType=${collectionTypeUid}&documentId=${documentId}&locale=en`;
+        const read = (query = '') => restrictedRq({ method: 'GET', url: `${baseUrl}${query}` });
+
+        const baseline = await read();
+        const matching = await read('&filters[data][$containsi]=marker-7f3a');
+        const matchingExact = await read(`&filters[data][$containsi]=${hiddenValue}`);
+        const nonMatching = await read('&filters[data][$containsi]=no-such-value-at-all');
+
+        expect(baseline.statusCode).toBe(200);
+        expect(baseline.body.data).toHaveLength(2);
+
+        // The filter has no effect: the response is the same whether the probe matches or not
+        for (const res of [matching, matchingExact, nonMatching]) {
+          expect(res.statusCode).toBe(200);
+          expect(res.body.data.map((version) => version.id)).toEqual(
+            baseline.body.data.map((version) => version.id)
+          );
+          expect(res.body.meta.pagination.total).toBe(baseline.body.meta.pagination.total);
+          expect(JSON.stringify(res.body)).not.toContain(hiddenValue);
+        }
+      } finally {
+        await utils.deleteUsersById([user.id]);
+        await utils.deleteRolesById([role.id]);
+      }
+    });
+
     test('Creates a history version when cloning an entry', async () => {
       // Find an entry and clone it
       const { documentId: currentDocumentId, ...currentDocumentData } = await strapi

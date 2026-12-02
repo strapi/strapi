@@ -84,6 +84,10 @@ const sanitizedData = permissionChecker.sanitizeOutput(entity);
 
 Cleans a query before execution.
 
+The admin sanitizer also drops the database query engine keys `where`, `data`, `select`, `orderBy`, `offset` and `groupBy`, at the root of the query and inside `populate`. A client cannot send these keys through the sanitized query.
+
+This does not make the sanitized query safe for any database call. `filters`, `sort` and `fields` are checked against the model the permission checker was created for, and a filter key that is not an attribute of that model is kept. If you pass the query to a call on another model (for example the history version model, whose `data` column holds a copy of the entry), such a key filters on that model's columns. Build the params of that call explicitly.
+
 ```ts
 const safeQuery = permissionChecker.sanitizeQuery({ page: '1', pageSize: '10' });
 ```
@@ -138,6 +142,16 @@ Modifies queries to enforce permissions automatically.
 
 ```ts
 const securedQuery = permissionChecker.sanitizedQuery.read({ sort: 'createdAt:desc' });
+```
+
+The sanitized query is meant for reads and lookups. It rewrites `filters`, `sort`, `populate` and `fields`, adds permission conditions and drops the raw database keys listed above, but passes other query keys (such as `status`, `locale` or `plugins`) through unchanged. Never spread it into Document Service write params (`create`, `update`, …) next to `data`. Pick the params the call needs explicitly instead:
+
+```ts
+// ❌ any other key from the request query ends up in the write params
+documentManager.create(model, { data: sanitizedBody, ...sanitizedQuery, locale });
+
+// ✅
+documentManager.create(model, { data: sanitizedBody, locale, populate });
 ```
 
 ## Exported Service
