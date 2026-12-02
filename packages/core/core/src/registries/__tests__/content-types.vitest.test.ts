@@ -3,10 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Core, Schema, Struct } from '@strapi/types';
 
 import type { ContentTypeDefinition } from '../../domain/content-type';
-import contentTypesRegistry, {
-  DATABASE_ATTRIBUTE_KEYS,
-  DATABASE_CONTENT_TYPE_KEYS,
-} from '../content-types';
+import contentTypesRegistry from '../content-types';
 import { markDatabaseModelsBuilt } from '../database-models';
 
 const createStrapi = (environment = 'development') =>
@@ -215,25 +212,43 @@ describe('Content types registry', () => {
       expect(strapi.log.warn).not.toHaveBeenCalled();
     });
 
-    test.each(DATABASE_ATTRIBUTE_KEYS)(
-      'warns on an extend that sets the attribute key %s',
-      (key) => {
-        const strapi = createStrapi();
-        const contentTypes = contentTypesRegistry(strapi);
+    test.each([
+      'type',
+      'column',
+      'columnType',
+      'columnName',
+      'relation',
+      'target',
+      'inversedBy',
+      'mappedBy',
+      'morphBy',
+      'morphColumn',
+      'joinTable',
+      'joinColumn',
+      'owner',
+      'useJoinTable',
+      'multiple',
+      'component',
+      'repeatable',
+      'default',
+      'searchable',
+      'unstable_virtual',
+    ])('warns on an extend that sets the attribute key %s', (key) => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
 
-        contentTypes.add('api::article', { article: definition('article') });
-        markDatabaseModelsBuilt(strapi);
-        contentTypes.extend('api::article.article', (schema) => {
-          Object.assign(schema.attributes.title, { [key]: `changed ${key}` });
-          return schema;
-        });
+      contentTypes.add('api::article', { article: definition('article') });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', (schema) => {
+        Object.assign(schema.attributes.title, { [key]: `changed ${key}` });
+        return schema;
+      });
 
-        expect(strapi.log.warn).toHaveBeenCalledTimes(1);
-        expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
-      }
-    );
+      expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+      expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
+    });
 
-    test.each(DATABASE_CONTENT_TYPE_KEYS)(
+    test.each(['collectionName', 'modelName', 'modelType', 'indexes', 'foreignKeys', 'lifecycles'])(
       'warns on an extend that sets the content type key %s',
       (key) => {
         const strapi = createStrapi();
@@ -265,6 +280,54 @@ describe('Content types registry', () => {
       contentTypes.extend('api::article.article', setDescription);
 
       expect(strapi.log.warn).not.toHaveBeenCalled();
+    });
+
+    test('warns on an extend that sets lifecycles', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+
+      contentTypes.add('api::article', { article: definition('article') });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', (schema) => {
+        Object.assign(schema, { lifecycles: { afterCreate() {} } });
+        return schema;
+      });
+
+      expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+      expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
+    });
+
+    test('warns on an extend that mutates a nested object in place', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+      const article = definition('article');
+      article.schema.attributes.title = {
+        type: 'string',
+        column: { notNullable: false },
+      } as Schema.Attribute.AnyAttribute;
+
+      contentTypes.add('api::article', { article });
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.extend('api::article.article', (schema) => {
+        const title = schema.attributes.title as { column: { notNullable: boolean } };
+        title.column.notNullable = true;
+        return schema;
+      });
+
+      expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+      expect(strapi.log.warn).toHaveBeenCalledWith(lateExtendWarning('api::article.article'));
+    });
+
+    test('warns only once for a content type added late, then extended late', () => {
+      const strapi = createStrapi();
+      const contentTypes = contentTypesRegistry(strapi);
+
+      markDatabaseModelsBuilt(strapi);
+      contentTypes.add('api::article', { article: definition('article') });
+      contentTypes.extend('api::article.article', addSummary);
+
+      expect(strapi.log.warn).toHaveBeenCalledTimes(1);
+      expect(strapi.log.warn).toHaveBeenCalledWith(lateAddWarning('api::article.article'));
     });
 
     test('does not warn on an extend that changes nothing', () => {
