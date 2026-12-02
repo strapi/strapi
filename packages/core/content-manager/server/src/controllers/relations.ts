@@ -5,7 +5,6 @@ import type { Data, Modules, UID } from '@strapi/types';
 
 import { getService, isHiddenContentType } from '../utils';
 import { validateFindAvailable, validateFindExisting } from './validation/relations';
-import { ACTIONS } from '../services/permission-checker';
 import { isListable } from '../services/utils/configuration/attributes';
 import { indexByDocumentId } from './utils/document-status';
 
@@ -31,12 +30,17 @@ const addFiltersClause = (params: any, filtersClause: any) => {
 };
 
 const sanitizeMainField = (model: any, mainField: any, userAbility: any) => {
+  // A hidden content type can be a relation target: its label must still resolve.
+  const permissionChecker = getService('permission-checker').create({
+    userAbility,
+    model: model.uid,
+    allowHidden: true,
+  });
+
   // Whether the main field can be displayed or not, regardless of permissions.
   const isMainFieldListable = isListable(model, mainField);
-  // Whether the user has the permission to access the model's main field (using RBAC abilities).
-  // The ability is checked directly: the permission checker refuses every action on a hidden
-  // content type, but a hidden relation target still has to resolve its label.
-  const canReadMainField = userAbility.can(ACTIONS.read, model.uid, mainField);
+  // Whether the user has the permission to access the model's main field (using RBAC abilities)
+  const canReadMainField = permissionChecker.can.read(null, mainField);
 
   if (!isMainFieldListable || !canReadMainField) {
     // Default to 'documentId' if the actual main field shouldn't be displayed

@@ -72,7 +72,7 @@ const createCtx = () => {
       params: { model: ARTICLE_UID, targetField: 'tags' },
       query: { locale: 'fr' },
     },
-    { state: { userAbility: { can: jest.fn().mockReturnValue(true) } } }
+    { state: { userAbility: {} } }
   );
 };
 

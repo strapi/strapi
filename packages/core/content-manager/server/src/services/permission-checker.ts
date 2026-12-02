@@ -31,10 +31,19 @@ type Query = {
 
 const createPermissionChecker =
   (strapi: Core.Strapi) =>
-  ({ userAbility, model }: { userAbility: Ability; model: string }) => {
+  ({
+    userAbility,
+    model,
+    allowHidden = false,
+  }: {
+    userAbility: Ability;
+    model: string;
+    /** Skip the hidden content type refusal, to resolve the label of a relation target only. */
+    allowHidden?: boolean;
+  }) => {
     // Hidden content types are registered as explorer.read subjects so relations can resolve
     // their labels, but their documents stay unreachable through the Content Manager.
-    const isHidden = isHiddenContentType(strapi.getModel(model as UID.ContentType));
+    const isHidden = !allowHidden && isHiddenContentType(strapi.getModel(model as UID.ContentType));
 
     const permissionsManager = strapi.service('admin::permission').createPermissionsManager({
       ability: userAbility,
