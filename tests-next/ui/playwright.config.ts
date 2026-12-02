@@ -1,6 +1,6 @@
 import path from 'node:path';
 
-import { defineConfig, devices, type Project } from '@playwright/test';
+import { defineConfig, devices, type Project, type ReporterDescription } from '@playwright/test';
 import { editionFromEnv } from '@strapi/tests-shared';
 
 import type { AppOptions } from './fixtures/app';
@@ -8,9 +8,9 @@ import type { AppOptions } from './fixtures/app';
 const REPORTS_DIR = path.join(__dirname, '../../test-apps/next/reports');
 
 /**
- * Edition contract (RFC D6), from STRAPI_TEST_EDITION. A CE run runs every test but the `@ee`
- * ones. An EE run replays the `@ee` and `@smoke` tests only: the rest behaves the same in both
- * editions.
+ * Edition contract (tests-next/README.md, Edition), from STRAPI_TEST_EDITION. A CE run runs
+ * every test but the `@ee` ones. An EE run replays the `@ee` and `@smoke` tests only: the rest
+ * behaves the same in both editions.
  */
 const edition = editionFromEnv();
 
@@ -36,6 +36,26 @@ const projects: Project<AppOptions>[] = [
 ];
 
 /**
+ * The Piwi dashboard reporter, which tracks flaky tests, when PIWI_DASHBOARD_URL is set (CI
+ * passes it with PIWI_API_KEY and PIWI_RUN_LABEL), like the legacy suite
+ * (playwright.base.config.js). Without it, the suite never loads the reporter.
+ */
+const piwiReporter: ReporterDescription[] = process.env.PIWI_DASHBOARD_URL
+  ? [
+      [
+        '@piwitests/reporter',
+        {
+          serverUrl: process.env.PIWI_DASHBOARD_URL,
+          projectName: process.env.PIWI_PROJECT_NAME || 'strapi',
+          // Past this budget the reporter keeps the results locally and the run goes on, so a
+          // slow dashboard doesn't hold the job (its default is 15 minutes).
+          submitTimeout: Number(process.env.PIWI_SUBMIT_TIMEOUT) || 60_000,
+        },
+      ],
+    ]
+  : [];
+
+/**
  * Also the config of `npx playwright test`, UI mode (`--ui`) and the VS Code extension: run them
  * from tests-next/ui (see its README).
  */
@@ -50,8 +70,9 @@ export default defineConfig<AppOptions>({
         ['line'],
         ['junit', { outputFile: path.join(REPORTS_DIR, 'junit', 'ui.xml') }],
         ['html', { open: 'never', outputFolder: path.join(REPORTS_DIR, 'ui-html') }],
+        ...piwiReporter,
       ]
-    : 'list',
+    : [['list'], ...piwiReporter],
   globalSetup: './setup/global-setup.ts',
   // One app and DB per run for now. Parallel workers and sharding need one app each (CMS-2483,
   // see fixtures/app.ts).

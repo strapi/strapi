@@ -1,4 +1,5 @@
-import { test as base, type TestInfo } from '@playwright/test';
+import { test as playwrightTest, type TestInfo } from '@playwright/test';
+import { extendPiwiFixtures } from '@piwitests/reporter';
 
 import {
   SQLITE,
@@ -18,6 +19,19 @@ import {
 } from '@strapi/tests-shared';
 
 import { ROLES, loginRoles, storageStatePath, type Role } from './auth';
+
+/**
+ * The Piwi reporter alone tracks flaky tests (playwright.config.ts). Its capture fixtures wrap
+ * every page, locator and request, which slows each test, so they are a separate opt-in:
+ * PIWI_FIXTURES=true, and only when the reporter is active too. Same rule as the legacy
+ * tests/fixtures.ts.
+ */
+const piwiFixtures =
+  Boolean(process.env.PIWI_DASHBOARD_URL) && process.env.PIWI_FIXTURES?.toLowerCase() === 'true';
+
+const base: typeof playwrightTest = piwiFixtures
+  ? extendPiwiFixtures(playwrightTest)
+  : playwrightTest;
 
 /** Generated and built once per run by setup/global-setup.ts. */
 export const UI_APP_NAME = 'ui';
@@ -45,8 +59,10 @@ export interface ResetOptions {
   resetScope: ResetScope;
   /**
    * EE features and future flags the tests need, for example
-   * `test.use({ requires: { ee: ['cms-content-releases'] } })`. A test fails when the instance
-   * lacks one: it never skips. Tag EE-only tests `@ee` so CE runs leave them out.
+   * `test.use({ requires: { ee: ['cms-content-releases'] } })`. When the instance lacks one, the
+   * check fails before the block's `beforeAll` runs and the run is red, never skipped. Without a
+   * `beforeAll`, each test fails. With one, Playwright fails the first test and reports the
+   * others as "did not run". Tag EE-only tests `@ee` so CE runs leave them out.
    */
   requires: Requirements;
 }
@@ -77,7 +93,7 @@ export interface AppWorkerFixtures {
 export interface ResetFixtures {
   /** Restores the snapshot before a test or hook, following `resetScope`. Automatic. */
   databaseReset: void;
-  /** Fails the test when the instance lacks one of `requires`. Automatic. */
+  /** Fails the test, and its hooks, when the instance lacks one of `requires`. Automatic. */
   requirementsCheck: void;
 }
 
@@ -177,7 +193,9 @@ export const test = base.extend<
       requireFeatures(features, requires);
       await use();
     },
-    { auto: true },
+    // Also before `beforeAll` and `afterAll` hooks, like `databaseReset`: a `beforeAll` that
+    // writes data for a feature must not run on an instance without it.
+    { auto: 'all-hooks-included' as unknown as true },
   ],
 
   databaseReset: [
