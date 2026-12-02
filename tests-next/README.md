@@ -65,7 +65,6 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   (`shared/src/edition`) for every suite. `ee` needs `STRAPI_LICENSE`; without it, or when
   Strapi rejects the license and boots as CE, the run fails instead of testing CE. A CE run
   removes any license from the app env. See [Edition](#edition).
-- **One ui worker** for now: each worker will need its own app and database first (CMS-2483).
 - **Windows** is not supported yet: stopping a server signals its process group.
 
 ## Postgres and MySQL

@@ -309,6 +309,12 @@ saves about 10 s per run and keeps every file of the app as it was:
 Global setup prints what it did, for example `ui app reused, admin reused in 0.2 s`. CI always
 starts from a fresh checkout, so it always generates and builds.
 
+No server runs on `test-apps/next/ui` itself: each worker copies it to `test-apps/next/ui-<n>`
+(`cloneApp`, `n` the worker's `parallelIndex`), without its database and uploads, and runs the
+copy. A copy is kept between runs until the template changes (it is regenerated, its admin is
+rebuilt, or its `package.json`, `src` or `config` change), so a rerun doesn't rewrite its `.env`
+(see [VS Code](#vs-code)). `TESTS_REGENERATE=true` recopies them too.
+
 ## VS Code
 
 Install the Playwright Test extension (`ms-playwright.playwright`) and open the repo root. The
@@ -348,8 +354,24 @@ The server mode (`serverMode`) is a project option, read by the worker fixture i
 [`fixtures/app.ts`](./fixtures/app.ts). A project for another mode only adds an entry to
 `projects`, with no change to the fixtures. Only `develop` exists today.
 
-CI runs each project in its own `tests-next ui` job (`--project=<name>`), with one worker and
-no sharding. One app per worker and sharding come with CMS-2483.
+CI runs each project in two `tests-next ui` jobs, one per shard (`--project=<name>
+--shard=<i>/2`).
+
+## Workers and shards
+
+Each worker runs its own copy of the app (see [The app](#the-app)) on its own port and SQLite
+database, so spec files run in parallel. The tests of a file run in order in one worker: the
+`file` reset scope needs it (`fullyParallel` stays off). The config runs half the CPU cores
+(Playwright's default), capped to 20, the ports of the ui range (`SUITE_PORT_RANGE` in
+`@strapi/tests-shared`). Pick another count with `--workers`, up to 20.
+
+```bash
+yarn test --workers=4
+yarn test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
+```
+
+`--shard` splits by file: `1/2` and `2/2` together run every file once. Since a file can land in
+any worker, after any other file, a spec never relies on what another file did.
 
 ## Roles
 
