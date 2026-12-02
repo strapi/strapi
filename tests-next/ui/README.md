@@ -106,7 +106,7 @@ design-system update), only Page Objects change.
 | Folder                                       | What                                                                                                                                                                                         |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`pages/`](./pages/index.ts)                 | One class per page of the panel, grouped like the panel's URLs (`pages/settings/roles-page.ts`, `pages/settings/users-permissions/roles-page.ts`, `pages/content-manager/edit-view-page.ts`) |
-| [`components/`](./components/index.ts)       | UI shared by pages: `Navigation` (main menu, Settings menu), `ConfirmDialog`                                                                                                                 |
+| [`components/`](./components/index.ts)       | UI shared by pages: `Navigation` (main menu, Settings menu), `ConfirmDialog`, `Notifications` (wait for one and close it)                                                                    |
 | [`pages/responses.ts`](./pages/responses.ts) | `adminResponse(page, method, pathname)`: waits for the admin API call a click causes                                                                                                         |
 
 Tests create Page Objects with `new`, from the page they drive. Example from
@@ -369,8 +369,10 @@ cookie, the access token in localStorage, and the guided tour turned off, `GUIDE
 snapshot, so every reset keeps them. A test that logs out or logs in again only changes the
 database until the next reset.
 
-Only [`tests/auth/login.ui-test.ts`](./tests/auth/login.ui-test.ts) drives the login form
-(`role: null`). Use the `baseURL` (the worker's server) for navigation: `page.goto('/admin')`.
+Only the tests of the login itself drive the login form (`role: null`):
+[`tests/auth/login.ui-test.ts`](./tests/auth/login.ui-test.ts) (suite self-test) and the admin
+login, sign-up and session specs in [`tests/admin`](./tests/admin). Use the `baseURL` (the
+worker's server) for navigation: `page.goto('/admin')`.
 
 ### Another user in the same test
 
@@ -427,3 +429,10 @@ test('as a seeded user', async ({ browser, server, seed, unique }) => {
 | `STRAPI_TEST_EDITION` | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                    |
 | `TESTS_PORT_BASE`     | `8600`  | First port of the suites; the ui suite uses the first range    |
 | `TESTS_REGENERATE`    | unset   | `true` regenerates the app and rebuilds its admin panel        |
+| `PIWI_DASHBOARD_URL`  | unset   | Adds the Piwi reporter (flaky tracking), see below             |
+| `PIWI_FIXTURES`       | unset   | `true`, with the reporter: Piwi capture (slows each test)      |
+
+CI passes `PIWI_DASHBOARD_URL`, `PIWI_API_KEY` and `PIWI_RUN_LABEL`
+(`<run id>-<attempt>-tests-next-<edition>-<project>`) to each `tests-next ui` job, so its flaky
+tests show up on the Piwi dashboard next to the legacy suite's. Without the secrets (fork PRs)
+the reporter stays off.

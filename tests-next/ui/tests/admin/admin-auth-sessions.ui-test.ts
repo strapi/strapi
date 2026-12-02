@@ -1,14 +1,14 @@
-import { test, expect } from '../../../fixtures';
-import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
-import { gotoAdminPath } from '../../../utils/shared';
-import { login } from '../../../utils/login';
-import { TITLE_LOGIN, TITLE_HOME } from '../../constants';
+import { CREDENTIALS, expect, test } from '../../fixtures';
+import { HomePage, LoginPage } from '../../pages';
+
+const { email, password } = CREDENTIALS.admin;
 
 test.describe('Legacy Admin Token Migration', () => {
-  test.beforeEach(async ({ page, context }) => {
-    await resetDatabaseAndImportDataFromPath('with-admin');
-    await context.clearCookies();
-    await gotoAdminPath(page);
+  // The login form and the tokens of a logged-out browser are what these tests check.
+  test.use({ role: null });
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/admin');
   });
 
   test('should force logout on first interaction with legacy token', async ({ page }) => {
@@ -19,11 +19,11 @@ test.describe('Legacy Admin Token Migration', () => {
     });
 
     // Try to access admin - should be redirected to login
-    await gotoAdminPath(page);
+    await page.goto('/admin');
 
     // Should be redirected to login page
-    await expect(page).toHaveTitle(TITLE_LOGIN);
-    await expect(page.getByText('Log in to your Strapi account')).toBeVisible();
+    await expect(page).toHaveTitle(LoginPage.title);
+    await expect(new LoginPage(page).subtitle).toBeVisible();
   });
 
   test('should maintain login state after fresh authentication', async ({ page, context }) => {
@@ -34,14 +34,14 @@ test.describe('Legacy Admin Token Migration', () => {
     });
 
     // Navigate to login page
-    await gotoAdminPath(page);
-    await expect(page).toHaveTitle(TITLE_LOGIN);
+    await page.goto('/admin');
+    await expect(page).toHaveTitle(LoginPage.title);
 
     // Perform fresh login
-    await login({ page });
+    await new LoginPage(page).logIn({ email, password });
 
     // Should be logged in successfully
-    await expect(page).toHaveTitle(TITLE_HOME);
+    await expect(page).toHaveTitle(HomePage.title);
 
     // Verify session cookie is created
     const cookies = await context.cookies();
@@ -51,17 +51,17 @@ test.describe('Legacy Admin Token Migration', () => {
 
     // Reload page - should stay logged in (session persistence)
     await page.reload();
-    await expect(page).toHaveTitle(TITLE_HOME);
+    await expect(page).toHaveTitle(HomePage.title);
   });
 
   test('should handle session expiry gracefully', async ({ page, context }) => {
     // Login first
-    await login({ page });
-    await expect(page).toHaveTitle(TITLE_HOME);
+    await new LoginPage(page).logIn({ email, password });
+    await expect(page).toHaveTitle(HomePage.title);
 
     // Leave the running app before expiring storage so its background requests
     // cannot trigger a competing logout during the navigation under test.
-    await gotoAdminPath(page, 'init');
+    await page.goto('/admin/init');
 
     // Clear cookies and localStorage to simulate session expiry
     await context.clearCookies();
@@ -70,8 +70,8 @@ test.describe('Legacy Admin Token Migration', () => {
     });
 
     // Navigate to trigger authentication check - should redirect to login
-    await gotoAdminPath(page, 'settings');
-    await expect(page).toHaveTitle(TITLE_LOGIN);
-    await expect(page.getByText('Log in to your Strapi account')).toBeVisible();
+    await page.goto('/admin/settings');
+    await expect(page).toHaveTitle(LoginPage.title);
+    await expect(new LoginPage(page).subtitle).toBeVisible();
   });
 });
