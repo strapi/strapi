@@ -3817,7 +3817,7 @@ Set `API_TEST_PROFILE` to a file path to get one JSON line per timed step (each 
 
 [CONTRIBUTING.md](https://github.com/strapi/strapi/blob/develop/CONTRIBUTING.md) describes how to generate the app for each database and how to run the suite for the Enterprise Edition with `STRAPI_LICENSE`.
 
-The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/database`, `core/review-workflows`, `core/content-releases`, `plugins/content-releases`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
+The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/database`, `core/review-workflows`, `core/content-releases`, `core/mcp`, `plugins/content-releases`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
 
 ```bash
 yarn workspace @strapi/tests-api test                                   # SQLite, CE
@@ -9968,17 +9968,20 @@ MCP emits its own server-side telemetry events (`didStartMcpServer`, `didUseMcpS
 
 ### Tests
 
-| Path                                                                                           | Covers                                                     |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `packages/core/core/src/services/mcp/__tests__/`                                               | Route registration, disabled skip, service integration     |
-| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                         | Bearer parsing, missing/invalid/valid token                |
-| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                    | Auth failure, timeouts, transport wiring                   |
-| `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries |
-| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                           |
-| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                           |
-| `tests/api/core/mcp/mcp-auth.test.api.ts`                                                      | End-to-end admin-token auth + `tools/list`                 |
-| `tests/api/core/mcp/mcp-content-manager-rbac.test.api.ts`                                      | RBAC on derived tools                                      |
-| `tests/api/core/mcp/mcp-content-manager-shaping.test.api.ts`                                   | Relation shaping, end to end                               |
+| Path                                                                                           | Covers                                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `packages/core/core/src/services/mcp/__tests__/`                                               | Route registration, disabled skip, service integration        |
+| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                         | Bearer parsing, missing/invalid/valid token                   |
+| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                    | Auth failure, timeouts, transport wiring                      |
+| `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries    |
+| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                              |
+| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                              |
+| `tests-next/api/tests/core/mcp/mcp-auth.api-test.ts`                                           | End-to-end admin-token auth + `tools/list`                    |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                           | RBAC on derived tools                                         |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                        | Relation shaping, end to end                                  |
+| `tests-next/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                    | Media Library tools: exposure, RBAC, read and write contracts |
+| `tests-next/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                               | `server.mcp.maxToolInputElements`                             |
+| `tests-next/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                     | Audit logs of MCP actions (Enterprise Edition)                |
 
 ### Alternatives
 
