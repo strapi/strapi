@@ -23,7 +23,7 @@ test.describe('Edit View', () => {
       await new Navigation(page).openContentManager('Shop');
       await expect(page).toHaveURL(SHOP_URL);
 
-      await new DynamicZone(page).toggle('Product carousel - 23/24 kits');
+      await entry.toggleComponent('Product carousel - 23/24 kits');
       await entry.addRelation('products', 'Nike Mens 23/24 Away Stadium Jersey');
       await expect(entry.saveButton).toBeEnabled();
 

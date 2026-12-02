@@ -34,7 +34,7 @@ test.describe('Adding content', () => {
     if (fields.player) {
       const { in: place, full_name: fullName } = fields.player;
       if (place === 'sections') {
-        await new DynamicZone(page).addEmptyComponent('sections', 'Match', 'Player');
+        await entry.addEmptyComponent('sections', 'Match', 'Player');
       } else {
         await new ComponentField(page, place).addEmptyEntry();
       }
@@ -69,10 +69,10 @@ test.describe('Adding content', () => {
 
     await createMatch(page);
     await fillMatch(page, { opponent: 'testname' });
-    await dynamicZone.addEmptyComponent('sections', 'Match', 'Player');
-    await dynamicZone.textField(/player/i, 'full_name').fill('Roy Kent');
-    await dynamicZone.addEmptyComponent('sections', 'Product', 'variations');
-    await dynamicZone.textField(/variations/i, 'name').fill('Roy Kent Shirt Jersey');
+    await entry.addEmptyComponent('sections', 'Match', 'Player');
+    await entry.componentTextField(/player/i, 'full_name').fill('Roy Kent');
+    await entry.addEmptyComponent('sections', 'Product', 'variations');
+    await entry.componentTextField(/variations/i, 'name').fill('Roy Kent Shirt Jersey');
 
     await dynamicZone.moveUp(/variations/i);
 
@@ -84,10 +84,12 @@ test.describe('Adding content', () => {
     // verify order of components
     await expect(dynamicZone.components).toHaveText([/variations/i, /player/i]);
 
-    await dynamicZone.toggle(/player/i);
-    await expect(dynamicZone.textField(/player/i, 'full_name')).toHaveValue('Roy Kent');
-    await dynamicZone.toggle(/variations/i);
-    await expect(dynamicZone.textField(/variations/i, 'name')).toHaveValue('Roy Kent Shirt Jersey');
+    await entry.toggleComponent(/player/i);
+    await expect(entry.componentTextField(/player/i, 'full_name')).toHaveValue('Roy Kent');
+    await entry.toggleComponent(/variations/i);
+    await expect(entry.componentTextField(/variations/i, 'name')).toHaveValue(
+      'Roy Kent Shirt Jersey'
+    );
   });
 
   const testCases: Array<{ description: string; fields: MatchFields; expectedError: string }> = [
