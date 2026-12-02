@@ -172,7 +172,7 @@ describe('selectionPopulate', () => {
     ).toEqual({ blocks: true });
   });
 
-  it('reads only the first field node of the resolver', () => {
+  it('reads every field node of the resolver, so a repeated field cannot hide a relation', () => {
     const info = {
       fieldNodes: [
         { kind: 'Field', selectionSet: { selections: [field('folder')] } },
@@ -180,6 +180,26 @@ describe('selectionPopulate', () => {
       ],
     };
 
-    expect(selectionPopulate(makeStrapi(), models[ARTICLE], info as any)).toEqual({ folder: true });
+    expect(selectionPopulate(makeStrapi(), models[ARTICLE], info as any)).toEqual({
+      folder: true,
+      tags: true,
+    });
+  });
+
+  it('finds a relation that only the second occurrence of the field selects', () => {
+    const info = {
+      fieldNodes: [
+        { kind: 'Field', selectionSet: { selections: [field('title')] } },
+        { kind: 'Field', selectionSet: { selections: [field('tags', field('name'))] } },
+      ],
+    };
+
+    expect(selectionPopulate(makeStrapi(), models[ARTICLE], info as any)).toEqual({ tags: true });
+  });
+
+  it('keeps what every occurrence of a repeated relation reads below it', () => {
+    expect(run([field('tags', field('label')), field('tags', field('articles'))])).toEqual({
+      tags: { populate: { articles: true } },
+    });
   });
 });

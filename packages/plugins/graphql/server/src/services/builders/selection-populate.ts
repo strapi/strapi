@@ -19,6 +19,31 @@ const FILE_UID = 'plugin::upload.file';
 const CONNECTION_SUFFIX = '_connection';
 
 /**
+ * Joins two populate entries for the same attribute: `true` (read, nothing below it) gives way to
+ * an object, and objects merge key by key, so a field selected twice keeps what every occurrence
+ * reads.
+ */
+const mergeEntry = (a: unknown, b: unknown): unknown => {
+  if (a === undefined || a === true) {
+    return b;
+  }
+
+  if (b === undefined || b === true) {
+    return a;
+  }
+
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...left };
+
+  for (const key of Object.keys(right)) {
+    merged[key] = mergeEntry(left[key], right[key]);
+  }
+
+  return merged;
+};
+
+/**
  * The relations, media, components and dynamic zones the selection set of a resolver's field reads,
  * at every depth, as the populate REST would send for them (`{ tags: { populate: { … } } }`), so a
  * mutation can have the drafts gate judge them before it writes, as REST judges its `populate`
@@ -126,17 +151,25 @@ export const selectionPopulate = (
           }
         }
 
-        populate[name] = Object.keys(on).length > 0 ? { on } : true;
+        populate[name] = mergeEntry(populate[name], Object.keys(on).length > 0 ? { on } : true);
         continue;
       } else {
         continue;
       }
 
-      populate[name] = Object.keys(node).length > 0 ? { populate: node } : true;
+      populate[name] = mergeEntry(
+        populate[name],
+        Object.keys(node).length > 0 ? { populate: node } : true
+      );
     }
 
     return populate;
   };
 
-  return walk(contentType, info?.fieldNodes?.[0]?.selectionSet?.selections ?? []);
+  // GraphQL runs one resolver for every occurrence of a field in the operation, so each one's
+  // selection is read
+  return walk(
+    contentType,
+    (info?.fieldNodes ?? []).flatMap((node) => node.selectionSet?.selections ?? [])
+  );
 };
