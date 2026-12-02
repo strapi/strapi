@@ -71,9 +71,11 @@ export const createOutputTail = (maxLength: number) => {
         return tail;
       }
 
-      // Start on a full line, so the output does not begin in the middle of a line
+      // Start on a full line, so the output does not begin in the middle of a line.
+      // If the kept tail is only part of one long line, keep that part.
       const firstLineBreak = tail.indexOf('\n');
-      return firstLineBreak === -1 ? tail : tail.slice(firstLineBreak + 1);
+      const fromFullLine = firstLineBreak === -1 ? '' : tail.slice(firstLineBreak + 1);
+      return fromFullLine || tail;
     },
   };
 };
@@ -168,7 +170,6 @@ export async function installProjectDependencies(scope: Scope) {
 
   logger.title('deps', `Installing dependencies with ${chalk.cyan(packageManager)}`);
 
-  // Show a spinner instead of the package manager output
   const spinner = ora({ text: 'Installing dependencies', indent: 7 });
 
   try {
@@ -184,8 +185,7 @@ export async function installProjectDependencies(scope: Scope) {
   } catch (error) {
     spinner.fail('Dependencies could not be installed');
 
-    // The output was hidden during the install, so show it now to help the user fix the error.
-    // If the package manager printed nothing, show why the install failed.
+    // The spinner hid the output during the install, and the user needs it to fix the error
     const output = error instanceof InstallError ? error.output : '';
     const details = output.trim() ? output : getErrorMessage(error);
 
