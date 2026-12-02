@@ -2113,7 +2113,12 @@ export const createEntityManager = (db: Database): EntityManager => {
           (Array.isArray(value) && value.length === 0) ||
           (isCount && (value as { count?: number }).count === 0);
 
-        if (fieldsArr.every((field) => isEmpty(loaded[field]))) {
+        // morphOne / morphMany rows point to the entry without a foreign key, so they can outlive it
+        const hasMorphByField = fieldsArr.some((field) =>
+          ['morphOne', 'morphMany'].includes((attributes[field] as RelationalAttribute).relation)
+        );
+
+        if (hasMorphByField || fieldsArr.every((field) => isEmpty(loaded[field]))) {
           const exists = await this.createQueryBuilder(uid)
             .select('id')
             .where({ id })

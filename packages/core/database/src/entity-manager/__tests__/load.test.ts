@@ -10,6 +10,7 @@ import type { Model } from '../../types';
 const ARTICLE_UID = 'api::article.article';
 const CATEGORY_UID = 'api::category.category';
 const TAG_UID = 'api::tag.tag';
+const FILE_UID = 'plugin::upload.file';
 
 const models = [
   {
@@ -33,6 +34,17 @@ const models = [
     },
   },
   {
+    uid: FILE_UID,
+    singularName: 'file',
+    pluralName: 'files',
+    tableName: 'files',
+    attributes: {
+      id: { type: 'increments' },
+      name: { type: 'string' },
+      related: { type: 'relation', relation: 'morphToMany' },
+    },
+  },
+  {
     uid: ARTICLE_UID,
     singularName: 'article',
     pluralName: 'articles',
@@ -49,6 +61,8 @@ const models = [
         target: CATEGORY_UID,
         useJoinTable: false,
       },
+      cover: { type: 'relation', relation: 'morphOne', target: FILE_UID, morphBy: 'related' },
+      gallery: { type: 'relation', relation: 'morphMany', target: FILE_UID, morphBy: 'related' },
     },
   },
 ];
@@ -76,6 +90,13 @@ const setup = async (connection: Knex) => {
   await connection('articles_targets_mph').insert([
     { article_id: 1, targets_id: 2, targets_type: CATEGORY_UID, field: 'targets', order: 1 },
     { article_id: 1, targets_id: 1, targets_type: TAG_UID, field: 'targets', order: 2 },
+  ]);
+  await connection('files').insert([{ name: 'a.png' }, { name: 'b.png' }]);
+  // Morph rows have no foreign key on the entry id, so rows for the deleted entry 99 stay
+  await connection('files_related_mph').insert([
+    { file_id: 1, related_id: 1, related_type: ARTICLE_UID, field: 'cover', order: 1 },
+    { file_id: 1, related_id: 99, related_type: ARTICLE_UID, field: 'cover', order: 1 },
+    { file_id: 2, related_id: 99, related_type: ARTICLE_UID, field: 'gallery', order: 1 },
   ]);
 
   const db = {
@@ -259,5 +280,17 @@ describe('entityManager.load', () => {
     await expect(load({ id: 1 }, 'title')).rejects.toThrow(
       'Invalid load. Expected title to be a relational attribute'
     );
+  });
+
+  it('returns null for an entry that does not exist but has orphan morph rows', async () => {
+    expect(await load({ id: 99 }, 'cover')).toBeNull();
+    expect(await load({ id: 99 }, 'gallery')).toBeNull();
+    expect(await load({ id: 99 }, 'gallery', { count: true })).toBeNull();
+    expect(await load({ id: 99 }, ['cover', 'tags'])).toBeNull();
+  });
+
+  it('checks that the entry exists when a morphOne or morphMany relation is loaded', async () => {
+    expect(await load({ id: 1 }, 'cover')).toMatchObject({ id: 1, name: 'a.png' });
+    expect(await countQueries(() => load({ id: 1 }, 'cover'))).toBe(2);
   });
 });
