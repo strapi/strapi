@@ -32,7 +32,7 @@ export default {
    * @param {Object} ctx - koa context
    */
   async getComponent(ctx: Context) {
-    const { uid } = ctx.params;
+    const { uid }: { uid: UID.Component } = ctx.params;
 
     // Own-property check: a key such as `constructor` resolves on Object.prototype.
     // Not `_.has`, which reads a dotted uid such as `default.closingperiod.uid` as a path.
@@ -90,7 +90,7 @@ export default {
    * @param {Object} ctx - koa context - enhanced koa context
    */
   async updateComponent(ctx: Context) {
-    const { uid } = ctx.params;
+    const { uid }: { uid: UID.Component } = ctx.params;
     const body = ctx.request.body as any;
 
     if (!_.has(strapi.components, uid)) {
@@ -132,7 +132,7 @@ export default {
    * @param {Object} ctx - koa context
    */
   async deleteComponent(ctx: Context) {
-    const { uid } = ctx.params;
+    const { uid }: { uid: UID.Component } = ctx.params;
 
     if (!_.has(strapi.components, uid)) {
       return ctx.send({ error: 'component.notFound' }, 404);
