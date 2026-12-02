@@ -1053,7 +1053,9 @@ jobs:
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run tests-next ui
-        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/2
+        # WebKit runs one worker per job: two WebKit workers and their two Strapi servers overload
+        # the runner, and long tests run past their 30 s budget. Chromium keeps the default (2).
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/2 ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
