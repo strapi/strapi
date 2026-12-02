@@ -116,6 +116,13 @@
           }
         }
       }
+    },
+    "releaseTag": {
+      "strictPreid": false
     }
-  }
+  },
+  "affected": {
+    "legacy": true
+  },
+  "analytics": false
 }
