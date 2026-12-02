@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -26,7 +27,7 @@ let rq: Client;
 const REDIRECT_URL = 'http://localhost:3000/confirmed';
 
 const uniqueCredentials = () => {
-  const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const suffix = randomUUID();
 
   return {
     username: `confirm_${suffix}`,
