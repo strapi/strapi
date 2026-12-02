@@ -1,10 +1,11 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../../components/navigation';
+import { twoFrames } from '../frames';
 
 /** Content Manager > a collection type: the list of its entries. */
 export class ListViewPage {
-  /** The rows of the list, its header row included. */
+  /** The rows of the list, its header row included. Not the grids of dialogs (bulk publish). */
   readonly rows: Locator;
 
   /** The locale switcher of a localized content type (i18n), in the header. */
@@ -14,7 +15,7 @@ export class ListViewPage {
 
   constructor(page: Page) {
     this.page = page;
-    this.rows = page.getByRole('grid').getByRole('row');
+    this.rows = page.getByRole('main').getByRole('grid').getByRole('row');
     this.locales = page.getByRole('combobox', { name: 'Select a locale' });
   }
 
@@ -35,7 +36,10 @@ export class ListViewPage {
    * is the column the i18n plugin adds.
    */
   cell(text: string): Locator {
-    return this.page.getByRole('grid').getByRole('gridcell', { name: text, exact: true });
+    return this.page
+      .getByRole('main')
+      .getByRole('grid')
+      .getByRole('gridcell', { name: text, exact: true });
   }
 
   /** A cell of an entry's row: `rowCell('T-shirt', 'English (en) (default)')`. */
@@ -80,8 +84,7 @@ export class ListViewPage {
 
   /** Opens the create view of an entry (EditViewPage). */
   async createEntry() {
-    // The list shows this link twice when it has no entry: in its header and in the empty state.
-    await this.page.getByRole('link', { name: 'Create new entry' }).first().click();
+    await this.createEntryLink.click();
   }
 
   /** Searches the list for a term, from the Search button of its toolbar. */
@@ -113,5 +116,66 @@ export class ListViewPage {
   async bulkPublish() {
     // The toolbar's Publish button shows above the list, before any other one.
     await this.page.getByRole('button', { name: 'Publish', exact: true }).first().click();
+  }
+
+  /**
+   * The header cell of a column, by its label: clicking it sorts the list, and its `aria-sort`
+   * tells the order (`ascending`, `descending`).
+   */
+  columnHeader(label: string): Locator {
+    return this.page
+      .getByRole('main')
+      .getByRole('row')
+      .filter({ has: this.page.getByRole('checkbox', { name: 'Select all entries' }) })
+      .getByRole('gridcell', { name: label, exact: true });
+  }
+
+  /** The checkbox of the header row that selects every entry of the page. */
+  get selectAll(): Locator {
+    return this.page.getByRole('main').getByRole('checkbox', { name: 'Select all entries' });
+  }
+
+  /** A bulk action of the toolbar, shown once entries are selected: `Publish`, `Delete`… */
+  bulkAction(name: string): Locator {
+    return this.page.getByRole('main').getByRole('button', { name, exact: true });
+  }
+
+  /** A link of the pagination: `Go to next page`, `Go to previous page`, `Go to page 2`. */
+  paginationLink(name: string): Locator {
+    return this.page
+      .getByRole('navigation', { name: 'Pagination' })
+      .getByRole('link', { name, exact: true });
+  }
+
+  /** Opens the Configure the view page (ListConfigurationPage) from the View settings menu. */
+  async configureView() {
+    await this.page.getByRole('button', { name: 'View settings' }).click();
+    await this.page.getByRole('link', { name: 'Configure the view' }).click();
+  }
+
+  /** The rows of the entries, without the header row, in the order of the list. */
+  get entryRows(): Locator {
+    return this.rows.filter({
+      hasNot: this.page.getByRole('checkbox', { name: 'Select all entries' }),
+    });
+  }
+
+  /** The Create new entry link of the header. */
+  get createEntryLink(): Locator {
+    // The list shows this link twice when it has no entry: in its header and in the empty state.
+    return this.page.getByRole('link', { name: 'Create new entry' }).first();
+  }
+
+  /**
+   * Selects every entry of the page and waits for the bulk actions to render, for a check that
+   * one is absent. They render after the selection: the bar's descriptions update through effects
+   * and a 60 ms throttle (`DescriptionComponentRenderer`), so a check right after the click would
+   * pass before they show. The throttle's leading call renders the first update at once, and two
+   * frames cover it; an action that only showed on a later, trailing update would not be covered.
+   */
+  async selectAllEntries() {
+    await this.selectAll.check();
+    await expect(this.selectAll).toBeChecked();
+    await twoFrames(this.page);
   }
 }
