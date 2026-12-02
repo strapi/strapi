@@ -75,7 +75,13 @@ const registerPluginRoutes = (strapi: Core.Strapi) => {
     } else {
       // Instantiate function-like routers
       // Mutate plugin.routes in-place and make sure router factories are instantiated correctly
-      const routers = instantiateRouterInputs(plugin.routes, strapi);
+      const routers = _.mapValues(
+        instantiateRouterInputs(plugin.routes, strapi),
+        // A router file may export an array of routes: wrap it, so that it is served as an admin
+        // router under the plugin prefix rather than on the root router
+        (router: Core.Router | Core.Route[]): Core.Router =>
+          Array.isArray(router) ? { type: 'admin', routes: router } : router
+      );
       plugin.routes = routers;
 
       for (const router of Object.values(routers)) {

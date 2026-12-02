@@ -54,7 +54,7 @@ describe('Users-Permissions service', () => {
       config: { get: jest.fn(() => '/api') },
     });
 
-    test('skips an API router object without routes', async () => {
+    test('skips an API or plugin router object without routes', async () => {
       const strapi = createStrapi({
         apis: {
           article: {
@@ -64,12 +64,24 @@ describe('Users-Permissions service', () => {
             },
           },
         },
+        plugins: {
+          'my-plugin': {
+            routes: {
+              'content-api': {
+                routes: [contentApiRoute('/things', 'plugin::my-plugin.thing.find')],
+              },
+              admin: {},
+            },
+          },
+          'other-plugin': { routes: { 'content-api': {} } },
+        },
       });
 
       const routes = await createUsersPermissionsService({ strapi }).getRoutes();
 
       expect(routes).toEqual({
         'api::article': [expect.objectContaining({ path: '/api/articles', method: 'GET' })],
+        'plugin::my-plugin': [expect.objectContaining({ path: '/api/my-plugin/things' })],
       });
     });
 
@@ -98,29 +110,6 @@ describe('Users-Permissions service', () => {
               },
             },
           },
-        },
-      });
-
-      const routes = await createUsersPermissionsService({ strapi }).getRoutes();
-
-      expect(routes).toEqual({
-        'api::article': [expect.objectContaining({ path: '/api/articles' })],
-        'plugin::my-plugin': [expect.objectContaining({ path: '/api/my-plugin/things' })],
-      });
-    });
-
-    test('reads API routers exported as an array, and plugin routes declared as an array', async () => {
-      const strapi = createStrapi({
-        apis: {
-          article: {
-            routes: { article: [contentApiRoute('/articles', 'api::article.article.find')] },
-          },
-        },
-        plugins: {
-          'my-plugin': {
-            routes: [contentApiRoute('/things', 'plugin::my-plugin.thing.find')],
-          },
-          'other-plugin': { routes: { 'content-api': {} } },
         },
       });
 

@@ -8,7 +8,7 @@ import type { Api, ApiInfo, RouteInfo } from '../../../types';
  * The router that holds the routes of a content type: the content API router of a plugin, or the
  * router named after the content type in an api.
  */
-const getRouter = (api: Api, contentTypeName: string): Core.Router | Core.Route[] | undefined => {
+const getRouter = (api: Api, contentTypeName: string): Core.Router | undefined => {
   if (api.getter === 'plugin') {
     const pluginRoutes = strapi.plugin(api.name).routes;
 
@@ -16,7 +16,13 @@ const getRouter = (api: Api, contentTypeName: string): Core.Router | Core.Route[
     return Array.isArray(pluginRoutes) ? undefined : pluginRoutes['content-api'];
   }
 
-  return strapi.api(api.name).routes[contentTypeName];
+  const router: Core.Router | Core.Route[] | undefined = strapi.api(api.name).routes[
+    contentTypeName
+  ];
+
+  // Strapi serves an API router exported as an array of routes on the root router, without the
+  // REST prefix and not as content API routes: it has no paths to document
+  return Array.isArray(router) ? undefined : router;
 };
 
 /**
@@ -38,11 +44,8 @@ const loopContentTypeNames = (api: Api, callback: (info: ApiInfo) => any) => {
       continue;
     }
 
-    // A router file may export an array of routes, or an object without routes
-    const routeInfo: RouteInfo = {
-      prefix: Array.isArray(router) ? undefined : router.prefix,
-      routes: routesOf(router),
-    };
+    // A router file may export an object without routes, e.g. `export default {}`
+    const routeInfo: RouteInfo = { prefix: router.prefix, routes: routesOf(router) };
 
     // Uppercase the first letter of the api name
     const apiName = _.upperFirst(api.name);

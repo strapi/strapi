@@ -165,6 +165,30 @@ describe('registerPluginRoutes', () => {
     });
   });
 
+  describe('record entry that is an array of routes', () => {
+    test('registers it as an admin router with the plugin prefix', () => {
+      const route = createRoute('controller.find');
+      const entry = [route];
+      const plugin: Module = { routes: { admin: entry } };
+      const { strapi, serverRoutes, applyExtraParamsToRoutes } = createStrapi({
+        plugins: { 'my-plugin': plugin },
+      });
+
+      registerAllRoutes(strapi);
+
+      expect(serverRoutes).toHaveBeenCalledTimes(1);
+      expect(serverRoutes.mock.calls[0][0]).toEqual({
+        type: 'admin',
+        prefix: '/my-plugin',
+        routes: [route],
+      });
+      expect(serverRoutes.mock.calls[0][0].routes[0]).toBe(route);
+      expect(route.info).toEqual({ pluginName: 'my-plugin' });
+      expect(route.config?.auth).toEqual({ scope: ['plugin::my-plugin.controller.find'] });
+      expect(applyExtraParamsToRoutes).not.toHaveBeenCalled();
+    });
+  });
+
   describe('router object without routes', () => {
     test('registers the router with no routes instead of throwing', () => {
       const empty = {} as Core.RouterInput;

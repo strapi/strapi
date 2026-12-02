@@ -33,21 +33,28 @@ describe('Documentation plugin | API router forms', () => {
   });
 
   describe('an API router exported as an array of routes', () => {
-    it('documents the paths of its routes', () => {
+    // Strapi serves such routes on the root router, not as content API routes under the REST prefix
+    it('documents no paths', () => {
       setStrapi([findRoute]);
+
+      expect(buildApiEndpointPath(restaurant)).toEqual({});
+    });
+
+    it('builds no component schemas', () => {
+      setStrapi([findRoute]);
+
+      expect(buildComponentSchema(restaurant)).toEqual({});
+    });
+  });
+
+  describe('an API router object with routes', () => {
+    it('documents the paths of its routes', () => {
+      setStrapi({ routes: [findRoute] });
 
       const paths = buildApiEndpointPath(restaurant);
 
       expect(Object.keys(paths)).toEqual(['/restaurants']);
       expect(paths).toHaveProperty(['/restaurants', 'get', 'tags'], ['Restaurant']);
-    });
-
-    it('builds the component schemas of its content type', () => {
-      setStrapi([findRoute]);
-
-      const schemas = buildComponentSchema(restaurant);
-
-      expect(schemas).toHaveProperty('RestaurantListResponse');
     });
   });
 
