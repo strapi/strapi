@@ -1,8 +1,10 @@
+import type { Data } from '@strapi/types';
+
 /**
  * Route ids the form extension tests send to the role, user and API token update routes. Only
  * `id` and `zeroPadded` are plain digits that match the entity.
  */
-export const formRouteIds = (id: number) =>
+export const formRouteIds = (id: Data.ID) =>
   ({
     id: `${id}`,
     zeroPadded: `0${id}`,

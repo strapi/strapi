@@ -1,17 +1,39 @@
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
-import { createUtils } from 'api-tests/utils';
-import type { Core } from '@strapi/types';
+import type { Data } from '@strapi/types';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { queryDb, seed, stopAllServers } from '@strapi/tests-shared';
+
+import {
+  createAdminClient,
+  setupApp,
+  SUPER_ADMIN,
+  type Client,
+  type Method,
+  type Response,
+  type TestApp,
+} from '../../helpers';
 import { formRouteIds, matchesEntity, type FormRouteIdKind } from './utils/form-route-ids';
+
+type Rq = (options: {
+  url: string;
+  method: Method;
+  body?: unknown;
+}) => Promise<{ statusCode: number; body: Response['body'] }>;
+
+// The old suite's request helper: `{ url, method, body }` in, `{ statusCode, body }` out.
+const asRq =
+  (client: Client): Rq =>
+  async ({ url, method, body }) => {
+    const res = await client.request(url, { method, body });
+    return { statusCode: res.status, body: res.body };
+  };
 
 /**
  * The role, user and content API token form routes without any form extension: every answer must
  * match `develop`, except for the changes listed in `expectedFromDevelop`.
  */
 describe('Admin form routes without a plugin (api)', () => {
-  let strapi: Core.Strapi;
-  let rq: Awaited<ReturnType<typeof createAuthRequest>>;
-  let utils: ReturnType<typeof createUtils>;
+  let ctx: TestApp;
+  let rq: Rq;
 
   const prefix = 'form_routes_matrix';
   let count = 0;
@@ -20,7 +42,8 @@ describe('Admin form routes without a plugin (api)', () => {
     return `${prefix}_${count}`;
   };
 
-  const target = { roleId: 0, userId: 0, tokenId: 0, superAdminRoleId: 0 };
+  const target: { roleId: Data.ID; userId: Data.ID; tokenId: Data.ID; superAdminRoleId: Data.ID } =
+    { roleId: 0, userId: 0, tokenId: 0, superAdminRoleId: 0 };
 
   type BodyKind =
     | 'valid'
@@ -156,12 +179,18 @@ describe('Admin form routes without a plugin (api)', () => {
     expectedFromDevelop(DEVELOP_CREATE[route], bodyKind);
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-    utils = createUtils(strapi);
+    ctx = await setupApp({ name: 'admin-form-extensions-no-plugin' });
+    rq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
 
-    target.roleId = (await utils.createRole({ name: unique(), description: 'matrix' })).id;
-    target.superAdminRoleId = (await utils.getSuperAdminRole()).id;
+    const { adminRoles } = await seed(ctx.server, {
+      adminRoles: [{ name: unique(), description: 'matrix' }],
+    });
+    target.roleId = adminRoles[0].id;
+    target.superAdminRoleId = (
+      await queryDb<{ id: Data.ID }>(ctx.server, 'admin::role', 'findOne', {
+        where: { code: 'strapi-super-admin' },
+      })
+    ).id;
 
     const user = await rq({
       method: 'POST',
@@ -178,16 +207,7 @@ describe('Admin form routes without a plugin (api)', () => {
     target.tokenId = token.body.data.id;
   });
 
-  afterAll(async () => {
-    await strapi.db
-      .query('admin::user')
-      .deleteMany({ where: { email: { $endsWith: '@matrix.test' } } });
-    await strapi.db
-      .query('admin::api-token')
-      .deleteMany({ where: { name: { $startsWith: prefix } } });
-    await strapi.db.query('admin::role').deleteMany({ where: { name: { $startsWith: prefix } } });
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   describe.each(Object.keys(UPDATE_ROUTES) as UpdateRoute[])('%s', (route) => {
     const { path, targetId, body } = UPDATE_ROUTES[route];

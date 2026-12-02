@@ -1,161 +1,92 @@
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
-import { createAgent } from 'api-tests/agent';
-import { createUtils } from 'api-tests/utils';
-import { errors, z as zod } from '@strapi/utils';
-import type { Core } from '@strapi/types';
+import path from 'node:path';
+
+import type { Data, UID } from '@strapi/types';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import {
+  queryDb,
+  runInServer,
+  scaffoldConfig,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
+
+import {
+  createAdminClient,
+  createClient,
+  setupApp,
+  SUPER_ADMIN,
+  type Client,
+  type Method,
+  type Response,
+  type TestApp,
+} from '../../helpers';
 import { formRouteIds, matchesEntity, type FormRouteIdKind } from './utils/form-route-ids';
+
+type Rq = (options: {
+  url: string;
+  method: Method;
+  body?: unknown;
+}) => Promise<{ statusCode: number; body: Response['body'] }>;
+
+// The old suite's request helper: `{ url, method, body }` in, `{ statusCode, body }` out.
+const asRq =
+  (client: Client): Rq =>
+  async ({ url, method, body }) => {
+    const res = await client.request(url, { method, body });
+    return { statusCode: res.status, body: res.body };
+  };
+
+/** What the steps of the spaces plugin saw in the server (`server/form-extensions.js`). */
+interface PluginCalls {
+  afterSave: Array<{ entityId: Data.ID; values: { space: string } | null }>;
+  validatedIds: Array<Data.ID | null>;
+  validatedRequests: Array<{ userId: Data.ID; canUpdateRoles: boolean; canCreateUsers: boolean }>;
+}
 
 /**
  * Plugins send their own values with the role, user and API token forms, under
  * `plugins.<pluginId>`, through `admin::form-extensions`.
  */
 describe('Admin form extensions (api)', () => {
-  let strapi: Core.Strapi;
-  let rq: Awaited<ReturnType<typeof createAuthRequest>>;
-  let utils: ReturnType<typeof createUtils>;
+  let ctx: TestApp;
+  let rq: Rq;
 
   const prefix = 'form_extensions_test';
-  const afterSave = jest.fn();
-  // The entityId each validate step gets
-  const validatedIds = jest.fn();
-  // What the request may do and who sends it, as each validate step sees them
-  const validatedRequests = jest.fn();
-  const roleIds: number[] = [];
   // The role a user holds in another place, which the plugin keeps on save
-  let keptRoleId: number;
+  let keptRoleId: Data.ID;
 
-  const spacesSchema = zod.object({ space: zod.string().min(1) });
-  const otherErrors = {
-    'policy-error': errors.PolicyError,
-    'not-found-error': errors.NotFoundError,
-    'forbidden-error': errors.ForbiddenError,
-    'application-error': errors.ApplicationError,
-  };
-  const spacesParam = {
-    schema: spacesSchema,
-    validate: ({
-      values,
-      entityId,
-      ability,
-      user,
-    }: {
-      values?: zod.infer<typeof spacesSchema>;
-      entityId?: unknown;
-      ability: { can: (action: string) => boolean };
-      user: { id: number };
-    }) => {
-      validatedIds(entityId);
-      validatedRequests({
-        userId: user.id,
-        canUpdateRoles: ability.can('admin::roles.update'),
-        canCreateUsers: ability.can('admin::users.create'),
-      });
+  // The errors the validate step throws for these spaces, other than a ValidationError
+  const otherErrors = ['policy-error', 'not-found-error', 'forbidden-error', 'application-error'];
 
-      if (values?.space === 'forbidden') {
-        throw new errors.ValidationError('This space is not allowed');
-      }
-
-      // Other errors answer as they do anywhere in Strapi
-      const OtherError = otherErrors[values?.space as keyof typeof otherErrors];
-      if (OtherError) {
-        throw new OtherError(`Refused with ${values?.space}`);
-      }
-
-      // A field error the plugin sets itself, at a path named like a core field
-      if (values?.space === 'own-path') {
-        throw new errors.ValidationError('This name is not allowed in the space', {
-          errors: [{ path: ['name'], message: 'Not allowed', name: 'ValidationError' }],
-        });
-      }
-    },
-    afterSave,
-  };
-
-  // Every form's beforeSave refuses this value with a ValidationError without field errors
-  const refuseBeforeSave = (values?: { space?: string }) => {
-    if (values?.space === 'refused-before-save') {
-      throw new errors.ValidationError('Refused before save');
-    }
-  };
+  const pluginCalls = () => runInServer<PluginCalls>(ctx.server, 'form-extensions', 'calls');
+  const resetCalls = (...names: Array<keyof PluginCalls>) =>
+    runInServer(ctx.server, 'form-extensions', 'reset', { names });
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-    utils = createUtils(strapi);
-
-    const formExtensions = strapi.service('admin::form-extensions');
-    formExtensions.unstable_addInputParams('role', {
-      spaces: {
-        ...spacesParam,
-        beforeSave: ({ values, data }) => {
-          refuseBeforeSave(values);
-
-          return values?.space === 'bad-name' ? { ...data, name: '' } : data;
-        },
+    ctx = await setupApp({
+      name: 'admin-form-extensions',
+      scaffold(app) {
+        scaffoldConfig(app, 'admin', { secrets: { encryptionKey: 'test-encryption-key' } });
+        scaffoldServerScript(app, path.join(__dirname, 'server/form-extensions.js'));
+        scaffoldServerScript(app, path.join(__dirname, 'server/admin-user.js'));
       },
     });
-    formExtensions.unstable_addInputParams('user', {
-      spaces: {
-        ...spacesParam,
-        // A plugin can change the core values before core checks and saves them
-        beforeSave: ({ values, data }) => {
-          refuseBeforeSave(values);
+    rq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
 
-          if (values?.space === 'bad-email') {
-            return { ...data, email: 'not an email' };
-          }
-
-          return Array.isArray(data.roles) ? { ...data, roles: [...data.roles, keptRoleId] } : data;
-        },
-      },
-    });
-    formExtensions.unstable_addInputParams('content-api-token', {
-      spaces: {
-        ...spacesParam,
-        beforeSave: ({ values, data }) => {
-          refuseBeforeSave(values);
-
-          if (values?.space === 'padded') {
-            return { ...data, name: `  ${prefix}_padded_token  ` };
-          }
-
-          if (values?.space === 'padded-create') {
-            return { ...data, name: `  ${prefix}_padded_create  ` };
-          }
-
-          return values?.space === 'bad-type' ? { ...data, type: 'nope' } : data;
-        },
-      },
-    });
+    await runInServer(ctx.server, 'form-extensions', 'register', { prefix });
 
     keptRoleId = (await createRole({ name: `${prefix}_kept_role` })).body.data.id;
+    await runInServer(ctx.server, 'form-extensions', 'setKeptRoleId', { id: keptRoleId });
   });
 
-  beforeEach(() => {
-    afterSave.mockReset();
+  beforeEach(async () => {
+    await resetCalls('afterSave');
   });
 
-  afterAll(async () => {
-    await strapi.db
-      .query('admin::user')
-      .deleteMany({ where: { email: { $endsWith: `@${prefix}.test` } } });
-    await strapi.db
-      .query('admin::api-token')
-      .deleteMany({ where: { name: { $startsWith: prefix } } });
-    await utils.deleteRolesById(roleIds);
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
-  const createRole = async (body: Record<string, unknown>) => {
-    const res = await rq({ method: 'POST', url: '/admin/roles', body });
-
-    if (res.body.data?.id) {
-      roleIds.push(res.body.data.id);
-    }
-
-    return res;
-  };
+  const createRole = (body: Record<string, unknown>) =>
+    rq({ method: 'POST', url: '/admin/roles', body });
 
   describe('roles', () => {
     test('create and update hand the plugin values and the saved id to the plugin', async () => {
@@ -166,7 +97,7 @@ describe('Admin form extensions (api)', () => {
 
       expect(created.statusCode).toBe(201);
       expect(created.body.data).not.toHaveProperty('plugins');
-      expect(afterSave).toHaveBeenCalledWith(
+      expect((await pluginCalls()).afterSave).toContainEqual(
         expect.objectContaining({ entityId: created.body.data.id, values: { space: 'france' } })
       );
 
@@ -178,7 +109,7 @@ describe('Admin form extensions (api)', () => {
 
       expect(updated.statusCode).toBe(200);
       expect(updated.body.data.name).toBe(`${prefix}_role_renamed`);
-      expect(afterSave).toHaveBeenLastCalledWith(
+      expect((await pluginCalls()).afterSave.at(-1)).toEqual(
         expect.objectContaining({
           entityId: created.body.data.id,
           values: { space: 'spain' },
@@ -204,12 +135,12 @@ describe('Admin form extensions (api)', () => {
       });
 
       expect(res.statusCode).toBe(400);
-      expect(afterSave).not.toHaveBeenCalled();
+      expect((await pluginCalls()).afterSave).toEqual([]);
     });
   });
 
   describe('users', () => {
-    const roleIdsOf = (user: { roles: Array<{ id: number }> }) => user.roles.map(({ id }) => id);
+    const roleIdsOf = (user: { roles: Array<{ id: Data.ID }> }) => user.roles.map(({ id }) => id);
 
     test('core checks the roles beforeSave returns, so the form can send none', async () => {
       const invited = await rq({
@@ -226,7 +157,7 @@ describe('Admin form extensions (api)', () => {
 
       expect(invited.statusCode).toBe(201);
       expect(roleIdsOf(invited.body.data)).toEqual([keptRoleId]);
-      expect(afterSave).toHaveBeenCalledWith(
+      expect((await pluginCalls()).afterSave).toContainEqual(
         expect.objectContaining({ entityId: invited.body.data.id, values: { space: 'france' } })
       );
 
@@ -247,7 +178,7 @@ describe('Admin form extensions (api)', () => {
 
       expect(withoutRoles.statusCode).toBe(200);
       expect(roleIdsOf(withoutRoles.body.data)).toEqual([keptRoleId]);
-      expect(afterSave).toHaveBeenLastCalledWith(
+      expect((await pluginCalls()).afterSave.at(-1)).toEqual(
         expect.objectContaining({
           entityId: invited.body.data.id,
           values: { space: 'spain' },
@@ -261,7 +192,7 @@ describe('Admin form extensions (api)', () => {
         url: '/admin/users',
         body: { firstname: 'Ana', email: `ana@${prefix}.test`, roles: [keptRoleId] },
       });
-      afterSave.mockReset();
+      await resetCalls('afterSave');
 
       const res = await rq({
         method: 'PUT',
@@ -270,7 +201,7 @@ describe('Admin form extensions (api)', () => {
       });
 
       expect(res.statusCode).toBe(400);
-      expect(afterSave).not.toHaveBeenCalled();
+      expect((await pluginCalls()).afterSave).toEqual([]);
     });
 
     // Same scenario as the concurrent role removals test in admin-user, which deadlocks on
@@ -292,7 +223,7 @@ describe('Admin form extensions (api)', () => {
       const userIds = [await createUser('concurrent-a'), await createUser('concurrent-b')];
 
       // The plugin adds the kept role, so each user keeps one role when the shared one goes
-      const setRoles = async (roles: number[]) => {
+      const setRoles = async (roles: Data.ID[]) => {
         const responses = await Promise.all(
           userIds.map((id) =>
             rq({
@@ -306,31 +237,20 @@ describe('Admin form extensions (api)', () => {
         return responses.map((res) => res.statusCode);
       };
 
-      const { name, inverseJoinColumn, inverseOrderColumnName } = (
-        strapi.db.metadata.get('admin::user').attributes.roles as unknown as {
-          joinTable: {
-            name: string;
-            inverseJoinColumn: { name: string };
-            inverseOrderColumnName: string;
-          };
-        }
-      ).joinTable;
-
       const forceGapInSharedRoleOrder = async () => {
-        const rows = await strapi.db
-          .getConnection()
-          .from(name)
-          .select(['id', inverseOrderColumnName])
-          .where(inverseJoinColumn.name, sharedRoleId)
-          .orderBy(inverseOrderColumnName, 'asc');
+        const rows = await runInServer<Array<{ id: Data.ID; order: number | string }>>(
+          ctx.server,
+          'admin-user',
+          'roleUserRows',
+          { roleId: sharedRoleId }
+        );
 
         expect(rows).toHaveLength(2);
 
-        await strapi.db
-          .getConnection()
-          .from(name)
-          .where('id', rows[1].id)
-          .update({ [inverseOrderColumnName]: Number(rows[0][inverseOrderColumnName]) + 2 });
+        await runInServer(ctx.server, 'admin-user', 'setRoleUserOrder', {
+          rowId: rows[1].id,
+          order: Number(rows[0].order) + 2,
+        });
       };
 
       await forceGapInSharedRoleOrder();
@@ -357,7 +277,7 @@ describe('Admin form extensions (api)', () => {
       });
 
       expect(created.statusCode).toBe(201);
-      expect(afterSave).toHaveBeenCalledWith(
+      expect((await pluginCalls()).afterSave).toContainEqual(
         expect.objectContaining({ entityId: created.body.data.id, values: { space: 'france' } })
       );
 
@@ -368,7 +288,7 @@ describe('Admin form extensions (api)', () => {
       });
 
       expect(updated.statusCode).toBe(200);
-      expect(afterSave).toHaveBeenLastCalledWith(
+      expect((await pluginCalls()).afterSave.at(-1)).toEqual(
         expect.objectContaining({
           entityId: created.body.data.id,
           values: { space: 'spain' },
@@ -421,8 +341,6 @@ describe('Admin form extensions (api)', () => {
 
   describe('the request plugins see', () => {
     test("a scoped admin token hands its own permissions, not its owner's", async () => {
-      strapi.config.set('admin.secrets.encryptionKey', 'test-encryption-key');
-
       const role = await createRole({ name: `${prefix}_token_target` });
       const created = await rq({
         method: 'POST',
@@ -438,10 +356,10 @@ describe('Admin form extensions (api)', () => {
       expect(created.statusCode).toBe(201);
 
       const owner = await rq({ method: 'GET', url: '/admin/users/me' });
-      const tokenRq = createAgent(strapi, { token: created.body.data.accessKey });
+      const tokenRq = asRq(createClient(ctx.server, { token: created.body.data.accessKey }));
       const body = { description: 'scoped', plugins: { spaces: { space: 'france' } } };
 
-      validatedRequests.mockReset();
+      await resetCalls('validatedRequests');
       const asToken = await tokenRq({
         method: 'PUT',
         url: `/admin/roles/${role.body.data.id}`,
@@ -450,15 +368,15 @@ describe('Admin form extensions (api)', () => {
       const asOwner = await rq({ method: 'PUT', url: `/admin/roles/${role.body.data.id}`, body });
 
       expect([asToken.statusCode, asOwner.statusCode]).toEqual([200, 200]);
-      expect(validatedRequests.mock.calls).toEqual([
+      expect((await pluginCalls()).validatedRequests).toEqual([
         // The token may update roles only, although its owner, a super admin, may do anything
-        [{ userId: owner.body.data.id, canUpdateRoles: true, canCreateUsers: false }],
-        [{ userId: owner.body.data.id, canUpdateRoles: true, canCreateUsers: true }],
+        { userId: owner.body.data.id, canUpdateRoles: true, canCreateUsers: false },
+        { userId: owner.body.data.id, canUpdateRoles: true, canCreateUsers: true },
       ]);
 
-      await strapi.db
-        .query('admin::api-token')
-        .deleteMany({ where: { name: `${prefix}_scoped_admin_token` } });
+      await queryDb(ctx.server, 'admin::api-token', 'deleteMany', {
+        where: { name: `${prefix}_scoped_admin_token` },
+      });
     });
   });
 
@@ -506,45 +424,47 @@ describe('Admin form extensions (api)', () => {
         FormRouteIdKind,
         string,
       ][]) {
-        validatedIds.mockReset();
-        afterSave.mockReset();
+        await resetCalls('validatedIds', 'afterSave');
 
         const res = await rq({ method: 'PUT', url: route.path(id), body: withPlugins(route.body) });
         const matched = matchesEntity(kind);
+        const calls = await pluginCalls();
 
         expect({ kind, status: res.statusCode }).toEqual({ kind, status: matched ? 200 : 404 });
 
         if (matched) {
-          expect(validatedIds).toHaveBeenCalledWith(targetId);
-          expect(afterSave).toHaveBeenCalledWith(expect.objectContaining({ entityId: targetId }));
+          expect(calls.validatedIds).toContainEqual(targetId);
+          expect(calls.afterSave).toContainEqual(expect.objectContaining({ entityId: targetId }));
         } else {
-          expect(validatedIds).not.toHaveBeenCalled();
-          expect(afterSave).not.toHaveBeenCalled();
+          expect(calls.validatedIds).toEqual([]);
+          expect(calls.afterSave).toEqual([]);
         }
       }
 
-      validatedIds.mockReset();
+      await resetCalls('validatedIds');
       const array = await rq({ method: 'PUT', url: route.path(`${targetId}`), body: [] });
 
       expect(array.statusCode).toBe(400);
-      expect(validatedIds).not.toHaveBeenCalled();
+      expect((await pluginCalls()).validatedIds).toEqual([]);
     });
 
     test.each(['/admin/roles', '/admin/users', '/admin/api-tokens'])(
       'POST %s with a body that is not an object runs no plugin step',
       async (url) => {
-        validatedIds.mockReset();
+        await resetCalls('validatedIds');
 
         const res = await rq({ method: 'POST', url, body: [] });
 
         expect(res.statusCode).toBe(400);
-        expect(validatedIds).not.toHaveBeenCalled();
+        expect((await pluginCalls()).validatedIds).toEqual([]);
       }
     );
 
     test('the Super Admin role runs no plugin step', async () => {
-      const superAdminRole = await utils.getSuperAdminRole();
-      validatedIds.mockReset();
+      const superAdminRole = await queryDb<{ id: Data.ID }>(ctx.server, 'admin::role', 'findOne', {
+        where: { code: 'strapi-super-admin' },
+      });
+      await resetCalls('validatedIds');
 
       const res = await rq({
         method: 'PUT',
@@ -553,12 +473,16 @@ describe('Admin form extensions (api)', () => {
       });
 
       expect(res.statusCode).toBe(400);
-      expect(validatedIds).not.toHaveBeenCalled();
+      expect((await pluginCalls()).validatedIds).toEqual([]);
     });
   });
 
   describe('every form route', () => {
-    const target = { roleId: 0, userId: 0, tokenId: 0 };
+    const target: { roleId: Data.ID; userId: Data.ID; tokenId: Data.ID } = {
+      roleId: 0,
+      userId: 0,
+      tokenId: 0,
+    };
     let count = 0;
     const unique = () => {
       count += 1;
@@ -566,6 +490,9 @@ describe('Admin form extensions (api)', () => {
     };
 
     type Body = Record<string, unknown>;
+
+    const exists = async (uid: UID.Schema, where: Body) =>
+      (await queryDb(ctx.server, uid, 'findOne', { where })) !== null;
 
     const routes: Array<{
       name: string;
@@ -580,18 +507,14 @@ describe('Admin form extensions (api)', () => {
         method: 'POST',
         url: () => '/admin/roles',
         body: () => ({ name: unique() }),
-        isSaved: async ({ name }) =>
-          (await strapi.db.query('admin::role').findOne({ where: { name } })) !== null,
+        isSaved: ({ name }) => exists('admin::role', { name }),
       },
       {
         name: 'PUT /admin/roles/:id',
         method: 'PUT',
         url: () => `/admin/roles/${target.roleId}`,
         body: () => ({ description: unique() }),
-        isSaved: async ({ description }) =>
-          (await strapi.db
-            .query('admin::role')
-            .findOne({ where: { id: target.roleId, description } })) !== null,
+        isSaved: ({ description }) => exists('admin::role', { id: target.roleId, description }),
       },
       {
         name: 'POST /admin/users',
@@ -602,48 +525,34 @@ describe('Admin form extensions (api)', () => {
           email: `${unique()}@${prefix}.test`,
           roles: [keptRoleId],
         }),
-        isSaved: async ({ email }) =>
-          (await strapi.db.query('admin::user').findOne({ where: { email } })) !== null,
+        isSaved: ({ email }) => exists('admin::user', { email }),
       },
       {
         name: 'PUT /admin/users/:id',
         method: 'PUT',
         url: () => `/admin/users/${target.userId}`,
         body: () => ({ firstname: unique() }),
-        isSaved: async ({ firstname }) =>
-          (await strapi.db
-            .query('admin::user')
-            .findOne({ where: { id: target.userId, firstname } })) !== null,
+        isSaved: ({ firstname }) => exists('admin::user', { id: target.userId, firstname }),
       },
       {
         name: 'POST /admin/api-tokens',
         method: 'POST',
         url: () => '/admin/api-tokens',
         body: () => ({ name: unique(), type: 'read-only' }),
-        isSaved: async ({ name }) =>
-          (await strapi.db.query('admin::api-token').findOne({ where: { name } })) !== null,
+        isSaved: ({ name }) => exists('admin::api-token', { name }),
       },
       {
         name: 'PUT /admin/api-tokens/:id',
         method: 'PUT',
         url: () => `/admin/api-tokens/${target.tokenId}`,
         body: () => ({ description: unique() }),
-        isSaved: async ({ description }) =>
-          (await strapi.db
-            .query('admin::api-token')
-            .findOne({ where: { id: target.tokenId, description } })) !== null,
+        isSaved: ({ description }) =>
+          exists('admin::api-token', { id: target.tokenId, description }),
       },
     ];
 
-    const send = async (route: (typeof routes)[number], body: Body) => {
-      const res = await rq({ method: route.method, url: route.url(), body });
-
-      if (route.url() === '/admin/roles' && res.body.data?.id) {
-        roleIds.push(res.body.data.id);
-      }
-
-      return res;
-    };
+    const send = (route: (typeof routes)[number], body: Body) =>
+      rq({ method: route.method, url: route.url(), body });
 
     beforeAll(async () => {
       target.roleId = (await createRole({ name: unique() })).body.data.id;
@@ -675,7 +584,7 @@ describe('Admin form extensions (api)', () => {
           { space: 'own-path', path: ['plugins', 'spaces', 'name'] },
         ];
 
-        for (const { space, path } of refusals) {
+        for (const { space, path: errorPath } of refusals) {
           const body = { ...route.body(), plugins: { spaces: { space } } };
           const res = await send(route, body);
 
@@ -686,12 +595,12 @@ describe('Admin form extensions (api)', () => {
           }).toEqual({
             space,
             status: 400,
-            path,
+            path: errorPath,
           });
           expect(await route.isSaved(body)).toBe(false);
         }
 
-        expect(afterSave).not.toHaveBeenCalled();
+        expect((await pluginCalls()).afterSave).toEqual([]);
       }
     );
 
@@ -700,7 +609,7 @@ describe('Admin form extensions (api)', () => {
       async (route) => {
         const answers = [];
 
-        for (const space of Object.keys(otherErrors)) {
+        for (const space of otherErrors) {
           const body = { ...route.body(), plugins: { spaces: { space } } };
           const res = await send(route, body);
 
@@ -743,7 +652,7 @@ describe('Admin form extensions (api)', () => {
             saved: false,
           },
         ]);
-        expect(afterSave).not.toHaveBeenCalled();
+        expect((await pluginCalls()).afterSave).toEqual([]);
       }
     );
 
@@ -757,7 +666,7 @@ describe('Admin form extensions (api)', () => {
         expect(res.body.error.message).toBe('Invalid key plugins.other');
         expect(res.body.error.details.errors[0].path).toEqual(['plugins', 'other']);
         expect(await route.isSaved(body)).toBe(false);
-        expect(afterSave).not.toHaveBeenCalled();
+        expect((await pluginCalls()).afterSave).toEqual([]);
       }
     );
 
@@ -765,11 +674,11 @@ describe('Admin form extensions (api)', () => {
       '$name answers 500 when an afterSave fails, and deletes the entity it created',
       async (route) => {
         for (const error of [
-          new Error('Plugin save failed'),
-          new errors.ValidationError('Too late to refuse'),
+          { name: 'Error', message: 'Plugin save failed' },
+          { name: 'ValidationError', message: 'Too late to refuse' },
         ]) {
-          afterSave.mockReset();
-          afterSave.mockRejectedValueOnce(error);
+          await resetCalls('afterSave');
+          await runInServer(ctx.server, 'form-extensions', 'failNextAfterSave', error);
           const body = { ...route.body(), plugins: { spaces: { space: 'france' } } };
 
           const res = await send(route, body);
