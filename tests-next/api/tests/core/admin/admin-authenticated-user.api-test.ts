@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { seed, stopAllServers } from '@strapi/tests-shared';
 
@@ -276,7 +278,7 @@ describe('Authenticated User', () => {
     describe('email uniqueness', () => {
       const password = 'Password123';
 
-      const uniqueSuffix = () => `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const uniqueSuffix = () => randomUUID();
 
       test('Returns 400 when email is already used by another admin', async () => {
         const suffix = uniqueSuffix();
@@ -443,7 +445,7 @@ describe('Authenticated User', () => {
       });
 
       test('Treats duplicate email as taken when casing differs', async () => {
-        const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const suffix = uniqueSuffix();
         const canonicalEmail = `case-b-${suffix}@strapi.io`;
 
         await utils.createUser({
@@ -475,7 +477,7 @@ describe('Authenticated User', () => {
       });
 
       test('Reports email taken when password is valid but email belongs to another admin', async () => {
-        const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const suffix = uniqueSuffix();
 
         const other = await utils.createUser({
           firstname: 'Pwd',
@@ -508,7 +510,7 @@ describe('Authenticated User', () => {
       });
 
       test('Invalid currentPassword is returned before duplicate email checks', async () => {
-        const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const suffix = uniqueSuffix();
 
         const other = await utils.createUser({
           firstname: 'Pwd',
