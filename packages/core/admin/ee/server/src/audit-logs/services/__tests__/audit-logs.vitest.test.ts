@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach, afterAll, vi } from 'vitest';
 import { createAuditLogsLifecycleService } from '../lifecycles';
-import '@strapi/types';
 
 describe('Audit logs service', () => {
   const mockSubscribe = vi.fn();
