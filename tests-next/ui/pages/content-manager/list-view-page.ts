@@ -1,11 +1,64 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+import { Navigation } from '../../components/navigation';
+
 /** Content Manager > a collection type: the list of its entries. */
 export class ListViewPage {
+  /** The rows of the list, its header row included. */
+  readonly rows: Locator;
+
+  /** The locale switcher of a localized content type (i18n), in the header. */
+  readonly locales: Locator;
+
   private readonly page: Page;
 
   constructor(page: Page) {
     this.page = page;
+    this.rows = page.getByRole('grid').getByRole('row');
+    this.locales = page.getByRole('combobox', { name: 'Select a locale' });
+  }
+
+  /** An option of the open locale switcher: `localeOption('Spanish (es)')`. */
+  localeOption(name: string): Locator {
+    return this.page.getByRole('option', { name });
+  }
+
+  /** Shows the entries of another locale, from the locale switcher of the header. */
+  async selectLocale(name: string) {
+    await this.locales.click();
+    await this.localeOption(name).click();
+    await expect(this.locales).toHaveText(name);
+  }
+
+  /**
+   * A cell of the list, by its exact text. The header row has cells too: `cell('Available in')`
+   * is the column the i18n plugin adds.
+   */
+  cell(text: string): Locator {
+    return this.page.getByRole('grid').getByRole('gridcell', { name: text, exact: true });
+  }
+
+  /** A cell of an entry's row: `rowCell('T-shirt', 'English (en) (default)')`. */
+  rowCell(rowText: string, text: string): Locator {
+    return this.row(rowText).getByRole('gridcell', { name: text, exact: true });
+  }
+
+  /**
+   * The button of the `Available in` cell of an entry's row (i18n), named after the entry's
+   * locales: it opens the list of the others.
+   */
+  availableInButton(rowText: string, locales: string): Locator {
+    return this.row(rowText).getByRole('button', { name: locales, exact: true });
+  }
+
+  /** The status of an entry's row: `rowStatus('T-shirt', 'draft')`. */
+  rowStatus(rowText: string, status: 'draft' | 'published' | 'modified'): Locator {
+    return this.row(rowText).getByRole('status', { name: status });
+  }
+
+  /** The text of a list with no entry. */
+  get emptyState(): Locator {
+    return this.page.getByText('No content found');
   }
 
   /** The title of the list: the content type's display name. */
@@ -17,6 +70,33 @@ export class ListViewPage {
   async goto(uid: string, displayName: string) {
     await this.page.goto(`/admin/content-manager/collection-types/${uid}`);
     await expect(this.heading(displayName)).toBeVisible();
+  }
+
+  /** Through the main navigation and the Content Manager menu: `open('Products')`. */
+  async open(displayName: string) {
+    await new Navigation(this.page).openContentManager(displayName);
+    await expect(this.heading(displayName)).toBeVisible();
+  }
+
+  /** Opens the create view of an entry (EditViewPage). */
+  async createEntry() {
+    // The list shows this link twice when it has no entry: in its header and in the empty state.
+    await this.page.getByRole('link', { name: 'Create new entry' }).first().click();
+  }
+
+  /** Searches the list for a term, from the Search button of its toolbar. */
+  async search(displayName: string, term: string) {
+    await this.page.getByRole('button', { name: 'Search', exact: true }).click();
+    const searchbox = this.page.getByRole('searchbox', { name: `Search for ${displayName}` });
+    await searchbox.fill(term);
+    await searchbox.press('Enter');
+  }
+
+  /** A row of the list, by the text of one of its cells. */
+  row(cellText: string): Locator {
+    return this.rows.filter({
+      has: this.page.getByRole('gridcell', { name: cellText, exact: true }),
+    });
   }
 
   /** Opens an entry's edit view (EditViewPage) by clicking a cell of its row. */

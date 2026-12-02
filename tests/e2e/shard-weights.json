@@ -63,16 +63,7 @@
       "content-type-builder/relations-smoke-all-types.spec.ts": 19,
       "content-type-builder/single-type/create-single-type.spec.ts": 33,
       "content-type-builder/single-type/edit-single-type.spec.ts": 157,
-      "i18n/bulk-locale-modal.spec.ts": 8,
-      "i18n/create-edit.spec.ts": 15,
-      "i18n/create-publish-fetch-per-locale.spec.ts": 8,
-      "i18n/editview.spec.ts": 110,
-      "i18n/fill-from-locale.spec.ts": 13,
-      "i18n/listview.spec.ts": 10,
-      "i18n/localized-fields.spec.ts": 31,
-      "i18n/permissions.spec.ts": 19,
-      "i18n/settings.spec.ts": 23,
-      "search/content-type.spec.ts": 5
+      "i18n/editview.spec.ts": 110
     },
     "webkit": {
       "admin/admin-auth-sessions.spec.ts": 14,
@@ -137,16 +128,7 @@
       "content-type-builder/relations-smoke-all-types.spec.ts": 48,
       "content-type-builder/single-type/create-single-type.spec.ts": 101,
       "content-type-builder/single-type/edit-single-type.spec.ts": 284,
-      "i18n/bulk-locale-modal.spec.ts": 17,
-      "i18n/create-edit.spec.ts": 33,
-      "i18n/create-publish-fetch-per-locale.spec.ts": 22,
-      "i18n/editview.spec.ts": 182,
-      "i18n/fill-from-locale.spec.ts": 46,
-      "i18n/listview.spec.ts": 14,
-      "i18n/localized-fields.spec.ts": 40,
-      "i18n/permissions.spec.ts": 52,
-      "i18n/settings.spec.ts": 54,
-      "search/content-type.spec.ts": 10
+      "i18n/editview.spec.ts": 182
     }
   },
   "ee": {
@@ -217,19 +199,10 @@
       "content-type-builder/relations-smoke-all-types.spec.ts": 21,
       "content-type-builder/single-type/create-single-type.spec.ts": 33,
       "content-type-builder/single-type/edit-single-type.spec.ts": 136,
-      "i18n/bulk-locale-modal.spec.ts": 7,
-      "i18n/create-edit.spec.ts": 15,
-      "i18n/create-publish-fetch-per-locale.spec.ts": 8,
       "i18n/editview.spec.ts": 104,
-      "i18n/fill-from-locale.spec.ts": 16,
-      "i18n/listview.spec.ts": 11,
-      "i18n/localized-fields.spec.ts": 29,
-      "i18n/permissions.spec.ts": 22,
-      "i18n/settings.spec.ts": 27,
       "review-workflows/content-manager.spec.ts": 33,
       "review-workflows/home.spec.ts": 6,
-      "review-workflows/settings.spec.ts": 27,
-      "search/content-type.spec.ts": 5
+      "review-workflows/settings.spec.ts": 27
     },
     "webkit": {
       "admin/admin-auth-sessions.spec.ts": 14,
@@ -298,19 +271,10 @@
       "content-type-builder/relations-smoke-all-types.spec.ts": 41,
       "content-type-builder/single-type/create-single-type.spec.ts": 81,
       "content-type-builder/single-type/edit-single-type.spec.ts": 229,
-      "i18n/bulk-locale-modal.spec.ts": 19,
-      "i18n/create-edit.spec.ts": 37,
-      "i18n/create-publish-fetch-per-locale.spec.ts": 19,
       "i18n/editview.spec.ts": 209,
-      "i18n/fill-from-locale.spec.ts": 45,
-      "i18n/listview.spec.ts": 14,
-      "i18n/localized-fields.spec.ts": 72,
-      "i18n/permissions.spec.ts": 45,
-      "i18n/settings.spec.ts": 48,
       "review-workflows/content-manager.spec.ts": 53,
       "review-workflows/home.spec.ts": 8,
-      "review-workflows/settings.spec.ts": 40,
-      "search/content-type.spec.ts": 14
+      "review-workflows/settings.spec.ts": 40
     }
   }
 }

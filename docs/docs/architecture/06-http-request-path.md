@@ -96,7 +96,7 @@ For each route, except the routes of an API router declared as an array, the reg
 
 - sets `route.info` to `{ apiName }` or `{ pluginName }` (`pluginName: 'admin'` for the admin package);
 - generates `config.auth.scope` when the handler is a string (see [Route config](#route-config));
-- for `content-api` routers of APIs and plugins, merges the extra params from `strapi.contentAPI.addQueryParams()` and `addInputParams()` into `route.request`. Admin routers, including a plugin router declared as a plain array, never get them.
+- for `content-api` routers of APIs and plugins, merges the extra params from `strapi.contentAPI.addQueryParams()` and `addInputParams()` into `route.request`. Admin routers, including a plugin router declared as a plain array, never get them. A param added after `initRouting()` reaches no route. In development, Strapi logs one warning per late param when it is added ([`content-api/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/content-api/index.ts)).
 
 So the routers of a module change shape at this step: before it, a router is an object or a factory; after it, every router is an object. A plugin router declared as a plain array stays an array, and so does an API router file that exports an array of routes. Strapi passes such an API array to `strapi.server.routes()` as is, so its routes go on the root router: no `/api` prefix, no `apiName` and no generated scope. To read the routes of a module router in any phase, use `routesOf` and `isBuiltRouter` from [`@strapi/utils`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/module-routers.ts). `routesOf` returns an array of routes as is and never calls a factory: it returns the routes a factory exposes as `.routes` (the factories of `createContentApiRoutesFactory` do), or none. For a router object without routes, such as a router file that exports `{}`, it returns none.
 
@@ -114,6 +114,7 @@ The route manager in [`routing.ts`](https://github.com/strapi/strapi/blob/develo
 | `config.policies`     | Policy names or `{ name, config }` objects.                                                                                 |
 | `config.middlewares`  | Middleware UIDs, `{ name, config }` objects, or functions.                                                                  |
 | `request`, `response` | Zod schemas. See [Validation and sanitization](#validation-and-sanitization).                                               |
+| `responseStatus`      | Success status for the OpenAPI document (`201`, `204`, ...). It does not change the status that the handler sends.          |
 
 For a string handler, the generated scope is the handler prefixed with the module namespace, unless the handler already starts with it. In `src/api/article`, `article.find` gets the scope `api::article.article.find`. In the admin package, `admin.init` gets `admin::admin.init`. A scope set in the route wins. The scope has the same format as a Content API permission action, which is how the permission check matches a route.
 
@@ -133,7 +134,7 @@ Strapi resolves the policies, the route middlewares and the controller action wh
 
 ## Authentication and authorization
 
-The `auth` container service ([`services/auth/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/auth/index.ts)) stores strategies by route type. A strategy has a `name`, an `authenticate(ctx)` function and an optional `verify(auth, config)` function.
+The `auth` container service ([`services/auth/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/auth/index.ts)) stores strategies by route type. A strategy has a `name`, an `authenticate(ctx)` function and an optional `verify(auth, config)` function. `@strapi/types` exports its type as `Modules.Auth.Strategy`. `register` infers the types of `auth.ability` and `auth.credentials` in `verify` from what `authenticate` returns. When a successful `authenticate` omits them, the service stores `ability: null` and `credentials: undefined`, so their types in `verify` include `null` and `undefined`. The inference covers every branch of `authenticate`, and works only when `authenticate` comes before `verify` in the strategy object. `verify` receives its config as `Modules.Auth.StrategyVerifyConfig`: its `scope` may be a single string, because core passes one when it calls `strapi.auth.verify` directly, so strategies normalise it with `castArray`.
 
 `authenticate` does this:
 
