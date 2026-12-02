@@ -60,7 +60,7 @@ test.describe('List View', () => {
 
     await list.open('Article');
 
-    await filters.addText('documentId', documentId);
+    await filters.addText('documentId', 'is', documentId);
     await expect(filters.tag(`documentId is ${documentId}`)).toBeVisible();
     // There should be 2 rows, 1 for the header and 1 for the Article entry
     await expect(list.rows).toHaveCount(2);
@@ -102,7 +102,6 @@ test.describe('List View', () => {
 
       await expect(list.cell('published')).toHaveCount(2);
 
-      // Apply Status = Published filter
       await filters.addStatus('Published (all)');
 
       await expect(filters.tag('Status is published')).toBeVisible();
@@ -148,14 +147,14 @@ test.describe('List View', () => {
     newUrl.searchParams.set('pageSize', '2');
     await page.goto(newUrl.toString());
 
-    // Check that that the first page has the right content
+    // First page: 2 of the 3 authors
     await expect(list.cell('draft')).toHaveCount(2);
     await expect(list.cell('Coach Beard')).toBeVisible();
     await expect(list.cell('Ted Lasso')).not.toBeVisible();
     await expect(list.paginationLink('Go to previous page')).toBeDisabled();
     await list.paginationLink('Go to next page').click();
 
-    // Check that the second page has the right content
+    // Second page: the third author
     await expect(list.cell('draft')).toHaveCount(1);
     await expect(list.cell('Ted Lasso')).toBeVisible();
     await expect(list.cell('Coach Beard')).not.toBeVisible();
@@ -174,7 +173,6 @@ test.describe('List View', () => {
 
       await test.step('bulk publish', async () => {
         await navigation.mainLink('Content Manager').click();
-        // Select all entries to publish
         await expect(list.heading('Article')).toBeVisible();
         await expect(list.cell('draft')).toHaveCount(2);
         await list.selectAll.check();
@@ -200,14 +198,11 @@ test.describe('List View', () => {
         await expect(publishDialog.count('Waiting for action', 0)).toBeVisible();
         await expect(publishDialog.count('Ready to publish changes', 0)).toBeVisible();
 
-        // Check if the publish button is disabled
         await expect(publishDialog.publishButton).toBeDisabled();
 
-        // Select all entries to publish
         await publishDialog.selectAll.check();
         await publishDialog.publishButton.click();
 
-        // The confirmation dialog appears
         await expect(publishDialog.confirmation).toContainText(
           'Are you sure you want to publish these entries?'
         );
@@ -223,11 +218,9 @@ test.describe('List View', () => {
         await expect(list.heading('Article')).toBeVisible();
         await expect(list.cell('published')).toHaveCount(2);
 
-        // Select all entries to unpublish
         await list.selectAll.check();
         await list.bulkAction('Unpublish').click();
 
-        // The confirmation dialog appears
         await expect(confirmDialog.root).toContainText(
           'Are you sure you want to unpublish these entries?'
         );
@@ -237,12 +230,10 @@ test.describe('List View', () => {
       });
 
       await test.step('bulk delete', async () => {
-        // Select all entries to delete
         await expect(list.heading('Article')).toBeVisible();
         await list.selectAll.check();
         await list.bulkAction('Delete').click();
 
-        // The confirmation dialog appears
         await expect(confirmDialog.root).toContainText(
           'Are you sure you want to delete these entries?'
         );

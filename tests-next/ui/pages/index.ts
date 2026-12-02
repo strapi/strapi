@@ -22,3 +22,4 @@ export { UsersPermissionsRolesPage } from './settings/users-permissions/roles-pa
 export { localeUrl } from './content-manager/locale-url';
 export { ListConfigurationPage } from './content-manager/list-configuration-page';
 export { ListFilters } from './content-manager/list-filters';
+export { twoFrames } from './frames';

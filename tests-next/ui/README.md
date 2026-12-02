@@ -108,6 +108,7 @@ design-system update), only Page Objects change.
 | [`pages/`](./pages/index.ts)                 | One class per page of the panel, grouped like the panel's URLs (`pages/settings/roles-page.ts`, `pages/settings/users-permissions/roles-page.ts`, `pages/content-manager/edit-view-page.ts`) |
 | [`components/`](./components/index.ts)       | UI shared by pages: `Navigation` (main menu, Settings menu), `ConfirmDialog`, `Notifications` (wait for one and close it)                                                                    |
 | [`pages/responses.ts`](./pages/responses.ts) | `adminResponse(page, method, pathname)`: waits for the admin API call a click causes                                                                                                         |
+| [`pages/frames.ts`](./pages/frames.ts)       | `twoFrames(page)`: waits for two painted frames, before a check that something is absent when nothing visible ends the render                                                                |
 
 Tests create Page Objects with `new`, from the page they drive. Example from
 [`tests/settings/rbac/create-role.ui-test.ts`](./tests/settings/rbac/create-role.ui-test.ts):
@@ -168,12 +169,17 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
 
 ## Migrating a domain
 
-The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first, CMS-1956).
+The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first), a large domain in
+slices.
 
 - **Where a new test goes**: where its domain lives at that moment, `tests/e2e` until the domain
   is migrated, `tests-next/ui` after. While a migration PR for a domain is open, new tests for
   that domain are agreed with its author and migrated in the same PR. The legacy folder is not
   frozen as a whole.
+- **A domain in slices**: a large domain (`content-manager`) moves a few files per PR. Its
+  remaining legacy specs keep running in `tests/e2e`, and the domain stays in `DOMAIN_WEIGHTS`
+  until its last file moves. The folder layout is the same on both sides, so each slice deletes
+  its own legacy files and `tests/e2e/shard-weights.json` entries.
 - **Moved, not rewritten**: a migrated test keeps its name, tags, intent and assertions. Only
   what this suite does differently changes: setup (`role` instead of UI logins, `seedPlan` /
   `seed` instead of DTS imports and `sharedSetup`), selectors (into Page Objects) and forbidden
@@ -405,7 +411,8 @@ database until the next reset.
 Only the tests of the login itself drive the login form (`role: null`):
 [`tests/auth/login.ui-test.ts`](./tests/auth/login.ui-test.ts) (suite self-test) and the admin
 login, sign-up and session specs in [`tests/admin`](./tests/admin). Use the `baseURL` (the
-worker's server) for navigation: `page.goto('/admin')`.
+worker's server) for navigation: `page.goto('/admin')`. A test whose subject is a logout and a
+new login (`content-manager/listview.ui-test.ts`, the saved sorting) uses `LoginPage` too.
 
 ### Another user in the same test
 

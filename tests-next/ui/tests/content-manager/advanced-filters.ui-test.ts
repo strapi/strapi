@@ -76,13 +76,12 @@ test.describe('Content Manager - advanced filters', { tag: ['@extended'] }, () =
 
     for (const { operatorLabel, query, value, expected } of cases) {
       await test.step(`name ${operatorLabel} "${value}"`, async () => {
-        await filters.addText('name', value, operatorLabel);
+        await filters.addText('name', operatorLabel, value);
 
-        // The filter is applied — its tag is shown.
         const tag = filters.tag(`name ${operatorLabel} ${value}`);
         await expect(tag).toBeVisible();
 
-        // UI: exactly the expected rows are shown.
+        // UI: exactly the expected rows
         for (const name of ALL_AUTHORS) {
           const cell = list.cell(name);
           if ((expected as readonly string[]).includes(name)) {
@@ -92,7 +91,7 @@ test.describe('Content Manager - advanced filters', { tag: ['@extended'] }, () =
           }
         }
 
-        // API: the equivalent query returns the same set of rows.
+        // API: the same rows
         const apiNames = await apiFilterNames(page.request, adminHeaders, query);
         expect(apiNames, `API rows for "${operatorLabel}"`).toEqual([...expected].sort());
 

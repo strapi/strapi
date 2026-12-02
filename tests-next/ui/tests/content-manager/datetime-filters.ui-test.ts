@@ -27,11 +27,14 @@ test.describe('Content Manager - date-time filters', () => {
     await new ListViewPage(page).open('Author');
   });
 
-  // The day and the minute as the browser shows them: filters use the viewer's time zone
-  const toLocal = (page: Page, iso: string, offsetMs = 0) =>
+  // The day and the minute as the browser shows them (filters use the viewer's time zone), moved
+  // by whole local days or by minutes. A local day, not 24 hours: a day can last 23 or 25 hours.
+  const toLocal = (page: Page, iso: string, { days = 0, minutes = 0 } = {}) =>
     page.evaluate(
-      ([value, offset]) => {
-        const date = new Date(new Date(value).getTime() + offset);
+      ([value, dayOffset, minuteOffset]) => {
+        const date = new Date(value);
+        date.setDate(date.getDate() + dayOffset);
+        date.setMinutes(date.getMinutes() + minuteOffset);
         const pad = (number: number) => String(number).padStart(2, '0');
 
         return {
@@ -39,7 +42,7 @@ test.describe('Content Manager - date-time filters', () => {
           time: `${pad(date.getHours())}:${pad(date.getMinutes())}`,
         };
       },
-      [iso, offsetMs] as const
+      [iso, days, minutes] as const
     );
 
   const removeFilter = async (filters: ListFilters, list: ListViewPage) => {
@@ -51,7 +54,7 @@ test.describe('Content Manager - date-time filters', () => {
     const list = new ListViewPage(page);
     const filters = new ListFilters(page);
     const created = await toLocal(page, createdAt);
-    const dayBefore = await toLocal(page, createdAt, -24 * 60 * 60 * 1000);
+    const dayBefore = await toLocal(page, createdAt, { days: -1 });
 
     await filters.addDateTime('createdAt', 'is', { day: created.day });
     // The tag shows no time
@@ -71,7 +74,7 @@ test.describe('Content Manager - date-time filters', () => {
     const list = new ListViewPage(page);
     const filters = new ListFilters(page);
     const created = await toLocal(page, createdAt);
-    const minuteBefore = await toLocal(page, createdAt, -60 * 1000);
+    const minuteBefore = await toLocal(page, createdAt, { minutes: -1 });
 
     await filters.addDateTime('createdAt', 'is', created);
     // The tag shows the time

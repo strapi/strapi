@@ -40,8 +40,8 @@ export class ListFilters {
     await expect(this.popover).toBeHidden();
   }
 
-  /** Filters a text field: `addText('name', 'Lasso', 'contains')`. The operator is `is` by default. */
-  async addText(field: string, value: string, operator?: string) {
+  /** Filters a text field: `addText('name', 'contains', 'Lasso')`. */
+  async addText(field: string, operator: string, value: string) {
     await this.start(field, operator);
     await this.popover.getByRole('textbox', { name: field, exact: true }).fill(value);
     await this.submit();
