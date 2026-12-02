@@ -274,8 +274,10 @@ test.describe('Media Library - Journey 1: Upload my assets', () => {
       // uploading > 20 files completes with no server crash
       const beforeBatch = await countAssets(page.request, token);
 
+      const uploaded = assets.uploadResponses(25);
       await assets.uploadWithFilePicker(Array(25).fill(UPLOADS.image));
       await expect(progress.root).toBeVisible();
+      await uploaded;
       await expect(progress.success).toBeVisible();
       await expect(progress.text('25 files uploaded successfully')).toBeVisible();
       await progress.close();
