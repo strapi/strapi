@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect, type JSHandle, type Locator, type Page } from '@playwright/test';
 
-import { Navigation } from '../../components';
+import { Navigation, Notifications } from '../../components';
 import { dispatchDrag, dropFiles, filesDataTransfer } from './drop-files';
 import { UploadProgressDialog } from './upload-progress-dialog';
 
@@ -422,7 +422,7 @@ export class AssetsPage {
   async bulkDeleteSelection() {
     await this.bulkAction('Delete').click();
     await this.confirm();
-    await expect(this.notification(/been deleted/)).toBeVisible();
+    await expect(new Notifications(this.page).get(/been deleted/)).toBeVisible();
   }
 
   /**
@@ -487,17 +487,9 @@ export class AssetsPage {
 
   /* --- Notifications ------------------------------------------------------------------------ */
 
-  /** A notification of the global Notifications region, by its text. */
-  notification(text: string | RegExp) {
-    return this.page
-      .getByRole('region', { name: 'Notifications' })
-      .getByRole('status')
-      .filter({ hasText: text });
-  }
-
   /** "N element(s) has/have been moved from <source> to <destination>". */
   get moveSuccessNotification() {
-    return this.notification(/been moved/);
+    return new Notifications(this.page).get(/been moved/);
   }
 
   /* --- Folder tree -------------------------------------------------------------------------- */

@@ -1,5 +1,6 @@
 import { BASE_SEED, UPLOADS, expect, test } from '../../fixtures';
 import { AssetDetailsDrawer, AssetsPage } from '../../pages';
+import { Notifications } from '../../components';
 
 /**
  * Journey 3 — Edit & refine an asset.
@@ -352,7 +353,7 @@ test.describe('Media Library - Journey 3: Edit & refine an asset', () => {
       await drawer.delete();
 
       await expect(drawer.root).not.toBeVisible({ timeout: 10_000 });
-      await expect(assets.notification(/been deleted/)).toBeVisible();
+      await expect(new Notifications(page).get(/been deleted/)).toBeVisible();
 
       // The asset is removed from the list. Counted, not matched by name: the
       // "Save as copy" duplicate carries the identical name and stays behind,

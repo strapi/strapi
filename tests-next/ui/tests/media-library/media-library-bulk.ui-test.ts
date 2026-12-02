@@ -1,5 +1,6 @@
 import { BASE_SEED, UPLOADS, expect, test } from '../../fixtures';
 import { AssetDetailsDrawer, AssetsPage } from '../../pages';
+import { Notifications } from '../../components';
 
 /**
  * Journey 4 — Organize many assets at once.
@@ -161,7 +162,7 @@ test.describe('Media Library - Journey 4: Organize many assets at once', () => {
       await waitForListSettled();
 
       await assets.dragItemToTreeFolder('test-image-2.jpg', 'Deep destination');
-      await expect(assets.notification(/been moved .* to Deep destination/)).toBeVisible();
+      await expect(new Notifications(page).get(/been moved .* to Deep destination/)).toBeVisible();
 
       await assets.homeTreeRow.click();
       await assets.openFolder('Deep destination');

@@ -1,5 +1,6 @@
 import { BASE_SEED, UPLOADS, expect, test } from '../../fixtures';
 import { AssetDetailsDrawer, AssetsPage } from '../../pages';
+import { Notifications } from '../../components';
 
 /**
  * Journey 2 — Organize my library.
@@ -70,7 +71,7 @@ test.describe('Media Library - Journey 2: Organize my library', () => {
       // Copy link to folder
       await assets.openItemActions('Design system');
       await assets.itemAction('Copy link to folder').click();
-      await expect(assets.notification('Folder link copied.')).toBeVisible();
+      await expect(new Notifications(page).get('Folder link copied.')).toBeVisible();
 
       // Move the folder itself into another folder. `moveTo` picks the option by its exact
       // name: the picker also lists the nested "Campaigns", whose name carries its parent.

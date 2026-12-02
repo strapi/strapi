@@ -1,5 +1,6 @@
 import { BASE_SEED, UPLOADS, expect, test } from '../../fixtures';
 import { AssetsPage } from '../../pages';
+import { Notifications } from '../../components';
 
 test.describe('Media Library - Bulk move', () => {
   // A library with the base seed's media, back before each test: the tests move items.
@@ -26,7 +27,7 @@ test.describe('Media Library - Bulk move', () => {
     await assets.bulkMoveSelectionTo('Marketing team');
 
     await expect(
-      assets.notification('2 elements have been moved from Media Library to Marketing team')
+      new Notifications(page).get('2 elements have been moved from Media Library to Marketing team')
     ).toBeVisible();
 
     // Assets left the current (root) list, selection cleared → bar hidden.

@@ -1,5 +1,6 @@
 import { BASE_SEED, expect, test } from '../../fixtures';
 import { AssetsPage } from '../../pages';
+import { Notifications } from '../../components';
 
 test.describe('Media Library - Folder Creation', () => {
   // A library with the base seed's media, back before each test: the tests create folders.
@@ -20,7 +21,7 @@ test.describe('Media Library - Folder Creation', () => {
     await assets.folderNameField.fill('Test Folder');
     await assets.submitCreateFolder();
 
-    await expect(assets.notification('Folder has been created')).toBeVisible();
+    await expect(new Notifications(page).get('Folder has been created')).toBeVisible();
 
     await assets.switchToGridView();
     await expect(assets.card('Test Folder')).toBeVisible();
@@ -46,7 +47,7 @@ test.describe('Media Library - Folder Creation', () => {
     await assets.folderNameField.fill('Sub Folder');
     await assets.submitCreateFolder();
 
-    await expect(assets.notification('Folder has been created')).toBeVisible();
+    await expect(new Notifications(page).get('Folder has been created')).toBeVisible();
 
     await expect(assets.card('Sub Folder')).toBeVisible();
   });

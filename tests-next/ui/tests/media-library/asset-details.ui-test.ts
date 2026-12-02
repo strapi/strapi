@@ -1,5 +1,6 @@
 import { BASE_SEED, UPLOADS, expect, test } from '../../fixtures';
 import { AssetDetailsDrawer, AssetsPage } from '../../pages';
+import { Notifications } from '../../components';
 
 test.describe('Media Library - Asset Details Drawer', () => {
   // The base seed's media, back before each test: the tests edit, move and delete them.
@@ -107,7 +108,7 @@ test.describe('Media Library - Asset Details Drawer', () => {
 
     // Drawer closes after a successful delete, success notification fires.
     await expect(drawer.root).not.toBeVisible({ timeout: 5000 });
-    await expect(assets.notification(/been deleted/)).toBeVisible();
+    await expect(new Notifications(page).get(/been deleted/)).toBeVisible();
 
     // Asset is gone from the grid view.
     await expect(assets.card('ted_lasso_profile.jpeg')).toHaveCount(0);
