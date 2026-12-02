@@ -75,11 +75,18 @@ type ResponseCredentials<TResponse> = TResponse extends { credentials?: infer TC
  *
  * `verify` is typed from `authenticate` only when `authenticate` comes first in the object literal:
  * TypeScript types context-sensitive members in order.
+ *
+ * Unlike `Strategy.verify`, `verify` is a function property here, so `register` checks its parameter
+ * strictly: a `verify` that claims `ability` is never `null` (or `credentials` never `undefined`) is
+ * rejected.
  */
 type RegisteredStrategy<TResponse> = {
   name: string;
   authenticate: (ctx: ParameterizedContext) => TResponse | Promise<TResponse>;
-  verify?: Strategy<ResponseCredentials<TResponse>, ResponseAbility<TResponse>>['verify'];
+  verify?: (
+    auth: AuthenticationInfo<ResponseCredentials<TResponse>, ResponseAbility<TResponse>>,
+    config: StrategyVerifyConfig
+  ) => unknown;
 };
 
 export interface AuthenticationService {

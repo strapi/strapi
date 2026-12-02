@@ -189,6 +189,37 @@ const nonNullAbilityStrategy = {
 // @ts-expect-error `verify` declares `ability?: Ability`, which excludes the `null` that
 // `AuthenticationInfo.ability` can hold.
 auth.register('content-api', nonNullAbilityStrategy);
+
+// Nor can a full `AuthenticationInfo` shape narrowed to a non-null ability or defined credentials.
+const fullShapeNonNullAbilityStrategy = {
+  name: 'full-shape-non-null-ability',
+  async authenticate() {
+    return { authenticated: true, credentials: apiToken, ability };
+  },
+  verify(authInfo: Modules.Auth.AuthenticationInfo<ApiToken, Ability> & { ability: Ability }) {
+    if (authInfo.ability.can('api::article.article.find') === false) {
+      throw new Error('Forbidden');
+    }
+  },
+};
+// @ts-expect-error `verify` claims `ability` is never `null`, but the service stores `null` when a
+// successful `authenticate` omits it.
+auth.register('content-api', fullShapeNonNullAbilityStrategy);
+
+const fullShapeDefinedCredentialsStrategy = {
+  name: 'full-shape-defined-credentials',
+  async authenticate() {
+    return { authenticated: true, credentials: apiToken, ability };
+  },
+  verify(authInfo: Modules.Auth.AuthenticationInfo<ApiToken, Ability> & { credentials: ApiToken }) {
+    if (authInfo.credentials.type !== 'full-access') {
+      throw new Error('Forbidden');
+    }
+  },
+};
+// @ts-expect-error `verify` claims `credentials` is never `undefined`, but the service stores
+// `undefined` when a successful `authenticate` omits them.
+auth.register('content-api', fullShapeDefinedCredentialsStrategy);
 auth.register('content-api', typedStrategy);
 
 // `verify` is a method, so a typed strategy is assignable to the untyped `Strategy`.
