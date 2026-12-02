@@ -68,7 +68,7 @@
     "resolve-cwd": "3.0.0",
     "semver": "7.7.4",
     "stream-chain": "4.2.6",
-    "tar": "7.5.22",
+    "tar": "8.0.2",
     "tar-stream": "2.2.0",
     "ws": "8.21.2"
   },

@@ -201,7 +201,7 @@
     "semver": "7.7.4",
     "supertest": "7.2.2",
     "syncpack": "13.0.4",
-    "tar": "7.5.22",
+    "tar": "8.0.2",
     "tsx": "4.22.4",
     "typescript": "5.9.3",
     "vitest": "catalog:",
