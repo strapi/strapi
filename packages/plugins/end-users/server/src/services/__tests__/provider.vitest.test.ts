@@ -178,12 +178,13 @@ describe('provider service', () => {
         kind: 'social',
         source: 'admin',
         package: null,
+        custom: false,
         enabled: false,
         status: 'disabled',
         configured: false,
         redirectUri: 'https://app.example.com/api/auth/callback/github',
       });
-      expect(list[1]).toMatchObject({ kind: 'oidc', package: 'acme-idp' });
+      expect(list[1]).toMatchObject({ kind: 'oidc', package: 'acme-idp', custom: false });
     });
 
     it('lists providers set in config/plugins.ts as source config, read-only', async () => {
@@ -522,6 +523,7 @@ describe('provider service', () => {
         id: 'my-idp',
         kind: 'oidc',
         package: null,
+        custom: true,
         discoveryUrl: body.discoveryUrl,
         scopes: ['openid', 'profile', 'email'],
         redirectUri: 'https://app.example.com/api/auth/callback/my-idp',

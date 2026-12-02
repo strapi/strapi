@@ -418,6 +418,7 @@ const providerService = ({ strapi }: { strapi: Core.Strapi }) => {
       kind: entry.definition.kind === 'social' ? 'social' : 'oidc',
       source: entry.source,
       package: entry.package,
+      custom: entry.custom,
       enabled,
       status,
       configured: entry.custom || entry.configured !== undefined || entry.stored !== undefined,

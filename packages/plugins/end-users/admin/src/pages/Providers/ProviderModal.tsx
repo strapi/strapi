@@ -534,7 +534,8 @@ const ProviderForm = ({
   // A provider from config is locked: nothing here can be changed
   const locked = detail.source === 'config';
   const claims = detail.definition.claims ?? {};
-  const isCustom = detail.kind === 'oidc' && detail.package === null;
+  // Built-in OIDC presets (Auth0, Okta, Keycloak...) have no package either: only the server knows
+  const isCustom = detail.custom;
   // A custom provider is edited only with the right to manage custom providers: it can be pointed at
   // an identity provider the admin controls
   const disabled = locked || !canUpdate || (isCustom && !canCustom);

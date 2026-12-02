@@ -28,6 +28,8 @@ export interface ProviderSummary {
   source: 'admin' | 'config';
   /** The provider package it came from, or `null` for a built-in or a custom OIDC provider. */
   package: string | null;
+  /** A custom OIDC provider added in the admin, which is set up from a discovery URL. */
+  custom: boolean;
   enabled: boolean;
   /**
    * Whether something was ever set up for it: an entry the admin saved (enabled or not), one set in

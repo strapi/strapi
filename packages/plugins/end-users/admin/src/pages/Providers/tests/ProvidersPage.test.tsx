@@ -17,6 +17,7 @@ const summary = (overrides: Partial<ProviderSummary> & { id: string }): Provider
   kind: 'social',
   source: 'admin',
   package: null,
+  custom: false,
   enabled: false,
   configured: false,
   status: 'disabled',
@@ -123,7 +124,7 @@ const serveProviders = (list: ProviderSummary[] = PROVIDERS) => {
       return HttpResponse.json({
         data: {
           ...DETAILS.twitch,
-          ...summary({ id: 'acme-sso', name: String(body.name), kind: 'oidc' }),
+          ...summary({ id: 'acme-sso', name: String(body.name), kind: 'oidc', custom: true }),
           discoveryUrl: body.discoveryUrl,
         },
       });
@@ -350,6 +351,48 @@ describe('ProvidersPage', () => {
       enterprise: true,
       region: 'eu',
     });
+  });
+
+  it('saves a built-in OIDC preset without asking for a discovery URL', async () => {
+    const auth0 = summary({
+      id: 'auth0',
+      name: 'Auth0',
+      kind: 'oidc',
+      enabled: true,
+      configured: true,
+      status: 'ready',
+    });
+
+    DETAILS.auth0 = {
+      ...auth0,
+      clientId: '',
+      clientSecretSet: false,
+      scopes: ['openid'],
+      trustForLinking: false,
+      updateUserOnSignIn: false,
+      profileMapping: [],
+      fields: { domain: 'acme.auth0.com' },
+      definition: { fields: { domain: { type: 'string', label: 'Domain' } } },
+    };
+
+    const sent = serveProviders([...PROVIDERS, auth0]);
+    const { user } = renderPage();
+
+    const dialog = await openProvider(user, 'Auth0');
+
+    expect(
+      within(dialog).queryByRole('textbox', { name: /Discovery URL/ })
+    ).not.toBeInTheDocument();
+
+    await user.type(within(dialog).getByRole('textbox', { name: /Client ID/ }), 'auth0-client');
+    await user.type(within(dialog).getByLabelText(/Client secret/), OIDC_SECRET);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(sent.put).toHaveLength(1));
+    expect(sent.put[0].id).toBe('auth0');
+    expect(sent.put[0].body).not.toHaveProperty('discoveryUrl');
+
+    delete DETAILS.auth0;
   });
 
   it('saves a provider without sending an unchanged secret or secret field', async () => {
@@ -691,6 +734,7 @@ describe('ProvidersPage', () => {
       id: 'acme-sso',
       name: 'Acme SSO',
       kind: 'oidc',
+      custom: true,
       enabled: true,
       configured: true,
       status: 'ready',
