@@ -16,9 +16,8 @@ import { logger } from '../utils/logger';
 import type { Scope } from '../types';
 
 vi.mock('execa', () => ({ default: vi.fn() }));
-vi.mock('ora', () => ({
-  default: vi.fn(() => ({ start: vi.fn(), stop: vi.fn(), fail: vi.fn() })),
-}));
+const spinner = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn(), fail: vi.fn() }));
+vi.mock('ora', () => ({ default: vi.fn(() => spinner) }));
 vi.mock('../utils/get-package-manager-args', () => ({ getInstallArgs: vi.fn() }));
 vi.mock('../utils/usage', () => ({ trackUsage: vi.fn() }));
 vi.mock('../utils/logger', () => ({
@@ -96,6 +95,13 @@ describe('createOutputTail', () => {
     tail.append('second\nend');
 
     expect(tail.read()).toBe('end');
+  });
+
+  it('keeps the end of a truncated output whose last line is longer than the limit', () => {
+    const tail = createOutputTail(10);
+    tail.append(`${'x'.repeat(20)}\n`);
+
+    expect(tail.read()).toBe(`${'x'.repeat(9)}\n`);
   });
 });
 
@@ -212,6 +218,12 @@ describe('installProjectDependencies', () => {
     );
     expect(fatalMock).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
+    expect(spinner.start).toHaveBeenCalled();
+    expect(spinner.stop).toHaveBeenCalled();
+    expect(spinner.start.mock.invocationCallOrder[0]).toBeLessThan(
+      spinner.stop.mock.invocationCallOrder[0]
+    );
+    expect(spinner.fail).not.toHaveBeenCalled();
   });
 
   it('shows the captured output but does not send it to telemetry', async () => {
@@ -231,6 +243,35 @@ describe('installProjectDependencies', () => {
       expect.objectContaining({ event: 'didNotInstallProjectDependencies', error: '' })
     );
     expect(fatalMock).toHaveBeenCalled();
+    expect(spinner.start).toHaveBeenCalled();
+    expect(spinner.fail).toHaveBeenCalledWith('Dependencies could not be installed');
+    expect(spinner.stop).not.toHaveBeenCalled();
+  });
+
+  it('settles only after the fatal message is flushed', async () => {
+    execaMock.mockReturnValue(fakeProcess(['npm error\n'], execaError('Command failed')));
+
+    let flush!: () => void;
+    fatalMock.mockReturnValueOnce(
+      new Promise<never>((resolve) => {
+        flush = () => resolve(undefined as never);
+      })
+    );
+
+    let settled = false;
+    const result = installProjectDependencies(scope).finally(() => {
+      settled = true;
+    });
+
+    await vi.waitFor(() => expect(fatalMock).toHaveBeenCalled());
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    expect(settled).toBe(false);
+
+    flush();
+    await result;
+    expect(settled).toBe(true);
   });
 
   it('shows the error message when the package manager printed nothing', async () => {
