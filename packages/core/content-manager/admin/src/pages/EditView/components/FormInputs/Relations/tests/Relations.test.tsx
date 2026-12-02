@@ -228,6 +228,83 @@ describe('Relations', () => {
     expect(screen.queryByText('internal-null-key')).not.toBeInTheDocument();
   });
 
+  describe('freshly connected relation', () => {
+    const connectedItem = {
+      id: 7,
+      documentId: 'category-doc',
+      locale: null,
+      name: 'Category label',
+      label: 'Category label',
+      status: 'published',
+      __temp_key__: 'a0',
+      href: '../collection-types/api::category.category/category-doc?',
+      apiData: { id: 7, documentId: 'category-doc', isTemporary: true },
+    };
+
+    const mockCategorySchema = (isDisplayed: boolean) => {
+      let documentRequests = 0;
+
+      server.use(
+        http.get('/content-manager/init', () =>
+          HttpResponse.json({
+            data: {
+              components: mockData.contentManager.components,
+              contentTypes: [
+                ...mockData.contentManager.contentTypes,
+                {
+                  uid: 'api::category.category',
+                  kind: 'collectionType',
+                  isDisplayed,
+                  apiID: 'category',
+                  info: { displayName: 'Category' },
+                  options: {},
+                  attributes: {},
+                },
+              ],
+            },
+          })
+        ),
+        http.get('/content-manager/collection-types/:model/:id', ({ params }) => {
+          if (params.model === 'api::category.category') {
+            documentRequests += 1;
+          }
+
+          return HttpResponse.json({
+            data: { id: 7, documentId: 'category-doc', name: 'Fetched label', status: 'published' },
+            meta: { availableLocales: [], availableStatus: [] },
+          });
+        })
+      );
+
+      return () => documentRequests;
+    };
+
+    it('refetches the target document to refresh its label', async () => {
+      const getDocumentRequests = mockCategorySchema(true);
+
+      render({
+        initialValues: { relations: { connect: [connectedItem], disconnect: [] } },
+      });
+
+      await screen.findByRole('button', { name: /category/i });
+      await waitFor(() => expect(getDocumentRequests()).toBeGreaterThan(0));
+    });
+
+    it("doesn't fetch the target document when its content type is hidden", async () => {
+      const getDocumentRequests = mockCategorySchema(false);
+
+      render({
+        initialValues: { relations: { connect: [connectedItem], disconnect: [] } },
+      });
+
+      expect(await screen.findByRole('button', { name: 'Category label' })).toBeInTheDocument();
+      // leave time for a request that should not be sent
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(getDocumentRequests()).toBe(0);
+    });
+  });
+
   it('should be disabled when the prop is passed', async () => {
     render({ disabled: true });
 

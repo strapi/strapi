@@ -1340,6 +1340,10 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
    */
   const collectionType = getCollectionType(href)!;
   const isTemporary = apiData?.isTemporary ?? false;
+  // Documents of content types hidden from the Content Manager can't be fetched by route,
+  // the label and status of the relation are all there is to show.
+  const { schema: targetSchema, isLoading: isLoadingSchema } = useContentTypeSchema(targetModel);
+  const isTargetHidden = targetSchema?.isDisplayed === false;
   const { document } = useDocument(
     {
       collectionType,
@@ -1347,7 +1351,7 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
       documentId: documentId ?? apiData?.documentId,
       params: documentParams,
     },
-    { skip: !isTemporary }
+    { skip: !isTemporary || isLoadingSchema || isTargetHidden }
   );
   const label =
     isTemporary && document ? getRelationLabel(document, mainField, emptyLabel) : originalLabel;

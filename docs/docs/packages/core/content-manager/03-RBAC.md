@@ -69,3 +69,13 @@ For that 404, the edit view shows the form to a user who has a create permission
 ## Component view configuration
 
 `GET` and `PUT /content-manager/components/:uid/configuration` need the `plugin::content-manager.components.configure-layout` permission ("Configure Layout" for components), like the component configuration page of the admin panel. A role without it gets 403. The edit view of a document doesn't use these routes: it reads the configurations of the components it shows from `GET /content-manager/content-types/:uid/configuration`.
+
+## Content types hidden from the Content Manager
+
+A content type with `pluginOptions['content-manager'].visible: false` (for example `plugin::users-permissions.role`) is registered as a subject of `plugin::content-manager.explorer.read` only. The other explorer actions are limited to displayed content types. The Roles page does not list hidden content types, and the default Editor and Author roles do not get a read permission on them.
+
+The read permission exists so that relations pointing to a hidden content type can resolve the `mainField` of the target. It does not make the content type reachable by route:
+
+- The `plugin::content-manager.hasPermissions` policy refuses every route whose `:model` is a hidden content type, for every admin including Super Admin.
+- `GET /content-manager/relations/:model/...` answers 403 when `:model` is a hidden content type. A hidden content type is only valid as a relation target.
+- The admin UI does not fetch the document of a hidden relation target. It uses the label and status the relation already carries.

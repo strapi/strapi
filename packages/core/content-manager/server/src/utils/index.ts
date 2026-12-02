@@ -15,4 +15,13 @@ const getService = <TName extends keyof Services>(name: TName): ReturnType<Servi
   return strapi.plugin('content-manager').service(name as string);
 };
 
-export { getService };
+/**
+ * Whether a content type is hidden from the Content Manager (`pluginOptions.content-manager.visible: false`).
+ */
+const isHiddenContentType = (schema?: { pluginOptions?: Record<string, unknown> }): boolean => {
+  const options = schema?.pluginOptions?.['content-manager'] as { visible?: boolean } | undefined;
+
+  return options?.visible === false;
+};
+
+export { getService, isHiddenContentType };
