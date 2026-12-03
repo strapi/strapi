@@ -271,7 +271,11 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
   });
 
   it('gives a custom input the kind of the new content type on create', () => {
-    setup({}, { actionType: 'create', item: kindItem, kind: 'singleType' });
+    // Finish creates the type with the navigation kind, whatever the form state holds
+    setup(
+      { modifiedData: { displayName: 'Article', kind: 'collectionType', pluginOptions: {} } },
+      { actionType: 'create', item: kindItem, kind: 'singleType' }
+    );
 
     expect(screen.getByText('kind: singleType')).toBeInTheDocument();
   });

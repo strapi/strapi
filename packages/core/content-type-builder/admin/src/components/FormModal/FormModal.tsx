@@ -1233,8 +1233,8 @@ export const FormModal = () => {
     targetUid,
     forTarget,
     contentTypeSchema: type,
-    // Content type modal only, as TabForm spreads these over an item's own props; on edit, the Type radio sets it
-    ...(isCreatingContentType && { kind: modifiedData.kind ?? kind }),
+    // Content type modal only, as TabForm spreads these over an item's own props; on create, Finish uses the navigation kind; on edit, the Type radio sets it
+    ...(isCreatingContentType && { kind: isCreating ? kind : (modifiedData.kind ?? kind) }),
   };
 
   const advancedForm = formToDisplay.advanced({
