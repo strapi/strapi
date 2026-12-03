@@ -3,7 +3,36 @@ import type { Core, Modules, Schema, Struct, UID } from '@strapi/types';
 import { getService } from '../utils';
 import isDevelopmentMode from '../middlewares/is-development-mode';
 import type { Controllers } from './controllers';
+import type builderController from '../controllers/builder';
+import type componentCategoriesController from '../controllers/component-categories';
+import type componentsController from '../controllers/components';
+import type contentTypesController from '../controllers/content-types';
+import type schemaController from '../controllers/schema';
 import type { ComponentHandler, ContentTypeHandler } from './services';
+
+// Each controller implements exactly the actions of its contract. The map check in
+// `../controllers/index.ts` catches missing actions only: imported objects escape the excess
+// property check.
+/* eslint-disable @typescript-eslint/no-unused-vars */
+type BuilderActions = Core.Assert<
+  Core.SameNames<keyof typeof builderController, keyof Controllers['builder']>
+>;
+type ComponentCategoriesActions = Core.Assert<
+  Core.SameNames<
+    keyof typeof componentCategoriesController,
+    keyof Controllers['component-categories']
+  >
+>;
+type ComponentsActions = Core.Assert<
+  Core.SameNames<keyof typeof componentsController, keyof Controllers['components']>
+>;
+type ContentTypesActions = Core.Assert<
+  Core.SameNames<keyof typeof contentTypesController, keyof Controllers['content-types']>
+>;
+type SchemaActions = Core.Assert<
+  Core.SameNames<keyof ReturnType<typeof schemaController>, keyof Controllers['schema']>
+>;
+/* eslint-enable @typescript-eslint/no-unused-vars */
 
 declare const context: Parameters<Core.ControllerHandler>[0];
 declare const next: Parameters<Core.ControllerHandler>[1];
