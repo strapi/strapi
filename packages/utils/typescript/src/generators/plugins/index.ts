@@ -1,7 +1,8 @@
 import path from 'node:path';
 import * as ts from 'typescript';
 
-import { emitDefinitions, format } from '../utils';
+import { emitDefinitions } from '../utils';
+import { formatGeneratedFile } from '../common/format';
 import type { GeneratorOptions } from '../utils';
 import { compareCodeUnits } from '../common/compare';
 
@@ -401,5 +402,12 @@ export const generatePluginDefinitions = async (options: GeneratorOptions) => {
   );
   const output = imports.length === 0 ? 'export {};\n' : emitDefinitions(definitions);
 
-  return { output: await format(output), stats: { plugins: imports.length } };
+  return {
+    output: await formatGeneratedFile(output, {
+      filePath: containingFile,
+      appDir,
+      logger: options.logger,
+    }),
+    stats: { plugins: imports.length },
+  };
 };

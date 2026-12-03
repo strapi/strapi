@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   collectAppSources,
   emitRegistryDefinitions,
@@ -61,7 +63,7 @@ export {};
 export const generateServicesDefinitions = async (
   options: GeneratorOptions = {} as GeneratorOptions
 ) => {
-  const { strapi, logger, pwd: outDir, allowJs } = options;
+  const { strapi, logger, pwd: outDir, appDir = process.cwd(), allowJs } = options;
 
   if (!outDir) {
     throw new Error('The services generator needs the output directory to resolve source imports');
@@ -111,6 +113,7 @@ export const generateServicesDefinitions = async (
     ],
     servicesDefinitions,
     instanceTypeOf(INSTANCE_HELPER, logger, contract),
+    { filePath: path.join(outDir, 'services.ts'), appDir, logger },
     [
       {
         registry: INFERRED_REGISTRY,

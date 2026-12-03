@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 
 import { generate, getStrictProgramWarning } from '../../generators';
-import { pathExists } from '../../generators/utils';
+import { format, pathExists } from '../../generators/utils';
 
 // prettier is loaded through a dynamic import that jest cannot run; the formatting is not under test
 jest.mock('../../generators/utils', () => ({
@@ -383,6 +383,105 @@ describe('generate', () => {
           getStrictProgramWarning({ pwd: root, artifacts: strictArtifacts(true) })
         ).toBeUndefined();
       });
+    });
+  });
+
+  describe('with strict types, when the project formatter throws on a generated file', () => {
+    // `getTypeArtifacts` in @strapi/strapi with `typescript.strictTypes` on
+    const strictArtifacts = {
+      contentTypes: true,
+      components: true,
+      plugins: true,
+      services: true,
+      controllers: true,
+      policies: true,
+      middlewares: true,
+      strict: true,
+    };
+
+    // The error `@trivago/prettier-plugin-sort-imports` 5.2.2 throws on `typeof import('./x.js')`,
+    // which only the strict generators emit
+    const PLUGIN_ERROR = "Cannot read properties of undefined (reading 'type')";
+
+    const generateWithThrowingFormatter = async () => {
+      const { root, strapi, generated } = await createApp();
+      await outputFile(
+        path.join(root, 'src', 'api', 'article', 'services', 'article.ts'),
+        'export default () => ({ find: () => "ok" });\n'
+      );
+      await outputFile(
+        path.join(root, 'src', 'api', 'article', 'controllers', 'article.ts'),
+        'export default () => ({ find: () => "ok" });\n'
+      );
+      strapi.services = { 'api::article.article': {} };
+      strapi.controllers = { 'api::article.article': {} };
+
+      jest.mocked(format).mockImplementation(async (content: string) => {
+        if (content.includes('typeof import(') === true) {
+          throw new TypeError(PLUGIN_ERROR);
+        }
+
+        return content;
+      });
+      const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleInfo = jest.spyOn(console, 'info').mockImplementation(() => {});
+
+      try {
+        await generate({
+          strapi,
+          pwd: root,
+          artifacts: strictArtifacts,
+          logger: { silent: false },
+        });
+
+        return {
+          generated,
+          warnings: consoleWarn.mock.calls.map((call) => call.join(' ')),
+          errors: consoleError.mock.calls.map((call) => call.join(' ')),
+          files: (await fs.readdir(path.join(root, 'types', 'generated'))).sort(),
+        };
+      } finally {
+        jest.mocked(format).mockImplementation(async (content: string) => content);
+        consoleWarn.mockRestore();
+        consoleError.mockRestore();
+        consoleInfo.mockRestore();
+      }
+    };
+
+    test('writes every strict file, the ones it could not format unformatted', async () => {
+      const { generated, errors, files } = await generateWithThrowingFormatter();
+
+      expect(errors).toEqual([]);
+      expect(files).toEqual([
+        'components.d.ts',
+        'contentTypes.d.ts',
+        'controllers.ts',
+        'middlewares.ts',
+        'plugins.d.ts',
+        'policies.ts',
+        'services.ts',
+        'strict.d.ts',
+      ]);
+      expect(await fs.readFile(generated('services.ts'), 'utf8')).toContain(
+        "typeof import('../../src/api/article/services/article.js')"
+      );
+      expect(await fs.readFile(generated('controllers.ts'), 'utf8')).toContain(
+        "typeof import('../../src/api/article/controllers/article.js')"
+      );
+    });
+
+    test('warns once for each file it could not format, with the formatter error', async () => {
+      const { warnings } = await generateWithThrowingFormatter();
+
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain(
+        `Could not format types/generated/services.ts, it is written unformatted: ${PLUGIN_ERROR}. ` +
+          "Check the plugins of the project's Prettier config."
+      );
+      expect(warnings[1]).toContain(
+        `Could not format types/generated/controllers.ts, it is written unformatted: ${PLUGIN_ERROR}.`
+      );
     });
   });
 

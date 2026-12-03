@@ -1,3 +1,4 @@
+import path from 'node:path';
 import * as ts from 'typescript';
 
 import {
@@ -172,7 +173,7 @@ const generateConfigHelpersDefinition = () => {
 export const generatePoliciesDefinitions = async (
   options: GeneratorOptions = {} as GeneratorOptions
 ) => {
-  const { strapi, logger, pwd: outDir, allowJs } = options;
+  const { strapi, logger, pwd: outDir, appDir = process.cwd(), allowJs } = options;
 
   if (!outDir) {
     throw new Error('The policies generator needs the output directory to resolve source imports');
@@ -209,7 +210,8 @@ export const generatePoliciesDefinitions = async (
       return moduleType === undefined
         ? factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)
         : factory.createTypeReferenceNode(CONFIG_HELPER, [moduleType]);
-    }
+    },
+    { filePath: path.join(outDir, 'policies.ts'), appDir, logger }
   );
 
   return { output, stats: {} };

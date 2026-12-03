@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import {
   collectAppSources,
   emitRegistryDefinitions,
@@ -63,7 +65,7 @@ export {};
 export const generateControllersDefinitions = async (
   options: GeneratorOptions = {} as GeneratorOptions
 ) => {
-  const { strapi, logger, pwd: outDir, allowJs } = options;
+  const { strapi, logger, pwd: outDir, appDir = process.cwd(), allowJs } = options;
 
   if (!outDir) {
     throw new Error(
@@ -122,6 +124,7 @@ export const generateControllersDefinitions = async (
     ],
     controllersDefinitions,
     instanceTypeOf(INSTANCE_HELPER, logger, contract),
+    { filePath: path.join(outDir, 'controllers.ts'), appDir, logger },
     [
       {
         registry: INFERRED_REGISTRY,

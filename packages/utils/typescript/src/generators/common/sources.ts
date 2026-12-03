@@ -3,9 +3,11 @@ import fs, { type Dirent } from 'node:fs';
 import * as ts from 'typescript';
 import { kebabCase } from 'lodash';
 
-import { emitDefinitions, format, pathExists } from '../utils';
+import { emitDefinitions, pathExists } from '../utils';
 import type { Logger } from '../utils';
 import { compareCodeUnits } from './compare';
+import { formatGeneratedFile } from './format';
+import type { GeneratedFile } from './format';
 
 /**
  * Shared by the generators of application modules (services, controllers, policies, middlewares):
@@ -935,12 +937,15 @@ const generateRegistryExtensionDefinition = (
  * The module marker turns the generated file into a module: the global augmentation is only allowed
  * in one. The helpers come first so that the file stands alone. A marker without uids is not
  * emitted, so that the output of an application without such uids does not change.
+ *
+ * The output is formatted as the `file` it is written to (see `formatGeneratedFile`).
  */
 export const emitRegistryDefinitions = async <TSource extends AppModuleSource>(
   registry: string,
   helpers: ts.Node[],
   sources: TSource[],
   toValue: (source: TSource) => ts.TypeNode,
+  file: GeneratedFile,
   markers: AppModuleMarker[] = []
 ) => {
   const allDefinitions = [
@@ -974,7 +979,7 @@ export const emitRegistryDefinitions = async <TSource extends AppModuleSource>(
     ]),
   ];
 
-  return format(emitDefinitions(allDefinitions));
+  return formatGeneratedFile(emitDefinitions(allDefinitions), file);
 };
 
 /**

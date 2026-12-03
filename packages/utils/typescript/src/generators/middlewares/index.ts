@@ -1,3 +1,4 @@
+import path from 'node:path';
 import * as ts from 'typescript';
 
 import {
@@ -213,7 +214,7 @@ const generateConfigHelpersDefinition = () => {
 export const generateMiddlewaresDefinitions = async (
   options: GeneratorOptions = {} as GeneratorOptions
 ) => {
-  const { strapi, logger, pwd: outDir, allowJs } = options;
+  const { strapi, logger, pwd: outDir, appDir = process.cwd(), allowJs } = options;
 
   if (!outDir) {
     throw new Error(
@@ -252,7 +253,8 @@ export const generateMiddlewaresDefinitions = async (
       return moduleType === undefined
         ? factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)
         : factory.createTypeReferenceNode(CONFIG_HELPER, [moduleType]);
-    }
+    },
+    { filePath: path.join(outDir, 'middlewares.ts'), appDir, logger }
   );
 
   return { output, stats: {} };
