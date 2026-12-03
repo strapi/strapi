@@ -151,10 +151,11 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   prefix of another (`Editor` / `Super Editor`, `Settings` / `Profile settings`). No positional index (`nth()`, `.last()`), XPath, `'..'` or CSS selectors: a legacy one
   that uses them is rewritten from the page's accessibility tree, not ported. `.first()` only
   picks between copies of one control (`Add new role` shows above and below the list).
-  Exception, the edit view's nested fields: a component field's label and controls share no
-  role or accessible name (its design-system `Field.Root` is a plain `div`), and a component's
-  fields are named after their attribute (`title` and `seo.title` are both `title`).
-  [`editViewField`](./pages/content-manager/component-field.ts) takes the innermost `div` that
+  Exception, the edit view's nested fields: a component, media or Blocks field's label and
+  controls share no role or accessible name (its design-system `Field.Root` is a plain `div`),
+  and a component's fields are named after their attribute (`title` and `seo.title` are both
+  `title`).
+  [`editViewField`](./pages/content-manager/media-field.ts) takes the innermost `div` that
   holds the label and a control (`.last()`), and
   [`EditViewPage.textFieldAt`](./pages/content-manager/edit-view-page.ts) a textbox by its `name`
   attribute. [`EditViewPage.addRepeatableEntry`](./pages/content-manager/edit-view-page.ts)

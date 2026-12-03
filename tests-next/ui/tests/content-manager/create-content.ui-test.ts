@@ -65,7 +65,7 @@ test.describe('Adding content', () => {
 
   test('I want to set component order when creating content', async ({ page }) => {
     const entry = new EditViewPage(page);
-    const dynamicZone = new DynamicZone(page);
+    const dynamicZone = new DynamicZone(page, 'sections');
 
     await createMatch(page);
     await fillMatch(page, { opponent: 'testname' });
@@ -82,7 +82,7 @@ test.describe('Adding content', () => {
     await expect(entry.textField('opponent')).toHaveValue('testname');
 
     // verify order of components
-    await expect(dynamicZone.components).toHaveText([/variations/i, /player/i]);
+    await expect(dynamicZone.items).toHaveText([/variations/i, /player/i]);
 
     await entry.toggleComponent(/player/i);
     await expect(entry.componentTextField(/player/i, 'full_name')).toHaveValue('Roy Kent');

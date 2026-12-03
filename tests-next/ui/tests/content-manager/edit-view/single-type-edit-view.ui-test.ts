@@ -1,5 +1,5 @@
 import { BASE_SEED, expect, test } from '../../../fixtures';
-import { BlocksField, DynamicZone, EditViewPage } from '../../../pages';
+import { BlocksField, DraftRelationsDialog, DynamicZone, EditViewPage } from '../../../pages';
 import { ConfirmDialog, Navigation, Notifications } from '../../../components';
 
 test.describe('Edit View', () => {
@@ -27,24 +27,20 @@ test.describe('Edit View', () => {
       await entry.addRelation('products', 'Nike Mens 23/24 Away Stadium Jersey');
       await expect(entry.saveButton).toBeEnabled();
 
-      const confirmationDialog = entry.confirmationDialog;
+      const confirmation = new DraftRelationsDialog(page);
 
       await entry.publishButton.click();
-      await expect(confirmationDialog).toBeVisible();
-      await expect(entry.confirmationText(/This entry is related to 1 draft entry/)).toBeVisible();
-      await expect(
-        entry.confirmationText(/not be included in the published version/)
-      ).toBeVisible();
-      await expect(entry.confirmationButton('Publish without relations')).toBeVisible();
+      await expect(confirmation.root).toBeVisible();
+      await expect(confirmation.text(/This entry is related to 1 draft entry/)).toBeVisible();
+      await expect(confirmation.text(/not be included in the published version/)).toBeVisible();
+      await expect(confirmation.publishWithoutRelationsButton).toBeVisible();
       await new ConfirmDialog(page).cancel();
-      await expect(confirmationDialog).not.toBeVisible();
+      await expect(confirmation.root).not.toBeVisible();
 
       await entry.publishButton.click();
-      await expect(confirmationDialog).toBeVisible();
-      await expect(entry.confirmationText(/This entry is related to 1 draft entry/)).toBeVisible();
-      await expect(
-        entry.confirmationText(/not be included in the published version/)
-      ).toBeVisible();
+      await expect(confirmation.root).toBeVisible();
+      await expect(confirmation.text(/This entry is related to 1 draft entry/)).toBeVisible();
+      await expect(confirmation.text(/not be included in the published version/)).toBeVisible();
     });
 
     test('as a user I want to create and publish a document at the same time, then modify and save that document.', async ({
@@ -249,8 +245,8 @@ test.describe('Edit View', () => {
       await new Navigation(page).openContentManager('Shop');
       await new EditViewPage(page).waitFor('UK Shop');
 
-      const dynamicZone = new DynamicZone(page);
-      const components = dynamicZone.components;
+      const dynamicZone = new DynamicZone(page, 'content');
+      const components = dynamicZone.items;
 
       // There should be a dynamic zone with three components
       await expect(components).toHaveText([

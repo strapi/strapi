@@ -142,8 +142,8 @@ test.describe('Copy components from existing entries', () => {
 
     await createTarget(page, 'Complex Content', 'required', TARGET_COMPLEX);
 
-    const dynamicZone = new DynamicZone(page);
-    await dynamicZone.useExistingComponent('dynamic_zone', 'Component-category', 'component');
+    const dynamicZone = new DynamicZone(page, 'dynamic_zone');
+    await dynamicZone.useExistingComponent('Component-category', 'component');
 
     const modal = new CopyComponentDialog(page);
     await modal.pickEntry(SOURCE_COMPLEX);
@@ -158,7 +158,7 @@ test.describe('Copy components from existing entries', () => {
      * The block is saved with the target, and so is its relation.
      */
     await page.reload();
-    await expect(dynamicZone.component(`component - ${BLOCK_TEXT}`)).toBeVisible();
+    await expect(dynamicZone.item(`component - ${BLOCK_TEXT}`)).toBeVisible();
 
     /**
      * The relation isn't in the form until the component is opened: the values are read through

@@ -1,7 +1,13 @@
 import type { Page } from '@playwright/test';
 
 import { BASE_SEED, expect, test } from '../../../fixtures';
-import { BlocksField, EditViewPage, ListViewPage } from '../../../pages';
+import {
+  BlocksField,
+  DraftRelationsDialog,
+  EditViewPage,
+  ListViewPage,
+  RelationField,
+} from '../../../pages';
 import { ConfirmDialog, Navigation, Notifications } from '../../../components';
 
 test.describe('Edit View', () => {
@@ -37,19 +43,21 @@ test.describe('Edit View', () => {
 
       // Add a new relation to the entry
       await entry.textField('title').fill('Draft relations warning test');
-      await entry.addRelation('authors', 'Coach Beard');
+      // The field is named `authors (1)` once it has a relation: RelationField matches both.
+      const authors = new RelationField(page, 'authors');
+      await authors.connect('Coach Beard');
       await expect(entry.saveButton).toBeEnabled();
 
-      const confirmationDialog = entry.confirmationDialog;
+      const confirmation = new DraftRelationsDialog(page);
 
       // Attempt to publish the entry
       await entry.publishButton.click();
 
       // Verify that a warning about a single draft relation is displayed
-      await expect(confirmationDialog).toBeVisible();
-      await expect(entry.confirmationText(/1 linked entry is still in draft/)).toBeVisible();
+      await expect(confirmation.root).toBeVisible();
+      await expect(confirmation.text(/1 linked entry is still in draft/)).toBeVisible();
       await expect(
-        entry.confirmationText(/will appear on the live site once that entry is published/)
+        confirmation.text(/will appear on the live site once that entry is published/)
       ).toBeVisible();
       await new ConfirmDialog(page).cancel();
 
@@ -57,16 +65,16 @@ test.describe('Edit View', () => {
       await entry.saveAndWait();
 
       // Add another relation to the entry
-      await entry.addRelation('authors', 'Led Tasso');
+      await authors.connect('Led Tasso');
       await expect(entry.saveButton).toBeEnabled();
       // Attempt to publish the entry again
       await entry.publishButton.click();
 
       // Verify that a warning about two draft relations is displayed
-      await expect(confirmationDialog).toBeVisible();
-      await expect(entry.confirmationText(/2 linked entries are still in draft/)).toBeVisible();
+      await expect(confirmation.root).toBeVisible();
+      await expect(confirmation.text(/2 linked entries are still in draft/)).toBeVisible();
       await expect(
-        entry.confirmationText(/will appear on the live site once those entries are published/)
+        confirmation.text(/will appear on the live site once those entries are published/)
       ).toBeVisible();
       await new ConfirmDialog(page).cancel();
 
@@ -74,16 +82,16 @@ test.describe('Edit View', () => {
       await entry.saveAndWait();
 
       // Add another relation to the entry
-      await entry.addRelation('authors', 'Ted Lasso');
+      await authors.connect('Ted Lasso');
       await expect(entry.saveButton).toBeEnabled();
       // Attempt to publish the entry again
       await entry.publishButton.click();
 
       // Verify that a warning about three draft relations is displayed
-      await expect(confirmationDialog).toBeVisible();
-      await expect(entry.confirmationText(/3 linked entries are still in draft/)).toBeVisible();
+      await expect(confirmation.root).toBeVisible();
+      await expect(confirmation.text(/3 linked entries are still in draft/)).toBeVisible();
       await expect(
-        entry.confirmationText(/will appear on the live site once those entries are published/)
+        confirmation.text(/will appear on the live site once those entries are published/)
       ).toBeVisible();
     });
 
@@ -160,8 +168,9 @@ test.describe('Edit View', () => {
         await expect(list.row('Being from Kansas City')).toBeVisible();
         await list.openEntry('Being from Kansas City');
 
-        await entry.relationField('authors').click();
-        const draft = entry.relationOption('Led Tasso', 'draft');
+        const authors = new RelationField(page, 'authors');
+        await authors.open();
+        const draft = authors.option('Led Tasso', 'draft');
 
         await expect(draft).toBeEnabled();
         await draft.click();
@@ -232,9 +241,10 @@ test.describe('Edit View', () => {
           'I miss the denver broncos, now I can only watch it on the evening.'
         );
 
-        await entry.relationField('authors').click();
+        const authors = new RelationField(page, 'authors');
+        await authors.open();
 
-        const draft = entry.relationOption('Led Tasso', 'draft');
+        const draft = authors.option('Led Tasso', 'draft');
 
         await expect(draft).toBeEnabled();
         await draft.click();
@@ -278,7 +288,7 @@ test.describe('Edit View', () => {
 
         // Press Ctrl + Shift + Enter to publish the document
         await page.keyboard.press('Control+Shift+Enter');
-        await expect(entry.confirmationDialog).toBeVisible();
+        await expect(new DraftRelationsDialog(page).root).toBeVisible();
         await entry.confirmPublish();
 
         /**
