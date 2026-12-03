@@ -25,9 +25,10 @@ A run only looks at the files, so it is idempotent whatever triggered it.
 
 ## Workflows
 
-**PoC scope:** the three workflows only run on PRs that change a scenario
-(`tests-next/ui/scenarios/**/*.md`). Nothing runs on `develop`, on other PRs, on branches or by
-hand, to keep the token use and the CI time where the PoC is tried. Widening comes after.
+**PoC scope**, to keep the token use and the CI time where the PoC is tried (widening comes
+after): generate and check run only on PRs that change a scenario
+(`tests-next/ui/scenarios/**/*.md`); heal runs only when someone adds its label to a PR. Nothing
+runs on `develop`, on branches or by hand.
 
 ### `No-code E2E: generate`
 
@@ -55,8 +56,9 @@ out of `develop`.
 
 ### `No-code E2E: heal`
 
-When the `no-code-e2e-heal` label is added to a PR of this repository that changes a scenario.
-The label is removed at the end, so adding it again runs it again.
+When someone adds the `no-code-e2e-heal` label to a PR of this repository, typically a PR that
+changes the admin's UI and breaks generated specs. Never automatically. The label is removed at
+the end, so adding it again runs it again.
 
 1. Runs the generated specs. Each failing spec runs again: green means flaky (Linear issue).
 2. Triage (`models.triage`, read-only): `locator` (the UI moved), `assertion` (the behaviour

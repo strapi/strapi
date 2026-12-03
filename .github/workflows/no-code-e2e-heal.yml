@@ -3,9 +3,9 @@ name: 'No-code E2E: heal'
 # Runs the generated ui specs, fixes the ones a UI change broke, and opens a Linear issue for the
 # others (possible regression, flaky test). See tests-next/ui/no-code-e2e/README.md.
 #
-# PoC scope: only when the `no-code-e2e-heal` label is added to a PR of this repository that
-# changes a scenario (`.md`). Never on develop, another PR, a branch or by hand, to keep the token
-# use and the CI time where the PoC is tried.
+# PoC scope: only when someone adds the `no-code-e2e-heal` label to a PR of this repository, such
+# as a PR that changes the admin's UI. Never automatically, never on develop, a branch or a fork:
+# every run, and its token use, is a person's decision.
 #
 # A fix goes to a new branch and a PR against the PR's branch: never a direct push.
 #
@@ -15,8 +15,6 @@ name: 'No-code E2E: heal'
 on:
   pull_request:
     types: [labeled]
-    paths:
-      - 'tests-next/ui/scenarios/**/*.md'
 
 concurrency:
   group: no-code-e2e-heal-${{ github.head_ref }}
