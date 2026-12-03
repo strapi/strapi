@@ -38,6 +38,7 @@ const Providers = ({ children, strapi, store }: ProvidersProps) => {
       customFields={strapi.customFields}
       widgets={strapi.widgets}
       unstable_mainNav={strapi.unstable_mainNav}
+      formFields={strapi.formFields}
       fields={strapi.library.fields}
       menu={strapi.router.menu}
       getAdminInjectedComponents={strapi.getAdminInjectedComponents}

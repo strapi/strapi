@@ -1,8 +1,12 @@
+import * as React from 'react';
+
+import { unstable_SettingsListToolbarSelect as SettingsListToolbarSelect } from '@strapi/admin/strapi-admin';
 import { within } from '@testing-library/react';
 import { act, fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { useLocation, useNavigate } from 'react-router-dom';
 
+import { HOOKS } from '../../../constants';
 import { useDeleteAssetMutation } from '../../../services/assets';
 import { AssetsPage } from '../AssetsPage';
 
@@ -1330,5 +1334,280 @@ describe('AssetsPage RBAC gating', () => {
 
     expect(await screen.findByText('No assets yet')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add assets' })).not.toBeInTheDocument();
+  });
+});
+
+describe('AssetsPage plugin toolbar filters', () => {
+  type ToolbarFilterProps = { value: string; onChange: (value: string) => void };
+
+  /** Loads its spaces like a plugin would: empty and loading at first */
+  let resolveSpaces: () => void = () => {};
+  const SpaceFilter = (props: ToolbarFilterProps) => {
+    const [options, setOptions] = React.useState<Array<{ label: string; value: string }>>([]);
+    const [isLoading, setIsLoading] = React.useState(true);
+
+    React.useEffect(() => {
+      resolveSpaces = () => {
+        setOptions([
+          { label: 'France', value: 'france' },
+          { label: 'R&D', value: 'r&d' },
+        ]);
+        setIsLoading(false);
+      };
+    }, []);
+
+    return (
+      <SettingsListToolbarSelect
+        {...props}
+        label="Space"
+        placeholder="All spaces"
+        options={options}
+        isLoading={isLoading}
+      />
+    );
+  };
+
+  const TeamFilter = (props: ToolbarFilterProps) => (
+    <SettingsListToolbarSelect
+      {...props}
+      label="Team"
+      placeholder="All teams"
+      options={[{ label: 'Blue', value: 'blue' }]}
+    />
+  );
+
+  const SPACE = { placement: 'toolbar', pluginId: 'spaces', name: 'space', Component: SpaceFilter };
+  const TEAM = { placement: 'toolbar', pluginId: 'teams', name: 'team', Component: TeamFilter };
+
+  /** What plugins adding these toolbar filters would register */
+  const addFilters =
+    (...filters: unknown[]) =>
+    (name: string, value: unknown) =>
+      name === HOOKS.INJECT_IN_FILTERS ? { displayedFilters: filters } : value;
+
+  /** The `plugins` params of every list request, by endpoint */
+  const captureListRequests = (assets: File[] = [createAsset(1, 'kitten.png')]) => {
+    const requests: Record<'files' | 'folders', Array<Record<string, string>>> = {
+      files: [],
+      folders: [],
+    };
+    const pluginParams = (url: string) =>
+      Object.fromEntries(
+        [...new URL(url).searchParams].filter(([key]) => key.startsWith('plugins'))
+      );
+
+    server.use(
+      http.get('*/upload/files', ({ request }) => {
+        // The header's item count ignores the list filters, as for the core filters
+        if (new URL(request.url).searchParams.get('pageSize') !== '1') {
+          requests.files.push(pluginParams(request.url));
+        }
+
+        return HttpResponse.json({
+          results: assets,
+          pagination: { page: 1, pageSize: 20, pageCount: 1, total: assets.length },
+        });
+      }),
+      http.get('*/upload/folders', ({ request }) => {
+        requests.folders.push(pluginParams(request.url));
+
+        return HttpResponse.json({ data: [] });
+      })
+    );
+
+    return requests;
+  };
+
+  const renderWithFilters = (search: string, ...filters: unknown[]) =>
+    render(
+      <>
+        <AssetsPage />
+        <LocationProbe />
+      </>,
+      {
+        initialEntries: [`/${search}`],
+        providerOptions: { runHookWaterfall: addFilters(...filters) },
+      }
+    );
+
+  const decodedSearch = () =>
+    decodeURIComponent(screen.getByTestId('location-search').textContent ?? '');
+
+  it('shows no filter and sends no plugins param without a plugin', async () => {
+    const requests = captureListRequests();
+
+    renderPage('?plugins[spaces][space]=france');
+
+    expect(await screen.findByText('kitten.png')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Space' })).not.toBeInTheDocument();
+    expect(requests.files.at(-1)).toEqual({});
+    expect(requests.folders.at(-1)).toEqual({});
+  });
+
+  it('sends the picked value with the files and folders requests', async () => {
+    const requests = captureListRequests();
+    const { user } = renderWithFilters('', SPACE);
+
+    act(() => resolveSpaces());
+    await user.click(await screen.findByRole('combobox', { name: 'Space' }));
+    await user.click(await screen.findByRole('option', { name: 'R&D' }));
+
+    await waitFor(() => {
+      expect(requests.files.at(-1)).toEqual({ 'plugins[spaces][space]': 'r&d' });
+    });
+    expect(requests.folders.at(-1)).toEqual({ 'plugins[spaces][space]': 'r&d' });
+    expect(decodedSearch()).toBe('?plugins[spaces][space]=r&d');
+  });
+
+  it('keeps a value from a link while the options load, then clears it if no option has it', async () => {
+    const requests = captureListRequests();
+
+    renderWithFilters('?plugins[spaces][space]=gone', SPACE);
+
+    await waitFor(() => {
+      expect(requests.files.at(-1)).toEqual({ 'plugins[spaces][space]': 'gone' });
+    });
+    expect(decodedSearch()).toBe('?plugins[spaces][space]=gone');
+
+    act(() => resolveSpaces());
+
+    await waitFor(() => {
+      expect(decodedSearch()).toBe('');
+    });
+    await waitFor(() => {
+      expect(requests.files.at(-1)).toEqual({});
+    });
+  });
+
+  it('sends the values of two plugins, encoded, and only those of registered filters', async () => {
+    const requests = captureListRequests();
+
+    renderWithFilters(
+      '?plugins[spaces][space]=a%26b%25c&plugins[teams][team]=blue&plugins[other][x]=y',
+      SPACE,
+      TEAM
+    );
+
+    await waitFor(() => {
+      expect(requests.files.at(-1)).toEqual({
+        'plugins[spaces][space]': 'a&b%c',
+        'plugins[teams][team]': 'blue',
+      });
+    });
+    expect(requests.folders.at(-1)).toEqual({
+      'plugins[spaces][space]': 'a&b%c',
+      'plugins[teams][team]': 'blue',
+    });
+  });
+
+  it('keeps the first of two filters with the same plugin id and name', async () => {
+    captureListRequests();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    renderWithFilters('', TEAM, { ...TEAM, Component: SpaceFilter });
+
+    expect(await screen.findAllByRole('combobox', { name: 'Team' })).toHaveLength(1);
+    expect(screen.queryByRole('combobox', { name: 'Space' })).not.toBeInTheDocument();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped a second filter for `plugins[teams][team]`')
+    );
+    warn.mockRestore();
+  });
+
+  it('accepts names that start with a digit or a dash', async () => {
+    captureListRequests();
+
+    renderWithFilters('', { ...TEAM, name: '1team' }, { ...TEAM, name: '-team' });
+
+    expect(await screen.findAllByRole('combobox', { name: 'Team' })).toHaveLength(2);
+  });
+
+  it('skips entries that are not toolbar filters, with a warning', async () => {
+    const requests = captureListRequests();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    renderWithFilters(
+      '?plugins[spaces][space]=france',
+      null,
+      'space',
+      { ...SPACE, placement: 'popover' },
+      { ...SPACE, pluginId: 7 },
+      { ...SPACE, name: '' },
+      { ...SPACE, Component: 'SpaceFilter' },
+      { ...SPACE, Component: {} },
+      { ...SPACE, name: '0' },
+      { ...SPACE, pluginId: 'a&b' },
+      TEAM
+    );
+
+    expect(await screen.findByRole('combobox', { name: 'Team' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Space' })).not.toBeInTheDocument();
+    expect(requests.files.at(-1)).toEqual({});
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped an entry that is not a toolbar filter'),
+      { ...SPACE, name: '0' }
+    );
+    warn.mockRestore();
+  });
+
+  it('clears the toolbar filters with the other filters when nothing matches', async () => {
+    captureListRequests([]);
+    const { user } = renderWithFilters('?plugins[teams][team]=blue&filters=type:is:picture', TEAM);
+
+    await user.click(await screen.findByRole('button', { name: 'Clear filters' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search')).toHaveTextContent(/^$/);
+    });
+  });
+
+  it('adds the filter once when the handler pushes into the filters it gets', async () => {
+    captureListRequests();
+    // A new name each run, so dropping repeated names can't hide a leak between runs
+    let runs = 0;
+    const pushTeamFilter = (name: string, value: unknown) => {
+      if (name === HOOKS.INJECT_IN_FILTERS) {
+        runs += 1;
+        (value as { displayedFilters: unknown[] }).displayedFilters.push({
+          ...TEAM,
+          name: `team${runs}`,
+        });
+      }
+
+      return value;
+    };
+    const renderPushing = () =>
+      render(<AssetsPage />, { providerOptions: { runHookWaterfall: pushTeamFilter } });
+
+    renderPushing().unmount();
+    renderPushing();
+
+    expect(await screen.findAllByRole('combobox', { name: 'Team' })).toHaveLength(1);
+  });
+
+  it('renders the page without filters when a handler returns nothing', async () => {
+    captureListRequests();
+
+    render(<AssetsPage />, {
+      initialEntries: ['/?plugins[teams][team]=blue'],
+      providerOptions: {
+        runHookWaterfall: (name: string, value: unknown) =>
+          name === HOOKS.INJECT_IN_FILTERS ? undefined : value,
+      },
+    });
+
+    expect(await screen.findByText('kitten.png')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('shows the filtered empty state when only a toolbar filter filters the list', async () => {
+    captureListRequests([]);
+    const { user } = renderWithFilters('?plugins[teams][team]=blue', TEAM);
+
+    expect(await screen.findByText('No items matched current filters')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+    expect(await screen.findByText('No assets yet')).toBeInTheDocument();
   });
 });

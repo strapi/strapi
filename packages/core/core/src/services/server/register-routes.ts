@@ -1,5 +1,6 @@
 import _ from 'lodash';
 import type { Core } from '@strapi/types';
+import { routesOf } from '@strapi/utils';
 import { registerOpenAPIRoute } from './openapi';
 
 const createRouteScopeGenerator = (namespace: string) => (route: Core.RouteInput) => {
@@ -64,8 +65,8 @@ const registerPluginRoutes = (strapi: Core.Strapi) => {
         generateRouteScope(route);
         return Object.assign(route, { info: { pluginName } });
       });
-      strapi.contentAPI.applyExtraParamsToRoutes(routes);
 
+      // An array of routes is an admin router: content API extra params do not apply to it
       strapi.server.routes({
         type: 'admin',
         prefix: `/${pluginName}`,
@@ -74,17 +75,28 @@ const registerPluginRoutes = (strapi: Core.Strapi) => {
     } else {
       // Instantiate function-like routers
       // Mutate plugin.routes in-place and make sure router factories are instantiated correctly
-      const routers = instantiateRouterInputs(plugin.routes, strapi);
+      const routers = _.mapValues(
+        instantiateRouterInputs(plugin.routes, strapi),
+        // A router file may export an array of routes: wrap it, so that it is served as an admin
+        // router under the plugin prefix rather than on the root router
+        (router: Core.Router | Core.Route[]): Core.Router =>
+          Array.isArray(router) ? { type: 'admin', routes: router } : router
+      );
       plugin.routes = routers;
 
       for (const router of Object.values(routers)) {
         router.type = router.type ?? 'admin';
         router.prefix = router.prefix ?? `/${pluginName}`;
-        router.routes.forEach((route) => {
+        // A router file may export an object without routes, e.g. `module.exports = {}`
+        const routes = routesOf(router);
+        routes.forEach((route) => {
           generateRouteScope(route);
           route.info = { pluginName };
         });
-        strapi.contentAPI.applyExtraParamsToRoutes(router.routes ?? []);
+        // Extra params from contentAPI.addQueryParams/addInputParams are for content API routes only
+        if (router.type === 'content-api') {
+          strapi.contentAPI.applyExtraParamsToRoutes(routes);
+        }
 
         strapi.server.routes(router);
       }

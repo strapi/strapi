@@ -115,6 +115,38 @@ describe('NavMenus', () => {
     expect(box.nextElementSibling).toBeEmptyDOMElement();
   });
 
+  it('hides a plugin menu that fails to render, and keeps the others', async () => {
+    // React and the boundary both report the error
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const mainNav = new MainNav();
+    mainNav.addMenu({
+      id: 'broken',
+      Component: () => {
+        throw new Error('Broken menu');
+      },
+    });
+    mainNav.addMenu({
+      id: 'spaces',
+      Component: ({ showLabel }) => (
+        <MainNavMenu label="Space" current={CONTROL_CENTER} showLabel={showLabel} />
+      ),
+    });
+
+    try {
+      render(<NavMenus />, { providerOptions: { mainNav } });
+
+      expect(
+        await screen.findByRole('button', { name: 'Space: Control center' })
+      ).toBeInTheDocument();
+      expect(consoleError).toHaveBeenCalledWith(
+        'The main navigation menu "broken" failed to render and is hidden.',
+        expect.objectContaining({ message: 'Broken menu' })
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it('shows a read-only value without a menu', async () => {
     renderMenu({ current: { label: 'Pebble & Pine', icon: <span>PP</span> }, readOnly: true });
 
