@@ -14,6 +14,7 @@ import { homepageService } from '../services/homepage';
 import createMfaService from '../services/mfa';
 import { createSecuritySettingsService } from '../services/security-settings';
 import debugDump from '../services/debug-dump';
+import formExtensions from '../services/form-extensions';
 
 type S = {
   role: typeof role;
@@ -36,6 +37,7 @@ type S = {
   mfa: ReturnType<typeof createMfaService>;
   'security-settings': ReturnType<typeof createSecuritySettingsService>;
   'debug-dump': ReturnType<typeof debugDump>;
+  'form-extensions': ReturnType<typeof formExtensions>;
 };
 
 type Resolve<T> = T extends (...args: unknown[]) => unknown ? T : { [K in keyof T]: T[K] };

@@ -20,6 +20,7 @@ import { homepageService } from './homepage';
 import createMfaService from './mfa';
 import { createSecuritySettingsService } from './security-settings';
 import debugDump from './debug-dump';
+import formExtensions from './form-extensions';
 
 const contentApiTokenService = createTokenService('content-api');
 const adminTokenService = createTokenService('admin');
@@ -44,6 +45,7 @@ export default {
   transfer,
   'project-settings': projectSettings,
   encryption,
+  'form-extensions': formExtensions,
   homepage: homepageService,
   // Factories, so they receive `strapi` instead of reading the global
   mfa: ({ strapi }: { strapi: Core.Strapi }) =>

@@ -159,6 +159,36 @@ describe('PluginRoutesProvider', () => {
       expect(routes).toHaveLength(1);
       expect(routes[0].path).toBe('/items');
     });
+
+    it('should return no routes for a router object without routes', () => {
+      const strapiMock = {
+        plugins: {
+          test: {
+            routes: {
+              'content-api': {},
+              admin: {
+                type: 'admin',
+                prefix: '/test',
+                routes: [
+                  {
+                    method: 'GET',
+                    path: '/items',
+                    handler: 'controller.find',
+                    info: { type: 'admin' },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      } as unknown as Core.Strapi;
+
+      const provider = new PluginRoutesProvider(strapiMock);
+      const { routes } = provider;
+
+      expect(routes).toHaveLength(1);
+      expect(routes[0].path).toBe('/test/items');
+    });
   });
 
   describe('Symbol.Iterator', () => {

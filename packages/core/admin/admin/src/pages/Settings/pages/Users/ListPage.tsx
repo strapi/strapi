@@ -8,11 +8,12 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 
 import { SanitizedAdminUser } from '../../../../../../shared/contracts/shared';
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
-import { Filters } from '../../../../components/Filters';
+import { Filters, toApiFilters } from '../../../../components/Filters';
 import { Layouts } from '../../../../components/Layouts/Layout';
 import { Page } from '../../../../components/PageHelpers';
 import { Pagination } from '../../../../components/Pagination';
 import { SearchInput } from '../../../../components/SearchInput';
+import { SettingsListToolbarFilters } from '../../../../components/SettingsListToolbarFilters';
 import { Table } from '../../../../components/Table';
 import { useTypedSelector } from '../../../../core/store/hooks';
 import { useAuth } from '../../../../features/Auth';
@@ -20,6 +21,11 @@ import { useNotification } from '../../../../features/Notifications';
 import { useAPIErrorHandler } from '../../../../hooks/useAPIErrorHandler';
 import { useEnterprise } from '../../../../hooks/useEnterprise';
 import { useRBAC } from '../../../../hooks/useRBAC';
+import {
+  useSettingsListFilters,
+  useSettingsListHeaders,
+  useSettingsListPluginParams,
+} from '../../../../hooks/useSettingsListExtensions';
 import { useAdminUsers, useDeleteManyUsersMutation } from '../../../../services/users';
 import { getDisplayName } from '../../../../utils/users';
 
@@ -28,7 +34,7 @@ import { ModalForm } from './components/NewUserForm';
 import { TwoFactorStatus } from './components/TwoFactorStatus';
 import { UserStatus } from './components/UserStatus';
 
-import type { AdminUserMfaState } from '../../../../../../shared/contracts/user';
+import type { AdminUserMfaState, FindAll } from '../../../../../../shared/contracts/user';
 
 /* -------------------------------------------------------------------------------------------------
  * ListPageCE
@@ -47,7 +53,17 @@ const ListPageCE = () => {
   const { search } = useLocation();
   const [showDeleteConfirmation, setShowDeleteConfirmation] = React.useState(false);
   const [idsToDelete, setIdsToDelete] = React.useState<Array<SanitizedAdminUser['id']>>([]);
-  const { data, isError, isLoading } = useAdminUsers(qs.parse(search, { ignoreQueryPrefix: true }));
+  const { filters: filterOptions, toolbarFilters } = useSettingsListFilters('users', FILTERS);
+  const pluginParams = useSettingsListPluginParams(toolbarFilters);
+  const { plugins: _plugins, ...urlParams } = qs.parse(search, { ignoreQueryPrefix: true });
+  const { data, isError, isLoading } = useAdminUsers({
+    ...urlParams,
+    filters: toApiFilters(
+      urlParams.filters as { $and?: unknown } | undefined,
+      filterOptions
+    ) as FindAll.Request['query']['filters'],
+    ...pluginParams,
+  });
   const { user: currentUser } = useAuth('ListPageCE', (auth) => auth);
   const { pagination, users = [] } = data ?? {};
 
@@ -70,16 +86,21 @@ const ListPageCE = () => {
   // Only when the rows carry two-factor state
   const showTwoFactor = users.some((user) => 'mfaEnabledAt' in user);
   // With the feature on, the status column is a plain "Status" next to the two-factor column; the
-  // list without it keeps its "User status" header.
-  const headers = [
-    ...TABLE_HEADERS.map((header) =>
-      header.name === 'isActive' && showTwoFactor ? { ...header, label: STATUS_LABEL } : header
-    ),
-    ...(showTwoFactor ? [TWO_FACTOR_HEADER] : []),
-  ].map((header) => ({
-    ...header,
-    label: formatMessage(header.label),
-  }));
+  // list without it keeps its "User status" header. Memoized: the extension hook recomputes on a
+  // new array.
+  const coreHeaders = React.useMemo(
+    () =>
+      showTwoFactor
+        ? [
+            ...TABLE_HEADERS.map((header) =>
+              header.name === 'isActive' ? { ...header, label: STATUS_LABEL } : header
+            ),
+            TWO_FACTOR_HEADER,
+          ]
+        : TABLE_HEADERS,
+    [showTwoFactor]
+  );
+  const headers = useSettingsListHeaders('users', coreHeaders);
 
   const title = formatMessage({
     id: 'global.users',
@@ -165,12 +186,17 @@ const ListPageCE = () => {
                 { target: title }
               )}
             />
-            <Filters.Root options={FILTERS}>
+            <Filters.Root options={filterOptions}>
               <Filters.Trigger />
               <Filters.Popover zIndex={499} />
               <Filters.List />
             </Filters.Root>
           </>
+        }
+        endActions={
+          toolbarFilters.length > 0 ? (
+            <SettingsListToolbarFilters filters={toolbarFilters} />
+          ) : undefined
         }
       />
       <Layouts.Content>

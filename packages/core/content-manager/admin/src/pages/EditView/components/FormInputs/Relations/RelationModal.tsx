@@ -24,8 +24,9 @@ import {
 } from '@strapi/design-system';
 import { ArrowLeft, ArrowsOut, WarningCircle } from '@strapi/icons';
 import { generateNKeysBetween } from 'fractional-indexing';
+import { stringify } from 'qs';
 import { useIntl } from 'react-intl';
-import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { styled } from 'styled-components';
 
 import { COLLECTION_TYPES, SINGLE_TYPES } from '../../../../../constants/collections';
@@ -37,7 +38,7 @@ import { type DocumentMeta } from '../../../../../hooks/useDocumentContext';
 import { useDocumentLayout } from '../../../../../hooks/useDocumentLayout';
 import { useLazyGetDocumentQuery } from '../../../../../services/documents';
 import { buildValidParams } from '../../../../../utils/api';
-import { setIn } from '../../../../../utils/objects';
+import { isObject, setIn } from '../../../../../utils/objects';
 import { createYupSchema } from '../../../../../utils/validation';
 import { DocumentActionButton } from '../../../components/DocumentActions';
 import { DocumentStatus } from '../../DocumentStatus';
@@ -61,11 +62,26 @@ const StyledModalContent = styled(Modal.Content)`
   max-height: 100%;
 `;
 
-const getFullPageUrl = (currentDocumentMeta: DocumentMeta): string => {
+type PluginsQuery = Record<string, unknown> | undefined;
+
+/**
+ * The query of an edit view opened from a relation: the plugin params of the current page, so a
+ * plugin's own params follow the related document, with that document's own locale for i18n.
+ */
+const getRelationQueryString = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
+  const locale = currentDocumentMeta.params?.locale;
+  // Keys are plugin and param names, so only values need encoding
+  const query = stringify(
+    { plugins: { ...(isObject(plugins) ? plugins : {}), i18n: locale ? { locale } : undefined } },
+    { encodeValuesOnly: true }
+  );
+
+  return query ? `?${query}` : '';
+};
+
+const getFullPageUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery): string => {
   const isSingleType = currentDocumentMeta.collectionType === SINGLE_TYPES;
-  const queryParams = currentDocumentMeta.params?.locale
-    ? `?plugins[i18n][locale]=${currentDocumentMeta.params.locale}`
-    : '';
+  const queryParams = getRelationQueryString(currentDocumentMeta, plugins);
 
   return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}${isSingleType ? '' : '/' + currentDocumentMeta.documentId}${queryParams}`;
 };
@@ -440,12 +456,45 @@ const RelationModalRenderer = (props: RelationModalRendererProps) => {
 /* -------------------------------------------------------------------------------------------------
  * RelationModal
  * -----------------------------------------------------------------------------------------------*/
-const generateCreateUrl = (currentDocumentMeta: DocumentMeta) => {
-  return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${
-    currentDocumentMeta.params?.locale
-      ? `?plugins[i18n][locale]=${currentDocumentMeta.params.locale}`
-      : ''
-  }`;
+/**
+ * Whether two metas point to the same document, locale and status. Compared by identity, not by
+ * URL: the page URL and a rebuilt one can differ in param order and encoding. No status means the
+ * draft, as the API serves it: the page's Published tab is not the draft the modal shows.
+ */
+const isSameDocument = (a: DocumentMeta, b: DocumentMeta) =>
+  a.model === b.model &&
+  a.documentId === b.documentId &&
+  (a.params?.locale ?? null) === (b.params?.locale ?? null) &&
+  (a.params?.status ?? 'draft') === (b.params?.status ?? 'draft');
+
+const generateCreateUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
+  return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${getRelationQueryString(currentDocumentMeta, plugins)}`;
+};
+
+/**
+ * Where "Go to entry" leads from the modal: the edit view of the document, or null when the page
+ * already shows it, where closing the modal is enough.
+ */
+const getGoToEntryUrl = ({
+  currentDocumentMeta,
+  rootDocumentMeta,
+  isCreating,
+  plugins,
+}: {
+  currentDocumentMeta: DocumentMeta;
+  rootDocumentMeta: DocumentMeta;
+  isCreating: boolean;
+  plugins: PluginsQuery;
+}) => {
+  if (isCreating) {
+    return generateCreateUrl(currentDocumentMeta, plugins);
+  }
+
+  if (isSameDocument(currentDocumentMeta, rootDocumentMeta)) {
+    return null;
+  }
+
+  return getFullPageUrl(currentDocumentMeta, plugins);
 };
 
 /**
@@ -524,6 +573,7 @@ const prefillParentRelation = ({
 const RelationModal = ({ children }: { children: React.ReactNode }) => {
   const { formatMessage } = useIntl();
   const navigate = useNavigate();
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const state = useRelationModal('RelationModalForm', (state) => state.state);
   const dispatch = useRelationModal('RelationModalForm', (state) => state.dispatch);
   const currentDocumentMeta = useRelationModal(
@@ -631,15 +681,24 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
               </Flex>
               <IconButton
                 onClick={() => {
+                  const goToEntryUrl = getGoToEntryUrl({
+                    currentDocumentMeta,
+                    rootDocumentMeta,
+                    isCreating,
+                    plugins: query.plugins,
+                  });
+
+                  if (goToEntryUrl === null) {
+                    // The page already shows this document: close the modal as its close button does
+                    dispatch({ type: 'CLOSE_MODAL', payload: { shouldBypassConfirmation: false } });
+                    return;
+                  }
+
                   dispatch({
                     type: 'GO_FULL_PAGE',
                   });
                   if (!state.hasUnsavedChanges) {
-                    if (isCreating) {
-                      navigate(generateCreateUrl(currentDocumentMeta));
-                    } else {
-                      navigate(getFullPageUrl(currentDocumentMeta));
-                    }
+                    navigate(goToEntryUrl);
                   }
                 }}
                 variant="tertiary"
@@ -684,7 +743,7 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
  */
 const RelationModalBody = () => {
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const { formatMessage } = useIntl();
 
   const [triggerRefetchDocument] = useLazyGetDocumentQuery();
@@ -727,18 +786,17 @@ const RelationModalBody = () => {
   };
 
   const handleRedirection = () => {
-    const editViewUrl = `${pathname}${search}`;
-    const fullPageUrl = getFullPageUrl(currentDocumentMeta);
-    const isRootDocumentUrl = editViewUrl.includes(fullPageUrl);
+    const goToEntryUrl = getGoToEntryUrl({
+      currentDocumentMeta,
+      rootDocumentMeta,
+      isCreating,
+      plugins: query.plugins,
+    });
 
-    if (isRootDocumentUrl) {
+    if (goToEntryUrl === null) {
       handleCloseModal(true);
     } else {
-      if (isCreating) {
-        navigate(generateCreateUrl(currentDocumentMeta));
-      } else {
-        navigate(fullPageUrl);
-      }
+      navigate(goToEntryUrl);
     }
   };
 
@@ -797,7 +855,8 @@ const RelationModalTrigger = ({
   const dispatch = useRelationModal('ModalTrigger', (state) => state.dispatch);
   const relationOpenMode = useRelationModal('ModalTrigger', (state) => state.relationOpenMode);
 
-  const fullPageUrl = getFullPageUrl(relation);
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
+  const fullPageUrl = getFullPageUrl(relation, query.plugins);
 
   if (relationOpenMode === 'newTab') {
     return (
@@ -1059,6 +1118,8 @@ export {
   isAnyRelationModalOpen,
   getFullPageUrl,
   generateCreateUrl,
+  getGoToEntryUrl,
+  isSameDocument,
   prefillParentRelation,
   RelationModalFormBody,
 };

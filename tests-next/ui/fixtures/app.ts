@@ -1,9 +1,12 @@
-import { test as base, type TestInfo } from '@playwright/test';
+import { test as playwrightTest, type TestInfo } from '@playwright/test';
+import { extendPiwiFixtures } from '@piwitests/reporter';
 
 import {
   SQLITE,
+  SUITE_PORT_RANGE,
+  appPaths,
   appPort,
-  generateApp,
+  cloneApp,
   getInstanceFeatures,
   requireFeatures,
   resetDatabase,
@@ -19,8 +22,31 @@ import {
 
 import { ROLES, loginRoles, storageStatePath, type Role } from './auth';
 
-/** Generated and built once per run by setup/global-setup.ts. */
+/**
+ * The Piwi reporter alone tracks flaky tests (playwright.config.ts). Its capture fixtures wrap
+ * every page, locator and request, which slows each test, so they are a separate opt-in:
+ * PIWI_FIXTURES=true, and only when the reporter is active too. Same rule as the legacy
+ * tests/fixtures.ts.
+ */
+const piwiFixtures =
+  Boolean(process.env.PIWI_DASHBOARD_URL) && process.env.PIWI_FIXTURES?.toLowerCase() === 'true';
+
+const base: typeof playwrightTest = piwiFixtures
+  ? extendPiwiFixtures(playwrightTest)
+  : playwrightTest;
+
+/**
+ * The template app, generated, built and scaffolded once per run by setup/global-setup.ts. No
+ * server runs on it: each worker runs its own copy (`workerAppName`).
+ */
 export const UI_APP_NAME = 'ui';
+
+/**
+ * The app of a worker: a copy of the template (`ui-0`, `ui-1`…), with its own SQLite database,
+ * snapshot and uploads. Named after `parallelIndex`, which stays in [0, workers): a worker
+ * restarted after a failure reuses its slot's copy and port.
+ */
+export const workerAppName = (parallelIndex: number) => `${UI_APP_NAME}-${parallelIndex}`;
 
 /**
  * When the database goes back to the worker's snapshot (RFC D4):
@@ -45,8 +71,10 @@ export interface ResetOptions {
   resetScope: ResetScope;
   /**
    * EE features and future flags the tests need, for example
-   * `test.use({ requires: { ee: ['cms-content-releases'] } })`. A test fails when the instance
-   * lacks one: it never skips. Tag EE-only tests `@ee` so CE runs leave them out.
+   * `test.use({ requires: { ee: ['cms-content-releases'] } })`. When the instance lacks one, the
+   * check fails before the block's `beforeAll` runs and the run is red, never skipped. Without a
+   * `beforeAll`, each test fails. With one, Playwright fails the first test and reports the
+   * others as "did not run". Tag EE-only tests `@ee` so CE runs leave them out.
    */
   requires: Requirements;
 }
@@ -77,7 +105,7 @@ export interface AppWorkerFixtures {
 export interface ResetFixtures {
   /** Restores the snapshot before a test or hook, following `resetScope`. Automatic. */
   databaseReset: void;
-  /** Fails the test when the instance lacks one of `requires`. Automatic. */
+  /** Fails the test, and its hooks, when the instance lacks one of `requires`. Automatic. */
   requirementsCheck: void;
 }
 
@@ -100,15 +128,15 @@ export const test = base.extend<
 
   server: [
     async ({ serverMode }, use, workerInfo) => {
-      // One app and DB per run for now: two workers would start two servers on the same SQLite
-      // file, and both would run the migrations.
-      if (workerInfo.config.workers > 1) {
+      // playwright.config.ts caps the default; this catches a larger --workers.
+      if (workerInfo.config.workers > SUITE_PORT_RANGE) {
         throw new Error(
-          `The ui suite runs with one worker until each worker gets its own app (got --workers=${workerInfo.config.workers}).`
+          `The ui suite runs at most ${SUITE_PORT_RANGE} workers, one port each (got --workers=${workerInfo.config.workers}).`
         );
       }
 
-      const app = await generateApp({ name: UI_APP_NAME, overwrite: false });
+      // One app per worker: a server on its own SQLite file, snapshot and uploads.
+      const app = cloneApp(appPaths(UI_APP_NAME), workerAppName(workerInfo.parallelIndex));
       // A worker restarted after a failure must not start on the previous worker's data.
       await resetDatabase(app, SQLITE);
       const server = await startServer(app, {
@@ -177,11 +205,17 @@ export const test = base.extend<
       requireFeatures(features, requires);
       await use();
     },
-    { auto: true },
+    // Also before `beforeAll` and `afterAll` hooks, like `databaseReset`: a `beforeAll` that
+    // writes data for a feature must not run on an instance without it.
+    { auto: 'all-hooks-included' as unknown as true },
   ],
 
   databaseReset: [
     async ({ server, resetScope, databaseOwner }, use, testInfo) => {
+      // Each `--repeat-each` run of a file also starts here as a new file: Playwright runs each
+      // repeat index in its own worker, so `databaseOwner` starts empty. Two repeats can't share a
+      // worker (the worker loads the tests of one repeat index only). `reset-repeat.ui-test.ts`
+      // checks it.
       const newFile = databaseOwner.file !== testInfo.file;
       if (newFile || (resetScope === 'test' && currentHookType(testInfo) !== 'afterAll')) {
         await restoreDatabase(server);

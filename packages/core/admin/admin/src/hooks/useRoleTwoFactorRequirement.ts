@@ -1,3 +1,5 @@
+import * as React from 'react';
+
 import { useTypedSelector } from '../core/store/hooks';
 import { selectAdminPermissions } from '../selectors';
 import { useGetSecuritySettingsQuery } from '../services/securitySettings';
@@ -25,16 +27,21 @@ const useRoleTwoFactorRequirement = (): ((roleId: string | number) => boolean) |
     skip: !enabled || isLoadingRBAC || !canRead,
   });
 
-  if (!enabled || isLoadingRBAC || !canRead || !settings) {
-    return null;
-  }
+  const ready = enabled && !isLoadingRBAC && canRead;
 
-  const { mfa, mfaExemptRoles = [] } = settings;
+  // Stable between renders, so callers can memoize on it.
+  return React.useMemo(() => {
+    if (!ready || !settings) {
+      return null;
+    }
 
-  return (roleId) =>
-    !mfaExemptRoles.includes(String(roleId)) &&
-    (mfa.mode === 'required' ||
-      (mfa.mode === 'optional' && mfa.requiredRoles.includes(String(roleId))));
+    const { mfa, mfaExemptRoles = [] } = settings;
+
+    return (roleId: string | number) =>
+      !mfaExemptRoles.includes(String(roleId)) &&
+      (mfa.mode === 'required' ||
+        (mfa.mode === 'optional' && mfa.requiredRoles.includes(String(roleId))));
+  }, [ready, settings]);
 };
 
 export { useRoleTwoFactorRequirement };
