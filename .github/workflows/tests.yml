@@ -938,7 +938,7 @@ jobs:
   # tests are deleted, so they run on the same package filters as the legacy test jobs
   # (`backend`, `frontend`, like `typescript`), plus tests-next/** and `global` changes (CI
   # files, root package.json and its Playwright pin, yarn.lock). nx affected replaces these
-  # filters later (CMS-2242): the suites depend on @strapi/tests-shared, which depends on
+  # filters later: the suites depend on @strapi/tests-shared, which depends on
   # @strapi/strapi, so a change in a tested package triggers them.
   #
   # Editions (RFC D6, tests-next/README.md "Edition"): each suite runs in full as CE, plus an EE
