@@ -1,7 +1,10 @@
 import { createCommand } from 'commander';
 
+import { cleanupDistDirectory } from '../../../node/core/clean-dist';
+import { getTimer } from '../../../node/core/timer';
 import type { StrapiCommand } from '../../types';
 import { runAction } from '../../utils/helpers';
+import { createLogger } from '../../utils/logger';
 
 interface CmdOptions {
   debug?: boolean;
@@ -21,6 +24,14 @@ const action = async ({ debug, silent, verbose, outDir }: CmdOptions) => {
   const tsUtils = require('@strapi/typescript-utils');
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { createStrapi, compileStrapi } = require('@strapi/core');
+
+  // tsc keeps the output of deleted sources, and the app is loaded from that output: clean the
+  // dist dir first, as `strapi develop` does, so deleted config files and content types are gone
+  await cleanupDistDirectory({
+    distDir: await tsUtils.resolveOutDir(process.cwd()),
+    logger: createLogger({ silent, debug, timestamp: false }),
+    timer: getTimer(),
+  });
 
   const appContext = await compileStrapi({ ignoreDiagnostics: true });
   const app = await createStrapi(appContext).register();
