@@ -2,6 +2,14 @@
 import type { Core, Providers } from '@strapi/types';
 import type { File, Folder, UploadableFile, UploadInputFile } from '../types';
 import type { Controllers } from './controllers';
+import type adminFileController from '../controllers/admin-file';
+import type adminFolderController from '../controllers/admin-folder';
+import type adminFolderFileController from '../controllers/admin-folder-file';
+import type adminSettingsController from '../controllers/admin-settings';
+import type adminUploadController from '../controllers/admin-upload';
+import type contentApiController from '../controllers/content-api';
+import type contentApiFolderController from '../controllers/content-api-folder';
+import type viewConfigurationController from '../controllers/view-configuration';
 import type { UploadPluginProvider, UploadPluginProviderOf } from './provider';
 import type { AIMetadataJobRow, FileFormat, FolderStructureNode } from './services';
 
@@ -15,6 +23,37 @@ declare const file: UploadableFile;
 declare const fileRow: File;
 declare const fileFormat: FileFormat;
 declare const inputFile: UploadInputFile;
+
+// Each controller implements exactly the actions of its contract. The map check in
+// `../controllers/index.ts` catches missing actions only: imported objects escape the excess
+// property check.
+/* eslint-disable @typescript-eslint/no-unused-vars */
+type AdminFileActions = Core.Assert<
+  Core.SameNames<keyof typeof adminFileController, keyof Controllers['admin-file']>
+>;
+type AdminFolderActions = Core.Assert<
+  Core.SameNames<keyof typeof adminFolderController, keyof Controllers['admin-folder']>
+>;
+type AdminFolderFileActions = Core.Assert<
+  Core.SameNames<keyof typeof adminFolderFileController, keyof Controllers['admin-folder-file']>
+>;
+type AdminSettingsActions = Core.Assert<
+  Core.SameNames<keyof typeof adminSettingsController, keyof Controllers['admin-settings']>
+>;
+type AdminUploadActions = Core.Assert<
+  Core.SameNames<keyof typeof adminUploadController, keyof Controllers['admin-upload']>
+>;
+type ContentApiActions = Core.Assert<
+  Core.SameNames<keyof ReturnType<typeof contentApiController>, keyof Controllers['content-api']>
+>;
+type FolderActions = Core.Assert<
+  Core.SameNames<keyof ReturnType<typeof contentApiFolderController>, keyof Controllers['folder']>
+>;
+type ViewConfigurationActions = Core.Assert<
+  Core.SameNames<keyof typeof viewConfigurationController, keyof Controllers['view-configuration']>
+>;
+/* eslint-enable @typescript-eslint/no-unused-vars */
+
 declare const context: Parameters<Core.ControllerHandler>[0];
 declare const next: Parameters<Core.ControllerHandler>[1];
 
