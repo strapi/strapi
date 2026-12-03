@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { within } from '@testing-library/react';
 import { act, fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
@@ -775,6 +777,85 @@ describe('AssetsPage search', () => {
         );
       });
     });
+  });
+});
+
+describe('AssetsPage returning to a filtered list', () => {
+  const originalFuture = window.strapi.future;
+
+  beforeEach(() => {
+    window.strapi.future = { isEnabled: () => true };
+    respondWithFolders([]);
+  });
+
+  afterEach(() => {
+    window.strapi.future = originalFuture;
+  });
+
+  /** Unmounts and remounts the page against the same store, like leaving it and coming back. */
+  const PageToggle = () => {
+    const [isShown, setIsShown] = useState(true);
+
+    return (
+      <>
+        <button type="button" onClick={() => setIsShown((shown) => !shown)}>
+          Toggle page
+        </button>
+        {isShown && <AssetsPage />}
+      </>
+    );
+  };
+
+  /** Answers with `results` and counts the list requests (the folder count asks for pageSize=1). */
+  const captureListRequests = (results: File[]) => {
+    const requests: string[] = [];
+    server.use(
+      http.get('*/upload/files', ({ request }) => {
+        const { search } = new URL(request.url);
+
+        if (search.includes('pageSize=20')) {
+          requests.push(search);
+        }
+
+        return HttpResponse.json({
+          results,
+          pagination: { page: 1, pageSize: 20, pageCount: 1, total: results.length },
+        });
+      })
+    );
+    return requests;
+  };
+
+  const leaveAndReturn = async (user: ReturnType<typeof render>['user']) => {
+    await user.click(screen.getByRole('button', { name: 'Toggle page' }));
+    await user.click(screen.getByRole('button', { name: 'Toggle page' }));
+  };
+
+  it('asks the server again for a usage-filtered list', async () => {
+    captureListRequests([createAsset(1, 'unused.png')]);
+    const { user } = render(<PageToggle />, { initialEntries: ['/?filters=usage:is:unused'] });
+
+    expect(await screen.findByText('unused.png')).toBeInTheDocument();
+
+    // An entry saved meanwhile started using the asset.
+    const requests = captureListRequests([]);
+    await leaveAndReturn(user);
+
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText('unused.png')).not.toBeInTheDocument());
+  });
+
+  it('reuses the cached list for other filters', async () => {
+    captureListRequests([createAsset(1, 'picture.png')]);
+    const { user } = render(<PageToggle />, { initialEntries: ['/?filters=type:is:picture'] });
+
+    expect(await screen.findByText('picture.png')).toBeInTheDocument();
+
+    const requests = captureListRequests([createAsset(1, 'picture.png')]);
+    await leaveAndReturn(user);
+
+    expect(await screen.findByText('picture.png')).toBeInTheDocument();
+    expect(requests).toHaveLength(0);
   });
 });
 

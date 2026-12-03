@@ -229,6 +229,33 @@ describe('useInfiniteAssets', () => {
     expect(result.current.assets[PAGE_SIZE * 2].id).toBe(PAGE_SIZE * 2 + 1);
   });
 
+  it('refetches every loaded page on mount when asked to', () => {
+    const pages = [createMockPage(1, 3, 50), createMockPage(2, 3, 50)];
+    mockUseGetAssetsQuery.mockImplementation(({ page: p }: { page: number }) => pages[p - 1]);
+
+    let hookResult: ReturnType<typeof useInfiniteAssets>;
+    const ListWithSubscribers = () => {
+      hookResult = useInfiniteAssets({ refetchOnMount: true });
+
+      return hookResult.subscribers;
+    };
+
+    render(createElement(ListWithSubscribers));
+    // From here on, page 1 is requested only by its `PageSubscriber`.
+    mockUseGetAssetsQuery.mockClear();
+
+    act(() => {
+      hookResult.fetchNextPage();
+    });
+
+    for (const page of [1, 2]) {
+      expect(mockUseGetAssetsQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ page }),
+        expect.objectContaining({ refetchOnMountOrArgChange: true })
+      );
+    }
+  });
+
   it('hasNextPage is false when on last page', () => {
     // Single page of results — pageCount is 1, hook is on page 1
     const singlePage = createMockPage(1, 1, 10, 10);
