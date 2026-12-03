@@ -423,6 +423,7 @@ describe('Cloudinary provider', () => {
 
         await provider.replaceStream(newFile, oldFile, {
           public_id: 'assets/photo_123',
+          folder: 'assets/',
           type: 'upload',
           overwrite: true,
           invalidate: true,

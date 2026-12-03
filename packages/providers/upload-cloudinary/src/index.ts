@@ -163,7 +163,15 @@ const providerModule = {
         if (customConfig.public_id !== undefined && customConfig.public_id !== oldPublicId) {
           warnOverride('public_id', 'the asset keeps its public_id');
         }
-        if (customConfig.folder !== undefined) {
+        // The folder the asset is already in, from its public_id: a caller folder equal to it
+        // changes nothing.
+        const oldFolder = oldPublicId.includes('/')
+          ? oldPublicId.slice(0, oldPublicId.lastIndexOf('/'))
+          : '';
+        if (
+          customConfig.folder !== undefined &&
+          String(customConfig.folder).replace(/^\/+|\/+$/g, '') !== oldFolder
+        ) {
           warnOverride('folder', 'the asset stays in its folder');
         }
         if (oldType && customConfig.type !== undefined && customConfig.type !== oldType) {

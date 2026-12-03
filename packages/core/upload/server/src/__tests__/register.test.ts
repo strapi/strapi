@@ -428,7 +428,11 @@ describe('Upload plugin register', () => {
 
     test.each([
       ['delete', { upload: jest.fn() }, 'delete method'],
-      ['upload and uploadStream', { delete: jest.fn() }, 'upload'],
+      [
+        'upload and uploadStream',
+        { delete: jest.fn() },
+        "doesn't implement the uploadStream nor the upload method",
+      ],
     ])('a provider without %s fails register', async (_name, instance, message) => {
       await expect(registerWithProvider(instance)).rejects.toThrow(message);
     });
@@ -461,6 +465,16 @@ describe('Upload plugin register', () => {
       await provider.delete(file);
       expect(del).toHaveBeenCalledWith(instance, file, { fromDelete: true });
       await expect(provider.isPrivate()).resolves.toBe(true);
+    });
+
+    test('a provider-specific member set to undefined is absent', async () => {
+      const provider = await registerWithProvider({
+        upload: jest.fn(),
+        delete: jest.fn(),
+        helper: undefined,
+      });
+
+      expect(provider).not.toHaveProperty('helper');
     });
 
     test('optional contract methods the provider does not implement stay undefined', async () => {
