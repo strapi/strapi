@@ -1,16 +1,16 @@
 import { describe, expect, test } from 'vitest';
 
-import { createAppModule } from '../factories';
+import { defineApp } from '../define-app';
 
-describe('factories.createAppModule', () => {
+describe('defineApp', () => {
   test('returns the module it receives', () => {
     const app = { register() {}, bootstrap() {} };
 
-    expect(createAppModule(app)).toBe(app);
+    expect(defineApp(app)).toBe(app);
   });
 
   test('adds no key, so the src/index validation still sees only the lifecycles', () => {
-    const app = createAppModule({ bootstrap() {} });
+    const app = defineApp({ bootstrap() {} });
 
     expect(Reflect.ownKeys(app)).toEqual(['bootstrap']);
   });

@@ -1,18 +1,24 @@
 /**
- * Type-level regression tests for `factories.createAppModule`, compiled by `yarn test:ts`
+ * Type-level regression tests for `defineApp`, compiled by `yarn test:ts`
  * (tsc -p tsconfig.json) and excluded from the build. Each block must compile; `@ts-expect-error`
  * marks the modules that must keep failing.
  */
 import type { Core } from '@strapi/types';
 
-import { createAppModule } from '../factories';
+import { defineApp, factories } from '../index';
 
 type Assert<T extends true> = T;
 type IsEqual<Left, Right> =
   (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2 ? true : false;
 
+// `defineApp` is a root export of the package (`@strapi/strapi` re-exports it), not a factory.
+true satisfies Assert<IsEqual<'defineApp' extends keyof typeof factories ? true : false, false>>;
+true satisfies Assert<
+  IsEqual<'createAppModule' extends keyof typeof factories ? true : false, false>
+>;
+
 // The template: `{ strapi }` is typed without annotation in every lifecycle.
-export const app = createAppModule({
+export const app = defineApp({
   register({ strapi }) {
     true satisfies Assert<IsEqual<typeof strapi, Core.Strapi>>;
   },
@@ -28,13 +34,13 @@ export const app = createAppModule({
 true satisfies Assert<IsEqual<typeof app, Core.AppModule>>;
 
 // Every lifecycle is optional, and a lifecycle may answer a value: Strapi awaits and drops it.
-export const emptyApp = createAppModule({});
-export const valueApp = createAppModule({
+export const emptyApp = defineApp({});
+export const valueApp = defineApp({
   register: ({ strapi }) => strapi.config.get('server.host'),
 });
 
 // Entries written before the helper keep compiling: an explicit annotation, or no parameter.
-export const annotatedApp = createAppModule({
+export const annotatedApp = defineApp({
   register({ strapi }: { strapi: Core.Strapi }) {
     strapi.log.info('registered');
   },
@@ -47,26 +53,26 @@ export const plainApp = {
   bootstrap() {},
 } satisfies Core.AppModule;
 
-createAppModule(plainApp);
+defineApp(plainApp);
 
-createAppModule({
+defineApp({
   // @ts-expect-error `src/index` only has `register`, `bootstrap` and `destroy`: startup fails on other keys.
   routes: [],
 });
 
-createAppModule({
+defineApp({
   // @ts-expect-error a lifecycle is a function.
   bootstrap: true,
 });
 
-createAppModule({
+defineApp({
   // @ts-expect-error a lifecycle receives `{ strapi }`, not the instance itself.
   register(strapi: Core.Strapi) {
     strapi.log.info('registered');
   },
 });
 
-createAppModule({
+defineApp({
   register() {},
   bootstrap({ strapi }) {
     // @ts-expect-error Strapi calls each lifecycle detached from the module: `this` is undefined.

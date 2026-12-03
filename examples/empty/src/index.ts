@@ -1,6 +1,6 @@
-import { factories } from '@strapi/strapi';
+import { defineApp } from '@strapi/strapi';
 
-export default factories.createAppModule({
+export default defineApp({
   /**
    * An asynchronous register function that runs before
    * your application is initialized.

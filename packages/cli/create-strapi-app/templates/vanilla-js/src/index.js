@@ -1,8 +1,8 @@
 'use strict';
 
-const { factories } = require('@strapi/strapi');
+const { defineApp } = require('@strapi/strapi');
 
-module.exports = factories.createAppModule({
+module.exports = defineApp({
   /**
    * An asynchronous register function that runs before
    * your application is initialized.
