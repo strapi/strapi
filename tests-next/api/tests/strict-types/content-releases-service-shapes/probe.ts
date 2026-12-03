@@ -1,9 +1,11 @@
 /**
  * The content releases service calls an application makes, as it writes them with strict types. The
- * API test runs `probeContentReleasesServices` against a running instance and compares the shape of
- * each result with the type of the variable of the same name (`tests/api/utils/shapes.ts`). Each
- * result is a named `const`: the comparison reads its type by name. The services are registered only
- * when the license enables `cms-content-releases`, so the probe throws without them.
+ * server runs `probeContentReleasesServices` (a server script, `../utils/probe-script.ts`), and the
+ * API test compares the shape of each result with the type of the variable of the same name
+ * (`../utils/shapes.ts`). Each result is a named `const`: the comparison reads its type by name.
+ * Import types only: the server script cannot require files next to it. The services are
+ * registered only when the license enables `cms-content-releases`, so the probe throws without
+ * them.
  */
 import type {} from '@strapi/strapi/strict-types';
 import type { Core, Data, UID } from '@strapi/strapi';

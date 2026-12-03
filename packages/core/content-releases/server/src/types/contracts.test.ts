@@ -63,7 +63,7 @@ type CreatedAction = ActionRow & { release: Pick<Release, 'id'> };
 
 // The entry of a page row: the deep-populated document, its `locale` `null` when the content type
 // is not localized (`release-action.findPage` in the same API test, and the typed-vs-runtime
-// comparison of `content-releases-service-shapes.test.api.ts`).
+// comparison of `content-releases-service-shapes.api-test.ts`).
 type PageRowEntry = Modules.Documents.AnyDocument & {
   [key: string]: unknown;
 } & { locale?: string | null };
