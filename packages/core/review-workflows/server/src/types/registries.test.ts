@@ -1,6 +1,10 @@
 // Compile-only assertions. The server tsconfig includes this file; declaration builds exclude it.
 import type { Core } from '@strapi/types';
 import type { Controllers } from './controllers';
+import type assigneesController from '../controllers/assignees';
+import type stagesController from '../controllers/stages';
+import type workflowsController from '../controllers/workflows';
+import type { createHomepageController } from '../homepage/controllers/homepage';
 import type {
   AssigneesService,
   DocumentServiceMiddlewaresService,
@@ -15,6 +19,24 @@ import type {
   WorkflowWeeklyMetricsService,
   WorkflowsService,
 } from './services';
+
+// Each controller implements exactly the actions of its contract. The map check in
+// `../controllers/index.ts` catches missing actions only: imported objects escape the excess
+// property check.
+/* eslint-disable @typescript-eslint/no-unused-vars */
+type AssigneesActions = Core.Assert<
+  Core.SameNames<keyof typeof assigneesController, keyof Controllers['assignees']>
+>;
+type HomepageActions = Core.Assert<
+  Core.SameNames<keyof ReturnType<typeof createHomepageController>, keyof Controllers['homepage']>
+>;
+type StagesActions = Core.Assert<
+  Core.SameNames<keyof typeof stagesController, keyof Controllers['stages']>
+>;
+type WorkflowsActions = Core.Assert<
+  Core.SameNames<keyof typeof workflowsController, keyof Controllers['workflows']>
+>;
+/* eslint-enable @typescript-eslint/no-unused-vars */
 
 declare const context: Parameters<Core.ControllerHandler>[0];
 declare const next: Parameters<Core.ControllerHandler>[1];
