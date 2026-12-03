@@ -79,7 +79,7 @@ describe('useListFilters codec', () => {
       expect(parseFiltersParam('created:rangeis:2024-01-01..sometime')).toEqual([]);
     });
 
-    describe('asset badges', () => {
+    describe('usage badges', () => {
       const enabled = { isAssetUsageEnabled: true };
 
       it.each([
@@ -142,7 +142,7 @@ describe('useListFilters codec', () => {
       expect(parseFiltersParam(serializeFilters(filters))).toEqual(filters);
     });
 
-    it('round-trips asset badges', () => {
+    it('round-trips usage badges', () => {
       const filters: ListFilter[] = [
         { kind: 'usage', condition: 'isNot', value: 'notInUse' },
         { kind: 'type', condition: 'is', values: ['picture'] },
@@ -233,14 +233,14 @@ describe('useListFilters URL writes', () => {
   });
 });
 
-describe('useListFilters asset badges', () => {
+describe('useListFilters usage badges', () => {
   const originalFuture = window.strapi.future;
 
   afterEach(() => {
     window.strapi.future = originalFuture;
   });
 
-  it('reads an asset badge from the URL while the future flag is on', () => {
+  it('reads a usage badge from the URL while the future flag is on', () => {
     window.strapi.future = { isEnabled: () => true };
 
     const { result } = renderHook(() => useListFilters(), {
@@ -250,7 +250,7 @@ describe('useListFilters asset badges', () => {
     expect(result.current.filters).toEqual([{ kind: 'usage', condition: 'is', value: 'notInUse' }]);
   });
 
-  it('ignores an asset badge from the URL while the future flag is off', () => {
+  it('ignores a usage badge from the URL while the future flag is off', () => {
     const { result } = renderHook(() => useListFilters(), {
       initialEntries: ['/?filters=usage:is:unused'],
     });

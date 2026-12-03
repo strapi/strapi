@@ -161,7 +161,7 @@ interface FilterMenuProps {
  *
  * - Usage status → "Used" / "Unused" (single pick, `is` by default). The
  *   files endpoint rejects a second `isUsed` clause, so picking a value while
- *   an asset badge exists changes its value instead of adding a badge. Hidden
+ *   a usage badge exists changes its value instead of adding a badge. Hidden
  *   while the asset usage future flag is off.
  *
  * Closing behaviour follows how many values a field can hold: a date is one

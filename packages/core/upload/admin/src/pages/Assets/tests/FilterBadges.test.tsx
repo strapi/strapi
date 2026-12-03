@@ -175,7 +175,7 @@ describe('FilterBadges', () => {
     expect(await screen.findByTestId('date-range-calendar')).toBeInTheDocument();
   });
 
-  describe('asset usage badge', () => {
+  describe('usage badge', () => {
     beforeEach(() => {
       mockTrackUsage.mockClear();
     });
@@ -251,7 +251,7 @@ describe('FilterBadges', () => {
       expect(screen.getByText(RICH_TEXT_NOTE)).toBeInTheDocument();
     });
 
-    it('does not show the rich text note without an asset badge', () => {
+    it('does not show the rich text note without a usage badge', () => {
       render(
         <FilterBadges
           listFilters={makeListFilters([{ kind: 'type', condition: 'is', values: ['picture'] }])}

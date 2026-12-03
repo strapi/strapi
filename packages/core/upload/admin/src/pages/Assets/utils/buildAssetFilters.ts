@@ -157,7 +157,7 @@ const buildMimeClause = (filter: TypeFilter): QueryClause | null => {
 };
 
 /**
- * Whether an asset badge selects the assets in use. "is not Unused" means
+ * Whether a usage badge selects the assets in use. "is not Unused" means
  * "Used", so the condition and the value are combined.
  */
 export const selectsUsedAssets = (filter: UsageFilter): boolean =>
@@ -172,7 +172,7 @@ export interface BuiltFilters {
    * Whether the folders section can show at all. A type badge decides it by
    * evaluating "folder" like any other value: `is` shows folders only when
    * folder is selected; `is not` hides them only when folder is selected. An
-   * asset badge always hides them.
+   * usage badge always hides them.
    */
   showFolders: boolean;
   /**

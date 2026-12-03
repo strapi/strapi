@@ -23,7 +23,7 @@ import { useListQueryParams } from './useListQueryParams';
  *
  * Several badges for the same field are allowed, even contradictory ones —
  * everything is combined with AND; contradictions simply produce the filtered
- * empty state. The asset badge is the exception: the files endpoint rejects a
+ * empty state. The usage badge is the exception: the files endpoint rejects a
  * second `isUsed` clause, so only the last one is kept.
  */
 
@@ -200,7 +200,7 @@ const parseBadge = (raw: string, { isAssetUsageEnabled }: ParseOptions): ListFil
 
 interface ParseOptions {
   /**
-   * Without the future flag the server drops `isUsed`, and an asset badge
+   * Without the future flag the server drops `isUsed`, and a usage badge
    * would label an unfiltered list as filtered.
    */
   isAssetUsageEnabled: boolean;
