@@ -3,32 +3,23 @@ name: 'No-code E2E: heal'
 # Runs the generated ui specs, fixes the ones a UI change broke, and opens a Linear issue for the
 # others (possible regression, flaky test). See tests-next/ui/no-code-e2e/README.md.
 #
-# - After the Tests workflow fails on develop.
-# - On a PR of this repository, when the `no-code-e2e-heal` label is added (also how to try it
-#   before this file is on develop).
-# - By hand, on a branch.
+# PoC scope: only when the `no-code-e2e-heal` label is added to a PR of this repository that
+# changes a scenario (`.md`). Never on develop, another PR, a branch or by hand, to keep the token
+# use and the CI time where the PoC is tried.
 #
-# A fix goes to a new branch and a PR against the branch that was tested: never a direct push.
+# A fix goes to a new branch and a PR against the PR's branch: never a direct push.
 #
 # Secrets: NO_CODE_E2E_ANTHROPIC_API_KEY, NO_CODE_E2E_APP_PRIVATE_KEY, NO_CODE_E2E_LINEAR_API_KEY.
 # Variables: NO_CODE_E2E_APP_ID.
 
 on:
-  workflow_run:
-    workflows: ['Tests']
-    types: [completed]
-    branches: [develop]
   pull_request:
     types: [labeled]
-  workflow_dispatch:
-    inputs:
-      only:
-        description: 'Generated specs to check, space-separated (tests-next/ui/tests/generated/...). Empty: all of them.'
-        required: false
-        default: ''
+    paths:
+      - 'tests-next/ui/scenarios/**/*.md'
 
 concurrency:
-  group: no-code-e2e-heal-${{ github.event.workflow_run.head_branch || github.head_ref || github.ref_name }}
+  group: no-code-e2e-heal-${{ github.head_ref }}
   cancel-in-progress: false
 
 permissions:
@@ -37,15 +28,13 @@ permissions:
 env:
   CLAUDE_CODE_VERSION: '2.1.326'
   REPORT: test-apps/no-code-e2e/report.json
-  TARGET_BRANCH: ${{ github.event.workflow_run.head_branch || github.head_ref || github.ref_name }}
+  TARGET_BRANCH: ${{ github.head_ref }}
 
 jobs:
   heal:
     if: >-
-      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure') ||
-      (github.event_name == 'pull_request' && github.event.label.name == 'no-code-e2e-heal' &&
-       github.event.pull_request.head.repo.full_name == github.repository) ||
-      github.event_name == 'workflow_dispatch'
+      github.event.label.name == 'no-code-e2e-heal' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -57,8 +46,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The commit the Tests workflow ran on, or the PR's branch.
-          ref: ${{ github.event.workflow_run.head_sha || github.head_ref || github.ref_name }}
+          ref: ${{ github.head_ref }}
           # No credentials in .git/config: the agents write code that runs here.
           persist-credentials: false
           # The triage reads the recent commits under packages/.
@@ -90,11 +78,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.NO_CODE_E2E_ANTHROPIC_API_KEY }}
           NO_CODE_E2E_LINEAR_API_KEY: ${{ secrets.NO_CODE_E2E_LINEAR_API_KEY }}
-          ONLY: ${{ inputs.only }}
-        run: |
-          args=(--report "$REPORT")
-          for spec in $ONLY; do args+=(--only "$spec"); done
-          node tests-next/ui/no-code-e2e/scripts/heal.mjs "${args[@]}"
+        run: node tests-next/ui/no-code-e2e/scripts/heal.mjs --report "$REPORT"
 
       - name: Open a PR with the fixes
         if: ${{ !cancelled() }}
@@ -123,11 +107,9 @@ jobs:
         run: |
           [ -f "$REPORT" ] || exit 0
           node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$PR_NUMBER" ]; then
-            node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" --comment "$PR_NUMBER"
-            # The label triggers a run: removing it lets the next one trigger another.
-            gh pr edit "$PR_NUMBER" --remove-label no-code-e2e-heal || true
-          fi
+          node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" --comment "$PR_NUMBER"
+          # The label triggers a run: removing it lets the next one trigger another.
+          gh pr edit "$PR_NUMBER" --remove-label no-code-e2e-heal || true
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}

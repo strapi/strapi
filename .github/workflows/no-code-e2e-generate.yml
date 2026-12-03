@@ -4,6 +4,9 @@ name: 'No-code E2E: generate'
 # tests-next/ui/no-code-e2e/README.md). The scenarios become prompts run with secrets: only PRs
 # from branches of this repository run it, never forks or bots.
 #
+# PoC scope: only PRs that change a scenario (`.md`). No other PR, no branch, no manual run, to
+# keep the token use and the CI time where the PoC is tried.
+#
 # Secrets: NO_CODE_E2E_ANTHROPIC_API_KEY, NO_CODE_E2E_APP_PRIVATE_KEY.
 # Variables: NO_CODE_E2E_APP_ID (the strapi-no-code-e2e GitHub App: contents and pull requests
 # write, no workflows permission, no bypass of branch rules).
@@ -11,23 +14,13 @@ name: 'No-code E2E: generate'
 on:
   pull_request:
     paths:
-      - 'tests-next/ui/scenarios/**'
-  workflow_dispatch:
-    inputs:
-      only:
-        description: 'Scenario ids, space-separated. Empty: every scenario whose spec is missing or out of date.'
-        required: false
-        default: ''
-      model:
-        description: 'Generation model (haiku, sonnet, opus). Empty: the one of config.json.'
-        required: false
-        default: ''
+      - 'tests-next/ui/scenarios/**/*.md'
 
 # A new push cancels the run in progress, except the app's own push: its run is skipped anyway,
 # and sharing the group would cancel the run that pushed, during its last steps.
 concurrency:
   group: >-
-    no-code-e2e-generate-${{ github.head_ref || github.ref_name }}${{
+    no-code-e2e-generate-${{ github.head_ref }}${{
     endsWith(github.actor, '[bot]') && format('-bot-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
@@ -44,9 +37,8 @@ jobs:
   # a commit of the app itself (its specs, hashes up to date) stops here.
   plan:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       !endsWith(github.actor, '[bot]'))
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !endsWith(github.actor, '[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -54,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: ${{ github.head_ref }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
@@ -79,7 +71,7 @@ jobs:
       # with the app's token, passed only to its own git calls.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.head_ref || github.ref_name }}
+          ref: ${{ github.head_ref }}
           persist-credentials: false
 
       - name: Git identity of the app
@@ -110,14 +102,8 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.NO_CODE_E2E_ANTHROPIC_API_KEY }}
           NO_CODE_E2E_PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
-          NO_CODE_E2E_PUSH_BRANCH: ${{ github.head_ref || github.ref_name }}
-          ONLY: ${{ inputs.only }}
-          MODEL: ${{ inputs.model }}
-        run: |
-          args=(--report "$REPORT")
-          for id in $ONLY; do args+=(--only "$id"); done
-          if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
-          node tests-next/ui/no-code-e2e/scripts/generate.mjs "${args[@]}"
+          NO_CODE_E2E_PUSH_BRANCH: ${{ github.head_ref }}
+        run: node tests-next/ui/no-code-e2e/scripts/generate.mjs --report "$REPORT"
 
       - name: Report
         if: ${{ !cancelled() }}
@@ -127,9 +113,7 @@ jobs:
         run: |
           [ -f "$REPORT" ] || exit 0
           node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$PR_NUMBER" ]; then
-            node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" --comment "$PR_NUMBER"
-          fi
+          node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" --comment "$PR_NUMBER"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}

@@ -1,14 +1,16 @@
 name: 'No-code E2E: check'
 
-# Every PR that touches the ui suite: the scenarios are valid and each one has an up-to-date
-# generated spec, and no generated spec lost its scenario. Without a model and without secrets,
-# so it runs on forks too. It goes green once "No-code E2E: generate" has pushed the specs; make
-# it required to keep a scenario without its spec (refused, failed, from a fork) out of develop.
+# Every PR that changes a scenario (`.md`), forks included: the scenarios are valid and each one
+# has an up-to-date generated spec, and no generated spec lost its scenario. Without a model and
+# without secrets. It goes green once "No-code E2E: generate" has pushed the specs; make it
+# required to keep a scenario without its spec (refused, failed, from a fork) out of develop.
+#
+# PoC scope: only PRs that change a scenario, like the other no-code E2E workflows.
 
 on:
   pull_request:
     paths:
-      - 'tests-next/ui/**'
+      - 'tests-next/ui/scenarios/**/*.md'
 
 permissions:
   contents: read

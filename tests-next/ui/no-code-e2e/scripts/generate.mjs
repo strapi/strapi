@@ -117,7 +117,7 @@ const queue = wanted.slice(0, config.maxScenariosPerRun);
 if (wanted.length > queue.length) {
   const left = wanted.slice(queue.length).map((scenario) => scenario.meta.id);
   report.notes.push(
-    `${left.length} scenario(s) left for the next run (at most ${config.maxScenariosPerRun} per run): ${left.join(', ')}. Run the workflow again.`
+    `${left.length} scenario(s) left for the next run (at most ${config.maxScenariosPerRun} per run): ${left.join(', ')}. Re-run the job to generate them.`
   );
 }
 

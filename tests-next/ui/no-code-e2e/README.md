@@ -25,10 +25,13 @@ A run only looks at the files, so it is idempotent whatever triggered it.
 
 ## Workflows
 
+**PoC scope:** the three workflows only run on PRs that change a scenario
+(`tests-next/ui/scenarios/**/*.md`). Nothing runs on `develop`, on other PRs, on branches or by
+hand, to keep the token use and the CI time where the PoC is tried. Widening comes after.
+
 ### `No-code E2E: generate`
 
-On a PR of this repository that changes `tests-next/ui/scenarios/**` (never forks or bots), or by
-hand (`only`: scenario ids, `model`: another generation model).
+On a PR of this repository that changes a scenario (never forks or bots).
 
 1. `plan`: lints every scenario and lists what to do. Stops there when nothing is out of date,
    which is the case after the app's own push.
@@ -45,15 +48,15 @@ hand (`only`: scenario ids, `model`: another generation model).
 
 ### `No-code E2E: check`
 
-On every PR that touches `tests-next/ui/`, forks included, without a model or secrets: the
+On every PR that changes a scenario, forks included, without a model or secrets: the
 scenarios are valid, each has an up-to-date spec, and no spec lost its scenario. It is red until
 the generation has pushed the specs. Make it a required check to keep a scenario without its spec
 out of `develop`.
 
 ### `No-code E2E: heal`
 
-After the Tests workflow fails on `develop`, on a PR when the `no-code-e2e-heal` label is added,
-or by hand.
+When the `no-code-e2e-heal` label is added to a PR of this repository that changes a scenario.
+The label is removed at the end, so adding it again runs it again.
 
 1. Runs the generated specs. Each failing spec runs again: green means flaky (Linear issue).
 2. Triage (`models.triage`, read-only): `locator` (the UI moved), `assertion` (the behaviour
