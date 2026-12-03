@@ -12,14 +12,24 @@ export class Notifications {
     this.page = page;
   }
 
+  /**
+   * The region the notifications render in. Other live regions use the `status` role too, such as
+   * the Media Library's drag-and-drop announcements.
+   */
+  private get region(): Locator {
+    return this.page.getByRole('region', { name: 'Notifications' });
+  }
+
   /** A notification, by its text. */
-  get(text: string): Locator {
-    return this.page.getByRole('status').filter({ hasText: text });
+  get(text: string | RegExp): Locator {
+    return this.region.getByRole('status').filter({ hasText: text });
   }
 
   /** Waits for a notification and closes it. */
   async dismiss(text: string) {
-    const item = this.page.getByRole('listitem').filter({ has: this.get(text) });
+    const item = this.region
+      .getByRole('listitem')
+      .filter({ has: this.page.getByRole('status').filter({ hasText: text }) });
     await expect(item).toBeVisible();
     await item.getByRole('button', { name: 'Close' }).click();
     await expect(item).toBeHidden();

@@ -74,6 +74,9 @@ export default defineConfig<AppOptions>({
         ...piwiReporter,
       ]
     : [['list'], ...piwiReporter],
+  // CI keeps no browser to replay a failure in: a trace of each failed test lands in the HTML
+  // report, which the workflow uploads.
+  use: { trace: 'retain-on-failure' },
   globalSetup: './setup/global-setup.ts',
   // One app and DB per worker (fixtures/app.ts). Files run in parallel, the tests of a file in
   // order in one worker (the `file` reset scope needs it), and `--shard` splits by file.
