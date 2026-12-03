@@ -9,6 +9,7 @@ and the folder is renamed `/tests` at the cutover.
 | `ui/`     | `@strapi/tests-e2e`    | Playwright, `*.ui-test.ts`                                              |
 | `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts` ([helpers](api/README.md))                      |
 | `cli/`    | `@strapi/tests-cli`    | Vitest, `*.cli-test.ts`                                                 |
+| `types/`  | `@strapi/tests-types`  | node:test and the TypeScript compiler API, no app ([run](#type-checks)) |
 
 ## Run
 
@@ -66,6 +67,15 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   Strapi rejects the license and boots as CE, the run fails instead of testing CE. A CE run
   removes any license from the app env. See [Edition](#edition).
 - **Windows** is not supported yet: stopping a server signals its process group.
+
+## Type checks
+
+`types/` checks what an application sees of the published types. It boots no app: each check
+compiles programs against the built packages with the TypeScript compiler API, so build first.
+
+| Folder               | Checks                                                                                                               | Run                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `strict-off-parity/` | With strict types off, type generation and the types of `@strapi/strapi` and `@strapi/types` equal the merge base's. | `yarn workspace @strapi/tests-types test:strict-off --build-base` (`run.cjs`) |
 
 ## Postgres and MySQL
 

@@ -9743,7 +9743,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/admin@npm:5.65.0, @strapi/admin@workspace:packages/core/admin":
+"@strapi/admin@npm:5.65.0, @strapi/admin@workspace:*, @strapi/admin@workspace:packages/core/admin":
   version: 0.0.0-use.local
   resolution: "@strapi/admin@workspace:packages/core/admin"
   dependencies:
@@ -9893,7 +9893,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/content-manager@npm:5.65.0, @strapi/content-manager@workspace:packages/core/content-manager":
+"@strapi/content-manager@npm:5.65.0, @strapi/content-manager@workspace:*, @strapi/content-manager@workspace:packages/core/content-manager":
   version: 0.0.0-use.local
   resolution: "@strapi/content-manager@workspace:packages/core/content-manager"
   dependencies:
@@ -10013,7 +10013,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/content-type-builder@npm:5.65.0, @strapi/content-type-builder@workspace:packages/core/content-type-builder":
+"@strapi/content-type-builder@npm:5.65.0, @strapi/content-type-builder@workspace:*, @strapi/content-type-builder@workspace:packages/core/content-type-builder":
   version: 0.0.0-use.local
   resolution: "@strapi/content-type-builder@workspace:packages/core/content-type-builder"
   dependencies:
@@ -10282,7 +10282,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@strapi/email@npm:5.65.0, @strapi/email@workspace:packages/core/email":
+"@strapi/email@npm:5.65.0, @strapi/email@workspace:*, @strapi/email@workspace:packages/core/email":
   version: 0.0.0-use.local
   resolution: "@strapi/email@workspace:packages/core/email"
   dependencies:
@@ -10385,7 +10385,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/i18n@npm:5.65.0, @strapi/i18n@workspace:packages/plugins/i18n":
+"@strapi/i18n@npm:5.65.0, @strapi/i18n@workspace:*, @strapi/i18n@workspace:packages/plugins/i18n":
   version: 0.0.0-use.local
   resolution: "@strapi/i18n@workspace:packages/plugins/i18n"
   dependencies:
@@ -10840,7 +10840,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/review-workflows@npm:5.65.0, @strapi/review-workflows@workspace:packages/core/review-workflows":
+"@strapi/review-workflows@npm:5.65.0, @strapi/review-workflows@workspace:*, @strapi/review-workflows@workspace:packages/core/review-workflows":
   version: 0.0.0-use.local
   resolution: "@strapi/review-workflows@workspace:packages/core/review-workflows"
   dependencies:
@@ -11046,6 +11046,28 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@strapi/tests-types@workspace:tests-next/types":
+  version: 0.0.0-use.local
+  resolution: "@strapi/tests-types@workspace:tests-next/types"
+  dependencies:
+    "@strapi/admin": "workspace:*"
+    "@strapi/content-manager": "workspace:*"
+    "@strapi/content-releases": "workspace:*"
+    "@strapi/content-type-builder": "workspace:*"
+    "@strapi/email": "workspace:*"
+    "@strapi/i18n": "workspace:*"
+    "@strapi/plugin-documentation": "workspace:*"
+    "@strapi/plugin-graphql": "workspace:*"
+    "@strapi/plugin-sentry": "workspace:*"
+    "@strapi/review-workflows": "workspace:*"
+    "@strapi/strapi": "workspace:*"
+    "@strapi/upload": "workspace:*"
+    "@types/node": "npm:22.20.0"
+    eslint-config-custom: "workspace:*"
+    typescript: "npm:5.9.3"
+  languageName: unknown
+  linkType: soft
+
 "@strapi/types@npm:5.65.0, @strapi/types@workspace:*, @strapi/types@workspace:packages/core/types":
   version: 0.0.0-use.local
   resolution: "@strapi/types@workspace:packages/core/types"
@@ -11177,7 +11199,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/upload@npm:5.65.0, @strapi/upload@workspace:packages/core/upload":
+"@strapi/upload@npm:5.65.0, @strapi/upload@workspace:*, @strapi/upload@workspace:packages/core/upload":
   version: 0.0.0-use.local
   resolution: "@strapi/upload@workspace:packages/core/upload"
   dependencies:

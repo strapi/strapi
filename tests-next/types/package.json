@@ -1,0 +1,36 @@
+{
+  "name": "@strapi/tests-types",
+  "private": true,
+  "description": "Type-level checks of the published packages, run with node:test and the TypeScript compiler API.",
+  "scripts": {
+    "lint": "run -T eslint . --max-warnings=0",
+    "test:strict-off": "node strict-off-parity/run.cjs"
+  },
+  "devDependencies": {
+    "@strapi/admin": "workspace:*",
+    "@strapi/content-manager": "workspace:*",
+    "@strapi/content-releases": "workspace:*",
+    "@strapi/content-type-builder": "workspace:*",
+    "@strapi/email": "workspace:*",
+    "@strapi/i18n": "workspace:*",
+    "@strapi/plugin-documentation": "workspace:*",
+    "@strapi/plugin-graphql": "workspace:*",
+    "@strapi/plugin-sentry": "workspace:*",
+    "@strapi/review-workflows": "workspace:*",
+    "@strapi/strapi": "workspace:*",
+    "@strapi/upload": "workspace:*",
+    "@types/node": "22.20.0",
+    "eslint-config-custom": "workspace:*",
+    "typescript": "5.9.3"
+  },
+  "nx": {
+    "targets": {
+      "lint": {
+        "inputs": [
+          "{projectRoot}/**/*.cjs",
+          "default"
+        ]
+      }
+    }
+  }
+}
