@@ -36,6 +36,20 @@ export class Navigation {
       .getByRole('link', { name, exact: true });
   }
 
+  /**
+   * The button of the logged-in user, at the bottom of the main navigation, by the user's full
+   * name (`Admin Tests`). Its accessible name starts with the user's initials.
+   */
+  userButton(fullName: string) {
+    return this.page.getByRole('navigation').getByRole('button', { name: fullName });
+  }
+
+  /** Opens the user menu and picks one of its items: `Profile settings`, `Log out`. */
+  async openUserMenuItem(fullName: string, item: string) {
+    await this.userButton(fullName).click();
+    await this.page.getByRole('menuitem', { name: item, exact: true }).click();
+  }
+
   /** Opens a content type in the Content Manager from the menus, the way a user does. */
   async openContentManager(displayName: string) {
     await this.mainLink('Content Manager').click();

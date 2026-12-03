@@ -1012,6 +1012,17 @@ describe('useInfiniteAssets — assets uploaded during the batch', () => {
     expect(result.current.assets).toHaveLength(PAGE_SIZE);
   });
 
+  it('leaves the list alone while a plugin toolbar filter is active', () => {
+    mockUseGetAssetsQuery.mockReturnValue(createMockPage(1, 1, 20));
+    mockCompletedUploads = [justUploaded()];
+
+    const { result } = renderHook(() =>
+      useInfiniteAssets({ plugins: { spaces: { space: 'france' } } })
+    );
+
+    expect(result.current.assets).toHaveLength(PAGE_SIZE);
+  });
+
   it('ignores an upload that landed in another folder', () => {
     mockUseGetAssetsQuery.mockReturnValue(createMockPage(1, 1, 20));
     mockCompletedUploads = [justUploaded({ folder: 42 })];

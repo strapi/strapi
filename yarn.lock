@@ -10165,7 +10165,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/data-transfer@npm:5.65.0, @strapi/data-transfer@workspace:packages/core/data-transfer":
+"@strapi/data-transfer@npm:5.65.0, @strapi/data-transfer@workspace:*, @strapi/data-transfer@workspace:packages/core/data-transfer":
   version: 0.0.0-use.local
   resolution: "@strapi/data-transfer@workspace:packages/core/data-transfer"
   dependencies:
@@ -10985,6 +10985,7 @@ __metadata:
   dependencies:
     "@sinonjs/fake-timers": "npm:10.0.2"
     "@strapi/content-releases": "workspace:*"
+    "@strapi/data-transfer": "workspace:*"
     "@strapi/database": "workspace:*"
     "@strapi/tests-shared": "workspace:*"
     "@strapi/types": "workspace:*"

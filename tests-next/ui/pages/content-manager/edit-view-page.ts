@@ -304,4 +304,45 @@ export class EditViewPage {
     await new ConfirmDialog(this.page).confirm();
     await new Notifications(this.page).dismiss('Deleted document');
   }
+
+  /** An enumeration field of the entry, by its label. */
+  enumField(label: string): Locator {
+    return this.page.getByRole('combobox', { name: label, exact: true });
+  }
+
+  /** Picks a value in an enumeration field: `selectEnum('personality', 'playful')`. */
+  async selectEnum(label: string, value: string) {
+    await this.enumField(label).click();
+    await this.page.getByRole('option', { name: value, exact: true }).click();
+  }
+
+  /** The `There are validation errors in your document` notification of a failed save or publish. */
+  get validationErrors(): Locator {
+    return this.page.getByRole('alert').filter({ hasText: 'There are validation errors' });
+  }
+
+  /**
+   * Adds an empty entry to a repeatable component, by the component's attribute name:
+   * `addRepeatableEntry('links')`. Its first entry comes from the `No entry yet. Click to add
+   * one.` button, a name every empty component field shares and nothing in the accessibility
+   * tree ties to its field: this is the one CSS selector of the page, the button next to the
+   * field's label (`links (0)`). On a collection type the button opens a menu:
+   * an empty entry, or a copy of an existing one.
+   */
+  async addRepeatableEntry(name: string) {
+    const label = this.page
+      .locator(':scope > div label')
+      .filter({ hasText: new RegExp(`^${name}\\s\\(\\d+\\)$`) });
+    await this.page.locator('div').filter({ has: label }).locator(':scope > button').click();
+    // Named `Empty entry Start with blank fields`.
+    await this.page.getByRole('menuitem', { name: 'Empty entry' }).click();
+  }
+
+  /**
+   * A tab of a draft-and-publish entry: its `Draft` version or its `Published` one. The tabs are
+   * named in lower case (`published`), hence no `exact`.
+   */
+  tab(name: 'Draft' | 'Published'): Locator {
+    return this.page.getByRole('tab', { name });
+  }
 }
