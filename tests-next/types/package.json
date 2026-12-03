@@ -4,6 +4,9 @@
   "description": "Type-level checks of the published packages, run with node:test and the TypeScript compiler API.",
   "scripts": {
     "lint": "run -T eslint . --max-warnings=0",
+    "test": "yarn test:registries && yarn test:contract-any",
+    "test:contract-any": "node --test contract-any/check.test.cjs && node contract-any/check.cjs",
+    "test:registries": "node --test registries/consumer.test.cjs",
     "test:strict-off": "node strict-off-parity/run.cjs"
   },
   "devDependencies": {
@@ -11,24 +14,32 @@
     "@strapi/content-manager": "workspace:*",
     "@strapi/content-releases": "workspace:*",
     "@strapi/content-type-builder": "workspace:*",
+    "@strapi/core": "workspace:*",
     "@strapi/email": "workspace:*",
     "@strapi/i18n": "workspace:*",
     "@strapi/plugin-documentation": "workspace:*",
     "@strapi/plugin-graphql": "workspace:*",
     "@strapi/plugin-sentry": "workspace:*",
+    "@strapi/plugin-users-permissions": "workspace:*",
+    "@strapi/provider-upload-aws-s3": "workspace:*",
+    "@strapi/provider-upload-cloudinary": "workspace:*",
+    "@strapi/provider-upload-local": "workspace:*",
     "@strapi/review-workflows": "workspace:*",
     "@strapi/strapi": "workspace:*",
+    "@strapi/types": "workspace:*",
+    "@strapi/typescript-utils": "workspace:*",
     "@strapi/upload": "workspace:*",
     "@types/node": "22.20.0",
     "eslint-config-custom": "workspace:*",
+    "prettier": "3.9.9",
     "typescript": "5.9.3"
   },
   "nx": {
     "targets": {
       "lint": {
         "inputs": [
-          "{projectRoot}/**/*.cjs",
-          "default"
+          "default",
+          "{workspaceRoot}/packages/utils/eslint-config-custom/**/*"
         ]
       }
     }

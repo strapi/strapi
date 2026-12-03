@@ -10075,7 +10075,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/core@npm:5.65.0, @strapi/core@workspace:packages/core/core":
+"@strapi/core@npm:5.65.0, @strapi/core@workspace:*, @strapi/core@workspace:packages/core/core":
   version: 0.0.0-use.local
   resolution: "@strapi/core@workspace:packages/core/core"
   dependencies:
@@ -10824,7 +10824,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/provider-upload-local@npm:5.65.0, @strapi/provider-upload-local@workspace:packages/providers/upload-local":
+"@strapi/provider-upload-local@npm:5.65.0, @strapi/provider-upload-local@workspace:*, @strapi/provider-upload-local@workspace:packages/providers/upload-local":
   version: 0.0.0-use.local
   resolution: "@strapi/provider-upload-local@workspace:packages/providers/upload-local"
   dependencies:
@@ -11054,16 +11054,24 @@ __metadata:
     "@strapi/content-manager": "workspace:*"
     "@strapi/content-releases": "workspace:*"
     "@strapi/content-type-builder": "workspace:*"
+    "@strapi/core": "workspace:*"
     "@strapi/email": "workspace:*"
     "@strapi/i18n": "workspace:*"
     "@strapi/plugin-documentation": "workspace:*"
     "@strapi/plugin-graphql": "workspace:*"
     "@strapi/plugin-sentry": "workspace:*"
+    "@strapi/plugin-users-permissions": "workspace:*"
+    "@strapi/provider-upload-aws-s3": "workspace:*"
+    "@strapi/provider-upload-cloudinary": "workspace:*"
+    "@strapi/provider-upload-local": "workspace:*"
     "@strapi/review-workflows": "workspace:*"
     "@strapi/strapi": "workspace:*"
+    "@strapi/types": "workspace:*"
+    "@strapi/typescript-utils": "workspace:*"
     "@strapi/upload": "workspace:*"
     "@types/node": "npm:22.20.0"
     eslint-config-custom: "workspace:*"
+    prettier: "npm:3.9.9"
     typescript: "npm:5.9.3"
   languageName: unknown
   linkType: soft
@@ -11111,7 +11119,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/typescript-utils@npm:5.65.0, @strapi/typescript-utils@workspace:packages/utils/typescript":
+"@strapi/typescript-utils@npm:5.65.0, @strapi/typescript-utils@workspace:*, @strapi/typescript-utils@workspace:packages/utils/typescript":
   version: 0.0.0-use.local
   resolution: "@strapi/typescript-utils@workspace:packages/utils/typescript"
   dependencies:
