@@ -9,6 +9,7 @@ import { useStrapiApp } from '../../features/StrapiApp';
 import { useIsDesktop } from '../../hooks/useMediaQuery';
 
 import { NavLink } from './NavLink';
+import { PluginErrorBoundary } from './PluginErrorBoundary';
 
 import type { MainNavMenuArgs } from '../../core/apis/MainNav';
 
@@ -37,11 +38,11 @@ interface NavMenuProps {
   showLabel: boolean;
 }
 
-const NavMenu = ({ menu: { Component }, showLabel }: NavMenuProps) => {
+const NavMenu = ({ menu: { id, Component }, showLabel }: NavMenuProps) => {
   // The box keeps the plugin component to the size of the trigger, like the profile menu's, and
   // clips anything larger. It is 4px larger on each side for the focus ring, and the tooltip and
   // menu render outside it. Its content is centred, as a read-only value is shorter than the
-  // trigger. Without content, it takes no space.
+  // trigger. Without content, it takes no space, as when the component fails and is hidden.
   return (
     <div
       className={cn(
@@ -49,7 +50,9 @@ const NavMenu = ({ menu: { Component }, showLabel }: NavMenuProps) => {
         showLabel ? 'h-12 self-stretch [contain:inline-size]' : 'size-12 justify-center'
       )}
     >
-      <Component showLabel={showLabel} />
+      <PluginErrorBoundary name={`menu "${id}"`}>
+        <Component showLabel={showLabel} />
+      </PluginErrorBoundary>
     </div>
   );
 };
