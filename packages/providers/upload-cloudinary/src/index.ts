@@ -25,6 +25,17 @@ interface File {
   buffer?: Buffer;
 }
 
+// The Cloudinary resource type a file of this mime type gets: audio is stored as `video`.
+const getResourceKind = (mime: string | undefined) => {
+  if (mime?.startsWith('image/')) {
+    return 'image';
+  }
+  if (mime?.startsWith('video/') || mime?.startsWith('audio/')) {
+    return 'video';
+  }
+  return 'raw';
+};
+
 const providerModule = {
   init(options: ConfigOptions) {
     cloudinary.config(options);
@@ -128,15 +139,19 @@ const providerModule = {
     const replace = async (
       newFile: File,
       oldFile: File,
-      customConfig: Partial<UploadApiOptions> = {}
+      options: Partial<UploadApiOptions> | null = {}
     ): Promise<void> => {
+      // A `null` options argument counts as no options.
+      const customConfig = options ?? {};
       const {
         public_id: oldPublicId,
         resource_type: oldResourceType,
         type: oldType,
       } = oldFile.provider_metadata ?? {};
-      // Rows stored before `type` was recorded were uploaded with Cloudinary's default.
-      const oldDeliveryType = (oldType || 'upload') as string;
+      // Rows stored before `type` was recorded have none. Their asset was most likely uploaded with
+      // the same options as this replace, so assume the caller's type, else Cloudinary's default.
+      const assumedType = (oldType || customConfig.type) as string | undefined;
+      const oldDeliveryType = assumedType || 'upload';
 
       // The upload plugin keeps the hash on a replace, so an old asset stored at the hash, at the
       // root or in a folder, can be overwritten where it is.
@@ -151,7 +166,7 @@ const providerModule = {
         if (customConfig.folder !== undefined) {
           warnOverride('folder', 'the asset stays in its folder');
         }
-        if (customConfig.type !== undefined && customConfig.type !== oldDeliveryType) {
+        if (oldType && customConfig.type !== undefined && customConfig.type !== oldType) {
           warnOverride('type', 'the asset keeps its delivery type');
         }
         if (customConfig.overwrite === false) {
@@ -161,12 +176,17 @@ const providerModule = {
           warnOverride('invalidate', 'a replace invalidates the CDN cache');
         }
 
-        // `resource_type` stays `auto`: a file of another type, such as a video over an image,
-        // makes a separate asset under the same public_id, and the old one is destroyed below.
+        // The stored `resource_type` is kept when the new file is of the same kind, so an asset
+        // stored as `raw` (such as a PDF) is not re-detected as an image. A file of another kind,
+        // such as a video over an image, stays on `auto`: it makes a separate asset under the same
+        // public_id, and the old one is destroyed below.
+        const keepResourceType =
+          typeof oldResourceType === 'string' && getResourceKind(newFile.mime) === oldResourceType;
         await upload(newFile, customConfig, {
           public_id: oldPublicId,
           folder: undefined,
           type: oldDeliveryType,
+          ...(keepResourceType ? { resource_type: oldResourceType } : {}),
           overwrite: true,
           invalidate: true,
         });
@@ -192,7 +212,7 @@ const providerModule = {
         try {
           await cloudinary.uploader.destroy(`${oldPublicId}`, {
             resource_type: oldAssetResourceType,
-            ...(oldType ? { type: oldType as string } : {}),
+            ...(assumedType ? { type: assumedType } : {}),
             invalidate: true,
           });
         } catch (error) {
@@ -211,10 +231,14 @@ const providerModule = {
       upload(file: File, customConfig = {}) {
         return upload(file, customConfig);
       },
-      replaceStream(newFile: File, oldFile: File, customConfig = {}) {
+      replaceStream(
+        newFile: File,
+        oldFile: File,
+        customConfig: Partial<UploadApiOptions> | null = {}
+      ) {
         return replace(newFile, oldFile, customConfig);
       },
-      replace(newFile: File, oldFile: File, customConfig = {}) {
+      replace(newFile: File, oldFile: File, customConfig: Partial<UploadApiOptions> | null = {}) {
         return replace(newFile, oldFile, customConfig);
       },
       async delete(file: File, customConfig = {}) {

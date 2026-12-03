@@ -143,7 +143,8 @@ const REPLACE_METHODS = ['replace', 'replaceStream'];
 
 /**
  * Wraps each method of the provider in an async function whose options argument defaults to
- * `actionOptions[methodName]`: the second argument, or the third for `replace` and `replaceStream`.
+ * `actionOptions[methodName]`: the second argument, or the third for `replace` and `replaceStream`,
+ * where a `null` argument or entry also counts as missing.
  * Arguments after the options are forwarded as is. A member that is not a function is dropped, so
  * an `undefined` member counts as missing and the base provider defaults apply.
  */
@@ -165,8 +166,10 @@ const wrapWithActionOptions = (
     methodNames.map((name) => [
       name,
       REPLACE_METHODS.includes(name)
-        ? async (newFile: File, oldFile: File, options = actionOptions[name], ...rest: unknown[]) =>
-            call(name, [newFile, oldFile, options, ...rest])
+        ? // A `null` entry, such as one from `env.json()`, counts as missing: the base branch never
+          // passed replace options, so a `null` there must not reach the provider.
+          async (newFile: File, oldFile: File, options?: unknown, ...rest: unknown[]) =>
+            call(name, [newFile, oldFile, options ?? actionOptions[name] ?? undefined, ...rest])
         : async (file: File, options = actionOptions[name], ...rest: unknown[]) =>
             call(name, [file, options, ...rest]),
     ])

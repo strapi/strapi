@@ -384,6 +384,22 @@ describe('Upload plugin register', () => {
       }
     );
 
+    test.each(['replace', 'replaceStream'])(
+      '%s treats a null actionOptions entry or argument as missing',
+      async (name) => {
+        const method = jest.fn();
+        const instance = { upload: jest.fn(), delete: jest.fn(), [name]: method };
+
+        const nullEntry = await registerWithProvider(instance, { [name]: null });
+        await nullEntry[name](file, oldFile);
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, undefined);
+
+        const withEntry = await registerWithProvider(instance, { [name]: { fromConfig: true } });
+        await withEntry[name](file, oldFile, null);
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, { fromConfig: true });
+      }
+    );
+
     test('isPrivate() is wrapped like the other methods', async () => {
       const isPrivate = jest.fn().mockReturnValue(true);
       const instance = { upload: jest.fn(), delete: jest.fn(), isPrivate };
