@@ -30,6 +30,8 @@ export * from './components/ContentBox';
 export * from './components/SubNav';
 export * from './components/GradientBadge';
 export { SettingsListToolbarSelect as unstable_SettingsListToolbarSelect } from './components/SettingsListToolbarFilters';
+/** @internal */
+export { SettingsListToolbarFilters } from './components/SettingsListToolbarFilters';
 
 /** @internal */
 export { tours } from './components/GuidedTour/Tours';
@@ -83,6 +85,8 @@ export {
   useScopedPersistentState,
   usePersistentStateScope,
 } from './hooks/usePersistentState';
+/** @internal */
+export { useSettingsListPluginParams } from './hooks/useSettingsListExtensions';
 export { useAdminUsers } from './services/users';
 export { useGetCountDocumentsQuery } from './services/homepage';
 
@@ -117,6 +121,11 @@ export type {
 } from '../../shared/contracts/shared';
 export type { RBACContext, RBACMiddleware } from './core/apis/rbac';
 export type { WidgetWithUID as WidgetType, WidgetArgs } from './core/apis/Widgets';
+export type {
+  FormFieldsArgs as unstable_FormFieldsArgs,
+  FormFieldsForm as unstable_FormFieldsForm,
+  FormFieldsProps as unstable_FormFieldsProps,
+} from './core/apis/FormFields';
 
 /**
  * Utils

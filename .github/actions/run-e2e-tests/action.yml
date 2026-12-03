@@ -15,7 +15,7 @@ inputs:
     description: 'Serve the previous Media Library instead of the current one. Only the dedicated legacy job sets this.'
     default: 'false'
   mediaLibrarySuite:
-    description: 'Which Media Library specs to run: current, legacy, or neither. Only the dedicated jobs set this, so the shared matrix is unaffected by either suite.'
+    description: 'Set to legacy to run the legacy Media Library specs. Only the dedicated legacy job sets this, so the shared matrix skips the domain.'
     default: ''
 runs:
   using: 'composite'

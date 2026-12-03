@@ -35,13 +35,22 @@ describe('selectRunnableDomains', () => {
     expect(runnable).toEqual(['admin', 'content-manager', 'content-releases', 'review-workflows']);
   });
 
-  test.each(['current', 'legacy'])('a %s media library job runs the media library', (suite) => {
+  test('the legacy media library job runs the media library', () => {
     const { runnable } = selectRunnableDomains(['media-library'], {
       isCE: true,
-      mediaLibrarySuite: suite,
+      mediaLibrarySuite: 'legacy',
     });
 
     expect(runnable).toEqual(['media-library']);
+  });
+
+  test('the former current media library suite no longer runs the media library', () => {
+    const { runnable } = selectRunnableDomains(['media-library'], {
+      isCE: true,
+      mediaLibrarySuite: 'current',
+    });
+
+    expect(runnable).toEqual([]);
   });
 });
 
@@ -64,7 +73,7 @@ describe('the gated domains', () => {
   test.each(specsOf(MEDIA_LIBRARY_DOMAIN))(
     'media-library/$file only runs with E2E_MEDIA_LIBRARY',
     ({ source }) => {
-      expect(source).toContain('describeOnCondition(process.env.E2E_MEDIA_LIBRARY ===');
+      expect(source).toContain("describeOnCondition(process.env.E2E_MEDIA_LIBRARY === 'legacy')");
       expect(source).not.toMatch(UNGATED_BLOCK);
     }
   );

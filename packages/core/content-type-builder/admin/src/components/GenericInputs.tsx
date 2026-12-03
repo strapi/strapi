@@ -30,7 +30,7 @@ import { type MessageDescriptor, type PrimitiveType, useIntl } from 'react-intl'
 import { parseDateValue } from '../utils/parseDateValue';
 import { handleTimeChange, handleTimeChangeEvent } from '../utils/timeFormat';
 
-import type { Schema } from '@strapi/types';
+import type { Schema, Struct } from '@strapi/types';
 
 const EMPTY_OPTIONS: NonNullable<GenericInputProps['options']> = [];
 
@@ -116,6 +116,8 @@ interface CustomInputProps<
   autoFocus?: boolean;
   attributeName?: string;
   conditionFields?: ConditionField[];
+  /** Only in the content type modal: the kind picked on create, the form value on edit */
+  kind?: Struct.ContentTypeKind;
 }
 
 interface GenericInputProps<
@@ -154,6 +156,8 @@ interface GenericInputProps<
   autoFocus?: boolean;
   attributeName?: string;
   conditionFields?: ConditionField[];
+  /** Only in the content type modal: the kind picked on create, the form value on edit */
+  kind?: Struct.ContentTypeKind;
 }
 
 const GenericInput = ({

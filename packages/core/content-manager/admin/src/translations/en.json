@@ -147,6 +147,7 @@
   "containers.edit.tabs.published": "published",
   "containers.edit.panels.default.title": "Entry",
   "containers.edit.panels.default.more-actions": "More document actions",
+  "containers.edit.single-type.not-created": "This entry has not been created yet.",
   "containers.Edit.delete": "Delete",
   "containers.edit.title.new": "Create an entry",
   "containers.edit.header.more-actions": "More actions",

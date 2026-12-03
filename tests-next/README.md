@@ -18,6 +18,7 @@ yarn build                              # once, and again after changing anythin
 yarn nx run @strapi/tests-api:test
 yarn nx run @strapi/tests-cli:test
 yarn nx run @strapi/tests-e2e:test      # builds the admin of its app when it changed, about 10 s
+yarn nx run @strapi/tests-shared:test:unit:vitest  # unit tests of the shared foundation, no app
 ```
 
 The ui suite also runs with `npx playwright test`, UI mode (`--ui`) and the VS Code extension,
@@ -46,7 +47,8 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   suite snapshots its SQLite database when the worker starts, then restores it before each spec
   file (`resetScope: 'file'`, default) or each test (`test.use({ resetScope: 'test' })`). The
   reset runs before the file's `beforeAll`, and never before its `afterAll`, which sees what the
-  tests wrote. The restore needs the snapshot's schema: specs that change the schema
+  tests wrote. Each `--repeat-each` run of a file starts on the snapshot too: Playwright gives
+  each repeat its own worker, which boots its own server (about 5 s per extra repeat). The restore needs the snapshot's schema: specs that change the schema
   (Content-Type Builder) aren't supported yet, and will come with the first such spec.
   - **File scope** shares what a file's `beforeAll` wrote, not data between its tests: a test
     must pass alone (`--grep`, shard), and a failed test restarts the worker on a fresh snapshot.
@@ -63,7 +65,6 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   (`shared/src/edition`) for every suite. `ee` needs `STRAPI_LICENSE`; without it, or when
   Strapi rejects the license and boots as CE, the run fails instead of testing CE. A CE run
   removes any license from the app env. See [Edition](#edition).
-- **One ui worker** for now: each worker will need its own app and database first (CMS-2483).
 - **Windows** is not supported yet: stopping a server signals its process group.
 
 ## Postgres and MySQL

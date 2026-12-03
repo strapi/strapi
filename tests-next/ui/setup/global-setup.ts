@@ -6,8 +6,9 @@ import { scaffoldUiSchema } from './schema';
 /**
  * Once per run: generate the app and build its admin panel with this run's env, or reuse the ones
  * of the previous run when nothing that shapes them changed (see prepareApp). Then write its
- * content types (setup/schema.ts), which the admin build doesn't depend on. Workers then start it
- * with `--no-build-admin` (see fixtures/app.ts). TESTS_REGENERATE=true starts from a new app.
+ * content types (setup/schema.ts), which the admin build doesn't depend on. Each worker then runs
+ * its own copy of it with `--no-build-admin` (see fixtures/app.ts). TESTS_REGENERATE=true starts
+ * from a new app.
  */
 export default async function globalSetup() {
   const start = Date.now();

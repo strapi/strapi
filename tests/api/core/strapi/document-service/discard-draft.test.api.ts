@@ -52,19 +52,25 @@ describe('Document Service', () => {
         publishedAt: { $null: true },
       });
 
-      // All locales should have been discarded
+      // All published locales should have been discarded
       expect(result.entries.length).toBe(3);
       result.entries.forEach((version) => {
+        expect(version.locale).not.toBe('es');
         expect(version.publishedAt).toBeNull();
         // The draft title should have been discarded
         expect(version.title).not.toBe('Draft Article');
       });
 
-      expect(draftArticlesDb.length).toBe(3);
+      // The 'es' locale was never published: its draft has nothing to be restored from and stays
+      expect(draftArticlesDb.length).toBe(4);
       draftArticlesDb.forEach((article) => {
         expect(article.publishedAt).toBeNull();
-        // The draft title should have been discarded
-        expect(article.title).not.toBe('Draft Article');
+        if (article.locale === 'es') {
+          expect(article.title).toBe('Draft Article');
+        } else {
+          // The draft title should have been discarded
+          expect(article.title).not.toBe('Draft Article');
+        }
       });
     });
 

@@ -27,7 +27,7 @@ import { useApiErrorMessage } from '../../../../hooks/useApiErrorMessage';
 import { useMediaLibraryPermissions } from '../../../../hooks/useMediaLibraryPermissions';
 import { useBulkMoveMutation, useGetFolderStructureQuery } from '../../../../services/folders';
 import { buildBulkMovePayload } from '../../../../utils/buildBulkMovePayload';
-import { canDropItemOnFolder } from '../../../../utils/canDropItemOnFolder';
+import { canDropItemOnFolder, getDropRefusal } from '../../../../utils/canDropItemOnFolder';
 import { formatMoveSuccessMessage } from '../../../../utils/formatMoveSuccessMessage';
 import { getFolderLabel } from '../../../../utils/getFolderLabel';
 import { emptyItemLocations, type ItemLocations } from '../../../../utils/itemLocations';
@@ -234,13 +234,22 @@ export const AssetsDndProvider = ({
 
       const { destinationFolderId: targetFolderId } = destination;
 
-      if (
-        !canDropItemOnFolder({
-          items,
-          targetFolderId,
-          folderStructure,
-        })
-      ) {
+      const refusal = getDropRefusal({ items, targetFolderId, folderStructure });
+
+      if (refusal?.kind === 'read-only') {
+        toggleNotification({
+          type: 'warning',
+          message:
+            refusal.reason ??
+            formatMessage({
+              id: getTranslationKey('dnd.read-only-target'),
+              defaultMessage: 'This folder is read-only: nothing can be moved into it.',
+            }),
+        });
+      }
+
+      // A move that makes no sense (where the items already are) stays silent
+      if (refusal) {
         return;
       }
 

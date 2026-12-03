@@ -49,22 +49,24 @@ const removeNamespacedKeys = <T extends Record<string, unknown>>(map: T, namespa
   return _.mapKeys(map, (value, key) => removeNamespace(key, namespace));
 };
 
-const defaultModule = {
+// A factory, so that each module gets its own objects: a shared default would let a write
+// through one module (e.g. a config value) show up on every module that omits it
+const createDefaultModule = () => ({
   config: {},
+  routes: [],
   controllers: {},
   services: {},
   contentTypes: {},
   policies: {},
   middlewares: {},
-};
+});
 
 export const createModule = (
   namespace: string,
   rawModule: RawModule,
   strapi: Core.Strapi
 ): Module => {
-  // A fresh routes array per module, so that route-less modules don't share one
-  _.defaults(rawModule, { routes: [] }, defaultModule);
+  _.defaults(rawModule, createDefaultModule());
 
   try {
     validateModule(rawModule);

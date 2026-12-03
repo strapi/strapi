@@ -1,3 +1,4 @@
+// Kept for tests/e2e/tests/admin/home.spec.ts, which still uses it. The media-library specs moved to tests-next/ui (pages/media-library); delete this file when admin is migrated.
 import { type Page, type Locator } from '@playwright/test';
 import { expect } from '../../../../fixtures';
 import { readFileSync } from 'fs';

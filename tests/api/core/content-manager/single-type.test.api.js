@@ -212,6 +212,22 @@ describe('Content Manager single types', () => {
     expect(publishedDocument).toBeUndefined();
   });
 
+  test.each([
+    ['Unpublish', false],
+    ['Unpublish and discard draft', true],
+  ])('%s returns 404 when the single type was never published', async (_label, discardDraft) => {
+    await createOrUpdate({ title: 'Title-draft-only' });
+
+    const res = await unpublish(discardDraft);
+    expect(res.statusCode).toBe(404);
+
+    // The draft is left as it was
+    const documents = await strapi.db.query(MODEL_UID).findMany({});
+
+    expect(documents).toHaveLength(1);
+    expect(documents[0]).toMatchObject({ title: 'Title-draft-only', publishedAt: null });
+  });
+
   // TODO: Move to i18n tests
   test('Publish and create locale', async () => {});
 });

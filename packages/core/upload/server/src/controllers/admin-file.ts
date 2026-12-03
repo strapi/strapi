@@ -38,9 +38,11 @@ export default {
       return ctx.forbidden();
     }
 
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...queryWithoutPlugins } = ctx.query;
     const { query: userQuery, isUsed } = strapi.features.future.isEnabled(ASSET_USAGE_FUTURE_FLAG)
-      ? extractIsUsedFilter(ctx.query)
-      : { query: ctx.query, isUsed: undefined };
+      ? extractIsUsedFilter(queryWithoutPlugins)
+      : { query: queryWithoutPlugins, isUsed: undefined };
 
     // validate the incoming user query params
     await pm.validateQuery(userQuery);

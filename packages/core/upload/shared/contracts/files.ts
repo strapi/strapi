@@ -64,6 +64,16 @@ export interface FocalPoint {
 export interface File {
   id: number;
   name: string;
+  /**
+   * Set by a plugin's server code when the user may not edit, delete or move this
+   * item. Core never sets it, and core's upload routes do not enforce it: it only
+   * tells the admin what to show, so the plugin must refuse the changes itself.
+   */
+  readOnly?: boolean;
+  /**
+   * Why the item is read-only, shown to the user
+   */
+  readOnlyReason?: string;
   alternativeText?: string | null;
   caption?: string | null;
   focalPoint?: FocalPoint | null;

@@ -47,6 +47,19 @@ describe('Admin Folder Controller - find', () => {
     } as any;
   });
 
+  it('leaves the plugins param out of the folders query', async () => {
+    const query = { sort: 'name:ASC', plugins: { spaces: { space: 'france' } } };
+    const permissionsManager = global.strapi.admin.services.permission.createPermissionsManager();
+
+    await call(query, {});
+
+    expect(permissionsManager.validateQuery).toHaveBeenCalledWith({ sort: 'name:ASC' });
+    expect(transform).toHaveBeenCalledWith(
+      'plugin::upload.folder',
+      expect.not.objectContaining({ plugins: expect.anything() })
+    );
+  });
+
   it('returns every folder without pagination metadata when no page is requested', async () => {
     await call({}, {});
 

@@ -842,7 +842,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       // Populate relations, media, compos and dz
       populate: getDeepPopulate(uid, { relationalFields: ['documentId', 'locale'] }),
     });
-    const oldDrafts = await strapi.db.query(uid).findMany({
+    const drafts = await strapi.db.query(uid).findMany({
       where: {
         ...queryParams?.lookup,
         documentId,
@@ -850,6 +850,26 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       },
       select: ['id', 'locale'],
     });
+
+    // A draft without a published version has nothing to be restored from. Discarding it would
+    // delete the document (or the locale) instead of resetting it, so refuse when no requested
+    // locale has a published version, and keep the draft-only locales of a multi-locale call.
+    const isLocalized = strapi.localization.isLocalizedContentType(contentType);
+
+    if (versionsToDraft.length === 0 && drafts.length > 0) {
+      const message = 'Cannot discard the draft: the document has no published version to restore';
+
+      if (isLocalized === false) {
+        throw new errors.ValidationError(message);
+      }
+
+      const locales: string[] = [...new Set<string>(drafts.map((draft) => draft.locale))].sort();
+      throw new errors.ValidationError(`${message} in ${locales.join(', ')}`, { locales });
+    }
+
+    const publishedLocales = new Set(versionsToDraft.map((entry) => entry.locale));
+    const oldDrafts =
+      isLocalized === true ? drafts.filter((draft) => publishedLocales.has(draft.locale)) : drafts;
 
     // Load any unidirectional relation targeting the old drafts
     const relationsToSync = await unidirectionalRelations.load(

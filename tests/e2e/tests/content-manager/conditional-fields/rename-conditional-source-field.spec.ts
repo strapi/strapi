@@ -1,3 +1,5 @@
+// Stays in the legacy suite: it renames a field in the Content-Type Builder and restarts the server.
+// The Content-Type Builder migration will move it.
 import { test, expect } from '../../../../fixtures';
 import { resetFiles } from '../../../../utils/file-reset';
 import { sharedSetup } from '../../../../utils/setup';
