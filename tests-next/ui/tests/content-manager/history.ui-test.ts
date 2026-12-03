@@ -1,6 +1,14 @@
 import { BASE_SEED, CREDENTIALS, expect, test } from '../../fixtures';
 import { EditViewPage, HistoryPage, HomePage, ListViewPage, RelationField } from '../../pages';
-import { Navigation } from '../../components';
+import { Navigation, Notifications } from '../../components';
+
+import {
+  ARTICLE_UID,
+  ContentManagerApi,
+  HOMEPAGE_UID,
+  openArticle,
+  openHomepage,
+} from './history-steps';
 
 const ARTICLE_EDIT_URL =
   /\/admin\/content-manager\/collection-types\/api::article.article\/(?!create)[^/?]+(\?.*)?$/;
@@ -27,10 +35,9 @@ test.describe('History', { tag: '@ee' }, () => {
     resetScope: 'test',
   });
 
-  test.beforeEach(async ({ page, seeded }) => {
+  test.beforeEach(async ({ seeded }) => {
     // Using `seeded` seeds the plan, again after each reset.
     expect(seeded.entries).not.toHaveLength(0);
-    await new HomePage(page).goto(CREDENTIALS.admin.firstname);
   });
 
   test('A user should be able to restore a history version', async ({ page }) => {
@@ -38,6 +45,7 @@ test.describe('History', { tag: '@ee' }, () => {
     const entry = new EditViewPage(page);
     const history = new HistoryPage(page);
 
+    await new HomePage(page).goto(CREDENTIALS.admin.firstname);
     await list.open('Article');
     await list.createEntry();
     await entry.waitFor('Create an entry');
@@ -64,47 +72,34 @@ test.describe('History', { tag: '@ee' }, () => {
     await expect(titleInput).toHaveValue('Being from Kansas');
   });
 
+  /*
+   * One scenario per test: the versions it starts from are written through the admin API
+   * (`ContentManagerApi`), and only the action under test goes through the panel. A notification
+   * nothing after it depends on is waited for, not closed.
+   */
   test.describe('Collection Type', () => {
-    test('A user should be able create, edit, or publish/unpublish an entry, navigate to the history page, and select versions to view from a list', async ({
+    test('A user should see the version an entry created in the panel has, in its locale only', async ({
       page,
+      storageStates,
     }) => {
-      const list = new ListViewPage(page);
       const entry = new EditViewPage(page);
       const history = new HistoryPage(page);
-
-      // Navigate to the content-manager - collection type - article
-      await list.open('Article');
-      await list.selectLocale('French (fr)');
-      await list.createEntry();
-      await entry.waitFor('Create an entry');
-
-      /**
-       * Create
-       */
-      const titleInput = entry.textField('title');
-      // Create a french version
       const frenchTitle = "N'importe quoi";
-      await titleInput.fill(frenchTitle);
-      await entry.saveAndWait();
-      await expect(page).toHaveURL(ARTICLE_EDIT_URL);
-
-      // Go to the history page
-      await history.open();
-      await expect(page).toHaveURL(ARTICLE_HISTORY_URL);
-      await expect(titleInput).toHaveValue(frenchTitle);
-
-      // Go back to the CM to create a new english entry
-      await new HomePage(page).goto(CREDENTIALS.admin.firstname);
-      await list.open('Article');
-      await list.createEntry();
-      await entry.waitFor('Create an entry');
-
-      // Create an english version
       const englishTitle = 'Being from Kansas is a pity';
+      await new ContentManagerApi(page, storageStates.admin).createEntry(ARTICLE_UID, 'fr', {
+        title: frenchTitle,
+      });
+
+      await page.goto(
+        `/admin/content-manager/collection-types/${ARTICLE_UID}/create?plugins[i18n][locale]=en`
+      );
+      await entry.waitFor('Create an entry');
+      const titleInput = entry.textField('title');
       await titleInput.fill(englishTitle);
-      await entry.saveAndWait();
+      await entry.save();
+      await expect(new Notifications(page).get('Saved document')).toBeVisible();
       await expect(page).toHaveURL(ARTICLE_EDIT_URL);
-      // Go to the history page
+
       await history.open();
       await expect(page).toHaveURL(ARTICLE_HISTORY_URL);
       await expect(history.versions).toHaveCount(1);
@@ -117,18 +112,24 @@ test.describe('History', { tag: '@ee' }, () => {
       await expect(titleInput).toHaveValue(englishTitle);
       // Assert only the english versions are available
       await expect(history.text(frenchTitle)).not.toBeVisible();
+    });
 
-      // Go back to the entry
-      await history.back();
+    test('A user should be able to select the version before an update', async ({
+      page,
+      storageStates,
+    }) => {
+      const entry = new EditViewPage(page);
+      const history = new HistoryPage(page);
+      const api = new ContentManagerApi(page, storageStates.admin);
+      const id = await api.createEntry(ARTICLE_UID, 'en', { title: 'Being from Kansas is a pity' });
 
-      /**
-       * Update
-       */
+      await openArticle(page, id, 'en', 'Being from Kansas is a pity');
+      const titleInput = entry.textField('title');
       await titleInput.fill('Being from Kansas City');
-      await entry.saveAndWait();
-      // Go to the history page
+      await entry.save();
+      await expect(new Notifications(page).get('Saved document')).toBeVisible();
+
       await history.open();
-      await expect(page).toHaveURL(ARTICLE_HISTORY_URL);
       await expect(history.versions).toHaveCount(2);
       // Assert the most recent version is the current version
       await expect(titleInput).toHaveValue('Being from Kansas City');
@@ -136,36 +137,51 @@ test.describe('History', { tag: '@ee' }, () => {
       await history.version(1).click();
       await expect(titleInput).toHaveValue('Being from Kansas is a pity');
       await expect(history.versionText(1, '(current)')).not.toBeVisible();
+    });
 
-      // Go back to the entry
-      await history.back();
+    test('A user should see a published version after publishing', async ({
+      page,
+      storageStates,
+    }) => {
+      const entry = new EditViewPage(page);
+      const history = new HistoryPage(page);
+      const api = new ContentManagerApi(page, storageStates.admin);
+      const id = await api.createEntry(ARTICLE_UID, 'en', { title: 'Being from Kansas City' });
 
-      /**
-       * Publish
-       */
-      await entry.publishAndWait();
-      // Go to the history page
+      await openArticle(page, id, 'en', 'Being from Kansas City');
+      await entry.publishButton.click();
+      await expect(new Notifications(page).get('Published document')).toBeVisible();
+
       await history.open();
-      await expect(page).toHaveURL(ARTICLE_HISTORY_URL);
-      await expect(history.versions).toHaveCount(3);
-      // The current version is the most recent draft
+      await expect(history.versions).toHaveCount(2);
+      // The current version is the published one
       await expect(history.versionText(0, 'Published')).toBeVisible();
+      const titleInput = entry.textField('title');
       await expect(titleInput).toHaveValue('Being from Kansas City');
+      // The one before is the draft it was published from
       await history.version(1).click();
+      await expect(history.versionText(1, 'Draft')).toBeVisible();
       await expect(titleInput).toHaveValue('Being from Kansas City');
+    });
 
-      // Go back to the entry
-      await history.back();
+    test('A user should see a modified version after editing a published entry', async ({
+      page,
+      storageStates,
+    }) => {
+      const entry = new EditViewPage(page);
+      const history = new HistoryPage(page);
+      const api = new ContentManagerApi(page, storageStates.admin);
+      const id = await api.createEntry(ARTICLE_UID, 'en', { title: 'Being from Kansas City' });
+      await api.publishEntry(ARTICLE_UID, id, 'en');
 
-      /**
-       * Modified
-       */
+      await openArticle(page, id, 'en', 'Being from Kansas City');
+      const titleInput = entry.textField('title');
       await titleInput.fill('Being from Kansas City, Missouri');
-      await entry.saveAndWait();
-      // Go to the history page
+      await entry.save();
+      await expect(new Notifications(page).get('Saved document')).toBeVisible();
+
       await history.open();
-      await expect(page).toHaveURL(ARTICLE_HISTORY_URL);
-      await expect(history.versions).toHaveCount(4);
+      await expect(history.versions).toHaveCount(3);
       // Assert the current version is the modified version
       await expect(history.versionText(0, 'Modified')).toBeVisible();
       await expect(titleInput).toHaveValue('Being from Kansas City, Missouri');
@@ -177,6 +193,7 @@ test.describe('History', { tag: '@ee' }, () => {
       const history = new HistoryPage(page);
       const navigation = new Navigation(page);
 
+      await new HomePage(page).goto(CREDENTIALS.admin.firstname);
       // Create new author
       await list.open('Author');
       await list.createEntry();
@@ -220,38 +237,25 @@ test.describe('History', { tag: '@ee' }, () => {
   });
 
   test.describe('Single Type', () => {
-    test('A user should be able create, edit, or publish/unpublish an entry, navigate to the history page, and select versions to view from a list', async ({
+    test('A user should see the version a single type created in the panel has, in its locale only', async ({
       page,
+      storageStates,
     }) => {
       const entry = new EditViewPage(page);
       const history = new HistoryPage(page);
-
-      // Navigate to the content-manager - single type - homepage
-      await new Navigation(page).openContentManager('Homepage');
-      await entry.switchLocale('French (fr)');
-
-      /**
-       * Create
-       */
-      const titleInput = entry.textField('title');
-      // Create a french version
       const frenchTitle = 'Paris Saint-Germain';
-      await titleInput.fill(frenchTitle);
-      await entry.saveAndWait();
-      // Go to the history page
-      await history.open();
-      await expect(page).toHaveURL(HOMEPAGE_HISTORY_URL);
-      await expect(titleInput).toHaveValue(frenchTitle);
-
-      // Go back to the CM to create a new english entry
-      await history.back();
-      await entry.switchLocale('English (en)');
-
-      // Create an english version
       const englishTitle = 'AFC Richmond';
+      await new ContentManagerApi(page, storageStates.admin).saveSingleType(HOMEPAGE_UID, 'fr', {
+        title: frenchTitle,
+      });
+
+      // No english entry yet: the title is the single type's name
+      await openHomepage(page, 'en', 'Homepage');
+      const titleInput = entry.textField('title');
       await titleInput.fill(englishTitle);
-      await entry.saveAndWait();
-      // Go to the history page
+      await entry.save();
+      await expect(new Notifications(page).get('Saved document')).toBeVisible();
+
       await history.open();
       await expect(page).toHaveURL(HOMEPAGE_HISTORY_URL);
       await expect(history.versions).toHaveCount(1);
@@ -264,16 +268,24 @@ test.describe('History', { tag: '@ee' }, () => {
       await expect(titleInput).toHaveValue(englishTitle);
       // Assert only the english versions are available
       await expect(history.text(frenchTitle)).not.toBeVisible();
+    });
 
-      // Go back to the entry
-      await history.back();
+    test('A user should be able to select the version before an update', async ({
+      page,
+      storageStates,
+    }) => {
+      const entry = new EditViewPage(page);
+      const history = new HistoryPage(page);
+      await new ContentManagerApi(page, storageStates.admin).saveSingleType(HOMEPAGE_UID, 'en', {
+        title: 'AFC Richmond',
+      });
 
-      /**
-       * Update
-       */
+      await openHomepage(page, 'en', 'AFC Richmond');
+      const titleInput = entry.textField('title');
       await titleInput.fill('Welcome to AFC Richmond');
-      await entry.saveAndWait();
-      // Go to the history page
+      await entry.save();
+      await expect(new Notifications(page).get('Saved document')).toBeVisible();
+
       await history.open();
       await expect(page).toHaveURL(HOMEPAGE_HISTORY_URL);
       await expect(history.versions).toHaveCount(2);
@@ -282,38 +294,52 @@ test.describe('History', { tag: '@ee' }, () => {
       // Assert the previous version in the list is the expected version
       await history.version(1).click();
       await expect(titleInput).toHaveValue('AFC Richmond');
+    });
 
-      // Go back to the entry
-      await history.back();
+    test('A user should see a published version after publishing', async ({
+      page,
+      storageStates,
+    }) => {
+      const entry = new EditViewPage(page);
+      const history = new HistoryPage(page);
+      await new ContentManagerApi(page, storageStates.admin).saveSingleType(HOMEPAGE_UID, 'en', {
+        title: 'Welcome to AFC Richmond',
+      });
 
-      /**
-       * Publish
-       */
-      await entry.publishAndWait();
-      // Go to the history page
+      await openHomepage(page, 'en', 'Welcome to AFC Richmond');
+      await entry.publishButton.click();
+      await expect(new Notifications(page).get('Published document')).toBeVisible();
+
       await history.open();
-      await expect(page).toHaveURL(HOMEPAGE_HISTORY_URL);
-      await expect(history.versions).toHaveCount(3);
+      await expect(history.versions).toHaveCount(2);
       // The current version is the most recent published
       await expect(history.versionText(0, 'Published')).toBeVisible();
+      const titleInput = entry.textField('title');
       await expect(titleInput).toHaveValue('Welcome to AFC Richmond');
       // The second in the list is the draft version
       await history.version(1).click();
       await expect(history.versionText(1, 'Draft')).toBeVisible();
       await expect(titleInput).toHaveValue('Welcome to AFC Richmond');
+    });
 
-      // Go back to the entry
-      await history.back();
+    test('A user should see a modified version after editing a published entry', async ({
+      page,
+      storageStates,
+    }) => {
+      const entry = new EditViewPage(page);
+      const history = new HistoryPage(page);
+      const api = new ContentManagerApi(page, storageStates.admin);
+      await api.saveSingleType(HOMEPAGE_UID, 'en', { title: 'Welcome to AFC Richmond' });
+      await api.publishSingleType(HOMEPAGE_UID, 'en');
 
-      /**
-       * Modified
-       */
+      await openHomepage(page, 'en', 'Welcome to AFC Richmond');
+      const titleInput = entry.textField('title');
       await titleInput.fill('Welcome to AFC Richmond!');
-      await entry.saveAndWait();
-      // Go to the history page
+      await entry.save();
+      await expect(new Notifications(page).get('Saved document')).toBeVisible();
+
       await history.open();
-      await expect(page).toHaveURL(HOMEPAGE_HISTORY_URL);
-      await expect(history.versions).toHaveCount(4);
+      await expect(history.versions).toHaveCount(3);
       // Assert the current version is the most recent published version
       await expect(titleInput).toHaveValue('Welcome to AFC Richmond!');
       await expect(history.versionText(0, 'Modified')).toBeVisible();
