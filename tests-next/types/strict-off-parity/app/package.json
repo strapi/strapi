@@ -2,7 +2,7 @@
   "name": "strict-off-parity-app",
   "version": "0.0.0",
   "private": true,
-  "description": "Fixture application for tests/types/strict-off-parity/run.cjs",
+  "description": "Fixture application for tests-next/types/strict-off-parity/run.cjs",
   "license": "MIT",
   "strapi": {
     "uuid": "strict-off-parity"

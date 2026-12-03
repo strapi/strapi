@@ -19,7 +19,7 @@
 // provider types may only widen, so its diff is printed for review and never fails. Build the head
 // checkout first.
 //
-// Usage: node tests/types/strict-off-parity/run.cjs [--build-base] [--base-ref <ref>]
+// Usage: node tests-next/types/strict-off-parity/run.cjs [--build-base] [--base-ref <ref>]
 //          [--base-dir <dir>] [--out <dir>] [--keep]
 // The default, run by CI (`yarn test:types:strict-off`): the baseline is `git merge-base <ref> HEAD`
 // (`--base-ref`, default `origin/develop`), extracted with `git archive` and built in `<dir>`
@@ -28,7 +28,7 @@
 // without it, a missing build fails with the command to run. When HEAD is the merge base itself,
 // the head checkout is its own baseline.
 //
-// Usage: node tests/types/strict-off-parity/run.cjs --baseline <checkout> [--head <checkout>]
+// Usage: node tests-next/types/strict-off-parity/run.cjs --baseline <checkout> [--head <checkout>]
 //          [--out <dir>] [--keep]
 // Compares with a checkout built by hand instead. `--out` keeps both outputs and the diff.
 
@@ -371,8 +371,8 @@ function dumpSurface(ts, program, checkout, app, probe, exclude = new Set()) {
 
     // Primitives and unions print fully inline, their apparent members are noise.
     const structured = (type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) !== 0;
-    const properties = (structured ? [...type.getProperties()] : []).sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+    const properties = (structured ? [...type.getProperties()] : []).sort(
+      (a, b) => Number(a.name > b.name) - Number(a.name < b.name)
     );
 
     for (const property of properties) {
@@ -425,12 +425,10 @@ function dumpSurface(ts, program, checkout, app, probe, exclude = new Set()) {
 
   // Names hold absolute paths: sorted as printed, whatever folder the checkout sits in.
   const printedNames = new Map([...named.keys()].map((name) => [name, finish(name)]));
-  const names = [...named.keys()].sort((a, b) =>
-    printedNames.get(a) < printedNames.get(b)
-      ? -1
-      : printedNames.get(a) > printedNames.get(b)
-        ? 1
-        : 0
+  const names = [...named.keys()].sort(
+    (a, b) =>
+      Number(printedNames.get(a) > printedNames.get(b)) -
+      Number(printedNames.get(a) < printedNames.get(b))
   );
 
   for (const name of names) {
