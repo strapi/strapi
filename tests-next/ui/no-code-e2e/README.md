@@ -34,7 +34,7 @@ hand (`only`: scenario ids, `model`: another generation model).
    which is the case after the app's own push.
 2. `generate`, one scenario at a time:
    - the agent (`models.generate`) writes the spec, and Page Objects or a content type of
-     `setup/schema.ts` when needed, or refuses the scenario, or asks for clarification;
+     `setup/schema/content-types.ts` when needed, or refuses the scenario, or asks for clarification;
    - the script stamps the header, checks the diff and runs the spec `repeatEach` times;
    - red: retried with the failure (`attempts.generate`), then once with `models.escalate`;
    - green: committed and pushed right away by the GitHub App (so `tests_next_ui` runs on it, and

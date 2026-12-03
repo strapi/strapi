@@ -31,7 +31,7 @@ message, which page, which value?), and say exactly what is missing. Don't guess
 1. Read the Page Objects you may reuse (`tests-next/ui/pages/index.ts`, `components/index.ts`)
    and one existing spec close to the scenario, for the style.
 2. Turn the preconditions into fixtures (`role`, `seedPlan` / `seed`, a content type in
-   `setup/schema.ts` if one is missing).
+   `setup/schema/content-types.ts` if none fits).
 3. Write the steps through Page Objects, creating or extending Page Objects where needed.
 4. Each bullet of "Résultats attendus" / "Expected results" becomes at least one `expect`. Assert
    exactly what it says: don't weaken it, don't add unrelated assertions, don't drop one because

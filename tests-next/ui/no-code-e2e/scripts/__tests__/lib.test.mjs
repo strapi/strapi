@@ -166,7 +166,7 @@ describe('checkChanges', () => {
         change({ status: 'A', added: ["await expect(page.getByText('Hello')).toBeVisible();"] }),
         change({ path: 'tests-next/ui/pages/media-library/library-page.ts', status: 'A' }),
         change({
-          path: 'tests-next/ui/setup/schema.ts',
+          path: 'tests-next/ui/setup/schema/content-types.ts',
           added: ["scaffoldContentType(app, { singularName: 'product' });"],
         }),
       ],
@@ -180,7 +180,7 @@ describe('checkChanges', () => {
       config,
       changes: [
         change({ path: 'packages/core/admin/src/index.ts' }),
-        change({ path: 'tests-next/ui/setup/schema.ts' }),
+        change({ path: 'tests-next/ui/setup/schema/content-types.ts' }),
         change({ path: 'tests-next/ui/tests/auth/login.ui-test.ts' }),
         change({ path: 'tests-next/ui/scenarios/auth/logout.md' }),
       ],

@@ -10,7 +10,7 @@
       "tests-next/ui/tests/generated/**",
       "tests-next/ui/pages/**",
       "tests-next/ui/components/**",
-      "tests-next/ui/setup/schema.ts"
+      "tests-next/ui/setup/schema/content-types.ts"
     ],
     "heal": [
       "tests-next/ui/tests/generated/**",

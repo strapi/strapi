@@ -18,10 +18,14 @@ the ones that matter, and every turn costs money.
   `../../../fixtures`, and the Page Objects are `../../../pages` and `../../../components`.
 - Page Objects: `tests-next/ui/pages/` (one class per page, grouped like the panel's URLs,
   exported from `pages/index.ts`) and `tests-next/ui/components/` (shared UI: `Navigation`,
-  `ConfirmDialog`). Reuse them first. Create one when a page has none, and export it.
-- Content types of the app: `UI_CONTENT_TYPES` in `tests-next/ui/setup/schema.ts`. Add an entry
-  (with a one-line comment saying which spec needs it) when a scenario needs a content type that
-  isn't there; never remove or change an existing one.
+  `ConfirmDialog`, `Notifications`). Many exist (auth, content-manager, media-library,
+  settings…): list `pages/index.ts` and reuse or extend one before creating one. Create one only
+  when a page has none, and export it.
+- Content types of the app: `CONTENT_TYPES` in `tests-next/ui/setup/schema/content-types.ts`,
+  those of the legacy test app (`article`, `author`, `category`, `product`, `shop`, `homepage`…,
+  see "The schema and the base seed" in the README). Use an existing content type when it fits
+  the scenario, even if its name differs a little. Add an entry, at the end, only when none fits,
+  with a name no other content type uses; never remove or change an existing one.
 - Exploration: to look at a page, write a throwaway spec in `tests-next/ui/tests/generated/_scratch/`
   that opens it and logs `await page.locator('main').ariaSnapshot()` (or another landmark), then
   run it. The folder is deleted after you finish.
@@ -31,8 +35,10 @@ the ones that matter, and every turn costs money.
 - `test.use({ role: 'admin' | 'editor' | 'author' | null })`: the page starts logged in as that
   role (`admin`, the Super Admin, is the default), or logged out with `null`. Never log in
   through the form, unless logging in is what the scenario tests.
-- Data: `test.use({ seedPlan: { … } })` then the `seeded` fixture, or `await seed({ … })` in a
-  test. A plan holds `entries` (`{ uid: 'api::article.article', data: { title }, status:
+- Data: the database starts empty. Seed what the scenario's preconditions say, and only that,
+  so counts in the expected results hold: `test.use({ seedPlan: { … } })` then the `seeded`
+  fixture, or `await seed({ … })` in a test. `BASE_SEED` (the legacy data: articles, authors,
+  products, media…) only when the scenario asks for existing data without saying which. A plan holds `entries` (`{ uid: 'api::article.article', data: { title }, status:
 'published' | 'draft' }`), `media` (`{ file: <absolute path> }`), `apiTokens`, `adminRoles`,
   `adminUsers`, `users`, `locales`. See `SeedPlan` in `tests-next/shared/src/seed/types.ts`.
   Preconditions always become fixtures, never clicks.
@@ -43,9 +49,8 @@ the ones that matter, and every turn costs money.
   `--repeat-each`: a name the test creates and that must be unique (user, role, token) uses
   `unique('label')`, unless the scenario gives the exact name and nothing else creates it.
 - `baseURL` is the worker's server: `page.goto('/admin/...')`.
-- Uploads: you can't write binary files. Pass the file from memory:
-  `setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(BASE64, 'base64') })`,
-  with a small valid image as a base64 constant in the spec.
+- Uploads: use the files of `UPLOADS` from the fixtures (`fixtures/uploads.ts`: `UPLOADS.image`,
+  `UPLOADS.pdf`…). You can't write binary files.
 
 ## How a spec is written
 
