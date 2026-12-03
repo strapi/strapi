@@ -1,0 +1,28 @@
+name: 'No-code E2E: check'
+
+# Every PR that touches the ui suite: the scenarios are valid and each one has an up-to-date
+# generated spec, and no generated spec lost its scenario. Without a model and without secrets,
+# so it runs on forks too. It goes green once "No-code E2E: generate" has pushed the specs; make
+# it required to keep a scenario without its spec (refused, failed, from a fork) out of develop.
+
+on:
+  pull_request:
+    paths:
+      - 'tests-next/ui/**'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      - name: Scenarios and generated specs are in sync
+        run: node tests-next/ui/no-code-e2e/scripts/scenarios.mjs --check
