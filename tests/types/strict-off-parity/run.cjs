@@ -1,7 +1,7 @@
 'use strict';
 
 // Strict-off parity: with `typescript.strictTypes` off, type generation and the types an application
-// sees must equal the baseline (the branch's merge-base with develop).
+// sees must equal the baseline: the branch's merge base with develop.
 //
 // For each checkout, the fixture application (`./app`, no `typescript.strictTypes`) is copied to a
 // temporary directory whose `node_modules` links to the checkout's own, then:
@@ -14,25 +14,23 @@
 //      types `surface-core.txt` already prints;
 //   4. `app/equivalence` (types that print differently but are mutually assignable) is type checked
 //      in its own program.
-// Build both checkouts first.
+// The outputs of both checkouts are diffed. Exit code 0 when they are equal and the head checkout's
+// diagnostics and equivalence programs are empty, 1 otherwise, except for `surface-providers.txt`:
+// provider types may only widen, so its diff is printed for review and never fails. Build the head
+// checkout first.
+//
+// Usage: node tests/types/strict-off-parity/run.cjs [--build-base] [--base-ref <ref>]
+//          [--base-dir <dir>] [--out <dir>] [--keep]
+// The default, run by CI (`yarn test:types:strict-off`): the baseline is `git merge-base <ref> HEAD`
+// (`--base-ref`, default `origin/develop`), extracted with `git archive` and built in `<dir>`
+// (`--base-dir`, default a folder per commit in the system temporary directory, outside the
+// repository). `--build-base` extracts, installs and builds it when `<dir>` does not hold it yet;
+// without it, a missing build fails with the command to run. When HEAD is the merge base itself,
+// the head checkout is its own baseline.
 //
 // Usage: node tests/types/strict-off-parity/run.cjs --baseline <checkout> [--head <checkout>]
 //          [--out <dir>] [--keep]
-// The outputs of both checkouts are diffed. Exit code 0 when they are equal, 1 when they differ,
-// except for `surface-providers.txt`: provider types may only widen, so its diff is reported for
-// review and never fails. `--out` keeps both outputs and the diff.
-//
-// Usage: node tests/types/strict-off-parity/run.cjs --baseline <checkout> --update
-// Rewrites the committed surfaces in `surface-baseline/` from <checkout>, which must be the branch's
-// merge base with develop, built. Regenerate them at each rebase on develop.
-//
-// Snapshot mode, run by CI (`yarn test:types:strict-off`), checks the head checkout alone:
-// `types/generated/*` must equal the committed copy in `<dir>`, `surface-core.txt` must equal
-// `surface-baseline/core.txt`, and the diagnostics and equivalence programs must be empty. The diff
-// of `surface-providers.txt` with `surface-baseline/providers.txt` is printed and never fails.
-// `--update` rewrites `<dir>` instead of comparing with it, never `surface-baseline/`.
-//
-// Usage: node tests/types/strict-off-parity/run.cjs --snapshot <dir> [--update] [--head <checkout>]
+// Compares with a checkout built by hand instead. `--out` keeps both outputs and the diff.
 
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
@@ -50,27 +48,24 @@ const { values: options } = parseArgs({
     head: { type: 'string', default: path.resolve(__dirname, '../../..') },
     out: { type: 'string' },
     keep: { type: 'boolean', default: false },
-    snapshot: { type: 'string' },
-    update: { type: 'boolean', default: false },
+    'base-ref': { type: 'string', default: 'origin/develop' },
+    'base-dir': { type: 'string' },
+    'build-base': { type: 'boolean', default: false },
   },
 });
 
 assert.ok(
-  options.baseline !== undefined || options.snapshot !== undefined,
-  'Missing --baseline <checkout> or --snapshot <dir>'
+  options.baseline === undefined ||
+    (options['build-base'] === false && options['base-dir'] === undefined),
+  '--baseline cannot be combined with --build-base or --base-dir'
 );
-assert.ok(
-  options.baseline === undefined || options.snapshot === undefined,
-  '--baseline and --snapshot cannot be combined'
-);
-const UPDATE_COMMAND = 'yarn test:types:strict-off --update';
-const SURFACE_BASELINE = path.join(__dirname, 'surface-baseline');
-const SURFACE_UPDATE_COMMAND =
-  'node tests/types/strict-off-parity/run.cjs --baseline <merge-base checkout> --update';
-// Surface dump name → committed baseline file name.
-const SURFACES = { 'surface-core.txt': 'core.txt', 'surface-providers.txt': 'providers.txt' };
-// Differences in these outputs are reported, never failing.
+
+// Differences in these outputs are printed, never failing.
 const INFORMATIONAL = new Set(['surface-providers.txt']);
+// Outputs of the head checkout that must be empty.
+const EMPTY = ['diagnostics.txt', 'equivalence.txt'];
+// Written in the merge base folder: `building`, then the commit once it is built.
+const BUILT_MARKER = '.strict-off-parity-base';
 
 const fixture = path.join(__dirname, 'app');
 
@@ -502,53 +497,31 @@ function writeOutputs(directory, outputs) {
   }
 }
 
-function diff(baselineDirectory, headDirectory) {
-  const result = childProcess.spawnSync('diff', ['-ru', baselineDirectory, headDirectory], {
-    encoding: 'utf8',
-    maxBuffer: 1024 * 1024 * 256,
-  });
+// Diffs one output of both checkouts. A file missing on one side reads as empty.
+function diffOutput(out, name) {
+  const result = childProcess.spawnSync(
+    'diff',
+    [
+      '-uN',
+      '--label',
+      `baseline/${name}`,
+      '--label',
+      `head/${name}`,
+      path.join(out, 'baseline', name),
+      path.join(out, 'head', name),
+    ],
+    { encoding: 'utf8', maxBuffer: 1024 * 1024 * 256 }
+  );
 
-  // `diff` exits with 2 on trouble, e.g. a missing directory, and prints nothing on stdout then.
+  // `diff` exits with 2 on trouble, e.g. an unreadable file, and prints nothing on stdout then.
   assert.notEqual(result.status, 2, `diff failed:\n${result.stderr}`);
 
   return result.stdout;
 }
 
-// Diffs a committed baseline file with the text the head checkout printed.
-function diffFile(baselineFile, headText) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-off-parity-diff-'));
-  const headFile = path.join(directory, path.basename(baselineFile));
-
-  try {
-    fs.writeFileSync(headFile, headText);
-
-    const result = childProcess.spawnSync(
-      'diff',
-      ['-u', '--label', 'baseline', '--label', 'head', baselineFile, headFile],
-      { encoding: 'utf8', maxBuffer: 1024 * 1024 * 256 }
-    );
-
-    assert.notEqual(result.status, 2, `diff failed:\n${result.stderr}`);
-
-    return result.stdout;
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-function writeSurfaceBaseline() {
-  const { outputs } = collect(path.resolve(options.baseline), 'baseline');
-
-  writeOutputs(
-    SURFACE_BASELINE,
-    Object.fromEntries(Object.entries(SURFACES).map(([name, file]) => [file, outputs[name]]))
-  );
-  console.log(`Updated the surface baseline in ${SURFACE_BASELINE}`);
-}
-
-function compareCheckouts() {
-  const baseline = collect(path.resolve(options.baseline), 'baseline');
-  const head = collect(path.resolve(options.head), 'head');
+function compare(baselineCheckout, headCheckout) {
+  const baseline = collect(baselineCheckout, 'baseline');
+  const head = baselineCheckout === headCheckout ? baseline : collect(headCheckout, 'head');
   const out = options.out ?? fs.mkdtempSync(path.join(os.tmpdir(), 'strict-off-parity-out-'));
 
   writeOutputs(path.join(out, 'baseline'), baseline.outputs);
@@ -556,116 +529,181 @@ function compareCheckouts() {
   writeOutputs(path.join(out, 'full/baseline'), baseline.fullOutputs);
   writeOutputs(path.join(out, 'full/head'), head.fullOutputs);
 
-  const changes = diff(path.join(out, 'baseline'), path.join(out, 'head'));
-
-  fs.writeFileSync(path.join(out, 'parity.diff'), changes);
-
   const files = Object.keys({ ...baseline.outputs, ...head.outputs }).sort();
-  let broken = false;
+  const failures = [];
+  const reviews = [];
 
   for (const file of files) {
     const equal = baseline.outputs[file] === head.outputs[file];
     const informational = INFORMATIONAL.has(file);
 
-    if (equal === false && informational === false) broken = true;
-
     console.log(`${equal ? 'same' : 'DIFF'} ${file}${informational ? ' (informational)' : ''}`);
+
+    if (equal === true) continue;
+
+    if (informational === true) reviews.push(diffOutput(out, file));
+    else failures.push(diffOutput(out, file));
   }
 
-  if (broken === false) {
+  for (const file of EMPTY) {
+    if (head.outputs[file] !== '') {
+      failures.push(
+        `The strict-off ${file.replace('.txt', '')} program has errors:\n${head.outputs[file]}`
+      );
+    }
+  }
+
+  fs.writeFileSync(path.join(out, 'parity.diff'), [...failures, ...reviews].join('\n'));
+
+  if (reviews.length > 0) {
     console.log(
-      changes === ''
-        ? 'Strict-off parity holds.'
-        : `Strict-off parity holds, review the provider differences in ${path.join(out, 'parity.diff')}`
+      `\nProvider types differ from the baseline (informational, they may only widen):\n${reviews.join('\n')}`
     );
-    if (options.out === undefined && changes === '')
-      fs.rmSync(out, { recursive: true, force: true });
-  } else {
-    console.log(`Strict-off parity broken, see ${path.join(out, 'parity.diff')}`);
-    process.exitCode = 1;
-  }
-}
-
-function checkSnapshot() {
-  const snapshot = path.resolve(options.snapshot);
-  const { outputs } = collect(path.resolve(options.head), 'head');
-  const generated = Object.fromEntries(
-    Object.entries(outputs)
-      .filter(([name]) => name.startsWith('generated/'))
-      .map(([name, content]) => [name.slice('generated/'.length), content])
-  );
-  const failures = [];
-
-  if (options.update === true) {
-    fs.rmSync(snapshot, { recursive: true, force: true });
-    writeOutputs(snapshot, generated);
-    console.log(`Updated the type generation snapshot in ${snapshot}`);
-  } else if (fs.existsSync(snapshot) === false) {
-    failures.push(
-      `Missing type generation snapshot ${snapshot}, create it with \`${UPDATE_COMMAND}\`.`
-    );
-  } else {
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'strict-off-parity-generated-'));
-
-    writeOutputs(out, generated);
-
-    const changes = diff(snapshot, out);
-
-    fs.rmSync(out, { recursive: true, force: true });
-
-    if (changes !== '') {
-      failures.push(
-        `Type generation output differs from the snapshot in ${snapshot}:\n${changes}\n` +
-          `If the change is intended (e.g. develop changed type generation), refresh the snapshot ` +
-          `with \`${UPDATE_COMMAND}\` and commit it.`
-      );
-    }
-  }
-
-  for (const [name, file] of Object.entries(SURFACES)) {
-    const baselineFile = path.join(SURFACE_BASELINE, file);
-
-    if (fs.existsSync(baselineFile) === false) {
-      failures.push(
-        `Missing surface baseline ${baselineFile}, create it with \`${SURFACE_UPDATE_COMMAND}\`.`
-      );
-      continue;
-    }
-
-    const changes = diffFile(baselineFile, outputs[name]);
-
-    if (changes === '') continue;
-
-    if (INFORMATIONAL.has(name) === true) {
-      console.log(
-        `Provider types differ from ${baselineFile} (informational, they may only widen):\n${changes}`
-      );
-    } else {
-      failures.push(
-        `The strict-off surface of @strapi/strapi and @strapi/types differs from ${baselineFile}:\n` +
-          `${changes}\nWith strict types off these types must print as on develop. If the baseline is ` +
-          `stale (the branch was rebased on develop), regenerate it from the merge base with ` +
-          `\`${SURFACE_UPDATE_COMMAND}\` and commit it.`
-      );
-    }
-  }
-
-  for (const name of ['diagnostics.txt', 'equivalence.txt']) {
-    if (outputs[name] !== '') {
-      failures.push(
-        `The strict-off ${name.replace('.txt', '')} program has errors:\n${outputs[name]}`
-      );
-    }
   }
 
   if (failures.length === 0) {
-    console.log('Strict-off snapshot holds.');
+    console.log('Strict-off parity holds.');
+    if (options.out === undefined) fs.rmSync(out, { recursive: true, force: true });
   } else {
-    console.error(failures.join('\n\n'));
+    console.error(
+      `\nStrict-off parity broken. With strict types off, type generation and the types of ` +
+        `@strapi/strapi and @strapi/types must equal the baseline's, and the head checkout must ` +
+        `compile without errors:\n\n${failures.join('\n')}\nOutputs of both checkouts: ${out}`
+    );
     process.exitCode = 1;
   }
 }
 
-if (options.snapshot !== undefined) checkSnapshot();
-else if (options.update === true) writeSurfaceBaseline();
-else compareCheckouts();
+function git(args) {
+  const result = childProcess.spawnSync('git', args, { cwd: options.head, encoding: 'utf8' });
+
+  return { status: result.status, output: result.stdout.trim(), error: result.stderr.trim() };
+}
+
+function runStep(label, command, args, cwd) {
+  const start = Date.now();
+  const result = childProcess.spawnSync(command, args, { cwd, stdio: 'inherit' });
+
+  assert.equal(result.status, 0, `${label} failed in ${cwd}`);
+  console.log(`${label}: ${Math.round((Date.now() - start) / 1000)}s`);
+}
+
+// The workspaces the fixture application imports (`@strapi/<name>` or a file in it): the merge base
+// builds them with their dependencies, and nothing else.
+function fixturePackages() {
+  const names = new Set();
+  const walk = (directory) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+
+      if (entry.isDirectory() === true) walk(file);
+      else if (entry.name.endsWith('.ts') === true) {
+        for (const match of fs.readFileSync(file, 'utf8').matchAll(/['"](@strapi\/[\w-]+)['"/]/g)) {
+          names.add(match[1]);
+        }
+      }
+    }
+  };
+
+  walk(fixture);
+
+  return [...names].sort();
+}
+
+// Extracts the merge base with `git archive` (never a worktree: it stays outside the repository and
+// its refs), installs it and builds the fixture's workspaces.
+function buildBase(sha, directory) {
+  const packages = fixturePackages();
+  const from = packages.length === 1 ? packages[0] : `{${packages.join(',')}}`;
+
+  const marker = path.join(directory, BUILT_MARKER);
+  const inRepository =
+    path.relative(path.resolve(options.head), directory).startsWith('..') === false;
+
+  assert.ok(
+    inRepository === false,
+    `The merge base must be built outside the repository: ${directory}`
+  );
+  // Only a folder this helper created (a stale or interrupted build) is replaced.
+  assert.ok(
+    fs.existsSync(directory) === false ||
+      fs.readdirSync(directory).length === 0 ||
+      fs.existsSync(marker) === true,
+    `${directory} is not empty and holds no merge base build: remove it or pick another --base-dir`
+  );
+
+  console.log(`Building the merge base ${sha} in ${directory}: ${packages.join(', ')}`);
+  fs.rmSync(directory, { recursive: true, force: true });
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(marker, 'building\n');
+
+  runStep(
+    'Extract',
+    'bash',
+    [
+      '-o',
+      'pipefail',
+      '-c',
+      'git -C "$1" archive "$2" | tar -x -C "$3"',
+      'bash',
+      options.head,
+      sha,
+      directory,
+    ],
+    directory
+  );
+  runStep('Install', 'yarn', ['install', '--mode=skip-build'], directory);
+  runStep(
+    'Build',
+    'yarn',
+    ['workspaces', 'foreach', '-R', '--from', from, '--topological-dev', '-pt', 'run', 'build'],
+    directory
+  );
+
+  fs.writeFileSync(marker, `${sha}\n`);
+}
+
+// The baseline is the merge base of `--base-ref` and HEAD, built outside the repository.
+function compareWithMergeBase() {
+  const head = path.resolve(options.head);
+  const ref = options['base-ref'];
+  const base = git(['merge-base', ref, 'HEAD']);
+
+  assert.equal(
+    base.status,
+    0,
+    `Cannot find the merge base of ${ref} and HEAD in ${head}, fetch ${ref} first:\n${base.error}`
+  );
+
+  if (base.output === git(['rev-parse', 'HEAD']).output) {
+    console.log(`HEAD is the merge base of ${ref} (${base.output}): it is its own baseline.`);
+    compare(head, head);
+    return;
+  }
+
+  // TODO @Nico each merge base build takes about 1.6 GB in the temporary directory, and builds of
+  // older merge bases stay there: prune them once a second checkout cannot be using them.
+  const directory = path.resolve(
+    options['base-dir'] ?? path.join(os.tmpdir(), 'strapi-strict-off-parity-base', base.output)
+  );
+  const marker = path.join(directory, BUILT_MARKER);
+  const built =
+    fs.existsSync(marker) === true && fs.readFileSync(marker, 'utf8').trim() === base.output;
+
+  if (built === false && options['build-base'] === false) {
+    console.error(
+      `The baseline, the merge base ${base.output} of ${ref} and HEAD, is not built in ${directory}.\n` +
+        'Build it (outside the repository) and compare: yarn test:types:strict-off --build-base'
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  if (built === false) buildBase(base.output, directory);
+
+  console.log(`Baseline: the merge base ${base.output} of ${ref} and HEAD, built in ${directory}`);
+  compare(directory, head);
+}
+
+if (options.baseline === undefined) compareWithMergeBase();
+else compare(path.resolve(options.baseline), path.resolve(options.head));

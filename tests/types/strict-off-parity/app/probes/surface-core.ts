@@ -1,6 +1,6 @@
 // Public types a strict-off v5 app reaches through `@strapi/strapi` (and the `@strapi/types` it
 // re-exports). The harness prints every type exported here, and every Strapi-declared type they
-// reference, and fails when the dump differs from `surface-baseline/core.txt` (develop's).
+// reference, and fails when the dump differs from the merge base's with develop.
 // Server entries of other packages belong in `surface-providers.ts`.
 import type { Core, Data, Modules, Schema, Struct, UID } from '@strapi/strapi';
 import type articleService from '../src/api/article/services/article';
