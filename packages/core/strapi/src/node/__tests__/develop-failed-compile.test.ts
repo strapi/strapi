@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import type { DevelopOptions } from '../develop';
 
 const mockCompile = jest.fn();
@@ -300,5 +304,39 @@ describe('develop worker', () => {
     expect(strapiInstance.start).toHaveBeenCalledTimes(1);
     expect(mockWatch).toHaveBeenCalledTimes(1);
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  test('empties the dist dir before compiling, except the admin build and the TypeScript cache', async () => {
+    const distDir = await fs.mkdtemp(path.join(os.tmpdir(), 'strapi-develop-dist-'));
+
+    try {
+      await fs.mkdir(path.join(distDir, 'build'));
+      await fs.writeFile(path.join(distDir, 'build', 'index.html'), '');
+      await fs.writeFile(path.join(distDir, 'tsconfig.tsbuildinfo'), '');
+      await fs.mkdir(path.join(distDir, 'config'));
+      await fs.writeFile(path.join(distDir, 'config', 'custom.js'), '');
+      await fs.mkdir(path.join(distDir, 'src', 'api', 'article'), { recursive: true });
+
+      let distContentAtCompile: string[] = [];
+      mockCompile.mockImplementation(async () => {
+        distContentAtCompile = (await fs.readdir(distDir)).sort();
+      });
+
+      const logger = createLogger();
+      await develop({
+        cwd: '/app',
+        logger,
+        tsconfig: { config: { options: { outDir: distDir } }, path: '/app' },
+        watchAdmin: false,
+        buildAdmin: false,
+      } as unknown as DevelopOptions);
+
+      expect(mockCompile).toHaveBeenCalledTimes(1);
+      expect(distContentAtCompile).toEqual(['build', 'tsconfig.tsbuildinfo']);
+      expect(await fs.readdir(path.join(distDir, 'build'))).toEqual(['index.html']);
+      expect(logger.spinner().succeed).toHaveBeenCalled();
+    } finally {
+      await fs.rm(distDir, { recursive: true, force: true });
+    }
   });
 });
