@@ -258,9 +258,21 @@ if (head() !== base) {
   const suite = await runSpecs({ specs: [], all: true });
   report.suite = { ran: true, ok: suite.code === 0, output: suite.report.slice(-4000) };
   if (suite.code !== 0) {
-    report.notes.push('The whole ui suite fails after the fixes: the fixes were rolled back.');
+    // Usually specs written by hand that the same UI change broke: the heal may not touch them,
+    // so the PR that changed the UI has to fix them.
+    const broken = [
+      ...new Set([...suite.report.matchAll(/› (tests\/\S+?\.ui-test\.ts)/g)].map((m) => m[1])),
+    ];
+    const where = broken.length ? ` on ${broken.map((file) => `\`${file}\``).join(', ')}` : '';
+    report.notes.push(
+      `The whole ui suite fails after the fixes${where}: the fixes were rolled back. Specs written by hand are the PR's to fix, not the heal's.`
+    );
     resetTo(base, suitePaths);
-    for (const entry of report.entries) if (entry.status === 'healed') entry.status = 'failed';
+    for (const entry of report.entries) {
+      if (entry.status !== 'healed') continue;
+      entry.status = 'failed';
+      entry.reason = `Fix rolled back: the spec passed, but the whole ui suite then failed${where}.`;
+    }
     failed = true;
   }
 }
