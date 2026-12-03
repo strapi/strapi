@@ -114,9 +114,11 @@ const server = await startServer(app, { port, database });
 await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Live' } }] });
 ```
 
-A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, entries and
-API tokens (content API and admin). The test plugin runs it in that order, so `seedApp` and
-`seed` behave the same. Media and entries can have a `ref`, a name unique in the plan, and
+A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, review
+workflows (EE), entries and API tokens (content API and admin). The test plugin runs it in that
+order, so `seedApp` and `seed` behave the same. A review workflow the instance has, by name (the
+`Default` one an EE app creates), gets the plan's content types; another name creates one with
+its stages. Media and entries can have a `ref`, a name unique in the plan, and
 entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's documentId):
 
 ```ts
