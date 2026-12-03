@@ -76,9 +76,9 @@ test('blocks an end user', async ({ seed, unique }) => {
 - **`role`**: the page starts logged in as `'admin'` (default, Super Admin), `'editor'` or
   `'author'` with `test.use({ role })`, or logged out with `null`. `ROLES` and `CREDENTIALS`
   come from the entry too. See [Roles](#roles).
-- **`resetScope`**: the database goes back to the worker's snapshot before each file (`'file'`,
-  default), so a file's `beforeAll` and tests share data, or before each test
-  (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
+- **`resetScope`**: the database goes back to the worker's snapshot before each file, and each
+  `--repeat-each` run of it (`'file'`, default), so a file's `beforeAll` and tests share data, or
+  before each test (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
 - **Seeding**: a `SeedPlan` (locales, admin roles and users, end users, media, entries, API
   tokens; see [Set up an app](../README.md#set-up-an-app)) goes through the running server.
   - `test.use({ seedPlan })` + `seeded`: seeded on the first use after a reset, then reused:
@@ -106,8 +106,9 @@ design-system update), only Page Objects change.
 | Folder                                       | What                                                                                                                                                                                         |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`pages/`](./pages/index.ts)                 | One class per page of the panel, grouped like the panel's URLs (`pages/settings/roles-page.ts`, `pages/settings/users-permissions/roles-page.ts`, `pages/content-manager/edit-view-page.ts`) |
-| [`components/`](./components/index.ts)       | UI shared by pages: `Navigation` (main menu, Settings menu), `ConfirmDialog`                                                                                                                 |
+| [`components/`](./components/index.ts)       | UI shared by pages: `Navigation` (main menu, Settings menu), `ConfirmDialog`, `Notifications` (wait for one and close it)                                                                    |
 | [`pages/responses.ts`](./pages/responses.ts) | `adminResponse(page, method, pathname)`: waits for the admin API call a click causes                                                                                                         |
+| [`pages/frames.ts`](./pages/frames.ts)       | `twoFrames(page)`: waits for two painted frames, before a check that something is absent when nothing visible ends the render                                                                |
 
 Tests create Page Objects with `new`, from the page they drive. Example from
 [`tests/settings/rbac/create-role.ui-test.ts`](./tests/settings/rbac/create-role.ui-test.ts):
@@ -163,18 +164,22 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   await saved; // throws when the response isn't a success
   ```
 
-- **Content types**: tests use the content types of [`setup/schema.ts`](./setup/schema.ts),
-  written into the app by global setup before any server starts (the role specs need `article`
-  in the permission matrix). Add one there when a migrated spec needs it.
+- **Content types and data**: tests use the content types of the [schema](#the-schema-and-the-base-seed),
+  and start from an empty database unless they opt in to the base seed.
 
 ## Migrating a domain
 
-The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first, CMS-1956).
+The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first), a large domain in
+slices.
 
 - **Where a new test goes**: where its domain lives at that moment, `tests/e2e` until the domain
   is migrated, `tests-next/ui` after. While a migration PR for a domain is open, new tests for
   that domain are agreed with its author and migrated in the same PR. The legacy folder is not
   frozen as a whole.
+- **A domain in slices**: a large domain (`content-manager`) moves a few files per PR. Its
+  remaining legacy specs keep running in `tests/e2e`, and the domain stays in `DOMAIN_WEIGHTS`
+  until its last file moves. The folder layout is the same on both sides, so each slice deletes
+  its own legacy files and `tests/e2e/shard-weights.json` entries.
 - **Moved, not rewritten**: a migrated test keeps its name, tags, intent and assertions. Only
   what this suite does differently changes: setup (`role` instead of UI logins, `seedPlan` /
   `seed` instead of DTS imports and `sharedSetup`), selectors (into Page Objects) and forbidden
@@ -197,9 +202,9 @@ The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first, CM
   `browser.newContext({ storageState: storageStates.author })`; a seeded user logs in with
   `logIn` (see [Roles](#roles)). A logout and a login form in the middle of a legacy test become
   that second context, unless the login itself is what the test checks.
-- **Names the test creates**: `--repeat-each` runs a file again before its next reset, so a
-  test that creates a user, role or end user with a fixed name fails on its second run. Use
-  `unique(label)` (legacy tests used `Date.now()` because nothing reset end users).
+- **Names the test creates**: each `--repeat-each` run of a file starts on the snapshot, so a
+  fixed name the file creates once is fine. A user, role or end user the file creates more than
+  once needs `unique(label)` (legacy tests used `Date.now()` because nothing reset end users).
 
 Checklist for each migration PR:
 
@@ -209,7 +214,7 @@ Checklist for each migration PR:
    `tests/e2e/shard-weights.json` and any legacy helper only they used. When the whole domain
    goes, also remove it from `DOMAIN_WEIGHTS` in `tests/scripts/run-tests.js` and from examples
    that name it. The legacy runner lists its domains from the folders of `tests/e2e/tests`, so
-   no list needs editing; check it still starts (`yarn test:e2e --domains search -- --list`).
+   no list needs editing; check it still starts (`yarn test:e2e --domains admin -- --list`).
 3. **Runtime**: give the runtime of the migrated tests next to the legacy baseline (a local run
    of the legacy specs, or their `tests/e2e/shard-weights.json` CI weights). Run the legacy
    suite with its own `HOME` (`HOME=$PWD/.e2e-home`, keeping `PLAYWRIGHT_BROWSERS_PATH`):
@@ -217,6 +222,80 @@ Checklist for each migration PR:
    machine.
 4. **Check that each migrated test can fail**: break the step it checks (skip the save, the
    permission change) and see it fail on the assertion it exists for.
+
+## The schema and the base seed
+
+[`setup/schema.ts`](./setup/schema.ts) holds the content types and components of the ui app,
+written by global setup before any server starts, so the database snapshot and the default
+Editor and Author roles include them. They are those of the legacy test app
+(`tests/app-template`) that the CE domains use (search, admin, i18n, content-manager,
+media-library), with the same names, attributes and options (i18n localization, draft and
+publish), in [`setup/schema/content-types.ts`](./setup/schema/content-types.ts) and
+[`setup/schema/components.ts`](./setup/schema/components.ts):
+
+| Content type      | Kind       | Draft and publish | Localized |
+| ----------------- | ---------- | ----------------- | --------- |
+| `article`         | collection | yes               | yes       |
+| `author`          | collection | yes               | no        |
+| `cat`, `dog`      | collection | yes               | no        |
+| `category`        | collection | no                | yes       |
+| `complex`         | collection | no                | yes       |
+| `country`         | collection | no                | yes       |
+| `homepage`        | single     | yes               | yes       |
+| `match`           | collection | yes               | no        |
+| `product`         | collection | yes               | yes       |
+| `relation-lab`    | collection | yes               | no        |
+| `relation-target` | collection | yes               | no        |
+| `shop`            | single     | yes               | yes       |
+| `team`            | collection | yes               | yes       |
+| `unique`          | collection | yes               | yes       |
+| `upcoming-match`  | single     | yes               | no        |
+
+Components: `component-category.component`, `component-category.component-two`, `match.player`,
+`meta.seo`, `page-blocks.content-and-image`, `page-blocks.hero-image`,
+`page-blocks.product-carousel`, `product.variations`, `unique.all`, `unique.top-level`.
+
+One component and one attribute the legacy app didn't have, built in the Content-Type Builder by
+the legacy conditional-fields spec: `navigation.link` (two required text fields, each shown for one
+value of its `target` enumeration), in
+[`setup/schema/conditional-fields.ts`](./setup/schema/conditional-fields.ts), and the repeatable
+`links` of `article`, in [`setup/schema/content-types.ts`](./setup/schema/content-types.ts).
+
+Left out: `condition` and the `single-type-*` types, which no CE spec uses. A migrated spec
+finds what it had in the legacy app. Add a content type, component or attribute only when a
+migrated spec needs one the legacy app didn't have, such as one it built in the Content-Type
+Builder.
+
+**The base seed** ([`fixtures/base-seed.ts`](./fixtures/base-seed.ts), `BASE_SEED` from the
+fixtures) rebuilds the entries of the legacy `with-admin` data that the specs rely on:
+
+- locales `fr`, `de` and `es` (`en` is the default locale of the app);
+- the 9 media files, from [`fixtures/media`](./fixtures/media) (`ted_lasso_profile.jpeg`…);
+- 3 authors with their profile pictures, 4 articles (2 `en`, 2 `fr`, each its own document as in
+  `with-admin`) with their authors, 3 products (the first with its image, SEO and variations),
+  the `en` shop with its dynamic zone, and the upcoming match. Every entry is a draft.
+
+A file opts in with its `seedPlan`; the others start from an empty database. It costs about 2 s
+per seed (9 uploads), so once per file with `file` scope, once per test with `test` scope:
+
+```ts
+import { BASE_SEED, test } from '../../fixtures';
+
+test.use({ seedPlan: BASE_SEED });
+// Or with data of its own on top, in the same seed:
+test.use({ seedPlan: { ...BASE_SEED, adminRoles: [{ name: 'Reviewer' }] } });
+
+test('opens an article', async ({ page, seeded }) => {
+  // Each entry and media file of the base seed has a `ref`.
+  const article = seeded.entries.find(({ ref }) => ref === 'article-west-ham');
+  // ...
+});
+```
+
+The base seed doesn't rebuild the admin users, roles and API tokens of `with-admin` (the app has
+its own, see [Roles](#roles)), its releases and review workflows (EE), its media folders, or its
+Content Manager view configuration (the app uses the default layouts). A spec that relies on one
+of these seeds it.
 
 ## The app
 
@@ -235,6 +314,12 @@ saves about 10 s per run and keeps every file of the app as it was:
 
 Global setup prints what it did, for example `ui app reused, admin reused in 0.2 s`. CI always
 starts from a fresh checkout, so it always generates and builds.
+
+No server runs on `test-apps/next/ui` itself: each worker copies it to `test-apps/next/ui-<n>`
+(`cloneApp`, `n` the worker's `parallelIndex`), without its database and uploads, and runs the
+copy. A copy is kept between runs until the template changes (it is regenerated, its admin is
+rebuilt, or its `package.json`, `src` or `config` change), so a rerun doesn't rewrite its `.env`
+(see [VS Code](#vs-code)). `TESTS_REGENERATE=true` recopies them too.
 
 ## VS Code
 
@@ -275,8 +360,30 @@ The server mode (`serverMode`) is a project option, read by the worker fixture i
 [`fixtures/app.ts`](./fixtures/app.ts). A project for another mode only adds an entry to
 `projects`, with no change to the fixtures. Only `develop` exists today.
 
-CI runs each project in its own `tests-next ui` job (`--project=<name>`), with one worker and
-no sharding. One app per worker and sharding come with CMS-2483.
+CI runs each project in two `tests-next ui` jobs, one per shard (`--project=<name>
+--shard=<i>/2`).
+
+## Workers and shards
+
+Each worker runs its own copy of the app (see [The app](#the-app)) on its own port and SQLite
+database, so spec files run in parallel. The tests of a file run in order in one worker: the
+`file` reset scope needs it (`fullyParallel` stays off). The config runs half the CPU cores
+(Playwright's default), capped to 20, the ports of the ui range (`SUITE_PORT_RANGE` in
+`@strapi/tests-shared`). Pick another count with `--workers`, up to 20.
+
+```bash
+yarn test --workers=4
+yarn test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
+```
+
+In CI, CE WebKit runs in 6 shards and every other browser and edition in 2. Chromium jobs use the
+default worker count, and WebKit jobs run one worker: on a CI runner, two WebKit workers and their
+servers slow each other down until long tests run out of time. One worker makes WebKit slower,
+hence its extra shards. Playwright splits by test count, not duration, so a shard with the long
+relation specs takes longer than the others.
+
+`--shard` splits by file: `1/2` and `2/2` together run every file once. Since a file can land in
+any worker, after any other file, a spec never relies on what another file did.
 
 ## Roles
 
@@ -303,8 +410,11 @@ cookie, the access token in localStorage, and the guided tour turned off, `GUIDE
 snapshot, so every reset keeps them. A test that logs out or logs in again only changes the
 database until the next reset.
 
-Only [`tests/auth/login.ui-test.ts`](./tests/auth/login.ui-test.ts) drives the login form
-(`role: null`). Use the `baseURL` (the worker's server) for navigation: `page.goto('/admin')`.
+Only the tests of the login itself drive the login form (`role: null`):
+[`tests/auth/login.ui-test.ts`](./tests/auth/login.ui-test.ts) (suite self-test) and the admin
+login, sign-up and session specs in [`tests/admin`](./tests/admin). Use the `baseURL` (the
+worker's server) for navigation: `page.goto('/admin')`. A test whose subject is a logout and a
+new login (`content-manager/listview.ui-test.ts`, the saved sorting) uses `LoginPage` too.
 
 ### Another user in the same test
 
@@ -361,3 +471,10 @@ test('as a seeded user', async ({ browser, server, seed, unique }) => {
 | `STRAPI_TEST_EDITION` | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                    |
 | `TESTS_PORT_BASE`     | `8600`  | First port of the suites; the ui suite uses the first range    |
 | `TESTS_REGENERATE`    | unset   | `true` regenerates the app and rebuilds its admin panel        |
+| `PIWI_DASHBOARD_URL`  | unset   | Adds the Piwi reporter (flaky tracking), see below             |
+| `PIWI_FIXTURES`       | unset   | `true`, with the reporter: Piwi capture (slows each test)      |
+
+CI passes `PIWI_DASHBOARD_URL`, `PIWI_API_KEY` and `PIWI_RUN_LABEL`
+(`<run id>-<attempt>-tests-next-<edition>-<project>`) to each `tests-next ui` job, so its flaky
+tests show up on the Piwi dashboard next to the legacy suite's. Without the secrets (fork PRs)
+the reporter stays off.
