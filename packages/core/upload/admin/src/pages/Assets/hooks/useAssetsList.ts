@@ -79,6 +79,8 @@ export const useAssetsList = ({
     filters: builtFilters.fileClauses,
     enabled: builtFilters.showFiles && !isWaitingForSearchScope,
     plugins,
+    // Usage changes when entries are saved, which never invalidates the cache.
+    refetchOnMount: listFilters.filters.some((filter) => filter.kind === 'usage'),
   });
 
   const { data: fetchedFolders = [], isLoading: isLoadingFolders } = useGetFoldersQuery(

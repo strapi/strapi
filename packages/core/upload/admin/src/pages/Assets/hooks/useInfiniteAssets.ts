@@ -29,6 +29,12 @@ interface UseInfiniteAssetsOptions {
   /** Structural switch: an `is [folder]`-only type badge means no file can match. */
   enabled?: boolean;
   plugins?: Record<string, Record<string, string>>;
+  /**
+   * Re-requests the cached pages whenever the list mounts. For lists whose
+   * results depend on changes no `Asset` tag hears about, such as entries saved
+   * in the Content Manager changing which assets are used.
+   */
+  refetchOnMount?: boolean;
 }
 
 interface QueryArgs {
@@ -102,13 +108,18 @@ const deepestPage = (pages: Record<number, File[]>): number =>
 const PageSubscriber = ({
   queryArgs,
   page,
+  refetchOnMount,
   onRefreshed,
 }: {
   queryArgs: QueryArgs;
   page: number;
+  refetchOnMount: boolean;
   onRefreshed: PageRefreshedHandler;
 }) => {
-  const { currentData } = useGetAssetsQuery({ ...queryArgs, page, pageSize: PAGE_SIZE });
+  const { currentData } = useGetAssetsQuery(
+    { ...queryArgs, page, pageSize: PAGE_SIZE },
+    { refetchOnMountOrArgChange: refetchOnMount }
+  );
   const results = currentData?.results;
 
   useEffect(() => {
@@ -142,6 +153,7 @@ const useInfiniteAssets = ({
   filters,
   enabled = true,
   plugins,
+  refetchOnMount = false,
 }: UseInfiniteAssetsOptions = {}) => {
   // Derived from the request args themselves, so a new filter can't reach the
   // API without also invalidating what was accumulated under the old one.
@@ -196,7 +208,7 @@ const useInfiniteAssets = ({
         page,
         pageSize: PAGE_SIZE,
       },
-      { skip: !enabled }
+      { skip: !enabled, refetchOnMountOrArgChange: refetchOnMount }
     );
 
   const isSameQuery = accumulated.queryKey === queryKey;
@@ -254,6 +266,7 @@ const useInfiniteAssets = ({
         key: `${queryKey}:${earlierPage}`,
         queryArgs,
         page: earlierPage,
+        refetchOnMount,
         onRefreshed: handlePageRefreshed,
       })
     )
