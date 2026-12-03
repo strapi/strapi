@@ -11,3 +11,22 @@ type IsEqual<Left, Right> =
 
 // `strapi.app` is the loaded `src/index` module. It is undefined before the load and after destroy.
 true satisfies Assert<IsEqual<Core.Strapi['app'], Core.AppModule | undefined>>;
+
+// Each lifecycle has its own type: the call shape of the plugin lifecycle, with `this: void`.
+true satisfies Assert<IsEqual<NonNullable<Core.AppModule['register']>, Core.AppLifecycle>>;
+true satisfies Assert<IsEqual<NonNullable<Core.AppModule['bootstrap']>, Core.AppLifecycle>>;
+true satisfies Assert<IsEqual<NonNullable<Core.AppModule['destroy']>, Core.AppLifecycle>>;
+true satisfies Assert<IsEqual<Parameters<Core.AppLifecycle>, [{ strapi: Core.Strapi }]>>;
+true satisfies Assert<IsEqual<ThisParameterType<Core.AppLifecycle>, void>>;
+true satisfies Assert<IsEqual<ReturnType<Core.AppLifecycle>, unknown>>;
+
+// A plain object checked with `satisfies` gets `{ strapi }` typed, with no helper.
+export const plainApp = {
+  register({ strapi }) {
+    true satisfies Assert<IsEqual<typeof strapi, Core.Strapi>>;
+  },
+  bootstrap({ strapi }) {
+    // @ts-expect-error Strapi calls each lifecycle detached from the module: `this` is undefined.
+    this.register?.({ strapi });
+  },
+} satisfies Core.AppModule;

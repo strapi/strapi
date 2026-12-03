@@ -28,4 +28,4 @@ import type { Core } from '@strapi/types';
  *   bootstrap({ strapi }) {},
  * });
  */
-export const defineApp = (app: Core.AppModule & ThisType<void>): Core.AppModule => app;
+export const defineApp = (app: Core.AppModule): Core.AppModule => app;

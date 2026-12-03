@@ -9,7 +9,6 @@ import type * as Schema from '../schema';
 import type * as UID from '../uid';
 
 import type { Container } from './container';
-import type { LifecycleMethod } from '../plugin/config/strapi-server/lifecycle';
 
 export interface Strapi extends Container {
   server: Modules.Server.Server;
@@ -199,11 +198,20 @@ export interface Strapi extends Container {
   query(uid: UID.Schema): ReturnType<Database['query']>;
 }
 
+/**
+ * A lifecycle of the application's `src/index` module. Strapi calls it detached from the module,
+ * so `this` is `void`: `this.*` inside a lifecycle is a type error.
+ */
+export type AppLifecycle = (
+  this: void,
+  { strapi }: { strapi: Strapi }
+) => Promise<unknown> | unknown;
+
 /** The application's `src/index` module, as `loaders/src-index.ts` in `@strapi/core` validates it. */
 export interface AppModule {
-  register?: LifecycleMethod;
-  bootstrap?: LifecycleMethod;
-  destroy?: LifecycleMethod;
+  register?: AppLifecycle;
+  bootstrap?: AppLifecycle;
+  destroy?: AppLifecycle;
 }
 
 export interface Reloader {
