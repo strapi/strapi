@@ -35,6 +35,7 @@ import { ReorderHandle } from './Dnd/ReorderHandle';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
+import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
@@ -282,7 +283,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <Flex onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}>
           <Checkbox
             checked={isSelected(key)}
-            disabled={selectability === 'disabled'}
+            disabled={selectability !== 'enabled'}
             onClick={handleCheckboxClick}
             aria-label={formatMessage(
               {
@@ -298,6 +299,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <FolderIcon width={20} height={20} />
       </FolderIconContainer>
       <FolderName textColor="neutral800">{folder.name}</FolderName>
+      <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
       {showItemActions && (
         <Flex onClick={stopCardEvent} onKeyDown={stopCardEvent} onPointerDown={stopCardEvent}>
           <FolderActionsMenu folder={folder} dragData={dragData} />
@@ -566,7 +568,7 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
           >
             <Checkbox
               checked={selected}
-              disabled={selectability === 'disabled'}
+              disabled={selectability !== 'enabled'}
               onClick={handleCheckboxClick}
               aria-label={formatMessage(
                 {
@@ -599,9 +601,12 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
           {/* The subtitle sits outside the button so the button's name stays the
               asset's name alone. */}
           <Flex direction="column" alignItems="stretch" flex={1} minWidth={0}>
-            <NameButton type="button" onClick={handleNameClick}>
-              <FileName textColor="primary800">{asset.name}</FileName>
-            </NameButton>
+            <Flex alignItems="center" minWidth={0}>
+              <NameButton type="button" onClick={handleNameClick}>
+                <FileName textColor="primary800">{asset.name}</FileName>
+              </NameButton>
+              <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+            </Flex>
             {subtitle && (
               <Typography variant="pi" textColor="neutral600" ellipsis>
                 {subtitle}

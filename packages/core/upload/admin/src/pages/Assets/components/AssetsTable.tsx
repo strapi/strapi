@@ -38,6 +38,7 @@ import { useAssetsDndOptional } from './Dnd/AssetsDndProvider';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
+import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
@@ -216,6 +217,9 @@ const MetadataWarning = styled(WarningCircle)`
 const NameButton = styled.button`
   display: inline-flex;
   max-width: 100%;
+  // A flex item next to the read-only lock: without this it keeps the full
+  // name's width and pushes the lock out instead of truncating
+  min-width: 0;
   border: none;
   background: transparent;
   padding: 0;
@@ -385,7 +389,7 @@ const AssetRow = ({ asset, columns, orderedItemKeys, onAssetItemClick }: AssetRo
             <Flex>
               <Checkbox
                 checked={selected}
-                disabled={selectability === 'disabled'}
+                disabled={selectability !== 'enabled'}
                 onClick={handleCheckboxClick}
                 aria-label={formatMessage(
                   {
@@ -413,11 +417,14 @@ const AssetRow = ({ asset, columns, orderedItemKeys, onAssetItemClick }: AssetRo
               <AssetPreviewCell asset={asset} />
             )}
             <Flex direction="column" alignItems="flex-start" minWidth={0}>
-              <NameButton type="button" onClick={handleNameClick}>
-                <TruncatedText textColor="neutral800" fontWeight="semiBold">
-                  {asset.name}
-                </TruncatedText>
-              </NameButton>
+              <Flex alignItems="center" maxWidth="100%">
+                <NameButton type="button" onClick={handleNameClick}>
+                  <TruncatedText textColor="neutral800" fontWeight="semiBold">
+                    {asset.name}
+                  </TruncatedText>
+                </NameButton>
+                <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+              </Flex>
               {!isDesktop && (
                 <Typography textColor="neutral600" variant="pi">
                   {asset.size ? formatBytes(asset.size, 1) : '-'}
@@ -585,7 +592,7 @@ const FolderRow = ({ folder, columns, orderedItemKeys }: FolderRowProps) => {
             <Flex>
               <Checkbox
                 checked={isSelected(key)}
-                disabled={getSelectability(key) === 'disabled'}
+                disabled={getSelectability(key) !== 'enabled'}
                 onClick={handleCheckboxClick}
                 aria-label={formatMessage(
                   {
@@ -615,6 +622,7 @@ const FolderRow = ({ folder, columns, orderedItemKeys }: FolderRowProps) => {
           <TruncatedText textColor="neutral800" fontWeight="semiBold">
             {folder.name}
           </TruncatedText>
+          <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
         </Flex>
       </NameTd>
       {columns.map(({ name, cellFormatter }) => (
