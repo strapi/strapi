@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import * as ts from 'typescript';
 
@@ -9,7 +10,7 @@ export type StrictArtifactsOutsideProgram = {
    */
   configPath: string;
   /**
-   * Absolute paths of the strict artifacts the program leaves out
+   * Absolute paths of the strict artifacts that exist and that the program leaves out
    */
   missing: string[];
 };
@@ -34,8 +35,9 @@ export const getAppConfigPath = (appDir: string) =>
   getConfigPath(appDir) ?? getConfigPath(appDir, { filename: 'jsconfig.json' });
 
 /**
- * Lists the strict artifacts that the application program, the root files of its tsconfig (else its
- * jsconfig), leaves out. A program without `strict.d.ts` type-checks without strict types and reads
+ * Lists the strict artifacts that exist and that the application program, the root files of its
+ * tsconfig (else its jsconfig), leaves out. An artifact that does not exist, such as one a failed
+ * generation did not write, is not listed: the config is not why the program lacks it. A program without `strict.d.ts` type-checks without strict types and reads
  * the generated schemas from the `Public` registry, with no error to tell, for example when the
  * tsconfig excludes `types/generated`.
  *
@@ -73,7 +75,7 @@ export const findStrictArtifactsOutsideProgram = ({
   const rootFiles = new Set(parsed.fileNames.map((fileName) => path.resolve(fileName)));
   const missing = filenames
     .map((filename) => path.resolve(generatedDir, filename))
-    .filter((filePath) => rootFiles.has(filePath) === false);
+    .filter((filePath) => fs.existsSync(filePath) === true && rootFiles.has(filePath) === false);
 
   return { configPath, missing };
 };

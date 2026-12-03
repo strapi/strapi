@@ -85,6 +85,8 @@ const readAllowJs = (appDir: string, logger: Logger) => {
   return parsed.options.allowJs === true;
 };
 
+const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 const filenameOf = (artifact: string) =>
   isSourceArtifact(artifact) === true ? `${artifact}.ts` : `${artifact}.d.ts`;
 
@@ -119,6 +121,11 @@ export interface GenerateConfig {
     debug?: boolean;
     verbose?: boolean;
   };
+  /**
+   * Called with the reason when the generation stops on an error, also when the logger is silent,
+   * for a caller that reports it with its own logger (`strapi develop`).
+   */
+  onFailure?: (reason: string) => void;
 }
 
 /**
@@ -141,7 +148,14 @@ const findStrictProgramWarning = (appDir: string, generatedDir: string, artifact
  * Generate types definitions based on the given configuration
  */
 export const generate = async (config: GenerateConfig = {} as GenerateConfig) => {
-  const { pwd, rootDir = TYPES_ROOT_DIR, strapi, artifacts = {}, logger: loggerConfig } = config;
+  const {
+    pwd,
+    rootDir = TYPES_ROOT_DIR,
+    strapi,
+    artifacts = {},
+    logger: loggerConfig,
+    onFailure,
+  } = config;
   const reports: Record<string, any> = {};
   const logger = createLogger(loggerConfig);
   const psTimer = timer().start();
@@ -175,6 +189,14 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
     return reports;
   };
 
+  // Logs the error, with the artifact in bold, passes it to `onFailure` and stops the generation
+  const fail = (artifact: string, describe: (artifactName: string) => string) => {
+    logger.error(`${describe(chalk.bold(artifact))}. Exiting`);
+    onFailure?.(describe(artifact));
+
+    return returnWithMessage();
+  };
+
   logger.info('Starting the type generation process');
   logger.debug(`Enabled artifacts: ${enabledArtifacts.join(', ')}`);
 
@@ -195,10 +217,7 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
 
         logger.debug(`Generated ${boldArtifact} in ${artifactGenTimer.duration}s`);
       } catch (e) {
-        logger.error(
-          `Failed to generate types for ${boldArtifact}: ${(e as any).message ?? (e as any).toString()}. Exiting`
-        );
-        return returnWithMessage();
+        return fail(artifact, (name) => `Failed to generate types for ${name}: ${errorMessage(e)}`);
       }
     } else {
       logger.warn(`The types generator for ${boldArtifact} is not implemented, skipping`);
@@ -233,12 +252,11 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
       logger.info(`Saved ${boldArtifact} types in ${chalk.bold(relativeOutPath)}`);
       logger.debug(`Saved ${boldArtifact} in ${artifactFsTimer.duration}s`);
     } catch (e) {
-      logger.error(
-        `An error occurred while saving ${boldArtifact} types to the filesystem: ${
-          (e as any).message ?? (e as any).toString()
-        }. Exiting`
+      return fail(
+        artifact,
+        (name) =>
+          `An error occurred while saving ${name} types to the filesystem: ${errorMessage(e)}`
       );
-      return returnWithMessage();
     }
   }
 
@@ -273,12 +291,11 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
         );
       }
     } catch (e) {
-      logger.error(
-        `An error occurred while removing ${boldArtifact} types from the filesystem: ${
-          (e as any).message ?? (e as any).toString()
-        }. Exiting`
+      return fail(
+        artifact,
+        (name) =>
+          `An error occurred while removing ${name} types from the filesystem: ${errorMessage(e)}`
       );
-      return returnWithMessage();
     }
   }
 

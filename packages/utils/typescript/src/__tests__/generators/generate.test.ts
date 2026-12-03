@@ -357,7 +357,13 @@ describe('generate', () => {
       });
 
       test('reads the generated files under `rootDir`', async () => {
-        const { root } = await generateWithTsconfig(excluding, true);
+        const { root } = await generateWithTsconfig(
+          { ...excluding, exclude: ['types/generated/**', 'other/generated/**'] },
+          true
+        );
+        await fs.cp(path.join(root, 'types', 'generated'), path.join(root, 'other', 'generated'), {
+          recursive: true,
+        });
 
         expect(
           getStrictProgramWarning({
@@ -482,6 +488,57 @@ describe('generate', () => {
       expect(warnings[1]).toContain(
         `Could not format types/generated/controllers.ts, it is written unformatted: ${PLUGIN_ERROR}.`
       );
+    });
+  });
+
+  describe('when the generation fails', () => {
+    // An invalid `typescript.licensedFeatures` makes the `strict` generator throw
+    const createFailingApp = async () => {
+      const app = await createApp();
+      app.strapi.config = {
+        get: (key: string, fallback?: unknown) =>
+          key === 'typescript.licensedFeatures' ? 'review-workflows' : fallback,
+      };
+      await outputFile(path.join(app.root, 'src', 'index.ts'), 'export default {};\n');
+      await outputFile(
+        path.join(app.root, 'tsconfig.json'),
+        JSON.stringify({ include: ['./', './**/*.ts'], exclude: ['types/generated/**'] })
+      );
+
+      return app;
+    };
+
+    const artifacts = { contentTypes: true, components: true, services: true, strict: true };
+
+    test('passes the reason to `onFailure`, also when the logger is silent', async () => {
+      const { root, strapi } = await createFailingApp();
+      const onFailure = jest.fn();
+
+      await generate({ strapi, pwd: root, artifacts, logger: { silent: true }, onFailure });
+
+      expect(onFailure).toHaveBeenCalledTimes(1);
+      expect(onFailure).toHaveBeenCalledWith(
+        'Failed to generate types for strict: Invalid config.typescript.licensedFeatures value: ' +
+          '"review-workflows". Expected an array of license feature names.'
+      );
+    });
+
+    test('does not call `onFailure` when the generation succeeds', async () => {
+      const { root, strapi } = await createApp();
+      const onFailure = jest.fn();
+
+      await generate({ strapi, pwd: root, artifacts, logger: { silent: true }, onFailure });
+
+      expect(onFailure).not.toHaveBeenCalled();
+    });
+
+    // The tsconfig excludes types/generated, but the strict files were never written
+    test('getStrictProgramWarning does not list the strict files it did not write', async () => {
+      const { root, strapi } = await createFailingApp();
+
+      await generate({ strapi, pwd: root, artifacts, logger: { silent: true } });
+
+      expect(getStrictProgramWarning({ pwd: root, artifacts })).toBeUndefined();
     });
   });
 

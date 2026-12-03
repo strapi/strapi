@@ -124,6 +124,30 @@ describe('findStrictArtifactsOutsideProgram', () => {
     );
   });
 
+  // A failed generation writes no file: the program cannot include it, and the tsconfig is not why
+  test('reports only the strict files that exist', async () => {
+    const { appDir, find } = await createApp({
+      'tsconfig.json': JSON.stringify({ include: ['src'] }),
+    });
+    await fs.rm(path.join(appDir, 'types', 'generated', 'services.ts'));
+    await fs.rm(path.join(appDir, 'types', 'generated', 'strict.d.ts'));
+
+    expect(find()?.missing).toEqual(
+      STRICT_FILENAMES.filter(
+        (filename) => filename !== 'services.ts' && filename !== 'strict.d.ts'
+      ).map((filename) => path.join(appDir, 'types', 'generated', filename))
+    );
+  });
+
+  test('reports none when no strict file exists', async () => {
+    const { appDir, find } = await createApp({
+      'tsconfig.json': JSON.stringify({ include: ['src'] }),
+    });
+    await fs.rm(path.join(appDir, 'types'), { recursive: true });
+
+    expect(find()?.missing).toEqual([]);
+  });
+
   test('reads the jsconfig when the application has no tsconfig', async () => {
     const { appDir, find } = await createApp({
       'jsconfig.json': JSON.stringify({ include: ['src'] }),
