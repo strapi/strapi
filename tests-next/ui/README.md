@@ -354,10 +354,10 @@ other configs. Set env vars such as `TESTS_WEBKIT` with the `playwright.env` set
 
 ## Projects
 
-| Project    | Browser        | Server mode | Runs                                     |
-| ---------- | -------------- | ----------- | ---------------------------------------- |
-| `chromium` | Desktop Chrome | `develop`   | always                                   |
-| `webkit`   | Desktop Safari | `develop`   | in CI (`CI` set), or `TESTS_WEBKIT=true` |
+| Project    | Browser                        | Server mode | Runs                                     |
+| ---------- | ------------------------------ | ----------- | ---------------------------------------- |
+| `chromium` | Desktop Chrome                 | `develop`   | always                                   |
+| `webkit`   | Desktop Safari, scale factor 1 | `develop`   | in CI (`CI` set), or `TESTS_WEBKIT=true` |
 
 ```bash
 TESTS_WEBKIT=true yarn test                       # both projects
