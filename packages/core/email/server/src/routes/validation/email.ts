@@ -17,16 +17,39 @@ export class EmailRouteValidator {
   get sendEmailInput() {
     return z
       .object({
-        from: z.string().optional(),
-        to: z.string(),
-        cc: z.string().optional(),
-        bcc: z.string().optional(),
-        replyTo: z.string().optional(),
-        subject: z.string(),
-        text: z.string(),
+        from: this.address.optional(),
+        to: this.recipients,
+        cc: this.recipients.optional(),
+        bcc: this.recipients.optional(),
+        replyTo: this.recipients.optional(),
+        // Optional: template sends (e.g. `templateId`) and html-only sends omit them.
+        subject: z.string().optional(),
+        text: z.string().optional(),
         html: z.string().optional(),
       })
       .catchall(z.unknown());
+  }
+
+  /**
+   * One address, as providers pass it to their client: an address string, or an address object
+   * (`{ name, address }` for nodemailer, `{ name, email }` for SendGrid). Address objects keep
+   * unknown keys, like the body itself.
+   */
+  get address() {
+    return z.union([
+      z.string(),
+      z.looseObject({ name: z.string().optional(), address: z.string() }),
+      z.looseObject({ name: z.string().optional(), email: z.string() }),
+    ]);
+  }
+
+  /**
+   * One address or a list of addresses.
+   */
+  get recipients() {
+    const address = this.address;
+
+    return z.union([...address.options, z.array(address)]);
   }
 
   get emailResponse() {

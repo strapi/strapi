@@ -8,12 +8,16 @@ export class RolePage {
 
   readonly description: Locator;
 
+  /** The title of the edit form (`/:id`). */
+  readonly editHeading: Locator;
+
   private readonly page: Page;
 
   constructor(page: Page) {
     this.page = page;
     this.name = page.getByRole('textbox', { name: 'Name' });
     this.description = page.getByRole('textbox', { name: 'Description' });
+    this.editHeading = page.getByRole('heading', { name: 'Edit a role', level: 1 });
   }
 
   async goto(id: number | 'new') {
@@ -38,6 +42,30 @@ export class RolePage {
   permission(action: string, subject: string) {
     return this.page.getByRole('checkbox', {
       name: `Select ${action} ${subject} permission`,
+      exact: true,
+    });
+  }
+
+  /** Expands a content type of the permissions, by display name, to show its fields and locales. */
+  async openSubject(displayName: string) {
+    await this.page.getByRole('button', { name: displayName, exact: true }).click();
+  }
+
+  /**
+   * The checkbox of every action on one locale (i18n), in an expanded content type:
+   * `allLocalePermissions('French (fr)')`.
+   */
+  allLocalePermissions(locale: string) {
+    return this.page.getByRole('checkbox', { name: `Select all ${locale} permissions` });
+  }
+
+  /**
+   * The checkbox of one action on one locale (i18n), by locale code: `localePermission('fr',
+   * 'Create')`.
+   */
+  localePermission(code: string, action: string) {
+    return this.page.getByRole('checkbox', {
+      name: `Select ${code} ${action} permission`,
       exact: true,
     });
   }

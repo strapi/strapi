@@ -29,7 +29,8 @@ export const snapshotDatabase = async (server: Server) => {
  * It only resets the database. Strapi keeps running, so what lives outside it, or what Strapi
  * read from it once, stays as the previous spec left it. A spec that changes one of these resets
  * it itself:
- * - the admin login rate limit (`admin.rateLimit.enabled`, set with POST /api/tests/rate-limit);
+ * - the login rate limits (`admin.rateLimit.enabled` and
+ *   `plugin::users-permissions.ratelimit.enabled`, set with POST /api/tests/rate-limit);
  * - the calls the fake AI provider received (DELETE /api/tests/ai/calls);
  * - files in `public/uploads` (the upload rows go back, the files stay);
  * - webhooks, loaded into memory once at bootstrap;
