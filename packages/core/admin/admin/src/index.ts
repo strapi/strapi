@@ -34,6 +34,8 @@ export {
   MainNavMenu as unstable_MainNavMenu,
   type MainNavMenuProps as unstable_MainNavMenuProps,
 } from './components/MainNav/NavMenus';
+/** @internal */
+export { SettingsListToolbarFilters } from './components/SettingsListToolbarFilters';
 
 /** @internal */
 export { tours } from './components/GuidedTour/Tours';
@@ -87,6 +89,8 @@ export {
   useScopedPersistentState,
   usePersistentStateScope,
 } from './hooks/usePersistentState';
+/** @internal */
+export { useSettingsListPluginParams } from './hooks/useSettingsListExtensions';
 export { useAdminUsers } from './services/users';
 export { useGetCountDocumentsQuery } from './services/homepage';
 
@@ -125,6 +129,11 @@ export type {
   MainNavMenuArgs as unstable_MainNavMenuArgs,
   MainNavMenuComponentProps as unstable_MainNavMenuComponentProps,
 } from './core/apis/MainNav';
+export type {
+  FormFieldsArgs as unstable_FormFieldsArgs,
+  FormFieldsForm as unstable_FormFieldsForm,
+  FormFieldsProps as unstable_FormFieldsProps,
+} from './core/apis/FormFields';
 
 /**
  * Utils

@@ -3,9 +3,11 @@ import { useRef, useCallback, useMemo, useState, useEffect, type ChangeEvent } f
 import {
   Layouts,
   Page,
+  SettingsListToolbarFilters,
   useElementOnScreen,
   useIsMobile,
   usePersistentState,
+  withEncodedUserParams,
 } from '@strapi/admin/strapi-admin';
 import { Box, Flex, MenuItem, SimpleMenu, Typography, VisuallyHidden } from '@strapi/design-system';
 import { ChevronDown, Files, Folder as FolderIcon, Link } from '@strapi/icons';
@@ -52,6 +54,8 @@ import { AssetSelectionProvider, useAssetSelection } from './hooks/useAssetSelec
 import { useAssetsList } from './hooks/useAssetsList';
 import { BusyAssetsProvider } from './hooks/useBusyAssets';
 import { useFolderInfo } from './hooks/useFolderInfo';
+import { useListPluginFilters } from './hooks/useListExtensions';
+import { useListQueryParams } from './hooks/useListQueryParams';
 import { useListScrollRestoration } from './hooks/useListScrollRestoration';
 import { getListQueryKey } from './utils/listQueryKey';
 
@@ -181,6 +185,8 @@ export const AssetsPage = () => {
   const { formatMessage } = useIntl();
   const { openDetails } = useAssetDetailsParam();
   const { canCreate, canUpdate } = useMediaLibraryPermissions();
+  const { toolbarFilters, plugins } = useListPluginFilters();
+  const [{ query }, setQuery] = useListQueryParams<{ filters?: string; plugins?: unknown }>();
 
   const {
     currentFolderId,
@@ -203,7 +209,7 @@ export const AssetsPage = () => {
     assetsError,
     folders,
     isLoadingFolders,
-  } = useAssetsList();
+  } = useAssetsList({ plugins });
   const { title, itemCount } = useFolderInfo(currentFolderId);
   const isMobile = useIsMobile();
   const showFolderBreadcrumb = isMobile && currentFolderId !== null && !isSearching && !!title;
@@ -346,7 +352,21 @@ export const AssetsPage = () => {
     // Folder position changes the render order too — selection must reset.
     sort: `${listSort.assetsSort};folders=${listSort.foldersPosition}`,
     filter: listFilters.serialized || null,
+    plugins,
   });
+
+  // One write for both: the empty state's "Clear filters" also clears the toolbar filters
+  const handleClearFilters = () => {
+    if (plugins) {
+      setQuery(
+        withEncodedUserParams(query, { filters: undefined, plugins: undefined }),
+        'push',
+        true
+      );
+    } else {
+      listFilters.clearFilters();
+    }
+  };
 
   const scrollAnchorRef = useListScrollRestoration(listQueryKey);
 
@@ -477,6 +497,12 @@ export const AssetsPage = () => {
                             </SearchScopeSlot>
                           )}
                         </SearchGroup>
+                        {toolbarFilters.length > 0 && (
+                          // Mobile: a row of its own. Wider: right before Sort
+                          <div className="basis-full md:basis-auto">
+                            <SettingsListToolbarFilters filters={toolbarFilters} />
+                          </div>
+                        )}
                         <ViewGroup>
                           <Box>
                             <SortMenu sort={listSort} showFoldersGroup={!isGridView} />
@@ -511,8 +537,8 @@ export const AssetsPage = () => {
                           searchQuery={searchQuery}
                           assetsSort={listSort.assetsSort}
                           foldersPosition={listSort.foldersPosition}
-                          hasActiveFilters={listFilters.filters.length > 0}
-                          onClearFilters={listFilters.clearFilters}
+                          hasActiveFilters={listFilters.filters.length > 0 || plugins !== undefined}
+                          onClearFilters={handleClearFilters}
                           onAssetItemClick={openDetails}
                           onAddAssets={handleFileSelect}
                           canAddAssets={canCreate}

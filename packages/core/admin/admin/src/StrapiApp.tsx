@@ -15,6 +15,7 @@ import Logo from './assets/images/logo-strapi-2022.svg';
 import { ADMIN_PERMISSIONS_CE, HOOKS } from './constants';
 import { CustomFields } from './core/apis/CustomFields';
 import { MainNav, type MainNavMenuArgs } from './core/apis/MainNav';
+import { FormFields } from './core/apis/FormFields';
 import { Plugin, PluginConfig } from './core/apis/Plugin';
 import { RBAC, RBACMiddleware } from './core/apis/rbac';
 import { Router, StrapiAppSetting, UnloadedSettingsLink } from './core/apis/router';
@@ -50,6 +51,8 @@ const {
   INJECT_COLUMN_IN_TABLE,
   INJECT_LIST_VIEW_FILTERS,
   INJECT_SETTINGS_LIST_FILTERS,
+  INJECT_COLUMN_IN_BULK_PUBLISH_TABLE,
+  MUTATE_SELECTION_LABEL,
   MUTATE_COLLECTION_TYPES_LINKS,
   MUTATE_EDIT_VIEW_LAYOUT,
   MUTATE_SINGLE_TYPES_LINKS,
@@ -140,6 +143,7 @@ class StrapiApp {
   customFields = new CustomFields();
   widgets = new Widgets();
   unstable_mainNav = new MainNav();
+  formFields = new FormFields();
 
   constructor({ config, appPlugins }: StrapiAppConstructorArgs = {}) {
     this.appPlugins = appPlugins || {};
@@ -150,6 +154,8 @@ class StrapiApp {
     this.createHook(INJECT_LIST_VIEW_FILTERS);
     this.createHook(INJECT_COLUMN_IN_SETTINGS_TABLE);
     this.createHook(INJECT_SETTINGS_LIST_FILTERS);
+    this.createHook(INJECT_COLUMN_IN_BULK_PUBLISH_TABLE);
+    this.createHook(MUTATE_SELECTION_LABEL);
     this.createHook(MUTATE_COLLECTION_TYPES_LINKS);
     this.createHook(MUTATE_SINGLE_TYPES_LINKS);
     this.createHook(MUTATE_EDIT_VIEW_LAYOUT);
