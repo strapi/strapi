@@ -4,10 +4,12 @@ name: 'No-code E2E: generate'
 # tests-next/ui/no-code-e2e/README.md). The scenarios become prompts run with secrets: only PRs
 # from branches of this repository run it, never forks or bots.
 #
-# PoC scope: only PRs that change a scenario (`.md`). No other PR, no branch, no manual run, to
-# keep the token use and the CI time where the PoC is tried.
+# PoC scope: only PRs that add, change or delete a scenario (`.md`). No other PR, no branch, no
+# label, no manual run, to keep the token use and the CI time where the PoC is tried.
 #
-# Secrets: NO_CODE_E2E_ANTHROPIC_API_KEY, NO_CODE_E2E_APP_PRIVATE_KEY.
+# Then heals the generated specs when the whole ui suite ends red (see heal.mjs).
+#
+# Secrets: NO_CODE_E2E_ANTHROPIC_API_KEY, NO_CODE_E2E_APP_PRIVATE_KEY, NO_CODE_E2E_LINEAR_API_KEY.
 # Variables: NO_CODE_E2E_APP_ID (the strapi-no-code-e2e GitHub App: contents and pull requests
 # write, no workflows permission, no bypass of branch rules).
 
@@ -31,6 +33,7 @@ env:
   CLAUDE_CODE_VERSION: '2.1.326'
   # Under test-apps/ (gitignored): the scripts reset tracked and untracked files, not ignored ones.
   REPORT: test-apps/no-code-e2e/report.json
+  HEAL_REPORT: test-apps/no-code-e2e/heal-report.json
 
 jobs:
   # Lints the scenarios and says whether anything needs generating, without installing anything:
@@ -73,6 +76,8 @@ jobs:
         with:
           ref: ${{ github.head_ref }}
           persist-credentials: false
+          # The heal's triage reads the recent commits under packages/.
+          fetch-depth: 50
 
       - name: Git identity of the app
         env:
@@ -105,22 +110,37 @@ jobs:
           NO_CODE_E2E_PUSH_BRANCH: ${{ github.head_ref }}
         run: node tests-next/ui/no-code-e2e/scripts/generate.mjs --report "$REPORT"
 
+      # Fixes the generated specs the whole ui suite found broken (a UI change from develop, a Page
+      # Object another scenario changed), or opens a Linear issue when the behaviour changed. Only
+      # when the suite ended red: a green run spends no token here.
+      - name: Heal the generated specs
+        id: heal
+        if: ${{ !cancelled() && steps.generate.outputs.suite == 'red' }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.NO_CODE_E2E_ANTHROPIC_API_KEY }}
+          NO_CODE_E2E_LINEAR_API_KEY: ${{ secrets.NO_CODE_E2E_LINEAR_API_KEY }}
+          NO_CODE_E2E_PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NO_CODE_E2E_PUSH_BRANCH: ${{ github.head_ref }}
+        run: node tests-next/ui/no-code-e2e/scripts/heal.mjs --report "$HEAL_REPORT"
+
       - name: Report
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          [ -f "$REPORT" ] || exit 0
-          node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" >> "$GITHUB_STEP_SUMMARY"
-          node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" --comment "$PR_NUMBER"
+          for report in "$REPORT" "$HEAL_REPORT"; do
+            [ -f "$report" ] || continue
+            node tests-next/ui/no-code-e2e/scripts/report.mjs "$report" >> "$GITHUB_STEP_SUMMARY"
+            node tests-next/ui/no-code-e2e/scripts/report.mjs "$report" --comment "$PR_NUMBER"
+          done
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
         with:
           name: no-code-e2e-generate
           path: |
-            test-apps/no-code-e2e/report.json
+            test-apps/no-code-e2e/
             tests-next/ui/test-results/
           retention-days: 7
           if-no-files-found: ignore

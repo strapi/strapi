@@ -12,7 +12,8 @@
  *    when the spec is green `repeatEach` times and the diff check passes. Otherwise, or for an
  *    `assertion`, a Linear issue.
  *
- * Fixes are local commits: the workflow pushes them to a branch and opens a PR.
+ * Runs in the generation job, after generate.mjs, when the whole ui suite ended red. Verified
+ * fixes are pushed to the PR's branch (NO_CODE_E2E_PUSH_BRANCH), like the generated specs.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { editingTools, prompt, readOnlyTools, runClaude } from './claude.mjs';
-import { changesSince, commit, git, head, markBaseline, resetTo } from './git.mjs';
+import { changesSince, commit, git, head, markBaseline, push, resetTo } from './git.mjs';
 import { reportIssue } from './linear.mjs';
 import { checkChanges, loadConfig, readSpecHeader, REPO_ROOT } from './lib.mjs';
 import { lintChanged } from './lint.mjs';
@@ -277,6 +278,12 @@ if (head() !== base) {
   }
 }
 
+if (head() !== base) {
+  const pushed = push();
+  if (pushed === 'rejected')
+    report.notes.push('The branch moved during the run: the fixes were not pushed.');
+}
+
 save();
 console.log(renderReport(report));
 process.exit(failed ? 1 : 0);
@@ -306,10 +313,10 @@ function failingFiles(/** @type {string} */ file) {
 function recentCommits() {
   try {
     return (
-      git('log', '-n', '20', '--format=%h %ad %s', '--date=short', '--', 'packages/') || '(aucun)'
+      git('log', '-n', '20', '--format=%h %ad %s', '--date=short', '--', 'packages/') || '(none)'
     );
   } catch {
-    return '(historique indisponible)';
+    return '(history unavailable)';
   }
 }
 

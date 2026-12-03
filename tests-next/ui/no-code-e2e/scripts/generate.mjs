@@ -16,7 +16,14 @@
  * scenario without its spec.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -274,6 +281,13 @@ if (
 }
 
 save();
+// The heal runs after this script only when the whole ui suite ended red.
+if (process.env.GITHUB_OUTPUT) {
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `suite=${report.suite.ran && !report.suite.ok ? 'red' : 'ok'}\n`
+  );
+}
 console.log(renderReport(report));
 process.exit(failed ? 1 : 0);
 

@@ -26,13 +26,13 @@ A run only looks at the files, so it is idempotent whatever triggered it.
 ## Workflows
 
 **PoC scope**, to keep the token use and the CI time where the PoC is tried (widening comes
-after): generate and check run only on PRs that change a scenario
-(`tests-next/ui/scenarios/**/*.md`); heal runs only when someone adds its label to a PR. Nothing
-runs on `develop`, on branches or by hand.
+after): everything runs only on PRs that add, change or delete a scenario
+(`tests-next/ui/scenarios/**/*.md`). Nothing runs on `develop`, on other PRs, on branches, on a
+label or by hand.
 
 ### `No-code E2E: generate`
 
-On a PR of this repository that changes a scenario (never forks or bots).
+On a PR of this repository that adds, changes or deletes a scenario (never forks or bots).
 
 1. `plan`: lints every scenario and lists what to do. Stops there when nothing is out of date,
    which is the case after the app's own push.
@@ -44,31 +44,29 @@ On a PR of this repository that changes a scenario (never forks or bots).
    - green: committed and pushed right away by the GitHub App (so `tests_next_ui` runs on it, and
      a cancelled or timed-out run keeps it). Otherwise rolled back.
    - at most `maxScenariosPerRun` per run; the report lists the ones left.
+   - a deleted scenario: its spec is deleted.
 3. The whole ui suite runs once, and the report is posted as a PR comment.
 4. A refused scenario, or one that needs clarification, fails the job: change it or remove it.
+5. **Heal**, in the same job, only when the whole ui suite ended red (a green run spends no token
+   on it):
+   - each failing generated spec runs again: green means flaky (Linear issue);
+   - triage (`models.triage`, read-only): `locator` (the UI moved), `assertion` (the behaviour
+     changed: possible regression, Linear issue) or `environment`;
+   - `locator`: the healer (`models.heal`) fixes Page Objects or steps, never an assertion. Kept
+     when the spec is green `repeatEach` times, the diff check passes and the whole suite turns
+     green; then pushed to the PR's branch. When specs written by hand still fail, the fix is
+     rolled back: those are the PR's to fix.
+
+Linear issues go to the project of `config.json`, in its Backlog with a `[PoC]` prefix, one open
+issue per scenario: a new failure comments on it. The generation and the heal each post their
+own PR comment.
 
 ### `No-code E2E: check`
 
-On every PR that changes a scenario, forks included, without a model or secrets: the
-scenarios are valid, each has an up-to-date spec, and no spec lost its scenario. It is red until
-the generation has pushed the specs. Make it a required check to keep a scenario without its spec
-out of `develop`.
-
-### `No-code E2E: heal`
-
-When someone adds the `no-code-e2e-heal` label to a PR of this repository, typically a PR that
-changes the admin's UI and breaks generated specs. Never automatically. The label is removed at
-the end, so adding it again runs it again.
-
-1. Runs the generated specs. Each failing spec runs again: green means flaky (Linear issue).
-2. Triage (`models.triage`, read-only): `locator` (the UI moved), `assertion` (the behaviour
-   changed: possible regression, Linear issue) or `environment`.
-3. `locator`: the healer (`models.heal`) fixes Page Objects or steps, never an assertion. Kept
-   when the spec is green `repeatEach` times, the diff check passes and the whole suite stays
-   green; then pushed to `no-code-e2e/heal-<run>` with a PR against the tested branch.
-
-Linear issues go to the project of `config.json`, one open issue per scenario: a new failure
-comments on it.
+On every PR that adds, changes or deletes a scenario, forks included, without a model or secrets:
+the scenarios are valid, each has an up-to-date spec, and no spec lost its scenario. It is red
+until the generation has pushed the specs. Make it a required check to keep a scenario without
+its spec out of `develop`.
 
 ## Guardrails
 
