@@ -1155,8 +1155,10 @@ const slice = createUndoRedoSlice(
           options: {
             draftAndPublish,
           },
-          pluginOptions,
         });
+
+        // Each plugin's options replace the old value, so a shorter array or a removed key sticks
+        type.pluginOptions = { ...type.pluginOptions, ...pluginOptions };
 
         if (kind && kind !== previousKind) {
           const oldSection = state.contentStructure.sections[sectionKeyForKind(previousKind)];

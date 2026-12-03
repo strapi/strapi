@@ -670,6 +670,65 @@ describe('Content Type Builder | DataManager | reducer', () => {
         status: 'CHANGED',
       });
     });
+
+    const updatePluginOptions = (
+      pluginOptions: Record<string, unknown>,
+      nextPluginOptions: Record<string, unknown>
+    ) => {
+      const initializedState = reducer(
+        undefined,
+        actions.init({
+          components: {},
+          contentTypes: { 'api::test.test': { ...testContentType, pluginOptions } },
+          reservedNames: { models: [], attributes: [] },
+        })
+      );
+
+      const state = reducer(
+        initializedState,
+        actions.updateSchema({
+          data: {
+            displayName: 'Test',
+            kind: 'collectionType',
+            draftAndPublish: false,
+            pluginOptions: nextPluginOptions,
+          },
+          uid: 'api::test.test',
+        })
+      );
+
+      return state.current.contentTypes['api::test.test'].pluginOptions;
+    };
+
+    it('replaces a plugin array with a shorter one', () => {
+      const pluginOptions = updatePluginOptions(
+        { 'some-plugin': { values: ['a', 'b'] } },
+        { 'some-plugin': { values: ['b'] } }
+      );
+
+      expect(pluginOptions).toEqual({ 'some-plugin': { values: ['b'] } });
+    });
+
+    it('removes a nested plugin key that is not sent', () => {
+      const pluginOptions = updatePluginOptions(
+        { 'some-plugin': { mode: 'list', values: ['a'] } },
+        { 'some-plugin': { mode: 'all' } }
+      );
+
+      expect(pluginOptions).toEqual({ 'some-plugin': { mode: 'all' } });
+    });
+
+    it('keeps the options of a plugin that is not sent', () => {
+      const pluginOptions = updatePluginOptions(
+        { i18n: { localized: true }, 'some-plugin': { values: ['a', 'b'] } },
+        { 'some-plugin': { values: ['b'] } }
+      );
+
+      expect(pluginOptions).toEqual({
+        i18n: { localized: true },
+        'some-plugin': { values: ['b'] },
+      });
+    });
   });
 
   describe('deleteComponent', () => {
