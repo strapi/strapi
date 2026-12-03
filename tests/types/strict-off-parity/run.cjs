@@ -681,8 +681,6 @@ function compareWithMergeBase() {
     return;
   }
 
-  // TODO @Nico each merge base build takes about 1.6 GB in the temporary directory, and builds of
-  // older merge bases stay there: prune them once a second checkout cannot be using them.
   const directory = path.resolve(
     options['base-dir'] ?? path.join(os.tmpdir(), 'strapi-strict-off-parity-base', base.output)
   );

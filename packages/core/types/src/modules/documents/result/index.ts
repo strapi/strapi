@@ -533,8 +533,6 @@ export type IsOpenParams<TParams> = 0 extends 1 & TParams
  * populate attributes. A populated attribute holds its value, as with `populate: '*'`.
  * `publishedAt` follows `TStatus`.
  */
-// TODO @Nico A countable relation populated with `count: true` holds `{ count: number }`; the
-// wide entry types only the value. Decide whether REST queries can send it before widening.
 type OpenEntry<TSchemaUID extends UID.Schema, TStatus extends PublicationStatus> = {
   id: Data.ID;
   documentId: Data.DocumentID;
