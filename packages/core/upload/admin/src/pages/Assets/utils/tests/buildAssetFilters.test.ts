@@ -329,7 +329,7 @@ describe('buildAssetFilters', () => {
       ]);
     });
 
-    // Folders have no usage, so an asset badge hides them even when a type
+    // Folders have no usage, so a usage badge hides them even when a type
     // badge selects them.
     it('hides folders even when a type badge selects them', () => {
       const filters: ListFilter[] = [

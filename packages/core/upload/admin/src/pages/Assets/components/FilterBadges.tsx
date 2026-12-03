@@ -337,7 +337,7 @@ const FilterBadge = ({
   const { formatMessage } = useIntl();
   const { trackUsage } = useTracking();
 
-  // Either segment of an asset badge flips its meaning, which is what tells
+  // Either segment of a usage badge flips its meaning, which is what tells
   // cleanups ("not in use") apart from impact checks.
   const changeUsage = (next: UsageFilter) => {
     trackUsage('didFilterMediaLibraryElements', {
