@@ -1,8 +1,9 @@
 /**
- * The admin service calls an application makes, as it writes them with strict types. The API test
- * runs `probeAdminServices` against a running instance and compares the shape of each result with
- * the type of the variable of the same name (`tests/api/utils/shapes.ts`). Each result is a named
- * `const`: the comparison reads its type by name.
+ * The admin service calls an application makes, as it writes them with strict types. The server
+ * runs `probeAdminServices` (a server script, `../utils/probe-script.ts`), and the API test compares
+ * the shape of each result with the type of the variable of the same name (`../utils/shapes.ts`).
+ * Each result is a named `const`: the comparison reads its type by name. Import types only: the
+ * server script cannot require files next to it.
  */
 import type {} from '@strapi/strapi/strict-types';
 import type { Core } from '@strapi/strapi';

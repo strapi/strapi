@@ -182,8 +182,8 @@ type TokenServiceOverride =
 
 /**
  * The token reads and writes with strict types, for the token type of the service: the results of
- * `tests/api/core/admin/admin-service-shapes.test.api.ts`, and a user read from the user service
- * accepted where the service takes the calling user.
+ * `tests-next/api/tests/strict-types/admin-service-shapes.api-test.ts`, and a user read from the
+ * user service accepted where the service takes the calling user.
  */
 type StrictTokenReads<TService extends ContentApiTokenService | AdminTokenService, TToken> = Omit<
   TService,
@@ -245,8 +245,9 @@ type RoleServiceOverride =
 
 /**
  * The `admin::role` service with strict types: each result is the role row the query engine returns,
- * with the relations the call populates (`tests/api/core/admin/admin-service-shapes.test.api.ts`).
- * The reads resolve to `null` when no role matches.
+ * with the relations the call populates
+ * (`tests-next/api/tests/strict-types/admin-service-shapes.api-test.ts`). The reads resolve to
+ * `null` when no role matches.
  */
 type StrictRoleService<TService> = Omit<TService, RoleServiceOverride> & {
   create(...args: Parameters<(typeof CERoleService)['create']>): Promise<RoleRow>;
@@ -335,8 +336,8 @@ type UserService<TService extends Record<UserServiceOverride, (...args: never[])
 /**
  * The `admin::user` service with strict types: each result is the user row the query engine returns,
  * with the relations the call populates, in CE and EE
- * (`tests/api/core/admin/admin-service-shapes.test.api.ts`). The reads resolve to `null` when no
- * user matches.
+ * (`tests-next/api/tests/strict-types/admin-service-shapes.api-test.ts`). The reads resolve to
+ * `null` when no user matches.
  */
 type StrictUserService<
   TService extends Record<UserServiceOverride, (...args: never[]) => unknown>,
