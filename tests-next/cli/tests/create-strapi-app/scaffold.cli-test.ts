@@ -370,6 +370,7 @@ describe.concurrent('create-strapi-app', () => {
       [['--admin-email=dev@example.com'], /--admin-email needs --admin-password/],
       [['--admin-password=Secret123'], /--admin-password needs --admin-email/],
       [['--admin-firstname=Kai'], /--admin-firstname needs --admin-email/],
+      [['--admin-email=', '--admin-password=Secret123'], /--admin-email is empty/],
       // admin:create-user rejects this email, so the CLI must reject it before the install
       [['--admin-email=a@x..com', '--admin-password=Secret123'], /is not a valid email address/],
       [['--admin-email=dev@example.com', '--admin-password=secret'], /admin password must/],
@@ -396,10 +397,10 @@ describe.concurrent('create-strapi-app', () => {
       expect(result.stdout).toContain('No admin user yet.');
       // the package manager comes from the environment that runs the test
       expect(result.stdout).toContain(
-        'strapi admin:create-user --firstname="<first name>" --email="<email>" --password="<password>"'
+        "strapi admin:create-user --firstname='<first name>' --email='<email>' --password='<password>'"
       );
       expect(result.stdout).toMatch(/(npx|yarn|pnpm) strapi admin:create-user/);
-      expect(result.stdout).toContain('STRAPI_INITIAL_ADMIN_PASSWORD');
+      expect(result.stdout).toContain('run the command with no options');
       expect(result.stdout).toContain('AI agents: ask the developer');
     });
 

@@ -89,7 +89,7 @@ const command = new commander.Command('create-strapi-app')
   )
   .option(
     '--admin-password <password>',
-    'Password of the first admin user. Needs --admin-email. To keep it out of your shell history, set STRAPI_INITIAL_ADMIN_PASSWORD instead'
+    'Password of the first admin user. Needs --admin-email. STRAPI_INITIAL_ADMIN_PASSWORD keeps it out of the process list, and out of your shell history if you set it without typing the value'
   )
   .option(
     '--admin-firstname <first name>',

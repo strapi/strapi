@@ -74,6 +74,17 @@ describe('parseAdminOptions', () => {
     expect(result.ok === false && result.error).toContain('at least 8 characters');
   });
 
+  // For example `--admin-email "$ADMIN_EMAIL"` with the variable unset.
+  it.each([
+    [{ adminEmail: '' }, { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret123' }],
+    [{ adminEmail: '  ', adminPassword: 'Secret123' }, noEnv],
+    [{ adminEmail: '' }, noEnv],
+  ])('rejects an empty --admin-email %o', (options, env) => {
+    const result = parseAdminOptions(options, env);
+
+    expect(result.ok === false && result.error).toBe('--admin-email is empty');
+  });
+
   it('rejects an empty --admin-password without --admin-email', () => {
     const result = parseAdminOptions({ adminPassword: '' }, noEnv);
 
@@ -147,30 +158,51 @@ describe('getCreateAdminArgs', () => {
   ] as const)('runs the local strapi binary with %s', (packageManager, file) => {
     expect(getCreateAdminArgs(packageManager, admin)).toEqual({
       file,
-      args: ['strapi', 'admin:create-user', '--firstname=Kai', '--email=dev@example.com'],
-      env: { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret 123' },
+      args: [
+        'strapi',
+        'admin:create-user',
+        '--firstname=Kai',
+        '--email=dev@example.com',
+        '--password-stdin',
+      ],
+      input: 'Secret 123',
     });
   });
 
-  it('never puts the password in the arguments', () => {
-    const { args } = getCreateAdminArgs('npm', admin);
+  it('puts the password on stdin only, never in the arguments or the environment', () => {
+    const result = getCreateAdminArgs('npm', admin);
 
-    expect(args.join(' ')).not.toContain(admin.password);
+    expect(result.args.join(' ')).not.toContain(admin.password);
+    expect(result).not.toHaveProperty('env');
   });
 });
 
 describe('getCreateAdminCommandTemplate', () => {
-  it('shows every value as a quoted placeholder', () => {
-    expect(getCreateAdminCommandTemplate('npm')).toBe(
-      'npx strapi admin:create-user --firstname="<first name>" --email="<email>" --password="<password>"'
+  // Single quotes: bash and zsh expand `$` and `!` inside double quotes, so a password typed
+  // between double quotes would not be the password that is stored.
+  it('shows every value as a single-quoted placeholder', () => {
+    expect(getCreateAdminCommandTemplate('npm', undefined, 'linux')).toBe(
+      "npx strapi admin:create-user --firstname='<first name>' --email='<email>' --password='<password>'"
     );
   });
 
   it('fills in the email and first name, quoted for the shell, and keeps the password hidden', () => {
     expect(
-      getCreateAdminCommandTemplate('yarn', { email: "o'neil@example.com", firstname: 'Kai Lee' })
+      getCreateAdminCommandTemplate(
+        'yarn',
+        { email: "o'neil@example.com", firstname: 'Kai Lee' },
+        'darwin'
+      )
     ).toBe(
-      `yarn strapi admin:create-user --firstname='Kai Lee' --email='o'\\''neil@example.com' --password="<password>"`
+      `yarn strapi admin:create-user --firstname='Kai Lee' --email='o'\\''neil@example.com' --password='<password>'`
+    );
+  });
+
+  it('uses double quotes on Windows, because cmd.exe does not read single quotes', () => {
+    expect(
+      getCreateAdminCommandTemplate('npm', { email: 'dev@example.com', firstname: 'Kai' }, 'win32')
+    ).toBe(
+      'npx strapi admin:create-user --firstname="Kai" --email="dev@example.com" --password="<password>"'
     );
   });
 });
@@ -206,20 +238,23 @@ describe('createAdminUser', () => {
   const scope = { packageManager: 'npm' as const, rootPath: '/tmp/my-app' };
   const admin = { email: 'dev@example.com', password: 'Secret123', firstname: 'Kai' };
 
-  it('runs admin:create-user in the project, with stdin closed and the password in env', async () => {
+  it('runs admin:create-user in the project, with the password as the only stdin', async () => {
     const run = vi.fn().mockResolvedValue({});
 
     await expect(createAdminUser(scope, admin, run)).resolves.toEqual({ ok: true });
 
     expect(run).toHaveBeenCalledWith(
       'npx',
-      ['strapi', 'admin:create-user', '--firstname=Kai', '--email=dev@example.com'],
-      expect.objectContaining({
-        cwd: '/tmp/my-app',
-        stdin: 'ignore',
-        env: { STRAPI_INITIAL_ADMIN_PASSWORD: 'Secret123' },
-      })
+      [
+        'strapi',
+        'admin:create-user',
+        '--firstname=Kai',
+        '--email=dev@example.com',
+        '--password-stdin',
+      ],
+      expect.objectContaining({ cwd: '/tmp/my-app', input: 'Secret123' })
     );
+    expect(run.mock.calls[0][2]).not.toHaveProperty('env');
   });
 
   it('returns the reason from the child output when the command fails', async () => {
@@ -232,6 +267,30 @@ describe('createAdminUser', () => {
     await expect(createAdminUser(scope, admin, run)).resolves.toEqual({
       ok: false,
       reason: 'User with email "dev@example.com" already exists',
+    });
+  });
+
+  it('returns the spawn error when the command cannot start', async () => {
+    const run = vi.fn().mockRejectedValue(
+      Object.assign(new Error('Command failed with ENOENT: npx strapi admin:create-user'), {
+        all: '',
+        originalMessage: 'spawn npx ENOENT',
+        code: 'ENOENT',
+      })
+    );
+
+    await expect(createAdminUser(scope, admin, run)).resolves.toEqual({
+      ok: false,
+      reason: 'spawn npx ENOENT',
+    });
+  });
+
+  it('returns the error code when there is no message', async () => {
+    const run = vi.fn().mockRejectedValue(Object.assign(new Error(), { code: 'EACCES' }));
+
+    await expect(createAdminUser(scope, admin, run)).resolves.toEqual({
+      ok: false,
+      reason: 'EACCES',
     });
   });
 });

@@ -53,7 +53,8 @@ const createScope = (overrides: Partial<Scope> = {}) =>
     ...overrides,
   }) as Scope;
 
-type ExecaCall = { args: string[]; childEnv: NodeJS.ProcessEnv; parentEnv: NodeJS.ProcessEnv };
+// `env` is what the child gets: execa adds `process.env` to `options.env` unless `extendEnv` is false.
+type ExecaCall = { args: string[]; env: NodeJS.ProcessEnv };
 
 describe('createStrapi with an admin user', () => {
   let execaCalls: ExecaCall[];
@@ -73,8 +74,10 @@ describe('createStrapi with an admin user', () => {
       args: string[],
       options: execa.Options
     ) => {
-      // execa merges process.env into the child env by default, so record both.
-      execaCalls.push({ args, childEnv: { ...options?.env }, parentEnv: { ...process.env } });
+      const env =
+        options?.extendEnv === false ? { ...options.env } : { ...process.env, ...options?.env };
+
+      execaCalls.push({ args, env });
 
       return Promise.resolve({});
     }) as unknown as typeof execa);
@@ -143,8 +146,7 @@ describe('createStrapi with an admin user', () => {
     expect(develop).toBeDefined();
 
     for (const call of [install!, develop!]) {
-      expect(call.childEnv).not.toHaveProperty(ADMIN_PASSWORD_ENV);
-      expect(call.parentEnv).not.toHaveProperty(ADMIN_PASSWORD_ENV);
+      expect(call.env).not.toHaveProperty(ADMIN_PASSWORD_ENV);
     }
   });
 });

@@ -13,6 +13,7 @@ interface CmdOptions {
   password?: string;
   firstname?: string;
   lastname?: string;
+  passwordStdin?: boolean;
 }
 
 const emailValidator = yup.string().email('Invalid email address').lowercase();
@@ -108,12 +109,41 @@ async function createAdmin({ email, password, firstname, lastname }: CmdOptions)
 }
 
 /**
+ * Reads the whole of stdin. One line break at the end is removed, so `echo` and a heredoc work.
+ */
+const readPasswordFromStdin = async () => {
+  const chunks: Buffer[] = [];
+
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+
+  return Buffer.concat(chunks)
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
+};
+
+/**
  * Create new admin user
  */
 const action = async (cmdOptions: CmdOptions = {}) => {
+  const { passwordStdin } = cmdOptions;
   let { email, password, firstname, lastname } = cmdOptions;
 
+  // `--password-stdin` keeps the password out of the process list and the shell history, for
+  // example when create-strapi-app creates the first admin. An empty stdin fails the password
+  // rules, as an empty `--password` does.
+  if (passwordStdin) {
+    if (password !== undefined) {
+      console.error('Use --password or --password-stdin, not both');
+      process.exit(1);
+    }
+
+    password = await readPasswordFromStdin();
+  }
+
   if (
+    !passwordStdin &&
     _.isEmpty(email) &&
     _.isEmpty(password) &&
     _.isEmpty(firstname) &&
@@ -128,13 +158,6 @@ const action = async (cmdOptions: CmdOptions = {}) => {
     }
 
     ({ email, password, firstname, lastname } = inquiry);
-  }
-
-  // `--password` wins. The environment keeps the password out of the shell history and the
-  // process list, for example when create-strapi-app creates the first admin. It is read only
-  // when `--password` is missing: an empty `--password=` must fail validation, not fall back.
-  if (password === undefined) {
-    password = process.env.STRAPI_INITIAL_ADMIN_PASSWORD || undefined;
   }
 
   try {
@@ -158,10 +181,8 @@ const command: StrapiCommand = () => {
     .alias('admin:create')
     .description('Create a new admin')
     .option('-e, --email <email>', 'Email of the new admin')
-    .option(
-      '-p, --password <password>',
-      'Password of the new admin. Without it, the STRAPI_INITIAL_ADMIN_PASSWORD environment variable is used'
-    )
+    .option('-p, --password <password>', 'Password of the new admin')
+    .option('--password-stdin', 'Read the password of the new admin from stdin')
     .option('-f, --firstname <first name>', 'First name of the new admin')
     .option('-l, --lastname <last name>', 'Last name of the new admin')
     .action(runAction('admin:create-user', action));

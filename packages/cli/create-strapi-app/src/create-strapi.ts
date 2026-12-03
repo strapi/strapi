@@ -16,11 +16,7 @@ import { isStderrError } from './types';
 import type { Scope } from './types';
 import { logger } from './utils/logger';
 import { gitIgnore } from './utils/gitignore';
-import {
-  ADMIN_PASSWORD_ENV,
-  createAdminUser,
-  getCreateAdminCommandTemplate,
-} from './utils/admin-command';
+import { createAdminUser, getCreateAdminCommandTemplate } from './utils/admin-command';
 import type { CreateAdminResult } from './utils/admin-command';
 import { getInstallArgs, getPackageManagerVersion } from './utils/get-package-manager-args';
 
@@ -329,6 +325,10 @@ async function createApp(scope: Scope) {
   }
 }
 
+// `admin:create-user` with no options asks for each value, and hides the password as it is typed.
+const PROMPT_HINT =
+  'To keep the password out of your shell history, run the command with no options: it asks for each value.';
+
 /**
  * Says clearly that the project has no admin, with the exact command to create one.
  * The message also speaks to agents, so they ask the developer instead of inventing credentials.
@@ -341,7 +341,7 @@ function logNoAdmin({ packageManager, invocation }: Scope) {
     chalk.cyan(getCreateAdminCommandTemplate(packageManager)),
     '',
     'The password needs 8 characters or more, with a lowercase letter, an uppercase letter and a number.',
-    `To keep the password out of your shell history, set ${ADMIN_PASSWORD_ENV} instead of --password.`,
+    PROMPT_HINT,
     'You can also create the admin user in the browser, the first time you open the admin panel.',
   ]);
 
@@ -371,7 +371,7 @@ function logAdminFailed(
     '',
     chalk.cyan(getCreateAdminCommandTemplate(packageManager, admin)),
     '',
-    `To keep the password out of your shell history, set ${ADMIN_PASSWORD_ENV} instead of --password.`,
+    PROMPT_HINT,
   ]);
 }
 

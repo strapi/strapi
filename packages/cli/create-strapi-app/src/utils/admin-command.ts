@@ -13,7 +13,11 @@ const STRAPI_BIN: Record<PackageManager, [string, ...string[]]> = {
 
 export const DEFAULT_ADMIN_FIRSTNAME = 'Admin';
 
-/** `strapi admin:create-user` reads the password from this variable when `--password` is missing. */
+/**
+ * create-strapi-app reads the admin password from this variable when `--admin-password` is
+ * missing. Only create-strapi-app reads it: `admin:create-user` gets the password on stdin.
+ * The name must not start with `STRAPI_ADMIN_`, because those variables go in the admin bundle.
+ */
 export const ADMIN_PASSWORD_ENV = 'STRAPI_INITIAL_ADMIN_PASSWORD';
 
 // Same rules as `strapi admin:create-user`, checked here so a bad value fails before the project
@@ -31,9 +35,9 @@ export type AdminOptionsResult =
 
 /**
  * Reads `--admin-email`, `--admin-password` and `--admin-firstname`. The password can also come
- * from `STRAPI_INITIAL_ADMIN_PASSWORD`, which keeps it out of the shell history and the process list.
- * No email means no admin: the project is created without one. A password in the environment
- * alone does not ask for an admin, so a variable left set in a shell does not break other runs.
+ * from `STRAPI_INITIAL_ADMIN_PASSWORD`, which keeps it out of the process list. No `--admin-email`
+ * means no admin: the project is created without one. A password in the environment alone does
+ * not ask for an admin, so a variable left set in a shell does not break other runs.
  */
 export const parseAdminOptions = (
   {
@@ -43,13 +47,13 @@ export const parseAdminOptions = (
   }: Pick<Options, 'adminEmail' | 'adminPassword' | 'adminFirstname'>,
   env: NodeJS.ProcessEnv = process.env
 ): AdminOptionsResult => {
-  const email = adminEmail?.trim() ?? '';
+  const email = adminEmail?.trim();
   // Read the environment only when the flag is missing: an empty `--admin-password` must fail
   // the password rules, not fall back to the variable.
   const password = adminPassword ?? (env[ADMIN_PASSWORD_ENV] || undefined);
   const firstname = adminFirstname?.trim() || DEFAULT_ADMIN_FIRSTNAME;
 
-  if (email === '') {
+  if (email === undefined) {
     if (adminPassword !== undefined) {
       return { ok: false, error: '--admin-password needs --admin-email' };
     }
@@ -59,6 +63,12 @@ export const parseAdminOptions = (
     }
 
     return { ok: true, admin: null };
+  }
+
+  // A given but empty `--admin-email`, such as `--admin-email "$ADMIN_EMAIL"` with the variable
+  // unset, asks for an admin: it must fail, not create a project without one.
+  if (email === '') {
+    return { ok: false, error: '--admin-email is empty' };
   }
 
   if (password === undefined) {
@@ -98,9 +108,10 @@ export const readAdminOptions = (
 };
 
 /**
- * File, arguments and environment that create the admin. `admin:create-user` skips its prompt
- * when it gets a value as a flag. The password goes through the environment, never the arguments,
- * so it is not in the process list or in an execa error message.
+ * File, arguments and stdin that create the admin. `admin:create-user` skips its prompt when it
+ * gets a value as a flag. The password goes on stdin with `--password-stdin`, never in the
+ * arguments or the environment, so it is not in the process list, in an execa error message, or
+ * in the environment of the processes that `admin:create-user` starts.
  */
 export const getCreateAdminArgs = (packageManager: PackageManager, admin: AdminUser) => {
   const [file, ...binArgs] = STRAPI_BIN[packageManager];
@@ -112,29 +123,36 @@ export const getCreateAdminArgs = (packageManager: PackageManager, admin: AdminU
       'admin:create-user',
       `--firstname=${admin.firstname}`,
       `--email=${admin.email}`,
+      '--password-stdin',
     ],
-    env: { [ADMIN_PASSWORD_ENV]: admin.password },
+    input: admin.password,
   };
 };
 
-// Single quotes keep every character as typed. A `'` inside the value closes, escapes and reopens.
-const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+/**
+ * Quotes a value so the shell passes it as typed. In sh, bash and zsh, single quotes keep every
+ * character, while double quotes expand `$` and `!`. A `'` inside the value closes, escapes and
+ * reopens. cmd.exe does not read single quotes, so Windows gets double quotes.
+ */
+export const shellQuote = (value: string, platform: NodeJS.Platform = process.platform) =>
+  platform === 'win32' ? `"${value}"` : `'${value.replace(/'/g, `'\\''`)}'`;
 
 /**
- * The command to show when the project has no admin. Without an admin, every value is a quoted
- * placeholder: the shell does not read `<` as a redirect if someone pastes it as is. After a
- * failed attempt, the email and first name are filled in, and the password stays a placeholder.
+ * The command to show when the project has no admin. Every value is quoted, so the shell does not
+ * read `<` as a redirect, or expand `$` in a password typed between the quotes. After a failed
+ * attempt, the email and first name are filled in, and the password stays a placeholder.
  */
 export const getCreateAdminCommandTemplate = (
   packageManager: PackageManager,
-  admin?: Pick<AdminUser, 'email' | 'firstname'>
+  admin?: Pick<AdminUser, 'email' | 'firstname'>,
+  platform: NodeJS.Platform = process.platform
 ) =>
   [
     ...STRAPI_BIN[packageManager],
     'admin:create-user',
-    `--firstname=${admin ? shellQuote(admin.firstname) : '"<first name>"'}`,
-    `--email=${admin ? shellQuote(admin.email) : '"<email>"'}`,
-    '--password="<password>"',
+    `--firstname=${shellQuote(admin?.firstname ?? '<first name>', platform)}`,
+    `--email=${shellQuote(admin?.email ?? '<email>', platform)}`,
+    `--password=${shellQuote('<password>', platform)}`,
   ].join(' ');
 
 const STACK_FRAME = /^\s*at\s/;
@@ -167,17 +185,23 @@ export const createAdminUser = async (
   admin: AdminUser,
   run: Run = execa
 ): Promise<CreateAdminResult> => {
-  const { file, args, env } = getCreateAdminArgs(packageManager, admin);
+  const { file, args, input } = getCreateAdminArgs(packageManager, admin);
 
   try {
-    // stdin is closed, so nothing can wait for an answer.
-    await run(file, args, { cwd: rootPath, env, stdin: 'ignore', all: true });
+    // stdin holds only the password and then ends, so nothing can wait for an answer.
+    await run(file, args, { cwd: rootPath, input, all: true });
 
     return { ok: true };
   } catch (error) {
-    // Read only the child output: `message` and `shortMessage` hold the command line.
-    const output = (error as Partial<execa.ExecaError>).all ?? '';
+    const { all, originalMessage, code } = error as Partial<execa.ExecaError> & { code?: string };
 
-    return { ok: false, reason: getFailureReason(output) };
+    // The child output says why it failed. When the command cannot start (for example `ENOENT`),
+    // there is no output, so use the error of the spawn. `message` and `shortMessage` hold the
+    // command line, which is not needed here.
+    if (all?.trim()) {
+      return { ok: false, reason: getFailureReason(all) };
+    }
+
+    return { ok: false, reason: originalMessage || code || 'unknown error' };
   }
 };
