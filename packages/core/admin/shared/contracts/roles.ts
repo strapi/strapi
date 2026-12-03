@@ -1,6 +1,6 @@
 import type { Data, Modules } from '@strapi/types';
 import type { errors } from '@strapi/utils';
-import { AdminRole, Permission, SanitizedAdminRole } from './shared';
+import { AdminRole, Permission, SanitizedAdminRole, type PluginInputValues } from './shared';
 
 export type SanitizedPermission = Pick<
   Permission,
@@ -68,7 +68,10 @@ export declare namespace FindRole {
  */
 export declare namespace FindRoles {
   export interface Request {
-    query: Modules.EntityService.Params.Pick<'admin::role', 'sort' | 'filters' | 'fields'>;
+    query: Modules.EntityService.Params.Pick<'admin::role', 'sort' | 'filters' | 'fields'> & {
+      /** The values of the plugin filters on the list, by plugin id. Core does not read them */
+      plugins?: Record<string, unknown>;
+    };
     body: {};
   }
 
@@ -87,6 +90,7 @@ export declare namespace Create {
     body: {
       name: string;
       description?: string;
+      plugins?: PluginInputValues | null;
     };
   }
 
@@ -106,6 +110,7 @@ export declare namespace Update {
     body: {
       name?: string;
       description?: string;
+      plugins?: PluginInputValues | null;
     };
   }
 

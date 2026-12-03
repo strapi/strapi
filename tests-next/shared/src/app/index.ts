@@ -1,11 +1,20 @@
-export { APPS_DIR, HOST, PORT_BASE, appPort } from './config';
+export {
+  APPS_DIR,
+  HOST,
+  PORT_BASE,
+  SUITE_PORT_RANGE,
+  appPort,
+  createStrapiAppBin,
+  strapiBin,
+} from './config';
 export type { Suite } from './config';
 export { appEnv } from './env';
 export type { AppEnvOptions } from './env';
-export { generateApp } from './generate';
+export { appPaths, generateApp } from './generate';
 export type { App, GenerateAppOptions } from './generate';
 export { buildAdmin, hasAdminBuild } from './build';
 export type { BuildAdminOptions } from './build';
+export { cloneApp } from './clone';
 export { prepareApp } from './prepare';
 export type { PrepareAppOptions, PreparedApp } from './prepare';
 export { startServer, stopAllServers, stopServer } from './server';

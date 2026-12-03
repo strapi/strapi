@@ -1,17 +1,9 @@
-import type { Page } from '@playwright/test';
-
 import { CREDENTIALS, ROLES, expect, test, type Role } from '../../fixtures';
+import { twoFrames } from '../../pages';
 
 // Each role starts logged in through its storage state (fixtures/auth.ts), with no login form.
 // Settings > Users tells the roles apart: only the Super Admin can read the admin users.
 const canReadUsers: Record<Role, boolean> = { admin: true, editor: false, author: false };
-
-/**
- * Resolves once the page painted two frames, so React committed what it had to render. A string,
- * since it runs in the page and the suite's tsconfig has no DOM types.
- */
-const twoFrames = (page: Page) =>
-  page.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
 
 for (const role of ROLES) {
   test.describe(`role: ${role}`, () => {
