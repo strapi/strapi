@@ -3,8 +3,9 @@ import type { Core } from '@strapi/types';
 
 import loadPlugins from '../index';
 
-const { pluginServers } = vi.hoisted(() => ({
+const { pluginServers, extensions } = vi.hoisted(() => ({
   pluginServers: {} as Record<string, Record<string, unknown>>,
+  extensions: {} as Record<string, { 'strapi-server': (plugin: unknown) => unknown }>,
 }));
 
 vi.mock('../get-enabled-plugins', () => ({
@@ -28,21 +29,28 @@ vi.mock('../../../utils/load-config-file', () => ({
   },
 }));
 
+vi.mock('../../../utils/load-files', () => ({
+  loadFiles: async (_dir: string, pattern: string) =>
+    pattern === '**/strapi-server.js' ? extensions : {},
+}));
+
 vi.mock('fs-extra', () => ({
   default: {
-    // Plugin entrypoints exist, the extensions folder does not
-    pathExists: async (path: string) => path.startsWith('/plugins/'),
+    // Plugin entrypoints exist, the extensions folder exists only when a test sets an extension
+    pathExists: async (path: string) =>
+      path.startsWith('/plugins/') ||
+      (path === '/app/dist/src/extensions' && Object.keys(extensions).length > 0),
   },
 }));
 
 const createStrapi = () => {
-  const loaded: Record<string, { routes: unknown }> = {};
+  const loaded: Record<string, Record<string, unknown>> = {};
 
   const strapi = {
     dirs: { dist: { extensions: '/app/dist/src/extensions' } },
     config: { set: () => undefined },
     get: () => ({
-      add(name: string, plugin: { routes: unknown }) {
+      add(name: string, plugin: Record<string, unknown>) {
         loaded[name] = plugin;
       },
     }),
@@ -55,6 +63,9 @@ describe('loadPlugins', () => {
   beforeEach(() => {
     for (const name of Object.keys(pluginServers)) {
       delete pluginServers[name];
+    }
+    for (const name of Object.keys(extensions)) {
+      delete extensions[name];
     }
   });
 
@@ -90,4 +101,25 @@ describe('loadPlugins', () => {
 
     expect(loaded.gamma.routes).toBe(routes);
   });
+
+  it.each(['controllers', 'services', 'policies', 'middlewares'])(
+    'gives each plugin that omits %s its own object',
+    async (key) => {
+      pluginServers.alpha = {};
+      pluginServers.beta = {};
+      extensions.alpha = {
+        'strapi-server'(plugin) {
+          (plugin as Record<string, Record<string, unknown>>)[key].extra = {};
+          return plugin;
+        },
+      };
+      const { strapi, loaded } = createStrapi();
+      vi.stubGlobal('strapi', strapi);
+
+      await loadPlugins(strapi as unknown as Core.Strapi);
+
+      expect(loaded.alpha[key]).toEqual({ extra: {} });
+      expect(loaded.beta[key]).toEqual({});
+    }
+  );
 });

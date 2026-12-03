@@ -81,7 +81,8 @@ export const GUIDED_TOUR_OFF = {
  * For a user a test seeds (a custom role): `browser.newContext({ storageState })`. The built-in
  * roles already have theirs (`role`, `storageStates`). Each call is a login attempt:
  * `admin::rateLimit` allows 5 per email and IP in 5 minutes, so give the user a `unique` email
- * when a test can run more than that against the same server (`--repeat-each`).
+ * when one email logs in more than that against the same server, for example several logins
+ * across the tests of one file.
  */
 export const logIn = async (
   server: Server,
