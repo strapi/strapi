@@ -3,7 +3,6 @@
     "chromium": {
       "admin/guided-tour.spec.ts": 26,
       "admin/home.spec.ts": 33,
-      "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 11,
       "content-manager/decimal-field-hint.spec.ts": 19,
       "content-manager/edit-view/enumeration-fields.spec.ts": 21,
       "content-manager/history.spec.ts": 1,
@@ -21,13 +20,11 @@
       "content-type-builder/guided-tour.spec.ts": 1,
       "content-type-builder/relations-smoke-all-types.spec.ts": 19,
       "content-type-builder/single-type/create-single-type.spec.ts": 33,
-      "content-type-builder/single-type/edit-single-type.spec.ts": 157,
-      "i18n/editview.spec.ts": 110
+      "content-type-builder/single-type/edit-single-type.spec.ts": 157
     },
     "webkit": {
       "admin/guided-tour.spec.ts": 44,
       "admin/home.spec.ts": 85,
-      "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 31,
       "content-manager/decimal-field-hint.spec.ts": 37,
       "content-manager/edit-view/enumeration-fields.spec.ts": 46,
       "content-manager/history.spec.ts": 1,
@@ -45,15 +42,13 @@
       "content-type-builder/guided-tour.spec.ts": 1,
       "content-type-builder/relations-smoke-all-types.spec.ts": 48,
       "content-type-builder/single-type/create-single-type.spec.ts": 101,
-      "content-type-builder/single-type/edit-single-type.spec.ts": 284,
-      "i18n/editview.spec.ts": 182
+      "content-type-builder/single-type/edit-single-type.spec.ts": 284
     }
   },
   "ee": {
     "chromium": {
       "admin/guided-tour.spec.ts": 1,
       "admin/home.spec.ts": 43,
-      "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 14,
       "content-manager/decimal-field-hint.spec.ts": 24,
       "content-manager/edit-view/enumeration-fields.spec.ts": 23,
       "content-manager/history.spec.ts": 175,
@@ -76,7 +71,6 @@
       "content-type-builder/relations-smoke-all-types.spec.ts": 21,
       "content-type-builder/single-type/create-single-type.spec.ts": 33,
       "content-type-builder/single-type/edit-single-type.spec.ts": 136,
-      "i18n/editview.spec.ts": 104,
       "review-workflows/content-manager.spec.ts": 33,
       "review-workflows/home.spec.ts": 6,
       "review-workflows/settings.spec.ts": 27
@@ -84,7 +78,6 @@
     "webkit": {
       "admin/guided-tour.spec.ts": 1,
       "admin/home.spec.ts": 56,
-      "content-manager/conditional-fields/rename-conditional-source-field.spec.ts": 31,
       "content-manager/decimal-field-hint.spec.ts": 37,
       "content-manager/edit-view/enumeration-fields.spec.ts": 38,
       "content-manager/history.spec.ts": 286,
@@ -107,7 +100,6 @@
       "content-type-builder/relations-smoke-all-types.spec.ts": 41,
       "content-type-builder/single-type/create-single-type.spec.ts": 81,
       "content-type-builder/single-type/edit-single-type.spec.ts": 229,
-      "i18n/editview.spec.ts": 209,
       "review-workflows/content-manager.spec.ts": 53,
       "review-workflows/home.spec.ts": 8,
       "review-workflows/settings.spec.ts": 40
