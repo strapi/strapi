@@ -59,7 +59,8 @@ jobs:
         with:
           # The commit the Tests workflow ran on, or the PR's branch.
           ref: ${{ github.event.workflow_run.head_sha || github.head_ref || github.ref_name }}
-          token: ${{ steps.app-token.outputs.token }}
+          # No credentials in .git/config: the agents write code that runs here.
+          persist-credentials: false
           # The triage reads the recent commits under packages/.
           fetch-depth: 50
 
@@ -106,7 +107,9 @@ jobs:
             echo "No fix to propose."
             exit 0
           fi
-          git push origin "HEAD:refs/heads/$HEAL_BRANCH"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push origin "HEAD:refs/heads/$HEAL_BRANCH"
           body="$(mktemp)"
           node tests-next/ui/no-code-e2e/scripts/report.mjs "$REPORT" > "$body"
           gh pr create --base "$TARGET_BRANCH" --head "$HEAL_BRANCH" \

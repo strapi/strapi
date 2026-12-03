@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { REPO_ROOT } from './lib.mjs';
+import { REPO_ROOT, scrubbedEnv } from './lib.mjs';
 
 export const RUN_SPEC = 'node tests-next/ui/no-code-e2e/scripts/run-spec.mjs';
 
@@ -94,6 +94,10 @@ export const runClaude = async ({
     ...allowedTools,
     '--json-schema',
     JSON.stringify(schema),
+    // Its own environment (the Anthropic key) is readable through /proc: never by the agent.
+    '--disallowedTools',
+    'Read(//proc/**)',
+    'Read(//sys/**)',
   ];
 
   const { code, stdout, stderr } = await new Promise((resolve) => {
@@ -101,7 +105,7 @@ export const runClaude = async ({
     let err = '';
     const child = spawn(process.env.NO_CODE_E2E_CLAUDE_BIN || 'claude', args, {
       cwd: REPO_ROOT,
-      env: process.env,
+      env: scrubbedEnv(['ANTHROPIC_API_KEY']),
     });
     child.stdout.on('data', (chunk) => {
       out += chunk;

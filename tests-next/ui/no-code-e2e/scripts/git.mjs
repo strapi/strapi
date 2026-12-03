@@ -61,3 +61,29 @@ export const resetTo = (/** @type {string} */ ref, /** @type {string[]} */ paths
   git('reset', '--quiet', '--hard', ref);
   git('clean', '--quiet', '-fd', '--', ...paths);
 };
+
+/**
+ * Pushes HEAD to NO_CODE_E2E_PUSH_BRANCH with NO_CODE_E2E_PUSH_TOKEN (the GitHub App's token). The
+ * token never reaches `.git/config` (the workflow checks out without persisting credentials), so
+ * the code agents write and run can't read it. Without both variables (a local run): no push.
+ * @returns {'pushed' | 'skipped' | 'rejected'} `rejected`: the branch moved (a newer push).
+ */
+export const push = () => {
+  const branch = process.env.NO_CODE_E2E_PUSH_BRANCH;
+  const token = process.env.NO_CODE_E2E_PUSH_TOKEN;
+  if (!branch || !token) return 'skipped';
+  const auth = Buffer.from(`x-access-token:${token}`).toString('base64');
+  try {
+    git(
+      '-c',
+      `http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}`,
+      'push',
+      '--quiet',
+      'origin',
+      `HEAD:refs/heads/${branch}`
+    );
+    return 'pushed';
+  } catch {
+    return 'rejected';
+  }
+};

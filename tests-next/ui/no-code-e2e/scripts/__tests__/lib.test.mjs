@@ -12,6 +12,7 @@ import {
   parseScenario,
   parseUnifiedDiff,
   readSpecHeader,
+  scrubbedEnv,
   withSpecHeader,
 } from '../lib.mjs';
 
@@ -290,5 +291,29 @@ describe('parseUnifiedDiff', () => {
       { path: 'b.ts', status: 'A', added: ['one', 'two'], removed: [] },
       { path: 'c.ts', status: 'D', added: [], removed: ['gone'] },
     ]);
+  });
+});
+
+describe('scrubbedEnv', () => {
+  test('drops the secrets, except the ones kept', () => {
+    const saved = { ...process.env };
+    process.env.ANTHROPIC_API_KEY = 'sk';
+    process.env.NO_CODE_E2E_PUSH_TOKEN = 'push';
+    process.env.NO_CODE_E2E_LINEAR_API_KEY = 'lin';
+    process.env.GH_TOKEN = 'gh';
+    process.env.SOME_SETTING = 'kept';
+    try {
+      const forPlaywright = scrubbedEnv();
+      assert.equal(forPlaywright.ANTHROPIC_API_KEY, undefined);
+      assert.equal(forPlaywright.NO_CODE_E2E_PUSH_TOKEN, undefined);
+      assert.equal(forPlaywright.NO_CODE_E2E_LINEAR_API_KEY, undefined);
+      assert.equal(forPlaywright.GH_TOKEN, undefined);
+      assert.equal(forPlaywright.SOME_SETTING, 'kept');
+      const forClaude = scrubbedEnv(['ANTHROPIC_API_KEY']);
+      assert.equal(forClaude.ANTHROPIC_API_KEY, 'sk');
+      assert.equal(forClaude.NO_CODE_E2E_PUSH_TOKEN, undefined);
+    } finally {
+      process.env = saved;
+    }
   });
 });

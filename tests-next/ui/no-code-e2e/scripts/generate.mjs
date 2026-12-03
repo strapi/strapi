@@ -6,11 +6,14 @@
  *     [--model <alias>]
  *
  * For each scenario: the agent writes the spec (and Page Objects or schema when needed), this
- * script stamps the spec's header, runs it `repeatEach` times and checks the diff. A green spec is
- * committed locally; a failed attempt is retried with its failure, then escalated once to the
+ * script stamps the spec's header, checks the diff and ESLint, and runs the spec `repeatEach`
+ * times. A green spec is committed and pushed right away, so a cancelled or timed-out run keeps
+ * what it finished. A failed attempt is retried with its failure, then escalated once to the
  * stronger model; a scenario that still fails is rolled back. Then the whole ui suite runs once.
  *
- * Commits are local: the workflow pushes them. Exit code 1 when anything failed.
+ * At most `maxScenariosPerRun` scenarios per run: the others wait for the next one.
+ * Exit code 1 when a scenario failed, was refused or needs clarification: the PR shouldn't merge a
+ * scenario without its spec.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +21,15 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { editingTools, prompt, runClaude } from './claude.mjs';
-import { changesSince, changedFilesSince, commit, head, markBaseline, resetTo } from './git.mjs';
+import {
+  changesSince,
+  changedFilesSince,
+  commit,
+  head,
+  markBaseline,
+  push,
+  resetTo,
+} from './git.mjs';
 import { checkChanges, loadConfig, matchesAny, plan, REPO_ROOT, withSpecHeader } from './lib.mjs';
 import { lintChanged } from './lint.mjs';
 import { renderReport } from './report.mjs';
@@ -84,8 +95,10 @@ for (const orphan of work.orphans) {
     attempts: [],
   });
 }
-if (work.orphans.length)
+if (work.orphans.length) {
   commit('test(tests-next): delete the specs of removed scenarios', suitePaths);
+  publish();
+}
 
 for (const { scenario, reason } of work.skipped) {
   report.entries.push({
@@ -97,9 +110,16 @@ for (const { scenario, reason } of work.skipped) {
   });
 }
 
-const queue = values.only?.length
+const wanted = values.only?.length
   ? work.toGenerate.filter((scenario) => values.only?.includes(scenario.meta.id))
   : work.toGenerate;
+const queue = wanted.slice(0, config.maxScenariosPerRun);
+if (wanted.length > queue.length) {
+  const left = wanted.slice(queue.length).map((scenario) => scenario.meta.id);
+  report.notes.push(
+    `${left.length} scenario(s) left for the next run (at most ${config.maxScenariosPerRun} per run): ${left.join(', ')}. Run the workflow again.`
+  );
+}
 
 if (queue.length) {
   // Generates the app and builds its admin once, before any token is spent: the agents' runs then
@@ -171,6 +191,7 @@ for (const scenario of queue) {
       entry.status = status;
       entry.reason = String(result.answer?.reason ?? '');
       attempt.outcome = status;
+      failed = true;
       break;
     }
 
@@ -213,6 +234,7 @@ for (const scenario of queue) {
     entry.status = 'generated';
     entry.reason = String(result.answer?.reason ?? '');
     attempt.outcome = 'green';
+    publish();
     break;
   }
 
@@ -239,26 +261,35 @@ if (head() !== base) {
     failed = true;
     console.log(suite.report);
   }
+}
 
-  // Last guard, on everything this run committed.
-  const violations = checkChanges({
-    mode: 'generate',
-    changes: changesSince(base),
-    config,
-    regenerated: report.entries
-      .filter((entry) => entry.status === 'generated')
-      .map((entry) => entry.spec ?? ''),
-  });
-  if (violations.length) {
-    report.diffCheck = { ok: false, violations };
-    resetTo(base, suitePaths);
-    failed = true;
-  }
+if (
+  report.entries.some(
+    (entry) => entry.status === 'refused' || entry.status === 'needs_clarification'
+  )
+) {
+  report.notes.push(
+    'Refused scenarios and scenarios that need clarification block the PR: change them, or remove them.'
+  );
 }
 
 save();
 console.log(renderReport(report));
 process.exit(failed ? 1 : 0);
+
+/**
+ * Pushes the commits so far. Rejected: the branch moved (a new push, so a newer run is coming,
+ * and this one got cancelled or is about to): stop here, what's pushed stays.
+ */
+function publish() {
+  const result = push();
+  if (result === 'pushed') log('Pushed');
+  if (result !== 'rejected') return;
+  report.notes.push('The branch moved during the run: stopped, a newer run takes over.');
+  save();
+  console.log(renderReport(report));
+  process.exit(0);
+}
 
 /** Formats the changed files with the repo's Prettier config. */
 function prettier(/** @type {string[]} */ files) {

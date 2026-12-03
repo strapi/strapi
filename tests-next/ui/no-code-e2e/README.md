@@ -37,10 +37,18 @@ hand (`only`: scenario ids, `model`: another generation model).
      `setup/schema.ts` when needed, or refuses the scenario, or asks for clarification;
    - the script stamps the header, checks the diff and runs the spec `repeatEach` times;
    - red: retried with the failure (`attempts.generate`), then once with `models.escalate`;
-   - green: committed. Otherwise rolled back.
-3. The whole ui suite runs once, then a last diff check on everything.
-4. The commits are pushed to the PR's branch by the GitHub App (so `tests_next_ui` runs on them),
-   and the report is posted as a PR comment.
+   - green: committed and pushed right away by the GitHub App (so `tests_next_ui` runs on it, and
+     a cancelled or timed-out run keeps it). Otherwise rolled back.
+   - at most `maxScenariosPerRun` per run; the report lists the ones left.
+3. The whole ui suite runs once, and the report is posted as a PR comment.
+4. A refused scenario, or one that needs clarification, fails the job: change it or remove it.
+
+### `No-code E2E: check`
+
+On every PR that touches `tests-next/ui/`, forks included, without a model or secrets: the
+scenarios are valid, each has an up-to-date spec, and no spec lost its scenario. It is red until
+the generation has pushed the specs. Make it a required check to keep a scenario without its spec
+out of `develop`.
 
 ### `No-code E2E: heal`
 
@@ -67,7 +75,12 @@ comments on it.
   a changed scenario; deletions only of generated specs. A violation rolls the changes back.
 - **GitHub App**: contents and pull requests write, no workflows permission, no bypass of branch
   rules. It can't change a workflow or push to `develop`.
-- **Secrets**: only for PRs from branches of this repository.
+- **Secrets**: only for PRs from branches of this repository. The checkout keeps no credentials
+  in `.git/config`; the app's token only reaches the scripts' own `git push`. Claude Code gets the
+  Anthropic key only, and can't read `/proc` (its own environment). Playwright, which runs the
+  code the agents write, gets no secret at all.
+- **Linear**: issues are created in the project's Backlog with a `[PoC]` prefix
+  (`config.json`), not in the team's Triage queue.
 
 ## Cost
 

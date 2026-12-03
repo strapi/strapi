@@ -15,6 +15,29 @@ import { fileURLToPath } from 'node:url';
 
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
+/**
+ * Secrets the orchestration holds and the code it runs must not see: Claude Code gets the
+ * Anthropic key only, and Playwright (which runs the specs an agent wrote) gets none of them.
+ */
+const SECRET_ENV = [
+  'ANTHROPIC_API_KEY',
+  'NO_CODE_E2E_PUSH_TOKEN',
+  'NO_CODE_E2E_LINEAR_API_KEY',
+  'GH_TOKEN',
+  'GITHUB_TOKEN',
+  'ACTIONS_RUNTIME_TOKEN',
+  'ACTIONS_ID_TOKEN_REQUEST_TOKEN',
+  'ACTIONS_ID_TOKEN_REQUEST_URL',
+];
+
+/** `process.env` without the secrets, except those listed in `keep`. */
+export const scrubbedEnv = (/** @type {string[]} */ keep = []) =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => keep.includes(name) || !SECRET_ENV.includes(name)
+    )
+  );
+
 /** @returns {Config} */
 export const loadConfig = () =>
   JSON.parse(readFileSync(path.join(REPO_ROOT, 'tests-next/ui/no-code-e2e/config.json'), 'utf8'));
@@ -28,13 +51,14 @@ export const loadConfig = () =>
  * @property {Record<'generate' | 'escalate' | 'heal' | 'triage', number>} maxTurns
  * @property {Record<'generate' | 'escalate' | 'heal' | 'triage', number>} maxBudgetUsd
  * @property {{ generate: number }} attempts
+ * @property {number} maxScenariosPerRun
  * @property {string} project
  * @property {number} repeatEach
  * @property {string[]} allowedEnv
  * @property {string[]} tiers
  * @property {{ supported: string[], known: string[] }} editions
  * @property {string[]} outOfScopeKeywords
- * @property {{ teamId: string, projectId: string }} linear
+ * @property {{ teamId: string, projectId: string, stateId?: string, titlePrefix?: string }} linear
  */
 
 /* -------------------------------------------------------------------------------------------- */

@@ -44,6 +44,7 @@
   "attempts": {
     "generate": 2
   },
+  "maxScenariosPerRun": 8,
   "project": "chromium",
   "repeatEach": 3,
   "allowedEnv": [],
@@ -67,6 +68,8 @@
   ],
   "linear": {
     "teamId": "75301c65-b974-417d-9edf-5179f3156e8e",
-    "projectId": "940e8253-1a41-4de3-8e31-c012362b721f"
+    "projectId": "940e8253-1a41-4de3-8e31-c012362b721f",
+    "stateId": "38909ccd-57c7-434f-a66a-429d52b84279",
+    "titlePrefix": "[PoC]"
   }
 }

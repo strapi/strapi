@@ -1,9 +1,11 @@
 // @ts-check
 /**
- * Linear issues for the heal workflow: one open issue per scenario at most. The title starts with
+ * Linear issues for the heal workflow: one open issue per scenario at most. The title holds
  * `[no-code-e2e:<id>]`, which is how a later run finds it.
  *
- * Auth: NO_CODE_E2E_LINEAR_API_KEY (a Linear API key). Team and project: config.json.
+ * Auth: NO_CODE_E2E_LINEAR_API_KEY (a Linear API key). Team, project, state and title prefix:
+ * config.json. The state keeps issues out of the team's triage queue (Backlog during the PoC);
+ * without one, Linear puts API-created issues in Triage.
  */
 const ENDPOINT = 'https://api.linear.app/graphql';
 
@@ -27,7 +29,7 @@ export const titleTag = (/** @type {string} */ id) => `[no-code-e2e:${id}]`;
 /**
  * Creates an issue, unless an open one already exists for the scenario: then comments on it.
  * @param {object} options
- * @param {{ teamId: string, projectId: string }} options.linear
+ * @param {{ teamId: string, projectId: string, stateId?: string, titlePrefix?: string }} options.linear
  * @param {string} options.id Scenario id.
  * @param {string} options.title Without the tag.
  * @param {string} options.description Markdown.
@@ -41,7 +43,7 @@ export const reportIssue = async ({ linear, id, title, description }) => {
           first: 1
           filter: {
             project: { id: { eq: $projectId } }
-            title: { startsWith: $tag }
+            title: { contains: $tag }
             state: { type: { nin: ["completed", "canceled"] } }
           }
         ) {
@@ -84,8 +86,9 @@ export const reportIssue = async ({ linear, id, title, description }) => {
       input: {
         teamId: linear.teamId,
         projectId: linear.projectId,
-        title: `${titleTag(id)} ${title}`,
+        title: [linear.titlePrefix, titleTag(id), title].filter(Boolean).join(' '),
         description,
+        ...(linear.stateId ? { stateId: linear.stateId } : {}),
       },
     }
   );

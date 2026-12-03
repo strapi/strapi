@@ -20,6 +20,7 @@ const config = {
         'import/extensions': ['error', 'ignorePackages'],
         'node/no-unsupported-features/node-builtins': 'off',
         'node/no-unsupported-features/es-syntax': 'off',
+        'node/no-unsupported-features/es-builtins': 'off',
       },
     },
   ],

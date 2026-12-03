@@ -75,11 +75,12 @@ jobs:
           app-id: ${{ vars.NO_CODE_E2E_APP_ID }}
           private-key: ${{ secrets.NO_CODE_E2E_APP_PRIVATE_KEY }}
 
-      # The app's token, so its push runs the PR's workflows again (a GITHUB_TOKEN push doesn't).
+      # No credentials in .git/config: the agents write code that runs here. generate.mjs pushes
+      # with the app's token, passed only to its own git calls.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.head_ref || github.ref_name }}
-          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
 
       - name: Git identity of the app
         env:
@@ -102,10 +103,14 @@ jobs:
       - name: Install Claude Code
         run: npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
+      # Each green scenario is pushed as soon as it is done, with the app's token, so its push runs
+      # the PR's workflows again (a GITHUB_TOKEN push doesn't) and a cancelled run keeps its work.
       - name: Generate the specs
         id: generate
         env:
           ANTHROPIC_API_KEY: ${{ secrets.NO_CODE_E2E_ANTHROPIC_API_KEY }}
+          NO_CODE_E2E_PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NO_CODE_E2E_PUSH_BRANCH: ${{ github.head_ref || github.ref_name }}
           ONLY: ${{ inputs.only }}
           MODEL: ${{ inputs.model }}
         run: |
@@ -113,18 +118,6 @@ jobs:
           for id in $ONLY; do args+=(--only "$id"); done
           if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
           node tests-next/ui/no-code-e2e/scripts/generate.mjs "${args[@]}"
-
-      # Green scenarios are committed one by one, so a failure elsewhere doesn't lose them.
-      - name: Push the generated specs
-        if: ${{ !cancelled() }}
-        env:
-          BRANCH: ${{ github.head_ref || github.ref_name }}
-        run: |
-          if [ -z "$(git log --oneline "origin/$BRANCH..HEAD")" ]; then
-            echo "Nothing to push."
-            exit 0
-          fi
-          git push origin "HEAD:refs/heads/$BRANCH"
 
       - name: Report
         if: ${{ !cancelled() }}

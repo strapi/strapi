@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { loadConfig, REPO_ROOT } from './lib.mjs';
+import { loadConfig, REPO_ROOT, scrubbedEnv } from './lib.mjs';
 import { lintChanged } from './lint.mjs';
 
 const MAX_OUTPUT_LINES = 150;
@@ -56,7 +56,8 @@ export const runSpecs = async ({ specs, all, repeatEach, retries, jsonOutput, qu
     let text = '';
     const child = spawn('yarn', args, {
       cwd: suiteDir,
-      env: { ...process.env, ...(jsonOutput ? { PLAYWRIGHT_JSON_OUTPUT_NAME: jsonOutput } : {}) },
+      // The specs are code an agent wrote: they run without any secret.
+      env: { ...scrubbedEnv(), ...(jsonOutput ? { PLAYWRIGHT_JSON_OUTPUT_NAME: jsonOutput } : {}) },
     });
     const collect = (/** @type {Buffer} */ chunk) => {
       text += chunk.toString();
