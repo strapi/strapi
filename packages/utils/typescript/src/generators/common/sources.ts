@@ -42,7 +42,7 @@ export type AppModuleKind = 'services' | 'controllers' | 'policies' | 'middlewar
  * kebab-case are kept as is, anything else is kebab-cased. Both must agree for the generated uids
  * to match the ones registered at runtime. Global policies and middlewares (loaders/policies.ts,
  * loaders/middlewares.ts) are not normalized. Both sides run the cases of
- * tests/fixtures/kebab-names.json (repository root).
+ * src/__tests__/fixtures/kebab-names.json.
  */
 const isKebabCase = (value: string) => /^([a-z][a-z0-9]*)(-[a-z0-9]+)*$/.test(value);
 export const normalizeName = (name: string) => (isKebabCase(name) ? name : kebabCase(name));
