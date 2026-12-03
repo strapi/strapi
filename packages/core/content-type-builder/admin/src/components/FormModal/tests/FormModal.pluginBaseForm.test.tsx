@@ -11,6 +11,7 @@ import type { formsAPI as FormsAPI } from '../../../utils/formAPI';
 let mockFormsAPI: typeof FormsAPI;
 let mockReducerState = initialState;
 let mockActionType = 'edit';
+let mockKind = 'collectionType';
 const mockDispatch = jest.fn();
 
 jest.mock('react-redux', () => ({
@@ -37,7 +38,7 @@ jest.mock('../../FormModalNavigation/useFormModalNavigation', () => ({
     forTarget: 'contentType',
     modalType: 'contentType',
     isOpen: true,
-    kind: 'collectionType',
+    kind: mockKind,
     targetUid: 'api::article.article',
     activeTab: 'basic',
     setActiveTab: jest.fn(),
@@ -91,6 +92,14 @@ const demoItem = {
   intlLabel: { id: 'demo.mode', defaultMessage: 'Content availability' },
 };
 
+const KindProbe = ({ kind }: { kind?: string }) => <p>kind: {String(kind)}</p>;
+
+const kindItem = {
+  name: 'pluginOptions.demo.mode',
+  type: 'demo-kind',
+  intlLabel: { id: 'demo.mode', defaultMessage: 'Content availability' },
+};
+
 type BaseItem = { name: string; type: string; intlLabel: { id: string; defaultMessage: string } };
 
 const setup = (
@@ -100,19 +109,23 @@ const setup = (
     item = demoItem,
     advancedItem,
     extraBase,
+    kind = 'collectionType',
   }: {
     actionType?: string;
+    kind?: string;
     item?: BaseItem;
     advancedItem?: BaseItem;
     extraBase?: () => unknown[];
   } = {}
 ) => {
   mockActionType = actionType;
+  mockKind = kind;
   mockDispatch.mockClear();
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires -- a fresh forms API: it is a module singleton
     mockFormsAPI = require('../../../utils/formAPI').formsAPI;
   });
+  mockFormsAPI.components.add({ id: 'demo-kind', component: KindProbe });
   mockFormsAPI.extendContentType({ form: { base: () => [item] } });
   if (extraBase) {
     mockFormsAPI.extendContentType({ form: { base: extraBase as never } });
@@ -255,5 +268,20 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
     expect(mockDispatch).toHaveBeenCalledWith(
       actions.setErrors({ errors: { pluralName: { id: 'Required', defaultMessage: 'Required' } } })
     );
+  });
+
+  it('gives a custom input the kind of the new content type on create', () => {
+    setup({}, { actionType: 'create', item: kindItem, kind: 'singleType' });
+
+    expect(screen.getByText('kind: singleType')).toBeInTheDocument();
+  });
+
+  it('gives a custom input the kind from the form on edit, so a Type toggle shows', () => {
+    setup(
+      { modifiedData: { displayName: 'Article', kind: 'singleType', pluginOptions: {} } },
+      { item: kindItem }
+    );
+
+    expect(screen.getByText('kind: singleType')).toBeInTheDocument();
   });
 });

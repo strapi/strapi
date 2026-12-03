@@ -1233,6 +1233,8 @@ export const FormModal = () => {
     targetUid,
     forTarget,
     contentTypeSchema: type,
+    // On edit, the Type radio can change the kind before Finish
+    kind: isCreatingContentType ? (isCreating ? kind : modifiedData.kind) : undefined,
   };
 
   const advancedForm = formToDisplay.advanced({
