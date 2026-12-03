@@ -500,12 +500,12 @@ pin those results until the repository is typed.
   domain types of `contentType`, `entryDocumentId` and `reason`, and the entry of a `findPage` row
   has a `locale` of `string | null`, because the runtime returns `null` for a content type without
   i18n. The other fields of that entry are values, `unknown` as in `AnyDocument`.
-- Check the rows against the types with a shape comparison: the probe module
-  `tests/api/core/admin/admin-service-shapes/probe.ts` makes the calls, and the API test compares
+- Check the rows against the types with a shape comparison, in
+  `tests-next/api/tests/strict-types/`: the probe module `admin-service-shapes/probe.ts` makes the
+  calls in the server (a server script built by `utils/probe-script.ts`), and the API test compares
   the shape of each runtime result with the type of its variable in a strict program
-  (`tests/api/utils/shapes.ts`). The content-releases services do the same in
-  `tests/api/core/content-releases/content-releases-service-shapes.test.api.ts` with its
-  `content-releases-service-shapes/probe.ts`.
+  (`utils/shapes.ts`). The content-releases services do the same in
+  `content-releases-service-shapes.api-test.ts` with its `content-releases-service-shapes/probe.ts`.
 - Keep the members that the package itself calls on the implementation's types: internal code reads
   them through its own `getService` (`ImplementationServices` in the admin).
 
