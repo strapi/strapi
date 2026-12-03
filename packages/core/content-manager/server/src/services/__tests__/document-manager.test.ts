@@ -1,9 +1,10 @@
 import documentManager from '../document-manager';
-import { sumDraftCounts } from '../utils/draft';
+import { sumManyDraftCounts } from '../utils/draft';
 import { getDeepPopulateDraftCount } from '../utils/populate';
 
 jest.mock('../utils/draft', () => ({
   sumDraftCounts: jest.fn(),
+  sumManyDraftCounts: jest.fn(),
 }));
 
 jest.mock('../utils/populate', () => ({
@@ -15,14 +16,16 @@ const RELATION_LAB_UID = 'api::relation-lab.relation-lab';
 
 describe('document-manager', () => {
   const findMany = jest.fn();
-  const sumDraftCountsMock = sumDraftCounts as jest.MockedFunction<typeof sumDraftCounts>;
+  const sumManyDraftCountsMock = sumManyDraftCounts as jest.MockedFunction<
+    typeof sumManyDraftCounts
+  >;
   const getDeepPopulateDraftCountMock = getDeepPopulateDraftCount as jest.MockedFunction<
     typeof getDeepPopulateDraftCount
   >;
 
   beforeEach(() => {
     findMany.mockReset();
-    sumDraftCountsMock.mockReset();
+    sumManyDraftCountsMock.mockReset();
     getDeepPopulateDraftCountMock.mockReturnValue({
       populate: { manyToManyBi: true },
       hasRelations: true,
@@ -39,9 +42,7 @@ describe('document-manager', () => {
     it('uses the document service so non-localized types are found despite locale=en', async () => {
       const entities = [{ documentId: 'doc-1' }, { documentId: 'doc-2' }];
       findMany.mockResolvedValue(entities);
-      sumDraftCountsMock
-        .mockResolvedValueOnce({ unpublishedRelations: 0, draftM2mLinks: 1 })
-        .mockResolvedValueOnce({ unpublishedRelations: 1, draftM2mLinks: 0 });
+      sumManyDraftCountsMock.mockResolvedValueOnce(2);
 
       const service = documentManager({ strapi: global.strapi });
       const total = await service.countManyEntriesDraftRelations(
@@ -56,6 +57,13 @@ describe('document-manager', () => {
         locale: 'en',
         status: 'draft',
       });
+      // All entities are counted in one call, not one call per entity
+      expect(sumManyDraftCountsMock).toHaveBeenCalledTimes(1);
+      expect(sumManyDraftCountsMock).toHaveBeenCalledWith(
+        global.strapi,
+        entities,
+        RELATION_LAB_UID
+      );
       expect(total).toBe(2);
     });
 
