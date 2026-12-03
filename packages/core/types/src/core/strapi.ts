@@ -44,7 +44,8 @@ export interface Strapi extends Container {
   admin: Core.Module;
   isLoaded: boolean;
   db: Database;
-  app: any;
+  /** The application's `src/index` module, once the loader has read it. */
+  app?: AppModule;
   EE?: boolean;
   ai: Modules.AI.AiNamespace;
   ee: {

@@ -34,7 +34,7 @@ Loaders read plugins, APIs, components, middlewares, policies, sanitizers and va
 
 ### Application entry (`src/index`)
 
-An application's `src/index` module exports `register`, `bootstrap` and `destroy`, all optional. `src/loaders/src-index.ts` rejects any other key. `defineApp` in `src/define-app.ts` types this module and returns the object it was given. It is a root export, available as `defineApp` from `@strapi/strapi`, and the `create-strapi-app` templates use it. `Core.AppModule` is the type of the `src/index` export. `Core.Module` is the loaded plugin server module: required lifecycles, plus routes, controllers and services.
+An application's `src/index` module exports `register`, `bootstrap` and `destroy`, all optional. `src/loaders/src-index.ts` rejects any other key and stores the module in `strapi.app`, typed `Core.AppModule`. `defineApp` in `src/define-app.ts` types this module and returns the object it was given. It is a root export, available as `defineApp` from `@strapi/strapi`, and the `create-strapi-app` templates use it. `Core.AppModule` is the type of the `src/index` export. `Core.Module` is the loaded plugin server module: required lifecycles, plus routes, controllers and services.
 
 ### Core services
 
