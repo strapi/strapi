@@ -90,6 +90,33 @@ describe('MainNav', () => {
     expect(screen.getByText('Space colour')).not.toBeVisible();
   });
 
+  it('skips a tint that fails to render, and keeps the admin working', () => {
+    // React and the boundary both report the error
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const mainNav = new MainNavApi();
+    mainNav.addTint({
+      id: 'broken',
+      Component: () => {
+        throw new Error('Broken tint');
+      },
+    });
+    mainNav.addTint({ id: 'spaces', Component: () => <MainNavTint color="#7536e5" /> });
+
+    try {
+      render(<MainNav />, { providerOptions: { mainNav } });
+
+      expect(screen.getByRole('navigation').style.getPropertyValue('--main-nav-tint')).toBe(
+        '#7536e5'
+      );
+      expect(consoleError).toHaveBeenCalledWith(
+        'The main navigation tint "broken" failed to render and is hidden.',
+        expect.objectContaining({ message: 'Broken tint' })
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it('skips a tint that is not a colour, or that color-mix() cannot use', () => {
     // jsdom has no CSS.supports. Browsers also accept CSS-wide keywords and var() as a colour
     const supports = jest.fn((property: string, value: string) => value !== 'space-green');

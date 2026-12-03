@@ -5,6 +5,8 @@ import { styled } from 'styled-components';
 
 import { useStrapiApp } from '../../features/StrapiApp';
 
+import { PluginErrorBoundary } from './PluginErrorBoundary';
+
 /**
  * With a tint, `--main-nav-tint` holds the colour: a light wash of it on the navigation, and the
  * active link in it. Mixed with the theme's own colours, so it works in light and dark mode. Icons
@@ -124,7 +126,8 @@ const MainNavTint = ({ color }: MainNavTintProps) => {
 
 /**
  * Renders the tint components out of sight and returns the colour of the first one that reports
- * one. The registry is locked once the admin renders, so the tints do not change
+ * one. The registry is locked once the admin renders, so the tints do not change. A tint that
+ * fails to render is skipped
  */
 const useMainNavTint = () => {
   const tints = useStrapiApp('MainNav', (state) => state.unstable_mainNav.tints);
@@ -148,7 +151,9 @@ const useMainNavTint = () => {
     <div hidden>
       {tints.map(({ id, Component }) => (
         <TintContext.Provider key={id} value={reporters[id]}>
-          <Component />
+          <PluginErrorBoundary name={`tint "${id}"`}>
+            <Component />
+          </PluginErrorBoundary>
         </TintContext.Provider>
       ))}
     </div>
