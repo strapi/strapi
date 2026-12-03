@@ -1,17 +1,18 @@
 /**
  * Compares the runtime shape of service results with their types under strict types. A probe module
- * returns named results; the API test describes each runtime value with `describeShape`, reads the
+ * returns named results; the server describes each runtime value with `describeShape`
+ * (`describe-shape.ts`, run by the server script `probe-script.ts` builds), the API test reads the
  * type of the probe variable of the same name with `typedShapes` (a strict program over the built
  * declarations), and compares both with `compareShapes`. Kinds only: values are never kept.
  */
+/* eslint-disable no-bitwise -- TypeScript flags (`ts.TypeFlags`, `ts.SymbolFlags`…) are bit masks */
 import path from 'node:path';
+
 import ts from 'typescript';
 
-export type ShapeKind =
-  'null' | 'undefined' | 'string' | 'number' | 'boolean' | 'date' | 'function' | 'array' | 'object';
+import type { Shape } from './describe-shape';
 
-/** The runtime shape of a value: its kind, its first element, its properties. */
-export type Shape = { kind: ShapeKind; element?: Shape; props?: Record<string, Shape> };
+export type { Shape, ShapeKind } from './describe-shape';
 
 /** The shape of a type: the kinds of its union members, its element and properties, `optional`. */
 export type TypedShape = {
@@ -28,36 +29,6 @@ export type ShapeRow = {
   verdict: 'ok' | 'any' | 'mismatch' | 'typed-absent' | 'untyped-key' | 'no-typed-entry';
   typed: string;
   runtime: string;
-};
-
-export const describeShape = (value: unknown, depth = 4): Shape => {
-  if (value === null) return { kind: 'null' };
-  if (value === undefined) return { kind: 'undefined' };
-  if (value instanceof Date) return { kind: 'date' };
-  if (Array.isArray(value)) {
-    if (value.length === 0 || depth === 0) return { kind: 'array' };
-    return { kind: 'array', element: describeShape(value[0], depth - 1) };
-  }
-  switch (typeof value) {
-    case 'string':
-      return { kind: 'string' };
-    case 'number':
-    case 'bigint':
-      return { kind: 'number' };
-    case 'boolean':
-      return { kind: 'boolean' };
-    case 'function':
-      return { kind: 'function' };
-    default:
-      break;
-  }
-  const props: Record<string, Shape> = {};
-  if (depth > 0 && typeof value === 'object') {
-    for (const [key, item] of Object.entries(value)) {
-      props[key] = describeShape(item, depth - 1);
-    }
-  }
-  return { kind: 'object', props };
 };
 
 /** The options of a generated application with strict types. */
@@ -234,4 +205,22 @@ export const compareShapes = (
   }
 
   return rows;
+};
+
+/** The shapes `describeShape` would give after JSON, where dates are strings: a negative control. */
+export const withJsonDates = (shapes: Record<string, Shape>): Record<string, Shape> => {
+  const overJson = (shape: Shape): Shape => ({
+    ...shape,
+    kind: shape.kind === 'date' ? 'string' : shape.kind,
+    ...(shape.element === undefined ? {} : { element: overJson(shape.element) }),
+    ...(shape.props === undefined
+      ? {}
+      : {
+          props: Object.fromEntries(
+            Object.entries(shape.props).map(([key, prop]) => [key, overJson(prop)])
+          ),
+        }),
+  });
+
+  return Object.fromEntries(Object.entries(shapes).map(([name, shape]) => [name, overJson(shape)]));
 };

@@ -10988,6 +10988,7 @@ __metadata:
     "@strapi/content-releases": "workspace:*"
     "@strapi/data-transfer": "workspace:*"
     "@strapi/database": "workspace:*"
+    "@strapi/strapi": "workspace:*"
     "@strapi/tests-shared": "workspace:*"
     "@strapi/types": "workspace:*"
     "@strapi/utils": "workspace:*"
@@ -10996,6 +10997,7 @@ __metadata:
     ajv-formats: "npm:3.0.1"
     eslint-config-custom: "workspace:*"
     tsconfig: "workspace:*"
+    typescript: "npm:5.9.3"
     vitest: "catalog:"
   languageName: unknown
   linkType: soft

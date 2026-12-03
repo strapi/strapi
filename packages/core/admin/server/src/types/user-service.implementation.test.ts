@@ -19,7 +19,7 @@ declare const developUser: AdminUser;
 
 // With strict types, the registered `admin::user` contract resolves to the rows the query engine
 // returns, with the relations each call populates, in CE and EE
-// (`tests/api/core/admin/admin-service-shapes.test.api.ts`).
+// (`tests-next/api/tests/strict-types/admin-service-shapes.api-test.ts`).
 const created = () => userService.create({ email: 'a@b.c' });
 const found = () => userService.findOne(1);
 const foundWithoutRoles = () => userService.findOne(1, []);

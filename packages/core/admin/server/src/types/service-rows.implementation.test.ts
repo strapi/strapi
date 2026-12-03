@@ -17,7 +17,8 @@ declare const userWithRoles: UserRow<{ populate: ['roles'] }>;
 declare const userWithoutRoles: UserRow<{ populate: [] }>;
 
 // With strict types, the registered `admin::role`, `admin::permission` and token contracts resolve
-// to the rows the query engine returns (`tests/api/core/admin/admin-service-shapes.test.api.ts`).
+// to the rows the query engine returns
+// (`tests-next/api/tests/strict-types/admin-service-shapes.api-test.ts`).
 const roleCreated = () => roleService.create({ name: 'Role' });
 const roleFound = () => roleService.findOne({ id: 1 });
 const roleWithPermissions = () => roleService.findOne({ id: 1 }, ['permissions']);
