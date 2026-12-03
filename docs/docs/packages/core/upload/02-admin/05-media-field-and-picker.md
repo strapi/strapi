@@ -105,7 +105,7 @@ The Browse tab renders the toolbar parts of the page and `AssetsView`. It passes
 
 ### List state lives in memory
 
-The picker opens over an entry edit view. If it wrote the folder, search, filters and sort to the URL, it would change the URL of the entry. `ListQueryStateProvider` keeps that query in React state instead, and every list hook reads it through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts). The memory store parses and stringifies with `qs`, like the URL, so values that callers encode first read back the same. It ignores the `replace` argument, since memory has no history.
+The picker opens over an entry edit view. If it wrote the folder, search, filters and sort to the URL, it would change the URL of the entry. `ListQueryStateProvider` keeps that query in React state instead, and every list hook reads it through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts). The memory store parses and stringifies with `qs`, like the URL, so values that callers encode first read back the same. It ignores the `replace` argument, since memory has no history. The picker shows no plugin toolbar filter and no plugin column (`showPluginColumns: false`), and sends no `plugins` param.
 
 A new list hook must use `useListQueryParams`. A hook that calls `useQueryParams` directly writes to the entry URL when the picker renders it. [Asset list](./01-asset-list.md#list-state) describes the list state and its encoding rules.
 
