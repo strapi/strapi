@@ -6,7 +6,7 @@
  * same code runs before boot (seed-app.cjs) and in a running server (POST /api/tests/seed).
  *
  * Steps run in a fixed order, so a step can use what an earlier one created: locales, admin roles,
- * admin users, end users, media, entries, API tokens.
+ * admin users, end users, media, review workflows (EE), entries, API tokens.
  *
  * Media and entries can have a `ref`, a name unique in the plan. Entry data points to them with
  * `{ $ref: '<name>' }`: a media ref becomes the file id, an entry ref its documentId. Entries are
@@ -230,12 +230,57 @@ const seedApiTokens = async (strapi, tokens, result) => {
   }
 };
 
+/**
+ * Review workflows (EE). A workflow the instance already has, by name (the `Default` one an EE app
+ * creates on its first boot), gets the content types of the plan; another one is created with its
+ * stages. Before entries, so new entries start at the first stage of their workflow; entries that
+ * exist already are moved to it too, as when an admin assigns the content type in the settings.
+ */
+const seedReviewWorkflows = async (strapi, workflows, result) => {
+  if (!strapi.ee?.features?.isEnabled('review-workflows')) {
+    throw fail('Review workflows need an EE instance whose license has review-workflows.');
+  }
+  const service = strapi.plugin('review-workflows').service('workflows');
+
+  for (const { name, contentTypes, stages, stageRequiredToPublish } of workflows) {
+    const [existing] = await service.find({ filters: { name }, populate: ['stages'] });
+    let workflow;
+    if (existing) {
+      if (stages || stageRequiredToPublish) {
+        throw fail(`Workflow "${name}" exists: the plan can only change its content types.`);
+      }
+      workflow = await service.update(
+        await service.findById(existing.id, { populate: ['stages', 'stageRequiredToPublish'] }),
+        { data: { contentTypes: contentTypes ?? [] } }
+      );
+    } else {
+      if (!stages?.length) {
+        throw fail(`Workflow "${name}" doesn't exist: give its stages to create it.`);
+      }
+      workflow = await service.create({
+        data: {
+          name,
+          contentTypes: contentTypes ?? [],
+          stages,
+          stageRequiredToPublishName: stageRequiredToPublish ?? null,
+        },
+      });
+    }
+    result.reviewWorkflows.push({
+      id: workflow.id,
+      name,
+      stages: workflow.stages.map((stage) => ({ id: stage.id, name: stage.name })),
+    });
+  }
+};
+
 const STEPS = [
   ['locales', seedLocales],
   ['adminRoles', seedAdminRoles],
   ['adminUsers', seedAdminUsers],
   ['users', seedUsers],
   ['media', seedMedia],
+  ['reviewWorkflows', seedReviewWorkflows],
   ['entries', seedEntries],
   ['apiTokens', seedApiTokens],
 ];

@@ -84,8 +84,8 @@ test('blocks an end user', async ({ seed, unique }) => {
 - **`resetScope`**: the database goes back to the worker's snapshot before each file, and each
   `--repeat-each` run of it (`'file'`, default), so a file's `beforeAll` and tests share data, or
   before each test (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
-- **Seeding**: a `SeedPlan` (locales, admin roles and users, end users, media, entries, API
-  tokens; see [Set up an app](../README.md#set-up-an-app)) goes through the running server.
+- **Seeding**: a `SeedPlan` (locales, admin roles and users, end users, media, review workflows,
+  entries, API tokens; see [Set up an app](../README.md#set-up-an-app)) goes through the running server.
   - `test.use({ seedPlan })` + `seeded`: seeded on the first use after a reset, then reused:
     once per file with `file` scope, once per test with `test` scope.
   - `seed(plan)`: in a test, `beforeEach` or a file-scope `beforeAll`. It returns the created ids,
@@ -429,7 +429,8 @@ test('opens an article', async ({ page, seeded }) => {
 The base seed doesn't rebuild the admin users, roles and API tokens of `with-admin` (the app has
 its own, see [Roles](#roles)), its releases and review workflows (EE), its media folders, or its
 Content Manager view configuration (the app uses the default layouts). A spec that relies on one
-of these seeds it.
+of these seeds it: the review-workflows specs assign the `Default` workflow to articles with
+`reviewWorkflows: [{ name: 'Default', contentTypes: ['api::article.article'] }]`.
 
 ## The app
 
