@@ -700,15 +700,6 @@ describe('Content Type Builder | DataManager | reducer', () => {
       return state.current.contentTypes['api::test.test'].pluginOptions;
     };
 
-    it('replaces a plugin array with a shorter one', () => {
-      const pluginOptions = updatePluginOptions(
-        { 'some-plugin': { values: ['a', 'b'] } },
-        { 'some-plugin': { values: ['b'] } }
-      );
-
-      expect(pluginOptions).toEqual({ 'some-plugin': { values: ['b'] } });
-    });
-
     it('removes a nested plugin key that is not sent', () => {
       const pluginOptions = updatePluginOptions(
         { 'some-plugin': { mode: 'list', values: ['a'] } },
@@ -718,7 +709,7 @@ describe('Content Type Builder | DataManager | reducer', () => {
       expect(pluginOptions).toEqual({ 'some-plugin': { mode: 'all' } });
     });
 
-    it('keeps the options of a plugin that is not sent', () => {
+    it('replaces a plugin array with a shorter one and keeps the options of a plugin that is not sent', () => {
       const pluginOptions = updatePluginOptions(
         { i18n: { localized: true }, 'some-plugin': { values: ['a', 'b'] } },
         { 'some-plugin': { values: ['b'] } }
@@ -728,6 +719,12 @@ describe('Content Type Builder | DataManager | reducer', () => {
         i18n: { localized: true },
         'some-plugin': { values: ['b'] },
       });
+    });
+
+    it('keeps the options of a plugin sent as undefined', () => {
+      const pluginOptions = updatePluginOptions({ i18n: { localized: true } }, { i18n: undefined });
+
+      expect(pluginOptions).toEqual({ i18n: { localized: true } });
     });
   });
 

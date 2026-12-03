@@ -1,6 +1,8 @@
 import { PayloadAction } from '@reduxjs/toolkit';
+import isUndefined from 'lodash/isUndefined';
 import merge from 'lodash/merge';
 import omit from 'lodash/omit';
+import omitBy from 'lodash/omitBy';
 import uniq from 'lodash/uniq';
 
 import { applyPrivateSearchDefault } from '../../utils/applyPrivateSearchDefault';
@@ -1158,7 +1160,8 @@ const slice = createUndoRedoSlice(
         });
 
         // Each plugin's options replace the old value, so a shorter array or a removed key sticks
-        type.pluginOptions = { ...type.pluginOptions, ...pluginOptions };
+        // A plugin sent as undefined counts as not sent, because JSON drops the key on save
+        type.pluginOptions = { ...type.pluginOptions, ...omitBy(pluginOptions, isUndefined) };
 
         if (kind && kind !== previousKind) {
           const oldSection = state.contentStructure.sections[sectionKeyForKind(previousKind)];
