@@ -6129,7 +6129,7 @@ The package has one entry point per runtime. `./strapi-admin` is the React code,
 
 #### `StrapiApp`
 
-`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. Plugins add columns and filters to the API tokens, roles, users and audit logs lists with two hooks. Read [Settings list columns and filters](./list-extensions.md). The app also holds the `router`, the `widgets`, the `customFields` and the `formFields` APIs. With `formFields`, plugins add fields to the role, user and API token forms: read [Admin form extensions](./form-extensions.md). Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests.
+`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. Plugins add columns and filters to the API tokens, roles, users and audit logs lists, and to the Media Library, with hooks. Read [List columns and filters](./list-extensions.md). The app also holds the `router`, the `widgets`, the `customFields` and the `formFields` APIs. With `formFields`, plugins add fields to the role, user and API token forms: read [Admin form extensions](./form-extensions.md). Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests.
 
 #### Shared UI and state
 
@@ -6165,7 +6165,7 @@ The admin part ships features that plugins can use or extend. The [guided tour](
 
 ---
 
-## Settings list columns and filters
+## List columns and filters
 
 Plugins add columns and filters to four Settings lists, `api-tokens`, `roles`, `users` and `audit-logs`, with two waterfall hooks. They work like the Content Manager list view hooks `Admin/CM/pages/ListView/inject-column-in-table` and `Admin/CM/pages/ListView/inject-in-filters`. The lists run them with [`useSettingsListExtensions`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useSettingsListExtensions.ts). With no handler, the lists are unchanged.
 
@@ -6257,6 +6257,46 @@ app.registerHook(
 - The audit logs export sends `plugins` too, but its continuation token and its audit event only cover `filters`. A plugin enforces its own scope on the server and never trusts `plugins`.
 - The lists only send the values of registered dropdowns: a link with a `plugins` value no dropdown reads does not filter anything.
 - The API tokens page keeps `plugins` when it sets its default sort. When a plugin filter matches no token, it says so and offers to clear the filters, instead of inviting to create the first token.
+
+### Media Library
+
+The Media Library page (`@strapi/upload`, not the legacy one) has two hooks of the same kind. The upload plugin creates them in its `register`, with either library. Register handlers from the plugin's `bootstrap`, which runs after every plugin's `register`. Their names are in `HOOKS` in [`packages/core/upload/admin/src/constants.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/constants.ts), and [`useListExtensions`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListExtensions.ts) runs them. The types are exported from `@strapi/upload/strapi-admin`: `unstable_InjectMediaLibraryColumnsArgs`, `unstable_InjectMediaLibraryFiltersArgs`, `unstable_MediaLibraryTableHeader` and `unstable_MediaLibraryTableItem`.
+
+`Admin/MediaLibrary/pages/Assets/unstable_inject-in-filters` gets `{ displayedFilters }`, empty without a plugin, and returns it. It takes the toolbar filter described above, `{ placement: 'toolbar', pluginId, name, Component }`, so the same `Component` works on both pages. The page skips any other shape, since its own filters are not `Filters.Filter`, and an entry without a React `Component` or whose `pluginId` or `name` has characters other than letters, digits, `_` and `-`, or only digits (they are read back from the URL as object keys). When two entries have the same `pluginId` and `name`, the first one wins. The page logs a console warning for each entry it skips, filters and headers alike.
+
+- The filter sits on the right of the toolbar, before Sort, and on a row of its own on small screens.
+- The page sends the value under `plugins[<pluginId>][<name>]` with both list requests, `GET /upload/files` and `GET /upload/folders`. Both routes drop `plugins` before they query the database. These routes belong to `plugin::upload`. From its server `register`, which runs before the routes are registered, a plugin finds them in `strapi.plugin('upload').routes.admin.routes` by handler (`admin-file.find`, `admin-folder.find`) and adds its middleware to their `config.middlewares`. It then applies the value with a query scope, as on the Settings lists.
+- The value stays in the URL across folder navigation, search, sort and the core filters, and a link with it opens the filtered list.
+- When nothing matches, the page says that no item matches the filters, and its "Clear filters" also clears the toolbar filters.
+- The header's item count, the folder tree and the asset picker of the Content Manager do not read the toolbar filters.
+
+`Admin/MediaLibrary/pages/Assets/unstable_inject-column-in-table` gets `{ displayedHeaders }` and returns it. A header has a `name`, a `label` (a string or a message descriptor with an `id`) and a `cellFormatter`, which gets the row: `{ kind: 'folder', folder }` or `{ kind: 'asset', asset }`.
+
+```tsx
+app.registerHook(
+  'Admin/MediaLibrary/pages/Assets/unstable_inject-column-in-table',
+  ({ displayedHeaders }: unstable_InjectMediaLibraryColumnsArgs) => {
+    const index = displayedHeaders.findIndex(({ name }) => name === 'createdAt');
+
+    return {
+      displayedHeaders: [
+        ...displayedHeaders.slice(0, index + 1),
+        {
+          name: 'my-plugin.team',
+          label: { id: 'my-plugin.media.team', defaultMessage: 'Team' },
+          cellFormatter: (item) => <TeamChip item={item} />,
+        },
+        ...displayedHeaders.slice(index + 1),
+      ],
+    };
+  }
+);
+```
+
+- The core headers, in order: `name`, `createdAt`, `updatedAt`, `size`, `actions`. Name stays first and actions last: other headers render between them, in the returned order.
+- Unlike the Settings list hooks, these hooks have no `list` argument, and `cellFormatter` gets only the row.
+- A header named like a core column renders the core cell. A header without a `name` or a `label`, or with a name already shown, is skipped, and a `cellFormatter` that is not a function leaves the cell empty.
+- Plugin columns show in the table view from the desktop breakpoint, like the dates. The grid view and the asset picker do not show them.
 
 ### Related
 
@@ -16165,34 +16205,36 @@ UploadDropZoneProvider          disabled without assets.create
 FolderFormDialog, ImportFromUrlDialog, AssetDetailsDrawerFromUrl
 ```
 
-- The toolbar holds `FilterMenu`, `AssetsSearchInput`, `SearchScopeControls` (only while searching), `SortMenu` and `ViewToggle`.
+- The toolbar holds `FilterMenu`, `AssetsSearchInput`, `SearchScopeControls` (only while searching), the plugins' toolbar filters (only when a plugin adds one, see [List columns and filters](../../admin/list-extensions.md#media-library)), `SortMenu` and `ViewToggle`.
 - The view (grid or table) is not list state. `usePersistentState` stores it in `localStorage` under `STRAPI_UPLOAD_LIBRARY_VIEW`.
 - `AssetsView` renders a loader, an error, an empty state, or the list. The list is `AssetsGrid` or `AssetsTable`, followed by the infinite scroll sentinel and the `BulkActionsBar`. With no folder and no asset, a search shows `EmptyState` with "Clear search". Filters without a search show `FilteredEmptyState` with "Clear filters".
 - `useListSettings` lets a host turn off the item affordances. Without a provider it returns the page defaults, with the context menus and the bulk actions bar on. The picker turns them off.
 
 ### List state
 
-| Parameter   | Hook                  | Value                                         | History entry |
-| ----------- | --------------------- | --------------------------------------------- | ------------- |
-| `folder`    | `useFolderNavigation` | Folder id. Absent at the root.                | Added         |
-| `_q`        | `useAssetSearch`      | The encoded search term                       | Replaced      |
-| `searchAll` | `useAssetSearch`      | `true`, or absent                             | Replaced      |
-| `filters`   | `useListFilters`      | Serialized filter badges                      | Replaced      |
-| `sort`      | `useListSort`         | One sort rule. Absent means `updatedAt:DESC`. | Added         |
-| `folders`   | `useListSort`         | `mixed`, or absent for folders on top         | Added         |
+| Parameter   | Hook                                                | Value                                                        | History entry                             |
+| ----------- | --------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------------- |
+| `folder`    | `useFolderNavigation`                               | Folder id. Absent at the root.                               | Added                                     |
+| `_q`        | `useAssetSearch`                                    | The encoded search term                                      | Replaced                                  |
+| `searchAll` | `useAssetSearch`                                    | `true`, or absent                                            | Replaced                                  |
+| `filters`   | `useListFilters`                                    | Serialized filter badges                                     | Replaced                                  |
+| `sort`      | `useListSort`                                       | One sort rule. Absent means `updatedAt:DESC`.                | Added                                     |
+| `folders`   | `useListSort`                                       | `mixed`, or absent for folders on top                        | Added                                     |
+| `plugins`   | `SettingsListToolbarFilters` (from `@strapi/admin`) | `plugins[<pluginId>][<name>]`, one per plugin toolbar filter | Added; clearing an unknown value replaces |
 
 Back returns to the previous folder or sort. Filters replace the entry because they change in small steps, such as each checkbox of the Type submenu, and one change must not become a stack of Back entries.
 
-Every list hook reads and writes through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts), never through `useQueryParams` directly. Without a `ListQueryStateProvider`, it returns `useQueryParams` from `@strapi/admin`, so the page keeps its state in the URL. A link reproduces the list, and a refresh restores it. `AssetPickerDialog` wraps its content in `ListQueryStateProvider`, which keeps the query string in React state, because the picker opens on a Content Manager page and a URL write would change the URL of the entry. The provider ignores the `replace` argument. Add new list state through `useListQueryParams`, or the picker writes it to the URL of the entry. The drawer's `assetId` exists only on the page and uses `useQueryParams` directly.
+Every list hook reads and writes through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts), never through `useQueryParams` directly. Without a `ListQueryStateProvider`, it returns the URL query of `useQueryParams` from `@strapi/admin`, with a `setQuery` that also encodes the current `plugins` again on every write (see below), so the page keeps its state in the URL. A link reproduces the list, and a refresh restores it. `AssetPickerDialog` wraps its content in `ListQueryStateProvider`, which keeps the query string in React state, because the picker opens on a Content Manager page and a URL write would change the URL of the entry. The provider ignores the `replace` argument. Add new list state through `useListQueryParams`, or the picker writes it to the URL of the entry. The drawer's `assetId` exists only on the page and uses `useQueryParams` directly.
 
 Two guards keep `folder` valid. `useFolderNavigation` strips a value that does not parse as a number. `useAssetsList` navigates to the root when `getFolder` fails with a `NotFoundError`, for example after the folder was deleted. Opening a folder clears `_q` and `searchAll` inside `useFolderNavigation`, so no caller can forget it.
 
-#### Encoding `_q` and `filters`
+#### Encoding `_q`, `filters` and `plugins`
 
 `setQuery` from [`useQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useQueryParams.ts) merges the current query, which `qs.parse` has decoded, and writes the result with `encode: false`. The in-memory provider does the same round trip. Three rules follow:
 
 - Encode the term when you write it. `useAssetSearch` writes `encodeSearchQuery(value)` from [`utils/searchQueryParam.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/utils/searchQueryParam.ts).
-- A write that keeps the current `_q` must go through `withEncodedUserParams(query, nextParams)` from `@strapi/admin`. It encodes the current `filters` and `_q` again. Without it, a `&` in the decoded term splits it into two parameters. `useListSort`, `useListFilters` and the folder strip do this. Folder navigation does not, which is safe only because it removes `_q` and the filter grammar has no character that needs encoding.
+- A write that keeps the current `_q` must go through `withEncodedUserParams(query, nextParams)` from `@strapi/admin`. It encodes the current `filters` and `_q` again. Without it, a `&` in the decoded term splits it into two parameters. `useListSort`, `useListFilters` and the folder strip do this. Folder navigation does not, which is safe only because it removes `_q`, the filter grammar has no character that needs encoding, and `useListQueryParams` encodes `plugins` itself.
+- `useListQueryParams` writes the current `plugins` again, encoded, on every URL write that does not set `plugins` itself, and turns a `remove` into a write of `undefined` values, so a toolbar filter value with `&`, `+` or `%` survives folder, search and sort changes. The page sends only the values of registered toolbar filters (`useListPluginFilters`), and the services pass them on already encoded.
 - The services encode the term once more for the request (`services/assets.ts`, `services/folders.ts`), because `getFetchClient` also stringifies params with `encode: false`.
 
 ### Search
@@ -16235,7 +16277,7 @@ Range endpoints are `YYYY-MM-DD` calendar days in the user's timezone. Parse the
 - **Previous results stay on screen**: `listKey` ignores the search term. A new term keeps the previous rows until page 1 of the new query lands, so the list does not blank on each debounced commit. Meanwhile `hasNextPage` is false, because it reads only the live response. A change of folder, sort, filters or search scope changes `listKey`. The hook then returns no assets and reports loading, so old rows never show under a new header.
 - **Remembered lists**: the last 10 lists (`MAX_REMEMBERED_LISTS`) keep their pages. Returning to one restores its rows at once, resumes at its deepest page, and refreshes in the background without a loader.
 - **Cache eviction**: on a folder change, the hook removes the `getAssets` cache entries of the folder it leaves. It parses the args out of the `getAssets(...)` cache keys and dispatches the internal `removeQueryResult` action. Both are RTK Query internals, so recheck this code when you upgrade RTK Query. `pages/Assets/hooks/tests/useInfiniteAssets.eviction.test.ts` covers which entries it removes.
-- **Uploads**: a finished upload is merged into the list only without a search or filters, and only in its own folder (`mergeUploadedAssets`, see [Uploads](./04-uploads.md)).
+- **Uploads**: a finished upload is merged into the list only without a search, filters or a toolbar filter value, and only in its own folder (`mergeUploadedAssets`, see [Uploads](./04-uploads.md)).
 
 `AssetsView` renders a 1px sentinel after the list, with the callback ref of [`useInfiniteScrollSentinel`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useInfiniteScrollSentinel.ts). Only the observer callback requests a page, and only when `hasNextPage` is true and `isFetchingMore` is false, that is, no page after the first is in flight. A state change never does, so a stale reading from before the new rows rendered cannot fetch an extra page. When a page settles, the hook observes the sentinel again. That forces a fresh reading, so loading continues until the viewport is full. The observer options are read once, when the node attaches: pass a module-level object. `AssetsView` passes a `-1px` bottom root margin, so a sentinel that sits exactly at the fold does not count as visible and loads no page.
 
@@ -16248,7 +16290,7 @@ The views read selection through the [`AssetSelection`](https://github.com/strap
 - Keys are `asset:<id>` and `folder:<id>`, because ids from the two tables can collide.
 - A plain click opens the drawer or the folder. Shift+click selects the range from the anchor, Cmd or Ctrl+click toggles, Space toggles and Enter opens. The checkbox toggles, and Shift extends the range.
 - `AssetsView` builds the rendered order once with `buildRenderedKeys`, from `mergeMixedList` in mixed mode. Range selection, select all and the bulk bar use it, so they agree on what is on screen. Select all covers the loaded items only.
-- `ClearSelectionOnChange` clears the selection when `getListQueryKey` changes: folder, search term, search scope, sort, folder position or filters. Loading more and switching views keep it.
+- `ClearSelectionOnChange` clears the selection when `getListQueryKey` changes: folder, search term, search scope, sort, folder position, filters or toolbar filter values. Loading more and switching views keep it.
 - On the page, `deselectAll` clears everything. The drawer does not deselect an asset it moves or deletes, so the selection can hold keys that left the list. The item menus deselect their item on success.
 - Without `assets.update`, the provider is disabled: its mutators do nothing and the views hide the checkboxes.
 
@@ -16541,7 +16583,7 @@ The pool never marks an aborted row. Whoever aborts also dispatches the matching
 
 The slice holds the latest batch only: `uploadId`, `totalFiles`, `isVisible`, `isMinimized`, `reportsByteProgress` and one row per file. A row has a `status` (`pending`, `uploading`, `complete`, `error` or `cancelled`), `size` and `uploadedBytes`, and `file` and `completedAt` once the server has created the asset. It can also carry `error`, `tooLarge`, `metadataStatus` and `owner`. The slice also keeps an `errors` list, but no component reads it. Read the row status instead. `metadataStatus` (`generating`, `generated`, `skipped` or `failed`) is separate from `status`, so a metadata failure never turns a successful upload into an error. `undefined` means the row has no metadata phase.
 
-`uploadFiles` invalidates the `Asset` and `Folder` `LIST` tags only when the mutation resolves, at the end of the run. To show each asset as soon as it lands, `useInfiniteAssets` reads `selectCompletedUploads` and passes the completed assets of the folder on screen to `mergeUploadedAssets` in `pages/Assets/utils/mergeUploadedAssets.ts`. Only a list without a search or filters does this, because matching a filter would mean copying the server's filter rules. `mergeUploadedAssets` inserts each asset at its sort position, keeps the server copy when the list already has the id, and skips an asset that sorts after the loaded rows while more pages remain. `useInfiniteAssets` stops adding an asset once the list has data from a request that started after the upload completed, so a later delete or move does not bring it back.
+`uploadFiles` invalidates the `Asset` and `Folder` `LIST` tags only when the mutation resolves, at the end of the run. To show each asset as soon as it lands, `useInfiniteAssets` reads `selectCompletedUploads` and passes the completed assets of the folder on screen to `mergeUploadedAssets` in `pages/Assets/utils/mergeUploadedAssets.ts`. Only a list without a search, filters or a plugin toolbar filter value does this, because matching a filter would mean copying the server's filter rules. `mergeUploadedAssets` inserts each asset at its sort position, keeps the server copy when the list already has the id, and skips an asset that sorts after the loaded rows while more pages remain. `useInfiniteAssets` stops adding an asset once the list has data from a request that started after the upload completed, so a later delete or move does not bring it back.
 
 ### The upload progress dialog
 
@@ -16688,7 +16730,7 @@ The Browse tab renders the toolbar parts of the page and `AssetsView`. It passes
 
 #### List state lives in memory
 
-The picker opens over an entry edit view. If it wrote the folder, search, filters and sort to the URL, it would change the URL of the entry. `ListQueryStateProvider` keeps that query in React state instead, and every list hook reads it through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts). The memory store parses and stringifies with `qs`, like the URL, so values that callers encode first read back the same. It ignores the `replace` argument, since memory has no history.
+The picker opens over an entry edit view. If it wrote the folder, search, filters and sort to the URL, it would change the URL of the entry. `ListQueryStateProvider` keeps that query in React state instead, and every list hook reads it through [`useListQueryParams`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListQueryParams.ts). The memory store parses and stringifies with `qs`, like the URL, so values that callers encode first read back the same. It ignores the `replace` argument, since memory has no history. The picker shows no plugin toolbar filter and no plugin column (`showPluginColumns: false`), and sends no `plugins` param.
 
 A new list hook must use `useListQueryParams`. A hook that calls `useQueryParams` directly writes to the entry URL when the picker renders it. [Asset list](./01-asset-list.md#list-state) describes the list state and its encoding rules.
 
@@ -17066,7 +17108,7 @@ A component row that outlives its entry keeps its media references, so its asset
 
 #### Admin part
 
-The admin entry adds the Media Library menu link and its settings page, registers the `media` field input, and registers the `media-library` dialog component. `bootstrap` on the server registers the permission actions, for example `plugin::upload.assets.create`, and the webhook events. The redesigned Media Library is the default. The `useLegacyMediaLibrary` key in `config/features` selects the legacy one from `admin/src/legacy`.
+The admin entry adds the Media Library menu link and its settings page, registers the `media` field input, and registers the `media-library` dialog component. `bootstrap` on the server registers the permission actions, for example `plugin::upload.assets.create`, and the webhook events. The redesigned Media Library is the default. The `useLegacyMediaLibrary` key in `config/features` selects the legacy one from `admin/src/legacy`. Plugins add a column and toolbar filters to the redesigned Media Library page with two hooks. Read [List columns and filters](../admin/list-extensions.md#media-library).
 
 The [Admin](./02-admin/00-overview.md) pages document the admin code: its layout, the [asset list](./02-admin/01-asset-list.md), the [asset details drawer](./02-admin/02-asset-details-drawer.md), [forms](./02-admin/03-forms.md), [uploads](./02-admin/04-uploads.md), the [media field and picker](./02-admin/05-media-field-and-picker.md), [drag and drop](./02-admin/06-drag-and-drop.md), [data fetching](./02-admin/07-data-fetching.md) and [testing](./02-admin/08-testing.md).
 
