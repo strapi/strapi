@@ -376,9 +376,11 @@ yarn test --workers=4
 yarn test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
 ```
 
-In CI, each browser and edition runs in 2 shards. Chromium jobs use the default worker count, and
-WebKit jobs run one worker: on a CI runner, two WebKit workers and their servers slow each other
-down until long tests run out of time.
+In CI, CE WebKit runs in 6 shards and every other browser and edition in 2. Chromium jobs use the
+default worker count, and WebKit jobs run one worker: on a CI runner, two WebKit workers and their
+servers slow each other down until long tests run out of time. One worker makes WebKit slower,
+hence its extra shards. Playwright splits by test count, not duration, so a shard with the long
+relation specs takes longer than the others.
 
 `--shard` splits by file: `1/2` and `2/2` together run every file once. Since a file can land in
 any worker, after any other file, a spec never relies on what another file did.
