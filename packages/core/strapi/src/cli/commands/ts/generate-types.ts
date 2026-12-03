@@ -25,18 +25,23 @@ const action = async ({ debug, silent, verbose, outDir }: CmdOptions) => {
   const appContext = await compileStrapi({ ignoreDiagnostics: true });
   const app = await createStrapi(appContext).register();
 
-  await tsUtils.generators.generate({
-    strapi: app,
-    pwd: appContext.appDir,
-    rootDir: outDir ?? undefined,
-    logger: {
-      silent,
-      debug,
-    },
-    artifacts: { contentTypes: true, components: true },
-  });
-
-  await app.destroy();
+  try {
+    await tsUtils.generators.generate({
+      strapi: app,
+      pwd: appContext.appDir,
+      rootDir: outDir ?? undefined,
+      logger: {
+        silent,
+        debug,
+      },
+      artifacts: { contentTypes: true, components: true },
+    });
+  } catch {
+    // The generator has already logged the failure (unless silent): only the exit code is left
+    process.exitCode = 1;
+  } finally {
+    await app.destroy();
+  }
 };
 
 /**

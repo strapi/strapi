@@ -6,6 +6,9 @@ import { saveDefinitionToFileSystem, createLogger, timer } from './utils';
 import { generateContentTypesDefinitions } from './content-types';
 import { generateComponentsDefinitions } from './components';
 
+const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 const GENERATORS = {
   contentTypes: generateContentTypesDefinitions,
   components: generateComponentsDefinitions,
@@ -32,6 +35,8 @@ export interface GenerateConfig {
 
 /**
  * Generate types definitions based on the given configuration
+ *
+ * @throws when a generator fails or when its definitions cannot be saved, after logging the error
  */
 export const generate = async (config: GenerateConfig = {} as GenerateConfig) => {
   const { pwd, rootDir = TYPES_ROOT_DIR, strapi, artifacts = {}, logger: loggerConfig } = config;
@@ -79,10 +84,12 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
 
         logger.debug(`Generated ${boldArtifact} in ${artifactGenTimer.duration}s`);
       } catch (e) {
-        logger.error(
-          `Failed to generate types for ${boldArtifact}: ${(e as any).message ?? (e as any).toString()}. Exiting`
-        );
-        return returnWithMessage();
+        const reason = getErrorMessage(e);
+
+        logger.error(`Failed to generate types for ${boldArtifact}: ${reason}. Exiting`);
+        returnWithMessage();
+
+        throw new Error(`Failed to generate types for ${artifact}: ${reason}`, { cause: e });
       }
     } else {
       logger.warn(`The types generator for ${boldArtifact} is not implemented, skipping`);
@@ -106,12 +113,16 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
       logger.info(`Saved ${boldArtifact} types in ${chalk.bold(relativeOutPath)}`);
       logger.debug(`Saved ${boldArtifact} in ${artifactFsTimer.duration}s`);
     } catch (e) {
+      const reason = getErrorMessage(e);
+
       logger.error(
-        `An error occurred while saving ${boldArtifact} types to the filesystem: ${
-          (e as any).message ?? (e as any).toString()
-        }. Exiting`
+        `An error occurred while saving ${boldArtifact} types to the filesystem: ${reason}. Exiting`
       );
-      return returnWithMessage();
+      returnWithMessage();
+
+      throw new Error(`Failed to save ${artifact} types to the filesystem: ${reason}`, {
+        cause: e,
+      });
     }
   }
 

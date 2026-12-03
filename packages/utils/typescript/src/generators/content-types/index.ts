@@ -2,7 +2,7 @@ import * as ts from 'typescript';
 import { sortBy } from 'lodash';
 
 import { models } from '../common';
-import { emitDefinitions, format, generateSharedExtensionDefinition } from '../utils';
+import { emitDefinitions, formatOrWarn, generateSharedExtensionDefinition } from '../utils';
 import type { GeneratorOptions } from '../utils';
 
 const { factory } = ts;
@@ -63,7 +63,10 @@ export const generateContentTypesDefinitions = async (
   ];
 
   const output = emitDefinitions(allDefinitions);
-  const formattedOutput = await format(output);
+  const formattedOutput = await formatOrWarn(output, {
+    logger: options.logger,
+    filename: 'contentTypes.d.ts',
+  });
 
   return { output: formattedOutput, stats: {} };
 };
