@@ -34,7 +34,7 @@ describe('compareCodeUnits', () => {
 
 // Shared with the API loader of @strapi/core, which registers the uids the generators derive
 const kebabNames: { cases: Array<[string, string]> } = JSON.parse(
-  readFileSync(path.join(__dirname, '../../../../../../../tests/fixtures/kebab-names.json'), 'utf8')
+  readFileSync(path.join(__dirname, '../../fixtures/kebab-names.json'), 'utf8')
 );
 
 describe('normalizeName', () => {
