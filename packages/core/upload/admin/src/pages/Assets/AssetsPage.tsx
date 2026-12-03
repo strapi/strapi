@@ -6,6 +6,7 @@ import {
   SettingsListToolbarFilters,
   useElementOnScreen,
   useIsMobile,
+  useNotification,
   usePersistentState,
   withEncodedUserParams,
 } from '@strapi/admin/strapi-admin';
@@ -46,6 +47,7 @@ import { FolderHeaderTitle } from './components/FolderHeaderTitle';
 import { FOLDER_TREE_ROOT_SELECTOR, FolderTree } from './components/FolderTree/FolderTree';
 import { ImportFromUrlDialog } from './components/ImportFromUrlDialog';
 import { MainAreaContextMenu } from './components/MainAreaContextMenu';
+import { ReadOnlyIndicator } from './components/ReadOnlyIndicator';
 import { SearchScopeControls } from './components/SearchScopeControls';
 import { SortMenu } from './components/SortMenu';
 import { ViewToggle } from './components/ViewToggle';
@@ -58,6 +60,7 @@ import { useListPluginFilters } from './hooks/useListExtensions';
 import { useListQueryParams } from './hooks/useListQueryParams';
 import { useListScrollRestoration } from './hooks/useListScrollRestoration';
 import { getListQueryKey } from './utils/listQueryKey';
+import { assetKey, folderKey } from './utils/selection';
 
 import type { UploadFileInfo } from '../../../../shared/contracts/files';
 
@@ -183,8 +186,9 @@ const Toolbar = styled(AssetsToolbar)<{ $compact: boolean }>`
 
 export const AssetsPage = () => {
   const { formatMessage } = useIntl();
+  const { toggleNotification } = useNotification();
   const { openDetails } = useAssetDetailsParam();
-  const { canCreate, canUpdate } = useMediaLibraryPermissions();
+  const { canCreate: canCreateAnywhere, canUpdate } = useMediaLibraryPermissions();
   const { toolbarFilters, plugins } = useListPluginFilters();
   const [{ query }, setQuery] = useListQueryParams<{ filters?: string; plugins?: unknown }>();
 
@@ -210,7 +214,9 @@ export const AssetsPage = () => {
     folders,
     isLoadingFolders,
   } = useAssetsList({ plugins });
-  const { title, itemCount } = useFolderInfo(currentFolderId);
+  const { title, itemCount, isReadOnly, readOnlyReason } = useFolderInfo(currentFolderId);
+  // Nothing is uploaded or created in a read-only folder
+  const canCreate = canCreateAnywhere && !isReadOnly;
   const isMobile = useIsMobile();
   const showFolderBreadcrumb = isMobile && currentFolderId !== null && !isSearching && !!title;
 
@@ -218,6 +224,17 @@ export const AssetsPage = () => {
   // from the rows on screen — while searching, results span subfolders and the
   // folder currently open says nothing about where an item lives.
   const itemLocations = useMemo(() => buildItemLocations(assets, folders), [assets, folders]);
+
+  // Items the server sent as read-only stay out of the selection: every bulk action changes them
+  const readOnlyKeys = useMemo(() => {
+    const keys = [
+      ...folders.filter((folder) => folder.readOnly).map((folder) => folderKey(folder.id)),
+      ...assets.filter((asset) => asset.readOnly).map((asset) => assetKey(asset.id)),
+    ];
+
+    // Keep the provider's empty default, and its callbacks, when nothing is read-only
+    return keys.length > 0 ? new Set(keys) : undefined;
+  }, [assets, folders]);
 
   const itemCountLabel = formatMessage(ITEM_COUNT_MESSAGE, { count: itemCount });
 
@@ -312,7 +329,8 @@ export const AssetsPage = () => {
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (files && files.length > 0) {
+    // The input stays in the tab order even when "New" is hidden
+    if (canCreate && files && files.length > 0) {
       trackUsage('didSelectFile', { source: 'computer', location: MEDIA_LIBRARY_LOCATION });
       await uploadFilesToFolder(Array.from(files), currentFolderId);
     }
@@ -325,6 +343,19 @@ export const AssetsPage = () => {
     if (!canCreate) return;
     trackUsage('didSelectFile', { source: 'computer', location: MEDIA_LIBRARY_LOCATION });
     await uploadFilesToFolder(files, currentFolderId);
+  };
+
+  // Files dropped from the desktop on a read-only folder: say why nothing uploads
+  const handleRefusedDrop = () => {
+    toggleNotification({
+      type: 'warning',
+      message:
+        readOnlyReason ??
+        formatMessage({
+          id: getTranslationKey('list.read-only-folder.upload'),
+          defaultMessage: 'This folder is read-only: nothing can be uploaded into it.',
+        }),
+    });
   };
 
   const handleUrlUpload = async (urls: string[]) => {
@@ -372,8 +403,12 @@ export const AssetsPage = () => {
 
   return (
     <>
-      <UploadDropZoneProvider onDrop={handleDrop} disabled={!canCreate}>
-        <AssetSelectionProvider disabled={!canUpdate}>
+      <UploadDropZoneProvider
+        onDrop={handleDrop}
+        disabled={!canCreate}
+        onRefusedDrop={canCreateAnywhere && isReadOnly ? handleRefusedDrop : undefined}
+      >
+        <AssetSelectionProvider disabled={!canUpdate} readOnlyKeys={readOnlyKeys}>
           <BusyAssetsProvider>
             <AssetsDndProvider locations={itemLocations}>
               <ClearSelectionOnChange listQueryKey={listQueryKey} />
@@ -420,17 +455,20 @@ export const AssetsPage = () => {
                     />
                     <StickyHeader $compact={isHeaderCompact}>
                       <TitleRow>
-                        {showFolderBreadcrumb ? (
-                          <FolderHeaderTitle
-                            currentFolderId={currentFolderId}
-                            title={title}
-                            onSelectFolder={navigateToFolderId}
-                          />
-                        ) : (
-                          <Typography variant="alpha" tag="h1">
-                            {pageHeaderTitle}
-                          </Typography>
-                        )}
+                        <Flex alignItems="center" minWidth={0}>
+                          {showFolderBreadcrumb ? (
+                            <FolderHeaderTitle
+                              currentFolderId={currentFolderId}
+                              title={title}
+                              onSelectFolder={navigateToFolderId}
+                            />
+                          ) : (
+                            <Typography variant="alpha" tag="h1">
+                              {pageHeaderTitle}
+                            </Typography>
+                          )}
+                          <ReadOnlyIndicator readOnly={isReadOnly} reason={readOnlyReason} />
+                        </Flex>
                         {canCreate && (
                           <SimpleMenu
                             popoverPlacement="bottom-end"

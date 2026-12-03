@@ -11,6 +11,7 @@ import { useDeleteAssetMutation } from '../../../services/assets';
 import { AssetsPage } from '../AssetsPage';
 
 import type { File } from '../../../../../shared/contracts/files';
+import type { Folder } from '../../../../../shared/contracts/folders';
 
 /**
  * Infinite scroll is driven by an IntersectionObserver, which the shared test
@@ -19,6 +20,19 @@ import type { File } from '../../../../../shared/contracts/files';
  * reach page 2.
  */
 let mockShowLoadMoreSentinel: () => void = () => {};
+
+/** Set by a test to see uploads, which run through XHR in the app */
+let mockUploadFiles: jest.Mock | null = null;
+
+jest.mock('../../../services/api', () => {
+  const actual = jest.requireActual('../../../services/api');
+
+  return {
+    ...actual,
+    useUploadFilesMutation: (...args: unknown[]) =>
+      mockUploadFiles ? [mockUploadFiles, {}] : actual.useUploadFilesMutation(...args),
+  };
+});
 
 jest.mock('../hooks/useInfiniteScrollSentinel', () => {
   const { useRef } = jest.requireActual('react');
@@ -90,8 +104,9 @@ const respondWithAssets = (results: File[]) =>
     )
   );
 
-const respondWithFolders = (data: ReturnType<typeof createFolder>[]) =>
-  server.use(http.get('*/upload/folders', () => HttpResponse.json({ data })));
+const respondWithFolders = (
+  data: Array<ReturnType<typeof createFolder> & Pick<Folder, 'readOnly' | 'readOnlyReason'>>
+) => server.use(http.get('*/upload/folders', () => HttpResponse.json({ data })));
 
 const renderPage = (search = '') =>
   render(
@@ -1334,6 +1349,240 @@ describe('AssetsPage RBAC gating', () => {
 
     expect(await screen.findByText('No assets yet')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Add assets' })).not.toBeInTheDocument();
+  });
+});
+
+describe('AssetsPage read-only items', () => {
+  const reason = 'Central files are managed in the Control center.';
+
+  it('keeps read-only items out of the selection and shows why they are locked', async () => {
+    respondWithAssets([
+      { ...createAsset(1, 'central.png'), readOnly: true, readOnlyReason: reason },
+      createAsset(2, 'own.png'),
+    ]);
+    respondWithFolders([]);
+
+    renderPage();
+
+    expect(await screen.findByRole('checkbox', { name: 'Select central.png' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Select own.png' })).toBeEnabled();
+    expect(screen.getByRole('img', { name: reason })).toBeInTheDocument();
+
+    // It still opens, so it is neither dimmed nor announced as unavailable
+    // eslint-disable-next-line testing-library/no-node-access
+    const card = screen.getByText('central.png').closest('[data-native-context-menu]');
+    expect(card).toHaveStyle({ opacity: '1' });
+    expect(card).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('acts on a read-only item alone when it is right-clicked, without changing it', async () => {
+    respondWithAssets([
+      { ...createAsset(1, 'central.png'), readOnly: true, readOnlyReason: reason },
+      createAsset(2, 'own.png'),
+    ]);
+    respondWithFolders([]);
+
+    const { user } = renderPage();
+    await user.click(await screen.findByRole('checkbox', { name: 'Select own.png' }));
+
+    // eslint-disable-next-line testing-library/no-node-access
+    const card = screen.getByText('central.png').closest('[data-native-context-menu]');
+    fireEvent.contextMenu(card!, { clientX: 20, clientY: 20 });
+
+    expect(await screen.findByRole('menuitem', { name: 'Download media' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument();
+    // The menu is about the read-only item, so the other one leaves the selection
+    expect(screen.getByRole('checkbox', { name: 'Select own.png' })).not.toBeChecked();
+  });
+
+  afterEach(() => {
+    mockUploadFiles = null;
+  });
+
+  const respondWithReadOnlyFolder = () =>
+    server.use(
+      http.get('*/upload/folders/:id', () =>
+        HttpResponse.json({
+          data: { ...createFolder(1, 'Central'), readOnly: true, readOnlyReason: reason },
+        })
+      )
+    );
+
+  // Lets `useRBAC` commit the permissions, which would show what the test expects hidden
+  const settlePermissions = () =>
+    act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+  it('leaves the browser menu alone on a read-only file the role can only update, and keeps the selection', async () => {
+    respondWithAssets([
+      { ...createAsset(1, 'central.png'), readOnly: true, readOnlyReason: reason },
+      createAsset(2, 'own.png'),
+    ]);
+    respondWithFolders([]);
+
+    const { user } = render(<AssetsPage />, {
+      initialEntries: ['/'],
+      providerOptions: {
+        permissions: (defaults: Array<{ action: string }>) =>
+          defaults.filter(
+            (permission) =>
+              !['plugin::upload.assets.copy-link', 'plugin::upload.assets.download'].includes(
+                permission.action
+              )
+          ),
+      },
+    });
+    await user.click(await screen.findByRole('checkbox', { name: 'Select own.png' }));
+
+    // eslint-disable-next-line testing-library/no-node-access
+    const card = screen.getByText('central.png').closest('[data-native-context-menu]');
+
+    // `true` means nothing called `preventDefault`: the browser's own menu opens
+    expect(fireEvent.contextMenu(card!, { clientX: 20, clientY: 20 })).toBe(true);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select own.png' })).toBeChecked();
+  });
+
+  describe('in the table', () => {
+    beforeEach(() => {
+      window.localStorage.setItem('STRAPI_UPLOAD_LIBRARY_VIEW', '1');
+    });
+
+    afterEach(() => {
+      window.localStorage.removeItem('STRAPI_UPLOAD_LIBRARY_VIEW');
+    });
+
+    it('locks the checkboxes of read-only files and folders, and select-all skips them', async () => {
+      respondWithAssets([
+        { ...createAsset(1, 'central.png'), readOnly: true, readOnlyReason: reason },
+        createAsset(2, 'own.png'),
+      ]);
+      respondWithFolders([
+        { ...createFolder(1, 'Brand'), readOnly: true, readOnlyReason: reason },
+        createFolder(2, 'Campaigns'),
+      ]);
+
+      const { user } = renderPage();
+
+      expect(await screen.findByRole('checkbox', { name: 'Select central.png' })).toBeDisabled();
+      expect(screen.getByRole('checkbox', { name: 'Select Brand' })).toBeDisabled();
+      expect(screen.getByRole('checkbox', { name: 'Select Campaigns' })).toBeEnabled();
+
+      await user.click(screen.getByRole('checkbox', { name: 'Select all' }));
+
+      expect(screen.getByRole('checkbox', { name: 'Select own.png' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Select Campaigns' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Select central.png' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Select Brand' })).not.toBeChecked();
+    });
+  });
+
+  it('locks the checkbox of a read-only folder card in the grid', async () => {
+    respondWithAssets([]);
+    respondWithFolders([
+      { ...createFolder(1, 'Brand'), readOnly: true, readOnlyReason: reason },
+      createFolder(2, 'Campaigns'),
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByRole('checkbox', { name: 'Select Brand' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Select Campaigns' })).toBeEnabled();
+  });
+
+  it('offers no create menu on the background and no add button in an empty read-only folder', async () => {
+    respondWithAssets([]);
+    respondWithFolders([]);
+    respondWithReadOnlyFolder();
+
+    renderPage('?folder=1');
+
+    expect(await screen.findByLabelText(reason)).toBeInTheDocument();
+    await settlePermissions();
+
+    expect(screen.queryByRole('button', { name: 'Add assets' })).not.toBeInTheDocument();
+
+    // eslint-disable-next-line testing-library/no-node-access
+    const column = document.querySelector('[data-strapi-main-content]');
+    fireEvent.contextMenu(column!, { clientX: 200, clientY: 300 });
+
+    expect(screen.queryByRole('menuitem', { name: 'New folder' })).not.toBeInTheDocument();
+  });
+
+  it('uploads nothing from the hidden file input in a read-only folder', async () => {
+    respondWithAssets([]);
+    respondWithFolders([]);
+    respondWithReadOnlyFolder();
+    mockUploadFiles = jest.fn(() => ({ unwrap: () => Promise.resolve([]) }));
+
+    const { user } = renderPage('?folder=1');
+
+    expect(await screen.findByLabelText(reason)).toBeInTheDocument();
+    await settlePermissions();
+
+    // The input stays in the tab order even with the New menu hidden
+    // eslint-disable-next-line testing-library/no-node-access
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await user.upload(fileInput, new globalThis.File(['x'], 'new.png', { type: 'image/png' }));
+    await settlePermissions();
+
+    expect(mockUploadFiles).not.toHaveBeenCalled();
+  });
+
+  it('says why files dropped from the desktop upload nothing in a read-only folder', async () => {
+    mockUploadFiles = jest.fn(() => ({ unwrap: () => Promise.resolve([]) }));
+    respondWithAssets([]);
+    respondWithFolders([]);
+    respondWithReadOnlyFolder();
+
+    renderPage('?folder=1');
+
+    expect(await screen.findByLabelText(reason)).toBeInTheDocument();
+    await settlePermissions();
+
+    fireEvent.drop(screen.getByTestId('assets-dropzone'), {
+      dataTransfer: {
+        files: [new globalThis.File(['x'], 'new.png', { type: 'image/png' })],
+        types: ['Files'],
+      },
+    });
+
+    expect(await screen.findByText(reason, { selector: 'p, span, div' })).toBeInTheDocument();
+    expect(mockUploadFiles).not.toHaveBeenCalled();
+  });
+
+  it('offers no upload or new folder in a read-only folder, and says why', async () => {
+    respondWithAssets([]);
+    respondWithFolders([]);
+    server.use(
+      http.get('*/upload/folders/:id', () =>
+        HttpResponse.json({
+          data: {
+            id: 1,
+            name: 'Central',
+            pathId: 1,
+            path: '/1',
+            parent: null,
+            readOnly: true,
+            readOnlyReason: reason,
+          },
+        })
+      )
+    );
+
+    renderPage('?folder=1');
+
+    expect(await screen.findByLabelText(reason)).toBeInTheDocument();
+    // Let `useRBAC` commit `assets.create`, which would show the New menu
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+    expect(screen.queryByRole('button', { name: 'New' })).not.toBeInTheDocument();
   });
 });
 

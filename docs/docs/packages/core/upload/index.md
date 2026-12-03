@@ -67,6 +67,24 @@ The admin entry adds the Media Library menu link and its settings page, register
 
 The [Admin](./02-admin/00-overview.md) pages document the admin code: its layout, the [asset list](./02-admin/01-asset-list.md), the [asset details drawer](./02-admin/02-asset-details-drawer.md), [forms](./02-admin/03-forms.md), [uploads](./02-admin/04-uploads.md), the [media field and picker](./02-admin/05-media-field-and-picker.md), [drag and drop](./02-admin/06-drag-and-drop.md), [data fetching](./02-admin/07-data-fetching.md) and [testing](./02-admin/08-testing.md).
 
+### Read-only items
+
+A file or folder that the server sends with `readOnly: true` can be seen but not changed in the Media Library. Core never sets the flag; a plugin does, for example to show files that a user may only read, and can add a `readOnlyReason` written for the user.
+
+- The item shows a lock next to its name, with the reason on hover. It is not dimmed, since it still opens. Its details drawer shows the lock next to the title and the reason as text above the fields, or "This file is read-only." without a reason.
+- It cannot be edited, replaced, deleted, moved or dragged, and its checkbox is disabled, so no bulk action reaches it. An item that becomes read-only while selected leaves the selection. A right-click on it clears the selection and offers only the actions that change nothing.
+- A read-only folder takes no upload and no new folder when it is open, with the lock and reason next to its title. The items inside keep their own flags: a writable file in it can still be moved out or deleted. The move dialog and the file's location field do not offer it as a destination, and a drop on it moves nothing and shows the reason. Files dropped from the desktop on an open read-only folder upload nothing and show the reason too.
+- In the media picker of the Content Manager, a read-only file can still be picked for a media field.
+
+The admin reads the flags from every response that lists or returns items, so a plugin sets them on all of them: `GET /upload/files` and `/upload/files/:id` (grid, table, details drawer; this one answers the file itself, not `{ data }`), `GET /upload/folders` (list, location field), `GET /upload/folders/:id` (the open folder, which gates upload and new folder) and `GET /upload/folder-structure` (tree, move dialog, and every drop on a folder, in the grid, the table and the tree). A plugin that flags `/upload/folders` but not the structure shows the lock in the list, but a drop on that folder there is not refused.
+
+The flag is a display hint: the server must still refuse the changes. It covers the item only: deleting or moving a writable folder still acts on the read-only items inside it, unless the plugin also flags the folder or the server refuses. The legacy Media Library (`useLegacyMediaLibrary`) ignores it.
+
+Limits of the admin side:
+
+- In the list, the reason opens on hover only; screen readers read it as the lock's label. Keyboard and touch users read it in the details drawer.
+- While a folder loads, its flag is not known yet, so upload and new folder show until it arrives, as they do without a plugin.
+
 ## Related
 
 - [Extension points](../../../architecture/04-extension-points.md): the plugin loader enables this plugin, and the plugin adds a document middleware.
