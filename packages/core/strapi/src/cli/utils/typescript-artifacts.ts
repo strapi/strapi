@@ -49,11 +49,30 @@ type TypeGenerators = Pick<
   'generate' | 'getStrictProgramWarning'
 >;
 
+export type SilentTypeGenerationResult = {
+  /**
+   * With `typescript.strictTypes` on, why the generation failed and that strict types are not active
+   */
+  error: string | undefined;
+  /**
+   * With `typescript.strictTypes` on, the strict files that exist and that the application program
+   * leaves out
+   */
+  warning: string | undefined;
+};
+
+const formatStrictGenerationError = (reason: string) =>
+  `Strict type generation failed: ${reason}. Strict types are not active: the strict files under ` +
+  'types/generated were not written, or are left from an earlier generation. Run ' +
+  '`strapi ts:generate-types --debug` for details.';
+
 /**
  * Generates the application types without the generator's own output, as `strapi develop` does
- * behind its spinner, and returns the warning the generator would have printed when
- * `typescript.strictTypes` is on and the application program leaves the strict files out, for the
- * caller to print with its own logger. A warning, never a failure.
+ * behind its spinner, and returns, for the caller to print with its own logger, what the generator
+ * would have reported with `typescript.strictTypes` on: the failure of the generation, and the
+ * warning when the application program leaves the strict files out. Neither throws.
+ *
+ * With `typescript.strictTypes` off, a failure is not returned, as before strict types.
  */
 export const generateTypesSilently = async ({
   strapi,
@@ -63,18 +82,30 @@ export const generateTypesSilently = async ({
   strapi: Core.Strapi;
   cwd: string;
   tsUtils: { generators: TypeGenerators };
-}): Promise<string | undefined> => {
+}): Promise<SilentTypeGenerationResult> => {
   const artifacts = getTypeArtifacts(strapi);
+  let failure: string | undefined;
 
-  // Known limit: a failed generation also returns, and the warning may then list strict files it
-  // did not write as left out by the tsconfig
   await tsUtils.generators.generate({
     strapi,
     pwd: cwd,
     rootDir: undefined,
     logger: { silent: true, debug: false },
     artifacts,
+    onFailure(reason) {
+      failure = reason;
+    },
   });
 
-  return tsUtils.generators.getStrictProgramWarning({ pwd: cwd, rootDir: undefined, artifacts });
+  return {
+    error:
+      artifacts.strict === true && failure !== undefined
+        ? formatStrictGenerationError(failure)
+        : undefined,
+    warning: tsUtils.generators.getStrictProgramWarning({
+      pwd: cwd,
+      rootDir: undefined,
+      artifacts,
+    }),
+  };
 };

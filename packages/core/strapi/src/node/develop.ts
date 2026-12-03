@@ -320,17 +320,25 @@ const develop = async ({
         timer.start('generatingTS');
         generatingTsSpinner.start();
 
-        const strictProgramWarning = await generateTypesSilently({
-          strapi: strapiInstance,
-          cwd,
-          tsUtils: tsUtils(),
-        });
+        const { error: strictTypesError, warning: strictProgramWarning } =
+          await generateTypesSilently({
+            strapi: strapiInstance,
+            cwd,
+            tsUtils: tsUtils(),
+          });
 
         const generatingDuration = timer.end('generatingTS');
         generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
-        generatingTsSpinner.succeed();
 
-        // The generation runs silently, so its strict program warning is printed here
+        // The generation runs silently, so its strict types failure and warning are printed here.
+        // The server still starts, without strict types.
+        if (strictTypesError === undefined) {
+          generatingTsSpinner.succeed();
+        } else {
+          generatingTsSpinner.fail();
+          logger.error(strictTypesError);
+        }
+
         if (strictProgramWarning !== undefined) {
           logger.warn(strictProgramWarning);
         }
