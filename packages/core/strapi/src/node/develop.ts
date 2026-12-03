@@ -286,17 +286,24 @@ const develop = async ({
         timer.start('generatingTS');
         generatingTsSpinner.start();
 
-        await tsUtils().generators.generate({
-          strapi: strapiInstance,
-          pwd: cwd,
-          rootDir: undefined,
-          logger: { silent: true, debug: false },
-          artifacts: { contentTypes: true, components: true },
-        });
+        try {
+          await tsUtils().generators.generate({
+            strapi: strapiInstance,
+            pwd: cwd,
+            rootDir: undefined,
+            logger: { silent: true, debug: false },
+            artifacts: { contentTypes: true, components: true },
+          });
 
-        const generatingDuration = timer.end('generatingTS');
-        generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
-        generatingTsSpinner.succeed();
+          const generatingDuration = timer.end('generatingTS');
+          generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
+          generatingTsSpinner.succeed();
+        } catch (err: unknown) {
+          // A type generation failure is reported, but the app still starts with the previous types
+          timer.end('generatingTS');
+          generatingTsSpinner.fail();
+          logger.error(err instanceof Error ? err.message : String(err));
+        }
       }
 
       if (tsconfig?.config) {

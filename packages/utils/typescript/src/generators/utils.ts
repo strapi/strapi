@@ -70,6 +70,26 @@ export const format = async (content: string): Promise<string> => {
 };
 
 /**
+ * Format the given definitions, or return them unformatted when formatting throws (for example
+ * when a Prettier plugin of the project fails on the generated code).
+ * Unformatted definitions are still valid, so a formatting error must not abort the generation.
+ */
+export const formatOrWarn = async (
+  content: string,
+  { logger, filename }: { logger: Logger; filename: string }
+): Promise<string> => {
+  try {
+    return await format(content);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+
+    logger.warn(`Could not format ${chalk.bold(filename)}, writing it unformatted: ${message}`);
+
+    return content;
+  }
+};
+
+/**
  * Generate the extension block for a shared component from strapi/strapi
  */
 export const generateSharedExtensionDefinition = (
