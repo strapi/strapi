@@ -63,7 +63,6 @@ const DOMAIN_WEIGHTS = {
   'media-library': 16,
   'content-releases': 13,
   'review-workflows': 12,
-  search: 9,
 };
 
 const sortDomainsByExpectedDuration = (domains) =>
