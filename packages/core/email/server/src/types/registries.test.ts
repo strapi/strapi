@@ -1,7 +1,17 @@
 // Compile-only assertions. The server tsconfig includes this file; declaration builds exclude it.
 import type { Core } from '@strapi/types';
 import type { Controllers } from './controllers';
+import type emailController from '../controllers/email';
 import type { EmailProvider } from './providers';
+
+// Each controller implements exactly the actions of its contract. The map check in
+// `../controllers/index.ts` catches missing actions only: imported objects escape the excess
+// property check.
+/* eslint-disable @typescript-eslint/no-unused-vars */
+type EmailActions = Core.Assert<
+  Core.SameNames<keyof typeof emailController, keyof Controllers['email']>
+>;
+/* eslint-enable @typescript-eslint/no-unused-vars */
 
 declare const context: Parameters<Core.ControllerHandler>[0];
 declare const next: Parameters<Core.ControllerHandler>[1];
