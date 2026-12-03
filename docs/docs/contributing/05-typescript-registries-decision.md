@@ -81,14 +81,14 @@ order. That is why the design keeps it.
 
 ## Guards
 
-- The consumer test (`tests/types/registries/consumer.test.cjs`, `yarn test:types:registries`)
+- The consumer test (`tests-next/types/registries/consumer.test.cjs`, `yarn test:types:registries`)
   compiles the published declarations. It checks that they never activate strict mode, that
   registry contracts reference declared dependencies, that conflicting contracts report TS2717,
   and that stale generated contracts are reported even with `skipLibCheck`.
 - The Oxlint rule `strapi-registries/declared-dependencies` runs on every
   `**/server/src/registries.ts` file.
 - The strict-off checks keep the types of applications without strict mode unchanged:
-  `yarn test:types:strict-off` (`tests/types/strict-off-parity`), the parity fixtures in
-  `tests/types/registries/fixtures/parity-*.ts`, and the `Equal` assertions in
+  `yarn test:types:strict-off` (`tests-next/types/strict-off-parity`), the parity fixtures in
+  `tests-next/types/registries/fixtures/parity-*.ts`, and the `Equal` assertions in
   `packages/core/types/tests/strict-off/`. Read
   [Verifying changes](./05-typescript.md#verifying-changes).
