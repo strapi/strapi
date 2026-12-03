@@ -4,7 +4,7 @@ import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router-dom';
 
 import { FormModal } from '../FormModal';
-import { actions, initialState } from '../reducer';
+import { actions, initialState, reducer } from '../reducer';
 
 import type { formsAPI as FormsAPI } from '../../../utils/formAPI';
 
@@ -94,11 +94,7 @@ const demoItem = {
 
 const KindProbe = ({ kind }: { kind?: string }) => <p>kind: {String(kind)}</p>;
 
-const kindItem = {
-  name: 'pluginOptions.demo.mode',
-  type: 'demo-kind',
-  intlLabel: { id: 'demo.mode', defaultMessage: 'Content availability' },
-};
+const kindItem = { ...demoItem, type: 'demo-kind' };
 
 type BaseItem = { name: string; type: string; intlLabel: { id: string; defaultMessage: string } };
 
@@ -120,7 +116,7 @@ const setup = (
 ) => {
   mockActionType = actionType;
   mockKind = kind;
-  mockDispatch.mockClear();
+  mockDispatch.mockReset();
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires -- a fresh forms API: it is a module singleton
     mockFormsAPI = require('../../../utils/formAPI').formsAPI;
@@ -144,7 +140,8 @@ const setup = (
     ...state,
   };
 
-  renderRTL(
+  // A new element each time, or rerender skips the update
+  const ui = () => (
     <MemoryRouter>
       <IntlProvider locale="en" messages={{}} onError={() => {}}>
         <DesignSystemProvider>
@@ -153,6 +150,9 @@ const setup = (
       </IntlProvider>
     </MemoryRouter>
   );
+  const { rerender } = renderRTL(ui());
+
+  return { rerender: () => rerender(ui()) };
 };
 
 // A plugin input that holds an object gets its errors on nested keys
@@ -277,10 +277,19 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
   });
 
   it('gives a custom input the kind from the form on edit, so a Type toggle shows', () => {
-    setup(
-      { modifiedData: { displayName: 'Article', kind: 'singleType', pluginOptions: {} } },
+    const { rerender } = setup(
+      { modifiedData: { displayName: 'Article', kind: 'collectionType', pluginOptions: {} } },
       { item: kindItem }
     );
+    // The store is a mock: apply what the modal dispatches to its state
+    mockDispatch.mockImplementation((action) => {
+      mockReducerState = reducer(mockReducerState, action);
+    });
+
+    expect(screen.getByText('kind: collectionType')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /single type/i }));
+    rerender();
 
     expect(screen.getByText('kind: singleType')).toBeInTheDocument();
   });
