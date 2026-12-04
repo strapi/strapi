@@ -152,6 +152,10 @@ test('renames a field', async ({ page }) => {
 - **Interrupted runs**: a run stopped in the middle of such a test leaves the worker's app
   changed. The next run puts it back when the worker starts (`cloneApp` restores `src` and
   `database/migrations` of a kept copy, about 7 ms when nothing changed).
+- **Fields as data**: the Content-Type Builder specs describe the fields they add as data
+  (`FieldSpec`) and add them with [`tests/content-type-builder/fields.ts`](./tests/content-type-builder/fields.ts)
+  (`createContentType`, `createComponent`, `addFieldsToContentType`), which also checks each
+  field's row after the save. Its `save: false` builds several types for one save, one restart.
 - **Self-tests**: [`tests/db/schema-restore-1.ui-test.ts`](./tests/db/schema-restore-1.ui-test.ts)
   (`test` scope: the next test starts on the template) and `schema-restore-2` and `-3` (`file`
   scope: the next file does). Run them with `--workers=1` to be sure `-3` runs after `-2` in the
@@ -220,7 +224,11 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   attribute. [`EditViewPage.addRepeatableEntry`](./pages/content-manager/edit-view-page.ts)
   finds the empty-entry button of a repeatable field the same way. The other exception is the
   i18n lock icon ([`EditViewPage.sharedFieldLock`](./pages/content-manager/edit-view-page.ts)),
-  which is `aria-hidden`. Page objects build on these; specs don't.
+  which is `aria-hidden`. The Content-Type Builder's relation dialog has three more
+  ([`FieldDialog`](./pages/content-type-builder/content-type-builder-page.ts)): two kind
+  buttons both named `has many` (`data-relation-type` tells them apart), two `Field name` boxes
+  (their `name` attribute), and a target menu button named after the current target
+  (`aria-haspopup`). Page objects build on these; specs don't.
   [`RolesPage.row`](./pages/settings/roles-page.ts) replaces a substring row match,
   [`Navigation.settingsLink`](./components/navigation.ts) replaces the XPath of `navToHeader`.
 - **Waits**: no `networkidle`, no `clickAndWait`, no `waitForTimeout`. After a click, wait for
