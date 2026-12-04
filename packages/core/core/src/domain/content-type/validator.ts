@@ -57,7 +57,7 @@ const contentTypeSchemaValidator = yup.object().shape({
           const attr = attributes[attrName];
 
           if (attr.type === 'enumeration') {
-            const regressedValues = attr.enum.map(strings.toRegressedEnumValue);
+            const regressedValues = attr.enum.map(strings.toGraphQLEnumName);
 
             // should match the GraphQL regex
             if (!regressedValues.every((value: string) => GRAPHQL_ENUM_REGEX.test(value))) {

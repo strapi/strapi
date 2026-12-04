@@ -10,3 +10,15 @@ export const toRegressedEnumValue = (value: string | undefined) => {
     separator: '_',
   });
 };
+
+const GRAPHQL_RESERVED_ENUM_NAMES = new Set(['true', 'false', 'null']);
+
+/**
+ * Same output as `strings.toGraphQLEnumName` in `@strapi/utils`, which the server uses to check
+ * enumeration values. A test checks that the two stay identical.
+ */
+export const toGraphQLEnumName = (value: string | undefined) => {
+  const name = toRegressedEnumValue(value);
+
+  return GRAPHQL_RESERVED_ENUM_NAMES.has(name) ? name.toUpperCase() : name;
+};

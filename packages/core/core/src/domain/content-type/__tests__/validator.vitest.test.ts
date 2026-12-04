@@ -133,3 +133,36 @@ describe('createContentType - experimental schema keys', () => {
     expect(result.__schema__.foreignKeys).toEqual(foreignKeys);
   });
 });
+
+describe('createContentType - enumeration values and GraphQL names', () => {
+  beforeEach(() => {
+    global.strapi = {
+      log: {
+        warn: vi.fn(),
+      },
+      config: {
+        get: vi.fn().mockReturnValue(false),
+      },
+    } as any;
+  });
+
+  const withEnum = (values: string[]) =>
+    wrap({
+      ...baseSchema,
+      attributes: {
+        flag: { type: 'enumeration', enum: values },
+      },
+    }) as any;
+
+  it('accepts GraphQL reserved words as values', () => {
+    expect(() =>
+      createContentType('api::article.article', withEnum(['true', 'false', 'null']))
+    ).not.toThrow();
+  });
+
+  it('rejects a reserved word that collides with its GraphQL name', () => {
+    expect(() => createContentType('api::article.article', withEnum(['true', 'TRUE']))).toThrow(
+      /collide when normalized: TRUE/
+    );
+  });
+});
