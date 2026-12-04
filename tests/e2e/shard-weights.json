@@ -6,13 +6,7 @@
       "content-manager/decimal-field-hint.spec.ts": 19,
       "content-manager/edit-view/enumeration-fields.spec.ts": 21,
       "content-manager/history.spec.ts": 1,
-      "content-manager/preview.spec.ts": 1,
-      "content-type-builder/components/create-components.spec.ts": 43,
-      "content-type-builder/components/edit-components.spec.ts": 49,
-      "content-type-builder/ctb-edit-view.spec.ts": 3,
-      "content-type-builder/folders/folder-persistence.spec.ts": 15,
-      "content-type-builder/guided-tour.spec.ts": 1,
-      "content-type-builder/relations-smoke-all-types.spec.ts": 19
+      "content-manager/preview.spec.ts": 1
     },
     "webkit": {
       "admin/guided-tour.spec.ts": 44,
@@ -20,13 +14,7 @@
       "content-manager/decimal-field-hint.spec.ts": 37,
       "content-manager/edit-view/enumeration-fields.spec.ts": 46,
       "content-manager/history.spec.ts": 1,
-      "content-manager/preview.spec.ts": 1,
-      "content-type-builder/components/create-components.spec.ts": 102,
-      "content-type-builder/components/edit-components.spec.ts": 79,
-      "content-type-builder/ctb-edit-view.spec.ts": 8,
-      "content-type-builder/folders/folder-persistence.spec.ts": 17,
-      "content-type-builder/guided-tour.spec.ts": 1,
-      "content-type-builder/relations-smoke-all-types.spec.ts": 48
+      "content-manager/preview.spec.ts": 1
     }
   },
   "ee": {
@@ -41,12 +29,6 @@
       "content-releases/home-widgets.spec.ts": 10,
       "content-releases/release-details-page.spec.ts": 37,
       "content-releases/releases-page.spec.ts": 56,
-      "content-type-builder/components/create-components.spec.ts": 45,
-      "content-type-builder/components/edit-components.spec.ts": 57,
-      "content-type-builder/ctb-edit-view.spec.ts": 3,
-      "content-type-builder/folders/folder-persistence.spec.ts": 15,
-      "content-type-builder/guided-tour.spec.ts": 5,
-      "content-type-builder/relations-smoke-all-types.spec.ts": 21,
       "review-workflows/content-manager.spec.ts": 33,
       "review-workflows/home.spec.ts": 6,
       "review-workflows/settings.spec.ts": 27
@@ -62,12 +44,6 @@
       "content-releases/home-widgets.spec.ts": 19,
       "content-releases/release-details-page.spec.ts": 41,
       "content-releases/releases-page.spec.ts": 64,
-      "content-type-builder/components/create-components.spec.ts": 89,
-      "content-type-builder/components/edit-components.spec.ts": 109,
-      "content-type-builder/ctb-edit-view.spec.ts": 7,
-      "content-type-builder/folders/folder-persistence.spec.ts": 22,
-      "content-type-builder/guided-tour.spec.ts": 9,
-      "content-type-builder/relations-smoke-all-types.spec.ts": 41,
       "review-workflows/content-manager.spec.ts": 53,
       "review-workflows/home.spec.ts": 8,
       "review-workflows/settings.spec.ts": 40
