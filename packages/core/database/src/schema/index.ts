@@ -113,12 +113,13 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
    * key `persisted_tables`), for example after a downgrade to Community Edition.
    */
   const readPersistedTables = async (): Promise<ProtectedTable[]> => {
-    const connection = db.getConnection();
     if (!(await db.getSchemaConnection().hasTable('strapi_core_store_settings'))) {
       return [];
     }
 
-    const row = await connection('strapi_core_store_settings')
+    // with the table name, the connection applies the configured schema
+    const row = await db
+      .getConnection('strapi_core_store_settings')
       .select('value')
       .where({ key: 'core_persisted_tables' })
       .first();
