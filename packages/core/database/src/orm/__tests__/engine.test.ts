@@ -174,6 +174,10 @@ const scenario = async (db: Database) => {
   seen.push(await q(ARTICLE).findMany({ populate, orderBy: 'id' }));
   seen.push(await q(TAG).findMany({ orderBy: 'id' }));
 
+  // without params, as the API tests clean up a model
+  seen.push(await q(TAG).deleteMany());
+  seen.push(await q(TAG).count());
+
   return seen;
 };
 
