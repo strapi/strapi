@@ -53,7 +53,12 @@ export const decorateQueryError = (error: unknown, sql: string): unknown => {
   if (error instanceof Error && !(error as { sql?: string }).sql) {
     try {
       Object.defineProperty(error, 'sql', { value: sql, enumerable: false, configurable: true });
-      error.message = `${sql} - ${error.message}`;
+      const original = error.message;
+      error.message = `${sql} - ${original}`;
+      // the stack was captured with the original message: test runners and loggers print it
+      if (typeof error.stack === 'string' && original && error.stack.includes(original)) {
+        error.stack = error.stack.replace(original, error.message);
+      }
     } catch {
       // frozen or exotic errors are reported unchanged
     }

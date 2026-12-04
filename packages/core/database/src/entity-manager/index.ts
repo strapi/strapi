@@ -259,11 +259,10 @@ const processData = (
 
       if (data[attributeName] === undefined) {
         if (attribute.default !== undefined && withDefaults) {
-          if (typeof attribute.default === 'function') {
-            obj[attributeName] = attribute.default();
-          } else {
-            obj[attributeName] = attribute.default;
-          }
+          const defaultValue =
+            typeof attribute.default === 'function' ? attribute.default() : attribute.default;
+          // stored like a value the caller sent: a json default is written as JSON text
+          obj[attributeName] = defaultValue === null ? null : field.toDB(defaultValue);
         }
         continue;
       }

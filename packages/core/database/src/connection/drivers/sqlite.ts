@@ -23,6 +23,16 @@ const toBinding = (value: unknown) => {
     return null;
   }
 
+  // better-sqlite3 reads a plain object as named parameters and rejects arrays: store JSON text
+  if (
+    value !== null &&
+    typeof value === 'object' &&
+    !Buffer.isBuffer(value) &&
+    !ArrayBuffer.isView(value)
+  ) {
+    return JSON.stringify(value);
+  }
+
   return value;
 };
 

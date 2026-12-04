@@ -18,10 +18,22 @@ export class Transaction implements Executor {
 
   private readonly handle: ConnectionHandle;
 
-  constructor(handle: ConnectionHandle, parent?: Transaction, savepointName?: string) {
+  /** Settles when the last savepoint opened on this transaction ends. */
+  private lastSavepoint: Promise<void> = Promise.resolve();
+
+  /** Lets the next sibling savepoint start, once this savepoint ends. */
+  private readonly onEnd?: () => void;
+
+  constructor(
+    handle: ConnectionHandle,
+    parent?: Transaction,
+    savepointName?: string,
+    onEnd?: () => void
+  ) {
     this.handle = handle;
     this.parent = parent;
     this.savepointName = savepointName;
+    this.onEnd = onEnd;
   }
 
   /** Begins a transaction on a held connection. The connection is released if BEGIN fails. */
@@ -63,12 +75,31 @@ export class Transaction implements Executor {
     return this.handle.execute<TRow>(query, options);
   }
 
-  /** Opens a savepoint inside this transaction. */
+  /**
+   * Opens a savepoint inside this transaction. Savepoints of one transaction run one after the
+   * other, as knex's nested transactions did: the statements of two savepoints opened
+   * concurrently (e.g. in a `Promise.all`) would otherwise interleave on the one connection, and
+   * releasing one would release the other.
+   */
   async savepoint(): Promise<Transaction> {
+    const previous = this.lastSavepoint;
+    let end!: () => void;
+    const ended = new Promise<void>((resolve) => {
+      end = resolve;
+    });
+    this.lastSavepoint = ended;
+
+    await previous;
+
     savepointCounter += 1;
     const name = `strapi_sp_${savepointCounter}`;
-    await this.execute(`SAVEPOINT ${name}`);
-    return new Transaction(this.handle, this, name);
+    try {
+      await this.execute(`SAVEPOINT ${name}`);
+    } catch (error) {
+      end();
+      throw error;
+    }
+    return new Transaction(this.handle, this, name, end);
   }
 
   async commit(): Promise<void> {
@@ -79,7 +110,11 @@ export class Transaction implements Executor {
     if (this.savepointName) {
       // the savepoint is done whether or not RELEASE succeeds
       this.completed = true;
-      await this.handle.execute(`RELEASE SAVEPOINT ${this.savepointName}`);
+      try {
+        await this.handle.execute(`RELEASE SAVEPOINT ${this.savepointName}`);
+      } finally {
+        this.onEnd?.();
+      }
       return;
     }
 
@@ -103,7 +138,11 @@ export class Transaction implements Executor {
     this.completed = true;
 
     if (this.savepointName) {
-      await this.handle.execute(`ROLLBACK TO SAVEPOINT ${this.savepointName}`);
+      try {
+        await this.handle.execute(`ROLLBACK TO SAVEPOINT ${this.savepointName}`);
+      } finally {
+        this.onEnd?.();
+      }
       return;
     }
 
