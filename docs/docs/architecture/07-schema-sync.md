@@ -3,6 +3,7 @@ title: Schema sync
 description: How Strapi turns content-type and component schemas into database tables at startup, with the schema diff, sync hooks and migrations.
 status: draft
 review_notes:
+  - On the poc/drizzle-orm branch, `syncSchema()` no longer uses `schema/diff.ts` and `schema/builder.ts`. It diffs Drizzle snapshots of the stored and the new schema with drizzle-kit, and does not read the database when a stored schema exists. See packages/core/database/06-drizzle-orm.md. The sections on the diff and the builder describe develop.
   - Drafted from internal research notes on Strapi v5 internals and verified against the code on develop; needs a maintainer review.
   - Knex behavior per dialect was not checked. Open points are how SQLite applies `alterTable` and foreign keys added after `CREATE TABLE`, and whether a failed schema update rolls back on MySQL and MariaDB.
   - No test or local run confirms that user migrations run before internal migrations. The claim comes from the order of the `providers` array in `packages/core/database/src/migrations/index.ts`.

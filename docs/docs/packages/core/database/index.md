@@ -30,7 +30,7 @@ A `Dialect` class per client hides the differences between databases. The client
 
 ### Schema sync
 
-`db.schema.sync()` converts the metadata into a schema and compares it with the stored one. It runs pending migrations first. If the schema hash changed, `syncSchema` makes a three-way diff of the database schema, the previously stored schema and the new schema, and applies it through the schema builder. The stored copy lives in the `strapi_database_schema` table. Read [Schema sync](../../../architecture/07-schema-sync.md) for the full flow. Code: [`src/schema`](https://github.com/strapi/strapi/tree/develop/packages/core/database/src/schema).
+`db.schema.sync()` converts the metadata into a schema and compares it with the stored one. It runs pending migrations first. If the schema hash changed, `syncSchema` asks the drizzle-kit based `SchemaSync` for the SQL that turns the stored schema into the new one, and runs it. See [Drizzle ORM](./06-drizzle-orm.md). The stored copy lives in the `strapi_database_schema` table. Read [Schema sync](../../../architecture/07-schema-sync.md) for the full flow. Code: [`src/schema`](https://github.com/strapi/strapi/tree/develop/packages/core/database/src/schema).
 
 ### Entity manager, repositories and query builder
 

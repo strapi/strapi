@@ -27,17 +27,17 @@ These rules apply throughout:
 `@payloadcms/db-postgres`, `@payloadcms/db-sqlite`, version 3.94, on drizzle-orm 0.45 and
 drizzle-kit 0.31). Its design is close to what Strapi needs, so this POC borrows from it.
 
-| Concern             | Payload                                                                                                                                                                                                                                      | Strapi POC                                                                                                                                                                                                |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Schema source       | Collection config goes to a **raw schema** (`rawTables`, `rawRelations`, plain JSON). Drizzle tables and `relations()` are then built from it in a separate step (`buildRawSchema` then `buildDrizzleRelations`).                            | The same two stages. Strapi metadata becomes a dialect-neutral raw schema, then Drizzle tables and `defineRelations`. The raw schema is the swap boundary: a different ORM only needs a new second stage. |
-| Change detection    | `dequal` the previous raw schema against the new one, and skip drizzle-kit when nothing changed.                                                                                                                                             | Same. The raw schema hash replaces today's `strapi_database_schema` diff.                                                                                                                                 |
-| Sync                | Dev: drizzle-kit `pushSchema`, prompting on data loss. Prod: generated migrations.                                                                                                                                                           | `SchemaSync` interface with a drizzle-kit implementation. Data-loss warnings go through Strapi's existing `forceMigration` / logger flow.                                                                 |
-| Reads               | `db.query[table].findMany({ with })` built from the field tree (`buildFindManyArgs`). When filters or sorts need joins, it first runs a `selectDistinct` to get the ordered ids, then `findMany` with `inArray(id, ids)` and re-sorts in JS. | Same two-phase plan for `findMany` with relational where or sort. A plain `findMany` goes straight to the RQB.                                                                                            |
-| Ordered relations   | No `through`. The `_rels` table is a `many` relation with `orderBy: order`, and the target is nested as a `one`.                                                                                                                             | The same for `*_lnk` tables with `*_ord` columns. RQB v2 `through` can't order by link columns.                                                                                                           |
-| Writes              | `upsertRow`: insert or update the main row with `.returning()`, then delete-and-insert child rows (locales, arrays, blocks, rels).                                                                                                           | Entity manager: main row through `.returning()` (`$returningId()` on MySQL), then link and component rows. This keeps Strapi's existing relation and order semantics.                                     |
-| Transactions        | `beginTransaction` "lifts" a `db.transaction()` callback into a session keyed by id. Operations look it up from `req.transactionID`.                                                                                                         | The same lift, keyed by Strapi's existing AsyncLocalStorage transaction context, so `strapi.db.transaction()` keeps working without passing `trx` around.                                                 |
-| SQLite transactions | Uses `@libsql/client`. **Transactions are off by default** (`defaultBeginTransaction()` returns `null`).                                                                                                                                     | Not acceptable: the Document Service relies on transactions. See below.                                                                                                                                   |
-| Driver isolation    | Re-exports `drizzle-orm/*` through its own package (`@payloadcms/db-sqlite/drizzle`) so user code shares one copy.                                                                                                                           | Not re-exported. Drizzle is private to `@strapi/database`.                                                                                                                                                |
+| Concern             | Payload                                                                                                                                                                                                                                      | Strapi POC                                                                                                                                                                                                                                                                                 |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Schema source       | Collection config goes to a **raw schema** (`rawTables`, `rawRelations`, plain JSON). Drizzle tables and `relations()` are then built from it in a separate step (`buildRawSchema` then `buildDrizzleRelations`).                            | The same two stages. Strapi metadata becomes a dialect-neutral raw schema, then Drizzle tables and `defineRelations`. The raw schema is the swap boundary: a different ORM only needs a new second stage.                                                                                  |
+| Change detection    | `dequal` the previous raw schema against the new one, and skip drizzle-kit when nothing changed.                                                                                                                                             | Strapi already stores the last applied schema (`strapi_database_schema`) and its hash. An unchanged hash skips the sync.                                                                                                                                                                   |
+| Sync                | Dev: drizzle-kit `pushSchema`, which introspects the database and prompts on data loss. Prod: generated migrations.                                                                                                                          | No push. `pushSchema` introspects every table and drops the ones it doesn't know, which would delete users' own tables. Strapi diffs Drizzle snapshots of the stored and the new schema (`generateDrizzleJson` and `generateMigration`) and runs the SQL. See [Schema sync](#schema-sync). |
+| Reads               | `db.query[table].findMany({ with })` built from the field tree (`buildFindManyArgs`). When filters or sorts need joins, it first runs a `selectDistinct` to get the ordered ids, then `findMany` with `inArray(id, ids)` and re-sorts in JS. | Same two-phase plan for `findMany` with relational where or sort. A plain `findMany` goes straight to the RQB.                                                                                                                                                                             |
+| Ordered relations   | No `through`. The `_rels` table is a `many` relation with `orderBy: order`, and the target is nested as a `one`.                                                                                                                             | The same for `*_lnk` tables with `*_ord` columns. RQB v2 `through` can't order by link columns.                                                                                                                                                                                            |
+| Writes              | `upsertRow`: insert or update the main row with `.returning()`, then delete-and-insert child rows (locales, arrays, blocks, rels).                                                                                                           | Entity manager: main row through `.returning()` (`$returningId()` on MySQL), then link and component rows. This keeps Strapi's existing relation and order semantics.                                                                                                                      |
+| Transactions        | `beginTransaction` "lifts" a `db.transaction()` callback into a session keyed by id. Operations look it up from `req.transactionID`.                                                                                                         | The same lift, keyed by Strapi's existing AsyncLocalStorage transaction context, so `strapi.db.transaction()` keeps working without passing `trx` around.                                                                                                                                  |
+| SQLite transactions | Uses `@libsql/client`. **Transactions are off by default** (`defaultBeginTransaction()` returns `null`).                                                                                                                                     | Not acceptable: the Document Service relies on transactions. See below.                                                                                                                                                                                                                    |
+| Driver isolation    | Re-exports `drizzle-orm/*` through its own package (`@payloadcms/db-sqlite/drizzle`) so user code shares one copy.                                                                                                                           | Not re-exported. Drizzle is private to `@strapi/database`.                                                                                                                                                                                                                                 |
 
 ## Spike results (drizzle-orm and drizzle-kit 1.0.0-rc.5)
 
@@ -69,32 +69,62 @@ connection that Strapi owns:
   pool.
 - Savepoints come from the proxy driver's async `tx.transaction()`.
 
+## Schema sync
+
+Strapi's existing `Schema` (`src/schema/schema.ts`, built from metadata) is the raw schema. It has
+no Drizzle types in it, and it is what Strapi stores after each sync.
+
+- `src/orm/tables.ts` turns a `Schema` into Drizzle tables for one dialect.
+- `src/orm/sync.ts` exposes `SchemaSync.plan(from, to)`, which returns the SQL that turns `from`
+  into `to`. It is the only code that imports drizzle-kit.
+- `db.schema.syncSchema()` plans from the stored schema to the new one and runs the statements.
+  Without a stored schema, it reads the existing Strapi tables from the database first.
+
+drizzle-kit is not interactive here. A "rename or create?" question is answered with "create",
+because Strapi renames through migrations only. Without `settings.forceMigration`, removed tables,
+columns, indexes and foreign keys stay in the target schema, so they are not dropped. This is the
+current behaviour.
+
+### Compatibility with databases created by Knex
+
+The Drizzle tables declare the exact SQL types Knex created, so a database created by an earlier
+Strapi needs no change. This was checked by creating a schema with the Knex builder and running
+drizzle-kit `pushSchema` against it, on the 46 tables of the API test app and on hand-written
+models with every attribute type. All three dialects plan zero statements.
+
+The quirks that needed handling:
+
+| Dialect  | Knex DDL                                                      | Drizzle side                                                                                                  |
+| -------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| SQLite   | `varchar(255)`, `datetime`, `float`, `boolean`                | Declared by affinity name (`text(255)`, `numeric`, `real`), which is how drizzle-kit reads SQLite types back. |
+| SQLite   | `autoincrement` in lowercase                                  | drizzle-kit only finds `AUTOINCREMENT` in uppercase when it introspects. Not an issue for snapshot diffs.     |
+| SQLite   | Defaults quoted (`DEFAULT '0'`)                               | Numeric and boolean defaults passed as strings.                                                               |
+| Postgres | `unique()` creates a constraint; `time` ignores its precision | `unique()` constraints; plain `time`.                                                                         |
+| MySQL    | `double unsigned` order columns, `tinyint(1)` booleans        | Same types.                                                                                                   |
+| MySQL    | An index with the same name as its foreign key                | Not declared: MySQL creates that index for the foreign key, and drizzle-kit ignores it when it introspects.   |
+
 ## Package layout
 
 ```
 packages/core/database/src/
-  schema/
-    raw/              # metadata -> RawSchema (tables, columns, indexes, fks, relations); no Drizzle imports
-    drizzle/          # RawSchema -> drizzle tables + defineRelations, per dialect
-    sync/             # SchemaSync interface; drizzle-kit implementation (push, generate, hints)
-  connection/         # Strapi-owned connections; sqlite proxy driver + lock
-  transaction/        # lifted transactions bound to AsyncLocalStorage
-  query/              # Strapi query params -> RQB findMany args / where / orderBy; two-phase plan
-  entity-manager/     # create/update/delete via insert/update/delete().returning(); links; components
+  schema/             # metadata -> Schema (no Drizzle types); stored after each sync
+  orm/
+    tables.ts         # Schema -> Drizzle tables, per dialect
+    sync.ts           # SchemaSync: drizzle-kit snapshot diff
+  connection/         # Strapi-owned connections; sqlite proxy driver + lock (planned)
+  transaction/        # lifted transactions bound to AsyncLocalStorage (planned)
+  query/              # Strapi query params -> RQB findMany args / where / orderBy (planned)
+  entity-manager/     # writes via insert/update/delete().returning() (planned)
   fields/             # toDB / fromDB, including vector
 ```
 
-Only `schema/drizzle`, `schema/sync`, `connection`, `transaction` and the query and entity-manager
-executors import `drizzle-orm` or `drizzle-kit`.
+Only the files under `orm/` import `drizzle-orm` or `drizzle-kit`.
 
 ## Open questions
 
-- Adopting existing databases. Knex-created column types (`varchar(255)`, `datetime`,
-  `timestamp(6)`, `bigint unsigned`) must map to Drizzle columns with the same names and types.
-  Otherwise the first push rewrites tables. The raw schema must reproduce Knex's DDL exactly, and a
-  test should push against a database created by the current release.
-- drizzle-kit rename hints. Strapi can't answer interactive prompts on boot. Unresolved renames must
-  fail with a clear error, or resolve to create-and-drop when `forceMigration` is set.
+- Schema drift. The sync trusts the stored schema and does not look at the database, so a column
+  changed by hand is not repaired. The Knex diff did read the database. A drift check could run
+  drizzle-kit's introspection, filtered to Strapi's tables, and warn.
 - `strapi.db.connection`. It is a Knex instance today, and some plugins and user code use it. The POC
   will expose a deprecated compatibility shim or drop it. This needs a decision before a release.
 - Drizzle 1.0 is still a release candidate.
