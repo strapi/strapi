@@ -632,37 +632,6 @@ export const addAttributes = async (
   }
 };
 
-const saveAndVerifyContent = async (
-  page: Page,
-  options: { name: string; attributes: AddAttribute[] }
-) => {
-  await clickAndWait(page, page.getByRole('button', { name: 'Save' }));
-  await waitForRestart(page);
-
-  // This must be case insensitive to cover up a minor display bug in the Strapi Admin where headers are always capitalized
-  const header = page.getByRole('heading', {
-    name: new RegExp(`^${options.name}$`, 'i'),
-  });
-  await expect(header).toBeVisible();
-
-  for (let i = 0; i < options.attributes.length; i++) {
-    const attribute = options.attributes[i];
-    const name = attribute.name || attribute.component?.options.name;
-    const row = await page.getByLabel(name);
-
-    if (!getAttributeIdentifiers(attribute).buttonName) {
-      throw new Error('unknown type ' + attribute.type);
-    }
-
-    const { listLabel } = getAttributeIdentifiers(attribute);
-    await expect(row).toContainText(listLabel, {
-      ignoreCase: true,
-    });
-  }
-
-  // TODO: verify that it appears in the sidenav
-};
-
 export const startCreateContentType = async (page: Page, type: 'single' | 'collection') => {
   const label = type === 'single' ? 'New Single-Type' : 'New Collection-Type';
   await page.getByRole('button', { name: label }).click();
@@ -683,16 +652,4 @@ export const addAttributesToContentType = async (
   await page.getByRole('button', { name: 'Save' }).click();
 
   await waitForRestart(page);
-};
-
-export const removeAttributeFromComponent = async (
-  page: Page,
-  componentName: string,
-  attributeName: string
-) => {
-  await clickAndWait(page, page.getByRole('link', { name: 'Content-Type Builder' }));
-  await clickAndWait(page, page.getByRole('link', { name: componentName }));
-  await clickAndWait(page, page.getByRole('button', { name: 'Delete ' + attributeName }));
-
-  await saveAndVerifyContent(page, { name: componentName, attributes: [] });
 };

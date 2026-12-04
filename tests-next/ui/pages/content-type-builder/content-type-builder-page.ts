@@ -104,9 +104,15 @@ export class ContentTypeBuilderPage {
     return this.page.getByRole('button', { name: `Delete ${name}`, exact: true });
   }
 
-  /** Opens the dialog of an existing field. */
+  /**
+   * Opens the dialog of an existing field. A component field lists its own fields under its row,
+   * with their own `Edit` buttons (`seo` has a `title` too): the type's field comes first.
+   */
   async editField(name: string) {
-    await this.page.getByRole('button', { name: `Edit ${name}`, exact: true }).click();
+    await this.page
+      .getByRole('button', { name: `Edit ${name}`, exact: true })
+      .first()
+      .click();
     await expect(this.fieldDialog.root).toBeVisible();
   }
 
