@@ -120,4 +120,23 @@ describe('generate', () => {
     expect(await fse.pathExists(generatedFile('contentTypes.d.ts'))).toBe(false);
     expect(await fse.pathExists(generatedFile('components.d.ts'))).toBe(false);
   });
+
+  test('rejects when a definitions file cannot be saved, after saving the files before it', async () => {
+    mockPrettierFormat.mockImplementation(async (content: string) => content);
+    // A directory in place of the file makes writeFile fail with EISDIR
+    await fse.ensureDir(generatedFile('components.d.ts'));
+
+    const result = generate({
+      strapi: createStrapi(),
+      pwd,
+      logger: { silent: true },
+      artifacts: { contentTypes: true, components: true },
+    });
+
+    await expect(result).rejects.toThrow(/Failed to save components types/);
+    await expect(result).rejects.toHaveProperty('cause.code', 'EISDIR');
+    expect(await fse.readFile(generatedFile('contentTypes.d.ts'), 'utf8')).toContain(
+      'interface ApiArticleArticle'
+    );
+  });
 });
