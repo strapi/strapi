@@ -440,7 +440,7 @@ declare module '@strapi/strapi' {
 }
 ```
 
-A program that loads these files without `strict.d.ts` reads the `Public` block, and types schemas, documents and values as with strict types off (`tests/types/registries/consumer.test.cjs`). `Public` is deprecated ([`public/registries.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/types/src/public/registries.ts)): strict generation writes it until the next major version, which removes the `Public` registries.
+A program that loads these files without `strict.d.ts` reads the `Public` block, and types schemas, documents and values as with strict types off (`tests-next/types/registries/consumer.test.cjs`). `Public` is deprecated ([`public/registries.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/types/src/public/registries.ts)): strict generation writes it until the next major version, which removes the `Public` registries.
 
 A global augmentation reaches the one declaration every package reads, whatever module the application resolves and in whatever order declaration files load. Augmenting `Public` through `@strapi/strapi` and through `@strapi/types` creates two copies, and the load order decides which one wins.
 

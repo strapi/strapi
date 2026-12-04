@@ -102,7 +102,7 @@ type ServiceReturnsThis = ReturnType<typeof serviceReturnsThis>;
 // With strict types, a custom sibling read through `this` keeps its own type where the method's
 // returned value does not read `this`, and is `unknown`, never `any`, in a returned value
 // (CMS-2679). Without strict types, it is `any`, as on develop: the strict-off parity fixture checks
-// that (tests/types/strict-off-parity/app/src/api/author/services/author.ts).
+// that (tests-next/types/strict-off-parity/app/src/api/author/services/author.ts).
 const serviceSiblings = createCoreService('api::book.book', ({ strapi }) => ({
   double(n: number) {
     return n * 2;

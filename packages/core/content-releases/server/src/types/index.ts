@@ -72,7 +72,7 @@ type CountActionsFilters =
 /**
  * The entry of a `findPage` row with strict types: the deep-populated document, its `locale` `null`
  * for a content type without i18n, as for the action row
- * (`tests/api/core/content-releases/content-releases-service-shapes.test.api.ts`).
+ * (`tests-next/api/tests/strict-types/content-releases-service-shapes.api-test.ts`).
  * `ReleaseActionEntry` is restated rather than `Omit`ted, which would drop the keys its index
  * signature covers. Its fields hold values, not attribute definitions: `unknown`, as in
  * `AnyDocument`.
