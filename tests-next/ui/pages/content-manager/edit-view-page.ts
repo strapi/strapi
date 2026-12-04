@@ -85,9 +85,21 @@ export class EditViewPage {
   /**
    * Expands or collapses a component of a dynamic zone or repeatable component, by its header:
    * `Product carousel - 23/24 kits`.
+   *
+   * Returns once the component's content has finished sliding open or closed (a 320 ms height
+   * animation): a field inside it keeps moving until then, so a click right after the toggle can
+   * land beside its target. On CI WebKit a relation combobox clicked mid-animation opened its
+   * listbox under the pointer, and the release picked `Create a relation`.
    */
   async toggleComponent(name: string | RegExp) {
-    await this.page.getByRole('button', { name, exact: true }).click();
+    const trigger = this.page.getByRole('button', { name, exact: true });
+    await trigger.click();
+    await trigger.evaluate(async (button) => {
+      const content = document.getElementById(button.getAttribute('aria-controls') ?? '');
+      await Promise.all(
+        (content?.getAnimations() ?? []).map((animation) => animation.finished.catch(() => {}))
+      );
+    });
   }
 
   /**
