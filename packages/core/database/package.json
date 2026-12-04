@@ -59,9 +59,11 @@
   },
   "devDependencies": {
     "@strapi/typescript-utils": "5.65.0",
+    "@types/better-sqlite3": "7.6.13",
     "@types/fs-extra": "11.0.4",
     "@types/jest": "29.5.2",
     "@types/node": "22.20.0",
+    "@types/pg": "8.20.0",
     "eslint-config-custom": "5.65.0",
     "jest": "29.6.0",
     "tsconfig": "5.65.0",
@@ -71,5 +73,21 @@
   "engines": {
     "node": ">=22.0.0 <=26.x.x",
     "npm": ">=6.0.0"
+  },
+  "peerDependencies": {
+    "better-sqlite3": ">=11",
+    "mysql2": ">=3",
+    "pg": ">=8"
+  },
+  "peerDependenciesMeta": {
+    "better-sqlite3": {
+      "optional": true
+    },
+    "mysql2": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
   }
 }
