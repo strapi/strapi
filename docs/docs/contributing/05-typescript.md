@@ -261,6 +261,9 @@ in every lifecycle phase:
   then on, each router is a router object, built from its factory if needed.
 - A plugin may declare its routes as one array, and an API router file may export an array of
   routes. Arrays stay arrays in every phase.
+- A plugin router file may also export an array of routes, e.g. `routes: { list: [route] }`. That
+  entry is the array until Strapi registers the routes, then the admin router built from it, under
+  the plugin prefix.
 - Routes are `Core.RouteInput`: `route.info` is set only when Strapi registers the route.
 
 Read the routes of a router with `routesOf` from `@strapi/utils`, which returns an array of routes as

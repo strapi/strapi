@@ -91,8 +91,9 @@ const apiRoutes = {
 // A plugin may declare its routes as one array, which stays an array.
 const pluginArray = [route] satisfies PluginRoutes;
 const pluginMap = { admin: factory, 'content-api': contentApiFactory } satisfies PluginRoutes;
-// @ts-expect-error An entry of a plugin's router map is a router: Strapi fails to register an array.
-({ admin: [route] }) satisfies PluginRoutes;
+// An entry of a plugin's router map may be an array of routes, e.g. a router file that exports an
+// array. It stays an array until Strapi registers the routes, which serves it as an admin router.
+const pluginMapWithArray = { list: [route] } satisfies PluginRoutes;
 
 // A factory is not a router object, even when it exposes its routes as `.routes`: `isBuiltRouter`
 // tells them apart.
@@ -139,7 +140,7 @@ declare const routesOfChecks: [
   Expect<Equal<typeof ofPlugin, RouteInput[]>>,
 ];
 routesOfChecks satisfies unknown;
-[apiRoutes, pluginArray, pluginMap, emptyObject] satisfies unknown[];
+[apiRoutes, pluginArray, pluginMap, pluginMapWithArray, emptyObject] satisfies unknown[];
 
 // @ts-expect-error A route has `info` once Strapi registered it.
 ofApi[0].info.type satisfies unknown;
@@ -166,8 +167,33 @@ if (Array.isArray(entry) === true) {
   narrowedFactoryChecks satisfies unknown;
 }
 
+// Reading a plugin router: an array entry first, as for an API. Until Strapi registers the routes,
+// an entry that a router file exported as an array is that array; then the router built from it.
+const pluginRoutes = plugin.routes;
+if (Array.isArray(pluginRoutes) === false) {
+  const pluginEntry = pluginRoutes.list;
+  const pluginEntryChecks: [Expect<Equal<typeof pluginEntry, ModuleRouter | RouteInput[]>>] = [
+    true,
+  ];
+  pluginEntryChecks satisfies unknown;
+  routesOf(pluginEntry) satisfies RouteInput[];
+  // @ts-expect-error An entry may be an array of routes: check `Array.isArray` first.
+  isBuiltRouter(pluginEntry);
+  if (Array.isArray(pluginEntry) === true) {
+    pluginEntry satisfies RouteInput[];
+  } else if (isBuiltRouter(pluginEntry) === true) {
+    const pluginBuiltChecks: [
+      Expect<Equal<typeof pluginEntry, ModuleRouterObject>>,
+      Expect<Equal<typeof pluginEntry.routes, RouteInput[] | undefined>>,
+    ] = [true, true];
+    pluginBuiltChecks satisfies unknown;
+  }
+}
+
 // @ts-expect-error A router may be a factory, or an array of routes, until it is narrowed.
 api.routes.article.prefix satisfies unknown;
+// @ts-expect-error A plugin router may be a factory, or an array of routes, until it is narrowed.
+(Array.isArray(plugin.routes) ? undefined : plugin.routes.list.prefix) satisfies unknown;
 // @ts-expect-error A plugin's routes may be an array.
 plugin.routes['content-api'] satisfies unknown;
 

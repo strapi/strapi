@@ -65,5 +65,7 @@ export type ModuleRoutes = Record<string, ModuleRouter | RouteInput[]>;
 /**
  * The routes of a loaded plugin (`strapi.plugin(name).routes`), with strict types: its routers keyed
  * by name, or the one array of routes the plugin declared, which stays an array in every phase.
+ * A router of the map may also be an array of routes, e.g. a router file that exports an array: that
+ * entry is the array until Strapi registers the routes, then the admin router built from it.
  */
-export type PluginRoutes = Record<string, ModuleRouter> | RouteInput[];
+export type PluginRoutes = Record<string, ModuleRouter | RouteInput[]> | RouteInput[];
