@@ -161,7 +161,12 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
 
     if (state.onConflict && state.merge) {
       const set = Object.fromEntries(
-        state.merge.map((column) => [column, sql.raw(`excluded.${column}`)])
+        state.merge.map((column) => [
+          column,
+          orm.dialect === 'mysql'
+            ? sql`values(${sql.identifier(column)})`
+            : sql`excluded.${sql.identifier(column)}`,
+        ])
       );
       query =
         orm.dialect === 'mysql'
@@ -428,7 +433,8 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
           case 'select': {
             const { plan, query } = selectQuery(ctx);
             const rows = await plan.map(await query, { mapResults });
-            return (state.first ? rows[0] : rows) as T;
+            // the Knex engine maps a missing row to null
+            return (state.first ? (rows[0] ?? null) : rows) as T;
           }
           case 'count':
           case 'max':

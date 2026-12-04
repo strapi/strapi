@@ -26,6 +26,13 @@ const models: Model[] = [
     title: { type: 'string' },
     views: { type: 'integer' },
     author: { type: 'relation', relation: 'manyToOne', target: AUTHOR, inversedBy: 'articles' },
+    editor: {
+      type: 'relation',
+      relation: 'manyToOne',
+      target: AUTHOR,
+      useJoinTable: false,
+      joinColumn: { name: 'editor_id', referencedColumn: 'id' },
+    },
     tags: { type: 'relation', relation: 'manyToMany', target: TAG, inversedBy: 'articles' },
   }),
   base(AUTHOR, 'authors', {
@@ -55,7 +62,7 @@ const scenario = async (db: Database) => {
   const [a, b, c, d] = tags.map((tag) => tag.id);
 
   const first = await q(ARTICLE).create({
-    data: { title: 'First', views: 1, author: ann.id, tags: [c, a] },
+    data: { title: 'First', views: 1, author: ann.id, editor: bob.id, tags: [c, a] },
     populate,
   });
   seen.push(first);
@@ -94,6 +101,10 @@ const scenario = async (db: Database) => {
   seen.push(await q(AUTHOR).findMany({ populate: { articles: true }, orderBy: 'id' }));
   seen.push(await q(TAG).findMany({ populate: { articles: true }, orderBy: 'id' }));
   seen.push(await q(ARTICLE).count({ where: { tags: { name: 'a' } } }));
+  // a relation through a join column also selects the referenced column
+  seen.push(
+    await q(ARTICLE).findMany({ populate: { editor: { select: ['name'] } }, orderBy: 'id' })
+  );
   seen.push(await q(ARTICLE).findPage({ page: 1, pageSize: 1, orderBy: { title: 'desc' } }));
 
   seen.push(await q(ARTICLE).updateMany({ where: { views: { $lt: 3 } }, data: { views: 9 } }));

@@ -51,6 +51,10 @@ const toDriverConfig = (dialect: OrmDialect, connection: Record<string, any>) =>
 
   // `schema` is a Knex option: the tables carry their Postgres schema themselves
   const { schema, ...driverConfig } = connection;
+  // `password` is non-enumerable on the connection config (see `connection.ts`): a spread drops it
+  if (connection.password !== undefined) {
+    driverConfig.password = connection.password;
+  }
   return driverConfig;
 };
 
@@ -81,6 +85,8 @@ export const createOrm = async (db: Database): Promise<Orm> => {
     connection: toDriverConfig(dialect, connectionConfig),
     pool: knexConfig.pool,
     relations,
+    // Listeners of Knex's `query` event (deprecated) also see the queries Drizzle sends
+    onQuery: (sql, bindings) => db.connection.emit('query', { sql, bindings, engine: 'drizzle' }),
   });
 
   return { dialect, tables, connection };
