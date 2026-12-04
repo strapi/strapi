@@ -48,7 +48,10 @@ export interface SeedPlan {
    */
   reviewWorkflows?: Array<{
     name: string;
-    /** Content type uids. Replaces the workflow's own: a content type has one workflow. */
+    /**
+     * Content type uids. Replaces the workflow's own: a content type has one workflow. Required for
+     * a workflow that exists (`[]` unassigns them all).
+     */
     contentTypes?: string[];
     /** Only to create a workflow. `color` is a hex color (`#4945FF`). */
     stages?: Array<{ name: string; color?: string }>;

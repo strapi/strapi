@@ -236,6 +236,9 @@ const seedApiTokens = async (strapi, tokens, result) => {
  * stages. Before entries, so new entries start at the first stage of their workflow; entries that
  * exist already are moved to it too, as when an admin assigns the content type in the settings.
  */
+/** The relation the review-workflows plugin adds to every content type it can assign. */
+const STAGE_ATTRIBUTE = 'strapi_stage';
+
 const seedReviewWorkflows = async (strapi, workflows, result) => {
   if (!strapi.ee?.features?.isEnabled('review-workflows')) {
     throw fail('Review workflows need an EE instance whose license has review-workflows.');
@@ -243,15 +246,28 @@ const seedReviewWorkflows = async (strapi, workflows, result) => {
   const service = strapi.plugin('review-workflows').service('workflows');
 
   for (const { name, contentTypes, stages, stageRequiredToPublish } of workflows) {
+    // The service doesn't check the uids (the admin controller does), so check them here.
+    for (const uid of contentTypes ?? []) {
+      const contentType = strapi.contentType(uid);
+      if (!contentType) {
+        throw fail(`Workflow "${name}": unknown content type "${uid}": scaffold it before boot.`);
+      }
+      if (!contentType.attributes?.[STAGE_ATTRIBUTE]) {
+        throw fail(`Workflow "${name}": content type "${uid}" has no review workflow stage.`);
+      }
+    }
     const [existing] = await service.find({ filters: { name }, populate: ['stages'] });
     let workflow;
     if (existing) {
       if (stages || stageRequiredToPublish) {
         throw fail(`Workflow "${name}" exists: the plan can only change its content types.`);
       }
+      if (!contentTypes) {
+        throw fail(`Workflow "${name}" exists: give its content types ([] to unassign them all).`);
+      }
       workflow = await service.update(
         await service.findById(existing.id, { populate: ['stages', 'stageRequiredToPublish'] }),
-        { data: { contentTypes: contentTypes ?? [] } }
+        { data: { contentTypes } }
       );
     } else {
       if (!stages?.length) {

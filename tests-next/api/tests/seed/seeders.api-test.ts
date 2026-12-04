@@ -334,6 +334,10 @@ describeIfFeature(
   'seed review workflows',
   () => {
     test('points the Default workflow to content types, at its first stage', async () => {
+      const {
+        entries: [before],
+      } = await seed(server, { entries: [{ uid: AUTHOR, data: { name: 'Before' } }] });
+
       const { reviewWorkflows } = await seed(server, {
         reviewWorkflows: [{ name: 'Default', contentTypes: [AUTHOR] }],
       });
@@ -341,15 +345,17 @@ describeIfFeature(
       expect(name).toBe('Default');
       const firstStage = stages[0].name;
 
-      // Entries that exist move to the first stage, entries seeded after start there.
-      await seed(server, { entries: [{ uid: AUTHOR, data: { name: 'Staged' } }] });
+      // An entry that exists moves to the first stage, an entry seeded after starts there.
+      const {
+        entries: [after],
+      } = await seed(server, { entries: [{ uid: AUTHOR, data: { name: 'After' } }] });
       const authors = await queryDb<StagedEntry[]>(server, AUTHOR, 'findMany', {
+        where: { documentId: { $in: [before.documentId, after.documentId] } },
         populate: ['strapi_stage'],
       });
-      expect(authors.length).toBeGreaterThan(1);
-      expect(authors.map((author) => author.strapi_stage?.name)).toEqual(
-        authors.map(() => firstStage)
-      );
+      expect(
+        Object.fromEntries(authors.map((author) => [author.name, author.strapi_stage?.name]))
+      ).toEqual({ Before: firstStage, After: firstStage });
     });
 
     test('creates a workflow with its stages and the stage required to publish', async () => {
@@ -382,6 +388,22 @@ describeIfFeature(
       ).rejects.toThrow('Workflow "Default" exists');
       await expect(seed(server, { reviewWorkflows: [{ name: 'Nope' }] })).rejects.toThrow(
         'Workflow "Nope" doesn\'t exist'
+      );
+    });
+
+    test('fails on content types it cannot assign, and on a missing list', async () => {
+      await expect(
+        seed(server, {
+          reviewWorkflows: [{ name: 'Default', contentTypes: ['api::nope.nope'] }],
+        })
+      ).rejects.toThrow('unknown content type "api::nope.nope"');
+      await expect(
+        seed(server, {
+          reviewWorkflows: [{ name: 'Default', contentTypes: ['plugin::upload.file'] }],
+        })
+      ).rejects.toThrow('"plugin::upload.file" has no review workflow stage');
+      await expect(seed(server, { reviewWorkflows: [{ name: 'Default' }] })).rejects.toThrow(
+        'Workflow "Default" exists: give its content types'
       );
     });
   }
