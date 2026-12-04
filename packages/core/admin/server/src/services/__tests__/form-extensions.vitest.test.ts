@@ -636,6 +636,8 @@ describe('Form extensions service', () => {
 
   describe('read-only reasons', () => {
     const user = { id: 1 } as never;
+    const ability = new Ability([]);
+    const context = { user, ability };
 
     test('marks the entities a plugin gives a reason for, and leaves the others as they are', async () => {
       const formExtensions = createService();
@@ -651,7 +653,7 @@ describe('Form extensions service', () => {
         { id: 1, name: 'Editor' },
         { id: 2, name: 'Shared' },
       ];
-      const marked = await formExtensions.internal_markReadOnly('role', roles, { user });
+      const marked = await formExtensions.internal_markReadOnly('role', roles, context);
 
       expect(marked[0]).toBe(roles[0]);
       expect(marked[1]).toEqual({
@@ -661,8 +663,8 @@ describe('Form extensions service', () => {
         readOnlyReason: 'Shared roles are edited in the Control center.',
       });
       expect(seen).toEqual([
-        { user, entityId: 1 },
-        { user, entityId: 2 },
+        { user, ability, entityId: 1 },
+        { user, ability, entityId: 2 },
       ]);
     });
 
@@ -674,7 +676,7 @@ describe('Form extensions service', () => {
         labels: () => 'Labelled roles are locked.',
       });
 
-      const [role] = await formExtensions.internal_markReadOnly('role', [{ id: 1 }], { user });
+      const [role] = await formExtensions.internal_markReadOnly('role', [{ id: 1 }], context);
 
       expect(role).toEqual({
         id: 1,
@@ -690,11 +692,11 @@ describe('Form extensions service', () => {
       });
 
       await expect(
-        formExtensions.internal_assertNotReadOnly('role', [{ id: 1 }], { user })
+        formExtensions.internal_assertNotReadOnly('role', [{ id: 1 }], context)
       ).resolves.toBeUndefined();
 
       const error = await formExtensions
-        .internal_assertNotReadOnly('role', [{ id: 1 }, { id: 2 }], { user })
+        .internal_assertNotReadOnly('role', [{ id: 1 }, { id: 2 }], context)
         .catch((e) => e);
 
       expect(error).toBeInstanceOf(errors.ApplicationError);
@@ -710,7 +712,7 @@ describe('Form extensions service', () => {
       });
 
       const roles = [{ id: 1 }, { id: 2 }, { id: 3 }];
-      const marked = await formExtensions.internal_markReadOnly('role', roles, { user });
+      const marked = await formExtensions.internal_markReadOnly('role', roles, context);
 
       expect(marked[0]).toBe(roles[0]);
       expect(marked[1]).toBe(roles[1]);
@@ -733,7 +735,7 @@ describe('Form extensions service', () => {
       ).toThrow('unstable_addReadOnlyReasons: the reason of "teams" must be a function');
 
       await expect(
-        formExtensions.internal_markReadOnly('role', [{ id: 1 }], { user })
+        formExtensions.internal_markReadOnly('role', [{ id: 1 }], context)
       ).resolves.toEqual([{ id: 1 }]);
     });
 
@@ -741,11 +743,11 @@ describe('Form extensions service', () => {
       const formExtensions = createService();
       const roles = [{ id: 1 }];
 
-      await expect(formExtensions.internal_markReadOnly('role', roles, { user })).resolves.toEqual([
+      await expect(formExtensions.internal_markReadOnly('role', roles, context)).resolves.toEqual([
         roles[0],
       ]);
       await expect(
-        formExtensions.internal_assertNotReadOnly('role', roles, { user })
+        formExtensions.internal_assertNotReadOnly('role', roles, context)
       ).resolves.toBeUndefined();
     });
 
@@ -767,7 +769,7 @@ describe('Form extensions service', () => {
         formExtensions.unstable_addReadOnlyReasons('role', { spaces: () => null })
       ).toThrow('a reason of "spaces" has already been added to the role form');
       await expect(
-        formExtensions.internal_markReadOnly('role', [{ id: 1 }], { user })
+        formExtensions.internal_markReadOnly('role', [{ id: 1 }], context)
       ).rejects.toThrow('the read-only reason of "spaces" must be a string');
     });
   });

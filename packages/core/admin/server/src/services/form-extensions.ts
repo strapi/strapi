@@ -55,12 +55,12 @@ type ResolvedInputParam = Omit<FormInputParam, 'schema'> & { schema?: z.ZodType 
  * Why a plugin keeps an entity from being changed, or nothing to let core change it. The reason
  * is shown to the admin user, so write it for them.
  */
-type ReadOnlyReason = (args: {
-  /** The admin user of the request */
-  user: AdminUser;
-  /** The id of the entity, as core matched it */
-  entityId: Data.ID;
-}) => string | null | undefined | Promise<string | null | undefined>;
+type ReadOnlyReason = (
+  args: ReadOnlyContext & { entityId: Data.ID }
+) => string | null | undefined | Promise<string | null | undefined>;
+
+/** What core passes for the read-only checks: the form context, per entity instead of one id */
+type ReadOnlyContext = Omit<FormContext, 'entityId'>;
 
 /** The forms whose entities a plugin can make read-only */
 const READ_ONLY_FORMS: ExtensibleForm[] = ['role'];
@@ -376,10 +376,10 @@ const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
   const getReadOnlyReason = async (
     form: ExtensibleForm,
     entity: { id: Data.ID },
-    { user }: Pick<FormContext, 'user'>
+    { user, ability }: ReadOnlyContext
   ) => {
     for (const [pluginId, getReason] of readOnlyReasons[form]) {
-      const reason = await getReason({ user, entityId: entity.id });
+      const reason = await getReason({ user, ability, entityId: entity.id });
 
       if (reason !== null && reason !== undefined && typeof reason !== 'string') {
         throw new Error(
@@ -405,7 +405,7 @@ const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
   const markReadOnly = async <TEntity extends { id: Data.ID }>(
     form: ExtensibleForm,
     entities: TEntity[],
-    context: Pick<FormContext, 'user'>
+    context: ReadOnlyContext
   ) =>
     Promise.all(
       entities.map(async (entity) => {
@@ -422,7 +422,7 @@ const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
   const assertNotReadOnly = async (
     form: ExtensibleForm,
     entities: Array<{ id: Data.ID }>,
-    context: Pick<FormContext, 'user'>
+    context: ReadOnlyContext
   ) => {
     for (const entity of entities) {
       const readOnlyReason = await getReadOnlyReason(form, entity, context);

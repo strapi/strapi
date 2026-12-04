@@ -21,6 +21,8 @@ describe('Read-only roles (api)', () => {
   const pluginStepEntityIds: unknown[] = [];
   // Turns the plugin's reason lookup into one that fails, as a broken plugin would
   let failReasonLookup = false;
+  // What each reason call got from the request: the user's id and what their ability allows
+  const reasonContexts: Array<{ userId: unknown; canReadRoles: unknown }> = [];
 
   const createRole = async (name: string) => {
     const res = await rq({ method: 'POST', url: '/admin/roles', body: { name } });
@@ -35,7 +37,20 @@ describe('Read-only roles (api)', () => {
     utils = createUtils(strapi);
 
     strapi.service('admin::form-extensions').unstable_addReadOnlyReasons('role', {
-      spaces: async ({ entityId }: { entityId: number }) => {
+      spaces: async ({
+        entityId,
+        user,
+        ability,
+      }: {
+        entityId: number;
+        user?: { id: number };
+        ability?: { can: (action: string) => boolean };
+      }) => {
+        reasonContexts.push({
+          userId: user?.id,
+          canReadRoles: ability?.can?.('admin::roles.read'),
+        });
+
         if (failReasonLookup) {
           throw new Error('The space lookup failed');
         }
@@ -165,6 +180,30 @@ describe('Read-only roles (api)', () => {
       expect(res.body.error.message).toBe('Some roles are still assigned to some users');
     }
   });
+
+  const noBody = () => undefined;
+
+  test.each([
+    ['GET', '/admin/roles', noBody],
+    ['GET', '/admin/roles/:id', noBody],
+    ['PUT', '/admin/roles/:id', () => ({ name: 'x' })],
+    ['PUT', '/admin/roles/:id/permissions', () => ({ permissions: [] })],
+    ['DELETE', '/admin/roles/:id', noBody],
+    ['POST', '/admin/roles/batch-delete', (id: number) => ({ ids: [id] })],
+  ] as const)(
+    'gives the reason the user and ability of the request on %s %s',
+    async (method, url, body) => {
+      const me = await rq({ method: 'GET', url: '/admin/users/me' });
+      reasonContexts.length = 0;
+
+      await rq({ method, url: url.replace(':id', String(sharedRoleId)), body: body(sharedRoleId) });
+
+      expect(reasonContexts.length).toBeGreaterThan(0);
+      for (const context of reasonContexts) {
+        expect(context).toEqual({ userId: me.body.data.id, canReadRoles: true });
+      }
+    }
+  );
 
   test('refuses a read-only role before any plugin step runs', async () => {
     pluginStepEntityIds.length = 0;

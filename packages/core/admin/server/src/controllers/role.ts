@@ -64,6 +64,7 @@ export default {
 
     const [data] = await getService('form-extensions').internal_markReadOnly('role', [role], {
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
     });
 
     ctx.body = {
@@ -92,6 +93,7 @@ export default {
     ctx.body = {
       data: await getService('form-extensions').internal_markReadOnly('role', roles, {
         user: ctx.state.user,
+        ability: ctx.state.userAbility,
       }),
     } satisfies FindRoles.Response;
   },
@@ -116,6 +118,7 @@ export default {
 
     await getService('form-extensions').internal_assertNotReadOnly('role', [role], {
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
     });
 
     const { data: body, save } = await getService('form-extensions').internal_prepare('role', {
@@ -187,6 +190,7 @@ export default {
 
     await getService('form-extensions').internal_assertNotReadOnly('role', [role], {
       user: ctx.state.user,
+      ability: ctx.state.userAbility,
     });
 
     await validatedUpdatePermissionsInput(input);
@@ -236,7 +240,7 @@ export default {
     await getService('form-extensions').internal_assertNotReadOnly(
       'role',
       await roleService.find({ id }, []),
-      { user: ctx.state.user }
+      { user: ctx.state.user, ability: ctx.state.userAbility }
     );
 
     const roles = await roleService.deleteByIds([id]);
@@ -262,7 +266,7 @@ export default {
     await getService('form-extensions').internal_assertNotReadOnly(
       'role',
       await roleService.find({ id: { $in: body.ids } }, []),
-      { user: ctx.state.user }
+      { user: ctx.state.user, ability: ctx.state.userAbility }
     );
 
     const roles = await roleService.deleteByIds(body.ids);
