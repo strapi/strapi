@@ -96,6 +96,9 @@ const sqlType = (column: Column, dialect: OrmDialect): string | null => {
       // field (`fields/vector.ts`) already writes the text form Drizzle's `vector` would encode.
       if (dialect === 'postgres') return `vector(${args[0]})`;
       return dialect === 'mysql' ? 'json' : 'text';
+    case 'specificType':
+      // a column read from the database (schema inspector) with a type Strapi has no name for
+      return String(args[0]);
     default:
       throw new Error(`Unsupported column type "${type}" for column "${column.name}"`);
   }

@@ -19,6 +19,16 @@ const model = (tableName: string, column: string): Model =>
     attributes: {
       id: { type: 'increments' },
       [column]: { type: 'string' },
+      // read back from the database after the rename, whatever type names it reports
+      rank: { type: 'float' },
+      price: { type: 'decimal' },
+      big: { type: 'biginteger' },
+      flag: { type: 'boolean' },
+      meta: { type: 'json' },
+      day: { type: 'date' },
+      at: { type: 'time' },
+      when: { type: 'datetime' },
+      body: { type: 'richtext' },
     },
   }) as Model;
 
