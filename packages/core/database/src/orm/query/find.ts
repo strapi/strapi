@@ -28,15 +28,22 @@ import type { OrmDialect } from '../tables';
 type Row = Record<string, unknown>;
 type Direction = 'asc' | 'desc';
 
+export type QueryType = 'select' | 'count' | 'update' | 'delete';
+
 export interface FindContext {
   metadata: Metadata;
   dialect: OrmDialect;
   /** A Drizzle database or transaction with RQB relations */
   db: DrizzleDatabase;
+  /** Query scopes (`db.unstable_scopes`): extra conditions for every model a query reads */
+  scope?: (uid: string, type: QueryType) => unknown[];
+  /** Passed to a `filters` function, as the Knex query builder does */
+  filterArgs?: Record<string, unknown>;
 }
 
 /** Filters added to every model the query reaches, e.g. by the document service */
-type ScopeFilters = ((ctx: { meta: Meta }) => unknown) | Record<string, unknown> | null;
+type ScopeFilters =
+  ((ctx: { meta: Meta; uid: string }) => unknown) | Record<string, unknown> | null;
 
 export interface FindParams {
   _q?: string;
@@ -62,7 +69,8 @@ interface PopulateValue {
 
 export interface FindPlan {
   args: Row;
-  map(rows: Row[]): Promise<Row[]>;
+  /** `mapResults: false` keeps the root rows keyed by column, as the Knex engine does */
+  map(rows: Row[], options?: { mapResults?: boolean }): Promise<Row[]>;
 }
 
 const isRecord = (value: unknown): value is Row => isPlainObject(value);
@@ -146,24 +154,42 @@ const selectColumns = (meta: Meta, select: string | string[] | undefined, requir
   return columns;
 };
 
-const scopeFilter = (meta: Meta, filters: ScopeFilters | undefined) => {
+const scopeFilter = (
+  uid: string,
+  meta: Meta,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+) => {
   if (filters == null) {
     return undefined;
   }
 
-  return typeof filters === 'function' ? filters({ meta }) : filters;
+  return typeof filters === 'function'
+    ? filters({ ...ctx.filterArgs, meta, uid } as { meta: Meta; uid: string })
+    : filters;
 };
 
+const isEmptyWhere = (value: unknown) =>
+  value == null ||
+  (isRecord(value) && Object.keys(value).length === 0) ||
+  (Array.isArray(value) && value.length === 0);
+
+/** `where`, `filters`, `_q` and the query scopes of the model, as one RQB filter */
 export const buildWhere = (
   uid: string,
   where: unknown,
   filters: ScopeFilters | undefined,
   ctx: FindContext,
-  search?: string
+  search?: string | null,
+  type: QueryType = 'select'
 ): RqbFilter | undefined => {
   const meta = ctx.metadata.get(uid);
-  const conditions = [where, scopeFilter(meta, filters)]
-    .filter((value) => value != null && !(isRecord(value) && Object.keys(value).length === 0))
+  const conditions = [
+    where,
+    scopeFilter(uid, meta, filters, ctx),
+    ...(ctx.scope?.(uid, type) ?? []),
+  ]
+    .filter((value) => !isEmptyWhere(value))
     .map((value) => toRqbWhere(uid, value, ctx));
 
   if (search) {
@@ -604,8 +630,12 @@ export const planFind = (
 
   return {
     args,
-    async map(rows) {
-      const results = rows.map((row) => fromRow(meta, row) as Row);
+    async map(rows, { mapResults = true } = {}) {
+      const results = rows.map((row) =>
+        mapResults
+          ? (fromRow(meta, row) as Row)
+          : Object.fromEntries(Object.entries(row).filter(([key]) => !key.startsWith('@')))
+      );
 
       for (const { plan } of populated) {
         await plan.apply(rows, results);

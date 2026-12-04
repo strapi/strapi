@@ -1,0 +1,168 @@
+/**
+ * Engine parity: the same entity manager calls on a Knex database and on a Drizzle one (two
+ * SQLite files) must return the same results, relation order included.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { Database } from '../..';
+import type { Model } from '../../types';
+
+const ARTICLE = 'api::article.article';
+const AUTHOR = 'api::author.author';
+const TAG = 'api::tag.tag';
+
+const base = (uid: string, tableName: string, attributes: Record<string, unknown>): Model =>
+  ({
+    uid,
+    tableName,
+    singularName: uid.split('.').pop()!,
+    attributes: { id: { type: 'increments' }, ...attributes },
+  }) as Model;
+
+const models: Model[] = [
+  base(ARTICLE, 'articles', {
+    title: { type: 'string' },
+    views: { type: 'integer' },
+    author: { type: 'relation', relation: 'manyToOne', target: AUTHOR, inversedBy: 'articles' },
+    tags: { type: 'relation', relation: 'manyToMany', target: TAG, inversedBy: 'articles' },
+  }),
+  base(AUTHOR, 'authors', {
+    name: { type: 'string' },
+    articles: { type: 'relation', relation: 'oneToMany', target: ARTICLE, mappedBy: 'author' },
+  }),
+  base(TAG, 'tags', {
+    name: { type: 'string' },
+    articles: { type: 'relation', relation: 'manyToMany', target: ARTICLE, mappedBy: 'tags' },
+  }),
+];
+
+/** A scenario written against the entity manager, returning what it observed */
+const scenario = async (db: Database) => {
+  // the entity manager opens its transactions on the global strapi instance
+  (global as any).strapi = { db };
+  const seen: unknown[] = [];
+  const q = (uid: string) => db.query(uid);
+  const populate = { author: true, tags: true };
+
+  const ann = await q(AUTHOR).create({ data: { name: 'Ann' } });
+  const bob = await q(AUTHOR).create({ data: { name: 'Bob' } });
+  const tags = [];
+  for (const name of ['a', 'b', 'c', 'd']) {
+    tags.push(await q(TAG).create({ data: { name } }));
+  }
+  const [a, b, c, d] = tags.map((tag) => tag.id);
+
+  const first = await q(ARTICLE).create({
+    data: { title: 'First', views: 1, author: ann.id, tags: [c, a] },
+    populate,
+  });
+  seen.push(first);
+
+  const second = await q(ARTICLE).create({
+    data: {
+      title: 'Second',
+      views: 2,
+      author: { connect: [{ id: ann.id }] },
+      tags: { connect: [{ id: b }, { id: d, position: { before: b } }] },
+    },
+    populate,
+  });
+  seen.push(second);
+
+  seen.push(
+    await q(ARTICLE).update({
+      where: { id: first.id },
+      data: {
+        views: 3,
+        author: { connect: [{ id: bob.id }] },
+        tags: { connect: [{ id: d, position: { start: true } }], disconnect: [{ id: c }] },
+      },
+      populate,
+    })
+  );
+
+  seen.push(
+    await q(ARTICLE).update({
+      where: { id: second.id },
+      data: { tags: { set: [{ id: a }, { id: c }] } },
+      populate,
+    })
+  );
+
+  seen.push(await q(AUTHOR).findMany({ populate: { articles: true }, orderBy: 'id' }));
+  seen.push(await q(TAG).findMany({ populate: { articles: true }, orderBy: 'id' }));
+  seen.push(await q(ARTICLE).count({ where: { tags: { name: 'a' } } }));
+  seen.push(await q(ARTICLE).findPage({ page: 1, pageSize: 1, orderBy: { title: 'desc' } }));
+
+  seen.push(await q(ARTICLE).updateMany({ where: { views: { $lt: 3 } }, data: { views: 9 } }));
+
+  // a transaction that rolls back leaves nothing behind
+  await expect(
+    db.transaction(async () => {
+      await q(TAG).create({ data: { name: 'rolled back' } });
+      throw new Error('rollback');
+    })
+  ).rejects.toThrow('rollback');
+
+  // a savepoint undoes only its own writes
+  await db.transaction(async () => {
+    await q(TAG).create({ data: { name: 'kept' } });
+    await expect(
+      db.savepoint(async () => {
+        await q(TAG).create({ data: { name: 'undone' } });
+        throw new Error('savepoint');
+      })
+    ).rejects.toThrow('savepoint');
+  });
+
+  seen.push(await q(ARTICLE).delete({ where: { id: second.id }, populate }));
+  seen.push(await q(TAG).deleteMany({ where: { name: { $in: ['c'] } } }));
+  seen.push(await q(ARTICLE).findMany({ populate, orderBy: 'id' }));
+  seen.push(await q(TAG).findMany({ orderBy: 'id' }));
+
+  return seen;
+};
+
+const openDatabase = async (dir: string, engine: 'knex' | 'drizzle') => {
+  const db = new Database({
+    connection: {
+      client: 'sqlite',
+      connection: { filename: path.join(dir, `${engine}.db`) },
+      useNullAsDefault: true,
+    },
+    settings: { engine, migrations: { dir: path.join(dir, 'migrations') } },
+  } as any);
+  await db.init({ models });
+  await db.schema.sync();
+  return db;
+};
+
+describe('Drizzle engine', () => {
+  let dir: string;
+  const dbs: Database[] = [];
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-orm-engine-'));
+  });
+
+  afterAll(async () => {
+    await Promise.all(dbs.map((db) => db.destroy()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('runs the entity manager like the Knex engine', async () => {
+    const knexDb = await openDatabase(dir, 'knex');
+    const drizzleDb = await openDatabase(dir, 'drizzle');
+    dbs.push(knexDb, drizzleDb);
+
+    expect(drizzleDb.orm).toBeDefined();
+    expect(knexDb.orm).toBeUndefined();
+
+    const expected = await scenario(knexDb);
+    const actual = await scenario(drizzleDb);
+
+    expect(actual).toEqual(expected);
+  });
+});

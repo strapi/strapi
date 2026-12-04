@@ -49,5 +49,10 @@ export type Migration = {
 };
 
 export const wrapTransaction = (db: Database) => (fn: MigrationFn) => () => {
+  // Migrations receive a Knex transaction, also on the Drizzle engine: their DDL is Knex code
+  if (db.orm) {
+    return db.connection.transaction((trx) => Promise.resolve(fn(trx, db)));
+  }
+
   return db.transaction(({ trx }) => Promise.resolve(fn(trx, db)));
 };

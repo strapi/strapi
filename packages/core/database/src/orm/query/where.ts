@@ -28,15 +28,22 @@ export type RqbFilter = Record<string, unknown>;
 interface WhereContext {
   metadata: Metadata;
   dialect: OrmDialect;
+  /** Query scopes of the models a relation filter reaches */
+  scope?: (uid: string, type: 'select') => unknown[];
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => isPlainObject(value);
+/** A Drizzle query or SQL used as a value: a subquery (`order: qb.max('order').getKnexQuery()`) */
+const isSqlWrapper = (value: unknown): boolean =>
+  value != null && typeof (value as { getSQL?: unknown }).getSQL === 'function';
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  isPlainObject(value) && !isSqlWrapper(value);
 
 const LIKE_SPECIAL_CHARS = '%_\\';
 const escapeLike = (value: unknown) => escapeQuery(`${value}`, LIKE_SPECIAL_CHARS);
 
 const castValue = (value: unknown, attribute: Attribute | null) => {
-  if (!attribute || value === null || !types.isScalar(attribute.type)) {
+  if (!attribute || value === null || isSqlWrapper(value) || !types.isScalar(attribute.type)) {
     return value;
   }
 
@@ -228,7 +235,12 @@ const relationFilter = (attribute: any, where: unknown, ctx: WhereContext): RqbF
     throw new Error(`You cannot filter on polymorphic relation ${attribute.relation}`);
   }
 
-  const filter = targetFilter(attribute.target, where, ctx);
+  const scopes = (ctx.scope?.(attribute.target, 'select') ?? []).map((scope) =>
+    toRqbWhere(attribute.target, scope, ctx)
+  );
+  const filter = scopes.length
+    ? { AND: [targetFilter(attribute.target, where, ctx), ...scopes] }
+    : targetFilter(attribute.target, where, ctx);
 
   // owner -> join rows -> target
   if (attribute.joinTable) {

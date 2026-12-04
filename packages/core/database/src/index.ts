@@ -18,6 +18,8 @@ import { createRepairManager, type RepairManager } from './repairs';
 import { installPoolDiagnostics, type PoolDiagnostics } from './pool-diagnostics';
 import { withStrapiKnexLog } from './utils/knex-log';
 import { createScopeRegistry, type ScopeRegistry } from './query/scopes';
+import { createOrm, getEngine, type DatabaseEngine, type Orm } from './orm';
+import { toTransactor } from './orm/transaction';
 
 /**
  * Commit and rollback hooks run after the transaction has already settled.
@@ -72,6 +74,11 @@ export type {
 } from './pool-diagnostics';
 
 interface Settings {
+  /**
+   * Experimental: `drizzle` runs queries, query builders and transactions on Drizzle ORM.
+   * Defaults to `knex`, or to the STRAPI_DB_ENGINE environment variable.
+   */
+  engine?: DatabaseEngine;
   forceMigration?: boolean;
   runMigrations?: boolean;
   /**
@@ -190,6 +197,12 @@ class Database {
 
   entityManager: EntityManager;
 
+  /** The query engine, see `settings.engine` */
+  engine: DatabaseEngine;
+
+  /** The Drizzle engine, set by `init()` when `engine` is `drizzle` */
+  orm?: Orm;
+
   repair: RepairManager;
 
   logger: Logger;
@@ -217,6 +230,7 @@ class Database {
     assertValidQueryTimeout(this.config.settings.queryTimeout);
 
     this.dialect = getDialect(this);
+    this.engine = getEngine(this.config.settings);
 
     let knexConfig: Knex.Config = this.config.connection;
 
@@ -296,6 +310,11 @@ class Database {
     }
 
     this.metadata.loadModels(models);
+
+    if (this.engine === 'drizzle') {
+      await this.orm?.connection.close();
+      this.orm = await createOrm(this);
+    }
     this.isInitialized = true;
     await validateDatabase(this);
     return this;
@@ -428,6 +447,10 @@ class Database {
    */
   private async startTransaction(): Promise<Knex.Transaction> {
     try {
+      if (this.orm) {
+        // The transaction context only calls the Knex transaction methods a transactor has
+        return toTransactor(await this.orm.connection.begin()) as unknown as Knex.Transaction;
+      }
       return await this.connection.transaction();
     } catch (error) {
       appendCallerStack(error);
@@ -521,6 +544,7 @@ class Database {
       if (!drained) {
         this.logger.warn('Closing the database connection with transaction hooks still running');
       }
+      await this.orm?.connection.close();
       await this.connection.destroy();
       explainQueriesAfterDestroy(this.connection.client);
     } catch (error) {
