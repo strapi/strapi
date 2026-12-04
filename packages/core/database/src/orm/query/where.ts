@@ -301,3 +301,41 @@ export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbF
 
   return conditions.length === 1 ? conditions[0] : { AND: conditions };
 }
+
+/**
+ * The `_q` full-text-ish search: the id, string and (for numeric queries) number columns,
+ * matched with LIKE, as the Knex query builder does (`ILIKE` on a text cast for Postgres).
+ */
+export function toRqbSearch(uid: string, query: string, ctx: WhereContext): RqbFilter {
+  const meta = ctx.metadata.get(uid);
+  const pattern = `%${escapeQuery(query, '*%\\')}%`;
+  const isNumeric = !Number.isNaN(Number(query));
+
+  const columns = ['id'];
+  for (const [name, attribute] of Object.entries(meta.attributes)) {
+    if (!types.isScalar(attribute.type) || (attribute as any).searchable === false) {
+      continue;
+    }
+    if (types.isString(attribute.type) || (isNumeric && types.isNumber(attribute.type))) {
+      columns.push(name);
+    }
+  }
+
+  return {
+    RAW: (table: Record<string, unknown>) =>
+      sql`(${sql.join(
+        columns.map((name) => {
+          const col = sql`${table[columnName(meta, name)]}`;
+          switch (ctx.dialect) {
+            case 'postgres':
+              return sql`${col}::text ILIKE ${pattern}`;
+            case 'sqlite':
+              return sql`${col} LIKE ${pattern} ESCAPE '\\'`;
+            default:
+              return sql`${col} LIKE ${pattern}`;
+          }
+        }),
+        sql.raw(' OR ')
+      )})`,
+  };
+}

@@ -12,6 +12,8 @@ import { buildDrizzleTables } from '../tables';
 import { buildDrizzleRelations } from '../relations';
 import { createOrmConnection, type OrmConnection } from '../connection';
 import { findMany, count, type FindContext, type FindParams } from '../query/find';
+import { insertRows, updateRows, deleteRows, findIds } from '../query/write';
+import { processData } from '../../entity-manager';
 import type { Model } from '../../types';
 
 const ARTICLE = 'api::article.article';
@@ -171,6 +173,9 @@ describe('Drizzle findMany matches the Knex engine', () => {
     ['$contains escapes LIKE', ARTICLE, { where: { title: { $contains: 'Z_%' } }, orderBy: 'id' }],
     ['$startsWith', ARTICLE, { where: { title: { $startsWith: 'hello' } }, orderBy: 'id' }],
     ['$eqi', ARTICLE, { where: { title: { $eqi: 'HELLO AGAIN' } }, orderBy: 'id' }],
+    ['_q search', ARTICLE, { _q: 'HELLO', orderBy: 'id' }],
+    ['_q search escapes LIKE', ARTICLE, { _q: 'Z_%', orderBy: 'id' }],
+    ['_q numeric', ARTICLE, { _q: '10', orderBy: 'id' }],
     ['$in list', ARTICLE, { where: { id: [1, 3] }, orderBy: 'id' }],
     ['$null', ARTICLE, { where: { publishedAt: { $null: true } }, orderBy: 'id' }],
     ['$notNull', ARTICLE, { where: { views: { $notNull: true } }, orderBy: 'id' }],
@@ -212,6 +217,27 @@ describe('Drizzle findMany matches the Knex engine', () => {
     const actual = await findMany(uid, structuredClone(params), ctx);
 
     expect(actual).toEqual(expected);
+  });
+
+  test('writes rows the Knex engine reads back', async () => {
+    const wctx = { ...ctx, tables: buildDrizzleTables(db.schema.schema, { dialect: 'sqlite' }) };
+    const meta = db.metadata.get(ARTICLE);
+    const data = { title: 'Written', views: 7, flag: true, meta: { b: [1] } };
+
+    const [id] = await insertRows(ARTICLE, [processData(meta, data, { withDefaults: true })], wctx);
+    expect(await db.query(ARTICLE).findOne({ where: { id } })).toMatchObject({ id, ...data });
+
+    const ids = await findIds(ARTICLE, { where: { title: { $eq: 'Written' } } }, wctx);
+    expect(ids).toEqual([id]);
+
+    await updateRows(ARTICLE, ids, processData(meta, { views: 8, flag: false }), wctx);
+    expect(await db.query(ARTICLE).findOne({ where: { id } })).toMatchObject({
+      views: 8,
+      flag: false,
+    });
+
+    await deleteRows(ARTICLE, ids, wctx);
+    expect(await db.query(ARTICLE).findOne({ where: { id } })).toBeNull();
   });
 
   test('count', async () => {

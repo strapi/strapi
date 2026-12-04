@@ -220,7 +220,7 @@ const isBareNullSet = (value: unknown, assocs: ReturnType<typeof toAssocs>) =>
   isEmpty(assocs.connect) &&
   isEmpty(assocs.disconnect);
 
-const processData = (
+export const processData = (
   metadata: Meta,
   data: Record<string, unknown> = {},
   { withDefaults = false } = {}

@@ -19,7 +19,7 @@ import { castArray, isPlainObject } from 'lodash';
 import * as types from '../../utils/types';
 import { fromRow } from '../../query/helpers/transform';
 import { relationKey } from '../relations';
-import { toRqbWhere, type RqbFilter } from './where';
+import { toRqbSearch, toRqbWhere, type RqbFilter } from './where';
 
 import type { Meta, Metadata } from '../../metadata';
 import type { DrizzleDatabase } from '../connection';
@@ -39,6 +39,7 @@ export interface FindContext {
 type ScopeFilters = ((ctx: { meta: Meta }) => unknown) | Record<string, unknown> | null;
 
 export interface FindParams {
+  _q?: string;
   select?: string | string[];
   where?: unknown;
   filters?: ScopeFilters;
@@ -153,16 +154,21 @@ const scopeFilter = (meta: Meta, filters: ScopeFilters | undefined) => {
   return typeof filters === 'function' ? filters({ meta }) : filters;
 };
 
-const buildWhere = (
+export const buildWhere = (
   uid: string,
   where: unknown,
   filters: ScopeFilters | undefined,
-  ctx: FindContext
+  ctx: FindContext,
+  search?: string
 ): RqbFilter | undefined => {
   const meta = ctx.metadata.get(uid);
   const conditions = [where, scopeFilter(meta, filters)]
     .filter((value) => value != null && !(isRecord(value) && Object.keys(value).length === 0))
     .map((value) => toRqbWhere(uid, value, ctx));
+
+  if (search) {
+    conditions.push(toRqbSearch(uid, search, ctx));
+  }
 
   if (conditions.length === 0) {
     return undefined;
@@ -581,7 +587,7 @@ export const planFind = (
     ...populated.flatMap(({ plan }) => plan.columns),
   ]);
 
-  const where = buildWhere(uid, params.where, params.filters, ctx);
+  const where = buildWhere(uid, params.where, params.filters, ctx, params._q);
   const sort = params.orderBy ?? params.sort;
   const orderBy = hasSort(sort) ? toRqbOrderBy(uid, sort, ctx) : undefined;
 
@@ -634,11 +640,11 @@ export const findOne = async (
 /** Number of rows matching `where`. Only selects ids; a SQL `count(*)` is a follow-up. */
 export const count = async (
   uid: string,
-  params: Pick<FindParams, 'where' | 'filters'>,
+  params: Pick<FindParams, 'where' | 'filters' | '_q'>,
   ctx: FindContext
 ): Promise<number> => {
   const meta = ctx.metadata.get(uid);
-  const where = buildWhere(uid, params.where, params.filters, ctx);
+  const where = buildWhere(uid, params.where, params.filters, ctx, params._q);
   const rows: Row[] = await ctx.db.query[meta.tableName].findMany({
     columns: { id: true },
     ...(where ? { where } : {}),
