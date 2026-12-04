@@ -99,6 +99,34 @@ const serviceReturnsThis = createCoreService('api::book.book', {
 });
 type ServiceReturnsThis = ReturnType<typeof serviceReturnsThis>;
 
+// With strict types, a custom sibling read through `this` keeps its own type where the method's
+// returned value does not read `this`, and is `unknown`, never `any`, in a returned value
+// (CMS-2679). Without strict types, it is `any`, as on develop: the strict-off parity fixture checks
+// that (tests/types/strict-off-parity/app/src/api/author/services/author.ts).
+const serviceSiblings = createCoreService('api::book.book', ({ strapi }) => ({
+  double(n: number) {
+    return n * 2;
+  },
+  async names() {
+    strapi.log.info('names');
+    return ['name'];
+  },
+  async typed() {
+    const doubled = this.double(2);
+    const names = await this.names();
+    const checks: [Expect<Equal<typeof doubled, number>>, Expect<Equal<typeof names, string[]>>] = [
+      true,
+      true,
+    ];
+    // Not returned: a returned value computed from `this` would make the siblings `unknown`.
+    strapi.log.info(`${doubled} ${names.length} ${checks.length}`);
+  },
+  async returned() {
+    return this.double(2);
+  },
+}));
+type ServiceSiblings = ReturnType<typeof serviceSiblings>;
+
 export type ReturnsThisChecks = [
   Expect<Equal<ReturnType<ReturnsThis['ping']>, Promise<'pong'>>>,
   Expect<Equal<ReturnType<ReturnsThis['latest']>, Promise<unknown>>>,
@@ -108,4 +136,7 @@ export type ReturnsThisChecks = [
   // A sibling read through `this` in a returned value is `unknown`, not `any`: its type is not
   // known yet when `this` is resolved. Annotate the method's return type to keep it.
   Expect<Equal<ReturnType<ServiceReturnsThis['latest']>, Promise<unknown>>>,
+  Expect<Equal<ReturnType<ServiceSiblings['double']>, number>>,
+  Expect<Equal<ReturnType<ServiceSiblings['typed']>, Promise<void>>>,
+  Expect<Equal<ReturnType<ServiceSiblings['returned']>, Promise<unknown>>>,
 ];

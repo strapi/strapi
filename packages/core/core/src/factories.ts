@@ -1,5 +1,5 @@
 import { omit, pick } from 'lodash';
-import type { Core, Providers, UID } from '@strapi/types';
+import type { Core, Providers, UID, Utils } from '@strapi/types';
 
 import { createController } from './core-api/controller';
 import { CoreContentTypeRouteValidator } from './core-api/routes/validation';
@@ -60,29 +60,17 @@ const createCoreController = <
 };
 
 /**
- * The core service of `TUID`, from a factory without config: it adds no override. With strict types,
- * the strict core service alone. Without strict types, as with a config, so the type stays develop's.
- */
-type CoreServiceWithoutConfig<TUID extends UID.ContentType> = Core.IsStrict extends true
-  ? Core.CoreAPI.Service.ContentType<TUID>
-  : Core.CoreAPI.Service.Extendable<TUID> & Core.CoreAPI.Service.ContentType<TUID>;
-
-/**
- * A core service config: `this` is the service. With strict types, the overrides in `this` come from
- * `TThis`, which defaults to `TService` and has no inference site, so a method that returns a value
- * computed from `this` does not fix `TService` before the config's type is known (see
+ * A core service config with strict types: `this` is the service. The overrides in `this` come
+ * from `TThis`, which defaults to `TService` and has no inference site, so a method that returns a
+ * value computed from `this` does not fix `TService` before the config's type is known (see
  * `Core.CoreAPI.Controller.FactoryConfig`).
  */
-type CoreServiceConfig<
+type StrictCoreServiceConfig<
   TUID extends UID.ContentType,
   TService extends Core.CoreAPI.Service.Extendable<TUID>,
   TThis,
 > = Partial<Core.CoreAPI.Service.Extendable<TUID> & TService> &
-  ThisType<
-    Core.IsStrict extends true
-      ? StrictCoreServiceThis<Core.CoreAPI.Service.Extendable<TUID> & TThis>
-      : Core.CoreAPI.Service.Extendable<TUID> & TService
-  >;
+  ThisType<StrictCoreServiceThis<Core.CoreAPI.Service.Extendable<TUID> & TThis>>;
 
 /**
  * `this` in a core service config with strict types: the members of `TService`, and any other
@@ -95,29 +83,38 @@ type StrictCoreServiceThis<TService> = {
 } & { [name: string]: (...args: unknown[]) => unknown };
 
 /**
- * Without config, as `strapi generate` writes a service, the factory has no override to infer:
- * `TService` would fall back to its constraint, whose legacy members win overload resolution over
- * the strict ones. A config that adds no member (`{}`, `() => ({})`, `undefined`) has none
- * either: with strict types, `TService` then defaults to no override.
+ * `createCoreService` with strict types. Without config, as `strapi generate` writes a service, the
+ * factory has no override to infer: `TService` would fall back to its constraint, whose legacy
+ * members win overload resolution over the strict ones. A config that adds no member (`{}`,
+ * `() => ({})`, `undefined`) has none either: `TService` then defaults to no override.
  */
-function createCoreService<TUID extends UID.ContentType>(
-  uid: TUID
-): ({ strapi }: { strapi: Core.Strapi }) => CoreServiceWithoutConfig<TUID>;
-function createCoreService<
-  TUID extends UID.ContentType,
-  TService extends Core.CoreAPI.Service.Extendable<TUID> = Core.IsStrict extends true
-    ? NonNullable<unknown>
-    : Core.CoreAPI.Service.Extendable<TUID>,
-  TThis = TService,
->(
-  uid: TUID,
-  cfg?: WithStrapiCallback<CoreServiceConfig<TUID, TService, TThis>>
-): ({ strapi }: { strapi: Core.Strapi }) => TService & Core.CoreAPI.Service.ContentType<TUID>;
-function createCoreService<
+type StrictCreateCoreService = {
+  <TUID extends UID.ContentType>(
+    uid: TUID
+  ): ({ strapi }: { strapi: Core.Strapi }) => Core.CoreAPI.Service.ContentType<TUID>;
+  <
+    TUID extends UID.ContentType,
+    TService extends Core.CoreAPI.Service.Extendable<TUID> = NonNullable<unknown>,
+    TThis = TService,
+  >(
+    uid: TUID,
+    cfg?: WithStrapiCallback<StrictCoreServiceConfig<TUID, TService, TThis>>
+  ): ({ strapi }: { strapi: Core.Strapi }) => TService & Core.CoreAPI.Service.ContentType<TUID>;
+};
+
+/**
+ * `createCoreService` with the signature it had before strict types: without strict types,
+ * applications call it as is. Any other signature can change how TypeScript types `this` in the
+ * config: with the strict overloads, a custom sibling read through `this` gets its own type instead
+ * of `any`.
+ */
+function createPermissiveCoreService<
   TUID extends UID.ContentType,
   TService extends Core.CoreAPI.Service.Extendable<TUID>,
-  TThis = TService,
->(uid: TUID, cfg?: WithStrapiCallback<CoreServiceConfig<TUID, TService, TThis>>) {
+>(
+  uid: TUID,
+  cfg?: WithStrapiCallback<Utils.PartialWithThis<Core.CoreAPI.Service.Extendable<TUID> & TService>>
+) {
   return ({
     strapi,
   }: {
@@ -137,6 +134,10 @@ function createCoreService<
     return userService;
   };
 }
+
+const createCoreService: Core.IsStrict extends true
+  ? StrictCreateCoreService
+  : typeof createPermissiveCoreService = createPermissiveCoreService;
 
 function createCoreRouter<T extends UID.ContentType>(
   uid: T,
