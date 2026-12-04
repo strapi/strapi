@@ -3,7 +3,7 @@ import os from 'os';
 import fs from 'fs-extra';
 import { cloneDeep, get, set } from 'lodash';
 import { Readable, Writable } from 'stream';
-import { pipeline } from 'stream/promises';
+import { finished, pipeline } from 'stream/promises';
 import type { Struct } from '@strapi/types';
 import { createTransferEngine, TRANSFER_STAGES } from '..';
 
@@ -521,6 +521,66 @@ describe('Transfer engine', () => {
       expect(received).toEqual([
         expect.objectContaining({ id: 2, type: 'api::foo.foo', data: { foo: 'mapped' } }),
       ]);
+    });
+
+    test('drains the body of assets dropped by a filter so the source can continue', async () => {
+      const makeAsset = (name: string): IAsset => ({
+        filename: name,
+        filepath: posix.join(__dirname, name),
+        stats: { size: 1 },
+        stream: Readable.from([Buffer.from(name)]),
+        metadata: {
+          hash: name,
+          ext: '.jpg',
+          id: 0,
+          name: '',
+          mime: 'image/jpeg',
+          size: 1,
+          url: '',
+        },
+      });
+
+      const dropped = makeAsset('dropped.jpg');
+      const kept = makeAsset('kept.jpg');
+
+      const source = createSource();
+      source.createAssetsReadStream = jest.fn().mockResolvedValue(
+        Readable.from(
+          (async function* emitAssets() {
+            yield dropped;
+            await finished(dropped.stream);
+            yield kept;
+          })()
+        )
+      );
+
+      const received: string[] = [];
+      const destination = createDestination({
+        createAssetsWriteStream: jest.fn().mockImplementation(
+          () =>
+            new Writable({
+              objectMode: true,
+              write(asset: IAsset, _encoding, callback) {
+                received.push(asset.filename);
+                asset.stream.on('end', callback);
+                asset.stream.on('error', callback);
+                asset.stream.resume();
+              },
+            })
+        ),
+      });
+
+      const engine = createTransferEngine(source, destination, {
+        ...defaultOptions,
+        only: ['files'],
+        transforms: {
+          assets: [{ filter: (asset: IAsset) => asset.filename !== dropped.filename }],
+        },
+      });
+
+      await engine.transfer();
+
+      expect(received).toEqual([kept.filename]);
     });
 
     test('runs global transforms before stage transforms when throttled', async () => {

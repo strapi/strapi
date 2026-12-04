@@ -227,7 +227,20 @@ class TransferEngine<
     const pushTransforms = (transforms: TransferTransform<unknown>[] = []) => {
       for (const transform of transforms) {
         if ('filter' in transform) {
-          steps.push(utils.stream.filter(transform.filter));
+          const predicate =
+            key === 'assets'
+              ? async (data: unknown) => {
+                  const keep = await transform.filter(data);
+
+                  if (!keep) {
+                    (data as Partial<IAsset>)?.stream?.resume();
+                  }
+
+                  return keep;
+                }
+              : transform.filter;
+
+          steps.push(utils.stream.filter(predicate));
         }
 
         if ('map' in transform) {
