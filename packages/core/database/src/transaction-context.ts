@@ -1,19 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Knex } from 'knex';
+import type { Transaction } from './connection';
 
 import { SavepointError } from './errors';
 
-/**
- * After the user calls the Knex transactor’s `commit` or `rollback` (e.g. via
- * the callback object returned from `Database#transaction`, or after the
- * container’s promise has settled in Knex), a second finalisation is invalid
- * and can throw (e.g. "Transaction query already complete"). Knex exposes
- * `isCompleted()` for this; optional for mocks that omit it.
- */
-const isTransactorComplete = (trx: Knex.Transaction) => {
-  const t = trx as Knex.Transaction & { isCompleted?: () => boolean };
-  return typeof t.isCompleted === 'function' && t.isCompleted();
-};
+const isTransactorComplete = (trx: Transaction) =>
+  typeof trx.isCompleted === 'function' && trx.isCompleted();
 
 const isDeadlockError = (error: unknown) => {
   const seen = new Set<unknown>();
@@ -63,31 +54,15 @@ const waitForDeadlockRetry = (attempt: number) =>
 
 /**
  * Releases (`commit`) or rolls back to (`rollback`) a savepoint, returning what the database
- * rejected it with. Knex resolves the savepoint's `commit()`/`rollback()` even when the database
- * rejects `RELEASE SAVEPOINT`/`ROLLBACK TO SAVEPOINT`: only its `executionPromise` rejects (with
- * nothing, if the rollback timed out). On MySQL it doesn't even do that for a savepoint that no
- * longer exists (`ER_SP_DOES_NOT_EXIST`, e.g. after a deadlock rolled back the whole
- * transaction): its transaction class takes it for an implicit commit by DDL, only logs a warning,
- * and resolves. The error is still emitted as the transactor's `query-error`, so it's read there.
+ * rejected it with (e.g. MySQL `ER_SP_DOES_NOT_EXIST` once a deadlock rolled back the whole
+ * transaction).
  */
-const endSavepoint = async (
-  trx: Knex.Transaction,
-  end: 'commit' | 'rollback'
-): Promise<unknown> => {
-  let queryError: unknown = null;
-  const onQueryError = (error: unknown) => {
-    queryError = error;
-  };
-
-  trx.on('query-error', onQueryError);
+const endSavepoint = async (trx: Transaction, end: 'commit' | 'rollback'): Promise<unknown> => {
   try {
     await trx[end]();
-    await trx.executionPromise;
-    return queryError;
+    return null;
   } catch (error) {
-    return error ?? new Error(`The savepoint ${end} timed out`);
-  } finally {
-    trx.off('query-error', onQueryError);
+    return error ?? new Error(`The savepoint ${end} failed`);
   }
 };
 
@@ -96,11 +71,11 @@ export type Callback = (...args: any[]) => Promise<any> | any;
 export interface TransactionObject {
   commit: () => Promise<void>;
   rollback: () => Promise<void>;
-  get: () => Knex.Transaction;
+  get: () => Transaction;
 }
 
 export interface Store {
-  trx: Knex.Transaction | null;
+  trx: Transaction | null;
   commitCallbacks: Callback[];
   rollbackCallbacks: Callback[];
   /** Database that opened the transaction. Its `destroy()` waits for these hooks. */
@@ -206,7 +181,7 @@ const settleHooks = async (owner: object = defaultHookOwner, timeoutMs = HOOK_DR
 
 const transactionCtx = {
   run<TCallback extends Callback>(
-    trx: Knex.Transaction,
+    trx: Transaction,
     cb: TCallback,
     owner: object = defaultHookOwner
   ) {
@@ -232,7 +207,7 @@ const transactionCtx = {
     return store?.trx;
   },
 
-  async commit(trx: Knex.Transaction, reportCommitHookError?: (error: unknown) => void) {
+  async commit(trx: Transaction, reportCommitHookError?: (error: unknown) => void) {
     const store = storage.getStore();
     if (isTransactorComplete(trx)) {
       if (store?.trx) {
@@ -254,7 +229,7 @@ const transactionCtx = {
     });
   },
 
-  async rollback(trx: Knex.Transaction, reportRollbackHookError?: (error: unknown) => void) {
+  async rollback(trx: Transaction, reportRollbackHookError?: (error: unknown) => void) {
     const store = storage.getStore();
     if (isTransactorComplete(trx)) {
       if (store?.trx) {
@@ -311,8 +286,7 @@ const transactionCtx = {
       throw new Error('A savepoint can only be created inside a transaction');
     }
 
-    // Knex runs a transaction started from a transaction as a savepoint
-    const trx = await parent.trx.transaction();
+    const trx = await parent.trx.savepoint();
     const store: Store = {
       trx,
       owner: parent.owner,

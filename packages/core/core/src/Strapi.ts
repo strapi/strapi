@@ -488,7 +488,7 @@ class Strapi extends Container implements Core.Strapi {
     await this.db.init({ models });
 
     let oldContentTypes;
-    if (await this.db.getSchemaConnection().hasTable(coreStoreModel.tableName)) {
+    if (await this.db.hasTable(coreStoreModel.tableName)) {
       oldContentTypes = await this.store.get({
         type: 'strapi',
         name: 'content_types',

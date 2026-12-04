@@ -1,6 +1,5 @@
-/* eslint-disable @typescript-eslint/ban-ts-comment */
 import { castArray, isPlainObject } from 'lodash';
-import type { Knex } from 'knex';
+import { sql, type SQL } from 'drizzle-orm';
 
 import { isOperator, isOperatorOfType } from '@strapi/utils';
 import * as types from '../../utils/types';
@@ -10,9 +9,11 @@ import { InvalidBooleanError } from '../../errors';
 import { createJoin } from './join';
 import { toColumnName } from './transform';
 import { escapeQuery } from './search';
-import { isKnexQuery } from '../../utils/knex';
+import { isSQLQuery } from '../../utils/sql';
+import { and, columnRef, not, or, toOperand, type ClientName } from '../sql-builder';
 
 import type { Ctx } from '../types';
+import { assertDimensions, toNearOperand, vectorDistance } from './vector';
 import type { Attribute } from '../../types';
 
 type WhereCtx = Ctx & { alias?: string; isGroupRoot?: boolean };
@@ -24,7 +25,7 @@ const castValue = (value: unknown, attribute: Attribute | null) => {
     return value;
   }
 
-  if (types.isScalar(attribute.type) && !isKnexQuery(value)) {
+  if (types.isScalar(attribute.type) && !isSQLQuery(value)) {
     const field = createField(attribute);
 
     return value === null ? null : field.toFilterValue(value);
@@ -70,6 +71,13 @@ const processSingleAttributeWhere = (
 
   for (const key of Object.keys(where)) {
     const value = where[key];
+
+    if (key === '$near' && attribute?.type === 'vector') {
+      const near = toNearOperand(value);
+      assertDimensions(near.vector, attribute.dimensions, operator);
+      filters[key] = near;
+      continue;
+    }
 
     if (!isOperatorOfType('where', key)) {
       throw new Error(`Undefined attribute level operator ${key}`);
@@ -274,175 +282,178 @@ type Operator =
   | '$eqi'
   | '$startsWithi'
   | '$endsWithi'
-  | '$jsonSupersetOf';
+  | '$jsonSupersetOf'
+  | '$near';
+
+interface BuildCtx {
+  client: ClientName;
+}
+
+const column = (name: string) => columnRef(name);
+
+/** A `LOWER()` of the column. Postgres needs text: the column can be a number or a uuid */
+const lowerColumn = (name: string, ctx: BuildCtx) =>
+  ctx.client === 'postgres'
+    ? sql`LOWER(CAST(${column(name)} AS VARCHAR))`
+    : sql`LOWER(${column(name)})`;
+
+// SQLite has no default LIKE escape character and requires an explicit clause.
+// PostgreSQL and MySQL both default to backslash, matching helpers/search.ts.
+const likeEscapeClause = (ctx: BuildCtx) =>
+  ctx.client === 'sqlite' ? sql.raw(` ESCAPE '\\'`) : sql``;
+
+const like = (
+  name: string,
+  pattern: string,
+  ctx: BuildCtx,
+  { negate = false, insensitive = false } = {}
+) => {
+  const target = insensitive ? lowerColumn(name, ctx) : column(name);
+  const value = insensitive ? sql`LOWER(${sql.param(pattern)})` : sql`${sql.param(pattern)}`;
+  const operator = negate ? sql.raw('NOT LIKE') : sql.raw('LIKE');
+  return sql`${target} ${operator} ${value}${likeEscapeClause(ctx)}`;
+};
+
+const inList = (name: string, value: unknown, negate: boolean): SQL => {
+  const operator = sql.raw(negate ? 'not in' : 'in');
+
+  if (isSQLQuery(value)) {
+    return sql`${column(name)} ${operator} ${toOperand(value)}`;
+  }
+
+  const list = [...castArray(value)];
+  if (list.length === 0) {
+    // nothing is in an empty list
+    return negate ? sql`1 = 1` : sql`1 = 0`;
+  }
+
+  return sql`${column(name)} ${operator} (${sql.join(list.map(toOperand), sql`, `)})`;
+};
 
 // TODO: add type casting per operator at some point
-const applyOperator = (
-  qb: Knex.QueryBuilder,
-  column: any,
+const buildOperator = (
+  name: string,
   operator: Operator,
-  value: any
-): Knex.QueryBuilder | undefined => {
+  value: any,
+  ctx: BuildCtx
+): SQL | undefined => {
   if (Array.isArray(value) && !isOperatorOfType('array', operator)) {
-    return qb.where((subQB) => {
-      value.forEach((subValue) =>
-        subQB.orWhere((innerQB) => {
-          applyOperator(innerQB, column, operator, subValue);
-        })
-      );
-    });
+    return or(value.map((subValue) => buildOperator(name, operator, subValue, ctx)));
   }
 
   switch (operator) {
     case '$not': {
-      qb.whereNot((qb) => applyWhereToColumn(qb, column, value));
-      break;
+      return not(buildColumnWhere(name, value, ctx));
     }
 
     case '$in': {
-      // @ts-ignore
-      // TODO: fix in v5
-      qb.whereIn(column, isKnexQuery(value) ? value : [...castArray(value)]);
-      break;
+      return inList(name, value, false);
     }
 
     case '$notIn': {
-      // @ts-ignore
-      // TODO: fix in v5
-      qb.whereNotIn(column, isKnexQuery(value) ? value : [...castArray(value)]);
-      break;
+      return inList(name, value, true);
     }
 
     case '$eq': {
       if (value === null) {
-        qb.whereNull(column);
-        break;
+        return sql`${column(name)} is null`;
       }
 
-      qb.where(column, value);
-      break;
+      return sql`${column(name)} = ${toOperand(value)}`;
     }
 
     case '$eqi': {
       if (value === null) {
-        qb.whereNull(column);
-        break;
+        return sql`${column(name)} is null`;
       }
-      qb.whereRaw(`${fieldLowerFn(qb)} = LOWER(?)`, [column, `${value}`]);
-      break;
+      return sql`${lowerColumn(name, ctx)} = LOWER(${sql.param(`${value}`)})`;
     }
     case '$ne': {
       if (value === null) {
-        qb.whereNotNull(column);
-        break;
+        return sql`${column(name)} is not null`;
       }
 
-      qb.where(column, '<>', value);
-      break;
+      return sql`${column(name)} <> ${toOperand(value)}`;
     }
     case '$nei': {
       if (value === null) {
-        qb.whereNotNull(column);
-        break;
+        return sql`${column(name)} is not null`;
       }
-      qb.whereRaw(`${fieldLowerFn(qb)} <> LOWER(?)`, [column, `${value}`]);
-      break;
+      return sql`${lowerColumn(name, ctx)} <> LOWER(${sql.param(`${value}`)})`;
     }
     case '$gt': {
-      qb.where(column, '>', value);
-      break;
+      return sql`${column(name)} > ${toOperand(value)}`;
     }
     case '$gte': {
-      qb.where(column, '>=', value);
-      break;
+      return sql`${column(name)} >= ${toOperand(value)}`;
     }
     case '$lt': {
-      qb.where(column, '<', value);
-      break;
+      return sql`${column(name)} < ${toOperand(value)}`;
     }
     case '$lte': {
-      qb.where(column, '<=', value);
-      break;
+      return sql`${column(name)} <= ${toOperand(value)}`;
     }
     case '$null': {
-      if (toNullOperand(value) === true) {
-        qb.whereNull(column);
-      } else {
-        qb.whereNotNull(column);
-      }
-      break;
+      return toNullOperand(value) === true
+        ? sql`${column(name)} is null`
+        : sql`${column(name)} is not null`;
     }
     case '$notNull': {
-      if (toNullOperand(value) === true) {
-        qb.whereNotNull(column);
-      } else {
-        qb.whereNull(column);
-      }
-      break;
+      return toNullOperand(value) === true
+        ? sql`${column(name)} is not null`
+        : sql`${column(name)} is null`;
     }
     case '$between': {
-      qb.whereBetween(column, value);
-      break;
+      if (!Array.isArray(value) || value.length !== 2) {
+        throw new Error('You must specify 2 values in an array for $between');
+      }
+      return sql`${column(name)} between ${toOperand(value[0])} and ${toOperand(value[1])}`;
     }
     case '$startsWith': {
-      qb.whereRaw(`?? LIKE ?${likeEscapeClause(qb)}`, [column, `${escapeLike(value)}%`]);
-      break;
+      return like(name, `${escapeLike(value)}%`, ctx);
     }
     case '$startsWithi': {
-      qb.whereRaw(`${fieldLowerFn(qb)} LIKE LOWER(?)${likeEscapeClause(qb)}`, [
-        column,
-        `${escapeLike(value)}%`,
-      ]);
-      break;
+      return like(name, `${escapeLike(value)}%`, ctx, { insensitive: true });
     }
     case '$endsWith': {
-      qb.whereRaw(`?? LIKE ?${likeEscapeClause(qb)}`, [column, `%${escapeLike(value)}`]);
-      break;
+      return like(name, `%${escapeLike(value)}`, ctx);
     }
     case '$endsWithi': {
-      qb.whereRaw(`${fieldLowerFn(qb)} LIKE LOWER(?)${likeEscapeClause(qb)}`, [
-        column,
-        `%${escapeLike(value)}`,
-      ]);
-      break;
+      return like(name, `%${escapeLike(value)}`, ctx, { insensitive: true });
     }
     case '$contains': {
-      qb.whereRaw(`?? LIKE ?${likeEscapeClause(qb)}`, [column, `%${escapeLike(value)}%`]);
-      break;
+      return like(name, `%${escapeLike(value)}%`, ctx);
     }
 
     case '$notContains': {
-      qb.whereRaw(`?? NOT LIKE ?${likeEscapeClause(qb)}`, [column, `%${escapeLike(value)}%`]);
-      break;
+      return like(name, `%${escapeLike(value)}%`, ctx, { negate: true });
     }
 
     case '$containsi': {
-      qb.whereRaw(`${fieldLowerFn(qb)} LIKE LOWER(?)${likeEscapeClause(qb)}`, [
-        column,
-        `%${escapeLike(value)}%`,
-      ]);
-      break;
+      return like(name, `%${escapeLike(value)}%`, ctx, { insensitive: true });
     }
 
     case '$notContainsi': {
-      qb.whereRaw(`${fieldLowerFn(qb)} NOT LIKE LOWER(?)${likeEscapeClause(qb)}`, [
-        column,
-        `%${escapeLike(value)}%`,
-      ]);
-      break;
+      return like(name, `%${escapeLike(value)}%`, ctx, { negate: true, insensitive: true });
     }
 
     // Experimental, only for internal use
-    // Only on MySQL, PostgreSQL and CockroachDB.
-    // https://knexjs.org/guide/query-builder.html#wherejsonsupersetof
+    // Only on MySQL and PostgreSQL.
     case '$jsonSupersetOf': {
-      qb.whereJsonSupersetOf(column, value);
-      break;
+      const json = JSON.stringify(value);
+      if (ctx.client === 'postgres') {
+        return sql`${column(name)} @> ${sql.param(json)}::jsonb`;
+      }
+      if (ctx.client === 'mysql') {
+        return sql`json_contains(${column(name)}, ${sql.param(json)})`;
+      }
+      throw new Error('$jsonSupersetOf is not supported on this database');
     }
 
-    // TODO: Add more JSON operators: whereJsonObject, whereJsonPath, whereJsonSubsetOf
-
-    // TODO: relational operators every/some/exists/size ...
+    case '$near': {
+      const { vector, metric, distance } = toNearOperand(value);
+      return sql`${vectorDistance(ctx.client, column(name), vector, metric)} <= ${distance}`;
+    }
 
     default: {
       throw new Error(`Undefined attribute level operator ${operator}`);
@@ -450,26 +461,22 @@ const applyOperator = (
   }
 };
 
-const applyWhereToColumn = (
-  qb: Knex.QueryBuilder,
-  column: string,
-  columnWhere: Record<Operator, unknown> | Array<Record<Operator, unknown>>
-) => {
+const buildColumnWhere = (name: string, columnWhere: unknown, ctx: BuildCtx): SQL | undefined => {
   if (!isRecord(columnWhere)) {
     if (Array.isArray(columnWhere)) {
-      return qb.whereIn(column, columnWhere);
+      return inList(name, columnWhere, false);
     }
 
-    return qb.where(column, columnWhere);
+    if (columnWhere === null) {
+      return sql`${column(name)} is null`;
+    }
+
+    return sql`${column(name)} = ${toOperand(columnWhere)}`;
   }
 
   const keys = Object.keys(columnWhere) as Operator[];
 
-  keys.forEach((operator) => {
-    const value = columnWhere[operator];
-
-    applyOperator(qb, column, operator, value);
-  });
+  return and(keys.map((operator) => buildOperator(name, operator, columnWhere[operator], ctx)));
 };
 
 type Where =
@@ -481,51 +488,39 @@ type Where =
     }
   | Array<Where>;
 
-const applyWhere = (qb: Knex.QueryBuilder, where: Where): Knex.QueryBuilder | undefined => {
+/**
+ * Compiles a processed where object (column keys, operator values) to a SQL condition.
+ * Returns undefined when it has no condition.
+ */
+const buildWhere = (where: Where, ctx: BuildCtx): SQL | undefined => {
   if (!Array.isArray(where) && !isRecord(where)) {
     throw new Error('Where must be an array or an object');
   }
 
   if (Array.isArray(where)) {
-    return qb.where((subQB: Knex.QueryBuilder) =>
-      where.forEach((subWhere) => applyWhere(subQB, subWhere))
-    );
+    return and(where.map((subWhere) => buildWhere(subWhere, ctx)));
   }
 
-  Object.keys(where).forEach((key) => {
-    if (key === '$and') {
-      const value = where[key] ?? [];
+  return and(
+    Object.keys(where).map((key) => {
+      if (key === '$and') {
+        const value = where[key] ?? [];
+        return and(value.map((v) => buildWhere(v, ctx)));
+      }
 
-      return qb.where((subQB: Knex.QueryBuilder) => {
-        value.forEach((v) => applyWhere(subQB, v));
-      });
-    }
+      if (key === '$or') {
+        const value = where[key] ?? [];
+        return or(value.map((v) => buildWhere(v, ctx)));
+      }
 
-    if (key === '$or') {
-      const value = where[key] ?? [];
+      if (key === '$not') {
+        const value = where[key] ?? {};
+        return not(buildWhere(value, ctx));
+      }
 
-      return qb.where((subQB: Knex.QueryBuilder) => {
-        value.forEach((v) => subQB.orWhere((inner) => applyWhere(inner, v)));
-      });
-    }
-
-    if (key === '$not') {
-      const value = where[key] ?? {};
-
-      return qb.whereNot((qb) => applyWhere(qb, value));
-    }
-
-    applyWhereToColumn(qb, key, where[key]);
-  });
-};
-
-const fieldLowerFn = (qb: Knex.QueryBuilder) => {
-  // Postgres requires string to be passed
-  if (qb.client.dialect === 'postgresql') {
-    return 'LOWER(CAST(?? AS VARCHAR))';
-  }
-
-  return 'LOWER(??)';
+      return buildColumnWhere(key, where[key], ctx);
+    })
+  );
 };
 
 // SQL LIKE wildcards (and the backslash escape character itself) that must be
@@ -533,11 +528,6 @@ const fieldLowerFn = (qb: Knex.QueryBuilder) => {
 const LIKE_SPECIAL_CHARS = '%_\\';
 
 const escapeLike = (value: unknown) => escapeQuery(`${value}`, LIKE_SPECIAL_CHARS);
-
-// SQLite has no default LIKE escape character and requires an explicit clause.
-// PostgreSQL and MySQL both default to backslash, matching helpers/search.ts.
-const likeEscapeClause = (qb: Knex.QueryBuilder) =>
-  qb.client.dialect === 'sqlite3' ? " ESCAPE '\\'" : '';
 
 /**
  * Prefix unaliased root column keys with `alias` (e.g. `published_at` → `t0.published_at`).
@@ -583,4 +573,4 @@ function qualifyRootColumns(
   return result;
 }
 
-export { applyWhere, processWhere, qualifyRootColumns };
+export { buildWhere, processWhere, qualifyRootColumns };

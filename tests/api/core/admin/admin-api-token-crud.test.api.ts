@@ -4,6 +4,8 @@ import { createAuthRequest } from 'api-tests/request';
 import type { Core } from '@strapi/types';
 import constants from '../../../../packages/core/admin/server/src/services/constants';
 
+const { selectRows, updateRows } = require('../../utils/table-rows');
+
 describe('Admin Content API Token CRUD (api)', () => {
   let rq: Awaited<ReturnType<typeof createAuthRequest>>;
   let strapi: Core.Strapi;
@@ -668,20 +670,21 @@ describe('Admin Content API Token CRUD (api)', () => {
     });
 
     // Simulate a legacy row created before kind was persisted.
-    const updatedRows = await strapi.db
-      .connection('strapi_api_tokens')
-      .where({ id: token.id })
-      .update({
-        kind: null,
-      });
+    const updatedRows = await updateRows(
+      strapi.db,
+      'strapi_api_tokens',
+      { id: token.id },
+      { kind: null }
+    );
 
     expect(updatedRows).toBe(1);
 
-    const dbRow = await strapi.db
-      .connection('strapi_api_tokens')
-      .select('id', 'kind')
-      .where({ id: token.id })
-      .first();
+    const [dbRow] = await selectRows(
+      strapi.db,
+      'strapi_api_tokens',
+      { id: token.id },
+      { columns: ['id', 'kind'] }
+    );
 
     expect(dbRow).toMatchObject({ id: token.id, kind: null });
 
@@ -704,12 +707,12 @@ describe('Admin Content API Token CRUD (api)', () => {
     });
 
     // Simulate a legacy row created before kind was persisted.
-    const updatedRows = await strapi.db
-      .connection('strapi_api_tokens')
-      .where({ id: token.id })
-      .update({
-        kind: null,
-      });
+    const updatedRows = await updateRows(
+      strapi.db,
+      'strapi_api_tokens',
+      { id: token.id },
+      { kind: null }
+    );
 
     expect(updatedRows).toBe(1);
 
@@ -1072,7 +1075,7 @@ describe('Admin Content API Token CRUD (api)', () => {
   test('Revokes a legacy content-api token with null kind and returns kind: content-api (db-backed)', async () => {
     const token = await createValidToken({ type: 'read-only' });
 
-    await strapi.db.connection('strapi_api_tokens').where({ id: token.id }).update({ kind: null });
+    await updateRows(strapi.db, 'strapi_api_tokens', { id: token.id }, { kind: null });
 
     const res = await rq({
       url: `/admin/api-tokens/${token.id}`,
@@ -1111,7 +1114,7 @@ describe('Admin Content API Token CRUD (api)', () => {
   test('Regenerates a legacy content-api token with null kind and returns kind: content-api (db-backed)', async () => {
     const token = await createValidToken({ type: 'read-only' });
 
-    await strapi.db.connection('strapi_api_tokens').where({ id: token.id }).update({ kind: null });
+    await updateRows(strapi.db, 'strapi_api_tokens', { id: token.id }, { kind: null });
 
     const res = await rq({
       url: `/admin/api-tokens/${token.id}/regenerate`,

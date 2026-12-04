@@ -1,4 +1,12 @@
-import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { describe, it, expect, vi, afterEach, afterAll } from 'vitest';
+import { Database } from '@strapi/database';
+import type { Executor } from '@strapi/database';
+
+import { insertStatement } from '../../../utils/sql';
 import {
   createComponentRelationFilter,
   findComponentParent,
@@ -61,45 +69,25 @@ const owns = (entityId: number, componentUid: string, componentId: number): Row 
   component_type: componentUid,
 });
 
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-component-parents-'));
+let databaseCount = 0;
+let database: Database | undefined;
+
+afterEach(async () => {
+  await database?.destroy();
+  database = undefined;
+});
+
+afterAll(() => {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
 /**
- * Minimal in-memory stand-in for the knex query builder, over a fixed set of `_cmps` tables.
- * Records every table queried, and fails queries on the tables listed in `failingTables`.
+ * Creates a sqlite database holding the given `_cmps` tables (and an empty table for every other
+ * registered one). The tables listed in `failingTables` are not created, so their queries fail.
+ * Records every table queried through the executor.
  */
-const createConnection = (tables: Record<string, Row[]>, failingTables: string[] = []) => {
-  const queriedTables: string[] = [];
-
-  const getConnection = vi.fn((table: string) => {
-    queriedTables.push(table);
-    let rows = tables[table] ?? [];
-
-    const result = () =>
-      failingTables.includes(table)
-        ? Promise.reject(new Error(`no such table: ${table}`))
-        : Promise.resolve(rows);
-
-    const qb: any = {
-      select: () => qb,
-      transacting: () => qb,
-      where(column: string | Row, value?: unknown) {
-        const conditions = typeof column === 'string' ? { [column]: value } : column;
-        rows = rows.filter((row) => Object.entries(conditions).every(([k, v]) => row[k] === v));
-        return qb;
-      },
-      whereIn(column: string, values: unknown[]) {
-        rows = rows.filter((row) => values.includes(row[column]));
-        return qb;
-      },
-      first: () => result().then((found) => found[0]),
-      then: (resolve: any, reject: any) => result().then(resolve, reject),
-    };
-
-    return qb;
-  });
-
-  return { getConnection, queriedTables };
-};
-
-const setupStrapi = ({
+const setupStrapi = async ({
   tables = {},
   failingTables = [],
   registeredTables = ['dp_hosts_cmps', 'plain_hosts_cmps', 'components_default_cards_cmps'],
@@ -108,8 +96,48 @@ const setupStrapi = ({
   failingTables?: string[];
   registeredTables?: string[];
 } = {}) => {
-  const { getConnection, queriedTables } = createConnection(tables, failingTables);
-  const getSchemaConnection = vi.fn();
+  databaseCount += 1;
+  const db = new Database({
+    connection: {
+      client: 'sqlite',
+      connection: { filename: path.join(tmpDir, `components-${databaseCount}.db`) },
+    },
+    settings: { migrations: { dir: path.join(tmpDir, 'migrations') } },
+    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+  });
+  database = db;
+
+  const tableNames = new Set([...registeredTables, ...Object.keys(tables)]);
+  for (const table of tableNames) {
+    if (failingTables.includes(table)) {
+      continue;
+    }
+
+    await db.execute(
+      `create table ${table} (id integer primary key autoincrement, entity_id integer, cmp_id integer, component_type varchar(255))`
+    );
+
+    const rows = tables[table] ?? [];
+    for (let i = 0; i < rows.length; i += 100) {
+      await db.execute(insertStatement(db, table, rows.slice(i, i + 100)));
+    }
+  }
+
+  const queriedTables: string[] = [];
+  const trx: Executor = {
+    get drizzle() {
+      return db.drizzle;
+    },
+    execute(query, options) {
+      const [, table] = db.connection.toSQL(query).sql.match(/ from "([^"]+)"/) ?? [];
+      if (table) {
+        queriedTables.push(table);
+      }
+      return db.execute(query, options);
+    },
+  };
+
+  const hasTable = vi.fn();
 
   global.strapi = {
     contentTypes,
@@ -119,19 +147,20 @@ const setupStrapi = ({
         identifiers,
         has: (uid: string) => registeredTables.includes(uid),
       },
-      getConnection,
-      getSchemaConnection,
+      table: (name: string) => db.table(name),
+      getExecutor: () => trx,
+      hasTable,
     },
   } as any;
 
-  return { queriedTables, getSchemaConnection };
+  return { queriedTables, hasTable, trx };
 };
 
 const linkSchema = components[LINK_UID] as any;
 
 describe('findComponentParent', () => {
   it('returns the first candidate parent whose join table links the instance', async () => {
-    setupStrapi({
+    await setupStrapi({
       tables: {
         dp_hosts_cmps: [owns(10, LINK_UID, 1)],
         plain_hosts_cmps: [owns(20, LINK_UID, 1)],
@@ -148,7 +177,7 @@ describe('findComponentParent', () => {
   });
 
   it('only matches rows of the same component type', async () => {
-    setupStrapi({
+    await setupStrapi({
       tables: {
         dp_hosts_cmps: [owns(10, CARD_UID, 1)],
         plain_hosts_cmps: [owns(20, LINK_UID, 1)],
@@ -165,7 +194,7 @@ describe('findComponentParent', () => {
   });
 
   it('returns null when no parent links the instance', async () => {
-    setupStrapi({ tables: { dp_hosts_cmps: [owns(10, LINK_UID, 2)] } });
+    await setupStrapi({ tables: { dp_hosts_cmps: [owns(10, LINK_UID, 2)] } });
 
     const parent = await findComponentParent(
       linkSchema,
@@ -177,7 +206,7 @@ describe('findComponentParent', () => {
   });
 
   it('skips parents whose join table is not registered, without querying it or the schema', async () => {
-    const { queriedTables, getSchemaConnection } = setupStrapi({
+    const { queriedTables, hasTable } = await setupStrapi({
       tables: { plain_hosts_cmps: [owns(20, LINK_UID, 1)] },
       registeredTables: ['plain_hosts_cmps', 'components_default_cards_cmps'],
     });
@@ -190,11 +219,11 @@ describe('findComponentParent', () => {
 
     expect(parent).toEqual({ uid: PLAIN_HOST_UID, table: 'plain_hosts', parentId: 20 });
     expect(queriedTables).not.toContain('dp_hosts_cmps');
-    expect(getSchemaConnection).not.toHaveBeenCalled();
+    expect(hasTable).not.toHaveBeenCalled();
   });
 
   it('skips a parent whose lookup fails and keeps looking', async () => {
-    setupStrapi({
+    await setupStrapi({
       tables: {
         dp_hosts_cmps: [owns(10, LINK_UID, 1)],
         plain_hosts_cmps: [owns(20, LINK_UID, 1)],
@@ -222,7 +251,7 @@ describe('createComponentRelationFilter', () => {
     ids.map((id) => ({ id: 1000 + id, link_id: id, dp_host_id: 99 }));
 
   it('drops relations of instances owned by a draft and publish entry, directly or through a parent component', async () => {
-    setupStrapi({
+    const { trx } = await setupStrapi({
       tables: {
         dp_hosts_cmps: [owns(10, LINK_UID, 1), owns(11, CARD_UID, 100)],
         plain_hosts_cmps: [owns(20, LINK_UID, 2), owns(21, CARD_UID, 200)],
@@ -243,7 +272,7 @@ describe('createComponentRelationFilter', () => {
     const kept = await filterRelationsToPropagate(
       linkRelations([1, 2, 3, 4, 5, 6]),
       linkSchema,
-      {}
+      trx
     );
 
     expect(kept.map((relation) => relation.link_id)).toEqual([2, 4, 5, 6]);
@@ -251,14 +280,14 @@ describe('createComponentRelationFilter', () => {
 
   it('queries each candidate parent once per nesting level, however many relations there are', async () => {
     const linkIds = Array.from({ length: 50 }, (_, i) => i + 1);
-    const { queriedTables, getSchemaConnection } = setupStrapi({
+    const { queriedTables, hasTable, trx } = await setupStrapi({
       tables: {
         plain_hosts_cmps: [owns(20, CARD_UID, 100)],
         components_default_cards_cmps: linkIds.map((id) => owns(100, LINK_UID, id)),
       },
     });
 
-    const kept = await filterRelationsToPropagate(linkRelations(linkIds), linkSchema, {});
+    const kept = await filterRelationsToPropagate(linkRelations(linkIds), linkSchema, trx);
 
     expect(kept).toHaveLength(50);
     expect(queriedTables).toEqual([
@@ -270,15 +299,15 @@ describe('createComponentRelationFilter', () => {
       'dp_hosts_cmps',
       'plain_hosts_cmps',
     ]);
-    expect(getSchemaConnection).not.toHaveBeenCalled();
+    expect(hasTable).not.toHaveBeenCalled();
   });
 
   it('stops checking candidate parents once every instance has been found', async () => {
-    const { queriedTables } = setupStrapi({
+    const { queriedTables, trx } = await setupStrapi({
       tables: { dp_hosts_cmps: [owns(10, LINK_UID, 1), owns(10, LINK_UID, 2)] },
     });
 
-    const kept = await filterRelationsToPropagate(linkRelations([1, 2]), linkSchema, {});
+    const kept = await filterRelationsToPropagate(linkRelations([1, 2]), linkSchema, trx);
 
     expect(kept).toEqual([]);
     expect(queriedTables).toEqual(['dp_hosts_cmps']);
@@ -286,21 +315,21 @@ describe('createComponentRelationFilter', () => {
 
   it('looks instances up in batches', async () => {
     const linkIds = Array.from({ length: 501 }, (_, i) => i + 1);
-    const { queriedTables } = setupStrapi({
+    const { queriedTables, trx } = await setupStrapi({
       tables: { dp_hosts_cmps: linkIds.map((id) => owns(10, LINK_UID, id)) },
     });
 
-    const kept = await filterRelationsToPropagate(linkRelations(linkIds), linkSchema, {});
+    const kept = await filterRelationsToPropagate(linkRelations(linkIds), linkSchema, trx);
 
     expect(kept).toEqual([]);
     expect(queriedTables).toEqual(['dp_hosts_cmps', 'dp_hosts_cmps']);
   });
 
   it('returns relations of content types unchanged without querying', async () => {
-    const { queriedTables } = setupStrapi();
+    const { queriedTables, trx } = await setupStrapi();
     const relations = linkRelations([1]);
 
-    const kept = await filterRelationsToPropagate(relations, contentTypes[DP_HOST_UID] as any, {});
+    const kept = await filterRelationsToPropagate(relations, contentTypes[DP_HOST_UID] as any, trx);
 
     expect(kept).toBe(relations);
     expect(queriedTables).toEqual([]);
@@ -313,14 +342,14 @@ describe('createComponentRelationFilter', () => {
     plain.options.draftAndPublish = true;
 
     try {
-      const { queriedTables } = setupStrapi({
+      const { queriedTables, trx } = await setupStrapi({
         tables: {
           dp_hosts_cmps: linkIds.slice(0, 500).map((id) => owns(10, LINK_UID, id)),
           plain_hosts_cmps: [owns(20, LINK_UID, 501)],
         },
       });
 
-      const kept = await filterRelationsToPropagate(linkRelations(linkIds), linkSchema, {});
+      const kept = await filterRelationsToPropagate(linkRelations(linkIds), linkSchema, trx);
 
       expect(kept).toEqual([]);
       expect(queriedTables).toEqual(['dp_hosts_cmps', 'dp_hosts_cmps', 'plain_hosts_cmps']);
@@ -338,14 +367,14 @@ describe('createComponentRelationFilter', () => {
     plain.options.draftAndPublish = true;
 
     try {
-      const { queriedTables } = setupStrapi({
+      const { queriedTables, trx } = await setupStrapi({
         tables: {
           dp_hosts_cmps: [owns(10, LINK_UID, 1)],
           plain_hosts_cmps: [owns(20, LINK_UID, 2)],
         },
       });
 
-      const kept = await filterRelationsToPropagate(linkRelations([1, 2]), linkSchema, {});
+      const kept = await filterRelationsToPropagate(linkRelations([1, 2]), linkSchema, trx);
 
       expect(kept.map((relation) => relation.link_id)).toEqual([1]);
       expect(queriedTables).toEqual(['dp_hosts_cmps', 'plain_hosts_cmps']);
@@ -375,7 +404,7 @@ describe('createComponentRelationFilter', () => {
       // Link 5 → card 5 → section 5 → draft-and-publish host.
       // Link 6 → card 6 → section 6 → plain host.
       // The shared id 5 must not be treated as the link's direct parent.
-      setupStrapi({
+      const { trx } = await setupStrapi({
         tables: {
           dp_hosts_cmps: [owns(10, SECTION_UID, 5)],
           plain_hosts_cmps: [owns(20, SECTION_UID, 6)],
@@ -390,7 +419,7 @@ describe('createComponentRelationFilter', () => {
         ],
       });
 
-      const kept = await filterRelationsToPropagate(linkRelations([5, 6]), linkSchema, {});
+      const kept = await filterRelationsToPropagate(linkRelations([5, 6]), linkSchema, trx);
 
       expect(kept.map((relation) => relation.link_id)).toEqual([6]);
     } finally {

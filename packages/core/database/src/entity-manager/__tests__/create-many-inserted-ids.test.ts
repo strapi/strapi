@@ -15,12 +15,12 @@ const metadata = {
 
 describe('entity-manager createMany inserted ids', () => {
   const execute = jest.fn();
-  const raw = jest.fn();
+  const readStep = jest.fn();
 
   const setup = ({ useReturning }: { useReturning: boolean }) => {
     execute.mockReset();
-    raw.mockReset();
-    raw.mockResolvedValue([[{ step: 2 }]]);
+    readStep.mockReset();
+    readStep.mockResolvedValue({ rows: [{ step: 2 }], affectedRows: 0 });
 
     const chain = {
       insert: jest.fn().mockReturnThis(),
@@ -34,9 +34,11 @@ describe('entity-manager createMany inserted ids', () => {
       commit: jest.fn(),
       rollback: jest.fn(),
     };
-    const connection = { raw };
+    const connection = { execute: readStep };
     const db = {
       connection,
+      // as Database#getExecutor: the transaction of the current context, else the pool
+      getExecutor: () => transactionCtx.get() ?? connection,
       metadata: { get: jest.fn().mockReturnValue(metadata) },
       lifecycles: { run: jest.fn(async () => undefined) },
       dialect: {
@@ -59,15 +61,17 @@ describe('entity-manager createMany inserted ids', () => {
       })
     ).resolves.toEqual({ count: 2, ids: [8, 10] });
 
-    expect(raw).toHaveBeenCalledWith('SELECT @@auto_increment_increment AS step');
+    expect(readStep).toHaveBeenCalledWith('SELECT @@auto_increment_increment AS step');
     expect(trx.commit).toHaveBeenCalledTimes(1);
   });
 
   it('reads the step from the open transaction when one is active', async () => {
-    const { em, connection } = setup({ useReturning: false });
+    const { em } = setup({ useReturning: false });
     execute.mockResolvedValue([4]);
+    const trxExecute = jest.fn(async () => ({ rows: [{ step: 2 }], affectedRows: 0 }));
+    const openTransaction = { execute: trxExecute };
 
-    await transactionCtx.run(connection as never, async () => {
+    await transactionCtx.run(openTransaction as never, async () => {
       await expect(
         em.createMany('api::article.article', {
           data: [{ title: 'a' }, { title: 'b' }, { title: 'c' }],
@@ -75,7 +79,9 @@ describe('entity-manager createMany inserted ids', () => {
       ).resolves.toEqual({ count: 3, ids: [4, 6, 8] });
     });
 
-    expect(raw).toHaveBeenCalledTimes(1);
+    expect(trxExecute).toHaveBeenCalledTimes(1);
+    expect(trxExecute).toHaveBeenCalledWith('SELECT @@auto_increment_increment AS step');
+    expect(readStep).not.toHaveBeenCalled();
   });
 
   it('keeps explicit ids and does not read the increment when RETURNING is available', async () => {
@@ -90,7 +96,7 @@ describe('entity-manager createMany inserted ids', () => {
         ],
       })
     ).resolves.toEqual({ count: 2, ids: [5, 9] });
-    expect(raw).not.toHaveBeenCalled();
+    expect(readStep).not.toHaveBeenCalled();
 
     const returning = setup({ useReturning: true });
     execute.mockResolvedValue([{ id: 1 }, { id: 2 }]);
@@ -100,7 +106,7 @@ describe('entity-manager createMany inserted ids', () => {
         data: [{ title: 'a' }, { title: 'b' }],
       })
     ).resolves.toEqual({ count: 2, ids: [1, 2] });
-    expect(raw).not.toHaveBeenCalled();
+    expect(readStep).not.toHaveBeenCalled();
   });
 
   it('inserts explicit and generated ids as separate statements on MySQL', async () => {

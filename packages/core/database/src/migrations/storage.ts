@@ -1,4 +1,7 @@
+import { sql } from 'drizzle-orm';
+
 import type { Database } from '..';
+import * as ddl from '../schema/ddl';
 
 export interface Options {
   db: Database;
@@ -8,29 +11,37 @@ export interface Options {
 export const createStorage = (opts: Options) => {
   const { db, tableName } = opts;
 
-  const hasMigrationTable = () => db.getSchemaConnection().hasTable(tableName);
+  const table = () => db.table(tableName);
 
-  const createMigrationTable = () => {
-    return db.getSchemaConnection().createTable(tableName, (table) => {
-      table.increments('id');
-      table.string('name');
-      table.datetime('time', { useTz: false });
-    });
+  const hasMigrationTable = () => ddl.hasTable(db, tableName);
+
+  const createMigrationTable = async () => {
+    await ddl.runAll(
+      db.getExecutor(),
+      ddl.createTable(db, {
+        name: tableName,
+        columns: [
+          { name: 'id', type: 'increments' },
+          { name: 'name', type: 'string' },
+          { name: 'time', type: 'datetime', args: [{ useTz: false }] },
+        ],
+        indexes: [],
+        foreignKeys: [],
+      })
+    );
   };
 
   return {
     async logMigration({ name }: { name: string }) {
-      await db
-        .getConnection()
-        .insert({
-          name,
-          time: new Date(),
-        })
-        .into(tableName);
+      await db.execute(
+        sql`insert into ${table()} (${sql.identifier('name')}, ${sql.identifier(
+          'time'
+        )}) values (${name}, ${new Date()})`
+      );
     },
 
     async unlogMigration({ name }: { name: string }) {
-      await db.getConnection(tableName).del().where({ name });
+      await db.execute(sql`delete from ${table()} where ${sql.identifier('name')} = ${name}`);
     },
 
     async executed() {
@@ -39,7 +50,9 @@ export const createStorage = (opts: Options) => {
         return [];
       }
 
-      const logs = await db.getConnection(tableName).select().from(tableName).orderBy('time');
+      const { rows: logs } = await db.execute<{ name: string }>(
+        sql`select * from ${table()} order by ${sql.identifier('time')} asc`
+      );
 
       return logs.map((log: { name: string }) => log.name);
     },

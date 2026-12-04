@@ -1,5 +1,6 @@
-import type { Knex } from 'knex';
 import { clone } from 'lodash';
+import { sql } from '@strapi/database';
+import type { Transaction as DatabaseTransaction } from '@strapi/database';
 import type { Core, UID } from '@strapi/types';
 
 import { ILink } from '../../types';
@@ -120,25 +121,30 @@ export interface LinkQueryOptions {
   onOrphanedLink?: (link: ILink) => void;
 }
 
-const aliasColumn = (tableAlias: string, column: string) => `${tableAlias}.${column}`;
+/** `alias.column`, quoted. */
+const aliasColumn = (tableAlias: string, column: string) =>
+  sql`${sql.identifier(tableAlias)}.${sql.identifier(column)}`;
 
+/** `alias.column as column` for each column. */
 const selectAliasedColumns = (tableAlias: string, columns: string[]) =>
-  columns.map((column) => ({ [column]: aliasColumn(tableAlias, column) }));
+  columns.map((column) => sql`${aliasColumn(tableAlias, column)} as ${sql.identifier(column)}`);
 
 export const createLinkQuery = (
   strapi: Core.Strapi,
-  trx?: Knex.Transaction,
+  trx?: DatabaseTransaction,
   options?: LinkQueryOptions
 ) => {
   const { onOrphanedLink } = options ?? {};
 
   const query = () => {
-    const { connection } = strapi.db;
+    /** A table, qualified with the schema of the connection, under an alias. */
+    const tableAs = (tableName: string, alias: string) =>
+      sql`${strapi.db.table(tableName)} as ${sql.identifier(alias)}`;
 
-    // TODO: Export utils from database and use the addSchema that is already written
-    const addSchema = (tableName: string) => {
-      const schemaName = connection.client.connectionSettings.schema;
-      return schemaName ? `${schemaName}.${tableName}` : tableName;
+    /** Runs a select in the transaction, if any, and returns its rows. */
+    const select = async (statement: ReturnType<typeof sql>) => {
+      const { rows } = await (trx ?? strapi.db).execute(statement);
+      return rows;
     };
 
     async function* generateAllForAttribute(uid: string, fieldName: string): AsyncGenerator<ILink> {
@@ -166,43 +172,30 @@ export const createLinkQuery = (
         const referencedColumn = attribute.joinColumn.referencedColumn ?? 'id';
         const ownerAlias = 'owner';
         const targetAlias = 'target';
-        const ownerTable = addSchema(metadata.tableName);
-        const targetTable = addSchema(getMetadataTableName(strapi, target));
+        const ownerJoinColumn = aliasColumn(ownerAlias, joinColumnName);
 
         // Use EXISTS (not JOIN): joining on non-unique referencedColumn (e.g. i18n
         // document_id) multiplies owner rows by matching target locales.
-        const targetExistsSubquery = () =>
-          connection
-            .queryBuilder()
-            .select(connection.raw('1'))
-            .from({ [targetAlias]: targetTable })
-            .whereRaw('??.?? = ??.??', [targetAlias, referencedColumn, ownerAlias, joinColumnName]);
+        const targetExists = sql`exists (select 1 from ${tableAs(
+          getMetadataTableName(strapi, target),
+          targetAlias
+        )} where ${aliasColumn(targetAlias, referencedColumn)} = ${ownerJoinColumn})`;
 
-        const qb = connection
-          .queryBuilder()
-          .select(
-            `${ownerAlias}.id`,
-            `${ownerAlias}.${joinColumnName} as ${joinColumnName}`,
-            ...(onOrphanedLink
-              ? // Knex wraps QueryBuilder bindings in parentheses, so `exists (?)`
-                // becomes `exists ((select ...))`, which SQLite rejects in a SELECT
-                // list. Wrap the EXISTS expression so the compiled SQL is valid.
-                [connection.raw('(exists ?) as ??', [targetExistsSubquery(), TARGET_EXISTS_ALIAS])]
-              : [])
-          )
-          .from({ [ownerAlias]: ownerTable })
-          .whereNotNull(aliasColumn(ownerAlias, joinColumnName));
-
-        if (!onOrphanedLink) {
-          qb.whereExists(targetExistsSubquery());
-        }
-
-        if (trx) {
-          qb.transacting(trx);
-        }
+        // SQLite rejects `exists (...)` unwrapped in a SELECT list next to an alias: wrap it.
+        const selectTargetExists = onOrphanedLink
+          ? sql`, (${targetExists}) as ${sql.identifier(TARGET_EXISTS_ALIAS)}`
+          : sql``;
+        const whereTargetExists = onOrphanedLink ? sql`` : sql` and ${targetExists}`;
 
         // TODO: stream the query to improve performances
-        const entries = await qb;
+        const entries = await select(
+          sql`select ${aliasColumn(ownerAlias, 'id')}, ${ownerJoinColumn} as ${sql.identifier(
+            joinColumnName
+          )}${selectTargetExists} from ${tableAs(
+            metadata.tableName,
+            ownerAlias
+          )} where ${ownerJoinColumn} is not null${whereTargetExists}`
+        );
 
         for (const entry of entries) {
           const ref = entry[joinColumnName];
@@ -264,9 +257,6 @@ export const createLinkQuery = (
           const joinAlias = 'join';
           const leftAlias = 'left';
           const rightAlias = 'right';
-          const joinTable = addSchema(name);
-          const leftTable = addSchema(metadata.tableName);
-          const rightTable = addSchema(getMetadataTableName(strapi, attribute.target));
           const leftReferencedColumn = aliasColumn(leftAlias, joinColumn.referencedColumn ?? 'id');
           const rightReferencedColumn = aliasColumn(
             rightAlias,
@@ -315,48 +305,27 @@ export const createLinkQuery = (
             ...selectAliasedColumns(joinAlias, validColumns),
             ...(onOrphanedLink
               ? [
-                  { [LEFT_EXISTS_ALIAS]: leftReferencedColumn },
-                  { [RIGHT_EXISTS_ALIAS]: rightReferencedColumn },
+                  sql`${leftReferencedColumn} as ${sql.identifier(LEFT_EXISTS_ALIAS)}`,
+                  sql`${rightReferencedColumn} as ${sql.identifier(RIGHT_EXISTS_ALIAS)}`,
                 ]
               : []),
           ];
 
-          const joinQb = connection
-            .queryBuilder()
-            .select(selectColumns)
-            .from({ [joinAlias]: joinTable });
+          // A left join reports the links whose ends are missing; an inner join drops them.
+          const joinType = sql.raw(onOrphanedLink ? 'left join' : 'inner join');
 
-          if (onOrphanedLink) {
-            joinQb
-              .leftJoin(
-                { [leftAlias]: leftTable },
-                aliasColumn(joinAlias, joinColumn.name),
-                leftReferencedColumn
-              )
-              .leftJoin(
-                { [rightAlias]: rightTable },
-                aliasColumn(joinAlias, inverseJoinColumn.name),
-                rightReferencedColumn
-              );
-          } else {
-            joinQb
-              .innerJoin(
-                { [leftAlias]: leftTable },
-                aliasColumn(joinAlias, joinColumn.name),
-                leftReferencedColumn
-              )
-              .innerJoin(
-                { [rightAlias]: rightTable },
-                aliasColumn(joinAlias, inverseJoinColumn.name),
-                rightReferencedColumn
-              );
-          }
-
-          if (trx) {
-            joinQb.transacting(trx);
-          }
-
-          const entries = await joinQb;
+          const entries = await select(
+            sql`select ${sql.join(selectColumns, sql`, `)} from ${tableAs(
+              name,
+              joinAlias
+            )} ${joinType} ${tableAs(metadata.tableName, leftAlias)} on ${aliasColumn(
+              joinAlias,
+              joinColumn.name
+            )} = ${leftReferencedColumn} ${joinType} ${tableAs(
+              getMetadataTableName(strapi, attribute.target),
+              rightAlias
+            )} on ${aliasColumn(joinAlias, inverseJoinColumn.name)} = ${rightReferencedColumn}`
+          );
 
           for (const entry of entries) {
             const link = buildJoinTableLink(entry);
@@ -373,8 +342,6 @@ export const createLinkQuery = (
         }
 
         if (kind === 'relation.morph') {
-          const qb = connection.queryBuilder().from(addSchema(name));
-
           columns.left.ref = joinColumn.name;
 
           columns.right.ref = morphColumn.idColumn.name;
@@ -389,16 +356,15 @@ export const createLinkQuery = (
             columns.right.type,
             columns.right.field,
             columns.right.order,
-          ].filter((column: string | null | undefined) => column != null);
-
-          qb.select(validColumns);
-
-          if (trx) {
-            qb.transacting(trx);
-          }
+          ].filter((column: string | null | undefined) => column != null) as string[];
 
           // TODO: stream the query to improve performances
-          const entries = await qb;
+          const entries = await select(
+            sql`select ${sql.join(
+              validColumns.map((column) => sql.identifier(column)),
+              sql`, `
+            )} from ${strapi.db.table(name)}`
+          );
           const morphLinks: ILink[] = [];
 
           for (const entry of entries) {
@@ -440,19 +406,14 @@ export const createLinkQuery = (
 
       if (attribute.morphColumn) {
         const { typeColumn, idColumn } = attribute.morphColumn;
+        const typeColumnName = sql.identifier(typeColumn.name);
+        const idColumnName = sql.identifier(idColumn.name);
 
-        const qb = connection
-          .queryBuilder()
-          .select('id', typeColumn.name, idColumn.name)
-          .from(addSchema(metadata.tableName))
-          .whereNotNull(typeColumn.name)
-          .whereNotNull(idColumn.name);
-
-        if (trx) {
-          qb.transacting(trx);
-        }
-
-        const entries = await qb;
+        const entries = await select(
+          sql`select ${sql.identifier('id')}, ${typeColumnName}, ${idColumnName} from ${strapi.db.table(
+            metadata.tableName
+          )} where ${typeColumnName} is not null and ${idColumnName} is not null`
+        );
         const morphLinks: ILink[] = entries.map((entry: Record<string, unknown>) => ({
           kind,
           relation,
@@ -503,14 +464,12 @@ export const createLinkQuery = (
       if ('joinColumn' in attribute && attribute.joinColumn) {
         const joinColumnName = attribute.joinColumn.name;
 
-        // Note: this addSchema may not be necessary, but is added for safety
-        const qb = connection(addSchema(metadata.tableName))
-          .where('id', left.ref)
-          .update({ [joinColumnName]: right.ref });
-        if (trx) {
-          qb.transacting(trx);
-        }
-        await qb;
+        await strapi.db
+          .queryBuilder(left.type)
+          .update({ [joinColumnName]: right.ref })
+          .where({ id: left.ref })
+          .transacting(trx)
+          .execute();
       }
 
       if ('joinTable' in attribute && attribute.joinTable) {
@@ -563,27 +522,21 @@ export const createLinkQuery = (
         }
 
         assignOrderColumns();
-        const qb = connection.insert(payload).into(addSchema(joinTable.name));
-        if (trx) {
-          await qb.transacting(trx);
-        }
+        await strapi.db.queryBuilder(joinTable.name).insert(payload).transacting(trx).execute();
       }
 
       if ('morphColumn' in attribute && attribute.morphColumn) {
         const { morphColumn } = attribute;
 
-        const qb = connection(addSchema(metadata.tableName))
-          .where('id', left.ref)
+        await strapi.db
+          .queryBuilder(left.type)
           .update({
             [morphColumn.idColumn.name]: right.ref,
             [morphColumn.typeColumn.name]: right.type,
-          });
-
-        if (trx) {
-          qb.transacting(trx);
-        }
-
-        await qb;
+          })
+          .where({ id: left.ref })
+          .transacting(trx)
+          .execute();
       }
     };
 

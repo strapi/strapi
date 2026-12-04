@@ -1,12 +1,15 @@
 import type { Core } from '@strapi/types';
 
 import { createTestSetup, destroyTestSetup } from '../../../../utils/builder-helper';
+
+const { selectRows } = require('../../../../utils/table-rows');
+
 const POLY_SOURCE_UID = 'api::poly-source.poly-source' as const;
 const POLY_TARGET_UID = 'api::poly-target.poly-target' as const;
 const MORPH_BOX_UID = 'api::morph-box.morph-box' as const;
 
 // These cases use `it`, not `testInTransaction`. They go through the document service
-// and `strapi.db.query` for reads; document writes are not on the test's Knex
+// and `strapi.db.query` for reads; document writes are not on the test's
 // transaction. Wrapping the whole test in `strapi.db.transaction` while `finally`
 // runs `strapi.documents().delete()` can hold a connection and deadlock the pool
 // (seen as the suite never finishing), especially on SQLite. Cleanup is in `finally`.
@@ -133,8 +136,8 @@ describe('Document Service polymorphic relations', () => {
    */
   const getRawTableRowById = async (uid: string, id: number) => {
     const table = strapi.db.metadata.get(uid).tableName;
-    return (await strapi.db.getConnection(table).where({ id }).first()) as unknown as
-      Record<string, unknown> | undefined;
+    const [row] = await selectRows(strapi.db, table, { id });
+    return row as Record<string, unknown> | undefined;
   };
 
   const findTargetRow = async (args: { documentId: string; isDraft: boolean }) => {
@@ -149,10 +152,7 @@ describe('Document Service polymorphic relations', () => {
   const loadMorphToManyJoinRows = async (sourceId: number) => {
     const { name: joinTableName, joinColumn, morphColumn } = getMorphToManyMeta(POLY_SOURCE_UID);
 
-    return strapi.db
-      .getConnection(joinTableName)
-      .where({ [joinColumn.name]: sourceId })
-      .orderBy('id', 'asc');
+    return selectRows(strapi.db, joinTableName, { [joinColumn.name]: sourceId }, { orderBy: 'id' });
   };
 
   const expectNoJoinRowsForSource = async (sourceId: number) => {
@@ -457,7 +457,7 @@ describe('Document Service polymorphic relations', () => {
         const { morphColumn } = getMorphToManyMeta(POLY_SOURCE_UID);
         const joinBeforeClear = await loadMorphToManyJoinRows(draftAfterPublish.id as number);
 
-        // `linkedMany: { set: [] }` is a no-op: Knex/entity-manager use `!isEmpty(set)`; `isEmpty([])` is true
+        // `linkedMany: { set: [] }` is a no-op: the entity manager uses `!isEmpty(set)`; `isEmpty([])` is true
         // (`packages/core/database/src/entity-manager/index.ts`). Use `disconnect` with the actual links.
         await strapi.documents(POLY_SOURCE_UID).update({
           documentId: source.documentId,
@@ -828,14 +828,16 @@ describe('Document Service polymorphic relations', () => {
       const { joinTable } = strapi.db.metadata.get(MORPH_BOX_UID).attributes.mtm as any;
       const { joinColumn, morphColumn } = joinTable;
       const loadInverseJoinRows = () =>
-        strapi.db
-          .getConnection(joinTable.name)
-          .where({
+        selectRows(
+          strapi.db,
+          joinTable.name,
+          {
             [morphColumn.idColumn.name]: box.id,
             [morphColumn.typeColumn.name]: MORPH_BOX_UID,
             field: 'mtmInverse',
-          })
-          .orderBy(joinColumn.name, 'asc');
+          },
+          { orderBy: joinColumn.name }
+        );
 
       try {
         expect(await loadInverseJoinRows()).toHaveLength(2);

@@ -7,7 +7,7 @@ import { SERVER_SCRIPTS_DIR } from './test-plugin';
 
 /**
  * Server scripts: code that runs inside the Strapi process of a test app, for the internals no
- * route reaches (transactions, the knex connection, the schema inspector, query scopes,
+ * route reaches (transactions, the database connection, the schema inspector, query scopes,
  * lifecycles, log calls). The old suite ran Strapi in the test process and did this inline.
  *
  * A server script is a CommonJS file next to the test, copied into the app before boot:

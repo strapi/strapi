@@ -11,8 +11,8 @@ import { addDocumentIdIndexes } from './5.0.0-06-add-document-id-indexes';
  *
  * {
  *   name: 'some-name',
- *   async up(knex: Knex, db: Database) {},
- *   async down(knex: Knex, db: Database) {},
+ *   async up(trx: Transaction, db: Database) {},
+ *   async down(trx: Transaction, db: Database) {},
  * },
  */
 export const internalMigrations: Migration[] = [

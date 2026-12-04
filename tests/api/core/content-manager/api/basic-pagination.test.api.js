@@ -1,5 +1,6 @@
 'use strict';
 
+const { sql } = require('@strapi/database');
 const { createStrapiInstance } = require('api-tests/strapi');
 const { createTestBuilder } = require('api-tests/builder');
 const { createAuthRequest } = require('api-tests/request');
@@ -87,7 +88,9 @@ describe('CM API - Pagination', () => {
       .query(paginationTieUid)
       .createMany({ data: Array.from({ length: tieCount }, (_, i) => ({ name: `row-${i}` })) });
     const { tableName } = strapi.db.metadata.get(paginationTieUid);
-    await strapi.db.connection(tableName).update({ created_at: '2020-01-01 00:00:00.000' });
+    await strapi.db.execute(
+      sql`update ${strapi.db.table(tableName)} set ${sql.identifier('created_at')} = ${'2020-01-01 00:00:00.000'}`
+    );
   }, 120000);
 
   afterAll(async () => {

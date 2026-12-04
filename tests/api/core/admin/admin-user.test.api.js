@@ -4,6 +4,7 @@ const { omit } = require('lodash');
 const { createStrapiInstance } = require('api-tests/strapi');
 const { createAuthRequest } = require('api-tests/request');
 const { createUtils } = require('api-tests/utils');
+const { selectRows, updateRows } = require('../../utils/table-rows');
 
 const omitTimestamps = (value) => omit(value, ['updatedAt', 'createdAt']);
 const omitRegistrationToken = (value) => omit(value, ['registrationToken']);
@@ -438,12 +439,12 @@ describe('Admin User CRUD (api)', () => {
       const joinTable = getUserRolesJoinTable();
       const { name, inverseJoinColumn, inverseOrderColumnName } = joinTable;
 
-      const rows = await strapi.db
-        .getConnection()
-        .from(name)
-        .select(['id', inverseOrderColumnName])
-        .where(inverseJoinColumn.name, concurrencyData.sharedRole.id)
-        .orderBy(inverseOrderColumnName, 'asc');
+      const rows = await selectRows(
+        strapi.db,
+        name,
+        { [inverseJoinColumn.name]: concurrencyData.sharedRole.id },
+        { columns: ['id', inverseOrderColumnName], orderBy: inverseOrderColumnName }
+      );
 
       expect(rows).toHaveLength(2);
 
@@ -451,19 +452,20 @@ describe('Admin User CRUD (api)', () => {
       const secondOrder = Number(rows[1][inverseOrderColumnName]);
 
       if (secondOrder !== firstOrder + 2) {
-        await strapi.db
-          .getConnection()
-          .from(name)
-          .where('id', rows[1].id)
-          .update({ [inverseOrderColumnName]: firstOrder + 2 });
+        await updateRows(
+          strapi.db,
+          name,
+          { id: rows[1].id },
+          { [inverseOrderColumnName]: firstOrder + 2 }
+        );
       }
 
-      const updatedRows = await strapi.db
-        .getConnection()
-        .from(name)
-        .select([inverseOrderColumnName])
-        .where(inverseJoinColumn.name, concurrencyData.sharedRole.id)
-        .orderBy(inverseOrderColumnName, 'asc');
+      const updatedRows = await selectRows(
+        strapi.db,
+        name,
+        { [inverseJoinColumn.name]: concurrencyData.sharedRole.id },
+        { columns: [inverseOrderColumnName], orderBy: inverseOrderColumnName }
+      );
 
       const updatedOrders = updatedRows.map((row) => Number(row[inverseOrderColumnName]));
       expect(updatedOrders).toEqual([firstOrder, firstOrder + 2]);

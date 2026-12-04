@@ -2,7 +2,10 @@ import { keyBy, omit } from 'lodash';
 
 import type { Data, UID, Schema } from '@strapi/types';
 
-import type { JoinTable } from '@strapi/database';
+import { sql } from '@strapi/database';
+import type { Executor, JoinTable } from '@strapi/database';
+
+import { and, batchInsert, isIn, isNotIn, selectRows } from '../../../utils/sql';
 
 interface LoadContext {
   oldVersions: { id: Data.ID; locale: string }[];
@@ -24,7 +27,7 @@ interface RelationFilterOptions {
   filterRelationsToPropagate?: (
     relations: Record<string, any>[],
     model: Schema.Component | Schema.ContentType,
-    trx: any
+    trx: Executor
   ) => Promise<Record<string, any>[]>;
 }
 
@@ -82,11 +85,7 @@ const load = async (
         // NOTE: when the model has draft and publish, we can assume relation are only draft to draft & published to published
         const ids = oldVersions.map((entry) => entry.id);
 
-        let oldVersionsQuery = strapi.db
-          .getConnection()
-          .select('*')
-          .from(joinTable.name)
-          .whereIn(targetColumnName, ids);
+        const oldVersionsConditions = [isIn(targetColumnName, ids)];
 
         /**
          * For self-referential relations, exclude join rows where the source entry is also
@@ -95,10 +94,15 @@ const load = async (
          * source FK points at an entry that is about to be deleted.
          */
         if (model.uid === uid && ids.length > 0) {
-          oldVersionsQuery = oldVersionsQuery.whereNotIn(sourceColumnName, ids);
+          oldVersionsConditions.push(isNotIn(sourceColumnName, ids));
         }
 
-        const oldVersionsRelations = await oldVersionsQuery.transacting(trx);
+        const oldVersionsRelations = await selectRows(
+          trx,
+          sql`select * from ${strapi.db.table(joinTable.name)} where ${and(
+            ...oldVersionsConditions
+          )}`
+        );
 
         if (oldVersionsRelations.length > 0) {
           updates.push({ joinTable, relations: oldVersionsRelations });
@@ -119,12 +123,13 @@ const load = async (
           const ids = newVersions.map((entry) => entry.id);
 
           // This is the step were we query the join table based on the id of the document
-          const newVersionsRelations = await strapi.db
-            .getConnection()
-            .select('*')
-            .from(joinTable.name)
-            .whereIn(targetColumnName, ids)
-            .transacting(trx);
+          const newVersionsRelations = await selectRows(
+            trx,
+            sql`select * from ${strapi.db.table(joinTable.name)} where ${isIn(
+              targetColumnName,
+              ids
+            )}`
+          );
 
           const versionRelations = options.filterRelationsToPropagate
             ? await options.filterRelationsToPropagate(newVersionsRelations, model, trx)
@@ -197,8 +202,7 @@ const sync = async (
         return { ...relation, [column]: newId };
       });
 
-      const batchSize = strapi.db.dialect.getBatchInsertSize();
-      await trx.batchInsert(joinTable.name, newRelations, batchSize);
+      await batchInsert(strapi.db, trx, joinTable.name, newRelations);
     }
   });
 };

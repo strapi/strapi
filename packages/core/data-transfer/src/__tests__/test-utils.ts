@@ -378,3 +378,22 @@ export const extendExpectForDataTransferTests = () => {
     },
   });
 };
+
+/**
+ * The text of a Drizzle `sql` object, as `strapi.db.execute()` receives it: identifiers are
+ * rendered `"quoted"` and bound values as `?`.
+ */
+export const sqlText = (chunk: unknown): string => {
+  if (chunk !== null && typeof chunk === 'object') {
+    if ('queryChunks' in chunk && Array.isArray(chunk.queryChunks)) {
+      return chunk.queryChunks.map(sqlText).join('');
+    }
+    if ('value' in chunk && Array.isArray(chunk.value)) {
+      return chunk.value.join('');
+    }
+    if ('value' in chunk && typeof chunk.value === 'string') {
+      return `"${chunk.value}"`;
+    }
+  }
+  return '?';
+};

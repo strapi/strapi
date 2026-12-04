@@ -9,7 +9,7 @@ const coreStoreTable = (hasTable = true) => {
   return {
     hasTableMock,
     db: {
-      getSchemaConnection: jest.fn(() => ({ hasTable: hasTableMock })),
+      hasTable: hasTableMock,
     },
   };
 };
@@ -145,8 +145,7 @@ describe('createContentManagerConfigurationRenamer', () => {
       [PRODUCT]: { internalName: 'productName' },
     });
 
-    expect(db.getSchemaConnection).toHaveBeenCalledWith(trx);
-    expect(hasTableMock).toHaveBeenCalledWith('strapi_core_store_settings');
+    expect(hasTableMock).toHaveBeenCalledWith('strapi_core_store_settings', trx);
     expect(get).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
   });

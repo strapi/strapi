@@ -1,15 +1,18 @@
 import path from 'path';
 import fse from 'fs-extra';
-import type { Knex } from 'knex';
+import { sql } from 'drizzle-orm';
+
+import type { Executor } from '../../connection';
 
 import * as errors from '../../errors';
 import Dialect from '../dialect';
 import SqliteSchemaInspector from './schema-inspector';
+import { registerVectorFunctions } from './vector-functions';
 import type { Database } from '../..';
 
 const UNSUPPORTED_OPERATORS = new Set(['$jsonSupersetOf']);
 
-/** SQLite compound SELECT limit (SQLITE_MAX_COMPOUND_SELECT); Knex batch insert uses UNION ALL per row. */
+/** Keeps multi-row inserts under SQLite's bound-parameter and compound limits. */
 const SQLITE_BATCH_INSERT_SIZE = 500;
 
 export default class SqliteDialect extends Dialect {
@@ -25,24 +28,27 @@ export default class SqliteDialect extends Dialect {
     return SQLITE_BATCH_INSERT_SIZE;
   }
 
-  configure(conn?: Knex.Sqlite3ConnectionConfig) {
-    const connection =
-      conn || (this.db.config.connection.connection as Knex.Sqlite3ConnectionConfig);
-    if (typeof connection !== 'string') {
-      connection.filename = path.resolve(connection.filename);
+  configure(settings: Record<string, any>) {
+    if (settings.filename === ':memory:' || settings.filename === '') {
+      return;
     }
 
-    const dbDir = path.dirname(connection.filename);
-
-    fse.ensureDirSync(dbDir);
+    settings.filename = path.resolve(settings.filename);
+    fse.ensureDirSync(path.dirname(settings.filename));
   }
 
   useReturning() {
     return true;
   }
 
-  async initialize(nativeConnection: unknown) {
-    await this.db.connection.raw('pragma foreign_keys = on').connection(nativeConnection);
+  async initialize(native: unknown, run: (sql: string) => Promise<unknown>) {
+    await run('pragma foreign_keys = on');
+    registerVectorFunctions(native);
+  }
+
+  /** Vectors are JSON arrays; distances are computed by functions registered on the connection. */
+  supportsVectors() {
+    return true;
   }
 
   canAlterConstraints() {
@@ -55,21 +61,27 @@ export default class SqliteDialect extends Dialect {
    * connection, which the migration transaction already owns.
    */
   async dropSchemaObject(
-    trx: Knex,
+    trx: Executor,
     { table, name }: { table: string; name: string }
   ): Promise<boolean> {
-    const indexes: Array<{ name: string }> = await trx.raw('pragma index_list(??)', [table]);
+    const { rows: indexes } = await trx.execute<{ name: string }>(
+      sql`pragma index_list(${sql.identifier(table)})`
+    );
 
     if (!indexes.some((index) => index.name === name)) {
       return false;
     }
 
-    await trx.raw('DROP INDEX ??', [name]);
+    await trx.execute(sql`DROP INDEX ${sql.identifier(name)}`);
     return true;
   }
 
   getSqlType(type: string) {
     switch (type) {
+      // a JSON array of numbers
+      case 'vector': {
+        return 'jsonb';
+      }
       case 'enum': {
         return 'text';
       }
@@ -91,11 +103,11 @@ export default class SqliteDialect extends Dialect {
   }
 
   async startSchemaUpdate() {
-    await this.db.connection.raw(`pragma foreign_keys = off`);
+    await this.db.connection.execute(`pragma foreign_keys = off`);
   }
 
   async endSchemaUpdate() {
-    await this.db.connection.raw(`pragma foreign_keys = on`);
+    await this.db.connection.execute(`pragma foreign_keys = on`);
   }
 
   transformErrors(error: NodeJS.ErrnoException) {

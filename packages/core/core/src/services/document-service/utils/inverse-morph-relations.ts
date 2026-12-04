@@ -1,5 +1,7 @@
-import { errors } from '@strapi/database';
+import { errors, sql } from '@strapi/database';
 import type { Data, UID } from '@strapi/types';
+
+import { and, assignments, column, equals, isIn, selectRows } from '../../../utils/sql';
 
 /**
  * Target rows that link to an entry through the morph columns of a `morphToOne`.
@@ -47,13 +49,12 @@ const load = async (uid: UID.ContentType, ids: Data.ID[]): Promise<InverseMorphL
 
       const { idColumn, typeColumn } = targetAttribute.morphColumn;
 
-      const rows = await strapi.db
-        .getConnection()
-        .select('id', idColumn.name)
-        .from(targetMetadata.tableName)
-        .whereIn(idColumn.name, ids)
-        .where(typeColumn.name, uid)
-        .transacting(trx);
+      const rows = await selectRows<Record<string, Data.ID>>(
+        trx,
+        sql`select ${column('id')}, ${column(idColumn.name)} from ${strapi.db.table(
+          targetMetadata.tableName
+        )} where ${and(isIn(idColumn.name, ids), equals({ [typeColumn.name]: uid }))}`
+      );
 
       if (rows.length > 0) {
         links.push({
@@ -61,7 +62,7 @@ const load = async (uid: UID.ContentType, ids: Data.ID[]): Promise<InverseMorphL
           tableName: targetMetadata.tableName,
           idColumnName: idColumn.name,
           typeColumnName: typeColumn.name,
-          rows: rows.map((row: Record<string, Data.ID>) => ({
+          rows: rows.map((row) => ({
             id: row.id,
             ownerId: row[idColumn.name],
           })),
@@ -129,15 +130,17 @@ const sync = async (
       }
 
       for (const [newId, rowIds] of rowIdsByNewId) {
-        await strapi.db
-          .getConnection()
-          .from(tableName)
-          .update({ [idColumnName]: newId, [typeColumnName]: uid })
-          .whereIn('id', rowIds)
-          // Deleting the old version cleared these rows. Another write may have re-owned one
-          // since `load`: leave it to its new owner.
-          .where(idColumnName, null)
-          .transacting(trx);
+        await trx.execute(
+          sql`update ${strapi.db.table(tableName)} set ${assignments({
+            [idColumnName]: newId,
+            [typeColumnName]: uid,
+          })} where ${and(
+            isIn('id', rowIds),
+            // Deleting the old version cleared these rows. Another write may have re-owned one
+            // since `load`: leave it to its new owner.
+            equals({ [idColumnName]: null })
+          )}`
+        );
       }
     }
   });

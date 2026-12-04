@@ -1,181 +1,144 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { load } from '../unidirectional-relations';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import type { UID } from '@strapi/types';
 
-const createChainedQuery = (result: any[]) => {
-  const chain: any = {};
-  chain.select = vi.fn().mockReturnValue(chain);
-  chain.from = vi.fn().mockReturnValue(chain);
-  chain.whereIn = vi.fn().mockReturnValue(chain);
-  chain.whereNotIn = vi.fn().mockReturnValue(chain);
-  chain.transacting = vi.fn().mockResolvedValue(result);
-  return chain;
-};
+import { load, sync } from '../unidirectional-relations';
+import { createSqliteDatabase, type SqliteDatabase } from './sqlite-database.test.utils';
 
-const trxContext = { trx: {} };
-const createMockTransaction = () => vi.fn(async (cb: any) => cb(trxContext));
+const NODE_UID: UID.ContentType = 'api::node.node';
+const ARTICLE_UID: UID.ContentType = 'api::article.article';
 
-const mockJoinTable = {
+const nodeJoinTable = {
   name: 'nodes_related_lnk',
   joinColumn: { name: 'node_id' },
   inverseJoinColumn: { name: 'inv_node_id' },
 };
 
+const articleJoinTable = {
+  name: 'articles_node_lnk',
+  joinColumn: { name: 'article_id' },
+  inverseJoinColumn: { name: 'inv_node_id' },
+};
+
+const nodeAttributes = {
+  related: {
+    type: 'relation',
+    target: NODE_UID,
+    joinTable: nodeJoinTable,
+    // no inversedBy or mappedBy — unidirectional self-referential
+  },
+};
+
+const articleAttributes = {
+  primaryNode: {
+    type: 'relation',
+    target: NODE_UID,
+    joinTable: articleJoinTable,
+  },
+};
+
 describe('unidirectional-relations', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  let sqlite: SqliteDatabase;
+
+  const setupStrapi = (withArticles: boolean) => {
+    (global as any).strapi = {
+      contentTypes: {
+        [NODE_UID]: { uid: NODE_UID, options: { draftAndPublish: true } },
+        ...(withArticles
+          ? { [ARTICLE_UID]: { uid: ARTICLE_UID, options: { draftAndPublish: true } } }
+          : {}),
+      },
+      components: {},
+      db: sqlite.withOverrides({
+        metadata: {
+          identifiers: { ID_COLUMN: 'id' },
+          get: (uid: string) => ({
+            attributes: uid === NODE_UID ? nodeAttributes : articleAttributes,
+          }),
+        },
+      }),
+    };
+  };
+
+  beforeEach(async () => {
+    sqlite = await createSqliteDatabase({
+      nodes_related_lnk: 'node_id integer, inv_node_id integer',
+      articles_node_lnk: 'article_id integer, inv_node_id integer',
+    });
+  });
+
+  afterEach(async () => {
+    await sqlite.destroy();
   });
 
   describe('load', () => {
     it('should exclude self-referential rows where the source is also being republished (handled by selfReferentialRelations)', async () => {
-      // The DB returns a row where both source and target are the same entry being republished.
-      // After the fix, whereNotIn filters it out, so no relation is captured.
-      const chain = createChainedQuery([]);
+      // Both source and target are the entry being republished
+      await sqlite.insertRows('nodes_related_lnk', [{ node_id: 10, inv_node_id: 10 }]);
+      setupStrapi(false);
 
-      (global as any).strapi = {
-        contentTypes: {
-          'api::node.node': { uid: 'api::node.node', options: { draftAndPublish: true } },
-        },
-        components: {},
-        db: {
-          metadata: {
-            get: vi.fn().mockReturnValue({
-              attributes: {
-                related: {
-                  type: 'relation',
-                  target: 'api::node.node',
-                  joinTable: mockJoinTable,
-                  // no inversedBy or mappedBy — unidirectional self-referential
-                },
-              },
-            }),
-          },
-          transaction: createMockTransaction(),
-          getConnection: vi.fn().mockReturnValue(chain),
-        },
-      };
-
-      const uid = 'api::node.node' as any;
       // oldVersions id=10 is the entry being republished.
-      const oldVersions = [{ id: 10, locale: '' }];
-      const newVersions = [{ id: 20, locale: '' }];
+      const result = await load(NODE_UID, {
+        oldVersions: [{ id: 10, locale: '' }],
+        newVersions: [{ id: 20, locale: '' }],
+      });
 
-      const result = await load(uid, { oldVersions, newVersions });
-
-      // No relation is captured: the DB mock returns [] because whereNotIn('node_id', [10])
-      // excludes the row where both source and target are the republished entry.
+      // No relation is captured: the source of the row is being republished too
       expect(result).toHaveLength(0);
-
-      // The query IS now executed (unlike before); whereNotIn must have been called.
-      expect(chain.whereNotIn).toHaveBeenCalledWith('node_id', [10]);
-      expect(chain.transacting).toHaveBeenCalled();
     });
 
     it('should capture unidirectional relations from other content types targeting uid', async () => {
-      // Node's self-referential attribute is processed but whereNotIn excludes its row,
-      // so the only captured relation is from the article model's attribute.
-      const nodeChain = createChainedQuery([]);
-      const articleChain = createChainedQuery([{ id: 5, article_id: 99, inv_node_id: 10 }]);
+      // Node's self-referential row is excluded, so the only captured relation is the article's
+      await sqlite.insertRows('nodes_related_lnk', [{ node_id: 10, inv_node_id: 10 }]);
+      await sqlite.insertRows('articles_node_lnk', [{ article_id: 99, inv_node_id: 10 }]);
+      setupStrapi(true);
 
-      (global as any).strapi = {
-        contentTypes: {
-          'api::node.node': { uid: 'api::node.node', options: { draftAndPublish: true } },
-          'api::article.article': {
-            uid: 'api::article.article',
-            options: { draftAndPublish: true },
-          },
-        },
-        components: {},
-        db: {
-          metadata: {
-            get: vi.fn().mockImplementation((modelUid: string) => {
-              if (modelUid === 'api::node.node') {
-                return {
-                  attributes: {
-                    related: {
-                      type: 'relation',
-                      target: 'api::node.node',
-                      joinTable: mockJoinTable,
-                    },
-                  },
-                };
-              }
-              return {
-                attributes: {
-                  primaryNode: {
-                    type: 'relation',
-                    target: 'api::node.node',
-                    joinTable: {
-                      name: 'articles_node_lnk',
-                      joinColumn: { name: 'article_id' },
-                      inverseJoinColumn: { name: 'inv_node_id' },
-                    },
-                  },
-                },
-              };
-            }),
-          },
-          transaction: createMockTransaction(),
-          // Route the first call (node self-ref) to the empty chain, second (article) to articleChain
-          getConnection: vi.fn().mockReturnValueOnce(nodeChain).mockReturnValueOnce(articleChain),
-        },
-      };
-
-      const uid = 'api::node.node' as any;
-      const oldVersions = [{ id: 10, locale: '' }];
-      const newVersions = [{ id: 20, locale: '' }];
-
-      const result = await load(uid, { oldVersions, newVersions });
+      const result = await load(NODE_UID, {
+        oldVersions: [{ id: 10, locale: '' }],
+        newVersions: [{ id: 20, locale: '' }],
+      });
 
       // Only the article→node relation should be captured (not the self-referential one)
       expect(result).toHaveLength(1);
       expect(result[0].joinTable.name).toBe('articles_node_lnk');
+      expect(result[0].relations).toEqual([{ id: 1, article_id: 99, inv_node_id: 10 }]);
     });
 
     it('should capture self-referential rows where the source (parent) is NOT being republished — the bug scenario', async () => {
-      // This is the exact bug: "Home" (node_id=99) has a relation to "Test 3122" (inv_node_id=10).
+      // "Home" (node_id=99) has a relation to "Test 3122" (inv_node_id=10).
       // Only "Test 3122" is being republished (oldVersions=[10]). "Home" is not.
-      // The whereNotIn guard must NOT exclude this row, so we capture it and re-point it to
-      // the new published version (inv_node_id=20) in sync().
-      const chain = createChainedQuery([{ id: 5, node_id: 99, inv_node_id: 10 }]);
+      // The row must be captured so we can re-point it to the new published version in sync().
+      await sqlite.insertRows('nodes_related_lnk', [
+        { node_id: 99, inv_node_id: 10 },
+        { node_id: 10, inv_node_id: 10 },
+      ]);
+      setupStrapi(false);
 
-      (global as any).strapi = {
-        contentTypes: {
-          'api::node.node': { uid: 'api::node.node', options: { draftAndPublish: true } },
-        },
-        components: {},
-        db: {
-          metadata: {
-            get: vi.fn().mockReturnValue({
-              attributes: {
-                related: {
-                  type: 'relation',
-                  target: 'api::node.node',
-                  joinTable: mockJoinTable,
-                  // no inversedBy or mappedBy — unidirectional self-referential
-                },
-              },
-            }),
-          },
-          transaction: createMockTransaction(),
-          getConnection: vi.fn().mockReturnValue(chain),
-        },
-      };
-
-      const uid = 'api::node.node' as any;
-      // Only Test 3122 (id=10) is being republished. Home (id=99) is not.
-      const oldVersions = [{ id: 10, locale: '' }];
-      const newVersions = [{ id: 20, locale: '' }];
-
-      const result = await load(uid, { oldVersions, newVersions });
+      const result = await load(NODE_UID, {
+        oldVersions: [{ id: 10, locale: '' }],
+        newVersions: [{ id: 20, locale: '' }],
+      });
 
       // The row [Home(99) → Test3122(10)] must be captured so sync() can
       // re-point it to [Home(99) → new-Test3122(20)].
       expect(result).toHaveLength(1);
       expect(result[0].relations).toHaveLength(1);
       expect(result[0].relations[0]).toMatchObject({ node_id: 99, inv_node_id: 10 });
+    });
+  });
 
-      // whereNotIn was called with the old version ids so only source=99 passes through
-      expect(chain.whereNotIn).toHaveBeenCalledWith('node_id', [10]);
+  describe('sync', () => {
+    it('inserts the loaded relations pointing to the new versions', async () => {
+      setupStrapi(true);
+
+      await sync(
+        [{ id: 10, locale: 'en' }],
+        [{ id: 20, locale: 'en' }],
+        [{ joinTable: articleJoinTable, relations: [{ article_id: 99, inv_node_id: 10 }] }]
+      );
+
+      expect(await sqlite.selectRows('articles_node_lnk')).toEqual([
+        { id: 1, article_id: 99, inv_node_id: 20 },
+      ]);
     });
   });
 });

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { Database } from '@strapi/database';
+import { Database, sql } from '@strapi/database';
 
 import {
   AI_METADATA_JOB_HEARTBEAT_INTERVAL_MS,
@@ -172,7 +172,7 @@ describe('AI metadata jobs service', () => {
 
   describe('heartbeat', () => {
     beforeEach(() => {
-      // Keep the event loop phases real: sqlite and knex rely on them
+      // Keep the event loop phases real: the sqlite driver relies on them
       jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     });
 
@@ -245,10 +245,11 @@ describe('AI metadata jobs service', () => {
       jest.setSystemTime(new Date('2026-10-25T01:00:50Z'));
       const jobId = await service.createJob();
 
-      const row = await db
-        .getConnection()('strapi_ai_metadata_jobs')
-        .where({ id: jobId })
-        .first('heartbeat_at_ms');
+      const {
+        rows: [row],
+      } = await db.execute<{ heartbeat_at_ms: number | string }>(
+        sql`select ${sql.identifier('heartbeat_at_ms')} from ${db.table('strapi_ai_metadata_jobs')} where ${sql.identifier('id')} = ${jobId}`
+      );
       expect(Number(row.heartbeat_at_ms)).toBe(Date.parse('2026-10-25T01:00:50Z'));
 
       jest.setSystemTime(new Date('2026-10-25T01:01:00Z'));

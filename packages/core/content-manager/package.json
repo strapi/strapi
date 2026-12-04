@@ -73,6 +73,7 @@
     "@radix-ui/react-toolbar": "1.1.19",
     "@reduxjs/toolkit": "1.9.7",
     "@sindresorhus/slugify": "1.1.0",
+    "@strapi/database": "5.65.0",
     "@strapi/design-system": "2.3.1",
     "@strapi/icons": "2.3.1",
     "@strapi/types": "5.65.0",
@@ -112,7 +113,6 @@
   },
   "devDependencies": {
     "@strapi/admin": "5.65.0",
-    "@strapi/database": "5.65.0",
     "@testing-library/dom": "10.4.1",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.2",

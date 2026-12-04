@@ -29,6 +29,7 @@ const path = require('path');
 const { createTestBuilder } = require('api-tests/builder');
 const { createStrapiInstance } = require('api-tests/strapi');
 const { createAuthRequest } = require('api-tests/request');
+const { selectRows, insertRows } = require('../../../utils/table-rows');
 
 let strapi;
 let rq;
@@ -189,17 +190,21 @@ const morphJoinInfo = () => {
 // truth that exposes phantom rows a populated read would hide.
 const countJoinRows = async (entryId, field, typeUid = SINGLE_UID) => {
   const { tableName, idColumn, typeColumn } = morphJoinInfo();
-  const rows = await strapi.db
-    .getConnection(tableName)
-    .where({ [idColumn]: entryId, [typeColumn]: typeUid, field });
+  const rows = await selectRows(strapi.db, tableName, {
+    [idColumn]: entryId,
+    [typeColumn]: typeUid,
+    field,
+  });
   return rows.length;
 };
 
 const countGalleryRows = async (entryId) => {
   const { tableName, idColumn, typeColumn } = morphJoinInfo();
-  const rows = await strapi.db
-    .getConnection(tableName)
-    .where({ [idColumn]: entryId, [typeColumn]: MULTIPLE_UID, field: 'gallery' });
+  const rows = await selectRows(strapi.db, tableName, {
+    [idColumn]: entryId,
+    [typeColumn]: MULTIPLE_UID,
+    field: 'gallery',
+  });
   return rows.length;
 };
 
@@ -685,7 +690,7 @@ describe('media connect/disconnect delta payloads', () => {
     const countLinks = async (attributeName, entryId) => {
       const attribute = strapi.db.metadata.get(HOLDER_UID).attributes[attributeName];
       const { joinTable } = attribute;
-      const rows = await strapi.db.getConnection(joinTable.name).where({
+      const rows = await selectRows(strapi.db, joinTable.name, {
         [joinTable.joinColumn.name]: entryId,
       });
       return rows.length;
@@ -786,7 +791,7 @@ describe('media connect/disconnect delta payloads', () => {
     // from metadata so physical names stay dialect-agnostic.
     const countMorphRows = async (holderId) => {
       const { joinTable } = strapi.db.metadata.get(MORPH_TARGET_UID).attributes.holder;
-      const rows = await strapi.db.getConnection(joinTable.name).where({
+      const rows = await selectRows(strapi.db, joinTable.name, {
         [joinTable.morphColumn.idColumn.name]: holderId,
         [joinTable.morphColumn.typeColumn.name]: MORPH_HOLDER_UID,
       });
@@ -988,15 +993,17 @@ describe('media connect/disconnect delta payloads', () => {
     const seedDuplicateCover = async () => {
       const entry = await createWithCover();
       const { tableName, joinColumn, idColumn, typeColumn } = morphJoinInfo();
-      const [current] = await strapi.db
-        .getConnection(tableName)
-        .where({ [idColumn]: entry.id, [typeColumn]: SINGLE_UID, field: 'cover' });
+      const [current] = await selectRows(strapi.db, tableName, {
+        [idColumn]: entry.id,
+        [typeColumn]: SINGLE_UID,
+        field: 'cover',
+      });
 
       const duplicate = { ...current };
       delete duplicate.id;
       duplicate[joinColumn] = fileC;
       duplicate.order = Number(current.order) + 1;
-      await strapi.db.getConnection(tableName).insert(duplicate);
+      await insertRows(strapi.db, tableName, duplicate);
 
       expect(await countJoinRows(entry.id, 'cover')).toBe(2);
       expect((await readCover(entry.documentId)).id).toBe(fileA);

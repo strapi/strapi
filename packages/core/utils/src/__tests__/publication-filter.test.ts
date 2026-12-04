@@ -76,8 +76,8 @@ describe('buildPublicationFilterWhere', () => {
     options: { draftAndPublish: true },
   } as Model;
 
-  /** Not used when columnName throws first; satisfies knex param type. */
-  const knexStub = {} as any;
+  /** Not used when columnName throws first. */
+  const sqlStub = {} as any;
 
   it('throws ApplicationError when a required attribute is missing from metadata', () => {
     const meta = {
@@ -88,10 +88,10 @@ describe('buildPublicationFilterWhere', () => {
     };
 
     expect(() =>
-      buildPublicationFilterWhere(knexStub, meta, draftPublishModel, 'never-published', 'draft')
+      buildPublicationFilterWhere(sqlStub, meta, draftPublishModel, 'never-published', 'draft')
     ).toThrow(ApplicationError);
     expect(() =>
-      buildPublicationFilterWhere(knexStub, meta, draftPublishModel, 'never-published', 'draft')
+      buildPublicationFilterWhere(sqlStub, meta, draftPublishModel, 'never-published', 'draft')
     ).toThrow(/attribute 'documentId' is missing from metadata/);
   });
 
@@ -107,10 +107,10 @@ describe('buildPublicationFilterWhere', () => {
     };
 
     expect(() =>
-      buildPublicationFilterWhere(knexStub, meta, draftPublishModel, 'never-published', 'draft')
+      buildPublicationFilterWhere(sqlStub, meta, draftPublishModel, 'never-published', 'draft')
     ).toThrow(ApplicationError);
     expect(() =>
-      buildPublicationFilterWhere(knexStub, meta, draftPublishModel, 'never-published', 'draft')
+      buildPublicationFilterWhere(sqlStub, meta, draftPublishModel, 'never-published', 'draft')
     ).toThrow(/attribute 'id' on table 'articles' has no resolved columnName/);
   });
 });

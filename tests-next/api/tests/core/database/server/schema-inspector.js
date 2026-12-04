@@ -1,5 +1,7 @@
 'use strict';
 
+const { sql } = require('@strapi/database');
+
 const ARTICLE_UID = 'api::inspector-article.inspector-article';
 const CATEGORY_UID = 'api::inspector-category.inspector-category';
 
@@ -31,29 +33,29 @@ module.exports = {
 
     /** Creates two tables with a composite foreign key, inspects them, and drops them. */
     async compositeForeignKeys({ strapi }) {
-      const knex = strapi.db.connection;
+      const { db } = strapi;
       const parent = 'inspector_composite_parent';
       const child = 'inspector_composite_child';
+      const id = (name) => sql.identifier(name);
 
-      await knex.schema.dropTableIfExists(child);
-      await knex.schema.dropTableIfExists(parent);
+      const dropTables = async () => {
+        await db.execute(sql`drop table if exists ${db.table(child)}`);
+        await db.execute(sql`drop table if exists ${db.table(parent)}`);
+      };
+
+      await dropTables();
 
       try {
-        await knex.schema.createTable(parent, (t) => {
-          t.integer('a').notNullable();
-          t.integer('b').notNullable();
-          t.primary(['a', 'b']);
-        });
-        await knex.schema.createTable(child, (t) => {
-          t.integer('pa').notNullable();
-          t.integer('pb').notNullable();
-          t.foreign(['pa', 'pb']).references(['a', 'b']).inTable(parent);
-        });
+        await db.execute(
+          sql`create table ${db.table(parent)} (${id('a')} integer not null, ${id('b')} integer not null, primary key (${id('a')}, ${id('b')}))`
+        );
+        await db.execute(
+          sql`create table ${db.table(child)} (${id('pa')} integer not null, ${id('pb')} integer not null, constraint ${id(`${child}_pa_pb_foreign`)} foreign key (${id('pa')}, ${id('pb')}) references ${db.table(parent)} (${id('a')}, ${id('b')}))`
+        );
 
         return { parent, fks: await inspector(strapi).getForeignKeys(child) };
       } finally {
-        await knex.schema.dropTableIfExists(child);
-        await knex.schema.dropTableIfExists(parent);
+        await dropTables();
       }
     },
   },

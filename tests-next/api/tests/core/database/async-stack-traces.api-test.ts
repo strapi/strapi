@@ -19,8 +19,12 @@ import {
 
 interface Captured {
   name: string;
+  message: string;
   stack: string;
 }
+
+/** The pool's acquire timeout: an `AcquireTimeoutError` on every database */
+const ACQUIRE_TIMEOUT = /Unable to acquire a connection: timed out/;
 
 describe('Async stack traces on the query path', () => {
   let ctx: TestApp;
@@ -70,7 +74,7 @@ describe('Async stack traces on the query path', () => {
     const captured = await run<Captured | null>('captured');
 
     expect(res.status).toBe(500);
-    expect(captured?.name).toBe('KnexTimeoutError');
+    expect(captured?.message).toMatch(ACQUIRE_TIMEOUT);
     expect(captured?.stack).toMatch(/services[\\/]document-service[\\/]/);
     expect(captured?.stack).toMatch(/middlewares[\\/]middleware-manager/);
     expect(captured?.stack).toMatch(/document-service[\\/]common/);
@@ -81,7 +85,7 @@ describe('Async stack traces on the query path', () => {
   test('a direct query that times out reports the entity repository and its caller', async () => {
     const error = await run<Captured>('directQueryTimeout');
 
-    expect(error.name).toBe('KnexTimeoutError');
+    expect(error.message).toMatch(ACQUIRE_TIMEOUT);
     expect(error.stack).toMatch(/entity-manager[\\/]entity-repository/);
     expect(error.stack).toContain('queryFromTestCode');
   });

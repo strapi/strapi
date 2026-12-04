@@ -1,15 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import knex from 'knex';
-import type { Knex } from 'knex';
-import { createEntityManager } from '../../entity-manager';
-import { createMetadata } from '../../metadata';
+import os from 'node:os';
 import createQueryBuilder from '../query-builder';
-import { createScopeRegistry } from '../scopes';
 import type { QueryScope } from '../scopes';
-import type { Database } from '../..';
+import { Database } from '../..';
+import type { Executor } from '../../connection';
 import type { Model } from '../../types';
 import { metadataToSchema } from '../../schema/schema';
+import { createTestSql } from '../../__tests__/sql.test.utils';
 
 const ARTICLE = 'api::article.article';
 const CATEGORY = 'api::category.category';
@@ -54,100 +52,93 @@ const hideDeleted: QueryScope = {
   where: ({ uid }) => (MODEL_UIDS.has(uid) ? { deleted_at: null } : null),
 };
 
-const setup = async (connection: Knex) => {
-  const metadata = createMetadata(models as unknown as Model[]);
+const silentLogger = { info() {}, warn() {}, error() {}, debug() {} };
+
+/**
+ * A real SQLite database. Every statement it runs is recorded in `sqls`, without its bindings.
+ */
+const setup = async (sqls: string[]) => {
+  const db = new Database({
+    connection: {
+      client: 'sqlite',
+      connection: { filename: ':memory:' },
+      // A query that misses an open transaction waits for the one connection: fail fast
+      acquireConnectionTimeout: 1000,
+      debug: true,
+    },
+    settings: { migrations: { dir: os.tmpdir() } },
+    logger: {
+      ...silentLogger,
+      // the connection logs each statement as `<sql> <JSON bindings>`
+      debug(message) {
+        const text = String(message);
+        sqls.push(text.slice(0, text.lastIndexOf(' [')));
+      },
+    },
+  });
+
+  db.metadata.loadModels(models as unknown as Model[]);
   const modelTables = new Set(models.map((model) => model.tableName));
+  const testSql = createTestSql(db);
 
-  for (const table of metadataToSchema(metadata).tables) {
-    await connection.schema.createTable(table.name, (t) => {
-      for (const { type, name } of table.columns) {
-        // These models only map to these Knex column methods, none with args
-        t[type as 'increments' | 'string' | 'integer' | 'double'](name);
-      }
-
-      if (modelTables.has(table.name)) {
-        t.string('deleted_at');
-      }
-    });
+  for (const table of metadataToSchema(db.metadata).tables) {
+    await testSql.createTable(table.name, [
+      ...table.columns,
+      ...(modelTables.has(table.name) ? [['deleted_at', 'string'] as [string, string]] : []),
+    ]);
   }
 
   const hidden = { deleted_at: '2026-01-01' };
-  await connection('categories').insert([{ name: 'News' }, { name: 'Old', ...hidden }]);
-  await connection('tags').insert([{ name: 'red' }, { name: 'yellow', ...hidden }]);
-  await connection('articles').insert([
+  await testSql.insert('categories', [{ name: 'News' }, { name: 'Old', ...hidden }]);
+  await testSql.insert('tags', [{ name: 'red' }, { name: 'yellow', ...hidden }]);
+  await testSql.insert('articles', [
     { title: 'A1', views: 0 },
     { title: 'A2', views: 0, section_id: 2 },
     { title: 'A3', views: 0, ...hidden },
   ]);
-  await connection('comments').insert([
-    { body: 'c1', target_id: 1, target_type: ARTICLE, ...hidden },
-  ]);
-  await connection('articles_category_lnk').insert([
+  await testSql.insert('comments', [{ body: 'c1', target_id: 1, target_type: ARTICLE, ...hidden }]);
+  await testSql.insert('articles_category_lnk', [
     { article_id: 1, category_id: 1 },
     { article_id: 2, category_id: 2 },
   ]);
-  await connection('articles_tags_lnk').insert([
+  await testSql.insert('articles_tags_lnk', [
     { article_id: 1, tag_id: 1 },
     { article_id: 1, tag_id: 2 },
     { article_id: 2, tag_id: 2 },
   ]);
-  await connection('articles_targets_mph').insert([
+  await testSql.insert('articles_targets_mph', [
     { article_id: 1, targets_id: 1, targets_type: CATEGORY, field: 'articles' },
     { article_id: 1, targets_id: 2, targets_type: CATEGORY, field: 'articles' },
     { article_id: 3, targets_id: 1, targets_type: CATEGORY, field: 'articles' },
   ]);
 
-  // Stub with only the members the entity manager uses
-  const db = {
-    connection,
-    metadata,
-    config: { settings: {} },
-    unstable_scopes: createScopeRegistry(),
-    getConnection: (table?: string) => (table ? connection(table) : connection),
-    dialect: {
-      client: 'sqlite',
-      useReturning: () => false,
-      transformErrors(e: Error) {
-        throw e;
-      },
-    },
-    lifecycles: {
-      run: jest.fn(async () => undefined),
-    },
-  } as unknown as Database;
-
-  db.entityManager = createEntityManager(db);
   return db;
 };
 
+const pluck = async <T>(executor: Executor, column: string, text: string) =>
+  (await executor.execute<Record<string, T>>(text)).rows.map((row) => row[column]);
+
 describe('query scopes', () => {
-  let connection: Knex;
   let db: Database;
   let em: Database['entityManager'];
   let sqls: string[];
 
   const titles = (rows: { title: string }[]) => rows.map((row) => row.title);
-  const storedTitles = () => connection('articles').orderBy('id').pluck('title');
+  const storedTitles = () =>
+    pluck<string>(db.connection, 'title', 'select title from articles order by id');
   const qb = (uid = ARTICLE) => em.createQueryBuilder(uid);
   const data = { title: 'changed' };
   const inNews = { category: { name: 'News' } };
 
   beforeEach(async () => {
-    connection = knex({
-      client: 'better-sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true,
-      // A query that misses an open transaction waits for the one connection: fail fast
-      acquireConnectionTimeout: 1000,
-    });
-    db = await setup(connection);
-    em = db.entityManager;
     sqls = [];
-    connection.on('query', ({ sql }) => sqls.push(sql));
+    db = await setup(sqls);
+    em = db.entityManager;
+    sqls.length = 0;
   });
 
   afterEach(async () => {
-    await connection.destroy();
+    await db.destroy();
   });
 
   it.each<[string, () => unknown, string[]]>([
@@ -178,7 +169,7 @@ describe('query scopes', () => {
     [
       'a truncate',
       () => {
-        createQueryBuilder(ARTICLE, db, { type: 'truncate' }).getKnexQuery();
+        createQueryBuilder(ARTICLE, db, { type: 'truncate' }).getStatement();
       },
       [],
     ],
@@ -289,10 +280,7 @@ describe('query scopes', () => {
     (where) => {
       let compiled: 'where' | 'none' | 'error' = 'error';
       try {
-        const { sql } = createQueryBuilder(ARTICLE, db, { scoped: false })
-          .where(where)
-          .getKnexQuery()
-          .toSQL();
+        const { sql } = createQueryBuilder(ARTICLE, db, { scoped: false }).where(where).toSQL();
         compiled = sql.includes(' where ') ? 'where' : 'none';
       } catch {
         // A condition that does not compile fails closed, so the guard may let it through
@@ -330,37 +318,37 @@ describe('query scopes', () => {
         'findMany',
         async () => titles(await em.findMany(ARTICLE, {})),
         ['A1', 'A2'],
-        'select `t0`.* from `articles` as `t0` where (`t0`.`deleted_at` is null)',
+        'select "t0".* from "articles" as "t0" where "t0"."deleted_at" is null',
       ],
       [
         'count',
         () => em.count(ARTICLE, {}),
         2,
-        'select count(`t0`.`id`) as `count` from `articles` as `t0` where (`t0`.`deleted_at` is null) limit ?',
+        'select count("t0"."id") as "count" from "articles" as "t0" where "t0"."deleted_at" is null limit 1',
       ],
       [
         'updateMany',
         () => em.updateMany(ARTICLE, { where: {}, data }),
         { count: 2 },
-        'update `articles` set `title` = ? where (`deleted_at` is null)',
+        'update "articles" set "title" = ? where "deleted_at" is null',
       ],
       [
         'deleteMany',
         () => em.deleteMany(ARTICLE, { where: {} }),
         { count: 2 },
-        'delete from `articles` where (`deleted_at` is null)',
+        'delete from "articles" where "deleted_at" is null',
       ],
       [
         'a lone increment',
         () => qb().increment('views').execute(),
         2,
-        'update `articles` set `views` = `views` + ? where (`deleted_at` is null)',
+        'update "articles" set "views" = "views" + ? where "deleted_at" is null',
       ],
       [
         'a lone decrement',
         () => qb().decrement('views').execute(),
         2,
-        'update `articles` set `views` = `views` - ? where (`deleted_at` is null)',
+        'update "articles" set "views" = "views" - ? where "deleted_at" is null',
       ],
     ])('scopes %s on the main table with no join', async (_, run, result, sql) => {
       expect(await run()).toEqual(result);
@@ -372,22 +360,22 @@ describe('query scopes', () => {
         'a join table',
         ARTICLE,
         { category: { name: 'Old' } },
-        'select distinct `t0`.* from `articles` as `t0` ' +
-          'left join `articles_category_lnk` as `t1` on `t0`.`id` = `t1`.`article_id` ' +
-          'and exists (select 1 from `categories` as `t3` where (`t3`.`id` = `t1`.`category_id` and `t3`.`deleted_at` is null)) ' +
-          'left join `categories` as `t2` on `t1`.`category_id` = `t2`.`id` ' +
-          'where (`t2`.`name` = ? and `t0`.`deleted_at` is null)',
+        'select distinct "t0".* from "articles" as "t0" ' +
+          'left join "articles_category_lnk" as "t1" on "t0"."id" = "t1"."article_id" ' +
+          'and exists (select 1 from "categories" as "t3" where ("t3"."id" = "t1"."category_id" and "t3"."deleted_at" is null)) ' +
+          'left join "categories" as "t2" on "t1"."category_id" = "t2"."id" ' +
+          'where ("t2"."name" = ? and "t0"."deleted_at" is null)',
       ],
       [
         'a morph join table',
         CATEGORY,
         { articles: { title: 'A3' } },
-        'select distinct `t0`.* from `categories` as `t0` ' +
-          'left join `articles_targets_mph` as `t1` on `t0`.`id` = `t1`.`targets_id` ' +
-          'and `t1`.`targets_type` = ? and `t1`.`field` = ? ' +
-          'and exists (select 1 from `articles` as `t3` where (`t3`.`id` = `t1`.`article_id` and `t3`.`deleted_at` is null)) ' +
-          'left join `articles` as `t2` on `t1`.`article_id` = `t2`.`id` ' +
-          'where (`t2`.`title` = ? and `t0`.`deleted_at` is null)',
+        'select distinct "t0".* from "categories" as "t0" ' +
+          'left join "articles_targets_mph" as "t1" on "t0"."id" = "t1"."targets_id" ' +
+          'and "t1"."targets_type" = ? and "t1"."field" = ? ' +
+          'and exists (select 1 from "articles" as "t3" where ("t3"."id" = "t1"."article_id" and "t3"."deleted_at" is null)) ' +
+          'left join "articles" as "t2" on "t1"."article_id" = "t2"."id" ' +
+          'where ("t2"."title" = ? and "t0"."deleted_at" is null)',
       ],
     ])('scopes the links of %s on the inverse join column', async (_, uid, where, sql) => {
       expect(await em.findMany(uid, { where })).toEqual([]);
@@ -410,7 +398,8 @@ describe('query scopes', () => {
     ])('reads a hidden target as null in a sort on %s', async (_, orderBy, expected) => {
       expect(titles(await em.findMany(ARTICLE, { orderBy }))).toEqual(expected);
       // Aliases come after the join scope, so none repeats a subquery alias
-      const aliases = sqls[0].match(/ as `t\d+`/g) ?? [];
+      const aliases = sqls[0].match(/ as "t\d+"/g) ?? [];
+      expect(aliases.length).toBeGreaterThan(1);
       expect(aliases).toHaveLength(new Set(aliases).size);
     });
 
@@ -440,8 +429,9 @@ describe('query scopes', () => {
 
     it('writes through a visible join row and skips a hidden article on the same row', async () => {
       // A4 is hidden and in News, like A1
-      await connection('articles').insert({ title: 'A4', views: 0, deleted_at: '2026-01-01' });
-      await connection(LINKS).insert({ article_id: 4, category_id: 1 });
+      const testSql = createTestSql(db);
+      await testSql.insert('articles', { title: 'A4', views: 0, deleted_at: '2026-01-01' });
+      await testSql.insert(LINKS, { article_id: 4, category_id: 1 });
 
       await em.updateMany(ARTICLE, { where: inNews, data });
       expect(await storedTitles()).toEqual(['changed', 'A2', 'A3', 'A4']);
@@ -462,7 +452,7 @@ describe('query scopes', () => {
       // The scoped join stays in the nested select, so MySQL does not raise error 1093
       writes.forEach((sql) =>
         expect(sql).toMatch(
-          /from \(select distinct `t0`\.`id` from `articles` as `t0` .*and exists \(select 1 from `categories` as `t3` where \(`t3`\.`id` = `t1`\.`category_id` and `t3`\.`deleted_at` is null\)\).* and `t0`\.`deleted_at` is null\)\) as `subQuery`\)$/
+          /from \(select distinct "t0"\."id" from "articles" as "t0" .*and exists \(select 1 from "categories" as "t3" where \("t3"\."id" = "t1"\."category_id" and "t3"\."deleted_at" is null\)\).* and "t0"\."deleted_at" is null\)\) as "subQuery"\)$/
         )
       );
     });
@@ -484,7 +474,8 @@ describe('query scopes', () => {
 
   // A relation filter sends update and delete through the nested select of runSubQuery
   describe('with a relation filter and the test scope', () => {
-    const storedRows = () => connection('articles').orderBy('id').select('title', 'views');
+    const storedRows = async () =>
+      (await db.connection.execute('select title, views from articles order by id')).rows;
     const qb = () => em.createQueryBuilder(ARTICLE).where(inNews);
 
     beforeEach(() => {
@@ -492,8 +483,8 @@ describe('query scopes', () => {
     });
 
     it('runs update and delete in the explicit transaction', async () => {
-      const trx = await connection.transaction();
-      const trxTitles = () => trx('articles').orderBy('id').pluck('title');
+      const trx = await db.connection.transaction();
+      const trxTitles = () => pluck<string>(trx, 'title', 'select title from articles order by id');
 
       await qb().transacting(trx).update(data).execute();
       expect(await trxTitles()).toEqual(['changed', 'A2', 'A3']);
@@ -511,7 +502,7 @@ describe('query scopes', () => {
       await build().execute();
 
       expect(sqls).toHaveLength(1);
-      expect(sqls[0]).toMatch(/^update .* where `id` in \(select `id` from \(select distinct /);
+      expect(sqls[0]).toMatch(/^update .* where "id" in \(select "id" from \(select distinct /);
       expect(await storedRows()).toEqual([
         { title, views },
         { title: 'A2', views: 0 },

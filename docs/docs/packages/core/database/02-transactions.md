@@ -31,7 +31,7 @@ After the transaction handler is executed, the transaction is committed if all o
 
 `db.destroy()` waits up to 10 seconds for hooks that belong to that database, then closes the connection pool. Hooks still running at the deadline are left running. Another database in the same process does not wait for them.
 
-Knex resolves `commit()` even when the database rejects `COMMIT`. The rejection is on the transactor's `executionPromise`. `onCommit` still runs once in that case, and `strapi.db.transaction` still resolves. The savepoint path reads this error from `executionPromise` and the transactor's `query-error` event.
+When the database rejects `COMMIT`, `strapi.db.transaction` rejects with that error and the `onCommit` callbacks do not run. The connection is closed rather than returned to the pool, since the state of its transaction is unknown.
 
 :::note
 Every `strapi.db.query` operation performed in a transaction block will implicitly use the transaction.
@@ -43,7 +43,7 @@ The handler function receives an object with the following properties:
 
 | Property     | Description                                                                                 |
 | ------------ | ------------------------------------------------------------------------------------------- |
-| `trx`        | The transaction object. It can be used to perform knex queries within the transaction.      |
+| `trx`        | The `Transaction` object. Run SQL in the transaction with `trx.execute()` or `trx.drizzle`. |
 | `commit`     | Function to commit the transaction.                                                         |
 | `rollback`   | Function to rollback the transaction.                                                       |
 | `onCommit`   | Function to register a callback that will be executed after the transaction is committed.   |
@@ -78,7 +78,7 @@ Two limits apply:
 
 To undo only part of a transaction, run it in `strapi.db.savepoint`. If the callback throws, its writes are rolled back, the `onCommit` callbacks registered inside it are dropped (its `onRollback` callbacks run), and the error is rethrown; the transaction stays usable, on Postgres also after a database error. Those `onRollback` callbacks run one after another. A callback that throws replaces the error `savepoint` rethrows, and the callbacks after it do not run. On MySQL, a deadlock rolls back the whole transaction, not just the savepoint. If it resolves, its writes and callbacks join the transaction. It throws outside a transaction.
 
-If the database rejects releasing the savepoint or rolling back to it, typically because it already rolled back the whole transaction (a MySQL deadlock, or a lock wait timeout with `innodb_rollback_on_timeout`), `savepoint` throws a `SavepointError` (`errors.SavepointError` from `@strapi/database`), after running the savepoint's `onRollback` callbacks. Its `cause` is the database's error, and `details.error` what the callback threw, if it threw. Knex itself resolves a savepoint's `commit()`/`rollback()` in that case: only the transactor's `executionPromise` rejects, and on MySQL not even that for a savepoint that no longer exists (`ER_SP_DOES_NOT_EXIST`), which knex takes for an implicit commit by DDL and only logs as `Transaction was implicitly committed`. `savepoint` reads the error from the transactor's `query-error` event instead. Without this, the caller would go on as if the savepoint had ended, on MySQL outside any transaction. Don't catch it to carry on: let the transaction fail with it.
+If the database rejects releasing the savepoint or rolling back to it, typically because it already rolled back the whole transaction (a MySQL deadlock, or a lock wait timeout with `innodb_rollback_on_timeout`), `savepoint` throws a `SavepointError` (`errors.SavepointError` from `@strapi/database`), after running the savepoint's `onRollback` callbacks. Its `cause` is the database's error, and `details.error` what the callback threw, if it threw. `RELEASE SAVEPOINT` and `ROLLBACK TO SAVEPOINT` run as plain statements on the transaction's connection, so their errors reach `savepoint` directly. Without the `SavepointError`, the caller would go on as if the savepoint had ended, on MySQL outside any transaction. Don't catch it to carry on: let the transaction fail with it.
 
 ```js
 await strapi.db.transaction(async () => {
@@ -114,15 +114,25 @@ await strapi.db.transaction(async ({ onCommit, onRollback }) => {
 });
 ```
 
-### Using knex queries
+### Using SQL and Drizzle queries
 
-Transactions can also be used with knex queries, but in those cases `.transacting(trx)` must be explicitly called.
+`strapi.db.execute()` and `strapi.db.drizzle` use the transaction of the async context, like `strapi.db.query`. Inside a transaction you can also run statements on `trx` itself:
 
 ```js
-await strapi.db.transaction(async ({ trx, rollback, commit }) => {
-  await knex('users').where('id', 1).update({ name: 'foo' }).transacting(trx);
+const { sql } = require('@strapi/database');
+
+await strapi.db.transaction(async ({ trx }) => {
+  await trx.execute(
+    sql`update ${strapi.db.table('users')} set ${sql.identifier('name')} = ${'foo'} where id = ${1}`
+  );
+
+  // Drizzle's query builder, on the transaction's connection
+  const { users } = strapi.db.tables;
+  await trx.drizzle.select().from(users);
 });
 ```
+
+The Strapi query builder takes the transaction with `.transacting(trx)`. See [Connection and SQL](./06-connection.md).
 
 ## When to use transactions
 

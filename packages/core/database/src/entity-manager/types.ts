@@ -1,4 +1,4 @@
-import type { Knex } from 'knex';
+import type { Transaction } from '../connection';
 import type { CountResult, ID } from '../types';
 import { QueryBuilder } from '../query/query-builder';
 
@@ -93,19 +93,19 @@ export interface EntityManager {
     uid: string,
     id: ID,
     data: any,
-    options?: { transaction?: Knex.Transaction }
+    options?: { transaction?: Transaction }
   ): Promise<any>;
   updateRelations(
     uid: string,
     id: ID,
     data: any,
-    options?: { transaction?: Knex.Transaction }
+    options?: { transaction?: Transaction }
   ): Promise<any>;
-  deleteRelations(uid: string, id: ID, options?: { transaction?: Knex.Transaction }): Promise<void>;
+  deleteRelations(uid: string, id: ID, options?: { transaction?: Transaction }): Promise<void>;
   deleteManyRelations(
     uid: string,
     ids: ID[],
-    options?: { transaction?: Knex.Transaction }
+    options?: { transaction?: Transaction }
   ): Promise<void>;
   insertJoinTableRows(
     joinTableName: string,

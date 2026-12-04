@@ -1,13 +1,54 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest';
-import type { Database } from '@strapi/database';
-import { createConnection } from '@strapi/database/src/connection';
+import { Database, sql } from '@strapi/database';
 import { createLocalizationService } from '../../services/localization';
+import { equals, insertStatement, type Row, type SQL } from '../../utils/sql';
 
 import { discardDocumentDrafts } from '../database/5.0.0-discard-drafts';
 
 const ARTICLE_UID = 'api::article.article';
 const TAG_UID = 'api::tag.tag';
 const JOIN_TABLE = 'tags_articles_links';
+
+// the sqlite dialect resolves the filename to a path, so ':memory:' would become a file on disk
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-discard-drafts-'));
+
+const database = new Database({
+  connection: {
+    client: 'sqlite',
+    connection: { filename: path.join(tmpDir, 'migration.db') },
+  },
+  settings: {
+    runMigrations: false,
+    migrations: { dir: path.join(tmpDir, 'migrations') },
+  },
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+});
+
+const selectRows = async (query: SQL): Promise<Row[]> => (await database.execute(query)).rows;
+
+const selectFirst = async (tableName: string, where: SQL) => {
+  const [row] = await selectRows(
+    sql`select * from ${database.table(tableName)} where ${where} limit 1`
+  );
+  return row;
+};
+
+const insertRows = (tableName: string, rows: Row | Row[]) =>
+  database.execute(insertStatement(database, tableName, Array.isArray(rows) ? rows : [rows]));
+
+const deleteRows = (tableName: string) =>
+  database.execute(sql`delete from ${database.table(tableName)}`);
+
+const isNull = (column: string) => sql`${sql.identifier(column)} is null`;
+const isNotNull = (column: string) => sql`${sql.identifier(column)} is not null`;
+
+/** The real sqlite database, with the metadata of the test models */
+const withMetadata = (metadata: Record<string, unknown>): Database =>
+  Object.assign(Object.create(database), { metadata }) as Database;
 
 const i18nLocalizationsAttribute = {
   type: 'relation',
@@ -151,26 +192,21 @@ const buildMigrationDb = (
   const attributes = options.articleAttributes ?? articleAttributes;
   const meta = { ...articleMeta, attributes };
 
-  return {
-    metadata: {
-      get(uid: string) {
-        if (uid === ARTICLE_UID) {
-          return meta;
-        }
-        if (options.includeTags && uid === TAG_UID) {
-          return tagMeta;
-        }
-        if (uid === 'admin::user') {
-          return adminUserMeta;
-        }
-        return null;
-      },
-      values: () => (options.includeTags ? [meta, tagMeta] : [meta]),
+  return withMetadata({
+    get(uid: string) {
+      if (uid === ARTICLE_UID) {
+        return meta;
+      }
+      if (options.includeTags && uid === TAG_UID) {
+        return tagMeta;
+      }
+      if (uid === 'admin::user') {
+        return adminUserMeta;
+      }
+      return null;
     },
-    dialect: {
-      getBatchInsertSize: () => 500,
-    },
-  } as unknown as Database;
+    values: () => (options.includeTags ? [meta, tagMeta] : [meta]),
+  });
 };
 
 const setupStrapi = (
@@ -232,26 +268,21 @@ const buildArticleOwnsTagsMigrationDb = (): Database => {
   const articleMetaOwns = { ...articleMeta, attributes: articleOwnsTagsAttributes };
   const tagMetaMapped = { ...tagMeta, attributes: tagMappedByAttributes };
 
-  return {
-    metadata: {
-      get(uid: string) {
-        if (uid === ARTICLE_UID) {
-          return articleMetaOwns;
-        }
-        if (uid === TAG_UID) {
-          return tagMetaMapped;
-        }
-        if (uid === 'admin::user') {
-          return adminUserMeta;
-        }
-        return null;
-      },
-      values: () => [articleMetaOwns, tagMetaMapped],
+  return withMetadata({
+    get(uid: string) {
+      if (uid === ARTICLE_UID) {
+        return articleMetaOwns;
+      }
+      if (uid === TAG_UID) {
+        return tagMetaMapped;
+      }
+      if (uid === 'admin::user') {
+        return adminUserMeta;
+      }
+      return null;
     },
-    dialect: {
-      getBatchInsertSize: () => 500,
-    },
-  } as unknown as Database;
+    values: () => [articleMetaOwns, tagMetaMapped],
+  });
 };
 
 const setupArticleOwnsTagsStrapi = (db: Database) => {
@@ -300,54 +331,53 @@ const setupArticleOwnsTagsStrapi = (db: Database) => {
   } as any;
 };
 
-type KnexConnection = ReturnType<typeof createConnection>;
-
-const runDiscardDraftsMigration = async (knexConnection: KnexConnection, db: Database) => {
-  await knexConnection.transaction(async (trx) => {
+const runDiscardDraftsMigration = async (db: Database) => {
+  await database.transaction(async ({ trx }) => {
     await discardDocumentDrafts.up(trx, db);
   });
 };
 
-const getDraftArticleTagOrder = async (knexConnection: KnexConnection) => {
-  const draftArticle = await knexConnection('articles').whereNull('published_at').first();
+const getArticleTagOrder = (articleId: unknown) =>
+  selectRows(
+    sql`select ${sql.identifier('tag_id')}, ${sql.identifier('article_order')} from ${database.table(
+      JOIN_TABLE
+    )} where ${equals({ article_id: articleId })} order by ${sql.identifier('article_order')} asc`
+  );
 
-  return knexConnection(JOIN_TABLE)
-    .where({ article_id: draftArticle.id })
-    .orderBy('article_order', 'asc')
-    .select('tag_id', 'article_order');
+const getDraftArticleTagOrder = async () => {
+  const draftArticle = await selectFirst('articles', isNull('published_at'));
+
+  return getArticleTagOrder(draftArticle.id);
 };
 
 describe('5.0.0-discard-drafts migration', () => {
-  const knexConnection = createConnection({
-    client: 'sqlite',
-    connection: { filename: ':memory:' },
-    useNullAsDefault: true,
-  });
-
   beforeAll(async () => {
-    await knexConnection.schema.createTable('articles', (table) => {
-      table.increments('id');
-      table.string('document_id');
-      table.string('title');
-      table.bigInteger('published_at');
-      table.string('locale');
-      table.bigInteger('created_at');
-      table.bigInteger('updated_at');
-      table.integer('created_by_id');
-      table.integer('updated_by_id');
-    });
+    await database.execute(
+      `create table articles (
+        id integer primary key autoincrement not null,
+        document_id varchar(255),
+        title varchar(255),
+        published_at bigint,
+        locale varchar(255),
+        created_at bigint,
+        updated_at bigint,
+        created_by_id integer,
+        updated_by_id integer
+      )`
+    );
 
     setupStrapi(buildMigrationDb());
   });
 
   afterAll(async () => {
-    await knexConnection.destroy();
+    await database.destroy();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   describe('copyPublishedEntriesToDraft', () => {
     beforeEach(async () => {
-      await knexConnection('articles').delete();
-      await knexConnection('articles').insert({
+      await deleteRows('articles');
+      await insertRows('articles', {
         id: 1,
         document_id: 'doc1',
         title: 'test1',
@@ -363,12 +393,10 @@ describe('5.0.0-discard-drafts migration', () => {
       const db = buildMigrationDb({ articleAttributes: articleAttributesBase });
       setupStrapi(db, { articleAttributes: articleAttributesBase });
 
-      await knexConnection.transaction(async (trx) => {
-        await discardDocumentDrafts.up(trx, db);
-      });
+      await runDiscardDraftsMigration(db);
 
-      const published = await knexConnection('articles').whereNotNull('published_at').first();
-      const draft = await knexConnection('articles').whereNull('published_at').first();
+      const published = await selectFirst('articles', isNotNull('published_at'));
+      const draft = await selectFirst('articles', isNull('published_at'));
 
       expect(published?.created_by_id).toBe(1);
       expect(published?.updated_by_id).toBe(1);
@@ -380,27 +408,31 @@ describe('5.0.0-discard-drafts migration', () => {
 
   describe('relation order when non-DP entries relate to DP entries', () => {
     beforeAll(async () => {
-      await knexConnection.schema.createTable('tags', (table) => {
-        table.increments('id');
-        table.string('document_id');
-        table.string('name');
-      });
+      await database.execute(
+        `create table tags (
+          id integer primary key autoincrement not null,
+          document_id varchar(255),
+          name varchar(255)
+        )`
+      );
 
-      await knexConnection.schema.createTable(JOIN_TABLE, (table) => {
-        table.increments('id');
-        table.integer('tag_id');
-        table.integer('article_id');
-        table.float('tag_order');
-        table.float('article_order');
-      });
+      await database.execute(
+        `create table ${JOIN_TABLE} (
+          id integer primary key autoincrement not null,
+          tag_id integer,
+          article_id integer,
+          tag_order float,
+          article_order float
+        )`
+      );
     });
 
     beforeEach(async () => {
-      await knexConnection(JOIN_TABLE).delete();
-      await knexConnection('tags').delete();
-      await knexConnection('articles').delete();
+      await deleteRows(JOIN_TABLE);
+      await deleteRows('tags');
+      await deleteRows('articles');
 
-      await knexConnection('articles').insert({
+      await insertRows('articles', {
         id: 1,
         document_id: 'doc1',
         title: 'published article',
@@ -409,14 +441,14 @@ describe('5.0.0-discard-drafts migration', () => {
         updated_at: 1,
       });
 
-      await knexConnection('tags').insert([
+      await insertRows('tags', [
         { id: 10, document_id: 'tag-a', name: 'A' },
         { id: 20, document_id: 'tag-b', name: 'B' },
         { id: 30, document_id: 'tag-c', name: 'C' },
       ]);
 
       // Non-DP tags relate to published article in intentional order: B (20), C (30), A (10)
-      await knexConnection(JOIN_TABLE).insert([
+      await insertRows(JOIN_TABLE, [
         { tag_id: 10, article_id: 1, tag_order: 3, article_order: 3 },
         { tag_id: 20, article_id: 1, tag_order: 1, article_order: 1 },
         { tag_id: 30, article_id: 1, tag_order: 2, article_order: 2 },
@@ -427,14 +459,11 @@ describe('5.0.0-discard-drafts migration', () => {
       const db = buildMigrationDb({ includeTags: true });
       setupStrapi(db, { includeTags: true });
 
-      await runDiscardDraftsMigration(knexConnection, db);
+      await runDiscardDraftsMigration(db);
 
-      const publishedRelations = await knexConnection(JOIN_TABLE)
-        .where({ article_id: 1 })
-        .orderBy('article_order', 'asc')
-        .select('tag_id', 'article_order');
+      const publishedRelations = await getArticleTagOrder(1);
 
-      const draftRelations = await getDraftArticleTagOrder(knexConnection);
+      const draftRelations = await getDraftArticleTagOrder();
 
       expect(publishedRelations.map((row) => row.tag_id)).toEqual([20, 30, 10]);
       expect(draftRelations.map((row) => row.tag_id)).toEqual([20, 30, 10]);
@@ -442,9 +471,9 @@ describe('5.0.0-discard-drafts migration', () => {
     });
 
     it('preserves inverse relation order when only owner-side order was set in v4 (#24469)', async () => {
-      await knexConnection(JOIN_TABLE).delete();
+      await deleteRows(JOIN_TABLE);
       // v4 legacy rows: tag_order set from owner side, article_order null on inverse
-      await knexConnection(JOIN_TABLE).insert([
+      await insertRows(JOIN_TABLE, [
         { tag_id: 10, article_id: 1, tag_order: 3, article_order: null },
         { tag_id: 20, article_id: 1, tag_order: 1, article_order: null },
         { tag_id: 30, article_id: 1, tag_order: 2, article_order: null },
@@ -453,9 +482,9 @@ describe('5.0.0-discard-drafts migration', () => {
       const db = buildMigrationDb({ includeTags: true });
       setupStrapi(db, { includeTags: true });
 
-      await runDiscardDraftsMigration(knexConnection, db);
+      await runDiscardDraftsMigration(db);
 
-      const draftRelations = await getDraftArticleTagOrder(knexConnection);
+      const draftRelations = await getDraftArticleTagOrder();
 
       expect(draftRelations.map((row) => row.tag_id)).toEqual([20, 30, 10]);
     });
@@ -464,17 +493,17 @@ describe('5.0.0-discard-drafts migration', () => {
       const db = buildArticleOwnsTagsMigrationDb();
       setupArticleOwnsTagsStrapi(db);
 
-      await knexConnection(JOIN_TABLE).delete();
+      await deleteRows(JOIN_TABLE);
       // Article owns relation: article_order is source-side order (B, C, A)
-      await knexConnection(JOIN_TABLE).insert([
+      await insertRows(JOIN_TABLE, [
         { tag_id: 10, article_id: 1, article_order: 3, tag_order: 3 },
         { tag_id: 20, article_id: 1, article_order: 1, tag_order: 1 },
         { tag_id: 30, article_id: 1, article_order: 2, tag_order: 2 },
       ]);
 
-      await runDiscardDraftsMigration(knexConnection, db);
+      await runDiscardDraftsMigration(db);
 
-      const draftRelations = await getDraftArticleTagOrder(knexConnection);
+      const draftRelations = await getDraftArticleTagOrder();
 
       expect(draftRelations.map((row) => row.tag_id)).toEqual([20, 30, 10]);
     });
@@ -483,25 +512,25 @@ describe('5.0.0-discard-drafts migration', () => {
       const db = buildArticleOwnsTagsMigrationDb();
       setupArticleOwnsTagsStrapi(db);
 
-      await knexConnection(JOIN_TABLE).delete();
+      await deleteRows(JOIN_TABLE);
       // Article owns relation: tag_order set on inverse side, article_order null on source side
-      await knexConnection(JOIN_TABLE).insert([
+      await insertRows(JOIN_TABLE, [
         { tag_id: 10, article_id: 1, article_order: null, tag_order: 3 },
         { tag_id: 20, article_id: 1, article_order: null, tag_order: 1 },
         { tag_id: 30, article_id: 1, article_order: null, tag_order: 2 },
       ]);
 
-      await runDiscardDraftsMigration(knexConnection, db);
+      await runDiscardDraftsMigration(db);
 
-      const draftRelations = await getDraftArticleTagOrder(knexConnection);
+      const draftRelations = await getDraftArticleTagOrder();
 
       expect(draftRelations.map((row) => row.tag_id)).toEqual([20, 30, 10]);
       expect(draftRelations.map((row) => row.article_order)).toEqual([1, 2, 3]);
     });
 
     it('falls back to source id tie-breaker when both order columns are null', async () => {
-      await knexConnection(JOIN_TABLE).delete();
-      await knexConnection(JOIN_TABLE).insert([
+      await deleteRows(JOIN_TABLE);
+      await insertRows(JOIN_TABLE, [
         { tag_id: 30, article_id: 1, tag_order: null, article_order: null },
         { tag_id: 10, article_id: 1, tag_order: null, article_order: null },
         { tag_id: 20, article_id: 1, tag_order: null, article_order: null },
@@ -510,9 +539,9 @@ describe('5.0.0-discard-drafts migration', () => {
       const db = buildMigrationDb({ includeTags: true });
       setupStrapi(db, { includeTags: true });
 
-      await runDiscardDraftsMigration(knexConnection, db);
+      await runDiscardDraftsMigration(db);
 
-      const draftRelations = await getDraftArticleTagOrder(knexConnection);
+      const draftRelations = await getDraftArticleTagOrder();
 
       // No order values → sort by tag_id (tieBreakerColumn)
       expect(draftRelations.map((row) => row.tag_id)).toEqual([10, 20, 30]);
@@ -520,9 +549,9 @@ describe('5.0.0-discard-drafts migration', () => {
     });
 
     it('uses source id tie-breaker when fallback order values are duplicated', async () => {
-      await knexConnection(JOIN_TABLE).delete();
+      await deleteRows(JOIN_TABLE);
       // Same tag_order on every row → article_order must be derived via tag_id
-      await knexConnection(JOIN_TABLE).insert([
+      await insertRows(JOIN_TABLE, [
         { tag_id: 30, article_id: 1, tag_order: 1, article_order: null },
         { tag_id: 10, article_id: 1, tag_order: 1, article_order: null },
         { tag_id: 20, article_id: 1, tag_order: 1, article_order: null },
@@ -531,27 +560,25 @@ describe('5.0.0-discard-drafts migration', () => {
       const db = buildMigrationDb({ includeTags: true });
       setupStrapi(db, { includeTags: true });
 
-      await runDiscardDraftsMigration(knexConnection, db);
+      await runDiscardDraftsMigration(db);
 
-      const draftRelations = await getDraftArticleTagOrder(knexConnection);
+      const draftRelations = await getDraftArticleTagOrder();
 
       expect(draftRelations.map((row) => row.tag_id)).toEqual([10, 20, 30]);
       expect(draftRelations.map((row) => row.article_order)).toEqual([1, 2, 3]);
     });
 
     it('no-ops relation cloning when the published entry has no relations', async () => {
-      await knexConnection(JOIN_TABLE).delete();
+      await deleteRows(JOIN_TABLE);
 
       const db = buildMigrationDb({ includeTags: true });
       setupStrapi(db, { includeTags: true });
 
-      await runDiscardDraftsMigration(knexConnection, db);
+      await runDiscardDraftsMigration(db);
 
-      const draftArticle = await knexConnection('articles').whereNull('published_at').first();
-      const draftRelations = await knexConnection(JOIN_TABLE).where({
-        article_id: draftArticle.id,
-      });
-      const publishedRelations = await knexConnection(JOIN_TABLE).where({ article_id: 1 });
+      const draftArticle = await selectFirst('articles', isNull('published_at'));
+      const draftRelations = await getArticleTagOrder(draftArticle.id);
+      const publishedRelations = await getArticleTagOrder(1);
 
       expect(draftArticle?.document_id).toBe('doc1');
       expect(publishedRelations).toHaveLength(0);

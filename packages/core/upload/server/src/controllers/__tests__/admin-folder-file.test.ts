@@ -1,4 +1,5 @@
 import type { Context } from 'koa';
+import { sql } from '@strapi/database';
 import { errors } from '@strapi/utils';
 
 import adminFolderFileController from '../admin-folder-file';
@@ -18,11 +19,14 @@ jest.mock('../../audit-logs', () => ({
 const mockGetService = getService as jest.MockedFunction<typeof getService>;
 
 /** A query builder whose methods chain and whose result is `result`. */
-const chain = (result: unknown) => {
+const chain = (result: unknown, overrides: Record<string, () => unknown> = {}) => {
   const builder: any = new Proxy(
     {},
     {
       get(_target, prop) {
+        if (typeof prop === 'string' && prop in overrides) {
+          return overrides[prop];
+        }
         if (prop === 'then') {
           return (resolve: (value: unknown) => unknown) => resolve(result);
         }
@@ -46,7 +50,7 @@ const joinTable = (name: string) => ({
 describe('Admin Folder File Controller - moveMany', () => {
   const moves = [{ kind: 'file', id: 1, name: 'a.png', from: null, to: null }];
   let trx: { get: jest.Mock; commit: jest.Mock; rollback: jest.Mock };
-  let getConnection: jest.Mock;
+  let execute: jest.Mock;
   let ctx: any;
 
   beforeEach(() => {
@@ -56,8 +60,9 @@ describe('Admin Folder File Controller - moveMany', () => {
     jest.mocked(readMediaMoves).mockResolvedValue(moves as any);
     jest.mocked(emitMediaMoves).mockResolvedValue(undefined);
 
-    trx = { get: jest.fn(() => 'knex-trx'), commit: jest.fn(), rollback: jest.fn() };
-    getConnection = jest.fn(() => chain(0));
+    execute = jest.fn(async () => ({ rows: [{ id: 7 }], affectedRows: 0 }));
+    const transaction = { execute };
+    trx = { get: jest.fn(() => transaction), commit: jest.fn(), rollback: jest.fn() };
 
     global.strapi = {
       admin: {
@@ -72,7 +77,7 @@ describe('Admin Folder File Controller - moveMany', () => {
         queryBuilder: jest.fn((uid: string) =>
           chain(uid === 'plugin::upload.file' ? [{ id: 1, name: 'a.png' }] : [])
         ),
-        getConnection,
+        table: jest.fn((name: string) => sql`${sql.identifier(name)}`),
         query: () => ({ findMany: async () => [] }),
         metadata: {
           get: (uid: string) => ({
@@ -85,7 +90,6 @@ describe('Admin Folder File Controller - moveMany', () => {
           }),
         },
         dialect: { client: 'sqlite' },
-        connection: { raw: jest.fn() },
       },
       getModel: (uid: string) => ({ collectionName: `${uid}-table` }),
       log: { error: jest.fn() },
@@ -116,11 +120,14 @@ describe('Admin Folder File Controller - moveMany', () => {
 
     // The reader runs its queries in the move transaction.
     const read = jest.mocked(readMediaMoves).mock.calls[0][0];
-    const transacting = jest.fn();
-    getConnection.mockReturnValueOnce({ transacting });
-    read('some_table');
-    expect(getConnection).toHaveBeenLastCalledWith('some_table');
-    expect(transacting).toHaveBeenCalledWith('knex-trx');
+    const rows = await read('some_table').select('id', 'name').whereIn('id', [7, 8]);
+    expect(rows).toEqual([{ id: 7 }]);
+    expect(global.strapi.db.table).toHaveBeenLastCalledWith('some_table');
+    expect(execute).toHaveBeenCalledTimes(1);
+
+    // Nothing to read: no query.
+    await expect(read('some_table').select('id').whereIn('id', [])).resolves.toEqual([]);
+    expect(execute).toHaveBeenCalledTimes(1);
   });
 
   test('responds without waiting for the audit rows', async () => {
@@ -143,9 +150,13 @@ describe('Admin Folder File Controller - moveMany', () => {
   });
 
   test('emits nothing when the move is rolled back', async () => {
-    getConnection.mockImplementation(() => {
-      throw new Error('write failed');
-    });
+    global.strapi.db.queryBuilder = jest.fn((uid: string) =>
+      chain(uid === 'plugin::upload.file' ? [{ id: 1, name: 'a.png' }] : [], {
+        update() {
+          throw new Error('write failed');
+        },
+      })
+    );
 
     await expect(adminFolderFileController.moveMany(ctx as Context)).rejects.toThrow(
       'write failed'

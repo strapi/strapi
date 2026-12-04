@@ -11,7 +11,56 @@ const {
 
 const HC_M2M_SOURCE_UID = 'api::hc-m2m-source.hc-m2m-source';
 
+const { sql } = require('@strapi/database');
+
 type Strapi = import('@strapi/types').Core.Strapi;
+
+type Row = Record<string, any>;
+
+/** Matches rows where the column is not null, in a `where` of `selectRows` or `countRows`. */
+const NOT_NULL = Symbol('not null');
+
+/**
+ * `where` maps a column to a value: equality, `null` → `IS NULL`, `NOT_NULL` → `IS NOT NULL`, an
+ * array → `IN (...)` (an empty array matches nothing).
+ */
+type Where = Record<string, unknown>;
+
+function whereSql(where: Where) {
+  const conditions = Object.entries(where).map(([column, value]) => {
+    const col = sql.identifier(column);
+    if (value === null) return sql`${col} is null`;
+    if (value === NOT_NULL) return sql`${col} is not null`;
+    if (Array.isArray(value)) return value.length === 0 ? sql`1 = 0` : sql`${col} in ${value}`;
+    return sql`${col} = ${value}`;
+  });
+
+  return conditions.length === 0 ? sql`` : sql` where ${sql.join(conditions, sql` and `)}`;
+}
+
+/** Raw rows of a table, by physical table and column names. */
+async function selectRows(
+  strapi: Strapi,
+  table: string,
+  columns: string[],
+  where: Where = {}
+): Promise<Row[]> {
+  const select = sql.join(
+    columns.map((column) => sql.identifier(column)),
+    sql`, `
+  );
+  const { rows } = await strapi.db.execute(
+    sql`select ${select} from ${strapi.db.table(table)}${whereSql(where)}`
+  );
+  return rows;
+}
+
+async function countRows(strapi: Strapi, table: string, where: Where = {}): Promise<number> {
+  const { rows } = await strapi.db.execute(
+    sql`select count(*) as ${sql.identifier('c')} from ${strapi.db.table(table)}${whereSql(where)}`
+  );
+  return parseCountResult(rows[0]);
+}
 
 type ActiveEntry = {
   uid: string;
@@ -29,19 +78,18 @@ function hasActiveEntry(activeEntries: ActiveEntry[], uid: string): boolean {
 
 async function validateDocumentIdBackfill(strapi: Strapi): Promise<CheckErrors> {
   const errors = [];
-  const conn = strapi.db.connection;
 
   for (const meta of strapi.db.metadata.values()) {
     if (!('documentId' in (meta.attributes || {}))) {
       continue;
     }
 
-    const hasTable = await conn.schema.hasTable(meta.tableName);
+    const hasTable = await strapi.db.hasTable(meta.tableName);
     if (!hasTable) {
       continue;
     }
 
-    const hasCol = await conn.schema.hasColumn(meta.tableName, 'document_id');
+    const hasCol = await strapi.db.hasColumn(meta.tableName, 'document_id');
     if (!hasCol) {
       errors.push(
         `${meta.uid} (table ${meta.tableName}): expected document_id column after v5 migration`
@@ -49,8 +97,7 @@ async function validateDocumentIdBackfill(strapi: Strapi): Promise<CheckErrors> 
       continue;
     }
 
-    const countRes = await conn(meta.tableName).whereNull('document_id').count('* as c');
-    const n = parseCountResult(countRes[0] || countRes);
+    const n = await countRows(strapi, meta.tableName, { document_id: null });
     if (n > 0) {
       errors.push(
         `${meta.uid} (table ${meta.tableName}): ${n} row(s) still have NULL document_id after migration`
@@ -415,7 +462,6 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
   const out = [];
   const errors = [];
   try {
-    const conn = strapi.db.connection;
     const meta = strapi.db.metadata;
 
     const fileMeta = meta.get('plugin::upload.file');
@@ -427,7 +473,7 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
       const relatedTypeCol = morphJoin.morphColumn.typeColumn.name;
       const relationDpMeta = meta.get('api::relation-dp.relation-dp');
       const relTable = relationDpMeta.tableName;
-      const rows = await conn(relTable).select('id', 'document_id', 'published_at');
+      const rows = await selectRows(strapi, relTable, ['id', 'document_id', 'published_at']);
       const publishedIds = rows.filter((r) => r.published_at != null).map((r) => r.id);
       const draftIds = rows.filter((r) => r.published_at == null).map((r) => r.id);
 
@@ -435,27 +481,17 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
       const countPub =
         publishedIds.length === 0
           ? 0
-          : Number(
-              (
-                await conn(morphTable)
-                  .where(relatedTypeCol, relType)
-                  .whereIn(relatedIdCol, publishedIds)
-                  .count('* as c')
-                  .first()
-              )?.c ?? 0
-            );
+          : await countRows(strapi, morphTable, {
+              [relatedTypeCol]: relType,
+              [relatedIdCol]: publishedIds,
+            });
       const countDraft =
         draftIds.length === 0
           ? 0
-          : Number(
-              (
-                await conn(morphTable)
-                  .where(relatedTypeCol, relType)
-                  .whereIn(relatedIdCol, draftIds)
-                  .count('* as c')
-                  .first()
-              )?.c ?? 0
-            );
+          : await countRows(strapi, morphTable, {
+              [relatedTypeCol]: relType,
+              [relatedIdCol]: draftIds,
+            });
 
       recordMorphDraftGap(errors, 'Morph (relation-dp direct)', countPub, countDraft);
       const morphNote =
@@ -475,7 +511,7 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
       const relatedTypeCol = morphJoin.morphColumn.typeColumn.name;
       const relationDpMeta = meta.get('api::relation-dp.relation-dp');
       const relTable = relationDpMeta.tableName;
-      const rows = await conn(relTable).select('id', 'published_at');
+      const rows = await selectRows(strapi, relTable, ['id', 'published_at']);
       const publishedIds = rows.filter((r) => r.published_at != null).map((r) => r.id);
       const draftIds = rows.filter((r) => r.published_at == null).map((r) => r.id);
 
@@ -489,10 +525,10 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
       }
 
       const headerType = 'shared.header';
-      const headerRows = await conn(rdCmpsTable)
-        .where(cmpTypeCol, headerType)
-        .whereIn(entityIdCol, [...publishedIds, ...draftIds])
-        .select(entityIdCol, cmpIdCol);
+      const headerRows = await selectRows(strapi, rdCmpsTable, [entityIdCol, cmpIdCol], {
+        [cmpTypeCol]: headerType,
+        [entityIdCol]: [...publishedIds, ...draftIds],
+      });
       const headerIdsByRelDp = new Map();
       for (const r of headerRows) {
         const eid = r[entityIdCol];
@@ -520,9 +556,12 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
         out.push('  Morph (shared.logo under relation-dp): skipped (no header logo join table).');
       } else {
         const allHeaderIds = [...new Set(headerRows.map((r) => r[cmpIdCol]))];
-        const logoRows = await conn(headerLogoJoinTable)
-          .whereIn(headerEntityCol, allHeaderIds)
-          .select(headerEntityCol, logoCmpCol);
+        const logoRows = await selectRows(
+          strapi,
+          headerLogoJoinTable,
+          [headerEntityCol, logoCmpCol],
+          { [headerEntityCol]: allHeaderIds }
+        );
         const logoIdByHeaderId = new Map();
         for (const r of logoRows) {
           logoIdByHeaderId.set(r[headerEntityCol], r[logoCmpCol]);
@@ -545,27 +584,17 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
         const countPubLogo =
           publishedLogoIds.length === 0
             ? 0
-            : Number(
-                (
-                  await conn(morphTable)
-                    .where(relatedTypeCol, logoType)
-                    .whereIn(relatedIdCol, publishedLogoIds)
-                    .count('* as c')
-                    .first()
-                )?.c ?? 0
-              );
+            : await countRows(strapi, morphTable, {
+                [relatedTypeCol]: logoType,
+                [relatedIdCol]: publishedLogoIds,
+              });
         const countDraftLogo =
           draftLogoIds.length === 0
             ? 0
-            : Number(
-                (
-                  await conn(morphTable)
-                    .where(relatedTypeCol, logoType)
-                    .whereIn(relatedIdCol, draftLogoIds)
-                    .count('* as c')
-                    .first()
-                )?.c ?? 0
-              );
+            : await countRows(strapi, morphTable, {
+                [relatedTypeCol]: logoType,
+                [relatedIdCol]: draftLogoIds,
+              });
         recordMorphDraftGap(
           errors,
           'Morph (shared.logo under relation-dp)',
@@ -591,21 +620,13 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
       const morphTable = morphTargetsJoin.name;
       const sourceCol = morphTargetsJoin.joinColumn.name;
       const relTable = relationDpMeta.tableName;
-      const relRows = await conn(relTable).select('id', 'published_at');
+      const relRows = await selectRows(strapi, relTable, ['id', 'published_at']);
       const pubIds = relRows.filter((r) => r.published_at != null).map((r) => r.id);
       const draftIds = relRows.filter((r) => r.published_at == null).map((r) => r.id);
       const countPub =
-        pubIds.length === 0
-          ? 0
-          : Number(
-              (await conn(morphTable).whereIn(sourceCol, pubIds).count('* as c').first())?.c ?? 0
-            );
+        pubIds.length === 0 ? 0 : await countRows(strapi, morphTable, { [sourceCol]: pubIds });
       const countDraft =
-        draftIds.length === 0
-          ? 0
-          : Number(
-              (await conn(morphTable).whereIn(sourceCol, draftIds).count('* as c').first())?.c ?? 0
-            );
+        draftIds.length === 0 ? 0 : await countRows(strapi, morphTable, { [sourceCol]: draftIds });
       recordMorphDraftGap(errors, 'Morph (relation-dp morphTargets)', countPub, countDraft);
       const note =
         countPub > 0 && countDraft > 0
@@ -633,7 +654,7 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
       const sectionsField = 'sections';
 
       const relTable = relationDpMeta.tableName;
-      const relRows = await conn(relTable).select('id', 'document_id', 'published_at');
+      const relRows = await selectRows(strapi, relTable, ['id', 'document_id', 'published_at']);
       const byDoc = new Map();
       for (const r of relRows) {
         const docId = r.document_id;
@@ -651,9 +672,12 @@ async function verifyMigrationFixAtDbLevel(strapi: Strapi): Promise<CheckLines> 
       const refListType = 'shared.reference-list';
       for (const [docId, pair] of byDoc.entries()) {
         if (!pair.published || !pair.draft) continue;
-        const dzRows = await conn(joinTableName)
-          .whereIn(entityIdCol, [pair.published, pair.draft])
-          .select(entityIdCol, componentIdCol, componentTypeCol, fieldCol);
+        const dzRows = await selectRows(
+          strapi,
+          joinTableName,
+          [entityIdCol, componentIdCol, componentTypeCol, fieldCol],
+          { [entityIdCol]: [pair.published, pair.draft] }
+        );
         const sectionsRows = dzRows.filter((row) => row[fieldCol] === sectionsField);
         const componentInstanceKey = (row) => `${row[componentTypeCol]}:${row[componentIdCol]}`;
         const pubDz = new Set(
@@ -713,17 +737,16 @@ async function validateJoinTableSourceParityForDp(
   const meta = strapi.db.metadata.get(uid);
   if (!meta) return { errors };
 
-  const conn = strapi.db.connection;
   const table = meta.tableName;
   const localized = Boolean(contentType.pluginOptions?.i18n?.localized);
 
-  const hasTable = await conn.schema.hasTable(table);
+  const hasTable = await strapi.db.hasTable(table);
   if (!hasTable) return { errors };
 
   const selectCols = ['id', 'document_id', 'published_at'];
   if (localized) selectCols.push('locale');
 
-  const rows = await conn(table).select(selectCols).whereNotNull('document_id');
+  const rows = await selectRows(strapi, table, selectCols, { document_id: NOT_NULL });
   const pairMap = new Map();
   for (const r of rows) {
     const key = localized ? `${r.document_id}::${r.locale || ''}` : r.document_id;
@@ -744,15 +767,13 @@ async function validateJoinTableSourceParityForDp(
     const sourceCol = jt.joinColumn?.name;
     if (!sourceCol) continue;
 
-    if (!(await conn.schema.hasTable(jtName))) continue;
+    if (!(await strapi.db.hasTable(jtName))) continue;
 
     for (const [docKey, pair] of pairMap.entries()) {
       if (pair.pub == null || pair.draft == null) continue;
 
-      const cPub = await conn(jtName).where(sourceCol, pair.pub).count('* as c');
-      const cDraft = await conn(jtName).where(sourceCol, pair.draft).count('* as c');
-      const nPub = parseCountResult(cPub[0] || cPub);
-      const nDraft = parseCountResult(cDraft[0] || cDraft);
+      const nPub = await countRows(strapi, jtName, { [sourceCol]: pair.pub });
+      const nDraft = await countRows(strapi, jtName, { [sourceCol]: pair.draft });
       if (nPub !== nDraft) {
         errors.push(
           `${uid} (document ${docKey}) — relation "${attrName}": published row id=${pair.pub} has ${nPub} outgoing row(s) in join table "${jtName}" (column "${sourceCol}"), but draft row id=${pair.draft} has ${nDraft}. After discard-drafts, those counts must match (draft should get copies of published links). A lower draft count means relation rows were not cloned to the draft entry.`

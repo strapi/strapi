@@ -3,8 +3,8 @@ const JSON_ATTRIBUTE_TYPES = new Set(['json', 'blocks']);
 /**
  * Re-serializes JSON/blocks columns in a row before INSERT.
  *
- * mysql2 and node-pg parse JSON/JSONB columns on SELECT into JS objects; knex
- * does not re-serialize those objects on INSERT. Stringify object/array values
+ * mysql2 and node-pg parse JSON/JSONB columns on SELECT into JS objects; the drivers
+ * do not re-serialize those objects when they are bound on INSERT. Stringify object/array values
  * for json and blocks attributes. Values that are already strings (typical of
  * SQLite) are left unchanged.
  */

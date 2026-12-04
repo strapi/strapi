@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { errors } from '@strapi/database';
 
 import { sync } from '../inverse-morph-relations';
 import type { InverseMorphLinks } from '../inverse-morph-relations';
+import { createSqliteDatabase, type SqliteDatabase } from './sqlite-database.test.utils';
 
 const NOTE_UID = 'api::note.note' as any;
 const DOCUMENT_ID = 'doc1';
@@ -17,52 +18,72 @@ const createLinks = (rows: InverseMorphLinks['rows']): InverseMorphLinks[] => [
   },
 ];
 
-/** Records each re-point update: `update(...).whereIn(...).where(...).transacting(...)` */
-const createUpdateChain = () => {
-  const chain: any = {};
-  chain.from = vi.fn().mockReturnValue(chain);
-  chain.update = vi.fn().mockReturnValue(chain);
-  chain.whereIn = vi.fn().mockReturnValue(chain);
-  chain.where = vi.fn().mockReturnValue(chain);
-  chain.transacting = vi.fn().mockResolvedValue(1);
-  return chain;
-};
+const OTHER_UID = 'api::other.other';
 
 describe('inverse-morph-relations', () => {
-  let chain: ReturnType<typeof createUpdateChain>;
+  let sqlite: SqliteDatabase;
   let findMany: ReturnType<typeof vi.fn>;
 
-  const mockStrapi = (newVersions: { id: number; locale: string | null }[]) => {
-    chain = createUpdateChain();
+  /**
+   * The `remarks` rows: 100 to 102 were cleared by the deletion of their owner, 103 was re-owned
+   * since, 104 belongs to another entry
+   */
+  const mockStrapi = async (newVersions: { id: number; locale: string | null }[]) => {
     findMany = vi.fn().mockResolvedValue(newVersions);
 
+    await sqlite.insertRows('remarks', [
+      { id: 100, subject_id: null, subject_type: null },
+      { id: 101, subject_id: null, subject_type: null },
+      { id: 102, subject_id: null, subject_type: null },
+      { id: 103, subject_id: 50, subject_type: OTHER_UID },
+      { id: 104, subject_id: 7, subject_type: NOTE_UID },
+    ]);
+
     (global as any).strapi = {
-      db: {
-        query: vi.fn().mockReturnValue({ findMany }),
-        transaction: vi.fn(async (run: any) => run({ trx: 'trx' })),
-        getConnection: vi.fn().mockReturnValue(chain),
-      },
+      db: sqlite.withOverrides({ query: vi.fn().mockReturnValue({ findMany }) }),
     };
   };
 
-  beforeEach(() => {
-    vi.clearAllMocks();
+  const getRemarks = async () =>
+    Object.fromEntries(
+      (await sqlite.selectRows('remarks')).map((row) => [
+        row.id,
+        { subject_id: row.subject_id, subject_type: row.subject_type },
+      ])
+    );
+
+  const untouched = {
+    100: { subject_id: null, subject_type: null },
+    101: { subject_id: null, subject_type: null },
+    102: { subject_id: null, subject_type: null },
+    103: { subject_id: 50, subject_type: OTHER_UID },
+    104: { subject_id: 7, subject_type: NOTE_UID },
+  };
+
+  beforeEach(async () => {
+    sqlite = await createSqliteDatabase({
+      remarks: 'subject_id integer, subject_type varchar(255)',
+    });
+  });
+
+  afterEach(async () => {
+    await sqlite.destroy();
   });
 
   describe('sync', () => {
     it('does nothing when the old versions own no link', async () => {
-      mockStrapi([]);
+      await mockStrapi([]);
 
       await sync(NOTE_UID, DOCUMENT_ID, [{ id: 1, locale: 'en' }], []);
 
       expect(findMany).not.toHaveBeenCalled();
-      expect(chain.update).not.toHaveBeenCalled();
+      expect(await getRemarks()).toEqual(untouched);
     });
 
     // The new versions come from the database, not from the publish response, whose fields
     // depend on the caller's `fields` param
     it('reads the new published versions of the document from the database', async () => {
-      mockStrapi([{ id: 11, locale: 'en' }]);
+      await mockStrapi([{ id: 11, locale: 'en' }]);
 
       await sync(
         NOTE_UID,
@@ -78,7 +99,7 @@ describe('inverse-morph-relations', () => {
     });
 
     it('re-points each row to the new version of its owner locale', async () => {
-      mockStrapi([
+      await mockStrapi([
         { id: 11, locale: 'en' },
         { id: 12, locale: 'fr' },
       ]);
@@ -97,15 +118,16 @@ describe('inverse-morph-relations', () => {
         ])
       );
 
-      expect(chain.update).toHaveBeenCalledTimes(2);
-      expect(chain.update).toHaveBeenNthCalledWith(1, { subject_id: 11, subject_type: NOTE_UID });
-      expect(chain.whereIn).toHaveBeenNthCalledWith(1, 'id', [100, 102]);
-      expect(chain.update).toHaveBeenNthCalledWith(2, { subject_id: 12, subject_type: NOTE_UID });
-      expect(chain.whereIn).toHaveBeenNthCalledWith(2, 'id', [101]);
+      expect(await getRemarks()).toEqual({
+        ...untouched,
+        100: { subject_id: 11, subject_type: NOTE_UID },
+        101: { subject_id: 12, subject_type: NOTE_UID },
+        102: { subject_id: 11, subject_type: NOTE_UID },
+      });
     });
 
     it('matches a non-localized version, whose locale is null', async () => {
-      mockStrapi([{ id: 11, locale: null }]);
+      await mockStrapi([{ id: 11, locale: null }]);
 
       await sync(
         NOTE_UID,
@@ -114,25 +136,34 @@ describe('inverse-morph-relations', () => {
         createLinks([{ id: 100, ownerId: 1 }])
       );
 
-      expect(chain.update).toHaveBeenCalledWith({ subject_id: 11, subject_type: NOTE_UID });
+      expect(await getRemarks()).toEqual({
+        ...untouched,
+        100: { subject_id: 11, subject_type: NOTE_UID },
+      });
     });
 
     // Another write can re-own a row between `load` and `sync`: only rows still ownerless move
     it('updates only the rows that no entry owns', async () => {
-      mockStrapi([{ id: 11, locale: 'en' }]);
+      await mockStrapi([{ id: 11, locale: 'en' }]);
 
       await sync(
         NOTE_UID,
         DOCUMENT_ID,
         [{ id: 1, locale: 'en' }],
-        createLinks([{ id: 100, ownerId: 1 }])
+        createLinks([
+          { id: 100, ownerId: 1 },
+          { id: 103, ownerId: 1 },
+        ])
       );
 
-      expect(chain.where).toHaveBeenCalledWith('subject_id', null);
+      expect(await getRemarks()).toEqual({
+        ...untouched,
+        100: { subject_id: 11, subject_type: NOTE_UID },
+      });
     });
 
     it('throws an InvalidRelationError when an owner has no new version', async () => {
-      mockStrapi([]);
+      await mockStrapi([]);
 
       await expect(
         sync(
@@ -142,7 +173,7 @@ describe('inverse-morph-relations', () => {
           createLinks([{ id: 100, ownerId: 1 }])
         )
       ).rejects.toBeInstanceOf(errors.InvalidRelationError);
-      expect(chain.update).not.toHaveBeenCalled();
+      expect(await getRemarks()).toEqual(untouched);
     });
   });
 });

@@ -1,3 +1,4 @@
+import { raw } from '../../utils/sql';
 import type { Column, ForeignKey, Index, Schema } from '../../schema/types';
 import type { SchemaInspector } from '../dialect';
 import type { Database } from '../..';
@@ -54,7 +55,7 @@ const SQL_QUERIES = {
       c.column_key as column_key
     FROM information_schema.columns c
     WHERE table_schema = database()
-    AND table_name in (:tables);
+    AND table_name in (?);
   `,
   BULK_INDEXES: /* sql */ `
     SELECT
@@ -64,7 +65,7 @@ const SQL_QUERIES = {
       s.non_unique as non_unique
     FROM information_schema.statistics s
     WHERE s.table_schema = database()
-    AND s.table_name in (:tables)
+    AND s.table_name in (?)
     ORDER BY s.table_name, s.index_name, s.seq_in_index;
   `,
   BULK_FOREIGN_KEYS: /* sql */ `
@@ -87,7 +88,7 @@ const SQL_QUERIES = {
       AND tc.table_name = rc.table_name
     WHERE tc.constraint_type = 'FOREIGN KEY'
     AND tc.table_schema = database()
-    AND tc.table_name in (:tables)
+    AND tc.table_name in (?)
     ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position;
   `,
 };
@@ -179,7 +180,7 @@ export default class MysqlSchemaInspector implements SchemaInspector {
   }
 
   async getTables(): Promise<string[]> {
-    const [rows] = await this.db.connection.raw<[RawTable[]]>(SQL_QUERIES.TABLE_LIST);
+    const { rows } = await this.db.connection.execute<RawTable>(SQL_QUERIES.TABLE_LIST);
 
     return rows.map((row) => row.table_name);
   }
@@ -189,9 +190,9 @@ export default class MysqlSchemaInspector implements SchemaInspector {
       return new Map();
     }
 
-    const [rows] = await this.db.connection.raw<[RawColumn[]]>(SQL_QUERIES.BULK_COLUMNS, {
-      tables: this.db.connection.raw(tableNames.map(() => '?').join(', '), tableNames),
-    });
+    const { rows } = await this.db.connection.execute<RawColumn>(
+      raw(SQL_QUERIES.BULK_COLUMNS, [tableNames])
+    );
 
     const result = new Map<string, Column[]>();
 
@@ -229,9 +230,9 @@ export default class MysqlSchemaInspector implements SchemaInspector {
       return new Map();
     }
 
-    const [rows] = await this.db.connection.raw<[RawIndex[]]>(SQL_QUERIES.BULK_INDEXES, {
-      tables: this.db.connection.raw(tableNames.map(() => '?').join(', '), tableNames),
-    });
+    const { rows } = await this.db.connection.execute<RawIndex>(
+      raw(SQL_QUERIES.BULK_INDEXES, [tableNames])
+    );
 
     // Group by table, then by key_name
     const byTable = new Map<string, Map<string, Index>>();
@@ -280,9 +281,9 @@ export default class MysqlSchemaInspector implements SchemaInspector {
       return new Map();
     }
 
-    const [rows] = await this.db.connection.raw<[RawForeignKey[]]>(SQL_QUERIES.BULK_FOREIGN_KEYS, {
-      tables: this.db.connection.raw(tableNames.map(() => '?').join(', '), tableNames),
-    });
+    const { rows } = await this.db.connection.execute<RawForeignKey>(
+      raw(SQL_QUERIES.BULK_FOREIGN_KEYS, [tableNames])
+    );
 
     // Group by table_name, then by constraint_name
     const byTable = new Map<string, Map<string, ForeignKey>>();

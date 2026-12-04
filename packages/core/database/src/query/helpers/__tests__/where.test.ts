@@ -1,48 +1,48 @@
-import createKnex from 'knex';
-import type { Knex } from 'knex';
+import { sql } from 'drizzle-orm';
+import { MySqlDialect } from 'drizzle-orm/mysql-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
 
-import { applyWhere, processWhere } from '../where';
+import { renderQuery } from '../../../connection/utils';
+import { buildWhere, processWhere } from '../where';
 
-// Strapi maps its sqlite/mysql/postgres clients onto these knex clients
-// (see src/connection.ts). We only compile queries here (`toSQL`), so no
-// database driver is ever loaded.
-const CLIENTS = {
-  postgres: 'pg',
-  mysql: 'mysql2',
-  sqlite: 'better-sqlite3',
+// The Drizzle dialect of each Strapi client. We only render statements, so no database driver is
+// ever loaded.
+const DIALECTS = {
+  postgres: new PgDialect(),
+  mysql: new MySqlDialect(),
+  sqlite: new SQLiteSyncDialect(),
 } as const;
 
-describe('applyWhere - LIKE operator escaping', () => {
-  const instances: Knex[] = [];
+type Client = keyof typeof DIALECTS;
 
-  const compile = (client: string, where: Record<string, unknown>) => {
-    const knex = createKnex({ client, useNullAsDefault: true });
-    instances.push(knex);
+const compileWhere = (client: Client, where: Record<string, unknown>) => {
+  const condition = buildWhere(where, { client });
+  const statement = condition
+    ? sql`select * from ${sql.identifier('t')} where ${condition}`
+    : sql`select * from ${sql.identifier('t')}`;
+  const { sql: text, params } = renderQuery(DIALECTS[client], statement);
 
-    const qb = knex('t');
-    applyWhere(qb, where);
+  return { sql: text, bindings: params };
+};
 
-    return { sql: qb.toSQL().sql, bindings: qb.toSQL().bindings };
-  };
+describe('buildWhere - LIKE operator escaping', () => {
+  const compile = (client: Client, where: Record<string, unknown>) => compileWhere(client, where);
 
-  afterAll(async () => {
-    await Promise.all(instances.map((knex) => knex.destroy().catch(() => {})));
-  });
-
-  describe.each(Object.entries(CLIENTS))('%s', (_name, client) => {
-    const isSqlite = client === 'better-sqlite3';
-    const isPostgres = client === 'pg';
+  describe.each(Object.keys(DIALECTS) as Client[])('%s', (client) => {
+    const isSqlite = client === 'sqlite';
+    const isPostgres = client === 'postgres';
 
     test.each(['$in', '$notIn'])('%s keeps a snapshot of the provided values', (operator) => {
-      const knex = createKnex({ client, useNullAsDefault: true });
-      instances.push(knex);
       const values = [1, 2];
-      const qb = knex('t');
-
-      applyWhere(qb, { id: { [operator]: values } });
+      const condition = buildWhere({ id: { [operator]: values } }, { client });
       values.push(3);
 
-      expect(qb.toSQL().bindings).toEqual([1, 2]);
+      const { params } = renderQuery(
+        DIALECTS[client],
+        sql`select * from ${sql.identifier('t')} where ${condition}`
+      );
+      expect(params).toEqual([1, 2]);
     });
 
     test('$eqi compiles to case-insensitive equality, never LIKE', () => {
@@ -183,31 +183,20 @@ describe('processWhere - boolean filter values', () => {
   });
 });
 
-describe('applyWhere - $null and $notNull operands', () => {
-  const knex = createKnex({ client: 'better-sqlite3', useNullAsDefault: true });
-
-  afterAll(async () => {
-    await knex.destroy().catch(() => {});
-  });
-
-  const compile = (where: Record<string, unknown>) => {
-    const qb = knex('t');
-    applyWhere(qb, where);
-
-    return qb.toSQL().sql;
-  };
+describe('buildWhere - $null and $notNull operands', () => {
+  const compile = (where: Record<string, unknown>) => compileWhere('sqlite', where).sql;
 
   test.each([true, 'true', 't', '1', 1, 'TRUE', 'True', 'T'])('reads %p as true', (operand) => {
-    expect(compile({ price: { $null: operand } })).toMatch(/`price` is null$/);
-    expect(compile({ price: { $notNull: operand } })).toMatch(/`price` is not null$/);
+    expect(compile({ price: { $null: operand } })).toMatch(/"price" is null$/);
+    expect(compile({ price: { $notNull: operand } })).toMatch(/"price" is not null$/);
   });
 
   // `null` and `undefined` keep the loose reading (false), as optional flags pass them.
   test.each([false, 'false', 'f', '0', 0, 'FALSE', 'False', 'F', null, undefined])(
     'reads %p as false',
     (operand) => {
-      expect(compile({ price: { $null: operand } })).toMatch(/`price` is not null$/);
-      expect(compile({ price: { $notNull: operand } })).toMatch(/`price` is null$/);
+      expect(compile({ price: { $null: operand } })).toMatch(/"price" is not null$/);
+      expect(compile({ price: { $notNull: operand } })).toMatch(/"price" is null$/);
     }
   );
 

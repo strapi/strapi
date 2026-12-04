@@ -1,19 +1,31 @@
-import type { Knex } from 'knex';
 import _ from 'lodash';
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 
 import type { Database } from '..';
 
 import { DatabaseError } from '../errors';
 import { transactionCtx } from '../transaction-context';
-import { applyQueryTimeout, isKnexQuery } from '../utils/knex';
+import type { Executor, Transaction } from '../connection';
+import { isSQLQuery, raw, ref } from '../utils/sql';
 import * as helpers from './helpers';
+import {
+  and,
+  columnRef,
+  emptySelect,
+  renderDelete,
+  renderInsert,
+  renderSelect,
+  renderTruncate,
+  renderUpdate,
+  type SelectParts,
+} from './sql-builder';
 import type { Join } from './helpers/join';
 import type { OrderByValue } from './helpers/order-by';
 import type { QueryScopeContext } from './scopes';
 
 interface State {
   type: 'select' | 'insert' | 'update' | 'delete' | 'count' | 'max' | 'min' | 'truncate';
-  select: Array<string | Knex.Raw>;
+  select: Array<string | SQLWrapper>;
   count: string | null;
   max: string | null;
   min: string | null;
@@ -41,16 +53,17 @@ interface State {
   scoped: boolean;
 }
 
-export interface QueryBuilder {
+export interface QueryBuilder extends SQLWrapper {
   alias: string;
   state: State;
-  raw: Knex.RawBuilder;
+  /** A SQL fragment, with knex-style `??` (identifier) and `?` (value) placeholders */
+  raw: (text: string, bindings?: unknown[] | unknown) => SQL;
 
   getAlias(): string;
 
   clone(): QueryBuilder;
 
-  select(args: string | Array<string | Knex.Raw>): QueryBuilder;
+  select(args: string | SQLWrapper | Array<string | SQLWrapper>): QueryBuilder;
 
   addSelect(args: string | string[]): QueryBuilder;
 
@@ -124,7 +137,14 @@ export interface QueryBuilder {
 
   processSelect(): void;
 
-  getKnexQuery(): Knex.QueryBuilder;
+  /** The statement, as a Drizzle SQL object, after processing the state */
+  getStatement(overrides?: { limit?: number | null; offset?: number | null }): SQL;
+
+  /** The statement, rendered for the database dialect */
+  toSQL(): { sql: string; params: unknown[] };
+
+  /** The statement as a parenthesized subquery, to use as a value in another query */
+  getSQL(): SQL;
 
   execute<T>(options?: { mapResults?: boolean }): Promise<T>;
 
@@ -191,14 +211,14 @@ const createQueryBuilder = (
       scoped: false,
       aliasCounter: state.aliasCounter,
     })
-      .select([db.connection.raw('1')])
-      .where({ id: db.connection.ref(`${alias}.${idColumn}`) });
+      .select([sql`1`])
+      .where({ id: ref(`${alias}.${idColumn}`) });
     wheres.forEach((where) => sub.where(where));
 
-    const query = sub.getKnexQuery();
+    const query = sub.getSQL();
     state.aliasCounter = sub.state.aliasCounter;
 
-    return db.connection.raw('exists ?', [query]);
+    return sql`exists ${query}`;
   };
 
   const getAlias = () => {
@@ -263,7 +283,7 @@ const createQueryBuilder = (
     },
 
     ref(name) {
-      return db.connection.ref(helpers.toColumnName(meta, name));
+      return ref(helpers.toColumnName(meta, name));
     },
 
     update(data) {
@@ -463,7 +483,7 @@ const createQueryBuilder = (
       return this.mustUseAlias() ? `${this.alias}.${key}` : key;
     },
 
-    raw: db.connection.raw.bind(db.connection),
+    raw,
 
     shouldUseSubQuery() {
       return ['delete', 'update'].includes(state.type) && state.joins.length > 0;
@@ -481,27 +501,23 @@ const createQueryBuilder = (
       // The clone shares these arrays: on the inner SELECT they would make it an UPDATE
       sub.state.increments = [];
       sub.state.decrements = [];
-      const subQB = sub.select('id').getKnexQuery();
+      const subQuery = sub.select('id').getStatement();
 
-      const nestedSubQuery = db.getConnection().select('id').from(subQB.as('subQuery'));
-      const qb = db.getConnection(tableName).whereIn('id', nestedSubQuery);
-
-      if (state.transaction) {
-        qb.transacting(state.transaction);
-      }
+      // MySQL cannot read the table it changes in a direct subquery: select from a derived table
+      const where = sql`${sql.identifier('id')} in (select ${sql.identifier('id')} from (${subQuery}) as ${sql.identifier('subQuery')})`;
+      const table = db.table(tableName);
 
       if (originalType === 'delete') {
-        return qb.delete();
+        return renderDelete(table, where);
       }
 
-      if (state.data) {
-        qb.update(state.data);
-      }
-
-      state.increments.forEach((incr) => qb.increment(incr.column, incr.amount));
-      state.decrements.forEach((decr) => qb.decrement(decr.column, decr.amount));
-
-      return qb;
+      return renderUpdate({
+        table,
+        data: state.data as Record<string, unknown> | null,
+        increments: state.increments,
+        decrements: state.decrements,
+        where,
+      });
     },
 
     processState() {
@@ -628,7 +644,7 @@ const createQueryBuilder = (
 
     processSelect() {
       state.select = state.select.map((field) => {
-        if (isKnexQuery(field)) {
+        if (isSQLQuery(field)) {
           return field;
         }
 
@@ -657,18 +673,26 @@ const createQueryBuilder = (
             helpers.buildStatusSortExpression(db, tableName, this.alias, ob.isI18n)
           );
 
-        state.select = [...state.select, ...rawOrderByExpressions];
+        // Expressions with bound values (e.g. a vector distance) render with new placeholders
+        // each time, so Postgres would not match them: select them under an alias, and sort
+        // by the alias.
+        const expressionOrderBy = state.orderBy
+          .map((ob: any, index: number) => ({ ob, index }))
+          .filter(({ ob }: any) => 'expression' in ob && !ob.selectedAs);
+        const aliasedExpressions = expressionOrderBy.map(({ ob, index }: any) => {
+          const name = `__strapi_order_by__expr_${index}`;
+          ob.selectedAs = name;
+          return sql`${ob.expression} as ${sql.identifier(name)}`;
+        });
+
+        state.select = [...state.select, ...rawOrderByExpressions, ...aliasedExpressions];
       }
     },
 
-    getKnexQuery() {
+    getStatement(overrides = {}) {
       if (!state.type) {
         this.select('*');
       }
-
-      const aliasedTableName = this.mustUseAlias() ? `${tableName} as ${this.alias}` : tableName;
-
-      const qb = db.getConnection(aliasedTableName);
 
       // The state should always be processed before calling shouldUseSubQuery as it
       // relies on the presence or absence of joins to determine the need of a subquery
@@ -678,58 +702,81 @@ const createQueryBuilder = (
         return this.runSubQuery();
       }
 
+      const client = db.dialect.client;
+      const table = db.table(tableName);
+      const from = this.mustUseAlias() ? sql`${table} as ${sql.identifier(this.alias)}` : table;
+
+      const where = helpers.buildWhere(state.where as any, { client });
+      const search = state.search
+        ? helpers.buildSearch(state.search, { qb: this, db, uid })
+        : undefined;
+      const conditions = [where, search].filter((condition): condition is SQL => !!condition);
+
+      switch (state.type) {
+        case 'insert': {
+          const rows = _.castArray(state.data ?? {}) as Array<Record<string, unknown>>;
+          const returning =
+            db.dialect.useReturning() && _.has(meta.attributes, 'id') ? ['id'] : undefined;
+
+          return renderInsert({
+            table,
+            rows: rows.map((row) => row ?? {}),
+            client,
+            returning,
+            onConflict: state.onConflict,
+            merge: state.merge,
+            ignore: state.ignore,
+          });
+        }
+        case 'update': {
+          return renderUpdate({
+            table,
+            data: state.data as Record<string, unknown> | null,
+            increments: state.increments,
+            decrements: state.decrements,
+            where: and(conditions),
+          });
+        }
+        case 'delete': {
+          return renderDelete(table, and(conditions));
+        }
+        case 'truncate': {
+          return sql.join(renderTruncate(table, tableName, client), sql`; `);
+        }
+        default:
+          break;
+      }
+
+      const parts: SelectParts = emptySelect(from);
+      parts.where = conditions;
+
       switch (state.type) {
         case 'select': {
-          qb.select(state.select.map((column) => this.aliasColumn(column)));
-
-          if (this.shouldUseDistinct()) {
-            qb.distinct();
-          }
-
+          parts.columns = state.select.map((column) => {
+            const aliased = this.aliasColumn(column);
+            return typeof aliased === 'string'
+              ? columnRef(aliased)
+              : (aliased as SQLWrapper).getSQL();
+          });
+          parts.distinct = this.shouldUseDistinct();
           break;
         }
         case 'count': {
-          const dbColumnName = this.aliasColumn(helpers.toColumnName(meta, state.count));
-
-          if (this.shouldUseDistinct()) {
-            qb.countDistinct({ count: dbColumnName });
-          } else {
-            qb.count({ count: dbColumnName });
-          }
+          const dbColumnName = this.aliasColumn(helpers.toColumnName(meta, state.count)) as string;
+          parts.columns = [
+            this.shouldUseDistinct()
+              ? sql`count(distinct ${columnRef(dbColumnName)}) as ${sql.identifier('count')}`
+              : sql`count(${columnRef(dbColumnName)}) as ${sql.identifier('count')}`,
+          ];
           break;
         }
-        case 'max': {
-          const dbColumnName = this.aliasColumn(helpers.toColumnName(meta, state.max));
-          qb.max({ max: dbColumnName });
-          break;
-        }
+        case 'max':
         case 'min': {
-          const dbColumnName = this.aliasColumn(helpers.toColumnName(meta, state.min));
-          qb.min({ min: dbColumnName });
-          break;
-        }
-        case 'insert': {
-          qb.insert(state.data);
-
-          if (db.dialect.useReturning() && _.has(meta.attributes, 'id')) {
-            qb.returning('id');
-          }
-
-          break;
-        }
-        case 'update': {
-          if (state.data) {
-            qb.update(state.data);
-          }
-          break;
-        }
-        case 'delete': {
-          qb.delete();
-
-          break;
-        }
-        case 'truncate': {
-          qb.truncate();
+          const column = state.type === 'max' ? state.max : state.min;
+          const dbColumnName = this.aliasColumn(helpers.toColumnName(meta, column)) as string;
+          parts.columns = [
+            sql`${sql.raw(state.type)}(${columnRef(dbColumnName)}) as ${sql.identifier(state.type)}`,
+          ];
           break;
         }
         default: {
@@ -737,56 +784,21 @@ const createQueryBuilder = (
         }
       }
 
-      if (state.transaction) {
-        qb.transacting(state.transaction);
-      }
+      parts.forUpdate = state.forUpdate;
+      parts.limit = state.first ? 1 : state.limit;
+      parts.offset = state.offset;
 
-      if (state.forUpdate) {
-        qb.forUpdate();
+      if ('limit' in overrides) {
+        parts.limit = overrides.limit ?? null;
       }
-
-      if (!_.isEmpty(state.increments)) {
-        state.increments.forEach((incr) => qb.increment(incr.column, incr.amount));
-      }
-
-      if (!_.isEmpty(state.decrements)) {
-        state.decrements.forEach((decr) => qb.decrement(decr.column, decr.amount));
-      }
-
-      if (state.onConflict) {
-        if (state.merge) {
-          qb.onConflict(state.onConflict).merge(state.merge);
-        } else if (state.ignore) {
-          qb.onConflict(state.onConflict).ignore();
-        }
-      }
-
-      if (state.limit) {
-        qb.limit(state.limit);
-      }
-
-      if (state.offset) {
-        qb.offset(state.offset);
-      }
-
-      if (state.first) {
-        qb.first();
+      if ('offset' in overrides) {
+        parts.offset = overrides.offset ?? null;
       }
 
       if (state.groupBy.length > 0) {
-        qb.groupBy(state.groupBy);
-      }
-
-      // if there are joins and it is a delete or update use a sub query
-      if (state.where) {
-        helpers.applyWhere(qb, state.where);
-      }
-
-      // if there are joins and it is a delete or update use a sub query
-      if (state.search) {
-        qb.where((subQb) => {
-          helpers.applySearch(subQb, state.search, { qb: this, db, uid });
-        });
+        parts.groupBy = _.castArray(state.groupBy).map((column: unknown) =>
+          typeof column === 'string' ? columnRef(column) : (column as SQLWrapper).getSQL()
+        );
       }
 
       /**
@@ -795,36 +807,92 @@ const createQueryBuilder = (
        * appending `id ASC` on the root alias wins over distinct target ids and breaks relation ordering.
        */
       if (state.joins.length > 0) {
-        helpers.applyJoins(qb, state.joins);
+        const joins = helpers.buildJoins(db, state.joins);
+        parts.joins = joins.joins;
+        parts.orderBy.push(...joins.orderBy);
       }
 
       if (state.orderBy.length > 0) {
         // `processState` normalizes entries to OrderByValue[] (string/object input from `.init()`).
-        const knexOrderBy: helpers.KnexOrderByColumnDescriptor[] = (
-          state.orderBy as OrderByValue[]
-        ).map((entry) => helpers.toKnexOrderByDescriptor(db, tableName, this.alias, entry));
-        // Knex compound `orderBy` typings list `column: string | QueryBuilder` — `Knex.Raw` works at runtime
-        // (e.g. `status` sort). See helpers.toKnexOrderByDescriptor / buildStatusSortExpression.
-        qb.orderBy(knexOrderBy as never);
+        parts.orderBy.push(
+          ...(state.orderBy as Array<OrderByValue & { selectedAs?: string }>).map((entry) =>
+            entry.selectedAs
+              ? {
+                  expression: sql.identifier(entry.selectedAs) as unknown as SQL,
+                  order: entry.order,
+                }
+              : helpers.toOrderTerm(db, tableName, this.alias, entry)
+          )
+        );
       }
 
       if (this.shouldUseDeepSort()) {
-        return helpers.wrapWithDeepSort(qb, { qb: this, db, uid });
+        return renderSelect(helpers.wrapWithDeepSort(parts, { qb: this, db, uid }), client);
       }
 
-      return qb;
+      return renderSelect(parts, client);
+    },
+
+    getSQL() {
+      return sql`(${this.getStatement()})`;
+    },
+
+    toSQL() {
+      return db.connection.toSQL(this.getStatement());
     },
 
     async execute({ mapResults = true } = {}) {
       try {
-        const qb = applyQueryTimeout(this.getKnexQuery(), db);
+        const statement = this.getStatement();
 
-        const transaction = transactionCtx.get();
-        if (transaction) {
-          qb.transacting(transaction);
+        const executor: Executor =
+          (transactionCtx.get() as Transaction | null | undefined) ??
+          (state.transaction as Transaction | null) ??
+          db.connection;
+
+        const { queryTimeout } = db.config.settings;
+        const timeout = db.dialect.client === 'sqlite' ? undefined : queryTimeout;
+
+        let rows: any;
+
+        if (state.type === 'truncate' && db.dialect.client === 'sqlite') {
+          // the sequence table only exists once a table used AUTOINCREMENT
+          const [truncate, resetSequence] = renderTruncate(
+            db.table(tableName),
+            tableName,
+            'sqlite'
+          );
+          await executor.execute(truncate);
+          await executor.execute(resetSequence).catch(() => undefined);
+          return undefined as any;
         }
 
-        const rows = await qb;
+        const result = await executor.execute(statement, { timeout });
+
+        switch (state.type) {
+          case 'insert': {
+            if (result.rows.length > 0) {
+              rows = result.rows;
+            } else if (result.insertId && result.affectedRows > 0) {
+              rows = [result.insertId];
+            } else {
+              rows = [];
+            }
+            break;
+          }
+          case 'update':
+          case 'delete': {
+            rows = result.affectedRows;
+            break;
+          }
+          case 'truncate': {
+            rows = undefined;
+            break;
+          }
+          default: {
+            rows = state.first ? result.rows[0] : result.rows;
+          }
+        }
 
         if (state.populate && rows != null) {
           await helpers.applyPopulate(_.castArray(rows), state.populate, {

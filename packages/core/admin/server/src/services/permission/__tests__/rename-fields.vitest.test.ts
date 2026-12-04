@@ -50,7 +50,7 @@ const setup = ({
     },
     db: {
       metadata: { get: vi.fn(() => ({ tableName: 'admin_permissions' })) },
-      getSchemaConnection: vi.fn(() => ({ hasTable: hasTableMock })),
+      hasTable: hasTableMock,
       query: vi.fn(() => ({ findMany, update })),
     },
   } as any;
@@ -162,7 +162,7 @@ describe('createPermissionFieldRenamer', () => {
 
     await handler(trx, { [ARTICLE]: { title: 'heading' } });
 
-    expect(hasTableMock).toHaveBeenCalledWith('admin_permissions');
+    expect(hasTableMock).toHaveBeenCalledWith('admin_permissions', trx);
     expect(findMany).not.toHaveBeenCalled();
   });
 

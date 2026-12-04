@@ -1,16 +1,16 @@
 'use strict';
 
+const { sql } = require('@strapi/database');
+
 const ITEM_UID = 'api::timeout-item.timeout-item';
 // Long enough that a query only finishes early if it really was cancelled
 const SLEEP_SECONDS = 5;
-
-const pool = (strapi) => strapi.db.connection.client.pool;
 
 // A query builder query that sleeps on the database side, so execute() applies the timeout
 const sleepingQuery = (strapi) =>
   strapi.db
     .queryBuilder(ITEM_UID)
-    .select(['id', strapi.db.connection.raw(`pg_sleep(${SLEEP_SECONDS})`)])
+    .select(['id', sql.raw(`pg_sleep(${SLEEP_SECONDS})`)])
     .execute({ mapResults: false });
 
 module.exports = {
@@ -29,18 +29,15 @@ module.exports = {
     },
 
     async runningSleeps({ strapi }) {
-      const rows = await strapi.db.connection
-        .select('pid')
-        .from('pg_stat_activity')
-        .where('query', 'like', '%pg_sleep(%')
-        .andWhere('state', 'active')
-        .andWhereRaw('pid <> pg_backend_pid()');
+      const { rows } = await strapi.db.connection.execute(
+        sql`select pid from pg_stat_activity where query like ${'%pg_sleep(%'} and state = 'active' and pid <> pg_backend_pid()`
+      );
 
       return rows.length;
     },
 
     poolUsed({ strapi }) {
-      return pool(strapi).numUsed();
+      return strapi.db.connection.poolState().used;
     },
 
     async countItems({ strapi }) {
@@ -49,7 +46,7 @@ module.exports = {
     },
 
     async rawSleep({ strapi }, { seconds }) {
-      await strapi.db.connection.raw(`select pg_sleep(${Number(seconds)})`);
+      await strapi.db.connection.execute(sql`select pg_sleep(${Number(seconds)})`);
       return true;
     },
   },

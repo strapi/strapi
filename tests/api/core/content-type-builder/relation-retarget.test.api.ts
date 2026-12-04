@@ -11,6 +11,8 @@ import { createStrapiInstance } from 'api-tests/strapi';
 import { createAuthRequest, createContentAPIRequest } from 'api-tests/request';
 import { createTestBuilder } from 'api-tests/builder';
 
+const { countRows } = require('../../utils/table-rows');
+
 const SHELF_UID = 'api::rt-shelf.rt-shelf';
 const BOOKCASE_UID = 'api::rt-bookcase.rt-bookcase';
 const BOOK_UID = 'api::rt-book.rt-book';
@@ -178,7 +180,7 @@ const expectInverseSideRetargeted = async (oldLinkTable: string, shelfId: string
     target: BOOKCASE_UID,
     mappedBy: 'shelf',
   });
-  expect(await strapi.db.connection.schema.hasTable(oldLinkTable)).toBe(false);
+  expect(await strapi.db.hasTable(oldLinkTable)).toBe(false);
 
   const bookcase = await strapi.documents(BOOKCASE_UID).create({
     data: { name: 'Bookcase 1', shelf: shelfId },
@@ -198,8 +200,7 @@ const seedLinkedBook = async () => {
   const { joinTable } = strapi.db.metadata.get(BOOK_UID).attributes.shelf as {
     joinTable: { name: string };
   };
-  const [{ count }] = await strapi.db.connection(joinTable.name).count({ count: '*' });
-  expect(Number(count)).toBe(1);
+  expect(await countRows(strapi.db, joinTable.name)).toBe(1);
 
   return { shelfId: shelf.documentId, oldLinkTable: joinTable.name };
 };

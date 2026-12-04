@@ -1,6 +1,5 @@
-/* eslint-disable @typescript-eslint/no-namespace */
 import { map, isEmpty } from 'lodash';
-import type { Knex } from 'knex';
+import { sql, type SQL } from 'drizzle-orm';
 
 import {
   isBidirectional,
@@ -11,17 +10,10 @@ import {
   hasInverseOrderColumn,
 } from '../metadata';
 import { createQueryBuilder } from '../query';
-import { addSchema } from '../utils/knex';
+import type { Transaction } from '../connection';
+import { ref } from '../utils/sql';
 import type { Database } from '..';
 import type { ID, Relation, Model } from '../types';
-
-declare module 'knex' {
-  namespace Knex {
-    interface ChainableInterface {
-      transacting(trx?: Knex.Transaction): this;
-    }
-  }
-}
 
 //  TODO: This is a short term solution, to not steal relations from the same document.
 const getDocumentSiblingIdsQuery = (tableName: string, id: ID) => {
@@ -37,21 +29,12 @@ const getDocumentSiblingIdsQuery = (tableName: string, id: ID) => {
     return [id];
   }
 
-  // NOTE: SubQueries are wrapped in a function to not reuse the same connection,
-  // which causes infinite self references
-  return function findDocumentSiblingIds(query) {
-    query
-      .select('id')
-      .from(tableName)
-      // Get all child ids of the document id
-      .whereIn('document_id', (documentIDSubQuery) => {
-        documentIDSubQuery
-          .from(tableName)
-          // get document id related to the current id
-          .select('document_id')
-          .where('id', id);
-      });
-  } satisfies Knex.QueryCallback;
+  // Every row of the document that `id` belongs to
+  return sql`(select ${sql.identifier('id')} from ${strapi.db.table(tableName)} where ${sql.identifier(
+    'document_id'
+  )} in (select ${sql.identifier('document_id')} from ${strapi.db.table(
+    tableName
+  )} where ${sql.identifier('id')} = ${id}))`;
 };
 
 /**
@@ -68,7 +51,7 @@ const deletePreviousOneToAnyRelations = async ({
   attribute: Relation.Bidirectional;
   relIdsToadd: ID[];
   db: Database;
-  transaction?: Knex.Transaction;
+  transaction?: Transaction;
 }) => {
   if (!(isBidirectional(attribute) && isOneToAny(attribute))) {
     throw new Error(
@@ -78,17 +61,17 @@ const deletePreviousOneToAnyRelations = async ({
   const { joinTable } = attribute;
   const { joinColumn, inverseJoinColumn } = joinTable;
 
-  const con = db.getConnection();
-
-  await con
+  await createQueryBuilder(joinTable.name, db)
     .delete()
-    .from(joinTable.name)
-    // Exclude the ids of the current document
-    .whereNotIn(joinColumn.name, getDocumentSiblingIdsQuery(joinColumn.referencedTable!, id))
-    // Include all the ids that are being connected
-    .whereIn(inverseJoinColumn.name, relIdsToadd)
+    .where({
+      // Exclude the ids of the current document
+      [joinColumn.name]: { $notIn: getDocumentSiblingIdsQuery(joinColumn.referencedTable!, id) },
+      // Include all the ids that are being connected
+      [inverseJoinColumn.name]: { $in: relIdsToadd },
+    })
     .where(joinTable.on || {})
-    .transacting(trx);
+    .transacting(trx)
+    .execute();
 
   await cleanOrderColumns({ attribute, db, inverseRelIds: relIdsToadd, transaction: trx });
 };
@@ -107,28 +90,27 @@ const deletePreviousAnyToOneRelations = async ({
   attribute: Relation.Bidirectional;
   relIdToadd: ID;
   db: Database;
-  transaction?: Knex.Transaction;
+  transaction?: Transaction;
 }) => {
   const { joinTable } = attribute;
   const { joinColumn, inverseJoinColumn } = joinTable;
-  const con = db.getConnection();
-
   if (!isAnyToOne(attribute)) {
     throw new Error('deletePreviousAnyToOneRelations can only be called for anyToOne relations');
   }
   // handling manyToOne
   if (isManyToAny(attribute)) {
     // if the database integrity was not broken relsToDelete is supposed to be of length 1
-    const relsToDelete = await con
+    const relsToDelete = await createQueryBuilder(joinTable.name, db)
       .select(inverseJoinColumn.name)
-      .from(joinTable.name)
-      .where(joinColumn.name, id)
-      .whereNotIn(
-        inverseJoinColumn.name,
-        getDocumentSiblingIdsQuery(inverseJoinColumn.referencedTable!, relIdToadd)
-      )
+      .where({
+        [joinColumn.name]: id,
+        [inverseJoinColumn.name]: {
+          $notIn: getDocumentSiblingIdsQuery(inverseJoinColumn.referencedTable!, relIdToadd),
+        },
+      })
       .where(joinTable.on || {})
-      .transacting(trx);
+      .transacting(trx)
+      .execute<Record<string, ID>[]>({ mapResults: false });
 
     const relIdsToDelete = map(relsToDelete, inverseJoinColumn.name);
 
@@ -146,17 +128,18 @@ const deletePreviousAnyToOneRelations = async ({
 
     // handling oneToOne
   } else {
-    await con
+    await createQueryBuilder(joinTable.name, db)
       .delete()
-      .from(joinTable.name)
-      .where(joinColumn.name, id)
-      // Exclude the ids of the current document
-      .whereNotIn(
-        inverseJoinColumn.name,
-        getDocumentSiblingIdsQuery(inverseJoinColumn.referencedTable!, relIdToadd)
-      )
+      .where({
+        [joinColumn.name]: id,
+        // Exclude the ids of the current document
+        [inverseJoinColumn.name]: {
+          $notIn: getDocumentSiblingIdsQuery(inverseJoinColumn.referencedTable!, relIdToadd),
+        },
+      })
       .where(joinTable.on || {})
-      .transacting(trx);
+      .transacting(trx)
+      .execute();
   }
 };
 
@@ -176,7 +159,7 @@ const deleteRelations = async ({
   db: Database;
   relIdsToNotDelete?: ID[];
   relIdsToDelete?: ID[] | 'all';
-  transaction?: Knex.Transaction;
+  transaction?: Transaction;
 }) => {
   const { joinTable } = attribute;
   const { joinColumn, inverseJoinColumn } = joinTable;
@@ -254,7 +237,7 @@ const cleanOrderColumns = async ({
   attribute: Relation.Bidirectional;
   db: Database;
   inverseRelIds?: ID[];
-  transaction?: Knex.Transaction;
+  transaction?: Transaction;
 }) => {
   if (
     !(hasOrderColumn(attribute) && id) &&
@@ -283,47 +266,13 @@ const cleanOrderColumns = async ({
       return;
     }
 
-    const selectRowsToOrder = (joinTableName: string) =>
-      db
-        .connection(joinTableName)
-        .select('id')
-        .rowNumber('src_order', orderColumnName, joinColumn.name)
-        .where(joinColumn.name, id)
-        .toSQL();
-
-    switch (strapi.db.dialect.client) {
-      case 'mysql': {
-        // Here it's MariaDB and MySQL 8
-        const select = selectRowsToOrder(joinTable.name);
-
-        await db
-          .getConnection()
-          .raw(
-            `UPDATE ?? as a, ( ${select.sql} ) AS b
-            SET ?? = b.src_order
-            WHERE b.id = a.id`,
-            [joinTable.name, ...select.bindings, orderColumnName]
-          )
-          .transacting(trx);
-
-        break;
-      }
-      default: {
-        const joinTableName = addSchema(db, joinTable.name);
-        const select = selectRowsToOrder(joinTableName);
-
-        // raw query as knex doesn't allow updating from a subquery
-        await db.connection
-          .raw(
-            `UPDATE ?? as a
-            SET ?? = b.src_order
-            FROM ( ${select.sql} ) AS b
-            WHERE b.id = a.id`,
-            [joinTableName, orderColumnName, ...select.bindings]
-          )
-          .transacting(trx);
-      }
-    }
+    await renumber(db, trx, {
+      table: joinTable.name,
+      orderColumn: orderColumnName,
+      partitionColumn: joinColumn.name,
+      alias: 'src_order',
+      where: sql`${sql.identifier(joinColumn.name)} = ${id}`,
+    });
   };
 
   /**
@@ -341,46 +290,16 @@ const cleanOrderColumns = async ({
   const updateInverseOrderColumn = async () => {
     if (!hasInverseOrderColumn(attribute) || isEmpty(inverseRelIds)) return;
 
-    const selectRowsToOrder = (joinTableName: string) =>
-      db
-        .connection(joinTableName)
-        .select('id')
-        .rowNumber('inv_order', inverseOrderColumnName, inverseJoinColumn.name)
-        .whereIn(inverseJoinColumn.name, inverseRelIds)
-        .toSQL();
-
-    switch (strapi.db.dialect.client) {
-      case 'mysql': {
-        // Here it's MariaDB and MySQL 8
-        const select = selectRowsToOrder(joinTable.name);
-
-        await db
-          .getConnection()
-          .raw(
-            `UPDATE ?? as a, ( ${select.sql} ) AS b
-            SET ?? = b.inv_order
-            WHERE b.id = a.id`,
-            [joinTable.name, ...select.bindings, inverseOrderColumnName]
-          )
-          .transacting(trx);
-        break;
-      }
-      default: {
-        const joinTableName = addSchema(db, joinTable.name);
-        const select = selectRowsToOrder(joinTableName);
-
-        // raw query as knex doesn't allow updating from a subquery
-        await db.connection
-          .raw(
-            `UPDATE ?? as a
-            SET ?? = b.inv_order
-            FROM ( ${select.sql} ) AS b
-            WHERE b.id = a.id`,
-            [joinTableName, inverseOrderColumnName, ...select.bindings]
-          )
-          .transacting(trx);
-      }
-    }
+    await renumber(db, trx, {
+      table: joinTable.name,
+      orderColumn: inverseOrderColumnName,
+      partitionColumn: inverseJoinColumn.name,
+      alias: 'inv_order',
+      where: sql`${sql.identifier(inverseJoinColumn.name)} in (${sql.join(
+        inverseRelIds.map((relId) => sql`${relId}`),
+        sql`, `
+      )})`,
+    });
   };
 
   // Run updates in a deterministic order to avoid lock cycles on the same join table.
@@ -388,7 +307,42 @@ const cleanOrderColumns = async ({
   await updateInverseOrderColumn();
 };
 
+/**
+ * Sets `orderColumn` to 1, 2, 3... within each `partitionColumn` value, keeping the current order,
+ * for the rows matching `where`.
+ */
+const renumber = async (
+  db: Database,
+  trx: Transaction | undefined,
+  {
+    table,
+    orderColumn,
+    partitionColumn,
+    alias,
+    where,
+  }: { table: string; orderColumn: string; partitionColumn: string; alias: string; where: SQL }
+) => {
+  const select = sql`select ${sql.identifier('id')}, row_number() over (partition by ${sql.identifier(
+    partitionColumn
+  )} order by ${sql.identifier(orderColumn)}) as ${sql.identifier(alias)} from ${db.table(
+    table
+  )} where ${where}`;
+
+  const statement =
+    db.dialect.client === 'mysql'
+      ? // Here it's MariaDB and MySQL 8
+        sql`UPDATE ${db.table(table)} as a, ( ${select} ) AS b SET ${ref(`a.${orderColumn}`)} = ${ref(
+          `b.${alias}`
+        )} WHERE b.id = a.id`
+      : sql`UPDATE ${db.table(table)} as a SET ${sql.identifier(orderColumn)} = ${ref(
+          `b.${alias}`
+        )} FROM ( ${select} ) AS b WHERE b.id = a.id`;
+
+  await (trx ?? db.getExecutor()).execute(statement);
+};
+
 export {
+  renumber,
   deletePreviousOneToAnyRelations,
   deletePreviousAnyToOneRelations,
   deleteRelations,

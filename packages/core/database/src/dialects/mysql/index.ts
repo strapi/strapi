@@ -1,4 +1,6 @@
-import type { Knex } from 'knex';
+import { sql } from 'drizzle-orm';
+
+import type { Executor } from '../../connection';
 
 import Dialect from '../dialect';
 import MysqlSchemaInspector from './schema-inspector';
@@ -21,9 +23,7 @@ export default class MysqlDialect extends Dialect {
     this.databaseInspector = new MysqlDatabaseInspector(db);
   }
 
-  configure(conn?: Knex.MySqlConnectionConfig) {
-    const connection = conn || (this.db.config.connection.connection as Knex.MySqlConnectionConfig);
-
+  configure(connection: Record<string, any>) {
     connection.supportBigNumbers = true;
     // Only allow bigNumberStrings option set to be true if no connection option passed
     // Otherwise bigNumberStrings option should be allowed to used from DB config
@@ -52,37 +52,35 @@ export default class MysqlDialect extends Dialect {
     };
   }
 
-  async initialize(nativeConnection: unknown) {
+  async initialize(_native: unknown, run: (sql: string) => Promise<unknown>) {
     try {
-      await this.db.connection
-        .raw(`set session sql_require_primary_key = 0;`)
-        .connection(nativeConnection);
+      await run(`set session sql_require_primary_key = 0;`);
     } catch {
       // Ignore error due to lack of session permissions
     }
 
     // We only need to get info on the first connection in the pool
-    /**
-     * Note: There is a race condition here where if two connections are opened at the same time, both will retrieve
-     * db info, but it doesn't cause issues, it's just one wasted query one time, so we can safely leave it to avoid
-     * adding extra complexity
-     * */
     if (!this.info) {
-      this.info = await this.databaseInspector.getInformation(nativeConnection);
+      this.info = await this.databaseInspector.getInformation(run);
     }
   }
 
   async startSchemaUpdate() {
     try {
-      await this.db.connection.raw(`set foreign_key_checks = 0;`);
-      await this.db.connection.raw(`set session sql_require_primary_key = 0;`);
+      await this.db.connection.execute(`set foreign_key_checks = 0;`);
+      await this.db.connection.execute(`set session sql_require_primary_key = 0;`);
     } catch {
       // Ignore error due to lack of session permissions
     }
   }
 
   async endSchemaUpdate() {
-    await this.db.connection.raw(`set foreign_key_checks = 1;`);
+    await this.db.connection.execute(`set foreign_key_checks = 1;`);
+  }
+
+  getSqlType(type: string) {
+    // vectors are stored as a JSON array of numbers
+    return type === 'vector' ? 'jsonb' : type;
   }
 
   supportsUnsigned() {
@@ -99,33 +97,35 @@ export default class MysqlDialect extends Dialect {
    * table), then the index of the same name. Runs on `trx`.
    */
   async dropSchemaObject(
-    trx: Knex,
+    trx: Executor,
     { table, name }: { table: string; name: string }
   ): Promise<boolean> {
     let dropped = false;
 
-    const [foreignKeys] = await trx.raw(
-      `SELECT 1
+    const { rows: foreignKeys } = await trx.execute(
+      sql`SELECT 1
        FROM information_schema.table_constraints
-       WHERE table_schema = database() AND table_name = ? AND constraint_name = ?
+       WHERE table_schema = database() AND table_name = ${table} AND constraint_name = ${name}
        AND constraint_type = 'FOREIGN KEY'
-       LIMIT 1`,
-      [table, name]
+       LIMIT 1`
     );
     if (foreignKeys.length > 0) {
-      await trx.raw('ALTER TABLE ?? DROP FOREIGN KEY ??', [table, name]);
+      await trx.execute(
+        sql`ALTER TABLE ${sql.identifier(table)} DROP FOREIGN KEY ${sql.identifier(name)}`
+      );
       dropped = true;
     }
 
-    const [indexes] = await trx.raw(
-      `SELECT 1
+    const { rows: indexes } = await trx.execute(
+      sql`SELECT 1
        FROM information_schema.statistics
-       WHERE table_schema = database() AND table_name = ? AND index_name = ?
-       LIMIT 1`,
-      [table, name]
+       WHERE table_schema = database() AND table_name = ${table} AND index_name = ${name}
+       LIMIT 1`
     );
     if (indexes.length > 0) {
-      await trx.raw('ALTER TABLE ?? DROP INDEX ??', [table, name]);
+      await trx.execute(
+        sql`ALTER TABLE ${sql.identifier(table)} DROP INDEX ${sql.identifier(name)}`
+      );
       dropped = true;
     }
 

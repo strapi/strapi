@@ -25,6 +25,13 @@ const paths = (strapi) => {
   };
 };
 
+// The plugin has no dependencies, so no `sql` tag from @strapi/database: the file path and the
+// table names (read from sqlite_master) are quoted here.
+/** @param {string} value */
+const quoteString = (value) => `'${value.replaceAll("'", "''")}'`;
+/** @param {string} name */
+const quoteIdentifier = (name) => `"${name.replaceAll('"', '""')}"`;
+
 /** @param {any} strapi */
 const isSqlite = (strapi) =>
   ['sqlite', 'better-sqlite3'].includes(strapi.config.get('database.connection.client'));
@@ -33,7 +40,7 @@ const isSqlite = (strapi) =>
 const snapshot = async (strapi) => {
   const { snapshot: file } = paths(strapi);
   fs.rmSync(file, { force: true });
-  await strapi.db.connection.raw('VACUUM INTO ?', [file]);
+  await strapi.db.connection.execute(`VACUUM INTO ${quoteString(file)}`);
 };
 
 /** @param {any} strapi */
@@ -42,34 +49,41 @@ const hasSnapshot = (strapi) => fs.existsSync(paths(strapi).snapshot);
 /** @param {any} strapi */
 const restoreSql = async (strapi) => {
   const { snapshot: file } = paths(strapi);
-  const knex = strapi.db.connection;
+  const { connection } = strapi.db;
+  const run = (/** @type {string} */ statement) => connection.execute(statement);
 
   // Foreign keys can't be toggled inside a transaction, and ATTACH needs the single SQLite
-  // connection of the pool, so both run around it on the same connection. Whatever throws,
-  // foreign keys come back on first: the worker keeps this connection.
+  // connection, so both run around it on the same connection. Whatever throws, foreign keys
+  // come back on first: the worker keeps this connection.
   let attached = false;
   try {
-    await knex.raw('PRAGMA foreign_keys = OFF');
-    await knex.raw('ATTACH DATABASE ? AS snapshot', [file]);
+    await run('PRAGMA foreign_keys = OFF');
+    await run(`ATTACH DATABASE ${quoteString(file)} AS snapshot`);
     attached = true;
-    /** @type {Array<{ name: string }>} */
-    const tables = await knex.raw(
+    /** @type {{ rows: Array<{ name: string }> }} */
+    const { rows: tables } = await run(
       "SELECT name FROM snapshot.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
     );
-    await knex.transaction(async (/** @type {any} */ trx) => {
+    const trx = await connection.transaction();
+    try {
       for (const { name } of tables) {
-        await trx.raw(`DELETE FROM main."${name}"`);
-        await trx.raw(`INSERT INTO main."${name}" SELECT * FROM snapshot."${name}"`);
+        const table = quoteIdentifier(name);
+        await trx.execute(`DELETE FROM main.${table}`);
+        await trx.execute(`INSERT INTO main.${table} SELECT * FROM snapshot.${table}`);
       }
-      await trx.raw('DELETE FROM main.sqlite_sequence');
-      await trx.raw('INSERT INTO main.sqlite_sequence SELECT * FROM snapshot.sqlite_sequence');
-    });
+      await trx.execute('DELETE FROM main.sqlite_sequence');
+      await trx.execute('INSERT INTO main.sqlite_sequence SELECT * FROM snapshot.sqlite_sequence');
+      await trx.commit();
+    } catch (error) {
+      await trx.rollback();
+      throw error;
+    }
   } finally {
     try {
-      await knex.raw('PRAGMA foreign_keys = ON');
+      await run('PRAGMA foreign_keys = ON');
     } finally {
       if (attached) {
-        await knex.raw('DETACH DATABASE snapshot');
+        await run('DETACH DATABASE snapshot');
       }
     }
   }

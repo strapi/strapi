@@ -4,7 +4,7 @@ const { createAuthRequest } = require('api-tests/request');
 const { createStrapiInstance } = require('api-tests/strapi');
 const { createTestBuilder } = require('api-tests/builder');
 const pluralize = require('pluralize');
-const { rowsFromRaw } = require('../../../utils/raw-rows');
+const { selectRows } = require('../../../utils/table-rows');
 
 let strapi;
 let rq;
@@ -135,9 +135,7 @@ describe('Component Deletion and Cleanup Test', () => {
     expect(entryRes.statusCode).toBe(201);
 
     // Query the content type's components table to check for the entry's component data
-    const dbResultBeforeDeletion = await strapi.db.connection
-      .select('*')
-      .from(`${contentType.pluralName}_cmps`);
+    const dbResultBeforeDeletion = await selectRows(strapi.db, `${contentType.pluralName}_cmps`);
 
     // Verify data for the components exists in the database
     expect(dbResultBeforeDeletion.filter((row) => row.component_type === componentUID).length).toBe(
@@ -172,18 +170,16 @@ describe('Component Deletion and Cleanup Test', () => {
     });
 
     // Ensure data related to the deleted component is no longer in the database
-    const dbResult = rowsFromRaw(
-      await strapi.db.connection.raw(`SELECT * FROM ${contentType.pluralName}_cmps`)
-    );
+    const dbResult = await selectRows(strapi.db, `${contentType.pluralName}_cmps`);
 
     // Ensure table for the deleted component no longer exists
-    const tempComponentTableExists = await strapi.db.connection.schema.hasTable(
+    const tempComponentTableExists = await strapi.db.hasTable(
       `components_${compoSchema.category}_${pluralize(compoSchema.displayName)}`
     );
     expect(tempComponentTableExists).toBe(false);
 
     // Ensure table for the retained component still exists
-    const keepComponentTableExists = await strapi.db.connection.schema.hasTable(
+    const keepComponentTableExists = await strapi.db.hasTable(
       `components_${compoKeepSchema.category}_${pluralize(compoKeepSchema.displayName)}`
     );
     expect(keepComponentTableExists).toBe(true);

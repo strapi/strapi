@@ -396,14 +396,14 @@ export default {
         where[`${alias}.id`].$notIn = idsToInclude;
       }
 
-      const knexSubQuery = subQuery
+      const linkedIdsSubQuery = subQuery
         .where(where)
         .join({ alias, targetField })
         .select(`${alias}.id`)
-        .getKnexQuery();
+        .getSQL();
 
       addFiltersClause(queryParams, {
-        id: { $notIn: knexSubQuery },
+        id: { $notIn: linkedIdsSubQuery },
       });
     }
 

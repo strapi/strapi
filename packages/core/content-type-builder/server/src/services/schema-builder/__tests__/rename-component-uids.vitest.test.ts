@@ -47,18 +47,27 @@ const createDb = (
         throw error;
       }
     }),
-    getConnection: vi.fn((table: string) => ({
-      where: (column: string, oldUID: string) => ({
+    // Join tables are reached by their name, owners' tables by their model uid
+    queryBuilder: vi.fn((model: string) => {
+      const table = metadata[model]?.tableName ?? model;
+
+      return {
         update: (values: Record<string, string>) => ({
-          transacting: vi.fn(async (usedTrx: unknown) => {
-            expect(usedTrx).toBe(trx);
-            updates.push({ table, column, oldUID, newUID: values[column] });
-            events.push(`update ${table}`);
-            return 1;
+          where: (where: Record<string, string>) => ({
+            transacting: (usedTrx: unknown) => ({
+              execute: vi.fn(async () => {
+                expect(usedTrx).toBe(trx);
+                const [column] = Object.keys(where);
+                expect(Object.keys(values)).toEqual([column]);
+                updates.push({ table, column, oldUID: where[column], newUID: values[column] });
+                events.push(`update ${table}`);
+                return 1;
+              }),
+            }),
           }),
         }),
-      }),
-    })),
+      };
+    }),
   };
 
   return { db: db as any, updates, events };

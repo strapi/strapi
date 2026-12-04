@@ -1,6 +1,5 @@
-import { randomUUID } from 'crypto';
 import { Writable } from 'stream';
-import type { Knex } from 'knex';
+import type { Transaction as DatabaseTransaction } from '@strapi/database';
 import type { Core } from '@strapi/types';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import { ILink, Transaction } from '../../../../../types';
@@ -34,17 +33,18 @@ const isAbortedTransactionError = (e: Error) => {
 
 const isPostgresDialect = (strapi: Core.Strapi) => strapi.db?.dialect?.client === 'postgres';
 
-const withSavepoint = async <T>(trx: Knex.Transaction, fn: () => Promise<T>) => {
-  const savepoint = `sp_${randomUUID().replace(/-/g, '')}`;
-
-  await trx.raw(`SAVEPOINT ${savepoint}`);
+const withSavepoint = async <T>(
+  trx: DatabaseTransaction,
+  fn: (savepoint: DatabaseTransaction) => Promise<T>
+) => {
+  const savepoint = await trx.savepoint();
 
   try {
-    const result = await fn();
-    await trx.raw(`RELEASE SAVEPOINT ${savepoint}`);
+    const result = await fn(savepoint);
+    await savepoint.commit();
     return result;
   } catch (error) {
-    await trx.raw(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+    await savepoint.rollback();
     throw error;
   }
 };
@@ -88,7 +88,6 @@ export const createLinksWriteStream = (
     async write(link: ILink, _encoding, callback) {
       await transaction?.attach(async (trx) => {
         const { left, right } = link;
-        const query = createLinkQuery(strapi, trx);
 
         const originalLeftRef = left.ref;
         const originalRightRef = right.ref;
@@ -121,9 +120,11 @@ export const createLinksWriteStream = (
 
         try {
           if (trx && useSavepoints) {
-            await withSavepoint(trx, () => query().insert(link));
+            await withSavepoint(trx, (savepoint) =>
+              createLinkQuery(strapi, savepoint)().insert(link)
+            );
           } else {
-            await query().insert(link);
+            await createLinkQuery(strapi, trx)().insert(link);
           }
         } catch (e) {
           if (e instanceof Error) {

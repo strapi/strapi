@@ -96,7 +96,7 @@ describe('transactions', () => {
     /**
      * If the success path also called `commit` after the callback, calling `await rollback()` then
      * returning (like `testInTransaction` in tests/api/utils) would finalise the transactor twice.
-     * Core uses Knex `isCompleted()` to skip. See @strapi/database `transactionContext.commit`.
+     * Core uses the transaction's `isCompleted()` to skip. See @strapi/database `transactionContext.commit`.
      */
     test('completes when the callback calls rollback() and returns (no second commit on transactor)', async () => {
       await run('rollbackAndReturn');

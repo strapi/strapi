@@ -86,8 +86,8 @@ const createEntitiesStageStrapiMock = () => {
           throw new Error(`Metadata for "${uid}" not found`);
         }),
       },
-      getConnection: vi.fn(() => ({
-        from: vi.fn(() => ({ delete: vi.fn(() => ({ transacting: deleteLinks })) })),
+      queryBuilder: vi.fn(() => ({
+        delete: vi.fn(() => ({ transacting: vi.fn(() => ({ execute: deleteLinks })) })),
       })),
       transaction: vi.fn(async (work: (args: { trx: unknown }) => Promise<unknown>) =>
         work({ trx: {} })
@@ -172,6 +172,7 @@ describe('review-workflows stages service', () => {
 
       await stagesService.deleteAllEntitiesStage(productUID);
 
+      expect(strapi.db.queryBuilder).toHaveBeenCalledWith('products_strapi_stage_lnk');
       expect(deleteLinks).toHaveBeenCalledTimes(1);
     });
 

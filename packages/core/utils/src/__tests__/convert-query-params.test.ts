@@ -27,6 +27,7 @@ const models = {
       morph_to_many: { type: 'relation', relation: 'morphToMany' },
       createdAt: { type: 'timestamp' },
       updatedAt: { type: 'timestamp' },
+      embedding: { type: 'vector' },
     },
   },
   'default.cpa': {
@@ -50,6 +51,28 @@ const transformer = createTransformer({
 });
 
 describe('convert-query-params', () => {
+  describe('vector attributes', () => {
+    test('keeps $near and the null operators, drops anything else', () => {
+      const near = { vector: [0.1, 0.2], distance: 0.3, metric: 'l2' };
+      expect(
+        transformer.private_convertFiltersQueryParams(
+          { embedding: { $near: near, $notNull: 'true', $eq: [1] } },
+          models['api::dog.dog']
+        )
+      ).toEqual({ embedding: { $near: near, $notNull: true } });
+
+      expect(
+        transformer.private_convertFiltersQueryParams({ embedding: [1, 2] }, models['api::dog.dog'])
+      ).toEqual({});
+    });
+
+    test('keeps a $nearest sort', () => {
+      expect(
+        transformer.private_convertSortQueryParams({ embedding: { $nearest: [0.1, 0.2] } })
+      ).toEqual({ embedding: { $nearest: [0.1, 0.2] } });
+    });
+  });
+
   describe('convertFiltersQueryParams', () => {
     // test filters that should be kept
     test.each<[string, object]>([

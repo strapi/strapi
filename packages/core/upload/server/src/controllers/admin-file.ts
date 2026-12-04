@@ -54,7 +54,7 @@ export default {
       (q) => merge({}, defaultQuery, q),
       // Add the dynamic filters based on permissions' conditions
       (q) => pm.addPermissionsQueryTo(q),
-      // Added after validation and sanitization because the value is a knex subquery
+      // Added after validation and sanitization because the value is a SQL subquery
       (q) => (isUsed === undefined ? q : addUsageFilter(q, isUsed))
     )(userQuery);
 

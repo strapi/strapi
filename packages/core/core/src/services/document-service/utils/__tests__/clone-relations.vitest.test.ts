@@ -140,7 +140,6 @@ const createStrapi = (attributesByUid: Record<string, Record<string, unknown>>) 
       },
       dialect: { getBatchInsertSize: () => 100 },
       transaction: vi.fn(async (run: (ctx: { trx: object }) => Promise<void>) => run({ trx: {} })),
-      getConnection: vi.fn(),
       query: vi.fn(() => ({ findOne, update })),
     },
   };

@@ -73,7 +73,7 @@ describeOnPostgres('Database settings.queryTimeout', () => {
     expect(await run('countItems')).toBe(1);
   });
 
-  test('does not apply to queries issued directly on the knex connection', async () => {
+  test('does not apply to queries issued directly on the connection', async () => {
     // Schema sync and migrations go through the connection directly, and must not be cut short
     const sleepSeconds = (QUERY_TIMEOUT * 2) / 1000;
 

@@ -30,9 +30,11 @@ type AttributeMeta = ModelMeta['attributes'][string] & {
 
 /**
  * A table column that stores a model uid, and therefore a component uid when the
- * model is a component.
+ * model is a component. `model` is the metadata key the query builder reaches the
+ * table with: the join table name for a join table, the model uid for an owner's table.
  */
 interface UIDColumn {
+  model: string;
   tableName: string;
   column: string;
 }
@@ -56,26 +58,30 @@ export interface ComponentUIDRename {
 const getComponentUIDColumns = (db: Database): UIDColumn[] => {
   const columns = new Map<string, UIDColumn>();
 
-  const add = (tableName: string | undefined, column: string | undefined) => {
-    if (tableName && column) {
-      columns.set(`${tableName}.${column}`, { tableName, column });
+  const add = (
+    model: string | undefined,
+    tableName: string | undefined,
+    column: string | undefined
+  ) => {
+    if (model && tableName && column) {
+      columns.set(`${tableName}.${column}`, { model, tableName, column });
     }
   };
 
-  for (const model of db.metadata.values()) {
+  for (const [uid, model] of db.metadata.entries()) {
     for (const attribute of Object.values(model.attributes ?? {}) as AttributeMeta[]) {
       const { joinTable } = attribute;
 
       if (joinTable?.pivotColumns?.includes(COMPONENT_TYPE_COLUMN)) {
-        add(joinTable.name, COMPONENT_TYPE_COLUMN);
+        add(joinTable.name, joinTable.name, COMPONENT_TYPE_COLUMN);
       }
 
       if (joinTable?.morphColumn) {
-        add(joinTable.name, joinTable.morphColumn.typeColumn?.name);
+        add(joinTable.name, joinTable.name, joinTable.morphColumn.typeColumn?.name);
       }
 
       if (attribute.relation === 'morphToOne' && !joinTable && attribute.morphColumn) {
-        add(model.tableName, attribute.morphColumn.typeColumn?.name);
+        add(uid, model.tableName, attribute.morphColumn.typeColumn?.name);
       }
     }
   }
@@ -118,13 +124,16 @@ export const renameComponentUIDs = async (
   const columns = getComponentUIDColumns(db);
 
   await db.transaction(async ({ trx }) => {
-    for (const { tableName, column } of columns) {
+    for (const { model, column } of columns) {
       for (const { oldUID, newUID } of renames) {
+        // `update` takes column names, and `where` falls back to them for a key that is
+        // not an attribute name
         await db
-          .getConnection(tableName)
-          .where(column, oldUID)
+          .queryBuilder(model)
           .update({ [column]: newUID })
-          .transacting(trx);
+          .where({ [column]: oldUID })
+          .transacting(trx)
+          .execute();
       }
     }
 

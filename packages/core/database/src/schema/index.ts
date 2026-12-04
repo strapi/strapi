@@ -1,4 +1,5 @@
 import createDebug from 'debug';
+import { sql } from '../utils/sql';
 
 import createSchemaBuilder from './builder';
 import createSchemaDiff from './diff';
@@ -31,6 +32,34 @@ interface State {
   schema?: Schema;
 }
 
+/**
+ * Vector columns need the pgvector extension on postgres. It is created if it is missing, which
+ * needs a role allowed to create extensions (or an extension that is already there).
+ */
+const ensureVectorSupport = async (db: Database, schema: Schema) => {
+  const hasVectors = schema.tables.some((table) =>
+    table.columns.some((column) => column.type === 'vector')
+  );
+
+  if (!hasVectors) {
+    return;
+  }
+
+  if (db.dialect.client !== 'postgres') {
+    return;
+  }
+
+  try {
+    await db.connection.execute(sql`create extension if not exists vector`);
+  } catch (error) {
+    throw new Error(
+      `Vector attributes need the pgvector extension, which could not be enabled: ${
+        error instanceof Error ? error.message : String(error)
+      }. Install pgvector on the database server, or have an administrator run "CREATE EXTENSION vector".`
+    );
+  }
+};
+
 export const createSchemaProvider = (db: Database): SchemaProvider => {
   const state: State = {};
 
@@ -38,7 +67,7 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
     get schema() {
       if (!state.schema) {
         debug('Converting metadata to database schema');
-        state.schema = metadataToSchema(db.metadata);
+        state.schema = metadataToSchema(db.metadata, { client: db.dialect.client });
       }
 
       return state.schema;
@@ -48,7 +77,7 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
     schemaStorage: createSchemaStorage(db),
 
     // Guarded, logged runtime helpers for generated rename migrations
-    // (`db.schema.renameColumn(knex, …)` etc.). See rename-helpers.ts.
+    // (`db.schema.renameColumn(trx, …)` etc.). See rename-helpers.ts.
     ...createRenameHelpers({ db }),
 
     /**
@@ -66,6 +95,7 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
      */
     async create() {
       debug('Created database schema');
+      await ensureVectorSupport(db, this.schema);
       await this.builder.createSchema(this.schema);
     },
 
@@ -101,6 +131,7 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
       });
 
       if (status === 'CHANGED') {
+        await ensureVectorSupport(db, this.schema);
         await this.builder.updateSchema(diff);
       }
 

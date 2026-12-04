@@ -1,48 +1,39 @@
+import type { Core } from '@strapi/types';
+
+const ADMIN_USER_UID = 'admin::user';
 const ADMIN_USERS_TABLE = 'admin_users';
 const PREFERED_LANGUAGE_COLUMN = 'prefered_language';
 
-type MigrationTransaction = {
-  schema: {
-    hasTable(tableName: string): Promise<boolean>;
-    hasColumn(tableName: string, columnName: string): Promise<boolean>;
-  };
-  (tableName: string): {
-    where(
-      columnName: string,
-      value: string
-    ): {
-      update(values: Record<string, string>): Promise<unknown>;
-    };
-  };
-};
-
-type Migration = {
-  name: string;
-  up(trx: MigrationTransaction): Promise<void>;
-  down(): Promise<void>;
-};
+type Migration = Parameters<
+  Core.Strapi['db']['migrations']['providers']['internal']['register']
+>[0];
 
 /**
  * Migrates persisted admin UI language from the legacy Danish code `dk` to ISO 639-1 `da`.
  */
 export const migrateAdminPreferedLanguageDkToDa: Migration = {
   name: 'admin::migrate-prefered-language-dk-to-da',
-  async up(trx) {
-    const hasTable = await trx.schema.hasTable(ADMIN_USERS_TABLE);
+  async up(trx, db) {
+    const hasTable = await db.hasTable(ADMIN_USERS_TABLE, trx);
 
     if (!hasTable) {
       return;
     }
 
-    const hasColumn = await trx.schema.hasColumn(ADMIN_USERS_TABLE, PREFERED_LANGUAGE_COLUMN);
+    const hasColumn = await db.hasColumn(ADMIN_USERS_TABLE, PREFERED_LANGUAGE_COLUMN, trx);
 
     if (!hasColumn) {
       return;
     }
 
-    await trx(ADMIN_USERS_TABLE)
-      .where(PREFERED_LANGUAGE_COLUMN, 'dk')
-      .update({ [PREFERED_LANGUAGE_COLUMN]: 'da' });
+    // The column exists, so the model has the attribute. The query builder takes attribute names
+    // in `where` and column names in `update`.
+    await db
+      .queryBuilder(ADMIN_USER_UID)
+      .update({ [PREFERED_LANGUAGE_COLUMN]: 'da' })
+      .where({ preferedLanguage: 'dk' })
+      .transacting(trx)
+      .execute();
   },
   async down() {
     throw new Error('not implemented');

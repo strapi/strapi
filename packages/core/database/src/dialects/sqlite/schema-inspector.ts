@@ -1,3 +1,4 @@
+import { raw } from '../../utils/sql';
 import type { Database } from '../..';
 import type { Schema, Column, Index, ForeignKey } from '../../schema/types';
 import type { SchemaInspector } from '../dialect';
@@ -129,13 +130,15 @@ export default class SqliteSchemaInspector implements SchemaInspector {
   }
 
   async getTables(): Promise<string[]> {
-    const rows = await this.db.connection.raw<RawTable[]>(SQL_QUERIES.TABLE_LIST);
+    const rows = (await this.db.connection.execute<RawTable>(SQL_QUERIES.TABLE_LIST)).rows;
 
     return rows.map((row) => row.name);
   }
 
   async getColumns(tableName: string): Promise<Column[]> {
-    const rows = await this.db.connection.raw<RawColumn[]>(SQL_QUERIES.TABLE_INFO, [tableName]);
+    const rows = (
+      await this.db.connection.execute<RawColumn>(raw(SQL_QUERIES.TABLE_INFO, [tableName]))
+    ).rows;
 
     return rows.map((row) => {
       const { type, args = [], ...rest } = toStrapiType(row);
@@ -153,14 +156,16 @@ export default class SqliteSchemaInspector implements SchemaInspector {
   }
 
   async getIndexes(tableName: string): Promise<Index[]> {
-    const indexes = await this.db.connection.raw<RawIndex[]>(SQL_QUERIES.INDEX_LIST, [tableName]);
+    const indexes = (
+      await this.db.connection.execute<RawIndex>(raw(SQL_QUERIES.INDEX_LIST, [tableName]))
+    ).rows;
 
     const ret: Index[] = [];
 
     for (const index of indexes.filter((index) => !index.name.startsWith('sqlite_'))) {
-      const res = await this.db.connection.raw<RawIndexInfo[]>(SQL_QUERIES.INDEX_INFO, [
-        index.name,
-      ]);
+      const res = (
+        await this.db.connection.execute<RawIndexInfo>(raw(SQL_QUERIES.INDEX_INFO, [index.name]))
+      ).rows;
 
       const indexInfo: Index = {
         columns: res.map((row) => row.name),
@@ -178,9 +183,11 @@ export default class SqliteSchemaInspector implements SchemaInspector {
   }
 
   async getForeignKeys(tableName: string): Promise<ForeignKey[]> {
-    const fks = await this.db.connection.raw<RawForeignKey[]>(SQL_QUERIES.FOREIGN_KEY_LIST, [
-      tableName,
-    ]);
+    const fks = (
+      await this.db.connection.execute<RawForeignKey>(
+        raw(SQL_QUERIES.FOREIGN_KEY_LIST, [tableName])
+      )
+    ).rows;
 
     const ret: Record<RawForeignKey['id'], ForeignKey> = {};
 

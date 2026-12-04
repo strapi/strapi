@@ -30,7 +30,7 @@ const createQueryBuilder = () => {
   qb.where = jest.fn(() => qb);
   qb.join = jest.fn(() => qb);
   qb.select = jest.fn(() => qb);
-  qb.getKnexQuery = jest.fn(() => 'SUBQUERY');
+  qb.getSQL = jest.fn(() => 'SUBQUERY');
   return qb;
 };
 

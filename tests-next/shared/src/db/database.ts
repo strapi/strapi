@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { Knex } from 'knex';
+import { Connection } from '@strapi/database';
 
 import type { App } from '../app/generate';
 import { SQLITE_SNAPSHOT_FILE } from '../test-plugin';
@@ -90,12 +90,11 @@ export const databaseEnv = (app: App, database: Database): NodeJS.ProcessEnv => 
 const onServer = async (
   app: App,
   database: Exclude<Database, { client: 'sqlite' }>,
-  fn: (admin: Knex, name: string) => Promise<void>
+  fn: (admin: Connection, name: string) => Promise<void>
 ) => {
-  // Loaded on demand: SQLite runs don't need the server drivers (pg, mysql2).
-  const { default: knex } = await import('knex');
-  const admin = knex({
-    client: database.client === 'postgres' ? 'pg' : 'mysql2',
+  // The server drivers (pg, mysql2) are loaded on first use: SQLite runs don't need them
+  const admin = new Connection({
+    client: database.client,
     connection: {
       host: database.host,
       port: database.port,
@@ -135,8 +134,8 @@ export const resetDatabase = async (app: App, database: Database) => {
   }
 
   await onServer(app, database, async (admin, name) => {
-    await admin.raw(dropStatement(database, name));
-    await admin.raw(`CREATE DATABASE ${name}`);
+    await admin.execute(dropStatement(database, name));
+    await admin.execute(`CREATE DATABASE ${name}`);
   });
 };
 
@@ -149,6 +148,6 @@ export const dropDatabase = async (app: App, database: Database) => {
     return;
   }
   await onServer(app, database, async (admin, name) => {
-    await admin.raw(dropStatement(database, name));
+    await admin.execute(dropStatement(database, name));
   });
 };

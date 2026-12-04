@@ -258,9 +258,7 @@ module.exports = {
             strapi.db.savepoint(async () => {
               // The current transaction, here the savepoint's
               const { get } = await strapi.db.transaction();
-              await strapi.db.connection
-                .raw('SELECT * FROM table_that_does_not_exist')
-                .transacting(get());
+              await get().execute('SELECT * FROM table_that_does_not_exist');
             }),
           serializeError
         );
@@ -278,7 +276,7 @@ module.exports = {
         await strapi.db.savepoint(async () => {
           // What MySQL does on a deadlock: the savepoint is gone with the whole transaction
           const { get } = await strapi.db.transaction();
-          await strapi.db.connection.raw('ROLLBACK').transacting(get());
+          await get().execute('ROLLBACK');
         });
 
         // Would otherwise run without a transaction, and be kept

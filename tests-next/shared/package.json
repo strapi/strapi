@@ -9,10 +9,10 @@
     "test:unit:vitest": "run -T vitest run --config vitest.config.ts"
   },
   "dependencies": {
+    "@strapi/database": "workspace:*",
     "@strapi/strapi": "workspace:*",
     "@strapi/types": "workspace:*",
     "create-strapi-app": "workspace:*",
-    "knex": "3.3.0",
     "mysql2": "3.23.1",
     "pg": "8.20.0",
     "vitest": "catalog:"

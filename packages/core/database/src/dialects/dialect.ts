@@ -1,4 +1,4 @@
-import type { Knex } from 'knex';
+import type { Executor } from '../connection';
 
 import type { Database } from '..';
 import type { ForeignKey, Index, Schema } from '../schema';
@@ -22,12 +22,26 @@ export default class Dialect {
     this.client = client;
   }
 
+  /** Adjusts the driver options of the user's `connection` config before the pool opens. */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  configure(conn?: any) {}
+  configure(settings: Record<string, any>) {}
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async initialize(_nativeConnection?: unknown) {
+  /**
+   * Runs on each new native connection, through `run`, which executes a SQL string on that
+   * connection. Use it for per-connection settings (pragmas, session variables).
+   */
+  async initialize(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _nativeConnection: unknown,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _run: (sql: string) => Promise<unknown>
+  ) {
     // noop
+  }
+
+  /** Whether the dialect stores vectors natively and can rank by vector distance in SQL. */
+  supportsVectors(): boolean {
+    return false;
   }
 
   getTables() {
@@ -94,7 +108,7 @@ export default class Dialect {
    */
   async renameSchemaObject(
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    trx: Knex,
+    trx: Executor,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     params: { table: string; from: string; to: string }
   ): Promise<boolean> {
@@ -111,7 +125,7 @@ export default class Dialect {
    */
   async dropSchemaObject(
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    trx: Knex,
+    trx: Executor,
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     params: { table: string; name: string }
   ): Promise<boolean> {

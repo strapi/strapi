@@ -73,7 +73,7 @@ describe('rename:field', () => {
     const created = renameMigrations().filter((file) => !before.has(file));
     expect(created).toHaveLength(1);
     expect(fs.readFileSync(path.join(migrationsDir(), created[0]), 'utf8')).toContain(
-      "db.schema.renameColumn(knex, { table: 'dogs', from: 'age', to: 'age_in_years' })"
+      "db.schema.renameColumn(trx, { table: 'dogs', from: 'age', to: 'age_in_years' })"
     );
 
     expect(stdout).toMatch(/Renamed "age" to "ageInYears" on api::dog\.dog/);

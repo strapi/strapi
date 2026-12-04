@@ -1,4 +1,7 @@
+import { sql } from 'drizzle-orm';
+
 import { snakeCase } from 'lodash';
+import { hasTable } from '../../schema/ddl';
 import type { Database } from '../..';
 import type { Relation } from '../../types';
 import { identifiers } from '../../utils/identifiers';
@@ -39,11 +42,13 @@ const getLinksWithoutMappedBy = (db: Database): Array<Link> => {
 
 const isLinkTableEmpty = async (db: Database, linkTableName: string) => {
   // If the table doesn't exist, it's empty
-  const exists = await db.getSchemaConnection().hasTable(linkTableName);
+  const exists = await hasTable(db, linkTableName);
   if (!exists) return true;
 
-  const result = await db.getConnection().from(linkTableName).count('* as count');
-  return Number(result[0].count) === 0;
+  const { rows } = await db.execute<{ count: unknown }>(
+    sql`select count(*) as ${sql.identifier('count')} from ${db.table(linkTableName)}`
+  );
+  return Number(rows[0].count) === 0;
 };
 
 /**

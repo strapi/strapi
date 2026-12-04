@@ -1,7 +1,8 @@
 import _, { assign, curry, has, isEmpty, isEqual, isNil, isPlainObject, omit } from 'lodash';
 import type { Utils, UID, Schema, Data, Modules } from '@strapi/types';
 import { contentTypes as contentTypesUtils, async, errors } from '@strapi/utils';
-import { createField } from '@strapi/database';
+import { createField, sql } from '@strapi/database';
+import type { Executor } from '@strapi/database';
 import {
   getComponentJoinTableName,
   getComponentJoinColumnEntityName,
@@ -1142,12 +1143,12 @@ const findComponentParents = async (
   componentSchema: Schema.Component,
   componentIds: (number | string)[],
   parentSchemasForComponent: (Schema.ContentType | Schema.Component)[],
-  opts?: { trx?: any }
+  opts?: { trx?: Executor }
 ): Promise<Map<string, ComponentParent>> => {
   const parents = new Map<string, ComponentParent>();
   if (!componentSchema?.uid) return parents;
 
-  const withTrx = (qb: any) => (opts?.trx ? qb.transacting(opts.trx) : qb);
+  const executor = opts?.trx ?? strapi.db.getExecutor();
 
   // Use the exact same functions that create the columns
   const identifiers = strapi.db.metadata.identifiers;
@@ -1174,10 +1175,13 @@ const findComponentParents = async (
 
     for (const batch of _.chunk(pendingIds, PARENT_LOOKUP_BATCH_SIZE)) {
       try {
-        const parentRows = await withTrx(strapi.db.getConnection(joinTableName))
-          .select(entityIdColumn, componentIdColumn)
-          .where(componentTypeColumn, componentSchema.uid)
-          .whereIn(componentIdColumn, batch);
+        const { rows: parentRows } = await executor.execute(
+          sql`select ${sql.identifier(entityIdColumn)}, ${sql.identifier(
+            componentIdColumn
+          )} from ${strapi.db.table(joinTableName)} where ${sql.identifier(
+            componentTypeColumn
+          )} = ${componentSchema.uid} and ${sql.identifier(componentIdColumn)} in ${batch}`
+        );
 
         for (const parentRow of parentRows) {
           const componentId = String(parentRow[componentIdColumn]);
@@ -1213,7 +1217,7 @@ const findComponentParent = async (
   componentSchema: Schema.Component,
   componentId: number | string,
   parentSchemasForComponent: (Schema.ContentType | Schema.Component)[],
-  opts?: { trx?: any }
+  opts?: { trx?: Executor }
 ): Promise<ComponentParent | null> => {
   const parents = await findComponentParents(
     componentSchema,
@@ -1258,7 +1262,7 @@ const getParentSchemasForComponent = (
 const findInstancesOwnedByDraftAndPublishEntries = async (
   componentSchema: Schema.Component,
   componentIds: (number | string)[],
-  trx: any
+  trx: Executor
 ): Promise<Set<string>> => {
   const ownedIds = new Set<string>();
 
@@ -1328,7 +1332,7 @@ const createComponentRelationFilter = () => {
   return async (
     relations: Record<string, any>[],
     model: Schema.Component | Schema.ContentType,
-    trx: any
+    trx: Executor
   ): Promise<Record<string, any>[]> => {
     // Only apply component-specific filtering for components
     if (model.modelType !== 'component' || relations.length === 0) {

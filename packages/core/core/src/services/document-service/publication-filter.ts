@@ -1,4 +1,5 @@
 import type { UID } from '@strapi/types';
+import { sql } from '@strapi/database';
 import {
   contentTypes,
   buildPublicationFilterWhere,
@@ -20,8 +21,7 @@ export const getPublicationFilterCondition = (
     return null;
   }
 
-  const knex = strapi.db.connection;
   const meta = strapi.db.metadata.get(uid);
 
-  return buildPublicationFilterWhere(knex, meta, model, mode, status);
+  return buildPublicationFilterWhere(sql, meta, model, mode, status);
 };

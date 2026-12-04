@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import type { Knex } from 'knex';
+import type { SQL } from 'drizzle-orm';
 import type { QueryBuilder } from '../../query-builder';
 import type { Database } from '../../..';
 
@@ -8,8 +8,8 @@ import { applyPopulate } from '../populate';
 import { fromRow } from '../transform';
 import { Meta } from '../../../metadata';
 
-const knexQueryDone = Symbol('knexQueryDone');
-const knexPerformingQuery = Symbol('knexPerformingQuery');
+const queryDone = Symbol('queryDone');
+const performingQuery = Symbol('performingQuery');
 
 interface ReadableStrapiQueryOptions {
   qb: QueryBuilder;
@@ -26,7 +26,7 @@ class ReadableStrapiQuery extends Readable {
 
   _fetched: number;
 
-  _query: Knex.QueryBuilder;
+  _query: (limit: number, offset: number) => SQL;
 
   _qb: QueryBuilder;
 
@@ -40,7 +40,7 @@ class ReadableStrapiQuery extends Readable {
 
   _mapResults: boolean;
 
-  [knexPerformingQuery]: boolean;
+  [performingQuery]: boolean;
 
   constructor({ qb, db, uid, mapResults = true, batchSize = 500 }: ReadableStrapiQueryOptions) {
     super({ objectMode: true, highWaterMark: batchSize });
@@ -60,7 +60,7 @@ class ReadableStrapiQuery extends Readable {
     /**
      * Original query
      */
-    this._query = qb.getKnexQuery();
+    this._query = (limit, offset) => qb.getStatement({ limit, offset });
 
     // Query Builder instance
     this._qb = qb;
@@ -75,14 +75,14 @@ class ReadableStrapiQuery extends Readable {
     this._mapResults = mapResults;
 
     // States
-    this[knexPerformingQuery] = false;
+    this[performingQuery] = false;
   }
 
   _destroy(err: Error, cb: (err?: Error) => void) {
     // If the stream is destroyed while a query is being made, then wait for a
     // kQueryDone event to be emitted before actually destroying the stream
-    if (this[knexPerformingQuery]) {
-      this.once(knexQueryDone, (er) => cb(err || er));
+    if (this[performingQuery]) {
+      this.once(queryDone, (er) => cb(err || er));
     } else {
       cb(err);
     }
@@ -96,12 +96,6 @@ class ReadableStrapiQuery extends Readable {
    *
    */
   async _read(size: number) {
-    const query = this._query;
-
-    // Remove the original offset & limit properties from the query
-    // Theoretically, they would be replaced by calling them again, but this is just to be sure
-    query.clear('limit').clear('offset');
-
     // Define the maximum read size based on the limit and the requested size
     // NOTE: size is equal to _batchSize by default. Since we want to allow customizing it on
     // the fly, we need to use its value instead of batchSize when computing the maxReadSize value
@@ -131,19 +125,19 @@ class ReadableStrapiQuery extends Readable {
     // Compute the offset (base offset + number of entities already fetched)
     const offset = this._offset + this._fetched;
 
-    // Update the query with the new values (offset + limit)
-    query.offset(offset).limit(limit);
+    // Build the query with the new values (offset + limit)
+    const query = this._query(limit, offset);
 
     // Lock the ._destroy()
-    this[knexPerformingQuery] = true;
+    this[performingQuery] = true;
 
-    let results;
-    let count;
-    let err;
+    let results: Record<string, unknown>[] = [];
+    let count = 0;
+    let err: unknown;
 
     try {
       // Execute the query and store the results & count
-      results = await query;
+      results = (await this._db.getExecutor().execute(query)).rows;
 
       const { populate } = this._qb.state;
 
@@ -158,7 +152,7 @@ class ReadableStrapiQuery extends Readable {
 
       // Map results if asked to
       if (this._mapResults) {
-        results = fromRow(this._meta, results);
+        results = fromRow(this._meta, results) as Record<string, unknown>[];
       }
 
       count = results.length;
@@ -167,11 +161,11 @@ class ReadableStrapiQuery extends Readable {
     }
 
     // Unlock the ._destroy()
-    this[knexPerformingQuery] = false;
+    this[performingQuery] = false;
 
     // Tell ._destroy() that it's now safe to close the db connection
     if (this.destroyed) {
-      this.emit(knexQueryDone);
+      this.emit(queryDone);
       return;
     }
 

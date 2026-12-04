@@ -11,6 +11,7 @@ const fse = require('fs-extra');
 const { createStrapiInstance } = require('api-tests/strapi');
 const { createAuthRequest } = require('api-tests/request');
 const { createTestBuilder } = require('api-tests/builder');
+const { selectRows, countRows } = require('../../utils/table-rows');
 
 let strapi;
 let rq;
@@ -68,7 +69,7 @@ const listEntries = (uid = CT_UID) =>
 
 const hasColumn = async (column) => {
   const { tableName } = strapi.db.metadata.get(CT_UID);
-  return strapi.db.connection.schema.hasColumn(tableName, column);
+  return strapi.db.hasColumn(tableName, column);
 };
 
 const listRenameMigrationFiles = () => {
@@ -308,8 +309,8 @@ describe('Content Type Builder - swap migration preserves data', () => {
     await restartSwap();
 
     const { tableName } = strapi.db.metadata.get(SWAP_CT_UID);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'field_a')).toBe(true);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'field_b')).toBe(true);
+    expect(await strapi.db.hasColumn(tableName, 'field_a')).toBe(true);
+    expect(await strapi.db.hasColumn(tableName, 'field_b')).toBe(true);
 
     const { statusCode, body } = await rq({
       method: 'GET',
@@ -485,8 +486,8 @@ describe('Content Type Builder - relation rename preserves data', () => {
 
   test('renaming a many-to-many relation field preserves the linked records', async () => {
     const oldJoinTable = strapi.db.metadata.get(OWNER_UID).attributes.tags.joinTable.name;
-    expect(await strapi.db.connection.schema.hasTable(oldJoinTable)).toBe(true);
-    expect(await strapi.db.connection(oldJoinTable).count()).toBeDefined();
+    expect(await strapi.db.hasTable(oldJoinTable)).toBe(true);
+    expect(await countRows(strapi.db, oldJoinTable)).toBeDefined();
 
     const res = await updateSchema({
       contentTypes: [
@@ -515,10 +516,10 @@ describe('Content Type Builder - relation rename preserves data', () => {
     const newJoinTable = strapi.db.metadata.get(OWNER_UID).attributes.labels.joinTable.name;
     expect(newJoinTable).not.toBe(oldJoinTable);
     // The join table was renamed (data carried over), not dropped + recreated empty.
-    expect(await strapi.db.connection.schema.hasTable(newJoinTable)).toBe(true);
-    expect(await strapi.db.connection.schema.hasTable(oldJoinTable)).toBe(false);
+    expect(await strapi.db.hasTable(newJoinTable)).toBe(true);
+    expect(await strapi.db.hasTable(oldJoinTable)).toBe(false);
 
-    const rows = await strapi.db.connection(newJoinTable).select('*');
+    const rows = await selectRows(strapi.db, newJoinTable);
     expect(rows).toHaveLength(1);
 
     // And the relation still resolves under the new field name (the content
@@ -600,7 +601,7 @@ describe('Content Type Builder - component rename preserves data', () => {
 
   test('renaming a component field preserves the embedded component data', async () => {
     const linkTable = strapi.db.metadata.get(HOST_UID).attributes.box.joinTable.name;
-    expect(await strapi.db.connection(linkTable).where('field', 'box').count()).toBeDefined();
+    expect(await countRows(strapi.db, linkTable, { field: 'box' })).toBeDefined();
 
     const res = await updateSchema({
       contentTypes: [
@@ -627,9 +628,9 @@ describe('Content Type Builder - component rename preserves data', () => {
 
     // The link row's `field` value was updated from `box` to `panel`.
     const newLinkTable = strapi.db.metadata.get(HOST_UID).attributes.panel.joinTable.name;
-    const panelRows = await strapi.db.connection(newLinkTable).where('field', 'panel').select('*');
+    const panelRows = await selectRows(strapi.db, newLinkTable, { field: 'panel' });
     expect(panelRows).toHaveLength(1);
-    const boxRows = await strapi.db.connection(newLinkTable).where('field', 'box').select('*');
+    const boxRows = await selectRows(strapi.db, newLinkTable, { field: 'box' });
     expect(boxRows).toHaveLength(0);
 
     // And the embedded component data is still served under the new field name.
@@ -745,7 +746,7 @@ describe('Content Type Builder - media rename preserves data', () => {
   test('renaming a media field preserves the linked file (scoped by related_type)', async () => {
     const morphTable =
       strapi.db.metadata.get('plugin::upload.file').attributes.related.joinTable.name;
-    const before = await strapi.db.connection(morphTable).where('field', 'cover').select('*');
+    const before = await selectRows(strapi.db, morphTable, { field: 'cover' });
     expect(before.length).toBeGreaterThanOrEqual(1);
 
     const res = await updateSchema({
@@ -768,9 +769,9 @@ describe('Content Type Builder - media rename preserves data', () => {
     await restartMedia();
 
     // The morph row's `field` value was migrated from `cover` to `photo`.
-    const photoRows = await strapi.db.connection(morphTable).where('field', 'photo').select('*');
+    const photoRows = await selectRows(strapi.db, morphTable, { field: 'photo' });
     expect(photoRows).toHaveLength(1);
-    const coverRows = await strapi.db.connection(morphTable).where('field', 'cover').select('*');
+    const coverRows = await selectRows(strapi.db, morphTable, { field: 'cover' });
     expect(coverRows).toHaveLength(0);
 
     // And the file still resolves under the new field name.
@@ -1025,8 +1026,8 @@ describe('Content Type Builder - rename migrations disabled', () => {
     await restartNever();
 
     const { tableName } = strapi.db.metadata.get(NEVER_UID);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'heading')).toBe(true);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'title')).toBe(false);
+    expect(await strapi.db.hasColumn(tableName, 'heading')).toBe(true);
+    expect(await strapi.db.hasColumn(tableName, 'title')).toBe(false);
 
     const { statusCode, body } = await listEntries(NEVER_UID);
     expect(statusCode).toBe(200);
@@ -1513,7 +1514,7 @@ describe('Content Type Builder - rename keeps admin field permissions', () => {
       `${strapi.db.config.settings.migrations.dir}/${migrationFile}`,
       'utf8'
     );
-    expect(migration).toContain('db.schema.applyAttributeRenames(knex');
+    expect(migration).toContain('db.schema.applyAttributeRenames(trx');
 
     await restart();
 

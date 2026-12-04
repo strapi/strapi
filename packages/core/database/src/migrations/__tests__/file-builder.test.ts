@@ -32,7 +32,7 @@ describe('MigrationFileBuilder', () => {
         '// api::article.article: rename field "oldTitle" -> "newTitle"'
       );
       expect(result!.content).toContain(
-        "await db.schema.renameColumn(knex, { table: 'articles', from: 'old_title', to: 'new_title' });"
+        "await db.schema.renameColumn(trx, { table: 'articles', from: 'old_title', to: 'new_title' });"
       );
       // Guards and dialect handling live in the helper, not in the generated file.
       expect(result!.content).not.toContain('hasTable');
@@ -50,7 +50,7 @@ describe('MigrationFileBuilder', () => {
       const result = builder.build({ name: 'rename-fields' })!;
       expect(result.content).toContain('// Rename table articles_tags_lnk to articles_labels_lnk');
       expect(result.content).toContain(
-        "await db.schema.renameTable(knex, { from: 'articles_tags_lnk', to: 'articles_labels_lnk' });"
+        "await db.schema.renameTable(trx, { from: 'articles_tags_lnk', to: 'articles_labels_lnk' });"
       );
     });
 
@@ -70,7 +70,7 @@ describe('MigrationFileBuilder', () => {
       });
 
       const result = builder.build({ name: 'rename-fields' })!;
-      expect(result.content).toContain('await db.schema.updateRows(knex, {');
+      expect(result.content).toContain('await db.schema.updateRows(trx, {');
       expect(result.content).toContain("table: 'files_related_morphs',");
       expect(result.content).toContain("guardColumn: 'field',");
       expect(result.content).toContain(
@@ -153,7 +153,7 @@ describe('MigrationFileBuilder', () => {
 
       expect(content).toContain(
         "    // Update stores keyed by attribute name (admin field permissions) for this save's renames\n" +
-          '    await db.schema.applyAttributeRenames(knex, {\n' +
+          '    await db.schema.applyAttributeRenames(trx, {\n' +
           '      renames: {\n' +
           "        'api::article.article': { 'title': 'heading', 'hero': 'banner' },\n" +
           "        'default.hero': { 'it\\'s': 'label' },\n" +
@@ -177,7 +177,7 @@ describe('MigrationFileBuilder', () => {
 
       expect(result.filename).toMatch(/\.rename-fields\.js$/);
       expect(result.content).toContain('module.exports');
-      expect(result.content).toContain('async up(knex, db)');
+      expect(result.content).toContain('async up(trx, db)');
       expect(result.content.match(/async up/g)?.length).toBe(1);
       expect(excerptIdx).toBeGreaterThan(headingIdx);
     });
@@ -242,14 +242,17 @@ describe('MigrationFileBuilder', () => {
       expect(result.filename).toMatch(
         /^\d{4}\.\d{2}\.\d{2}T\d{2}\.\d{2}\.\d{2}\.\d{3}\.rename-fields\.ts$/
       );
-      expect(result.content).toContain("import type { Knex } from 'knex';");
+      expect(result.content).not.toContain('knex');
+      expect(result.content).toContain(
+        "type Transaction = Parameters<Core.Strapi['db']['schema']['renameTable']>[0];"
+      );
       expect(result.content).toContain("import type { Core } from '@strapi/strapi';");
       expect(result.content).toContain('export default {');
-      expect(result.content).toContain("async up(knex: Knex, db: Core.Strapi['db'])");
+      expect(result.content).toContain("async up(trx: Transaction, db: Core.Strapi['db'])");
       expect(result.content).not.toContain('module.exports');
       // The body is identical to the JavaScript output.
       expect(result.content).toContain(
-        "await db.schema.renameColumn(knex, { table: 'articles', from: 'old_title', to: 'heading' });"
+        "await db.schema.renameColumn(trx, { table: 'articles', from: 'old_title', to: 'heading' });"
       );
     });
 
@@ -367,7 +370,7 @@ describe('MigrationFileBuilder', () => {
       expect(files).toHaveLength(1);
       expect(files[0]).toMatch(/\.rename-fields\.js$/);
       expect(fs.readFileSync(path.join(migrationsDir, files[0]), 'utf8')).toContain(
-        "db.schema.renameColumn(knex, { table: 'articles', from: 'old_title', to: 'heading' })"
+        "db.schema.renameColumn(trx, { table: 'articles', from: 'old_title', to: 'heading' })"
       );
       fs.removeSync(tmp);
     });

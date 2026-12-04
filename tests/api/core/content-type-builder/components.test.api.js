@@ -5,6 +5,7 @@ const path = require('path');
 
 const { createAuthRequest, createContentAPIRequest } = require('api-tests/request');
 const { createStrapiInstance } = require('api-tests/strapi');
+const { selectRows } = require('../../utils/table-rows');
 
 let strapi;
 let rq;
@@ -27,8 +28,10 @@ const CARD = {
 const updateSchema = (data) =>
   rq({ method: 'POST', url: '/content-type-builder/update-schema', body: { data } });
 
-const componentTypes = async (tableName) =>
-  strapi.db.getConnection(tableName).pluck('component_type');
+const pluck = async (tableName, column) =>
+  (await selectRows(strapi.db, tableName, {}, { columns: [column] })).map((row) => row[column]);
+
+const componentTypes = async (tableName) => pluck(tableName, 'component_type');
 
 const uploadImage = async () => {
   const res = await rq({
@@ -150,9 +153,7 @@ const expectPageOn = async (
   expect(await componentTypes(wrapperTable)).toEqual([cardUid]);
 
   const morphTable = strapi.db.metadata.get('plugin::upload.file').attributes.related.joinTable;
-  const relatedTypes = await strapi.db
-    .getConnection(morphTable.name)
-    .pluck(morphTable.morphColumn.typeColumn.name);
+  const relatedTypes = await pluck(morphTable.name, morphTable.morphColumn.typeColumn.name);
 
   expect(relatedTypes.filter((type) => type === cardUid)).toHaveLength(3);
   expect(relatedTypes).not.toContain(staleCardUid);
@@ -763,7 +764,7 @@ describe('Content Type Builder - Components', () => {
       const morphTable = strapi.db.metadata.get('plugin::upload.file').attributes.related.joinTable;
       const typeColumn = morphTable.morphColumn.typeColumn.name;
 
-      const relatedTypes = await strapi.db.getConnection(morphTable.name).pluck(typeColumn);
+      const relatedTypes = await pluck(morphTable.name, typeColumn);
       expect(relatedTypes).not.toContain('default.card');
       expect(relatedTypes.filter((type) => type === 'blocks.card')).toHaveLength(3);
 

@@ -6,14 +6,19 @@ let middlewareInstalled = false;
 let saturateOnFindMany = false;
 let captured;
 
-/** Takes every free connection so the next acquire has to wait for the timeout. */
+/**
+ * Takes every free connection, each held by an open transaction, so the next acquire has to wait
+ * for the timeout.
+ */
 const saturatePool = async (strapi) => {
-  const { client } = strapi.db.connection;
-  const free = client.pool.max - client.pool.numUsed();
-  const held = await Promise.all(Array.from({ length: free }, () => client.acquireConnection()));
+  const { connection } = strapi.db;
+  const { max, used } = connection.poolState();
+  const held = await Promise.all(
+    Array.from({ length: max - used }, () => connection.transaction())
+  );
 
   return async () => {
-    await Promise.all(held.map((connection) => client.releaseConnection(connection)));
+    await Promise.all(held.map((trx) => trx.rollback()));
   };
 };
 
@@ -22,12 +27,13 @@ async function queryFromTestCode(strapi) {
   return result;
 }
 
-const stackOf = (error) => (error ? { name: error.name, stack: error.stack } : null);
+const stackOf = (error) =>
+  error ? { name: error.name, message: error.message, stack: error.stack } : null;
 
 module.exports = {
   actions: {
     acquireConnectionTimeout({ strapi }) {
-      return strapi.db.connection.client.config.acquireConnectionTimeout;
+      return strapi.db.connection.config.acquireConnectionTimeout;
     },
 
     /**

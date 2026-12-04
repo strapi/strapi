@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   castArray,
   compact,
@@ -48,6 +49,28 @@ import type { ID, RelationalAttribute, Relation } from '../types';
 import { EntityManager, Repository, Entity } from './types';
 
 export * from './types';
+
+/**
+ * Highest order value per `groupColumn` value, among the join table rows of `ids`.
+ */
+const selectMaxOrder = (
+  db: Database,
+  trx: any,
+  {
+    table,
+    groupColumn,
+    orderColumn,
+    ids,
+    on,
+  }: { table: string; groupColumn: string; orderColumn: string; ids: ID[]; on?: object }
+) =>
+  createQueryBuilder(table, db)
+    .select([groupColumn, sql`max(${sql.identifier(orderColumn)}) as ${sql.identifier('max')}`])
+    .where({ [groupColumn]: { $in: ids } })
+    .where(on || {})
+    .groupBy(groupColumn)
+    .transacting(trx)
+    .execute<Array<Record<string, any>>>({ mapResults: false });
 
 /**
  * Batched join-table insert for SQLite etc. (GH#25198). Uses dialect.getBatchInsertSize().
@@ -435,7 +458,7 @@ export const createEntityManager = (db: Database): EntityManager => {
       const increment =
         db.dialect.useReturning() || rowsProvideIds
           ? 1
-          : await readAutoIncrementStep(transactionCtx.get() ?? db.connection);
+          : await readAutoIncrementStep(db.getExecutor());
       const trx = await db.transaction();
       let createdEntries: Array<ID | { id: ID }> = [];
       try {
@@ -915,18 +938,17 @@ export const createEntityManager = (db: Database): EntityManager => {
 
           // add inv_order value
           if (hasInverseOrderColumn(attribute)) {
-            const maxResults = await db
-              .getConnection()
-              .select(inverseJoinColumn.name)
-              .max(inverseOrderColumnName, { as: 'max' })
-              .whereIn(inverseJoinColumn.name, relIdsToadd)
-              .where(joinTable.on || {})
-              .groupBy(inverseJoinColumn.name)
-              .from(joinTable.name)
-              .transacting(trx);
+            const maxResults = await selectMaxOrder(db, trx, {
+              table: joinTable.name,
+              groupColumn: inverseJoinColumn.name,
+              orderColumn: inverseOrderColumnName,
+              ids: relIdsToadd,
+              on: joinTable.on,
+            });
 
             const maxMap = maxResults.reduce(
-              (acc, res) => Object.assign(acc, { [res[inverseJoinColumn.name]]: res.max }),
+              (acc: Record<string, number>, res: Record<string, any>) =>
+                Object.assign(acc, { [res[inverseJoinColumn.name]]: res.max }),
               {} as Record<string, number>
             );
 
@@ -1243,7 +1265,7 @@ export const createEntityManager = (db: Database): EntityManager => {
                         .where({ [joinColumn.name]: id })
                         .where(joinTable.on || {})
                         .transacting(trx)
-                        .getKnexQuery(),
+                        .getSQL(),
                     },
                     {
                       [joinColumn.name]: id,
@@ -1252,7 +1274,7 @@ export const createEntityManager = (db: Database): EntityManager => {
                         .where({ [joinColumn.name]: id })
                         .where(joinTable.on || {})
                         .transacting(trx)
-                        .getKnexQuery(),
+                        .getSQL(),
                     },
                   ],
                 })
@@ -1631,7 +1653,7 @@ export const createEntityManager = (db: Database): EntityManager => {
                             .where({ [joinColumn.name]: id })
                             .where(joinTable.on || {})
                             .transacting(trx)
-                            .getKnexQuery(),
+                            .getSQL(),
                         },
                         {
                           [joinColumn.name]: id,
@@ -1640,7 +1662,7 @@ export const createEntityManager = (db: Database): EntityManager => {
                             .where({ [joinColumn.name]: id })
                             .where(joinTable.on || {})
                             .transacting(trx)
-                            .getKnexQuery(),
+                            .getSQL(),
                         },
                       ],
                     })
@@ -1679,18 +1701,17 @@ export const createEntityManager = (db: Database): EntityManager => {
                   map(currentMovingRels, inverseJoinColumn.name)
                 );
 
-                const maxResults = await db
-                  .getConnection()
-                  .select(inverseJoinColumn.name)
-                  .max(inverseOrderColumnName, { as: 'max' })
-                  .whereIn(inverseJoinColumn.name, nonExistingRelsIds)
-                  .where(joinTable.on || {})
-                  .groupBy(inverseJoinColumn.name)
-                  .from(joinTable.name)
-                  .transacting(trx);
+                const maxResults = await selectMaxOrder(db, trx, {
+                  table: joinTable.name,
+                  groupColumn: inverseJoinColumn.name,
+                  orderColumn: inverseOrderColumnName,
+                  ids: nonExistingRelsIds,
+                  on: joinTable.on,
+                });
 
                 const maxMap = maxResults.reduce(
-                  (acc, res) => Object.assign(acc, { [res[inverseJoinColumn.name]]: res.max }),
+                  (acc: Record<string, number>, res: Record<string, any>) =>
+                    Object.assign(acc, { [res[inverseJoinColumn.name]]: res.max }),
                   {}
                 );
 
@@ -1760,18 +1781,17 @@ export const createEntityManager = (db: Database): EntityManager => {
 
                 const nonExistingRelsIds = difference(relIdsToaddOrMove, inverseRelsIds);
 
-                const maxResults = await db
-                  .getConnection()
-                  .select(inverseJoinColumn.name)
-                  .max(inverseOrderColumnName, { as: 'max' })
-                  .whereIn(inverseJoinColumn.name, nonExistingRelsIds)
-                  .where(joinTable.on || {})
-                  .groupBy(inverseJoinColumn.name)
-                  .from(joinTable.name)
-                  .transacting(trx);
+                const maxResults = await selectMaxOrder(db, trx, {
+                  table: joinTable.name,
+                  groupColumn: inverseJoinColumn.name,
+                  orderColumn: inverseOrderColumnName,
+                  ids: nonExistingRelsIds,
+                  on: joinTable.on,
+                });
 
                 const maxMap = maxResults.reduce(
-                  (acc, res) => Object.assign(acc, { [res[inverseJoinColumn.name]]: res.max }),
+                  (acc: Record<string, number>, res: Record<string, any>) =>
+                    Object.assign(acc, { [res[inverseJoinColumn.name]]: res.max }),
                   {}
                 );
 

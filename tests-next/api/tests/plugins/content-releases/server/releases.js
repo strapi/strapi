@@ -68,8 +68,7 @@ const failInDatabase = async (strapi) => {
     throw new Error('failInDatabase is meant to run inside a transaction');
   }
 
-  const { get } = await strapi.db.transaction();
-  await strapi.db.connection.raw('SELECT * FROM table_that_does_not_exist').transacting(get());
+  await strapi.db.execute('SELECT * FROM table_that_does_not_exist');
 };
 
 // Predicates on the data of a write, by name (see `failNextFreezeWrite`)

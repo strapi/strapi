@@ -41,54 +41,28 @@ describe('idsFromInsertResult', () => {
 });
 
 describe('readAutoIncrementStep', () => {
-  it('reads the MySQL and Postgres result shapes', async () => {
-    await expect(
-      readAutoIncrementStep({
-        raw: async () => [[{ step: 2 }]],
-      })
-    ).resolves.toBe(2);
+  const executor = (rows: unknown) => ({ execute: async () => ({ rows: rows as unknown[] }) });
 
-    await expect(
-      readAutoIncrementStep({
-        raw: async () => ({ rows: [{ step: 3 }] }),
-      })
-    ).resolves.toBe(3);
+  it('reads the step from the result rows', async () => {
+    const execute = jest.fn(async () => ({ rows: [{ step: 2 }] }));
 
-    await expect(
-      readAutoIncrementStep({
-        raw: async () => ({ rows: [{ step: '5' }] }),
-      })
-    ).resolves.toBe(5);
+    await expect(readAutoIncrementStep({ execute })).resolves.toBe(2);
+    expect(execute).toHaveBeenCalledWith('SELECT @@auto_increment_increment AS step');
+
+    await expect(readAutoIncrementStep(executor([{ step: 3 }]))).resolves.toBe(3);
+    // mysql2 reports the variable as a string with bigNumberStrings
+    await expect(readAutoIncrementStep(executor([{ step: '5' }]))).resolves.toBe(5);
   });
 
   it('keeps a step of 1 when the setting is missing or the driver rejects', async () => {
-    await expect(
-      readAutoIncrementStep({
-        raw: async () => ({ rows: [{ step: 0 }] }),
-      })
-    ).resolves.toBe(1);
+    await expect(readAutoIncrementStep(executor([{ step: 0 }]))).resolves.toBe(1);
+    await expect(readAutoIncrementStep(executor([{ step: 'nope' }]))).resolves.toBe(1);
+    await expect(readAutoIncrementStep(executor({ step: 2 }))).resolves.toBe(1);
+    await expect(readAutoIncrementStep(executor([]))).resolves.toBe(1);
 
     await expect(
       readAutoIncrementStep({
-        raw: async () => ({ rows: [{ step: 'nope' }] }),
-      })
-    ).resolves.toBe(1);
-
-    await expect(
-      readAutoIncrementStep({
-        raw: async () => ({ rows: { step: 2 } }),
-      })
-    ).resolves.toBe(1);
-
-    await expect(
-      readAutoIncrementStep({
-        raw: async () => [{ step: 2 }],
-      })
-    ).resolves.toBe(1);
-
-    await expect(
-      readAutoIncrementStep({
-        async raw() {
+        async execute() {
           throw new Error('unknown variable');
         },
       })

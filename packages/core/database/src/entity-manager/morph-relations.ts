@@ -1,8 +1,9 @@
 import { curry, groupBy, mapValues, map, isEmpty } from 'lodash';
-import type { Knex } from 'knex';
+import { sql } from 'drizzle-orm';
 
 import { createQueryBuilder } from '../query';
-import { addSchema } from '../utils/knex';
+import type { Transaction } from '../connection';
+import { renumber } from './regular-relations';
 import type { Database } from '..';
 import type { ID, MorphJoinTable, Relation } from '../types';
 
@@ -52,7 +53,7 @@ export const deleteRelatedMorphOneRelationsAfterMorphToManyUpdate = async (
     attributeName: string;
     joinTable: MorphJoinTable;
     db: Database;
-    transaction?: Knex.Transaction;
+    transaction?: Transaction;
   }
 ) => {
   const { morphColumn } = joinTable;
@@ -102,50 +103,17 @@ export const cleanMorphToManyOrderColumn = async ({
   id: ID;
   joinTable: MorphJoinTable;
   db: Database;
-  transaction?: Knex.Transaction;
+  transaction?: Transaction;
 }) => {
   const { joinColumn } = joinTable;
 
-  const selectRowsToOrder = (joinTableName: string) =>
-    db
-      .connection(joinTableName)
-      .select('id')
-      .rowNumber('src_order', 'order', joinColumn.name)
-      .where(joinColumn.name, id)
-      .toSQL();
-
-  switch (db.dialect.client) {
-    case 'mysql': {
-      const select = selectRowsToOrder(joinTable.name);
-
-      await db
-        .getConnection()
-        .raw(
-          `UPDATE ?? as a, ( ${select.sql} ) AS b
-          SET ?? = b.src_order
-          WHERE b.id = a.id`,
-          [joinTable.name, ...select.bindings, 'order']
-        )
-        .transacting(trx);
-
-      break;
-    }
-    default: {
-      const joinTableName = addSchema(db, joinTable.name);
-      const select = selectRowsToOrder(joinTableName);
-
-      // raw query as knex doesn't allow updating from a subquery
-      await db.connection
-        .raw(
-          `UPDATE ?? as a
-          SET ?? = b.src_order
-          FROM ( ${select.sql} ) AS b
-          WHERE b.id = a.id`,
-          [joinTableName, 'order', ...select.bindings]
-        )
-        .transacting(trx);
-    }
-  }
+  await renumber(db, trx, {
+    table: joinTable.name,
+    orderColumn: 'order',
+    partitionColumn: joinColumn.name,
+    alias: 'src_order',
+    where: sql`${sql.identifier(joinColumn.name)} = ${id}`,
+  });
 };
 
 /**

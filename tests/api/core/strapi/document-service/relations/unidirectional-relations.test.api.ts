@@ -10,7 +10,7 @@ import { testInTransaction } from '../../../../utils';
 const { createTestBuilder } = require('api-tests/builder');
 const { createStrapiInstance } = require('api-tests/strapi');
 const { createAuthRequest } = require('api-tests/request');
-const { rowsFromRaw } = require('../../../../utils/raw-rows');
+const { selectRows } = require('../../../../utils/table-rows');
 
 let strapi: Core.Strapi;
 const builder = createTestBuilder();
@@ -200,8 +200,8 @@ describe('Document Service unidirectional relations', () => {
   });
 
   /**
-   * Publish with 550 unidirectional relations (GH#25198): exercises document-service
-   * batchInsert path so each batch stays ≤500 on SQLite.
+   * Publish with 550 unidirectional relations (GH#25198): exercises the document-service
+   * batched insert path so each batch stays ≤500 on SQLite.
    * Tags are published first so that when we publish the product, relation id resolution
    * finds published tag ids (same-status rule for DP); the 550 join rows are then inserted in batches.
    */
@@ -255,8 +255,7 @@ describe('Document Service unidirectional relations', () => {
     });
 
     // Check join table after step 1
-    let result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    let joinTableRows = rowsFromRaw(result);
+    let joinTableRows = await selectRows(strapi.db, joinTableName);
 
     // 1 entry is created for draft to draft
     expect(joinTableRows.length).toBe(1);
@@ -265,8 +264,7 @@ describe('Document Service unidirectional relations', () => {
     await strapi.documents(TAG_UID).publish({ documentId: 'Tag3' });
 
     // Check join table after step 2
-    result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    joinTableRows = rowsFromRaw(result);
+    joinTableRows = await selectRows(strapi.db, joinTableName);
 
     // No new entry should be created in the join table
     expect(joinTableRows.length).toBe(1);
@@ -275,8 +273,7 @@ describe('Document Service unidirectional relations', () => {
     await strapi.documents(PRODUCT_UID).publish({ documentId: testProduct.documentId });
 
     // Check join table after step 3
-    result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    joinTableRows = rowsFromRaw(result);
+    joinTableRows = await selectRows(strapi.db, joinTableName);
 
     // 1 entry should be created (2 total) in the join table for published to published
     expect(joinTableRows.length).toBe(2);
@@ -284,8 +281,7 @@ describe('Document Service unidirectional relations', () => {
     // Cleanup - Delete the entry
     await strapi.documents(PRODUCT_UID).delete({ documentId: testProduct.documentId });
 
-    result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    joinTableRows = rowsFromRaw(result);
+    joinTableRows = await selectRows(strapi.db, joinTableName);
     expect(joinTableRows.length).toBe(0);
   });
 
@@ -316,8 +312,7 @@ describe('Document Service unidirectional relations', () => {
     await strapi.documents(PRODUCT_UID).publish({ documentId: testProduct.documentId });
 
     // Check join table after step 1
-    let result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    let joinTableRows = rowsFromRaw(result);
+    let joinTableRows = await selectRows(strapi.db, joinTableName);
 
     // Expect 2 entries (draft to draft, published to published)
     expect(joinTableRows.length).toBe(2);
@@ -327,8 +322,7 @@ describe('Document Service unidirectional relations', () => {
     await strapi.documents(TAG_UID).publish({ documentId: 'Tag4' });
 
     // Check join table after step 4
-    result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    joinTableRows = rowsFromRaw(result);
+    joinTableRows = await selectRows(strapi.db, joinTableName);
 
     // No new entry should be created in the join table
     expect(joinTableRows.length).toBe(2);
@@ -337,8 +331,7 @@ describe('Document Service unidirectional relations', () => {
     await strapi.documents(PRODUCT_UID).publish({ documentId: testProduct.documentId });
 
     // Check join table after step 5
-    result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    joinTableRows = rowsFromRaw(result);
+    joinTableRows = await selectRows(strapi.db, joinTableName);
 
     // No new entry should be created in the join table
     expect(joinTableRows.length).toBe(2);
@@ -346,8 +339,7 @@ describe('Document Service unidirectional relations', () => {
     // Cleanup - Delete the entry
     await strapi.documents(PRODUCT_UID).delete({ documentId: testProduct.documentId });
 
-    result = await strapi.db.connection.raw(`SELECT * FROM ${joinTableName}`);
-    joinTableRows = rowsFromRaw(result);
+    joinTableRows = await selectRows(strapi.db, joinTableName);
     expect(joinTableRows.length).toBe(0);
   });
 
@@ -378,10 +370,9 @@ describe('Document Service unidirectional relations', () => {
     const tag3Published = tag3Versions.find((t: any) => t.publishedAt !== null);
 
     // 1 entry is created for draft to draft (only draft id exists at this stage)
-    let joinTableRows = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .whereIn(targetColumn, [tag3Draft.id]);
+    let joinTableRows = await selectRows(strapi.db, joinTableName, {
+      [targetColumn]: [tag3Draft.id],
+    });
     expect(joinTableRows.length).toBe(1);
 
     // Step 2: Publish Tag FIRST
@@ -392,27 +383,24 @@ describe('Document Service unidirectional relations', () => {
     const tag3PubAfter = tag3Versions.find((t: any) => t.publishedAt !== null)!;
 
     // Still 1 row for Tag3 (should not create extra rows yet)
-    joinTableRows = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .whereIn(targetColumn, [tag3DraftAfter.id, tag3PubAfter.id]);
+    joinTableRows = await selectRows(strapi.db, joinTableName, {
+      [targetColumn]: [tag3DraftAfter.id, tag3PubAfter.id],
+    });
     expect(joinTableRows.length).toBe(1);
 
     // Step 3: Publish Product - creates published component version
     await strapi.documents(PRODUCT_UID).publish({ documentId: testProduct.documentId });
 
-    joinTableRows = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .whereIn(targetColumn, [tag3DraftAfter.id, tag3PubAfter.id]);
+    joinTableRows = await selectRows(strapi.db, joinTableName, {
+      [targetColumn]: [tag3DraftAfter.id, tag3PubAfter.id],
+    });
     expect(joinTableRows.length).toBe(2);
 
     // Cleanup
     await strapi.documents(PRODUCT_UID).delete({ documentId: testProduct.documentId });
-    joinTableRows = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .whereIn(targetColumn, [tag3DraftAfter.id, tag3PubAfter.id]);
+    joinTableRows = await selectRows(strapi.db, joinTableName, {
+      [targetColumn]: [tag3DraftAfter.id, tag3PubAfter.id],
+    });
     expect(joinTableRows.length).toBe(0);
   });
 
@@ -439,10 +427,9 @@ describe('Document Service unidirectional relations', () => {
     await strapi.documents(PRODUCT_UID).publish({ documentId: testProduct.documentId });
 
     // Expect 2 entries (draft and published) for Tag5 document (either id)
-    let joinTableRows = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .whereIn(targetColumn, [tag5Draft.id, tag5Published.id]);
+    let joinTableRows = await selectRows(strapi.db, joinTableName, {
+      [targetColumn]: [tag5Draft.id, tag5Published.id],
+    });
     expect(joinTableRows.length).toBe(2);
 
     // Step 4: Update the tag and publish
@@ -457,10 +444,9 @@ describe('Document Service unidirectional relations', () => {
       const newDraft = updatedTag5Versions.find((t: any) => t.publishedAt === null)!;
       const newPublished = updatedTag5Versions.find((t: any) => t.publishedAt !== null)!;
 
-      joinTableRows = await strapi.db
-        .connection(joinTableName)
-        .select('*')
-        .whereIn(targetColumn, [newDraft.id, newPublished.id]);
+      joinTableRows = await selectRows(strapi.db, joinTableName, {
+        [targetColumn]: [newDraft.id, newPublished.id],
+      });
       expect(joinTableRows.length).toBe(2);
     }
 
@@ -475,19 +461,17 @@ describe('Document Service unidirectional relations', () => {
       const curDraft = currentTag5Versions.find((t: any) => t.publishedAt === null)!;
       const curPublished = currentTag5Versions.find((t: any) => t.publishedAt !== null)!;
 
-      joinTableRows = await strapi.db
-        .connection(joinTableName)
-        .select('*')
-        .whereIn(targetColumn, [curDraft.id, curPublished.id]);
+      joinTableRows = await selectRows(strapi.db, joinTableName, {
+        [targetColumn]: [curDraft.id, curPublished.id],
+      });
       expect(joinTableRows.length).toBe(2);
     }
 
     // Cleanup - Delete the entry
     await strapi.documents(PRODUCT_UID).delete({ documentId: testProduct.documentId });
-    joinTableRows = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .whereIn(targetColumn, [tag5Draft.id, tag5Published.id]);
+    joinTableRows = await selectRows(strapi.db, joinTableName, {
+      [targetColumn]: [tag5Draft.id, tag5Published.id],
+    });
     expect(joinTableRows.length).toBe(0);
   });
 });

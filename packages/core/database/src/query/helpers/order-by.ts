@@ -1,9 +1,21 @@
 import _ from 'lodash';
-import knex from 'knex';
+import { sql, type SQL } from 'drizzle-orm';
+
+import type { Database } from '../..';
+import {
+  columnRef,
+  emptySelect,
+  renderOrderBy as renderOrderByClause,
+  renderSelect,
+  type ClientName,
+  type OrderTerm,
+  type SelectParts,
+} from '../sql-builder';
 
 import * as types from '../../utils/types';
 import { createJoin } from './join';
 import { toColumnName } from './transform';
+import { assertDimensions, toNearestOperand, vectorDistance } from './vector';
 
 import type { Ctx } from '../types';
 
@@ -11,7 +23,9 @@ type OrderByCtx = Ctx & { alias?: string };
 type OrderBy = string | { [key: string]: 'asc' | 'desc' } | OrderBy[];
 type OrderByColumnValue = { column: string; order?: 'asc' | 'desc' };
 type OrderByRawValue = { rawExpression: 'status'; isI18n?: boolean; order?: 'asc' | 'desc' };
-export type OrderByValue = OrderByColumnValue | OrderByRawValue;
+/** An arbitrary expression, e.g. a vector distance */
+type OrderByExpressionValue = { expression: SQL; order?: 'asc' | 'desc' };
+export type OrderByValue = OrderByColumnValue | OrderByRawValue | OrderByExpressionValue;
 
 const COL_STRAPI_ROW_NUMBER = '__strapi_row_number';
 const COL_STRAPI_ORDER_BY_PREFIX = '__strapi_order_by';
@@ -22,55 +36,46 @@ const COL_STRAPI_ORDER_BY_PREFIX = '__strapi_order_by';
  *   1 = modified (draft updated_at > published updated_at for same documentId [+ locale])
  *   2 = published
  *
- * @param db - Database instance (used to access knex raw)
+ * @param db - Database instance
  * @param tableName - Actual DB table name (used in correlated subqueries)
  * @param tableAlias - Alias of the table in the outer query (e.g. "t0")
  * @param isI18n - When true, adds a locale condition to avoid cross-locale contamination
  */
 export const buildStatusSortExpression = (
-  db: { connection: { raw: (sql: string, bindings?: unknown[]) => knex.Knex.Raw } },
+  db: Database,
   tableName: string,
   tableAlias: string,
   isI18n = false
-): knex.Knex.Raw => {
-  const localeCondition = isI18n ? ` AND sub.locale = ${tableAlias}.locale` : '';
+): SQL => {
+  const outer = (column: string) => columnRef(`${tableAlias}.${column}`);
+  const table = db.table(tableName);
+  const localeCondition = isI18n ? sql` AND sub.locale = ${outer('locale')}` : sql``;
 
-  return db.connection.raw(
-    `CASE WHEN NOT EXISTS(SELECT 1 FROM ?? sub WHERE sub.document_id = ${tableAlias}.document_id AND sub.published_at IS NOT NULL${localeCondition}) THEN 0 WHEN ${tableAlias}.updated_at > (SELECT MAX(sub.updated_at) FROM ?? sub WHERE sub.document_id = ${tableAlias}.document_id AND sub.published_at IS NOT NULL${localeCondition}) THEN 1 ELSE 2 END`,
-    [tableName, tableName]
-  );
-};
-
-/** DB handle accepted by {@link buildStatusSortExpression}. */
-type StatusSortDb = Parameters<typeof buildStatusSortExpression>[0];
-
-/**
- * Shape passed to Knex `orderBy` for compound ordering. Knex accepts `Knex.Raw` in the column
- * position at runtime; generated typings sometimes only list string.
- */
-export type KnexOrderByColumnDescriptor = {
-  column: string | knex.Knex.Raw;
-  order?: 'asc' | 'desc';
+  return sql`CASE WHEN NOT EXISTS(SELECT 1 FROM ${table} sub WHERE sub.document_id = ${outer('document_id')} AND sub.published_at IS NOT NULL${localeCondition}) THEN 0 WHEN ${outer('updated_at')} > (SELECT MAX(sub.updated_at) FROM ${table} sub WHERE sub.document_id = ${outer('document_id')} AND sub.published_at IS NOT NULL${localeCondition}) THEN 1 ELSE 2 END`;
 };
 
 /**
- * Maps processed {@link OrderByValue} entries to descriptors Knex can consume. Translates the
- * virtual `status` sort into a parameterized raw SQL expression.
+ * Maps processed {@link OrderByValue} entries to order terms. Translates the virtual `status`
+ * sort into its SQL expression.
  */
-export const toKnexOrderByDescriptor = (
-  db: StatusSortDb,
+export const toOrderTerm = (
+  db: Database,
   tableName: string,
   rootTableAlias: string,
   entry: OrderByValue
-): KnexOrderByColumnDescriptor => {
+): OrderTerm => {
   if ('rawExpression' in entry) {
     return {
-      column: buildStatusSortExpression(db, tableName, rootTableAlias, entry.isI18n),
+      expression: buildStatusSortExpression(db, tableName, rootTableAlias, entry.isI18n),
       order: entry.order,
     };
   }
 
-  return { column: entry.column, order: entry.order };
+  if ('expression' in entry) {
+    return { expression: entry.expression, order: entry.order };
+  }
+
+  return { expression: columnRef(entry.column), order: entry.order };
 };
 
 export const processOrderBy = (orderBy: OrderBy, ctx: OrderByCtx): OrderByValue[] => {
@@ -124,6 +129,21 @@ export const processOrderBy = (orderBy: OrderBy, ctx: OrderByCtx): OrderByValue[
         throw new Error(`Attribute ${key} not found on model ${uid}`);
       }
 
+      if (attribute.type === 'vector' && _.isPlainObject(direction)) {
+        // { embedding: { $nearest: [...] } }: closest first
+        const { $nearest: nearest } = direction as unknown as { $nearest?: unknown };
+        if (nearest === undefined) {
+          throw new Error(`Ordering by the vector attribute ${key} needs { $nearest: vector }`);
+        }
+        const { vector, metric } = toNearestOperand(nearest);
+        assertDimensions(vector, attribute.dimensions, key);
+        const column = columnRef(qb.aliasColumn(toColumnName(meta, key), alias));
+        return {
+          expression: vectorDistance(db.dialect.client as ClientName, column, vector, metric),
+          order: 'asc' as const,
+        };
+      }
+
       if (types.isScalar(attribute.type)) {
         const columnName = toColumnName(meta, key);
 
@@ -159,11 +179,13 @@ export const getStrapiOrderColumnAlias = (column: string) => {
 };
 
 /**
- * Wraps the original Knex query with deep sorting functionality.
+ * Wraps the original select with deep sorting functionality.
  *
- * The function takes an original query and an OrderByCtx object as parameters and returns a new Knex query with deep sorting applied.
+ * Sorting on a relation column (e.g. `author.name`) joins rows of the related table, so a row of
+ * the queried table can appear several times. The rows are numbered per id, in sort order, and
+ * only the first one of each id is kept.
  */
-export const wrapWithDeepSort = (originalQuery: knex.Knex.QueryBuilder, ctx: OrderByCtx) => {
+export const wrapWithDeepSort = (originalQuery: SelectParts, ctx: OrderByCtx): SelectParts => {
   /**
    * Notes:
    * - The generated query has the following flow: baseQuery (filtered unsorted data) -> T (partitioned/sorted data) --> resultQuery (distinct, paginated, sorted data)
@@ -173,145 +195,142 @@ export const wrapWithDeepSort = (originalQuery: knex.Knex.QueryBuilder, ctx: Ord
    */
 
   const { db, qb, uid } = ctx;
+  const client = db.dialect.client;
 
   const { tableName } = db.metadata.get(uid);
 
   // The orderBy is cloned to avoid unwanted mutations of the original object
   const orderBy = _.cloneDeep<OrderByValue[]>(qb.state.orderBy);
 
-  // Separate column-based entries from raw-expression entries (e.g. status)
+  // Separate column-based entries from expression entries (e.g. status)
   const columnOrderBy = orderBy.filter((ob): ob is OrderByColumnValue => 'column' in ob);
   const rawExpressionOrderBy = orderBy.filter((ob): ob is OrderByRawValue => 'rawExpression' in ob);
-
-  // 0. Init a new Knex query instance (referenced as resultQuery) using the DB connection
-  //    The connection reuse the original table name (aliased if needed)
-  const resultQueryAlias = qb.getAlias();
-  const aliasedTableName = qb.mustUseAlias() ? alias(resultQueryAlias, tableName) : tableName;
-
-  const resultQuery = db.getConnection(aliasedTableName);
-
-  // 1. Clone the original query to create the sub-query (referenced as baseQuery) and avoid any mutation on the initial object
-  const baseQuery = originalQuery.clone();
-  const baseQueryAlias = qb.getAlias();
-
-  // Clear unwanted statements from the sub-query 'baseQuery'
-  // Note: `first()` is cleared through the combination of `baseQuery.clear('limit')` and calling `baseQuery.select(...)` again
-  // Note: Those statements will be re-applied when duplicates are removed from the final selection
-  baseQuery
-    // Columns selection
-    .clear('select')
-    // Pagination and sorting
-    .clear('order')
-    .clear('limit')
-    .clear('offset');
-
-  // Override the initial select and return only the columns needed for the partitioning.
-  // Only column-based orderBy entries are included here; raw expressions are applied later.
-  baseQuery.select(
-    // Always select the row id for future manipulation
-    prefix(qb.alias, 'id'),
-    // Select every column used in an order by clause, but alias it for future reference
-    // i.e. if t2.name is present in an order by clause:
-    //      Then, "t2.name" will become "t2.name as __strapi_order_by__t2_name"
-    ...columnOrderBy.map((orderByClause) =>
-      alias(getStrapiOrderColumnAlias(orderByClause.column), orderByClause.column)
-    )
+  const expressionOrderBy = orderBy.filter(
+    (ob): ob is OrderByExpressionValue => 'expression' in ob
   );
 
-  // 2. Create a sub-query callback to extract and sort the partitions using row number
-  const partitionedQueryAlias = qb.getAlias();
+  // 0. The outer query reads the original table (aliased if needed)
+  const resultQueryAlias = qb.getAlias();
+  const resultQuery = emptySelect(
+    qb.mustUseAlias()
+      ? sql`${db.table(tableName)} as ${sql.identifier(resultQueryAlias)}`
+      : db.table(tableName)
+  );
 
-  const selectRowsAsNumberedPartitions = (partitionedQuery: knex.Knex.QueryBuilder) => {
-    // Transform order by clause to their alias to reference them from baseQuery
-    const prefixedOrderBy = columnOrderBy.map((orderByClause) => ({
-      column: prefix(baseQueryAlias, getStrapiOrderColumnAlias(orderByClause.column)),
-      order: orderByClause.order,
-    }));
-
-    // partitionedQuery select must contain every column used for sorting
-    const orderByColumns = prefixedOrderBy.map((orderBy) => orderBy.column);
-
-    partitionedQuery
-      .select(
-        // Always select baseQuery.id
-        prefix(baseQueryAlias, 'id'),
-        // Sort columns
-        ...orderByColumns
-      )
-      // The row number is used to assign an index to every row in every partition
-      .rowNumber(COL_STRAPI_ROW_NUMBER, (subQuery) => {
-        for (const orderByClause of prefixedOrderBy) {
-          subQuery.orderBy(orderByClause.column, orderByClause.order, 'last');
-        }
-
-        // And each partition/group is created based on baseQuery.id
-        subQuery.partitionBy(`${baseQueryAlias}.id`);
-      })
-      .from(baseQuery.as(baseQueryAlias))
-      .as(partitionedQueryAlias);
+  // 1. The base query keeps the original filters and joins, but not the selection, the sort
+  //    and the pagination: they are applied once duplicates are removed
+  const baseQueryAlias = qb.getAlias();
+  const baseQuery: SelectParts = {
+    ...originalQuery,
+    distinct: false,
+    orderBy: [],
+    limit: null,
+    offset: null,
+    forUpdate: false,
+    columns: [
+      // Always select the row id for future manipulation
+      columnRef(`${qb.alias}.id`),
+      // Select every column used in an order by clause, but alias it for future reference
+      // i.e. if t2.name is present in an order by clause:
+      //      Then, "t2.name" will become "t2.name as __strapi_order_by__t2_name"
+      ...columnOrderBy.map(
+        (orderByClause) =>
+          sql`${columnRef(orderByClause.column)} as ${sql.identifier(
+            getStrapiOrderColumnAlias(orderByClause.column)
+          )}`
+      ),
+      ...expressionOrderBy.map(
+        (orderByClause, index) =>
+          sql`${orderByClause.expression} as ${sql.identifier(`${COL_STRAPI_ORDER_BY_PREFIX}__expr_${index}`)}`
+      ),
+    ],
   };
 
-  // 3. Create the final resultQuery query, that select and sort the wanted data using T
+  // 2. Number the rows of each id, in sort order
+  const partitionedQueryAlias = qb.getAlias();
 
-  // Filter to string-only select items before diffing (Knex.Raw items are passed through as-is)
+  const prefixedOrderBy: OrderTerm[] = [
+    ...columnOrderBy.map((orderByClause) => ({
+      expression: columnRef(`${baseQueryAlias}.${getStrapiOrderColumnAlias(orderByClause.column)}`),
+      order: orderByClause.order,
+      nulls: 'last' as const,
+    })),
+    ...expressionOrderBy.map((orderByClause, index) => ({
+      expression: columnRef(`${baseQueryAlias}.${COL_STRAPI_ORDER_BY_PREFIX}__expr_${index}`),
+      order: orderByClause.order,
+      nulls: 'last' as const,
+    })),
+  ];
+
+  const windowOrder = prefixedOrderBy.length
+    ? sql` ${renderOrderTerms(prefixedOrderBy, client)}`
+    : sql``;
+
+  const partitionedQuery = sql`(select ${sql.join(
+    [
+      columnRef(`${baseQueryAlias}.id`),
+      ...prefixedOrderBy.map((term) => term.expression),
+      sql`row_number() over (partition by ${columnRef(`${baseQueryAlias}.id`)}${windowOrder}) as ${sql.identifier(
+        COL_STRAPI_ROW_NUMBER
+      )}`,
+    ],
+    sql`, `
+  )} from (${renderSelect(baseQuery, client)}) as ${sql.identifier(baseQueryAlias)})`;
+
+  // 3. Select and sort the wanted data, joined to the first row of each partition
+
+  // Filter to string-only select items before diffing (SQL items are passed through as-is)
   const stringSelect = qb.state.select.filter((s): s is string => typeof s === 'string');
   const originalSelect = _.difference(
-    stringSelect, // Remove column-based order by columns from the initial select (raw expressions are not in select)
+    stringSelect, // Remove column-based order by columns from the initial select
     columnOrderBy.map((orderBy) => orderBy.column)
   )
     // Alias everything in resultQuery
-    .map((col) => `${resultQueryAlias}.${col}`);
+    .map((col) => columnRef(`${resultQueryAlias}.${col}`));
 
-  resultQuery
-    .select(originalSelect)
-    // Join T to resultQuery to access sorted data
-    // Notes:
-    // - Only select the first row for each partition
-    // - Since we're applying the "where" statement directly on baseQuery (and not on resultQuery), we're using an inner join to avoid unwanted rows
-    .innerJoin(selectRowsAsNumberedPartitions, function joinPartitionedRows() {
-      this
-        // Only select rows that are returned by T
-        .on(`${partitionedQueryAlias}.id`, `${resultQueryAlias}.id`)
-        // By only selecting the rows number equal to 1, we make sure we don't have duplicate, and that
-        // we're selecting rows in the correct order amongst the groups created by the "partition by"
-        .andOnVal(`${partitionedQueryAlias}.${COL_STRAPI_ROW_NUMBER}`, '=', 1);
-    });
+  resultQuery.columns = originalSelect;
+  // - Only select the first row for each partition
+  // - The "where" statement is applied on baseQuery (and not on resultQuery): an inner join
+  //   drops the rows it filtered out
+  resultQuery.joins = [
+    sql`inner join ${partitionedQuery} as ${sql.identifier(partitionedQueryAlias)} on ${columnRef(
+      `${partitionedQueryAlias}.id`
+    )} = ${columnRef(`${resultQueryAlias}.id`)} and ${columnRef(
+      `${partitionedQueryAlias}.${COL_STRAPI_ROW_NUMBER}`
+    )} = 1`,
+  ];
 
   // Re-apply pagination params
+  resultQuery.limit = qb.state.first ? 1 : qb.state.limit;
+  resultQuery.offset = qb.state.offset;
 
-  if (qb.state.limit) {
-    resultQuery.limit(qb.state.limit);
-  }
-
-  if (qb.state.offset) {
-    resultQuery.offset(qb.state.offset);
-  }
-
-  if (qb.state.first) {
-    resultQuery.first();
-  }
-
-  // Re-apply the sort using T values (column-based), then append raw expression sorts.
-  // Cast to any[] because Knex's TS types don't accept Knex.Raw in the column position,
-  // even though Knex supports it at runtime.
-  resultQuery.orderBy([
-    // Transform column-based "order by" clause to their T alias and prefix them with T alias
+  // Re-apply the sort using T values, then append the status sorts
+  resultQuery.orderBy = [
     ...columnOrderBy.map((orderByClause) => ({
-      column: prefix(partitionedQueryAlias, getStrapiOrderColumnAlias(orderByClause.column)),
+      expression: columnRef(
+        `${partitionedQueryAlias}.${getStrapiOrderColumnAlias(orderByClause.column)}`
+      ),
       order: orderByClause.order,
     })),
-    // Rebuild raw expression entries with the correct outer alias (resultQueryAlias)
+    ...expressionOrderBy.map((orderByClause, index) => ({
+      expression: columnRef(
+        `${partitionedQueryAlias}.${COL_STRAPI_ORDER_BY_PREFIX}__expr_${index}`
+      ),
+      order: orderByClause.order,
+    })),
+    // Rebuild status entries with the correct outer alias (resultQueryAlias)
     ...rawExpressionOrderBy.map((entry) => ({
-      column: buildStatusSortExpression(db, tableName, resultQueryAlias, entry.isI18n),
+      expression: buildStatusSortExpression(db, tableName, resultQueryAlias, entry.isI18n),
       order: entry.order,
     })),
     // Add T.id to the order by clause to get consistent results in case several rows have the exact same order
-    { column: `${partitionedQueryAlias}.id`, order: 'asc' },
-  ] as any);
+    { expression: columnRef(`${partitionedQueryAlias}.id`), order: 'asc' },
+  ];
 
   return resultQuery;
 };
 
-// Utils
-const alias = _.curry((alias: string, value: string) => `${value} as ${alias}`);
-const prefix = _.curry((prefix: string, value: string) => `${prefix}.${value}`);
+const renderOrderTerms = (terms: OrderTerm[], client: string) => {
+  // reuse the select renderer's ORDER BY: it handles NULLS LAST on MySQL
+  return renderOrderByClause(terms, client);
+};

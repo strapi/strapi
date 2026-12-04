@@ -277,14 +277,20 @@ describe('createBuilder', () => {
         transaction: vi.fn(async (run: (args: { trx: unknown }) => Promise<unknown>) =>
           run({ trx: {} })
         ),
-        getConnection: vi.fn((table: string) => ({
-          where: (column: string, oldUID: string) => ({
-            update: (values: Record<string, string>) => ({
-              async transacting() {
-                expect(column).toBe('component_type');
-                updates.push({ table, oldUID, newUID: values[column] });
-                return 1;
-              },
+        queryBuilder: vi.fn((table: string) => ({
+          update: (values: Record<string, string>) => ({
+            where: (where: Record<string, string>) => ({
+              transacting: () => ({
+                async execute() {
+                  expect(Object.keys(where)).toEqual(['component_type']);
+                  updates.push({
+                    table,
+                    oldUID: where.component_type,
+                    newUID: values.component_type,
+                  });
+                  return 1;
+                },
+              }),
             }),
           }),
         })),

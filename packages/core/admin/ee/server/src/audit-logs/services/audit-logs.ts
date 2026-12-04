@@ -317,10 +317,13 @@ const createAuditLogsService = (strapi: Core.Strapi) => {
 
       const { joinTable } = userAttribute;
 
-      const authorIds = await strapi.db
-        .connection(joinTable.name)
-        .distinct(joinTable.inverseJoinColumn.name)
-        .pluck(joinTable.inverseJoinColumn.name);
+      const userIdColumn = joinTable.inverseJoinColumn.name;
+      const authorRows: Array<Record<string, number>> = await strapi.db
+        .queryBuilder(joinTable.name)
+        .select([userIdColumn])
+        .groupBy([userIdColumn])
+        .execute();
+      const authorIds = authorRows.map((row) => row[userIdColumn]);
 
       const { results, pagination } = await strapi.db.query('admin::user').findPage({
         select: ['id', 'email', 'username', 'firstname', 'lastname'],

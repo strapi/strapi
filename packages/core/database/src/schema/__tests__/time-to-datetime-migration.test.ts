@@ -1,12 +1,38 @@
+import { PgDialect } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+
+import { renderQuery } from '../../connection/utils';
+import type { Query } from '../../connection';
+import PostgresDialect from '../../dialects/postgresql';
 import createBuilder from '../builder';
+
+const pgDialect = new PgDialect();
 
 describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
   let db: any;
   let builder: ReturnType<typeof createBuilder>;
-  let rawCalls: any[] = [];
+  /** Every statement run, rendered for postgres */
+  let calls: Array<{ sql: string; params: unknown[] }> = [];
+  /** What information_schema reports as the current type of the column */
+  let currentColumnType: string | undefined;
+
+  const record = async (query: Query) => {
+    const rendered = renderQuery(pgDialect, query);
+    calls.push(rendered);
+
+    if (rendered.sql.includes('information_schema')) {
+      return {
+        rows: currentColumnType ? [{ data_type: currentColumnType }] : [],
+        affectedRows: 0,
+      };
+    }
+
+    return { rows: [], affectedRows: 0 };
+  };
 
   beforeEach(() => {
-    rawCalls = [];
+    calls = [];
+    currentColumnType = undefined;
 
     // Minimal mock for the database
     db = {
@@ -14,6 +40,7 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
         connection: {
           client: 'postgres',
         },
+        settings: { forceMigration: true },
       },
       logger: {
         warn: jest.fn(),
@@ -22,65 +49,24 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
         debug: jest.fn(),
       },
       getSchemaName: jest.fn().mockReturnValue(null),
-      getSchemaConnection: jest.fn().mockReturnValue({
-        alterTable: jest.fn().mockImplementation(async (_tableName, callback) => {
-          const mockCol = {
-            alter: jest.fn(),
-            nullable: jest.fn(),
-            notNullable: jest.fn(),
-            defaultTo: jest.fn(),
-            unsigned: jest.fn(),
-          };
-          const tableBuilder = {
-            datetime: jest.fn().mockReturnValue(mockCol),
-            time: jest.fn().mockReturnValue(mockCol),
-          };
-          await callback(tableBuilder);
-        }),
-      }),
+      table: (name: string) => sql.identifier(name),
       connection: {
-        raw: jest.fn().mockImplementation((...args) => {
-          rawCalls.push(args);
-          return Promise.resolve({});
-        }),
-        transaction: jest.fn().mockImplementation(async (callback) => {
-          const mockTrx = {
-            raw: jest.fn().mockImplementation((...args) => {
-              rawCalls.push(args);
-              return Promise.resolve({});
-            }),
-            withSchema: jest.fn().mockReturnThis(),
-          };
-          await callback(mockTrx);
-        }),
+        execute: jest.fn(record),
       },
+      transaction: jest.fn(async (handler) => handler({ trx: { execute: jest.fn(record) } })),
       dialect: {
+        client: 'postgres',
         startSchemaUpdate: jest.fn(),
         endSchemaUpdate: jest.fn(),
         schemaInspector: {
           getIndexes: jest.fn().mockResolvedValue([]),
           getForeignKeys: jest.fn().mockResolvedValue([]),
         },
-        getColumnTypeConversionSQL: jest.fn().mockImplementation((currentType, targetType) => {
-          // PostgreSQL conversions
-          if (targetType === 'datetime' && currentType === 'time without time zone') {
-            return {
-              sql: `ALTER TABLE ?? ALTER COLUMN ?? TYPE timestamp(6) USING ('1970-01-01 ' || ??::text)::timestamp`,
-              typeClause: 'timestamp(6)',
-              warning:
-                'Time values will be converted to datetime with default date "1970-01-01". Original time values will be preserved.',
-            };
-          }
-          if (targetType === 'time' && currentType === 'timestamp without time zone') {
-            return {
-              sql: `ALTER TABLE ?? ALTER COLUMN ?? TYPE time(3) USING ??::time`,
-              typeClause: 'time(3)',
-              warning:
-                'Datetime values will be converted to time only. Date information will be lost.',
-            };
-          }
-          return null;
-        }),
+        canAddIncrements: () => true,
+        // the real conversions of the postgres dialect
+        getColumnTypeConversionSQL: jest.fn((currentType: string, targetType: string) =>
+          PostgresDialect.prototype.getColumnTypeConversionSQL.call(null, currentType, targetType)
+        ),
       },
     };
 
@@ -89,15 +75,7 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
 
   it('should handle time to datetime conversion with proper USING clause', async () => {
     // Mock information_schema response for time column
-    db.connection.raw.mockImplementation((query: string, params: any[]) => {
-      rawCalls.push([query, params]);
-      if (query.includes('information_schema')) {
-        return Promise.resolve({
-          rows: [{ data_type: 'time without time zone' }],
-        });
-      }
-      return Promise.resolve({});
-    });
+    currentColumnType = 'time without time zone';
 
     const schemaDiff = {
       tables: {
@@ -128,20 +106,22 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
     await builder.updateSchema(schemaDiff);
 
     // Verify the custom ALTER statement was called
-    const alterCall = rawCalls.find(
+    const alterCall = calls.find(
       (call) =>
-        call[0].includes('ALTER TABLE') &&
-        call[0].includes('TYPE timestamp(6)') &&
-        call[0].includes('USING')
+        call.sql.includes('ALTER TABLE') &&
+        call.sql.includes('TYPE timestamp(6)') &&
+        call.sql.includes('USING')
     );
 
-    expect(alterCall).toBeDefined();
-    expect(alterCall[1]).toEqual(['my_times', 'hour', 'hour']);
+    expect(alterCall).toEqual({
+      sql: `ALTER TABLE "my_times" ALTER COLUMN "hour" TYPE timestamp(6) USING ('1970-01-01 ' || "hour"::text)::timestamp`,
+      params: [],
+    });
 
     // Verify information_schema was queried
-    const schemaQuery = rawCalls.find((call) => call[0].includes('information_schema'));
+    const schemaQuery = calls.find((call) => call.sql.includes('information_schema'));
     expect(schemaQuery).toBeDefined();
-    expect(schemaQuery[1]).toEqual(['my_times', 'hour']);
+    expect(schemaQuery!.params).toEqual(['my_times', 'hour']);
 
     // Verify warning was logged with the new concise format
     expect(db.logger.warn).toHaveBeenCalledWith(
@@ -153,15 +133,7 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
 
   it('should handle datetime to time conversion with proper USING clause', async () => {
     // Mock information_schema response for timestamp column
-    db.connection.raw.mockImplementation((query: string, params: any[]) => {
-      rawCalls.push([query, params]);
-      if (query.includes('information_schema')) {
-        return Promise.resolve({
-          rows: [{ data_type: 'timestamp without time zone' }],
-        });
-      }
-      return Promise.resolve({});
-    });
+    currentColumnType = 'timestamp without time zone';
 
     const schemaDiff = {
       tables: {
@@ -192,15 +164,17 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
     await builder.updateSchema(schemaDiff);
 
     // Verify the custom ALTER statement was called for datetime to time
-    const alterCall = rawCalls.find(
+    const alterCall = calls.find(
       (call) =>
-        call[0].includes('ALTER TABLE') &&
-        call[0].includes('TYPE time(3)') &&
-        call[0].includes('USING')
+        call.sql.includes('ALTER TABLE') &&
+        call.sql.includes('TYPE time(3)') &&
+        call.sql.includes('USING')
     );
 
-    expect(alterCall).toBeDefined();
-    expect(alterCall[1]).toEqual(['my_times', 'timestamp_field', 'timestamp_field']);
+    expect(alterCall).toEqual({
+      sql: 'ALTER TABLE "my_times" ALTER COLUMN "timestamp_field" TYPE time(3) USING "timestamp_field"::time',
+      params: [],
+    });
 
     // Verify warning was logged with the new concise format
     expect(db.logger.warn).toHaveBeenCalledWith(
@@ -213,6 +187,8 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
   it('should not apply special handling for non-PostgreSQL databases', async () => {
     // Change to MySQL
     db.config.connection.client = 'mysql';
+    db.dialect.client = 'mysql';
+    currentColumnType = 'time without time zone';
 
     const schemaDiff = {
       tables: {
@@ -243,23 +219,15 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
     await builder.updateSchema(schemaDiff);
 
     // Should not query information_schema for MySQL
-    const schemaQuery = rawCalls.find(
-      (call) => call[0] && call[0].includes && call[0].includes('information_schema')
-    );
+    const schemaQuery = calls.find((call) => call.sql.includes('information_schema'));
     expect(schemaQuery).toBeUndefined();
+    expect(calls.some((call) => call.sql.includes('USING'))).toBe(false);
+    expect(db.logger.warn).not.toHaveBeenCalled();
   });
 
   it('should handle columns with notNullable and defaultTo properties', async () => {
     // Mock information_schema response
-    db.connection.raw.mockImplementation((query: string, params: any[]) => {
-      rawCalls.push([query, params]);
-      if (query.includes('information_schema')) {
-        return Promise.resolve({
-          rows: [{ data_type: 'time without time zone' }],
-        });
-      }
-      return Promise.resolve({});
-    });
+    currentColumnType = 'time without time zone';
 
     const schemaDiff = {
       tables: {
@@ -295,15 +263,18 @@ describe('PostgreSQL Date Time Type Conversions in Schema Builder', () => {
     await builder.updateSchema(schemaDiff);
 
     // Verify SET NOT NULL was called
-    const notNullCall = rawCalls.find((call) => call[0].includes('SET NOT NULL'));
-    expect(notNullCall).toBeDefined();
-    expect(notNullCall[1]).toEqual(['my_times', 'hour']);
+    const notNullCall = calls.find((call) => call.sql.includes('SET NOT NULL'));
+    expect(notNullCall).toEqual({
+      sql: 'ALTER TABLE "my_times" ALTER COLUMN "hour" SET NOT NULL',
+      params: [],
+    });
 
     // Verify SET DEFAULT was called with properly escaped value
-    const defaultCall = rawCalls.find((call) => call[0].includes('SET DEFAULT'));
-    expect(defaultCall).toBeDefined();
-    expect(defaultCall[0]).toContain("SET DEFAULT '2024-01-01 00:00:00'");
-    expect(defaultCall[1]).toEqual(['my_times', 'hour']);
+    const defaultCall = calls.find((call) => call.sql.includes('SET DEFAULT'));
+    expect(defaultCall).toEqual({
+      sql: `ALTER TABLE "my_times" ALTER COLUMN "hour" SET DEFAULT '2024-01-01 00:00:00'`,
+      params: [],
+    });
 
     // Verify warning was logged with the new concise format
     expect(db.logger.warn).toHaveBeenCalledWith(

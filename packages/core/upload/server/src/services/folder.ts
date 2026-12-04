@@ -1,5 +1,6 @@
 import { map, sortBy } from 'lodash';
 import { errors, strings, setCreatorFields } from '@strapi/utils';
+import { sql } from '@strapi/database';
 import { FOLDER_MODEL_UID, FILE_MODEL_UID } from '../constants';
 import { getService } from '../utils';
 import { isIntegerId } from '../utils/integer-id';
@@ -192,8 +193,7 @@ const update = async (
         return undefined;
       }
 
-      const folderTable = strapi.getModel(FOLDER_MODEL_UID).collectionName;
-      const fileTable = strapi.getModel(FILE_MODEL_UID).collectionName;
+      const folderTable = strapi.db.metadata.get(FOLDER_MODEL_UID).tableName;
       const folderPathColumnName =
         // @ts-expect-error - no dynamic types
         strapi.db.metadata.get(FILE_MODEL_UID).attributes.folderPath.columnName;
@@ -206,13 +206,25 @@ const update = async (
         // A share lock keeps the destination from being deleted or moved until the move commits,
         // and still lets other requests create subfolders or upload files into it (their foreign
         // key checks take a compatible lock). SQLite ignores the clause: it serializes writers.
-        const destinationFolder: Record<string, string> | undefined = await strapi.db
-          .getConnection(folderTable)
-          .transacting(trx.get())
-          .select(pathColumnName)
-          .where('id', parent)
-          .forShare()
-          .first();
+        let shareLock = sql``;
+        switch (strapi.db.dialect.client) {
+          case 'postgres':
+            shareLock = sql` for share`;
+            break;
+          case 'mysql':
+            shareLock = sql` lock in share mode`;
+            break;
+          default:
+            break;
+        }
+
+        const {
+          rows: [destinationFolder],
+        } = await trx
+          .get()
+          .execute<Record<string, string>>(
+            sql`select ${sql.identifier(pathColumnName)} from ${strapi.db.table(folderTable)} where ${sql.identifier('id')} = ${parent} limit 1${shareLock}`
+          );
 
         // Request validation checks the parent exists, but it can be deleted (e.g. by another admin)
         // before this lookup runs. Answer like the validation does, before linking to it; the catch
@@ -243,35 +255,45 @@ const update = async (
           .execute();
       }
 
+      const newPathPrefix = strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`);
+
       // update folders below
-      await strapi.db
-        .getConnection(folderTable)
-        .transacting(trx.get())
-        .where(pathColumnName, existingFolder.path)
-        .orWhere(pathColumnName, 'like', `${existingFolder.path}/%`)
-        .update(
-          pathColumnName,
-          strapi.db.connection.raw('REPLACE(??, ?, ?)', [
+      const folderQb = strapi.db.queryBuilder(FOLDER_MODEL_UID);
+      await folderQb
+        .update({
+          [pathColumnName]: folderQb.raw('REPLACE(??, ?, ?)', [
             pathColumnName,
             existingFolder.path,
-            strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
-          ])
-        );
+            newPathPrefix,
+          ]),
+        })
+        .where({
+          $or: [
+            { path: existingFolder.path },
+            { path: { $startsWith: `${existingFolder.path}/` } },
+          ],
+        })
+        .transacting(trx.get())
+        .execute();
 
       // update files below
-      await strapi.db
-        .getConnection(fileTable)
-        .transacting(trx.get())
-        .where(folderPathColumnName, existingFolder.path)
-        .orWhere(folderPathColumnName, 'like', `${existingFolder.path}/%`)
-        .update(
-          folderPathColumnName,
-          strapi.db.connection.raw('REPLACE(??, ?, ?)', [
+      const fileQb = strapi.db.queryBuilder(FILE_MODEL_UID);
+      await fileQb
+        .update({
+          [folderPathColumnName]: fileQb.raw('REPLACE(??, ?, ?)', [
             folderPathColumnName,
             existingFolder.path,
-            strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
-          ])
-        );
+            newPathPrefix,
+          ]),
+        })
+        .where({
+          $or: [
+            { folderPath: existingFolder.path },
+            { folderPath: { $startsWith: `${existingFolder.path}/` } },
+          ],
+        })
+        .transacting(trx.get())
+        .execute();
 
       await trx.commit();
     } catch (e) {

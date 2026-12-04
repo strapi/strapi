@@ -1,3 +1,4 @@
+import { sql } from '@strapi/database';
 import { createTestBuilder } from 'api-tests/builder';
 import { createStrapiInstance } from 'api-tests/strapi';
 import { createAuthRequest } from 'api-tests/request';
@@ -363,7 +364,6 @@ describe('CM API - Self-referential relations with Draft & Publish', () => {
     // published-side link Home(pub) -> catB(pub). If the publish pipeline ever
     // stops cascade-deleting the stale row, this fails even though the count above
     // would still pass.
-    const connection = strapi.db.getConnection();
     const categoryMeta = strapi.db.metadata.get('api::category.category');
     const {
       name: joinTableName,
@@ -372,10 +372,16 @@ describe('CM API - Self-referential relations with Draft & Publish', () => {
     } = categoryMeta.attributes.related.joinTable;
 
     const liveCategoryIds = new Set(
-      (await connection.select('id').from(categoryMeta.tableName)).map((row: any) => row.id)
+      (
+        await strapi.db.execute(
+          sql`select ${sql.identifier('id')} from ${strapi.db.table(categoryMeta.tableName)}`
+        )
+      ).rows.map((row: any) => row.id)
     );
 
-    const joinRows = await connection.select('*').from(joinTableName);
+    const { rows: joinRows } = await strapi.db.execute(
+      sql`select * from ${strapi.db.table(joinTableName)}`
+    );
 
     // (a) No orphans: both sides of every row reference a live category row.
     for (const row of joinRows) {
@@ -587,14 +593,11 @@ describe('CM API - Self-referential relations with Draft & Publish', () => {
     } = categoryMeta.attributes.related.joinTable;
     const parentPublishedId = await getCategoryVersionId(parent.documentId, 'published');
     const childDraftId = await getCategoryVersionId(child.documentId, 'draft');
-    const stalePublishedRows = await strapi.db
-      .getConnection()
-      .select('*')
-      .from(joinTableName)
-      .where({
-        [joinColumn.name]: parentPublishedId,
-        [inverseJoinColumn.name]: childDraftId,
-      });
+    const { rows: stalePublishedRows } = await strapi.db.execute(
+      sql`select * from ${strapi.db.table(joinTableName)} where ${sql.identifier(
+        joinColumn.name
+      )} = ${parentPublishedId} and ${sql.identifier(inverseJoinColumn.name)} = ${childDraftId}`
+    );
 
     expect(stalePublishedRows).toHaveLength(0);
   });
@@ -649,7 +652,9 @@ describe('CM API - Self-referential relations with Draft & Publish', () => {
       joinColumn,
       inverseJoinColumn,
     } = categoryMeta.attributes.parent.joinTable;
-    const joinRows = await strapi.db.getConnection().select('*').from(joinTableName);
+    const { rows: joinRows } = await strapi.db.execute(
+      sql`select * from ${strapi.db.table(joinTableName)}`
+    );
     const pairCount = (sourceId: number, targetId: number) =>
       joinRows.filter(
         (row: Record<string, unknown>) =>

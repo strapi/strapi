@@ -189,6 +189,13 @@ export default (db: Database) => {
 
     if (oldType !== type && !isIgnoredType) {
       changes.push('type');
+    } else if (type === 'vector' && oldType === 'vector') {
+      // a vector column's dimensions are part of its type
+      const [oldDimensions] = oldColumn.args ?? [];
+      const [dimensions] = column.args ?? [];
+      if (oldDimensions !== undefined && oldDimensions !== dimensions) {
+        changes.push('type');
+      }
     }
 
     // NOTE: compare args at some point and split them into specific properties instead

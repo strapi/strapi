@@ -2,7 +2,7 @@
 
 /**
  * Server scripts: code a test runs inside the Strapi process, for what no route reaches and the
- * data routes (lib/data.js) don't cover: transactions, the knex connection, the schema
+ * data routes (lib/data.js) don't cover: transactions, the database connection, the schema
  * inspector, query scopes, lifecycles, document service middlewares, log calls. The old suite
  * ran Strapi in the test process and did this inline.
  *
@@ -30,7 +30,7 @@ const fail = (message) => {
   return error;
 };
 
-/** An error as plain JSON: name, message, the details Strapi and knex add, code and stack. */
+/** An error as plain JSON: name, message, the details Strapi and the driver add, code and stack. */
 const serializeError = (error) => {
   if (!(error instanceof Error) && (typeof error !== 'object' || error === null)) {
     return { name: 'Error', message: String(error) };

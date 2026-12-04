@@ -1,7 +1,8 @@
-import knex from 'knex';
-import { createEntityManager } from '../../entity-manager';
-import { createMetadata } from '../../metadata';
-import { createScopeRegistry } from '../scopes';
+import os from 'node:os';
+
+import { Database } from '../..';
+import { createTestSql } from '../../__tests__/sql.test.utils';
+import type { Model } from '../../types';
 
 const TEST_UID = 'api::test.test';
 const RELATED_UID = 'api::related.related';
@@ -44,68 +45,56 @@ const models = [
 ];
 
 const makeDb = () => {
-  const connection = knex({
-    client: 'better-sqlite3',
-    connection: { filename: ':memory:' },
-    useNullAsDefault: true,
+  const db = new Database({
+    connection: { client: 'sqlite', connection: { filename: ':memory:' } },
+    settings: { migrations: { dir: os.tmpdir() } },
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
   });
+  db.metadata.loadModels(models as unknown as Model[]);
 
-  const metadata = createMetadata(models as any);
-
-  const db = {
-    config: { settings: {} },
-    connection,
-    metadata,
-    unstable_scopes: createScopeRegistry(),
-    getConnection: (table?: string) => (table ? connection(table) : connection),
-    dialect: {
-      client: 'sqlite',
-      useReturning: () => false,
-      transformErrors(e: Error) {
-        throw e;
-      },
-    },
-    lifecycles: {
-      run: jest.fn(async () => undefined),
-    },
-  } as any;
-
-  return { db, connection };
+  return { db };
 };
 
-const setupTables = async (connection: knex.Knex) => {
-  await connection.schema.createTable('relateds', (t) => {
-    t.increments('id');
-    t.string('title');
-    t.string('locale');
-    t.string('published_at');
-  });
-  await connection.schema.createTable('tests', (t) => {
-    t.increments('id');
-    t.string('name');
-    t.string('locale');
-    t.string('published_at');
-  });
-  await connection.schema.createTable('tests_related_lnk', (t) => {
-    t.increments('id');
-    t.integer('test_id');
-    t.integer('related_id');
-  });
-  await connection('relateds').insert([
+const setupTables = async (db: Database) => {
+  const testSql = createTestSql(db);
+  await testSql.createTable('relateds', [
+    'id',
+    ['title', 'string'],
+    ['locale', 'string'],
+    ['published_at', 'string'],
+  ]);
+  await testSql.createTable('tests', [
+    'id',
+    ['name', 'string'],
+    ['locale', 'string'],
+    ['published_at', 'string'],
+  ]);
+  await testSql.createTable('tests_related_lnk', [
+    'id',
+    ['test_id', 'integer'],
+    ['related_id', 'integer'],
+  ]);
+  await testSql.insert('relateds', [
     { title: 'Category A', locale: 'en', published_at: PUBLISHED_A },
     { title: 'Category B', locale: 'fr', published_at: PUBLISHED_B },
   ]);
-  await connection('tests').insert([
+  await testSql.insert('tests', [
     { id: 1, name: 'Hugo LLORIS', locale: 'en', published_at: PUBLISHED_A },
     { id: 2, name: 'Samuel UMTITI', locale: 'fr', published_at: PUBLISHED_A },
     { id: 3, name: 'Lucas HERNANDEZ', locale: 'fr', published_at: PUBLISHED_B },
   ]);
-  await connection('tests_related_lnk').insert([
+  await testSql.insert('tests_related_lnk', [
     { test_id: 1, related_id: 1 },
     { test_id: 2, related_id: 2 },
     { test_id: 3, related_id: 1 },
   ]);
 };
+
+const testNames = async (db: Database) =>
+  // ordered by the first column: id
+  (await createTestSql(db).select<{ name: string }>('tests', ['id', 'name'])).map(
+    (row) => row.name
+  );
 
 describe('relation subquery path (deleteMany / updateMany)', () => {
   it.each([
@@ -135,17 +124,17 @@ describe('relation subquery path (deleteMany / updateMany)', () => {
       ['Samuel UMTITI', 'Lucas HERNANDEZ'],
     ],
   ])('deleteMany: %s', async (_label, params, expectedDeleted, expectedRemaining) => {
-    const { db, connection } = makeDb();
-    await setupTables(connection);
-    const em = createEntityManager(db);
+    const { db } = makeDb();
+    await setupTables(db);
+    const em = db.entityManager;
 
     const result = await em.deleteMany(TEST_UID, params);
     expect(result.count).toBe(expectedDeleted);
 
-    const remaining = await connection('tests').orderBy('id').pluck('name');
+    const remaining = await testNames(db);
     expect(remaining).toEqual(expectedRemaining);
 
-    await connection.destroy();
+    await db.destroy();
   });
 
   it.each([
@@ -203,20 +192,20 @@ describe('relation subquery path (deleteMany / updateMany)', () => {
       { updated: ['UPDATED FILTER'], untouched: ['Samuel UMTITI', 'Lucas HERNANDEZ'] },
     ],
   ])('updateMany: %s', async (_label, params, expectedUpdated, { updated, untouched }) => {
-    const { db, connection } = makeDb();
-    await setupTables(connection);
-    const em = createEntityManager(db);
+    const { db } = makeDb();
+    await setupTables(db);
+    const em = db.entityManager;
 
     const result = await em.updateMany(TEST_UID, params);
     expect(result.count).toBe(expectedUpdated);
 
-    const rows = await connection('tests').orderBy('id').select('name');
-    const updatedNames = rows.filter((r) => updated.includes(r.name)).map((r) => r.name);
-    const untouchedNames = rows.filter((r) => untouched.includes(r.name)).map((r) => r.name);
+    const names = await testNames(db);
+    const updatedNames = names.filter((name) => updated.includes(name));
+    const untouchedNames = names.filter((name) => untouched.includes(name));
 
     expect(updatedNames.sort()).toEqual([...updated].sort());
     expect(untouchedNames.sort()).toEqual([...untouched].sort());
 
-    await connection.destroy();
+    await db.destroy();
   });
 });

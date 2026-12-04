@@ -56,14 +56,14 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
       // Update the `updated_at` field of the entity, so that the `status` is not considered `Modified`
       // NOTE: `updatedAt` is a protected attribute that can not be modified directly from the query layer
-      //        hence the knex query builder is used here.
-      const { tableName } = strapi.db.metadata.get(model);
+      //        hence the query builder, which writes columns as given, is used here.
       await strapi.db
-        .connection(tableName)
-        .where({ id: entityToUpdate.id })
+        .queryBuilder(model)
         .update({
           updated_at: new Date(entityToUpdate.updatedAt),
-        });
+        })
+        .where({ id: entityToUpdate.id })
+        .execute();
 
       const newAssigneeId = entity?.[ENTITY_ASSIGNEE_ATTRIBUTE]?.id ?? null;
 

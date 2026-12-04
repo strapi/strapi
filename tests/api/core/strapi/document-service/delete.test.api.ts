@@ -6,6 +6,8 @@ import { testInTransaction } from '../../../utils';
 import { createMinimalArticleCategoryResources } from './resources/minimal-article-category';
 import { ARTICLE_UID, findArticleDb, findArticlesDb } from './utils';
 
+const { selectRows } = require('../../../utils/table-rows');
+
 const resources = createMinimalArticleCategoryResources({ withComponents: true });
 
 describe('Document Service', () => {
@@ -63,16 +65,18 @@ describe('Document Service', () => {
       const compTable = strapi.db.metadata.get('article.comp').tableName;
       const dzTable = strapi.db.metadata.get('article.dz-comp').tableName;
 
-      const comp = await strapi.db
-        .getConnection(compTable)
-        .where({ id: updatedArticle.comp.id })
-        .transacting(trx)
-        .first();
-      const dz = await strapi.db
-        .getConnection(dzTable)
-        .where({ id: updatedArticle.dz.at(0)!.id })
-        .transacting(trx)
-        .first();
+      const [comp] = await selectRows(
+        strapi.db,
+        compTable,
+        { id: updatedArticle.comp.id },
+        { trx }
+      );
+      const [dz] = await selectRows(
+        strapi.db,
+        dzTable,
+        { id: updatedArticle.dz.at(0)!.id },
+        { trx }
+      );
 
       expect(comp).toBeUndefined();
       expect(dz).toBeUndefined();

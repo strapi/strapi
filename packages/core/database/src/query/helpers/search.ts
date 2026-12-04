@@ -1,11 +1,12 @@
 import _ from 'lodash';
-import type { Knex } from 'knex';
+import { sql, type SQL } from 'drizzle-orm';
 
 import * as types from '../../utils/types';
 import { toColumnName } from './transform';
 import type { Ctx } from '../types';
+import { columnRef, or } from '../sql-builder';
 
-export const applySearch = (knex: Knex.QueryBuilder, query: string, ctx: Ctx) => {
+export const buildSearch = (query: string, ctx: Ctx): SQL | undefined => {
   const { qb, uid, db } = ctx;
   const meta = db.metadata.get(uid);
 
@@ -37,42 +38,22 @@ export const applySearch = (knex: Knex.QueryBuilder, query: string, ctx: Ctx) =>
     searchColumns.push(...numberColumns);
   }
 
-  switch (db.dialect.client) {
-    case 'postgres': {
-      searchColumns.forEach((attr) => {
-        const columnName = toColumnName(meta, attr);
-        return knex.orWhereRaw(`??::text ILIKE ?`, [
-          qb.aliasColumn(columnName),
-          `%${escapeQuery(query, '*%\\')}%`,
-        ]);
-      });
+  const pattern = `%${escapeQuery(query, '*%\\')}%`;
 
-      break;
+  const conditions = searchColumns.map((attr) => {
+    const column = columnRef(qb.aliasColumn(toColumnName(meta, attr)) as string);
+
+    switch (db.dialect.client) {
+      case 'postgres':
+        return sql`${column}::text ILIKE ${pattern}`;
+      case 'sqlite':
+        return sql`${column} LIKE ${pattern} ESCAPE '\\'`;
+      default:
+        return sql`${column} LIKE ${pattern}`;
     }
-    case 'sqlite': {
-      searchColumns.forEach((attr) => {
-        const columnName = toColumnName(meta, attr);
-        return knex.orWhereRaw(`?? LIKE ? ESCAPE '\\'`, [
-          qb.aliasColumn(columnName),
-          `%${escapeQuery(query, '*%\\')}%`,
-        ]);
-      });
-      break;
-    }
-    case 'mysql': {
-      searchColumns.forEach((attr) => {
-        const columnName = toColumnName(meta, attr);
-        return knex.orWhereRaw(`?? LIKE ?`, [
-          qb.aliasColumn(columnName),
-          `%${escapeQuery(query, '*%\\')}%`,
-        ]);
-      });
-      break;
-    }
-    default: {
-      // do nothing
-    }
-  }
+  });
+
+  return or(conditions);
 };
 
 export const escapeQuery = (query: string, charsToEscape: string, escapeChar = '\\') => {

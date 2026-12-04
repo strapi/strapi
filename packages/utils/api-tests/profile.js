@@ -58,15 +58,16 @@ const hashTree = (dir, root = dir, out = {}) => {
  */
 const snapshotTestBoot = async (instance) => {
   const connection = instance.db.connection;
-  const tables = await connection('sqlite_master')
-    .select('type', 'name', 'sql')
-    .whereNot('name', 'like', 'sqlite_%')
-    .orderBy('name');
+  const { rows: tables } = await connection.execute(
+    "select type, name, sql from sqlite_master where name not like 'sqlite_%' order by name"
+  );
   const counts = {};
   for (const { type, name } of tables) {
     if (type === 'table') {
-      const [{ n }] = await connection(name).count({ n: '*' });
-      counts[name] = Number(n);
+      const { rows } = await connection.execute(
+        `select count(*) as n from "${String(name).replace(/"/g, '""')}"`
+      );
+      counts[name] = Number(rows[0].n);
     }
   }
   fs.appendFileSync(

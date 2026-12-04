@@ -1,4 +1,6 @@
-import type { Knex } from 'knex';
+import { sql } from 'drizzle-orm';
+
+import type { Executor } from '../../connection';
 
 import * as errors from '../../errors';
 import type { Database } from '../..';
@@ -18,35 +20,28 @@ export default class PostgresDialect extends Dialect {
     return true;
   }
 
-  async initialize(nativeConnection: unknown) {
+  configure() {
+    // `pg` parses type ids process-wide, as knex's pg client did
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { types } = require('pg');
     // Don't cast DATE string to Date()
-    this.db.connection.client.driver.types.setTypeParser(
-      this.db.connection.client.driver.types.builtins.DATE,
-      'text',
-      (v: unknown) => v
-    );
+    types.setTypeParser(types.builtins.DATE, 'text', (v: unknown) => v);
     // Don't parse JSONB automatically
-    this.db.connection.client.driver.types.setTypeParser(
-      this.db.connection.client.driver.types.builtins.JSONB,
-      'text',
-      (v: unknown) => v
-    );
-    this.db.connection.client.driver.types.setTypeParser(
-      this.db.connection.client.driver.types.builtins.NUMERIC,
-      'text',
-      parseFloat
-    );
+    types.setTypeParser(types.builtins.JSONB, 'text', (v: unknown) => v);
+    types.setTypeParser(types.builtins.NUMERIC, 'text', parseFloat);
+  }
 
+  async initialize(_native: unknown, run: (sql: string) => Promise<unknown>) {
     // If we're using a schema, set the default path for all table names in queries to use that schema
-    // Ideally we would rely on Knex config.searchPath to do this for us
-    // However, createConnection must remain synchronous and if the user is using a connection function,
-    // we do not know what their schema is until after the connection is resolved
     const schemaName = this.db.getSchemaName();
     if (schemaName) {
-      await this.db.connection
-        .raw(`SET search_path TO "${schemaName}"`)
-        .connection(nativeConnection);
+      await run(`SET search_path TO "${schemaName.replace(/"/g, '""')}"`);
     }
+  }
+
+  /** pgvector: `vector(n)` columns and the `<=>`, `<->`, `<#>` distance operators. */
+  supportsVectors() {
+    return true;
   }
 
   usesForeignKeys() {
@@ -58,29 +53,27 @@ export default class PostgresDialect extends Dialect {
   }
 
   async renameSchemaObject(
-    trx: Knex,
+    trx: Executor,
     { table, from, to }: { table: string; from: string; to: string }
   ): Promise<boolean> {
     const hasConstraint = async (name: string): Promise<boolean> => {
-      const result = await trx.raw(
-        `SELECT 1
+      const result = await trx.execute(
+        sql`SELECT 1
          FROM pg_constraint c
          JOIN pg_class t ON t.oid = c.conrelid
          JOIN pg_namespace n ON n.oid = t.relnamespace
-         WHERE n.nspname = current_schema() AND t.relname = ? AND c.conname = ?
-         LIMIT 1`,
-        [table, name]
+         WHERE n.nspname = current_schema() AND t.relname = ${table} AND c.conname = ${name}
+         LIMIT 1`
       );
       return result.rows.length > 0;
     };
 
     const hasIndex = async (name: string): Promise<boolean> => {
-      const result = await trx.raw(
-        `SELECT 1
+      const result = await trx.execute(
+        sql`SELECT 1
          FROM pg_indexes
-         WHERE schemaname = current_schema() AND tablename = ? AND indexname = ?
-         LIMIT 1`,
-        [table, name]
+         WHERE schemaname = current_schema() AND tablename = ${table} AND indexname = ${name}
+         LIMIT 1`
       );
       return result.rows.length > 0;
     };
@@ -93,13 +86,15 @@ export default class PostgresDialect extends Dialect {
     // renamed in the second step below.
     if (await hasConstraint(from)) {
       if (!(await hasConstraint(to)) && !(await hasIndex(to))) {
-        await trx.raw('ALTER TABLE ?? RENAME CONSTRAINT ?? TO ??', [table, from, to]);
+        await trx.execute(
+          sql`ALTER TABLE ${sql.identifier(table)} RENAME CONSTRAINT ${sql.identifier(from)} TO ${sql.identifier(to)}`
+        );
         renamed = true;
       }
     }
 
     if ((await hasIndex(from)) && !(await hasIndex(to))) {
-      await trx.raw('ALTER INDEX ?? RENAME TO ??', [from, to]);
+      await trx.execute(sql`ALTER INDEX ${sql.identifier(from)} RENAME TO ${sql.identifier(to)}`);
       renamed = true;
     }
 

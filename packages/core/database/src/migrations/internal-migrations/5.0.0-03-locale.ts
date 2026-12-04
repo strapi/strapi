@@ -1,5 +1,6 @@
-import type { Knex } from 'knex';
-
+import type { Database } from '../..';
+import type { Transaction } from '../../connection';
+import * as ddl from '../../schema/ddl';
 import type { Migration } from '../common';
 
 /**
@@ -9,17 +10,15 @@ import type { Migration } from '../common';
  *
  * This function creates the `locale` column if it doesn't exist.
  */
-const createLocaleColumn = async (db: Knex, tableName: string) => {
-  await db.schema.alterTable(tableName, (table) => {
-    table.string('locale');
-  });
+const createLocaleColumn = async (trx: Transaction, db: Database, tableName: string) => {
+  await trx.execute(ddl.addColumn(db, tableName, { name: 'locale', type: 'string' }));
 };
 
 export const createdLocale: Migration = {
   name: '5.0.0-03-created-locale',
-  async up(knex, db) {
+  async up(trx, db) {
     for (const meta of db.metadata.values()) {
-      const hasTable = await knex.schema.hasTable(meta.tableName);
+      const hasTable = await ddl.hasTable(db, meta.tableName, trx);
 
       if (!hasTable) {
         continue;
@@ -33,10 +32,10 @@ export const createdLocale: Migration = {
       }
 
       // Create locale column if it doesn't exist
-      const hasLocaleColumn = await knex.schema.hasColumn(meta.tableName, 'locale');
+      const hasLocaleColumn = await ddl.hasColumn(db, meta.tableName, 'locale', trx);
 
       if (meta.attributes.locale && !hasLocaleColumn) {
-        await createLocaleColumn(knex, meta.tableName);
+        await createLocaleColumn(trx, db, meta.tableName);
       }
     }
   },

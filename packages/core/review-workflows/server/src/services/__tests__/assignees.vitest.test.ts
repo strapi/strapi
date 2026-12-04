@@ -23,7 +23,9 @@ const model = 'api::article.article';
 const entity = { id: 7, documentId: 'doc1', locale: 'en', updatedAt: '2026-09-24T10:00:00.000Z' };
 
 const createStrapiMock = ({ before, after }: { before: number | null; after: number | null }) => {
-  const knexUpdate = vi.fn();
+  const execute = vi.fn();
+  const where = vi.fn(() => ({ execute }));
+  const update = vi.fn(() => ({ where }));
 
   return {
     db: {
@@ -32,8 +34,7 @@ const createStrapiMock = ({ before, after }: { before: number | null; after: num
           strapi_assignee: before === null ? null : { id: before },
         }),
       })),
-      metadata: { get: vi.fn(() => ({ tableName: 'articles' })) },
-      connection: vi.fn(() => ({ where: vi.fn(() => ({ update: knexUpdate })) })),
+      queryBuilder: vi.fn(() => ({ update })),
     },
     documents: vi.fn(() => ({
       update: vi.fn().mockResolvedValue({
@@ -62,6 +63,19 @@ describe('review-workflows assignees service', () => {
       locale: 'en',
       changes: { assignee: { before: 1, after: 2 } },
     });
+  });
+
+  test('restores the update date of the entity', async () => {
+    const strapi = createStrapiMock({ before: 1, after: 2 });
+    const service = assigneesFactory({ strapi: strapi as any });
+
+    await service.updateEntityAssignee(entity, model, '2');
+
+    const { update } = strapi.db.queryBuilder.mock.results[0].value;
+    expect(strapi.db.queryBuilder).toHaveBeenCalledWith(model);
+    expect(update).toHaveBeenCalledWith({ updated_at: new Date(entity.updatedAt) });
+    expect(update.mock.results[0].value.where).toHaveBeenCalledWith({ id: entity.id });
+    expect(update.mock.results[0].value.where.mock.results[0].value.execute).toHaveBeenCalled();
   });
 
   test('records an unassignment', async () => {

@@ -1,3 +1,4 @@
+import { sql } from '@strapi/database';
 import type { Database } from '@strapi/database';
 import type { Schema } from '@strapi/types';
 import { findComponentParent, getParentSchemasForComponent } from '../components';
@@ -52,7 +53,9 @@ export const cleanComponentJoinTable = async (
     }
 
     // Remove ghost entries
-    await db.connection(joinTableName).whereIn('id', ghostEntries).del();
+    await db.execute(
+      sql`delete from ${db.table(joinTableName)} where ${sql.identifier('id')} in ${ghostEntries}`
+    );
     db.logger.debug(
       `Removed ${ghostEntries.length} ghost relations with publication state mismatches from ${joinTableName}`
     );
@@ -114,21 +117,22 @@ const findPublicationStateMismatches = async (
     const targetColumn = relation.joinTable.inverseJoinColumn.name;
 
     // Get all join entries with their target entities
-    const query = db
-      .connection(joinTableName)
-      .select(
-        `${joinTableName}.id as join_id`,
-        `${joinTableName}.${sourceColumn} as source_id`,
-        `${joinTableName}.${targetColumn} as target_id`,
-        `${targetModel.tableName}.published_at as target_published_at`
-      )
-      .leftJoin(
-        targetModel.tableName,
-        `${joinTableName}.${targetColumn}`,
-        `${targetModel.tableName}.id`
-      );
+    const joinTable = db.table(joinTableName);
+    const targetTable = db.table(targetModel.tableName);
+    const joinColumn = (name: string) => sql`${joinTable}.${sql.identifier(name)}`;
+    const targetColumnRef = (name: string) => sql`${targetTable}.${sql.identifier(name)}`;
 
-    const joinEntries = await query;
+    const { rows: joinEntries } = await db.execute(
+      sql`select ${joinColumn('id')} as ${sql.identifier('join_id')}, ${joinColumn(
+        sourceColumn
+      )} as ${sql.identifier('source_id')}, ${joinColumn(targetColumn)} as ${sql.identifier(
+        'target_id'
+      )}, ${targetColumnRef('published_at')} as ${sql.identifier(
+        'target_published_at'
+      )} from ${joinTable} left join ${targetTable} on ${joinColumn(
+        targetColumn
+      )} = ${targetColumnRef('id')}`
+    );
 
     // Group by source_id to find duplicates pointing to draft/published versions of same entity
     const entriesBySource: { [key: string]: any[] } = {};
@@ -189,19 +193,24 @@ const findPublicationStateMismatches = async (
       for (const entry of entries) {
         if (entry.target_published_at === null) {
           // This is a draft target - find its published version
-          const draftTarget = await db
-            .connection(targetModel.tableName)
-            .select('document_id')
-            .where('id', entry.target_id)
-            .first();
+          const {
+            rows: [draftTarget],
+          } = await db.execute(
+            sql`select ${sql.identifier('document_id')} from ${db.table(
+              targetModel.tableName
+            )} where ${sql.identifier('id')} = ${entry.target_id} limit 1`
+          );
 
           if (draftTarget) {
-            const publishedVersion = await db
-              .connection(targetModel.tableName)
-              .select('id', 'document_id')
-              .where('document_id', draftTarget.document_id)
-              .whereNotNull('published_at')
-              .first();
+            const {
+              rows: [publishedVersion],
+            } = await db.execute(
+              sql`select ${sql.identifier('id')}, ${sql.identifier('document_id')} from ${db.table(
+                targetModel.tableName
+              )} where ${sql.identifier('document_id')} = ${
+                draftTarget.document_id
+              } and ${sql.identifier('published_at')} is not null limit 1`
+            );
 
             if (publishedVersion) {
               // Check if we also have a relation to the published version

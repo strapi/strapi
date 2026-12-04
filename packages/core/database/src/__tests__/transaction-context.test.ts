@@ -1,5 +1,5 @@
-import knex, { Knex } from 'knex';
-
+import { createConnection } from '../connection';
+import type { Connection, Transaction } from '../connection';
 import { SavepointError } from '../errors';
 import { transactionCtx } from '../transaction-context';
 
@@ -208,17 +208,11 @@ describe('transaction hooks', () => {
 });
 
 describe('transactionCtx.savepoint', () => {
-  let db: Knex;
+  let db: Connection;
 
   beforeEach(async () => {
-    db = knex({
-      client: 'better-sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true,
-    });
-    await db.schema.createTable('items', (table) => {
-      table.string('name');
-    });
+    db = createConnection({ client: 'sqlite', connection: { filename: ':memory:' } });
+    await db.execute('create table items (name varchar(255))');
   });
 
   afterEach(async () => {
@@ -226,7 +220,7 @@ describe('transactionCtx.savepoint', () => {
   });
 
   // Runs `cb` as the current transaction, then rolls back what's left of it
-  const inTransaction = async (cb: (trx: Knex.Transaction) => Promise<void>) => {
+  const inTransaction = async (cb: (trx: Transaction) => Promise<void>) => {
     const trx = await db.transaction();
     try {
       await transactionCtx.run(trx, () => cb(trx));
@@ -237,7 +231,7 @@ describe('transactionCtx.savepoint', () => {
 
   // What a database that rolls back the whole transaction on an error (MySQL on a deadlock) leaves
   // the savepoint with: no savepoint to release or roll back to
-  const rollBackWholeTransaction = (trx: Knex.Transaction) => trx.raw('ROLLBACK');
+  const rollBackWholeTransaction = (trx: Transaction) => trx.execute('ROLLBACK');
 
   test('resolves with the callback result once released', async () => {
     await inTransaction(async () => {

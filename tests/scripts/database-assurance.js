@@ -260,10 +260,10 @@ const verifyRuntimeDatabase = async ({ expected, loadInstance, queryRaw }) => {
     const runRaw =
       queryRaw ||
       ((loaded, statement) => {
-        if (typeof loaded?.db?.connection?.raw !== 'function') {
+        if (typeof loaded?.db?.connection?.execute !== 'function') {
           throw new Error('Loaded API test app has no database connection');
         }
-        return loaded.db.connection.raw(statement);
+        return loaded.db.connection.execute(statement);
       });
 
     let rawResult;

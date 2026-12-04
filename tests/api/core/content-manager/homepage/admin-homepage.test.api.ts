@@ -4,6 +4,8 @@ import { createTestBuilder } from 'api-tests/builder';
 import { createAuthRequest } from 'api-tests/request';
 import { createStrapiInstance } from 'api-tests/strapi';
 
+const { selectRows } = require('../../../utils/table-rows');
+
 const articleUid = 'api::article.article';
 const articleModel = {
   kind: 'collectionType',
@@ -496,7 +498,7 @@ describe('Homepage API', () => {
         locale: 'fr',
       });
 
-      const rows = await strapi.db.connection('articles').where({ document_id: en.documentId });
+      const rows = await selectRows(strapi.db, 'articles', { document_id: en.documentId });
       expect(rows.length).toBeGreaterThanOrEqual(2);
       expect(rows.every((row) => row.published_at === null)).toBe(true);
 

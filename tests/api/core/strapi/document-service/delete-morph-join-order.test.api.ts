@@ -2,6 +2,8 @@ import type { Core } from '@strapi/types';
 
 import { createTestSetup, destroyTestSetup } from '../../../utils/builder-helper';
 import { testInTransaction } from '../../../utils';
+
+const { selectRows } = require('../../../utils/table-rows');
 import {
   CATEGORY_UID,
   createMinimalArticleCategoryResources,
@@ -112,10 +114,12 @@ describe('Document Service - Delete morph join order', () => {
         const joinTable = morphToManyAttr.joinTable.name;
         const joinColumn = morphToManyAttr.joinTable.joinColumn.name;
 
-        const rowsBefore = await strapi.db
-          .getConnection(joinTable)
-          .where({ [joinColumn]: entryRow!.id })
-          .transacting(trx);
+        const rowsBefore = await selectRows(
+          strapi.db,
+          joinTable,
+          { [joinColumn]: entryRow!.id },
+          { trx }
+        );
 
         expect(rowsBefore.length).toBeGreaterThan(0);
 
@@ -124,10 +128,12 @@ describe('Document Service - Delete morph join order', () => {
           locale: '*',
         });
 
-        const rowsAfter = await strapi.db
-          .getConnection(joinTable)
-          .where({ [joinColumn]: entryRow!.id })
-          .transacting(trx);
+        const rowsAfter = await selectRows(
+          strapi.db,
+          joinTable,
+          { [joinColumn]: entryRow!.id },
+          { trx }
+        );
 
         expect(rowsAfter).toHaveLength(0);
       } finally {

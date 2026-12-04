@@ -3,10 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { describe, it, expect, vi, afterEach, afterAll } from 'vitest';
-import { Database } from '@strapi/database';
+import { Database, sql } from '@strapi/database';
 
 import { createLocalizationService } from '../../services/localization';
 import { transformContentTypesToModels } from '../../utils/transform-content-types-to-models';
+import { insertStatement, isIn } from '../../utils/sql';
 import { discardDocumentDrafts } from '../database/5.0.0-discard-drafts';
 
 /**
@@ -140,7 +141,7 @@ const now = Date.now();
 // sqlite caps a multi-row insert at 500 rows
 const insertRows = async (db: Database, table: string, rows: Array<Record<string, unknown>>) => {
   for (let i = 0; i < rows.length; i += 100) {
-    await db.connection(table).insert(rows.slice(i, i + 100));
+    await db.execute(insertStatement(db, table, rows.slice(i, i + 100)));
   }
 };
 
@@ -192,24 +193,54 @@ const seed = async (db: Database, extraBlocks = 0) => {
   ]);
 };
 
-const runMigration = async (db: Database) => {
-  await db.connection.transaction(async (trx) => {
+/** Runs the migration in a transaction. `onQuery` receives the SQL of each statement run on it. */
+const runMigration = async (db: Database, onQuery?: (sql: string) => void) => {
+  await db.transaction(async ({ trx }) => {
+    if (onQuery) {
+      const execute = trx.execute.bind(trx);
+      trx.execute = ((query, options) => {
+        onQuery(db.connection.toSQL(query).sql);
+        return execute(query, options);
+      }) as typeof trx.execute;
+    }
+
     await discardDocumentDrafts.up(trx, db);
   });
 };
 
+const selectRows = async (db: Database, query: ReturnType<typeof sql>) => {
+  const { rows } = await db.execute(query);
+  return rows;
+};
+
 const getDraftPageComponents = async (db: Database) => {
-  const knex = db.connection;
-  const draft = await knex('pages').whereNull('published_at').first();
-  const rows = await knex('pages_cmps').where({ entity_id: draft.id }).orderBy(['field', 'order']);
+  const [draft] = await selectRows(
+    db,
+    sql`select * from ${db.table('pages')} where ${sql.identifier('published_at')} is null limit 1`
+  );
+  const rows = await selectRows(
+    db,
+    sql`select * from ${db.table('pages_cmps')} where ${sql.identifier('entity_id')} = ${
+      draft.id
+    } order by ${sql.identifier('field')}, ${sql.identifier('order')}`
+  );
   return { draft, rows };
 };
+
+const getBlocks = (db: Database, ids: unknown[], orderBy: string) =>
+  selectRows(
+    db,
+    sql`select * from ${db.table('components_shared_blocks')} where ${isIn(
+      'id',
+      ids
+    )} order by ${sql.identifier(orderBy)}`
+  );
 
 describe('5.0.0-discard-drafts migration — component parent resolution', () => {
   let db: Database;
 
   afterEach(async () => {
-    await db?.connection.destroy();
+    await db?.destroy();
   });
 
   afterAll(() => {
@@ -233,26 +264,23 @@ describe('5.0.0-discard-drafts migration — component parent resolution', () =>
     // (section 1 -> published page) has draft & publish
     expect(blockRows).toHaveLength(1);
     expect(blockRows[0].cmp_id).not.toBe(1);
-    const clonedBlock = await db
-      .connection('components_shared_blocks')
-      .where({ id: blockRows[0].cmp_id })
-      .first();
+    const [clonedBlock] = await getBlocks(db, [blockRows[0].cmp_id], 'id');
     expect(clonedBlock.text).toBe('block 1');
 
     // section 1 is cloned together with its two nested blocks
     expect(sectionRows).toHaveLength(1);
-    const nested = await db
-      .connection('components_shared_sections_cmps')
-      .where({ entity_id: sectionRows[0].cmp_id })
-      .orderBy('order');
+    const nested = await selectRows(
+      db,
+      sql`select * from ${db.table('components_shared_sections_cmps')} where ${sql.identifier(
+        'entity_id'
+      )} = ${sectionRows[0].cmp_id} order by ${sql.identifier('order')}`
+    );
     expect(nested).toHaveLength(2);
-    const nestedTexts = await db
-      .connection('components_shared_blocks')
-      .whereIn(
-        'id',
-        nested.map((row: any) => row.cmp_id)
-      )
-      .orderBy('id');
+    const nestedTexts = await getBlocks(
+      db,
+      nested.map((row: any) => row.cmp_id),
+      'id'
+    );
     expect(nestedTexts.map((row: any) => row.text)).toEqual(['block 2', 'block 3']);
   });
 
@@ -308,31 +336,29 @@ describe('5.0.0-discard-drafts migration — component parent resolution', () =>
     // sqlite returns rows in rowid (= id) order whatever the query says, so the result alone cannot
     // show that "lowest join row wins" is enforced: check that the batched lookups sort by id
     const batchedLookups: string[] = [];
-    db.connection.on('query', (query: { sql: string }) => {
-      const sql = query.sql.toLowerCase();
+
+    await runMigration(db, (query) => {
+      const text = query.toLowerCase();
       // identifier quoting differs per dialect, so match on bare names
-      if (sql.startsWith('select') && /cmp_id\W+in \(/.test(sql)) {
-        batchedLookups.push(sql);
+      if (text.startsWith('select') && /cmp_id\W+in \(/.test(text)) {
+        batchedLookups.push(text);
       }
     });
 
-    await runMigration(db);
-
     expect(batchedLookups.length).toBeGreaterThan(0);
-    for (const sql of batchedLookups) {
-      expect(sql).toMatch(/order by `?"?id`?"?( asc)?\s*$/);
+    for (const text of batchedLookups) {
+      expect(text).toMatch(/order by `?"?id`?"?( asc)?\s*$/);
     }
 
     const { rows } = await getDraftPageComponents(db);
     const blockRows = rows.filter((row: any) => row.field === 'blocks');
-    const texts = await db
-      .connection('components_shared_blocks')
-      .whereIn(
-        'id',
-        blockRows.map((row: any) => row.cmp_id)
+    const texts = (
+      await getBlocks(
+        db,
+        blockRows.map((row: any) => row.cmp_id),
+        'text'
       )
-      .orderBy('text')
-      .pluck('text');
+    ).map((row) => row.text);
 
     // block 1: the section join row with cmp_id 1 is a quote, not a block -> no parent, kept
     // block 3: nested in section 1, which sits on the published page -> filtered
@@ -349,19 +375,18 @@ describe('5.0.0-discard-drafts migration — component parent resolution', () =>
 
     const parentTables = ['components_shared_sections_cmps', 'posts_cmps'];
     const parentLookups: string[] = [];
-    db.connection.on('query', (query: { sql: string }) => {
-      // identifier quoting differs per dialect (backticks on sqlite), so match bare names
-      const sql = query.sql.toLowerCase();
+
+    await runMigration(db, (query) => {
+      // identifier quoting differs per dialect, so match bare names
+      const text = query.toLowerCase();
       if (
-        sql.startsWith('select') &&
-        sql.includes('cmp_id') &&
-        parentTables.some((table) => sql.includes(table))
+        text.startsWith('select') &&
+        text.includes('cmp_id') &&
+        parentTables.some((table) => text.includes(table))
       ) {
-        parentLookups.push(query.sql);
+        parentLookups.push(query);
       }
     });
-
-    await runMigration(db);
 
     // 602 block instances on the page, two candidate parent tables for `shared.block`:
     // a per-instance lookup would issue ~1200 queries

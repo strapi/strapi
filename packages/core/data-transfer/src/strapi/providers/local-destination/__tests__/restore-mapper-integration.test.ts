@@ -80,7 +80,10 @@ const schemas: Record<string, unknown> = {
 // stub just runs that loop synchronously against a throwaway trx.
 const transaction = jest.fn(async (cb) => {
   const trx = {
-    raw: jest.fn().mockResolvedValue({ rows: [] }),
+    savepoint: jest.fn(async () => ({
+      commit: jest.fn().mockResolvedValue(undefined),
+      rollback: jest.fn().mockResolvedValue(undefined),
+    })),
   };
   const rollback = jest.fn();
   // eslint-disable-next-line node/no-callback-literal

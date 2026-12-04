@@ -5,34 +5,44 @@
  * This migration drops existing unique indexes from slug fields so downstream migrations
  * can work on the data without violating the unique index.
  */
-import type { Knex } from 'knex';
-
+import type { Database } from '../..';
+import type { Transaction } from '../../connection';
+import * as ddl from '../../schema/ddl';
 import type { Migration } from '../common';
 
-const dropIndex = async (knex: Knex, tableName: string, columnName: string) => {
+const dropIndex = async (trx: Transaction, db: Database, tableName: string, columnName: string) => {
+  // A failed statement aborts a postgres transaction: run it in a savepoint
+  const savepoint = await trx.savepoint();
   try {
-    await knex.schema.alterTable(tableName, (table) => {
-      // NOTE: Can not use "identifiers" utility, as the 5.0.0-01 migration does not rename this particular index
-      // to `tableName_columnName_uq`.
-      table.dropUnique([columnName], `${tableName}_${columnName}_unique`);
-    });
+    // NOTE: Can not use "identifiers" utility, as the 5.0.0-01 migration does not rename this particular index
+    // to `tableName_columnName_uq`.
+    await ddl.runAll(
+      savepoint,
+      ddl.dropIndex(db, tableName, {
+        name: `${tableName}_${columnName}_unique`,
+        columns: [columnName],
+        type: 'unique',
+      })
+    );
+    await savepoint.commit();
   } catch {
     // If unique index does not exist, do nothing
+    await savepoint.rollback();
   }
 };
 
 export const dropSlugFieldsIndex: Migration = {
   name: '5.0.0-05-drop-slug-fields-index',
-  async up(knex, db) {
+  async up(trx, db) {
     for (const meta of db.metadata.values()) {
-      const hasTable = await knex.schema.hasTable(meta.tableName);
+      const hasTable = await ddl.hasTable(db, meta.tableName, trx);
       if (!hasTable) {
         continue;
       }
 
       for (const attribute of Object.values(meta.attributes)) {
         if (attribute.type === 'uid' && attribute.columnName) {
-          await dropIndex(knex, meta.tableName, attribute.columnName);
+          await dropIndex(trx, db, meta.tableName, attribute.columnName);
         }
       }
     }

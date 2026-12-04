@@ -6,6 +6,8 @@ import { errors, z as zod } from '@strapi/utils';
 import type { Core } from '@strapi/types';
 import { formRouteIds, matchesEntity, type FormRouteIdKind } from './utils/form-route-ids';
 
+const { selectRows, updateRows } = require('../../utils/table-rows');
+
 /**
  * Plugins send their own values with the role, user and API token forms, under
  * `plugins.<pluginId>`, through `admin::form-extensions`.
@@ -317,20 +319,21 @@ describe('Admin form extensions (api)', () => {
       ).joinTable;
 
       const forceGapInSharedRoleOrder = async () => {
-        const rows = await strapi.db
-          .getConnection()
-          .from(name)
-          .select(['id', inverseOrderColumnName])
-          .where(inverseJoinColumn.name, sharedRoleId)
-          .orderBy(inverseOrderColumnName, 'asc');
+        const rows = await selectRows(
+          strapi.db,
+          name,
+          { [inverseJoinColumn.name]: sharedRoleId },
+          { columns: ['id', inverseOrderColumnName], orderBy: inverseOrderColumnName }
+        );
 
         expect(rows).toHaveLength(2);
 
-        await strapi.db
-          .getConnection()
-          .from(name)
-          .where('id', rows[1].id)
-          .update({ [inverseOrderColumnName]: Number(rows[0][inverseOrderColumnName]) + 2 });
+        await updateRows(
+          strapi.db,
+          name,
+          { id: rows[1].id },
+          { [inverseOrderColumnName]: Number(rows[0][inverseOrderColumnName]) + 2 }
+        );
       };
 
       await forceGapInSharedRoleOrder();

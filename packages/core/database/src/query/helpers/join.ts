@@ -1,4 +1,7 @@
-import type { Knex } from 'knex';
+import { sql, type SQL } from 'drizzle-orm';
+
+import type { Database } from '../..';
+import { columnRef, toOperand, type OrderTerm } from '../sql-builder';
 import type { Ctx } from '../types';
 
 export interface Join {
@@ -14,7 +17,7 @@ export interface Join {
   uid?: string;
   /** Column that holds the `uid` ids. Defaults to id */
   idColumn?: string;
-  scope?: Knex.Raw;
+  scope?: SQL;
 }
 
 interface JoinOptions {
@@ -151,7 +154,7 @@ const createJoin = (ctx: Ctx, { alias, refAlias, attributeName, attribute }: Joi
 };
 
 // TODO: toColumnName for orderBy & on
-const applyJoin = (qb: Knex.QueryBuilder, join: Join) => {
+const buildJoin = (db: Database, join: Join): { join: SQL; orderBy: OrderTerm[] } => {
   const {
     method = 'leftJoin',
     alias,
@@ -165,30 +168,45 @@ const applyJoin = (qb: Knex.QueryBuilder, join: Join) => {
     scope,
   } = join;
 
-  qb[method](`${referencedTable} as ${alias}`, (inner) => {
-    inner.on(`${rootTable}.${rootColumn}`, `${alias}.${referencedColumn}`);
+  const conditions: SQL[] = [
+    sql`${columnRef(`${rootTable}.${rootColumn}`)} = ${columnRef(`${alias}.${referencedColumn}`)}`,
+  ];
 
-    if (on) {
-      for (const key of Object.keys(on)) {
-        inner.onVal(`${alias}.${key}`, on[key]);
-      }
+  if (on) {
+    for (const key of Object.keys(on)) {
+      const value = on[key];
+      conditions.push(
+        value === null
+          ? sql`${columnRef(`${alias}.${key}`)} is null`
+          : sql`${columnRef(`${alias}.${key}`)} = ${toOperand(value)}`
+      );
     }
-
-    if (scope) {
-      inner.andOn(scope);
-    }
-  });
-
-  if (orderBy) {
-    Object.keys(orderBy).forEach((column) => {
-      const direction = orderBy[column];
-      qb.orderBy(`${alias}.${column}`, direction);
-    });
   }
+
+  if (scope) {
+    conditions.push(scope);
+  }
+
+  const keyword = sql.raw(method === 'innerJoin' ? 'inner join' : 'left join');
+
+  return {
+    join: sql`${keyword} ${db.table(referencedTable)} as ${sql.identifier(alias)} on ${sql.join(
+      conditions,
+      sql` and `
+    )}`,
+    orderBy: Object.keys(orderBy ?? {}).map((column) => ({
+      expression: columnRef(`${alias}.${column}`),
+      order: orderBy![column],
+    })),
+  };
 };
 
-const applyJoins = (qb: Knex.QueryBuilder, joins: Join[]) => {
-  return joins.forEach((join) => applyJoin(qb, join));
+const buildJoins = (db: Database, joins: Join[]) => {
+  const built = joins.map((join) => buildJoin(db, join));
+  return {
+    joins: built.map((item) => item.join),
+    orderBy: built.flatMap((item) => item.orderBy),
+  };
 };
 
-export { createJoin, createPivotJoin, applyJoins, applyJoin };
+export { createJoin, createPivotJoin, buildJoins, buildJoin };

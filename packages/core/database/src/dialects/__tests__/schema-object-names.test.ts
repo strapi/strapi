@@ -1,3 +1,8 @@
+import { MySqlDialect } from 'drizzle-orm/mysql-core';
+import { PgDialect } from 'drizzle-orm/pg-core';
+
+import { renderQuery, type SqlDialect } from '../../connection/utils';
+import type { Query } from '../../connection';
 import PostgresDialect from '../postgresql';
 import MysqlDialect from '../mysql';
 
@@ -10,13 +15,15 @@ import MysqlDialect from '../mysql';
 
 type Row = Record<string, unknown>;
 
-const createTrx = (answer: (sql: string, bindings: unknown[]) => Row[]) => {
+/** A transaction that renders each statement for `sqlDialect` and answers lookups with `answer` */
+const createTrx = (sqlDialect: SqlDialect, answer: (sql: string, bindings: unknown[]) => Row[]) => {
   const statements: Array<{ sql: string; bindings: unknown[] }> = [];
-  const raw = jest.fn(async (sql: string, bindings: unknown[] = []) => {
-    statements.push({ sql, bindings });
-    return answer(sql, bindings);
+  const execute = jest.fn(async (query: Query) => {
+    const { sql, params } = renderQuery(sqlDialect, query);
+    statements.push({ sql, bindings: params });
+    return { rows: answer(sql, params), affectedRows: 0 };
   });
-  return { trx: { raw } as any, statements };
+  return { trx: { execute } as any, statements };
 };
 
 const ddl = (statements: Array<{ sql: string; bindings: unknown[] }>) =>
@@ -29,9 +36,9 @@ describe('PostgresDialect.renameSchemaObject', () => {
 
   /** Simulates pg_constraint / pg_indexes holding the given names. */
   const pg = ({ constraints = [], indexes = [] }: { constraints?: string[]; indexes?: string[] }) =>
-    createTrx((sql, [, name]) => {
+    createTrx(new PgDialect(), (sql, [, name]) => {
       const pool = sql.includes('pg_constraint') ? constraints : indexes;
-      return { rows: pool.includes(name as string) ? [{}] : [] } as any;
+      return pool.includes(name as string) ? [{}] : [];
     });
 
   it('renames an FK constraint and then its same-named index', async () => {
@@ -45,8 +52,8 @@ describe('PostgresDialect.renameSchemaObject', () => {
 
     expect(renamed).toBe(true);
     expect(ddl(statements)).toEqual([
-      ['ALTER TABLE ?? RENAME CONSTRAINT ?? TO ??', ['b_lnk', 'a_lnk_fk', 'b_lnk_fk']],
-      ['ALTER INDEX ?? RENAME TO ??', ['a_lnk_fk', 'b_lnk_fk']],
+      ['ALTER TABLE "b_lnk" RENAME CONSTRAINT "a_lnk_fk" TO "b_lnk_fk"', []],
+      ['ALTER INDEX "a_lnk_fk" RENAME TO "b_lnk_fk"', []],
     ]);
   });
 
@@ -56,7 +63,7 @@ describe('PostgresDialect.renameSchemaObject', () => {
     expect(await dialect.renameSchemaObject(trx, { table: 't', from: 'a_idx', to: 'b_idx' })).toBe(
       true
     );
-    expect(ddl(statements)).toEqual([['ALTER INDEX ?? RENAME TO ??', ['a_idx', 'b_idx']]]);
+    expect(ddl(statements)).toEqual([['ALTER INDEX "a_idx" RENAME TO "b_idx"', []]]);
   });
 
   it('does nothing when neither a constraint nor an index has the old name', async () => {
@@ -77,7 +84,7 @@ describe('PostgresDialect.renameSchemaObject', () => {
 describe('MysqlDialect.dropSchemaObject', () => {
   const dialect = new MysqlDialect({} as any);
 
-  /** Simulates information_schema holding the given names (mysql2 returns [rows, fields]). */
+  /** Simulates information_schema holding the given names. */
   const mysql = ({
     foreignKeys = [],
     indexes = [],
@@ -85,9 +92,9 @@ describe('MysqlDialect.dropSchemaObject', () => {
     foreignKeys?: string[];
     indexes?: string[];
   }) =>
-    createTrx((sql, [, name]) => {
+    createTrx(new MySqlDialect(), (sql, [, name]) => {
       const pool = sql.includes('table_constraints') ? foreignKeys : indexes;
-      return [pool.includes(name as string) ? [{}] : [], []] as any;
+      return pool.includes(name as string) ? [{}] : [];
     });
 
   it('drops the FK constraint before the same-named index', async () => {
@@ -95,8 +102,8 @@ describe('MysqlDialect.dropSchemaObject', () => {
 
     expect(await dialect.dropSchemaObject(trx, { table: 'b_lnk', name: 'a_lnk_fk' })).toBe(true);
     expect(ddl(statements)).toEqual([
-      ['ALTER TABLE ?? DROP FOREIGN KEY ??', ['b_lnk', 'a_lnk_fk']],
-      ['ALTER TABLE ?? DROP INDEX ??', ['b_lnk', 'a_lnk_fk']],
+      ['ALTER TABLE `b_lnk` DROP FOREIGN KEY `a_lnk_fk`', []],
+      ['ALTER TABLE `b_lnk` DROP INDEX `a_lnk_fk`', []],
     ]);
   });
 
@@ -104,7 +111,7 @@ describe('MysqlDialect.dropSchemaObject', () => {
     const { trx, statements } = mysql({ indexes: ['a_idx'] });
 
     expect(await dialect.dropSchemaObject(trx, { table: 't', name: 'a_idx' })).toBe(true);
-    expect(ddl(statements)).toEqual([['ALTER TABLE ?? DROP INDEX ??', ['t', 'a_idx']]]);
+    expect(ddl(statements)).toEqual([['ALTER TABLE `t` DROP INDEX `a_idx`', []]]);
   });
 
   it('does nothing when nothing has that name', async () => {

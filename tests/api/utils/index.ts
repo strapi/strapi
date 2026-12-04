@@ -1,3 +1,4 @@
+import { sql } from '@strapi/database';
 import profile from 'api-tests/profile';
 
 /* -------------------------------------------------------------------------------------------------
@@ -12,7 +13,7 @@ let allTableNames = [];
 /**
  * Tables that SQL run since the last reset may have written to.
  *
- * Every query knex runs, in a transaction or not, emits a `query` event, and a write names its
+ * Every statement Strapi runs, in a transaction or not, emits a `query` event on `strapi.db.connection`, and a write names its
  * table right after its verb. A statement that is neither a read nor a write whose table this
  * can read marks every table dirty, so SQL this does not understand costs a full reset, not a
  * leak into the next test.
@@ -76,8 +77,8 @@ async function captureInitialTestData() {
 
   for (const tableName of allTableNames) {
     try {
-      const data = await strapi.db.connection(tableName).select('*');
-      initialTestData[tableName] = data;
+      const { rows } = await strapi.db.execute(sql`select * from ${strapi.db.table(tableName)}`);
+      initialTestData[tableName] = rows;
     } catch (error) {
       console.warn(`Could not capture data for table ${tableName}:`, error.message);
       initialTestData[tableName] = [];
@@ -102,9 +103,8 @@ async function captureInitialTestData() {
 }
 
 /**
- * mysql2 parses JSON columns into arrays and objects. Knex then renders a JS
- * array as an empty SQL slot (`values (, ...)`), so the INSERT is rejected
- * after the table was cleared. Postgres and SQLite accept those values.
+ * mysql2 parses JSON columns into arrays and objects, which it cannot bind back as values:
+ * serialize them for the INSERT. Postgres and SQLite read JSON columns as text.
  */
 const rowsForMysqlInsert = (rows: Record<string, unknown>[]) =>
   rows.map((row) => {
@@ -124,6 +124,28 @@ const rowsForMysqlInsert = (rows: Record<string, unknown>[]) =>
     return copy;
   });
 
+const insertRows = async (tableName: string, rows: Record<string, unknown>[]) => {
+  const columns = Object.keys(rows[0]);
+  const batchSize = Math.max(1, Math.floor(900 / Math.max(columns.length, 1)));
+
+  for (let i = 0; i < rows.length; i += batchSize) {
+    const values = rows.slice(i, i + batchSize).map(
+      (row) =>
+        sql`(${sql.join(
+          columns.map((column) => sql`${row[column] ?? null}`),
+          sql`, `
+        )})`
+    );
+
+    await strapi.db.execute(
+      sql`insert into ${strapi.db.table(tableName)} (${sql.join(
+        columns.map((column) => sql.identifier(column)),
+        sql`, `
+      )}) values ${sql.join(values, sql`, `)}`
+    );
+  }
+};
+
 /**
  * Restores the tables written to since the last reset. Restoring every table took about 1.4 s
  * on SQLite, most of it re-inserting rows no test had touched.
@@ -139,20 +161,19 @@ async function resetTestDatabase() {
 
   // Use Strapi's built-in schema update mechanism to disable constraints (e.g. foreign key constraints)
   await strapi.db.dialect.startSchemaUpdate();
-  const client = strapi.db.connection.client.config.client;
-  const isMysql = client === 'mysql' || client === 'mysql2';
+  const isMysql = strapi.db.connection.client === 'mysql';
 
   try {
     for (const tableName of tablesToReset) {
       try {
         // Clear the table
-        await strapi.db.connection(tableName).del();
+        await strapi.db.execute(sql`delete from ${strapi.db.table(tableName)}`);
 
         // Restore initial data if any
         const initialData = initialTestData[tableName];
         if (initialData && initialData.length > 0) {
           const rows = isMysql ? rowsForMysqlInsert(initialData) : initialData;
-          await strapi.db.connection(tableName).insert(rows);
+          await insertRows(tableName, rows);
         }
       } catch (error) {
         console.warn(`Could not reset table ${tableName}:`, error.message);

@@ -4,7 +4,7 @@ description: How Strapi turns content-type and component schemas into database t
 status: draft
 review_notes:
   - Drafted from internal research notes on Strapi v5 internals and verified against the code on develop; needs a maintainer review.
-  - Knex behavior per dialect was not checked. Open points are how SQLite applies `alterTable` and foreign keys added after `CREATE TABLE`, and whether a failed schema update rolls back on MySQL and MariaDB.
+  - 'Updated for the move from Knex to Drizzle (DDL rendered by `schema/ddl.ts`). Open point: whether a failed schema update rolls back on MySQL and MariaDB, which commit DDL implicitly.'
   - No test or local run confirms that user migrations run before internal migrations. The claim comes from the order of the `providers` array in `packages/core/database/src/migrations/index.ts`.
   - On PostgreSQL, before a removed table is dropped, schema sync drops foreign keys that kept tables are removing or replacing. Checked against `schema/builder.ts` `updateSchema`. This is not `DROP TABLE ... CASCADE`.
 ---
@@ -83,7 +83,7 @@ The storage rules for relations are in `metadata/relations.ts`:
 
 `validateDatabase()` checks one case: a bidirectional relation where both sides use `inversedBy`. It emits a warning that names the side to change, based on which link table is empty.
 
-`metadataToSchema()` in `schema/schema.ts` turns the metadata into a plain `Schema`: a list of tables with columns, indexes and foreign keys. It maps attribute types to Knex column types. For example, `string`, `email`, `password`, `enumeration` and `uid` become `string`, `json` and `blocks` become `jsonb`, and `datetime` becomes `datetime` without time zone, with precision 6. A `unique` or `primary` column option adds an index.
+`metadataToSchema()` in `schema/schema.ts` turns the metadata into a plain `Schema`: a list of tables with columns, indexes and foreign keys. It maps attribute types to column types, which `schema/ddl.ts` renders per dialect the way Knex did. For example, `string`, `email`, `password`, `enumeration` and `uid` become `string`, `json` and `blocks` become `jsonb`, and `datetime` becomes `datetime` without time zone, with precision 6. A `unique` or `primary` column option adds an index.
 
 ## The schema diff
 
@@ -117,7 +117,7 @@ When the status is `CHANGED`, [`schema/builder.ts`](https://github.com/strapi/st
 
 1. It calls `dialect.startSchemaUpdate()`.
 2. It reads the current indexes and foreign keys of the updated tables. On PostgreSQL, it also reads the current column types. It does this before the transaction. The code comment says this avoids transaction timeouts on PostgreSQL.
-3. In one Knex transaction, it creates the added tables, then their foreign keys. It adds foreign keys after all tables exist, so a foreign key can point to a table that the same run creates.
+3. In one transaction, it creates the added tables, then their foreign keys. It adds foreign keys after all tables exist, so a foreign key can point to a table that the same run creates.
 4. If `forceMigration` is on, it drops the foreign keys of the removed tables. On PostgreSQL, it then drops foreign keys that kept tables are removing or replacing. A kept table can still reference a table that is about to be dropped, and PostgreSQL refuses that drop while the constraint exists. Strapi removes those foreign keys itself. It does not use `DROP TABLE ... CASCADE`, which would also drop views and constraints Strapi does not manage. It then drops the removed tables.
 5. For each updated table, it drops foreign keys, drops indexes, drops columns, alters columns, adds columns, and then recreates the indexes and foreign keys. It drops foreign keys first to avoid foreign key errors when columns change.
 6. It calls `dialect.endSchemaUpdate()`.
@@ -163,7 +163,7 @@ The internal list holds the v4 to v5 upgrade migrations, for example identifier 
 
 ## Dialects
 
-`createConnection()` maps `connection.client` to a Knex driver: `sqlite` to `better-sqlite3`, `mysql` to `mysql2` and `postgres` to `pg`. MariaDB uses the `mysql` client and dialect. Each dialect provides a schema inspector and capability flags. The diff and the builder read these flags instead of checking the client name, with a few exceptions noted below.
+`createConnection()` maps `connection.client` to a native driver: `sqlite` to `better-sqlite3`, `mysql` to `mysql2` and `postgres` to `pg`. See [Connection and SQL](../packages/core/database/06-connection.md). MariaDB uses the `mysql` client and dialect. Each dialect provides a schema inspector and capability flags. The diff and the builder read these flags instead of checking the client name, with a few exceptions noted below.
 
 | Behavior                            | SQLite                                   | PostgreSQL                                           | MySQL and MariaDB                                          |
 | ----------------------------------- | ---------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------- |
@@ -174,7 +174,7 @@ The internal list holds the v4 to v5 upgrade migrations, for example identifier 
 | New `increments` column on a table  | `integer` plus a primary key             | `increments`                                         | `increments`                                               |
 | Type conversions with custom SQL    | None                                     | `time` to `datetime` and back, with a logged warning | None                                                       |
 
-`getSqlType()` maps a Knex type to the name that the inspector reads back. For example, Knex creates `double` and `decimal` columns as `float` on SQLite, and the inspector reads `float` back. So the SQLite dialect maps both types to `float`. Without this mapping, the diff would report a type change at every sync.
+`getSqlType()` maps a column type to the name that the inspector reads back. For example, `double` and `decimal` columns are created as `float` on SQLite, and the inspector reads `float` back. So the SQLite dialect maps both types to `float`. Without this mapping, the diff would report a type change at every sync.
 
 The builder also checks the client name directly for PostgreSQL and MySQL. On PostgreSQL, it runs the custom conversion SQL before the standard `ALTER`. On MySQL, dropping a foreign key can also drop an index with the same name. Strapi gives each foreign key and its index the same name, so the builder removes the dropped foreign keys from its list of existing indexes before it drops indexes.
 
@@ -185,7 +185,7 @@ Strapi never does these things automatically:
 - **Drop untracked objects.** A table, column, index or foreign key that is not in the previous snapshot stays. On the first sync there is no snapshot, so Strapi drops nothing and starts to track the target schema.
 - **Drop reserved or persisted tables.** The diff never removes `strapi_migrations`, `strapi_migrations_internal` and `strapi_database_schema`. It also keeps the tables that Enterprise Edition features list in the core store key `persisted_tables`, for example the audit logs table. This keeps their data after a downgrade to Community Edition.
 - **Detect renames.** The diff matches objects by name. A renamed attribute or `collectionName` is a drop plus an add. When `forceMigration` is on, the data of the old column or table is lost.
-- **Convert data on a type change.** The builder alters the column with Knex `.alter()`. Only the two PostgreSQL conversions above use custom SQL.
+- **Convert data on a type change.** The builder alters the column type in place (`alter column ... type ... using` on PostgreSQL, `modify` on MySQL, a table rebuild on SQLite). Only the two PostgreSQL conversions above convert values with custom SQL.
 - **Run `down` migrations.** No code in the boot path calls `db.migrations.down()`.
 - **Check the live database when the hash matches.** If someone changes a table by hand, Strapi does not repair it until the target schema changes or a migration runs.
 

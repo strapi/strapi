@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * Knex `raw()` result shape:
- * - Postgres: `{ rows }`
+ * Rows of a raw query result. `strapi.db.execute()` and `connection.execute()` return `{ rows }`;
+ * the other shapes are those of knex `raw()`, which Strapi used before:
+ * - `{ rows }`
  * - MySQL: `[rows, fields]`
  * - SQLite: the row array itself
  *

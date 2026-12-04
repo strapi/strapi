@@ -1,6 +1,8 @@
 import { keyBy, omit } from 'lodash';
 import type { UID, Schema } from '@strapi/types';
-import type { JoinTable } from '@strapi/database';
+import { sql } from '@strapi/database';
+import type { JoinTable, Transaction } from '@strapi/database';
+import { and, batchInsert, column, isIn, selectRows, toValue, type Row } from '../../../utils/sql';
 
 interface LoadContext {
   oldVersions: { id: string; locale: string }[];
@@ -17,33 +19,35 @@ interface RelationEntry {
 }
 
 /** Draft id → published id for rows that already have a published counterpart (same document_id + locale). */
-const draftToPublishedMap = async (trx: any, tableName: string, rowIds: unknown[]) => {
+const draftToPublishedMap = async (trx: Transaction, tableName: string, rowIds: unknown[]) => {
   const uniqueIds = [...new Set(rowIds)];
   if (uniqueIds.length === 0) {
     return new Map<string, string>();
   }
 
-  const draftEntries = await strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereIn('id', uniqueIds as any)
-    .transacting(trx);
+  const draftEntries = await selectRows(
+    trx,
+    sql`select ${column('id')}, ${column('document_id')}, ${column('locale')} from ${strapi.db.table(
+      tableName
+    )} where ${isIn('id', uniqueIds)}`
+  );
 
   if (draftEntries.length === 0) {
     return new Map<string, string>();
   }
 
-  const pubEntries = await strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereNotNull('published_at')
-    .whereIn(
-      'document_id',
-      draftEntries.map((e: any) => e.document_id)
-    )
-    .transacting(trx);
+  const pubEntries = await selectRows(
+    trx,
+    sql`select ${column('id')}, ${column('document_id')}, ${column('locale')} from ${strapi.db.table(
+      tableName
+    )} where ${and(
+      sql`${column('published_at')} is not null`,
+      isIn(
+        'document_id',
+        draftEntries.map((e) => e.document_id)
+      )
+    )}`
+  );
 
   const pubByDocLocale = new Map(
     pubEntries.map((e: any) => [`${e.document_id}_${e.locale}`, e.id])
@@ -71,7 +75,7 @@ const remapRelatedIds = (rows: any[], relatedCol: string, idMap: Map<string, str
  * published ids; otherwise keeps draft ids so sync can still run after both sides exist.
  */
 const captureJoinBatches = async (
-  trx: any,
+  trx: Transaction,
   opts: {
     joinTable: any;
     /** Column holding ids of the document being published (the `uid` passed to load). */
@@ -117,12 +121,10 @@ const captureJoinBatches = async (
   // (e.g. when a related entry is published after this one) and is not affected by this guard.
   const oldIds = isOwningSide ? [] : oldVersions.map((e) => e.id);
   if (oldIds.length > 0) {
-    const existing = await strapi.db
-      .getConnection()
-      .select('*')
-      .from(table)
-      .whereIn(publishedCol, oldIds)
-      .transacting(trx);
+    const existing = await selectRows(
+      trx,
+      sql`select * from ${strapi.db.table(table)} where ${isIn(publishedCol, oldIds)}`
+    );
     if (existing.length > 0) {
       batches.push({
         joinTable,
@@ -144,12 +146,10 @@ const captureJoinBatches = async (
   }
 
   const draftIds = draftsOnly.map((e) => e.id);
-  const draftRows = await strapi.db
-    .getConnection()
-    .select('*')
-    .from(table)
-    .whereIn(publishedCol, draftIds)
-    .transacting(trx);
+  const draftRows = await selectRows(
+    trx,
+    sql`select * from ${strapi.db.table(table)} where ${isIn(publishedCol, draftIds)}`
+  );
 
   if (draftRows.length === 0) {
     return batches;
@@ -158,7 +158,7 @@ const captureJoinBatches = async (
   let relations = draftRows;
   if (relatedHasDraftAndPublish) {
     const meta = strapi.db.metadata.get(relatedUid);
-    const relatedIds = draftRows.map((r: any) => r[relatedCol]);
+    const relatedIds = draftRows.map((r) => r[relatedCol]);
     const map = await draftToPublishedMap(trx, meta.tableName, relatedIds);
     relations = remapRelatedIds(draftRows, relatedCol, map);
   }
@@ -357,31 +357,30 @@ const sync = async (
       const newSourceIds = mappedRelations.map((r) => r.newSourceId);
 
       // Batch UPDATE: set each row's order in a single statement using CASE
-      const caseFragments = mappedRelations.map(() => `WHEN ?? = ? AND ?? = ? THEN ?`);
-      const caseBindings = mappedRelations.flatMap(({ newSourceId, targetId, originalOrder }) => [
-        sourceColumn,
-        newSourceId,
-        targetColumn,
-        targetId,
-        originalOrder,
-      ]);
+      const caseFragments = mappedRelations.map(
+        ({ newSourceId, targetId, originalOrder }) =>
+          sql`WHEN ${column(sourceColumn)} = ${toValue(newSourceId)} AND ${column(
+            targetColumn
+          )} = ${toValue(targetId)} THEN ${toValue(originalOrder)}`
+      );
 
-      await trx(joinTable.name)
-        .whereIn(sourceColumn, newSourceIds)
-        .update({
-          [orderColumn]: trx.raw(`CASE ${caseFragments.join(' ')} ELSE ?? END`, [
-            ...caseBindings,
-            orderColumn,
-          ]),
-        });
+      await trx.execute(
+        sql`update ${strapi.db.table(joinTable.name)} set ${column(orderColumn)} = CASE ${sql.join(
+          caseFragments,
+          sql` `
+        )} ELSE ${column(orderColumn)} END where ${isIn(sourceColumn, newSourceIds)}`
+      );
 
       // Batch SELECT: find which rows exist so we know what to insert
-      const existingRows = await trx(joinTable.name)
-        .whereIn(sourceColumn, newSourceIds)
-        .select(sourceColumn, targetColumn);
+      const existingRows = await selectRows(
+        trx,
+        sql`select ${column(sourceColumn)}, ${column(targetColumn)} from ${strapi.db.table(
+          joinTable.name
+        )} where ${isIn(sourceColumn, newSourceIds)}`
+      );
 
       const existingSet = new Set(
-        existingRows.map((r: Record<string, unknown>) => `${r[sourceColumn]}:${r[targetColumn]}`)
+        existingRows.map((r: Row) => `${r[sourceColumn]}:${r[targetColumn]}`)
       );
 
       // Batch INSERT: insert cascade-deleted rows that aren't from republished sources
@@ -397,8 +396,7 @@ const sync = async (
         }));
 
       if (toInsert.length) {
-        const batchSize = strapi.db.dialect.getBatchInsertSize();
-        await trx.batchInsert(joinTable.name, toInsert, batchSize);
+        await batchInsert(strapi.db, trx, joinTable.name, toInsert);
       }
     }
   });

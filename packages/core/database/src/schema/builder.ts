@@ -1,8 +1,11 @@
-import { omit, castArray } from 'lodash';
+import { castArray } from 'lodash';
 import createDebug from 'debug';
+import { sql } from 'drizzle-orm';
 
-import type { Knex } from 'knex';
 import type { Database } from '..';
+import type { Executor } from '../connection';
+import { raw } from '../utils/sql';
+import * as ddl from './ddl';
 import type { Schema, Table, SchemaDiff, TableDiff, ForeignKey, Index, Column } from './types';
 
 const debug = createDebug('strapi::database');
@@ -12,39 +15,27 @@ export default (db: Database) => {
 
   return {
     /**
-     * Returns a knex schema builder instance
-     * @param {string} table - table name
-     */
-    getSchemaBuilder(trx: Knex.Transaction) {
-      return db.getSchemaConnection(trx);
-    },
-
-    /**
      * Creates schema in DB
      */
     async createSchema(schema: Schema) {
-      await db.connection.transaction(async (trx) => {
+      await db.transaction(async ({ trx }) => {
         await this.createTables(schema.tables, trx);
       });
     },
 
     /**
      * Creates a list of tables in a schema
-     * @param {KnexInstance} trx
-     * @param {Table[]} tables
      */
-    async createTables(tables: Table[], trx: Knex.Transaction) {
+    async createTables(tables: Table[], trx: Executor) {
       for (const table of tables) {
         debug(`Creating table: ${table.name}`);
-        const schemaBuilder = this.getSchemaBuilder(trx);
-        await helpers.createTable(schemaBuilder, table);
+        await helpers.createTable(trx, table);
       }
 
       // create FKs once all the tables exist
       for (const table of tables) {
         debug(`Creating table foreign keys: ${table.name}`);
-        const schemaBuilder = this.getSchemaBuilder(trx);
-        await helpers.createTableForeignKeys(schemaBuilder, table);
+        await helpers.createTableForeignKeys(trx, table);
       }
     },
     /**
@@ -56,27 +47,24 @@ export default (db: Database) => {
         return;
       }
 
-      await db.connection.transaction(async (trx) => {
+      await db.transaction(async ({ trx }) => {
         // Postgres refuses to drop a table another table still references.
         // Drop Strapi's own foreign keys first instead of CASCADE, which would
         // also remove views and constraints Strapi does not manage.
         if (db.dialect.client === 'postgres') {
           for (const table of schema.tables) {
-            const schemaBuilder = this.getSchemaBuilder(trx);
-            await helpers.dropTableForeignKeys(schemaBuilder, table);
+            await helpers.dropTableForeignKeys(trx, table);
           }
         }
 
         for (const table of schema.tables.reverse()) {
-          const schemaBuilder = this.getSchemaBuilder(trx);
-          await helpers.dropTable(schemaBuilder, table);
+          await helpers.dropTable(trx, table);
         }
       });
     },
 
     /**
      * Applies a schema diff update in the DB
-     * @param {*} schemaDiff
      */
     // TODO: implement force option to disable removal in DB
     async updateSchema(schemaDiff: SchemaDiff['diff']) {
@@ -106,108 +94,94 @@ export default (db: Database) => {
         }
       }
 
-      await db.connection.transaction(async (trx) => {
-        await this.createTables(schemaDiff.tables.added, trx);
+      try {
+        await db.transaction(async ({ trx }) => {
+          await this.createTables(schemaDiff.tables.added, trx);
 
-        if (forceMigration) {
-          // drop all delete table foreign keys then delete the tables
-          for (const table of schemaDiff.tables.removed) {
-            debug(`Removing table foreign keys: ${table.name}`);
+          if (forceMigration) {
+            // drop all delete table foreign keys then delete the tables
+            for (const table of schemaDiff.tables.removed) {
+              debug(`Removing table foreign keys: ${table.name}`);
+              await helpers.dropTableForeignKeys(trx, table);
+            }
 
-            const schemaBuilder = this.getSchemaBuilder(trx);
-            await helpers.dropTableForeignKeys(schemaBuilder, table);
-          }
+            // Tables that stay can still reference a table that is about to be
+            // dropped. Remove those constraints first. CASCADE would also drop
+            // views and foreign keys Strapi does not manage.
+            if (db.dialect.client === 'postgres') {
+              for (const table of schemaDiff.tables.updated) {
+                const blocking = [
+                  ...(table.foreignKeys?.removed ?? []),
+                  ...(table.foreignKeys?.updated ?? []).map((foreignKey) => foreignKey.object),
+                ];
 
-          // Tables that stay can still reference a table that is about to be
-          // dropped. Remove those constraints first. CASCADE would also drop
-          // views and foreign keys Strapi does not manage.
-          if (db.dialect.client === 'postgres') {
-            for (const table of schemaDiff.tables.updated) {
-              const blocking = [
-                ...(table.foreignKeys?.removed ?? []),
-                ...(table.foreignKeys?.updated ?? []).map((foreignKey) => foreignKey.object),
-              ];
+                if (blocking.length === 0) {
+                  continue;
+                }
 
-              if (blocking.length === 0) {
-                continue;
+                await helpers.dropTableForeignKeys(trx, {
+                  name: table.name,
+                  foreignKeys: blocking,
+                } as Table);
               }
+            }
 
-              const schemaBuilder = this.getSchemaBuilder(trx);
-              await helpers.dropTableForeignKeys(schemaBuilder, {
-                name: table.name,
-                foreignKeys: blocking,
-              } as Table);
+            for (const table of schemaDiff.tables.removed) {
+              debug(`Removing table: ${table.name}`);
+              await helpers.dropTable(trx, table);
             }
           }
 
-          for (const table of schemaDiff.tables.removed) {
-            debug(`Removing table: ${table.name}`);
+          for (const table of schemaDiff.tables.updated) {
+            debug(`Updating table: ${table.name}`);
 
-            const schemaBuilder = this.getSchemaBuilder(trx);
-            await helpers.dropTable(schemaBuilder, table);
+            // Handle special type conversions before standard alterations
+            await helpers.handleSpecialTypeConversions(trx, table, columnTypes[table.name] || {});
+
+            const { indexes, foreignKeys } = existingMetadata[table.name];
+            await helpers.alterTable(trx, table, { indexes, foreignKeys });
           }
-        }
-
-        for (const table of schemaDiff.tables.updated) {
-          debug(`Updating table: ${table.name}`);
-
-          // Handle special type conversions before standard alterations
-          await helpers.handleSpecialTypeConversions(trx, table, columnTypes[table.name] || {});
-
-          // alter table
-          const schemaBuilder = this.getSchemaBuilder(trx);
-
-          const { indexes, foreignKeys } = existingMetadata[table.name];
-          await helpers.alterTable(schemaBuilder, table, { indexes, foreignKeys });
-        }
-      });
-
-      await db.dialect.endSchemaUpdate();
+        });
+      } finally {
+        await db.dialect.endSchemaUpdate();
+      }
     },
   };
 };
 
 const createHelpers = (db: Database) => {
+  const client = db.dialect.client;
+  const forceMigration = () => db.config.settings?.forceMigration;
+
   /**
-   *  Creates a foreign key on a table
+   * Creates a table in a database
    */
-  const createForeignKey = (tableBuilder: Knex.TableBuilder, foreignKey: ForeignKey) => {
-    const { name, columns, referencedColumns, referencedTable, onDelete, onUpdate } = foreignKey;
-
-    const constraint = tableBuilder
-      .foreign(columns, name)
-      .references(referencedColumns)
-      .inTable(db.getSchemaName() ? `${db.getSchemaName()}.${referencedTable}` : referencedTable);
-
-    if (onDelete) {
-      constraint.onDelete(onDelete);
-    }
-
-    if (onUpdate) {
-      constraint.onUpdate(onUpdate);
-    }
+  const createTable = async (trx: Executor, table: Table) => {
+    await ddl.runAll(trx, ddl.createTable(db, table, { inlineForeignKeys: client === 'sqlite' }));
   };
 
   /**
-   * Drops a foreign key from a table
+   * Drops a table from a database
    */
-  const dropForeignKey = (
-    tableBuilder: Knex.TableBuilder,
-    foreignKey: ForeignKey,
-    existingForeignKeys?: ForeignKey[]
-  ) => {
-    const { name, columns } = foreignKey;
-
-    // Check if the index exists in existingIndexes, and return early if it doesn't
-    if (
-      existingForeignKeys &&
-      !existingForeignKeys.some((existingIndex) => existingIndex?.name === name)
-    ) {
-      debug(`Foreign Key ${name} not found in existing foreign keys. Skipping drop.`);
+  const dropTable = async (trx: Executor, table: Table) => {
+    if (!forceMigration()) {
       return;
     }
 
-    tableBuilder.dropForeign(columns, name);
+    await trx.execute(ddl.dropTable(db, table.name));
+  };
+
+  /**
+   * Creates a table foreign keys constraints (SQLite declares them in CREATE TABLE)
+   */
+  const createTableForeignKeys = async (trx: Executor, table: Table) => {
+    if (client === 'sqlite') {
+      return;
+    }
+
+    for (const foreignKey of table.foreignKeys || []) {
+      await trx.execute(ddl.addForeignKey(db, table.name, foreignKey));
+    }
   };
 
   /**
@@ -216,166 +190,135 @@ const createHelpers = (db: Database) => {
    * the same migration may already have removed it.
    */
   const dropForeignKeyIfExists = async (
-    runner: Knex,
+    trx: Executor,
     tableName: string,
     constraintName: string
   ) => {
-    const schemaName = db.getSchemaName();
-    const qualified = schemaName ? `${schemaName}.${tableName}` : tableName;
-    await runner.raw('ALTER TABLE ?? DROP CONSTRAINT IF EXISTS ??', [qualified, constraintName]);
-  };
-
-  const schemaRunner = (schemaBuilder: Knex.SchemaBuilder) =>
-    (schemaBuilder as Knex.SchemaBuilder & { client: Knex }).client;
-
-  /**
-   * Creates an index on a table
-   */
-  const createIndex = (tableBuilder: Knex.TableBuilder, index: Index) => {
-    const { type, columns, name } = index;
-
-    switch (type) {
-      case 'primary': {
-        return tableBuilder.primary(columns, { constraintName: name });
-      }
-      case 'unique': {
-        return tableBuilder.unique(columns, { indexName: name });
-      }
-      default: {
-        return tableBuilder.index(columns, name, type);
-      }
-    }
+    await trx.execute(
+      sql`ALTER TABLE ${db.table(tableName)} DROP CONSTRAINT IF EXISTS ${sql.identifier(constraintName)}`
+    );
   };
 
   /**
-   * Drops an index from table
-   * @param {Knex.TableBuilder} tableBuilder
-   * @param {Index} index
+   * Drops a table foreign keys constraints
    */
-  const dropIndex = (tableBuilder: Knex.TableBuilder, index: Index, existingIndexes?: Index[]) => {
-    if (!db.config.settings?.forceMigration) {
+  const dropTableForeignKeys = async (trx: Executor, table: Table) => {
+    if (!forceMigration()) {
       return;
     }
 
-    const { type, columns, name } = index;
-
-    // Check if the index exists in existingIndexes, and return early if it doesn't
-    if (existingIndexes && !existingIndexes.some((existingIndex) => existingIndex?.name === name)) {
-      debug(`Index ${index.name} not found in existingIndexes. Skipping drop.`);
+    if (client === 'postgres') {
+      for (const foreignKey of table.foreignKeys || []) {
+        await dropForeignKeyIfExists(trx, table.name, foreignKey.name);
+      }
       return;
     }
 
-    switch (type) {
-      case 'primary': {
-        return tableBuilder.dropPrimary(name);
-      }
-      case 'unique': {
-        return tableBuilder.dropUnique(columns, name);
-      }
-      default: {
-        return tableBuilder.dropIndex(columns, name);
-      }
-    }
-  };
-
-  /**
-   * Creates a column in a table
-   */
-  const createColumn = (tableBuilder: Knex.TableBuilder, column: Column) => {
-    const { type, name, args = [], defaultTo, unsigned, notNullable } = column;
-
-    const col = (tableBuilder[type as keyof Knex.TableBuilder] as any)(name, ...args);
-
-    if (unsigned === true) {
-      col.unsigned();
-    }
-
-    if (defaultTo != null) {
-      const [value, opts] = castArray(defaultTo);
-
-      if (opts?.isRaw) {
-        col.defaultTo(db.connection.raw(value), omit(opts, 'isRaw'));
-      } else {
-        col.defaultTo(value, opts);
-      }
-    }
-
-    if (notNullable === true) {
-      col.notNullable();
-    } else {
-      col.nullable();
-    }
-
-    return col;
-  };
-
-  /**
-   * Drops a column from a table
-   */
-  const dropColumn = (tableBuilder: Knex.TableBuilder, column: Column) => {
-    if (!db.config.settings?.forceMigration) {
+    // SQLite foreign keys go away with their table
+    if (client === 'sqlite') {
       return;
     }
 
-    return tableBuilder.dropColumn(column.name);
+    for (const foreignKey of table.foreignKeys || []) {
+      await trx.execute(ddl.dropForeignKey(db, table.name, foreignKey.name));
+    }
   };
 
   /**
-   * Creates a table in a database
+   * SQLite can add columns and indexes in place. Anything else rebuilds the table.
    */
-  const createTable = async (schemaBuilder: Knex.SchemaBuilder, table: Table) => {
-    await schemaBuilder.createTable(table.name, (tableBuilder) => {
-      // columns
-      (table.columns || []).forEach((column) => createColumn(tableBuilder, column));
+  const sqliteNeedsRebuild = (table: TableDiff['diff']) =>
+    table.columns.updated.length > 0 ||
+    (forceMigration() && table.columns.removed.length > 0) ||
+    table.foreignKeys.added.length > 0 ||
+    table.foreignKeys.updated.length > 0 ||
+    (forceMigration() && table.foreignKeys.removed.length > 0) ||
+    table.columns.added.some(
+      (column) =>
+        column.type === 'increments' ||
+        (column.notNullable === true &&
+          (column.defaultTo === null || column.defaultTo === undefined))
+    );
 
-      // indexes
-      (table.indexes || []).forEach((index) => createIndex(tableBuilder, index));
+  /**
+   * Rebuilds a SQLite table to match the diff: the target definition is what the diff keeps,
+   * changes and adds. Indexes the diff does not know (created by hand) are kept.
+   */
+  const rebuildSqliteTable = async (trx: Executor, table: TableDiff['diff']) => {
+    const force = forceMigration();
+    const columns: Column[] = [
+      ...table.columns.unchanged,
+      ...table.columns.updated.map((column) => column.object),
+      ...(force ? [] : table.columns.removed),
+      ...table.columns.added,
+    ];
+    const indexes: Index[] = [
+      ...table.indexes.unchanged,
+      ...table.indexes.updated.map((index) => index.object),
+      ...(force ? [] : table.indexes.removed),
+      ...table.indexes.added,
+    ];
+    const foreignKeys: ForeignKey[] = [
+      ...table.foreignKeys.unchanged,
+      ...table.foreignKeys.updated.map((foreignKey) => foreignKey.object),
+      ...(force ? [] : table.foreignKeys.removed),
+      ...table.foreignKeys.added,
+    ];
 
-      // foreign keys
+    const known = new Set([...indexes, ...table.indexes.removed].map((index) => index.name));
+    const { rows: existingIndexes } = await trx.execute<{ name: string; sql: string }>(
+      raw(
+        `select name, sql from sqlite_master where type = 'index' and tbl_name = ? and sql is not null`,
+        [table.name]
+      )
+    );
+    const userIndexes = existingIndexes.filter((index) => !known.has(index.name));
 
-      if (!db.dialect.canAlterConstraints()) {
-        (table.foreignKeys || []).forEach((foreignKey) =>
-          createForeignKey(tableBuilder, foreignKey)
-        );
+    await ddl.rebuildSqliteTable(db, trx, { name: table.name, columns, indexes, foreignKeys });
+
+    for (const index of userIndexes) {
+      try {
+        await trx.execute(index.sql);
+      } catch (error) {
+        // its columns were dropped
+        debug(`Index ${index.name} on ${table.name} not recreated: ${String(error)}`);
       }
-    });
+    }
   };
 
   /**
    * Alters a database table by applying a set of schema changes including updates to columns, indexes, and foreign keys.
    * This function ensures proper ordering of operations to avoid conflicts (e.g., foreign key errors) and handles
    * MySQL-specific quirks where dropping a foreign key can implicitly drop an associated index.
-   *
-   * @param {Knex.SchemaBuilder} schemaBuilder - Knex SchemaBuilder instance to perform schema operations.
-   * @param {TableDiff['diff']} table - A diff object representing the schema changes to be applied to the table.
-   * @param {{ indexes: Index[]; foreignKeys: ForeignKey[] }} existingMetadata - Metadata about existing indexes and
-   *   foreign keys in the table. Used to ensure safe operations and avoid unnecessary modifications.
-   *   - indexes: Array of existing index definitions.
-   *   - foreignKeys: Array of existing foreign key definitions.
    */
   const alterTable = async (
-    schemaBuilder: Knex.SchemaBuilder,
+    trx: Executor,
     table: TableDiff['diff'],
     existingMetadata: { indexes: Index[]; foreignKeys: ForeignKey[] } = {
       indexes: [],
       foreignKeys: [],
     }
   ) => {
+    if (client === 'sqlite' && sqliteNeedsRebuild(table)) {
+      debug(`Rebuilding table ${table.name}`);
+      await rebuildSqliteTable(trx, table);
+      return;
+    }
+
     let existingIndexes = [...existingMetadata.indexes];
     const existingForeignKeys = [...existingMetadata.foreignKeys];
 
     // Track dropped foreign keys
     const droppedForeignKeyNames: string[] = [];
 
-    if (db.dialect.client === 'postgres') {
-      const runner = schemaRunner(schemaBuilder);
+    if (client === 'postgres') {
       const constraintNames = [
         ...table.foreignKeys.removed.map((foreignKey) => foreignKey.name),
         ...table.foreignKeys.updated.map((foreignKey) => foreignKey.object.name),
       ];
 
       for (const constraintName of constraintNames) {
-        await dropForeignKeyIfExists(runner, table.name, constraintName);
+        await dropForeignKeyIfExists(trx, table.name, constraintName);
         const index = existingForeignKeys.findIndex(
           (foreignKey) => foreignKey?.name === constraintName
         );
@@ -385,135 +328,116 @@ const createHelpers = (db: Database) => {
       }
     }
 
-    await schemaBuilder.alterTable(table.name, async (tableBuilder) => {
-      // Drop foreign keys first to avoid foreign key errors in the following steps
-      for (const removedForeignKey of table.foreignKeys.removed) {
-        debug(`Dropping foreign key ${removedForeignKey.name} on ${table.name}`);
-        dropForeignKey(tableBuilder, removedForeignKey, existingForeignKeys);
-
-        droppedForeignKeyNames.push(removedForeignKey.name);
+    const dropForeignKey = async (foreignKey: ForeignKey) => {
+      // Check if the foreign key exists, and return early if it doesn't
+      if (!existingForeignKeys.some((existing) => existing?.name === foreignKey.name)) {
+        debug(`Foreign Key ${foreignKey.name} not found in existing foreign keys. Skipping drop.`);
+        return;
       }
 
-      for (const updatedForeignKey of table.foreignKeys.updated) {
-        debug(`Dropping updated foreign key ${updatedForeignKey.name} on ${table.name}`);
-        dropForeignKey(tableBuilder, updatedForeignKey.object, existingForeignKeys);
+      await trx.execute(ddl.dropForeignKey(db, table.name, foreignKey.name));
+    };
 
-        droppedForeignKeyNames.push(updatedForeignKey.object.name);
+    const dropIndex = async (index: Index) => {
+      if (!forceMigration()) {
+        return;
       }
 
-      // In MySQL, dropping a foreign key can also implicitly drop an index with the same name
-      // Remove dropped foreign keys from existingIndexes for MySQL
-      if (db.config.connection.client === 'mysql') {
-        existingIndexes = existingIndexes.filter(
-          (index) => !droppedForeignKeyNames.includes(index.name)
-        );
+      // Check if the index exists in existingIndexes, and return early if it doesn't
+      if (!existingIndexes.some((existingIndex) => existingIndex?.name === index.name)) {
+        debug(`Index ${index.name} not found in existingIndexes. Skipping drop.`);
+        return;
       }
 
-      for (const removedIndex of table.indexes.removed) {
-        debug(`Dropping index ${removedIndex.name} on ${table.name}`);
-        dropIndex(tableBuilder, removedIndex, existingIndexes);
-      }
+      await ddl.runAll(trx, ddl.dropIndex(db, table.name, index));
+    };
 
-      for (const updatedIndex of table.indexes.updated) {
-        debug(`Dropping updated index ${updatedIndex.name} on ${table.name}`);
-        dropIndex(tableBuilder, updatedIndex.object, existingIndexes);
-      }
+    // Drop foreign keys first to avoid foreign key errors in the following steps
+    for (const removedForeignKey of table.foreignKeys.removed) {
+      debug(`Dropping foreign key ${removedForeignKey.name} on ${table.name}`);
+      await dropForeignKey(removedForeignKey);
+      droppedForeignKeyNames.push(removedForeignKey.name);
+    }
 
-      // Drop columns after FKs have been removed to avoid FK errors
+    for (const updatedForeignKey of table.foreignKeys.updated) {
+      debug(`Dropping updated foreign key ${updatedForeignKey.name} on ${table.name}`);
+      await dropForeignKey(updatedForeignKey.object);
+      droppedForeignKeyNames.push(updatedForeignKey.object.name);
+    }
+
+    // In MySQL, dropping a foreign key can also implicitly drop an index with the same name
+    // Remove dropped foreign keys from existingIndexes for MySQL
+    if (client === 'mysql') {
+      existingIndexes = existingIndexes.filter(
+        (index) => !droppedForeignKeyNames.includes(index.name)
+      );
+    }
+
+    for (const removedIndex of table.indexes.removed) {
+      debug(`Dropping index ${removedIndex.name} on ${table.name}`);
+      await dropIndex(removedIndex);
+    }
+
+    for (const updatedIndex of table.indexes.updated) {
+      debug(`Dropping updated index ${updatedIndex.name} on ${table.name}`);
+      await dropIndex(updatedIndex.object);
+    }
+
+    // Drop columns after FKs have been removed to avoid FK errors
+    if (forceMigration()) {
       for (const removedColumn of table.columns.removed) {
         debug(`Dropping column ${removedColumn.name} on ${table.name}`);
-        dropColumn(tableBuilder, removedColumn);
+        await trx.execute(ddl.dropColumn(db, table.name, removedColumn.name));
       }
-
-      // Update existing columns
-      for (const updatedColumn of table.columns.updated) {
-        debug(`Updating column ${updatedColumn.name} on ${table.name}`);
-
-        const { object } = updatedColumn;
-
-        if (object.type === 'increments') {
-          createColumn(tableBuilder, { ...object, type: 'integer' }).alter();
-        } else {
-          createColumn(tableBuilder, object).alter();
-        }
-      }
-
-      // Add any new columns
-      for (const addedColumn of table.columns.added) {
-        debug(`Creating column ${addedColumn.name} on ${table.name}`);
-
-        if (addedColumn.type === 'increments' && !db.dialect.canAddIncrements()) {
-          tableBuilder.integer(addedColumn.name).unsigned();
-          tableBuilder.primary([addedColumn.name]);
-        } else {
-          createColumn(tableBuilder, addedColumn);
-        }
-      }
-
-      // once the columns have all been updated, we can create indexes again
-      for (const updatedForeignKey of table.foreignKeys.updated) {
-        debug(`Recreating updated foreign key ${updatedForeignKey.name} on ${table.name}`);
-        createForeignKey(tableBuilder, updatedForeignKey.object);
-      }
-
-      for (const updatedIndex of table.indexes.updated) {
-        debug(`Recreating updated index ${updatedIndex.name} on ${table.name}`);
-        createIndex(tableBuilder, updatedIndex.object);
-      }
-
-      for (const addedForeignKey of table.foreignKeys.added) {
-        debug(`Creating foreign key ${addedForeignKey.name} on ${table.name}`);
-        createForeignKey(tableBuilder, addedForeignKey);
-      }
-
-      for (const addedIndex of table.indexes.added) {
-        debug(`Creating index ${addedIndex.name} on ${table.name}`);
-        createIndex(tableBuilder, addedIndex);
-      }
-    });
-  };
-
-  /**
-   * Drops a table from a database
-   */
-  const dropTable = (schemaBuilder: Knex.SchemaBuilder, table: Table) => {
-    if (!db.config.settings.forceMigration) {
-      return;
     }
 
-    return schemaBuilder.dropTableIfExists(table.name);
-  };
-
-  /**
-   * Creates a table foreign keys constraints
-   */
-  const createTableForeignKeys = async (schemaBuilder: Knex.SchemaBuilder, table: Table) => {
-    // foreign keys
-    await schemaBuilder.table(table.name, (tableBuilder) => {
-      (table.foreignKeys || []).forEach((foreignKey) => createForeignKey(tableBuilder, foreignKey));
-    });
-  };
-
-  /**
-   * Drops a table foreign keys constraints
-   */
-  const dropTableForeignKeys = async (schemaBuilder: Knex.SchemaBuilder, table: Table) => {
-    if (!db.config.settings.forceMigration) {
-      return;
+    // Update existing columns
+    for (const updatedColumn of table.columns.updated) {
+      debug(`Updating column ${updatedColumn.name} on ${table.name}`);
+      await ddl.runAll(trx, ddl.alterColumn(db, table.name, updatedColumn.object));
     }
 
-    if (db.dialect.client === 'postgres') {
-      const runner = schemaRunner(schemaBuilder);
-      for (const foreignKey of table.foreignKeys || []) {
-        await dropForeignKeyIfExists(runner, table.name, foreignKey.name);
+    // Add any new columns
+    for (const addedColumn of table.columns.added) {
+      debug(`Creating column ${addedColumn.name} on ${table.name}`);
+
+      if (addedColumn.type === 'increments' && !db.dialect.canAddIncrements()) {
+        await trx.execute(
+          ddl.addColumn(db, table.name, { ...addedColumn, type: 'integer', unsigned: true })
+        );
+        await ddl.runAll(
+          trx,
+          ddl.createIndex(db, table.name, {
+            type: 'primary',
+            name: `${table.name}_pkey`,
+            columns: [addedColumn.name],
+          })
+        );
+      } else {
+        await trx.execute(ddl.addColumn(db, table.name, addedColumn));
       }
-      return;
     }
 
-    // foreign keys
-    await schemaBuilder.table(table.name, (tableBuilder) => {
-      (table.foreignKeys || []).forEach((foreignKey) => dropForeignKey(tableBuilder, foreignKey));
-    });
+    // once the columns have all been updated, we can create indexes again
+    for (const updatedForeignKey of table.foreignKeys.updated) {
+      debug(`Recreating updated foreign key ${updatedForeignKey.name} on ${table.name}`);
+      await trx.execute(ddl.addForeignKey(db, table.name, updatedForeignKey.object));
+    }
+
+    for (const updatedIndex of table.indexes.updated) {
+      debug(`Recreating updated index ${updatedIndex.name} on ${table.name}`);
+      await ddl.runAll(trx, ddl.createIndex(db, table.name, updatedIndex.object));
+    }
+
+    for (const addedForeignKey of table.foreignKeys.added) {
+      debug(`Creating foreign key ${addedForeignKey.name} on ${table.name}`);
+      await trx.execute(ddl.addForeignKey(db, table.name, addedForeignKey));
+    }
+
+    for (const addedIndex of table.indexes.added) {
+      debug(`Creating index ${addedIndex.name} on ${table.name}`);
+      await ddl.runAll(trx, ddl.createIndex(db, table.name, addedIndex));
+    }
   };
 
   /**
@@ -525,19 +449,13 @@ const createHelpers = (db: Database) => {
   ): Promise<string | null> => {
     try {
       const schemaName = db.getSchemaName();
-      const result = await db.connection.raw(
-        `
-        SELECT data_type 
-        FROM information_schema.columns 
-        WHERE table_name = ? 
-          AND column_name = ?
-          ${schemaName ? 'AND table_schema = ?' : ''}
-        LIMIT 1
-      `,
-        schemaName ? [tableName, columnName, schemaName] : [tableName, columnName]
+      const { rows } = await db.connection.execute<{ data_type: string }>(
+        sql`SELECT data_type FROM information_schema.columns WHERE table_name = ${tableName} AND column_name = ${columnName} ${
+          schemaName ? sql`AND table_schema = ${schemaName}` : sql``
+        } LIMIT 1`
       );
 
-      return result.rows?.[0]?.data_type || null;
+      return rows[0]?.data_type || null;
     } catch (error) {
       // Log error but don't fail the migration
       debug(
@@ -551,34 +469,39 @@ const createHelpers = (db: Database) => {
    * Apply column properties after type conversion
    */
   const applyColumnProperties = async (
-    trx: Knex.Transaction,
+    trx: Executor,
     tableName: string,
     columnName: string,
     column: Column
   ) => {
     // Apply NOT NULL constraint
     if (column.notNullable) {
-      await trx.raw(`ALTER TABLE ?? ALTER COLUMN ?? SET NOT NULL`, [tableName, columnName]);
+      await trx.execute(
+        raw(`ALTER TABLE ?? ALTER COLUMN ?? SET NOT NULL`, [tableName, columnName])
+      );
     } else {
-      await trx.raw(`ALTER TABLE ?? ALTER COLUMN ?? DROP NOT NULL`, [tableName, columnName]);
+      await trx.execute(
+        raw(`ALTER TABLE ?? ALTER COLUMN ?? DROP NOT NULL`, [tableName, columnName])
+      );
     }
 
     // Apply default value
-    if (column.defaultTo !== undefined) {
+    if (column.defaultTo !== undefined && column.defaultTo !== null) {
       const [defaultValue, defaultOpts] = castArray(column.defaultTo);
       if (defaultOpts?.isRaw) {
-        await trx.raw(`ALTER TABLE ?? ALTER COLUMN ?? SET DEFAULT ${defaultValue}`, [
-          tableName,
-          columnName,
-        ]);
+        await trx.execute(
+          raw(`ALTER TABLE ?? ALTER COLUMN ?? SET DEFAULT ${defaultValue}`, [tableName, columnName])
+        );
       } else {
         // PostgreSQL doesn't support parameterized SET DEFAULT, so we need to escape the value
         const escapedDefault =
           typeof defaultValue === 'string' ? `'${defaultValue.replace(/'/g, "''")}'` : defaultValue;
-        await trx.raw(`ALTER TABLE ?? ALTER COLUMN ?? SET DEFAULT ${escapedDefault}`, [
-          tableName,
-          columnName,
-        ]);
+        await trx.execute(
+          raw(`ALTER TABLE ?? ALTER COLUMN ?? SET DEFAULT ${escapedDefault}`, [
+            tableName,
+            columnName,
+          ])
+        );
       }
     }
   };
@@ -587,7 +510,7 @@ const createHelpers = (db: Database) => {
    * Handle special type conversions that require custom SQL
    */
   const handleSpecialTypeConversions = async (
-    trx: Knex.Transaction,
+    trx: Executor,
     table: TableDiff['diff'],
     preloadedColumnTypes: Record<string, string | null> = {}
   ) => {
@@ -638,7 +561,7 @@ const createHelpers = (db: Database) => {
 
       try {
         // Execute the conversion using the transaction connection
-        await trx.raw(sql, params);
+        await trx.execute(raw(sql, params));
         debug(`Successfully converted ${column.name} from ${currentType} to ${targetType}`);
       } catch (conversionError) {
         db.logger.error(
@@ -661,6 +584,7 @@ const createHelpers = (db: Database) => {
     dropTable,
     createTableForeignKeys,
     dropTableForeignKeys,
+    dropForeignKeyIfExists,
     handleSpecialTypeConversions,
     getCurrentColumnType,
   };

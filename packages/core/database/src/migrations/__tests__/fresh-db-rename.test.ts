@@ -1,12 +1,12 @@
 import path from 'path';
 import os from 'os';
 import fse from 'fs-extra';
-import { type Knex } from 'knex';
 import { Database } from '../../index';
 import { createMigrationsProvider } from '../index';
 import { createUserMigrationProvider } from '../users';
 import { renderMigrationFile } from '../file-builder';
 import type { MigrationFileOperation } from '../file-builder';
+import { createTestSql } from '../../__tests__/sql.test.utils';
 
 jest.mock('../internal-migrations', () => ({ internalMigrations: [] }));
 
@@ -30,7 +30,7 @@ type TestLogger = ReturnType<typeof createLogger>;
 /**
  * Every fixture is built with the *real* generator (not a hand-written file) so
  * what runs here is exactly what the Content-Type Builder ships: helper calls
- * (`db.schema.renameColumn(knex, …)` etc.) whose guards live in the database
+ * (`db.schema.renameColumn(trx, …)` etc.) whose guards live in the database
  * package, not in the generated file.
  */
 const generate = (operations: MigrationFileOperation[]) =>
@@ -85,9 +85,9 @@ const RENAME_FK_COLUMN_MIGRATION = generate([
 ]);
 
 const GUARDED_ORDER_MARKER_MIGRATION = `module.exports = {
-  async up(knex) {
-    if (await knex.schema.hasTable('internal_order_markers')) {
-      await knex('internal_order_markers').insert({ name: 'user-ran-after-internal' });
+  async up(trx, db) {
+    if (await db.hasTable('internal_order_markers', trx)) {
+      await trx.execute("INSERT INTO internal_order_markers (name) VALUES ('user-ran-after-internal')");
     }
   },
   async down() {},
@@ -103,8 +103,7 @@ const createDatabase = (
       logger,
       connection: {
         client: 'postgres',
-        // `schema` isolates parallel pg test runs; it is not part of knex's
-        // connection typings, so assert the shape.
+        // `schema` isolates parallel pg test runs
         connection: {
           host: '127.0.0.1',
           port: 5432,
@@ -112,7 +111,7 @@ const createDatabase = (
           user: 'strapi',
           password: 'strapi',
           schema,
-        } as Knex.PgConnectionConfig,
+        },
         pool: { min: 0, max: 1 },
         acquireConnectionTimeout: 1000,
       },
@@ -152,7 +151,6 @@ const createDatabase = (
     connection: {
       client: 'sqlite',
       connection: { filename: path.join(workDir, 'test.db') },
-      useNullAsDefault: true,
       pool: { min: 0, max: 1 },
     },
     settings: {
@@ -170,17 +168,20 @@ const writeMigration = (workDir: string, name: string, content: string) => {
 };
 
 const getExecutedMigrations = async (db: Database): Promise<string[]> => {
-  const rows = await db.connection('strapi_migrations').select('name');
-  return rows.map((row: { name: string }) => row.name);
+  const rows = await createTestSql(db).select<{ name: string }>('strapi_migrations', ['name']);
+  return rows.map((row) => row.name);
 };
 
 const getExecutedInternalMigrations = async (db: Database): Promise<string[]> => {
-  const rows = await db.connection('strapi_migrations_internal').select('name');
-  return rows.map((row: { name: string }) => row.name);
+  const rows = await createTestSql(db).select<{ name: string }>('strapi_migrations_internal', [
+    'name',
+  ]);
+  return rows.map((row) => row.name);
 };
 
 const resetMysqlTables = async (db: Database) => {
-  await db.connection.raw('SET FOREIGN_KEY_CHECKS = 0');
+  const t = createTestSql(db);
+  await t.raw('SET FOREIGN_KEY_CHECKS = 0');
   for (const table of [
     'strapi_migrations',
     'strapi_migrations_internal',
@@ -193,14 +194,14 @@ const resetMysqlTables = async (db: Database) => {
     'articles_b_lnk',
     'components',
   ]) {
-    await db.connection.schema.dropTableIfExists(table);
+    await t.dropTable(table, { ifExists: true });
   }
-  await db.connection.raw('SET FOREIGN_KEY_CHECKS = 1');
+  await t.raw('SET FOREIGN_KEY_CHECKS = 1');
 };
 
 const prepareDatabase = async (db: Database, context: DriverContext) => {
   if (context.driver === 'postgres' && context.schema) {
-    await db.connection.raw(`CREATE SCHEMA IF NOT EXISTS "${context.schema}"`);
+    await createTestSql(db).raw(`CREATE SCHEMA IF NOT EXISTS "${context.schema}"`);
   }
 
   if (context.driver === 'mysql') {
@@ -210,7 +211,7 @@ const prepareDatabase = async (db: Database, context: DriverContext) => {
 
 const cleanupDatabase = async (db: Database, context: DriverContext) => {
   if (context.driver === 'postgres' && context.schema) {
-    await db.connection.raw(`DROP SCHEMA IF EXISTS "${context.schema}" CASCADE`);
+    await createTestSql(db).raw(`DROP SCHEMA IF EXISTS "${context.schema}" CASCADE`);
   }
 
   if (context.driver === 'mysql') {
@@ -225,7 +226,7 @@ const connectOrSkip = async (
   const db = createDatabase(context, logger);
 
   try {
-    await db.connection.raw('SELECT 1');
+    await db.connection.execute('SELECT 1');
     await prepareDatabase(db, context);
     return db;
   } catch (error) {
@@ -250,6 +251,7 @@ describe.each(drivers)(
     let db: Database | null;
     let context: DriverContext;
     let logger: TestLogger;
+    let t: ReturnType<typeof createTestSql>;
 
     beforeEach(async () => {
       logger = createLogger();
@@ -263,6 +265,9 @@ describe.each(drivers)(
             : undefined,
       };
       db = await connectOrSkip(context, logger);
+      if (db) {
+        t = createTestSql(db);
+      }
     });
 
     afterEach(async () => {
@@ -312,18 +317,15 @@ describe.each(drivers)(
       expect(await provider.shouldRun()).toBe(false);
 
       // Simulate schema-sync creating the table afterwards with the *new* column.
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('new_title');
-      });
+      await t.createTable('articles', ['id', ['new_title', 'string']]);
 
       // Second boot: migration is already recorded, so it must not run again and
       // must not wrongly rename the freshly-created `new_title` column.
       expect(await provider.shouldRun()).toBe(false);
       await provider.up();
 
-      expect(await db.connection.schema.hasColumn('articles', 'new_title')).toBe(true);
-      expect(await db.connection.schema.hasColumn('articles', 'old_title')).toBe(false);
+      expect(await t.hasColumn('articles', 'new_title')).toBe(true);
+      expect(await t.hasColumn('articles', 'old_title')).toBe(false);
     });
 
     it('renames the column (preserving data) when the old column exists', async () => {
@@ -334,19 +336,16 @@ describe.each(drivers)(
       writeMigration(workDir, '2026.01.01.00.00.00.rename-fields.js', GUARDED_RENAME_MIGRATION);
 
       // Seed an existing table with data under the old column name.
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('old_title');
-      });
-      await db.connection('articles').insert({ old_title: 'Hello' });
+      await t.createTable('articles', ['id', ['old_title', 'string']]);
+      await t.insert('articles', { old_title: 'Hello' });
 
       const provider = createUserMigrationProvider(db);
       await provider.up();
 
-      expect(await db.connection.schema.hasColumn('articles', 'new_title')).toBe(true);
-      expect(await db.connection.schema.hasColumn('articles', 'old_title')).toBe(false);
+      expect(await t.hasColumn('articles', 'new_title')).toBe(true);
+      expect(await t.hasColumn('articles', 'old_title')).toBe(false);
 
-      const rows = await db.connection('articles').select('new_title');
+      const rows = await t.select('articles', ['new_title']);
       expect(rows).toEqual([{ new_title: 'Hello' }]);
 
       const executed = await getExecutedMigrations(db);
@@ -367,12 +366,8 @@ describe.each(drivers)(
       // fail the migration transaction and stop the app from booting.
       writeMigration(workDir, '2026.01.01.00.00.00.rename-fields.js', GUARDED_RENAME_MIGRATION);
 
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('old_title');
-        table.string('new_title');
-      });
-      await db.connection('articles').insert({ old_title: 'Old', new_title: 'New' });
+      await t.createTable('articles', ['id', ['old_title', 'string'], ['new_title', 'string']]);
+      await t.insert('articles', { old_title: 'Old', new_title: 'New' });
 
       const provider = createUserMigrationProvider(db);
 
@@ -387,10 +382,10 @@ describe.each(drivers)(
       );
 
       // Both columns remain; no rename happened and no data was clobbered.
-      expect(await db.connection.schema.hasColumn('articles', 'old_title')).toBe(true);
-      expect(await db.connection.schema.hasColumn('articles', 'new_title')).toBe(true);
+      expect(await t.hasColumn('articles', 'old_title')).toBe(true);
+      expect(await t.hasColumn('articles', 'new_title')).toBe(true);
 
-      const rows = await db.connection('articles').select('old_title', 'new_title');
+      const rows = await t.select('articles', ['old_title', 'new_title']);
       expect(rows).toEqual([{ old_title: 'Old', new_title: 'New' }]);
 
       const executed = await getExecutedMigrations(db);
@@ -404,21 +399,17 @@ describe.each(drivers)(
 
       writeMigration(workDir, '2026.01.01.00.00.00.rename-fields.js', SWAP_RENAME_MIGRATION);
 
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('title_a');
-        table.string('title_b');
-      });
-      await db.connection('articles').insert({ title_a: 'Value A', title_b: 'Value B' });
+      await t.createTable('articles', ['id', ['title_a', 'string'], ['title_b', 'string']]);
+      await t.insert('articles', { title_a: 'Value A', title_b: 'Value B' });
 
       const provider = createUserMigrationProvider(db);
       await provider.up();
 
-      expect(await db.connection.schema.hasColumn('articles', 'title_a')).toBe(true);
-      expect(await db.connection.schema.hasColumn('articles', 'title_b')).toBe(true);
-      expect(await db.connection.schema.hasColumn('articles', 'tmp_field')).toBe(false);
+      expect(await t.hasColumn('articles', 'title_a')).toBe(true);
+      expect(await t.hasColumn('articles', 'title_b')).toBe(true);
+      expect(await t.hasColumn('articles', 'tmp_field')).toBe(false);
 
-      const rows = await db.connection('articles').select('title_a', 'title_b');
+      const rows = await t.select('articles', ['title_a', 'title_b']);
       expect(rows).toEqual([{ title_a: 'Value B', title_b: 'Value A' }]);
     });
 
@@ -433,19 +424,16 @@ describe.each(drivers)(
         GUARDED_RENAME_TABLE_MIGRATION
       );
 
-      await db.connection.schema.createTable('old_articles_tags_links', (table) => {
-        table.increments('id');
-        table.integer('article_id');
-      });
-      await db.connection('old_articles_tags_links').insert({ article_id: 12 });
+      await t.createTable('old_articles_tags_links', ['id', ['article_id', 'integer']]);
+      await t.insert('old_articles_tags_links', { article_id: 12 });
 
       const provider = createUserMigrationProvider(db);
       await provider.up();
 
-      expect(await db.connection.schema.hasTable('new_articles_tags_links')).toBe(true);
-      expect(await db.connection.schema.hasTable('old_articles_tags_links')).toBe(false);
+      expect(await t.hasTable('new_articles_tags_links')).toBe(true);
+      expect(await t.hasTable('old_articles_tags_links')).toBe(false);
 
-      const rows = await db.connection('new_articles_tags_links').select('article_id');
+      const rows = await t.select('new_articles_tags_links', ['article_id']);
       expect(rows).toEqual([{ article_id: 12 }]);
     });
 
@@ -460,12 +448,12 @@ describe.each(drivers)(
         GUARDED_UPDATE_ROWS_MIGRATION
       );
 
-      await db.connection.schema.createTable('articles_cmps', (table) => {
-        table.increments('id');
-        table.string('component_type');
-        table.string('field');
-      });
-      await db.connection('articles_cmps').insert([
+      await t.createTable('articles_cmps', [
+        'id',
+        ['component_type', 'string'],
+        ['field', 'string'],
+      ]);
+      await t.insert('articles_cmps', [
         { component_type: 'default.old-box', field: 'zone' },
         { component_type: 'default.other-box', field: 'zone' },
       ]);
@@ -473,7 +461,7 @@ describe.each(drivers)(
       const provider = createUserMigrationProvider(db);
       await provider.up();
 
-      const rows = await db.connection('articles_cmps').select('component_type').orderBy('id');
+      const rows = await t.select('articles_cmps', ['component_type'], {}, 'id');
       expect(rows).toEqual([
         { component_type: 'default.new-box' },
         { component_type: 'default.other-box' },
@@ -494,12 +482,10 @@ describe.each(drivers)(
       const provider = createMigrationsProvider(db);
       await provider.providers.internal.register({
         name: '2026.01.01.00.00.01-internal-order-marker',
-        async up(knex) {
-          await knex.schema.createTable('internal_order_markers', (table) => {
-            table.increments('id');
-            table.string('name');
-          });
-          await knex('internal_order_markers').insert({ name: 'internal-ran' });
+        async up(trx) {
+          const trxSql = createTestSql(db!, trx);
+          await trxSql.createTable('internal_order_markers', ['id', ['name', 'string']]);
+          await trxSql.insert('internal_order_markers', { name: 'internal-ran' });
         },
         async down() {
           /* no-op */
@@ -508,7 +494,7 @@ describe.each(drivers)(
 
       await expect(provider.up()).resolves.not.toThrow();
 
-      const rows = await db.connection('internal_order_markers').select('name');
+      const rows = await t.select('internal_order_markers', ['name']);
       expect(rows).toEqual([{ name: 'internal-ran' }]);
 
       expect(await getExecutedMigrations(db)).toContain('2026.01.01.00.00.00.order-marker.js');
@@ -518,7 +504,7 @@ describe.each(drivers)(
 
       expect(await provider.shouldRun()).toBe(false);
       await provider.up();
-      expect(await db.connection('internal_order_markers').select('name')).toEqual([
+      expect(await t.select('internal_order_markers', ['name'])).toEqual([
         { name: 'internal-ran' },
       ]);
     });
@@ -528,16 +514,20 @@ describe.each(drivers)(
      * on the FK column (see `metadata/relations.ts` and `schema/schema.ts`).
      */
     const createLinkTable = async (name: string, fkName: string) => {
-      await db!.connection.schema.createTable(name, (table) => {
-        table.increments('id');
-        table.integer('article_id').unsigned();
-        table.index(['article_id'], fkName);
-        table
-          .foreign('article_id', fkName)
-          .references('id')
-          .inTable('articles')
-          .onDelete('CASCADE');
-      });
+      await createTestSql(db!).createTable(
+        name,
+        ['id', { name: 'article_id', type: 'integer', unsigned: true }],
+        [{ name: fkName, columns: ['article_id'] }],
+        [
+          {
+            name: fkName,
+            columns: ['article_id'],
+            referencedTable: 'articles',
+            referencedColumns: ['id'],
+            onDelete: 'CASCADE',
+          },
+        ]
+      );
     };
 
     const listSchemaObjectNames = async (table: string) => {
@@ -557,14 +547,12 @@ describe.each(drivers)(
 
       writeMigration(workDir, '2026.01.01.00.00.00.rename-fields.js', RENAME_LINK_TABLE_MIGRATION);
 
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-      });
+      await t.createTable('articles', ['id']);
       await createLinkTable('articles_a_lnk', oldFk);
 
       await createUserMigrationProvider(db).up();
 
-      expect(await db.connection.schema.hasTable('articles_b_lnk')).toBe(true);
+      expect(await t.hasTable('articles_b_lnk')).toBe(true);
       const names = await listSchemaObjectNames('articles_b_lnk');
       expect(names.filter((name) => name.startsWith('articles_a_lnk'))).toEqual([]);
       if (db.dialect.canRenameSchemaObjects()) {
@@ -588,30 +576,34 @@ describe.each(drivers)(
 
       writeMigration(workDir, '2026.01.01.00.00.00.rename-fields.js', RENAME_FK_COLUMN_MIGRATION);
 
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-      });
-      await db.connection.schema.createTable('components', (table) => {
-        table.increments('id');
-        table.integer('old_ref').unsigned();
-        table.index(['old_ref'], oldFk);
-        table.foreign('old_ref', oldFk).references('id').inTable('articles').onDelete('SET NULL');
-      });
+      await t.createTable('articles', ['id']);
+      await t.createTable(
+        'components',
+        ['id', { name: 'old_ref', type: 'integer', unsigned: true }],
+        [{ name: oldFk, columns: ['old_ref'] }],
+        [
+          {
+            name: oldFk,
+            columns: ['old_ref'],
+            referencedTable: 'articles',
+            referencedColumns: ['id'],
+            onDelete: 'SET NULL',
+          },
+        ]
+      );
 
       await createUserMigrationProvider(db).up();
 
-      expect(await db.connection.schema.hasColumn('components', 'new_ref')).toBe(true);
+      expect(await t.hasColumn('components', 'new_ref')).toBe(true);
       const names = await listSchemaObjectNames('components');
       expect(names).not.toContain(oldFk);
       if (db.dialect.canRenameSchemaObjects()) {
         expect(names).toEqual(expect.arrayContaining([newFk]));
       }
 
+      await t.addColumn('components', { name: 'old_ref', type: 'integer', unsigned: true });
       await expect(
-        db.connection.schema.alterTable('components', (table) => {
-          table.integer('old_ref').unsigned();
-          table.index(['old_ref'], oldFk);
-        })
+        t.createIndex('components', { name: oldFk, columns: ['old_ref'] })
       ).resolves.not.toThrow();
     });
   }

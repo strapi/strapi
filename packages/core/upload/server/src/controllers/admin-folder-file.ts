@@ -1,4 +1,5 @@
 import { errors, strings } from '@strapi/utils';
+import { sql } from '@strapi/database';
 
 import type { Context } from 'koa';
 
@@ -162,7 +163,6 @@ export default {
         destinationFolderPath = destinationFolder.path;
       }
 
-      const fileTable = strapi.getModel(FILE_MODEL_UID).collectionName;
       const folderTable = strapi.getModel(FOLDER_MODEL_UID).collectionName;
       const folderPathColName =
         // @ts-expect-error - no dynamic typings for the models
@@ -174,7 +174,24 @@ export default {
       const fileFolderAttribute = strapi.db.metadata.get(FILE_MODEL_UID).attributes.folder;
       const folderParentAttribute = strapi.db.metadata.get(FOLDER_MODEL_UID).attributes.parent;
       moves = await readMediaMoves(
-        (table) => strapi.db.getConnection(table).transacting(trx.get()),
+        (table) => ({
+          select: (...columns) => ({
+            async whereIn(column, values) {
+              if (table === undefined || values.length === 0) {
+                return [];
+              }
+
+              const { rows } = await trx.get().execute(
+                sql`select ${sql.join(
+                  columns.map((name) => sql.identifier(name)),
+                  sql`, `
+                )} from ${strapi.db.table(table)} where ${sql.identifier(column)} in ${[...values]}`
+              );
+
+              return rows;
+            },
+          }),
+        }),
         {
           files: existingFiles,
           folders: existingFolders,
@@ -224,35 +241,46 @@ export default {
               replaceQuery = 'CONCAT(?, SUBSTRING(??, ?))';
           }
 
+          const newPathPrefix = strings.joinBy(
+            '/',
+            destinationFolderPath,
+            `${existingFolder.pathId}`
+          );
+          const startIndex = existingFolder.path.length + 1;
+
           // update path for folders themselves & folders below
-          totalFolderNumber = await strapi.db
-            .getConnection(folderTable)
+          const folderQb = strapi.db.queryBuilder(FOLDER_MODEL_UID);
+          totalFolderNumber = await folderQb
+            .update({
+              [pathColName]: folderQb.raw(replaceQuery, [newPathPrefix, pathColName, startIndex]),
+            })
+            .where({
+              $or: [
+                { path: existingFolder.path },
+                { path: { $startsWith: `${existingFolder.path}/` } },
+              ],
+            })
             .transacting(trx.get())
-            .where(pathColName, existingFolder.path)
-            .orWhere(pathColName, 'like', `${existingFolder.path}/%`)
-            .update(
-              pathColName,
-              strapi.db.connection.raw(replaceQuery, [
-                strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
-                pathColName,
-                existingFolder.path.length + 1,
-              ])
-            );
+            .execute<number>();
 
           // update path of files below
-          totalFileNumber = await strapi.db
-            .getConnection(fileTable)
-            .transacting(trx.get())
-            .where(folderPathColName, existingFolder.path)
-            .orWhere(folderPathColName, 'like', `${existingFolder.path}/%`)
-            .update(
-              folderPathColName,
-              strapi.db.connection.raw(replaceQuery, [
-                strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
+          const fileQb = strapi.db.queryBuilder(FILE_MODEL_UID);
+          totalFileNumber = await fileQb
+            .update({
+              [folderPathColName]: fileQb.raw(replaceQuery, [
+                newPathPrefix,
                 folderPathColName,
-                existingFolder.path.length + 1,
-              ])
-            );
+                startIndex,
+              ]),
+            })
+            .where({
+              $or: [
+                { folderPath: existingFolder.path },
+                { folderPath: { $startsWith: `${existingFolder.path}/` } },
+              ],
+            })
+            .transacting(trx.get())
+            .execute<number>();
         }
       }
 
@@ -282,10 +310,11 @@ export default {
 
         // update files main fields (path + updatedBy)
         await strapi.db
-          .getConnection(fileTable)
+          .queryBuilder(FILE_MODEL_UID)
+          .update({ [folderPathColName]: destinationFolderPath })
+          .where({ id: { $in: fileIds } })
           .transacting(trx.get())
-          .whereIn('id', fileIds)
-          .update(folderPathColName, destinationFolderPath);
+          .execute();
       }
 
       await trx.commit();

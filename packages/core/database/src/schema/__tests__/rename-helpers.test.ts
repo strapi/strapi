@@ -3,6 +3,8 @@ import os from 'os';
 import fse from 'fs-extra';
 
 import { Database } from '../../index';
+import type { Transaction } from '../../connection';
+import { createTestSql } from '../../__tests__/sql.test.utils';
 
 jest.mock('../../migrations/internal-migrations', () => ({ internalMigrations: [] }));
 
@@ -17,6 +19,7 @@ describe('schema rename helpers (sqlite)', () => {
   let workDir: string;
   let db: Database;
   let logger: ReturnType<typeof createLogger>;
+  let t: ReturnType<typeof createTestSql>;
 
   beforeEach(async () => {
     workDir = fse.mkdtempSync(path.join(os.tmpdir(), 'rename-helpers-'));
@@ -25,7 +28,6 @@ describe('schema rename helpers (sqlite)', () => {
       connection: {
         client: 'sqlite',
         connection: { filename: path.join(workDir, 'test.db') },
-        useNullAsDefault: true,
         // A single connection: the helpers must never reach for `db.connection`
         // while the migration transaction holds it, or they would deadlock.
         pool: { min: 0, max: 1 },
@@ -35,7 +37,8 @@ describe('schema rename helpers (sqlite)', () => {
       },
       logger,
     });
-    await db.connection.raw('SELECT 1');
+    t = createTestSql(db);
+    await t.raw('SELECT 1');
   });
 
   afterEach(async () => {
@@ -43,24 +46,22 @@ describe('schema rename helpers (sqlite)', () => {
     fse.removeSync(workDir);
   });
 
-  const inTransaction = <T>(fn: (trx: any) => Promise<T>) => db.transaction(({ trx }) => fn(trx));
+  const inTransaction = <T>(fn: (trx: Transaction) => Promise<T>) =>
+    db.transaction(({ trx }) => fn(trx));
 
   describe('renameColumn', () => {
     const op = { table: 'articles', from: 'old_title', to: 'new_title' };
 
     it('renames the column and preserves its data', async () => {
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('old_title');
-      });
-      await db.connection('articles').insert({ old_title: 'Hello' });
+      await t.createTable('articles', ['id', ['old_title', 'string']]);
+      await t.insert('articles', { old_title: 'Hello' });
 
       const applied = await inTransaction((trx) => db.schema.renameColumn(trx, op));
 
       expect(applied).toBe(true);
-      expect(await db.connection.schema.hasColumn('articles', 'new_title')).toBe(true);
-      expect(await db.connection.schema.hasColumn('articles', 'old_title')).toBe(false);
-      expect(await db.connection('articles').select('new_title')).toEqual([{ new_title: 'Hello' }]);
+      expect(await t.hasColumn('articles', 'new_title')).toBe(true);
+      expect(await t.hasColumn('articles', 'old_title')).toBe(false);
+      expect(await t.select('articles', ['new_title'])).toEqual([{ new_title: 'Hello' }]);
       expect(logger.info).toHaveBeenCalledWith(
         expect.stringContaining('[rename migration] applied')
       );
@@ -80,10 +81,7 @@ describe('schema rename helpers (sqlite)', () => {
     });
 
     it('is a quiet (info-level) no-op when the source column does not exist', async () => {
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('new_title');
-      });
+      await t.createTable('articles', ['id', ['new_title', 'string']]);
 
       const applied = await inTransaction((trx) => db.schema.renameColumn(trx, op));
 
@@ -92,7 +90,7 @@ describe('schema rename helpers (sqlite)', () => {
       expect(logger.info).toHaveBeenCalledWith(
         expect.stringContaining('column "articles.old_title" does not exist')
       );
-      expect(await db.connection.schema.hasColumn('articles', 'new_title')).toBe(true);
+      expect(await t.hasColumn('articles', 'new_title')).toBe(true);
     });
 
     it('drops indexes named after the old column so re-adding it cannot collide', async () => {
@@ -100,14 +98,15 @@ describe('schema rename helpers (sqlite)', () => {
       const indexName = identifiers.getIndexName(['articles', 'old_title']);
       const uniqueName = identifiers.getUniqueIndexName(['articles', 'old_title']);
 
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('old_title');
-        table.string('other');
-        table.index(['old_title'], indexName);
-        table.unique(['old_title'], { indexName: uniqueName });
-        table.index(['other'], 'articles_other_idx');
-      });
+      await t.createTable(
+        'articles',
+        ['id', ['old_title', 'string'], ['other', 'string']],
+        [
+          { name: indexName, columns: ['old_title'] },
+          { name: uniqueName, columns: ['old_title'], type: 'unique' },
+          { name: 'articles_other_idx', columns: ['other'] },
+        ]
+      );
 
       await inTransaction((trx) => db.schema.renameColumn(trx, op));
 
@@ -115,22 +114,18 @@ describe('schema rename helpers (sqlite)', () => {
       expect(indexes.map((index) => index.name)).toEqual(['articles_other_idx']);
 
       // What schema sync does when a later save re-adds `old_title`.
+      await t.addColumn('articles', ['old_title', 'string']);
       await expect(
-        db.connection.schema.alterTable('articles', (table) => {
-          table.string('old_title');
-          table.index(['old_title'], indexName);
-          table.unique(['old_title'], { indexName: uniqueName });
-        })
+        t.createIndex('articles', { name: indexName, columns: ['old_title'] })
+      ).resolves.not.toThrow();
+      await expect(
+        t.createIndex('articles', { name: uniqueName, columns: ['old_title'], type: 'unique' })
       ).resolves.not.toThrow();
     });
 
     it('warns and leaves both columns untouched when the target already exists', async () => {
-      await db.connection.schema.createTable('articles', (table) => {
-        table.increments('id');
-        table.string('old_title');
-        table.string('new_title');
-      });
-      await db.connection('articles').insert({ old_title: 'Old', new_title: 'New' });
+      await t.createTable('articles', ['id', ['old_title', 'string'], ['new_title', 'string']]);
+      await t.insert('articles', { old_title: 'Old', new_title: 'New' });
 
       const applied = await inTransaction((trx) =>
         db.schema.renameColumn(trx, { ...op, comment: 'api::article.article: rename "a" -> "b"' })
@@ -140,7 +135,7 @@ describe('schema rename helpers (sqlite)', () => {
       expect(logger.warn).toHaveBeenCalledWith(
         '[rename migration] skipped: api::article.article: rename "a" -> "b" (column "articles.new_title" already exists)'
       );
-      expect(await db.connection('articles').select('old_title', 'new_title')).toEqual([
+      expect(await t.select('articles', ['old_title', 'new_title'])).toEqual([
         { old_title: 'Old', new_title: 'New' },
       ]);
     });
@@ -150,20 +145,15 @@ describe('schema rename helpers (sqlite)', () => {
     const op = { from: 'articles_tags_lnk', to: 'articles_labels_lnk' };
 
     it('renames the table and preserves its rows', async () => {
-      await db.connection.schema.createTable('articles_tags_lnk', (table) => {
-        table.increments('id');
-        table.integer('article_id');
-      });
-      await db.connection('articles_tags_lnk').insert({ article_id: 12 });
+      await t.createTable('articles_tags_lnk', ['id', ['article_id', 'integer']]);
+      await t.insert('articles_tags_lnk', { article_id: 12 });
 
       const applied = await inTransaction((trx) => db.schema.renameTable(trx, op));
 
       expect(applied).toBe(true);
-      expect(await db.connection.schema.hasTable('articles_labels_lnk')).toBe(true);
-      expect(await db.connection.schema.hasTable('articles_tags_lnk')).toBe(false);
-      expect(await db.connection('articles_labels_lnk').select('article_id')).toEqual([
-        { article_id: 12 },
-      ]);
+      expect(await t.hasTable('articles_labels_lnk')).toBe(true);
+      expect(await t.hasTable('articles_tags_lnk')).toBe(false);
+      expect(await t.select('articles_labels_lnk', ['article_id'])).toEqual([{ article_id: 12 }]);
     });
 
     it('is a quiet no-op when the source table does not exist', async () => {
@@ -177,12 +167,8 @@ describe('schema rename helpers (sqlite)', () => {
     });
 
     it('warns when the target table already exists', async () => {
-      await db.connection.schema.createTable('articles_tags_lnk', (table) => {
-        table.increments('id');
-      });
-      await db.connection.schema.createTable('articles_labels_lnk', (table) => {
-        table.increments('id');
-      });
+      await t.createTable('articles_tags_lnk', ['id']);
+      await t.createTable('articles_labels_lnk', ['id']);
 
       const applied = await inTransaction((trx) => db.schema.renameTable(trx, op));
 
@@ -190,18 +176,18 @@ describe('schema rename helpers (sqlite)', () => {
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('table "articles_labels_lnk" already exists')
       );
-      expect(await db.connection.schema.hasTable('articles_tags_lnk')).toBe(true);
+      expect(await t.hasTable('articles_tags_lnk')).toBe(true);
     });
   });
 
   describe('updateRows', () => {
     it('updates only the matching rows', async () => {
-      await db.connection.schema.createTable('articles_cmps', (table) => {
-        table.increments('id');
-        table.string('component_type');
-        table.string('field');
-      });
-      await db.connection('articles_cmps').insert([
+      await t.createTable('articles_cmps', [
+        'id',
+        ['component_type', 'string'],
+        ['field', 'string'],
+      ]);
+      await t.insert('articles_cmps', [
         { component_type: 'default.old-box', field: 'zone' },
         { component_type: 'default.other-box', field: 'zone' },
       ]);
@@ -215,19 +201,19 @@ describe('schema rename helpers (sqlite)', () => {
       );
 
       expect(applied).toBe(true);
-      expect(await db.connection('articles_cmps').select('component_type').orderBy('id')).toEqual([
+      expect(await t.select('articles_cmps', ['component_type'], {}, 'id')).toEqual([
         { component_type: 'default.new-box' },
         { component_type: 'default.other-box' },
       ]);
     });
 
     it('scopes the update by every where clause', async () => {
-      await db.connection.schema.createTable('files_related_morphs', (table) => {
-        table.increments('id');
-        table.string('related_type');
-        table.string('field');
-      });
-      await db.connection('files_related_morphs').insert([
+      await t.createTable('files_related_morphs', [
+        'id',
+        ['related_type', 'string'],
+        ['field', 'string'],
+      ]);
+      await t.insert('files_related_morphs', [
         { related_type: 'api::article.article', field: 'cover' },
         { related_type: 'api::page.page', field: 'cover' },
       ]);
@@ -241,22 +227,20 @@ describe('schema rename helpers (sqlite)', () => {
         })
       );
 
-      expect(
-        await db.connection('files_related_morphs').select('related_type', 'field').orderBy('id')
-      ).toEqual([
+      expect(await t.select('files_related_morphs', ['related_type', 'field'], {}, 'id')).toEqual([
         { related_type: 'api::article.article', field: 'image' },
         { related_type: 'api::page.page', field: 'cover' },
       ]);
     });
 
     it('deletes orphan rows already carrying the target value before updating', async () => {
-      await db.connection.schema.createTable('files_related_mph', (table) => {
-        table.increments('id');
-        table.integer('file_id');
-        table.string('related_type');
-        table.string('field');
-      });
-      await db.connection('files_related_mph').insert([
+      await t.createTable('files_related_mph', [
+        'id',
+        ['file_id', 'integer'],
+        ['related_type', 'string'],
+        ['field', 'string'],
+      ]);
+      await t.insert('files_related_mph', [
         // Left behind when an attribute named `image` was deleted earlier.
         { file_id: 1, related_type: 'api::article.article', field: 'image' },
         { file_id: 2, related_type: 'api::article.article', field: 'cover' },
@@ -275,10 +259,7 @@ describe('schema rename helpers (sqlite)', () => {
 
       expect(applied).toBe(true);
       expect(
-        await db
-          .connection('files_related_mph')
-          .select('file_id', 'related_type', 'field')
-          .orderBy('file_id')
+        await t.select('files_related_mph', ['file_id', 'related_type', 'field'], {}, 'file_id')
       ).toEqual([
         { file_id: 2, related_type: 'api::article.article', field: 'image' },
         { file_id: 3, related_type: 'api::page.page', field: 'image' },
@@ -290,11 +271,8 @@ describe('schema rename helpers (sqlite)', () => {
     });
 
     it('does not log a removal when there are no orphan rows', async () => {
-      await db.connection.schema.createTable('articles_cmps', (table) => {
-        table.increments('id');
-        table.string('field');
-      });
-      await db.connection('articles_cmps').insert([{ field: 'hero' }]);
+      await t.createTable('articles_cmps', ['id', ['field', 'string']]);
+      await t.insert('articles_cmps', [{ field: 'hero' }]);
 
       await inTransaction((trx) =>
         db.schema.updateRows(trx, {
@@ -304,7 +282,7 @@ describe('schema rename helpers (sqlite)', () => {
         })
       );
 
-      expect(await db.connection('articles_cmps').select('field')).toEqual([{ field: 'banner' }]);
+      expect(await t.select('articles_cmps', ['field'])).toEqual([{ field: 'banner' }]);
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('orphan'));
     });
 
@@ -316,24 +294,21 @@ describe('schema rename helpers (sqlite)', () => {
         set: { field: 'image' },
       };
       const rows = () =>
-        db
-          .connection('files_related_mph')
-          .select('file_id', 'related_type', 'field')
-          .orderBy('file_id');
+        t.select('files_related_mph', ['file_id', 'related_type', 'field'], {}, 'file_id');
 
       beforeEach(async () => {
-        await db.connection.schema.createTable('files_related_mph', (table) => {
-          table.increments('id');
-          table.integer('file_id');
-          table.string('related_type');
-          table.string('field');
-        });
+        await t.createTable('files_related_mph', [
+          'id',
+          ['file_id', 'integer'],
+          ['related_type', 'string'],
+          ['field', 'string'],
+        ]);
       });
 
       // MySQL commits DDL implicitly: a migration failing after this step runs
       // again on the next boot with the rows already renamed.
       it('keeps every row when the same update runs twice', async () => {
-        await db.connection('files_related_mph').insert([
+        await t.insert('files_related_mph', [
           { file_id: 1, related_type: 'api::article.article', field: 'cover' },
           { file_id: 2, related_type: 'api::article.article', field: 'cover' },
           { file_id: 3, related_type: 'api::page.page', field: 'image' },
@@ -353,9 +328,9 @@ describe('schema rename helpers (sqlite)', () => {
       });
 
       it('is a quiet (info-level) no-op when no row carries the target value either', async () => {
-        await db
-          .connection('files_related_mph')
-          .insert([{ file_id: 1, related_type: 'api::page.page', field: 'image' }]);
+        await t.insert('files_related_mph', [
+          { file_id: 1, related_type: 'api::page.page', field: 'image' },
+        ]);
 
         const applied = await inTransaction((trx) => db.schema.updateRows(trx, op));
 
@@ -370,9 +345,9 @@ describe('schema rename helpers (sqlite)', () => {
       });
 
       it('warns and leaves rows carrying the target value untouched', async () => {
-        await db
-          .connection('files_related_mph')
-          .insert([{ file_id: 1, related_type: 'api::article.article', field: 'image' }]);
+        await t.insert('files_related_mph', [
+          { file_id: 1, related_type: 'api::article.article', field: 'image' },
+        ]);
 
         const applied = await inTransaction((trx) => db.schema.updateRows(trx, op));
 
@@ -396,9 +371,7 @@ describe('schema rename helpers (sqlite)', () => {
       );
       expect(missingTable).toBe(false);
 
-      await db.connection.schema.createTable('articles_cmps', (table) => {
-        table.increments('id');
-      });
+      await t.createTable('articles_cmps', ['id']);
       const missingColumn = await inTransaction((trx) =>
         db.schema.updateRows(trx, {
           table: 'articles_cmps',
@@ -422,14 +395,15 @@ describe('schema rename helpers (sqlite)', () => {
       const invFk = identifiers.getInverseFkIndexName('articles_a_lnk');
       const unique = identifiers.getUniqueIndexName('articles_a_lnk');
 
-      await db.connection.schema.createTable('articles_a_lnk', (table) => {
-        table.increments('id');
-        table.integer('article_id');
-        table.integer('tag_id');
-        table.index(['article_id'], fk);
-        table.index(['tag_id'], invFk);
-        table.unique(['article_id', 'tag_id'], { indexName: unique });
-      });
+      await t.createTable(
+        'articles_a_lnk',
+        ['id', ['article_id', 'integer'], ['tag_id', 'integer']],
+        [
+          { name: fk, columns: ['article_id'] },
+          { name: invFk, columns: ['tag_id'] },
+          { name: unique, columns: ['article_id', 'tag_id'], type: 'unique' },
+        ]
+      );
 
       await inTransaction((trx) =>
         db.schema.renameTable(trx, { from: 'articles_a_lnk', to: 'articles_b_lnk' })

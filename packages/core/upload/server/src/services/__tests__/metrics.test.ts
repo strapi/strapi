@@ -1,4 +1,32 @@
+import { sql } from '@strapi/database';
+
 import metricsService from '../weekly-metrics';
+
+/**
+ * Renders a Drizzle `sql` object with `"identifier"` names and `?` placeholders, and collects
+ * the bound values.
+ */
+const render = (query: unknown) => {
+  const params: unknown[] = [];
+
+  const walk = (chunk: unknown): string => {
+    if (chunk !== null && typeof chunk === 'object') {
+      if ('queryChunks' in chunk && Array.isArray(chunk.queryChunks)) {
+        return chunk.queryChunks.map(walk).join('');
+      }
+      if ('value' in chunk && Array.isArray(chunk.value)) {
+        return chunk.value.join('');
+      }
+      if ('value' in chunk && typeof chunk.value === 'string') {
+        return `"${chunk.value}"`;
+      }
+    }
+    params.push(chunk);
+    return '?';
+  };
+
+  return { text: walk(query), params };
+};
 
 describe('metrics', () => {
   describe('computeMetrics', () => {
@@ -25,29 +53,27 @@ describe('metrics', () => {
       ],
     ])('folders: %s, assets: %s => %s', async (folderLevels, assetsNumber, expectedResults) => {
       const count = jest.fn(() => Promise.resolve(assetsNumber));
-      const raw = jest.fn(() => '');
+      const execute = jest.fn(async () => ({
+        rows: folderLevels.map((info) => ({ depth: info[0], occurence: info[1] })),
+        affectedRows: 0,
+      }));
       const strapi = {
         getModel() {
           return {
-            collectionName: () => 'upload_folders',
+            collectionName: 'upload_folders',
           };
         },
         db: {
+          execute,
+          table: (name: string) => sql`${sql.identifier(name)}`,
           query() {
             return { count };
           },
           metadata: {
-            get: () => ({ attributes: { path: { columnName: 'path' } } }),
-          },
-          getConnection() {
-            return {
-              select() {
-                return {
-                  groupBy: () =>
-                    folderLevels.map((info) => ({ depth: info[0], occurence: info[1] })),
-                };
-              },
-            };
+            get: () => ({
+              tableName: 'upload_folders',
+              attributes: { path: { columnName: 'path' } },
+            }),
           },
         },
         plugin() {
@@ -60,7 +86,6 @@ describe('metrics', () => {
           };
         },
       } as any;
-      strapi.db.connection = { raw };
 
       const { computeMetrics } = metricsService({ strapi });
 
@@ -68,32 +93,33 @@ describe('metrics', () => {
       const [assetNumber, maxDepth, averageDepth, folderNumber, averageDeviationDepth] =
         expectedResults;
 
-      expect(raw).toHaveBeenCalledWith(
-        'LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(??, ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?)) AS depth, COUNT(*) AS occurence',
-        [
-          'path',
-          '0',
-          '',
-          '1',
-          '',
-          '2',
-          '',
-          '3',
-          '',
-          '4',
-          '',
-          '5',
-          '',
-          '6',
-          '',
-          '7',
-          '',
-          '8',
-          '',
-          '9',
-          '',
-        ]
+      expect(execute).toHaveBeenCalledTimes(1);
+      const { text, params } = render((execute.mock.calls[0] as unknown[])[0]);
+      expect(text).toBe(
+        'select LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE("path", ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?)) as "depth", COUNT(*) as "occurence" from "upload_folders" group by "depth"'
       );
+      expect(params).toEqual([
+        '0',
+        '',
+        '1',
+        '',
+        '2',
+        '',
+        '3',
+        '',
+        '4',
+        '',
+        '5',
+        '',
+        '6',
+        '',
+        '7',
+        '',
+        '8',
+        '',
+        '9',
+        '',
+      ]);
       expect(results).toMatchObject({
         assetNumber,
         folderNumber,

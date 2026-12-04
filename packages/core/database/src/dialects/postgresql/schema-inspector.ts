@@ -1,3 +1,6 @@
+import { sql } from 'drizzle-orm';
+
+import { raw } from '../../utils/sql';
 import type { Database } from '../..';
 import type { Schema, Column, Index, ForeignKey } from '../../schema/types';
 import type { SchemaInspector } from '../dialect';
@@ -9,6 +12,10 @@ interface RawColumn {
   character_maximum_length: number;
   column_default: string;
   is_nullable: string;
+  /** The type's name for user-defined types (`vector` with pgvector) */
+  udt_name?: string;
+  /** `format_type()` of the column, e.g. `vector(1536)` */
+  formatted_type?: string;
 }
 
 interface RawIndex {
@@ -35,9 +42,17 @@ const SQL_QUERIES = {
       AND table_name != 'spatial_ref_sys';
   `,
   BULK_COLUMNS: /* sql */ `
-    SELECT table_name, data_type, column_name, character_maximum_length, column_default, is_nullable
-    FROM information_schema.columns
-    WHERE table_schema = ? AND table_name = ANY(?);
+    SELECT c.table_name, c.data_type, c.column_name, c.character_maximum_length, c.column_default,
+      c.is_nullable, c.udt_name,
+      CASE WHEN c.data_type = 'USER-DEFINED' THEN (
+        SELECT format_type(a.atttypid, a.atttypmod)
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class cl ON cl.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = cl.relnamespace
+        WHERE n.nspname = c.table_schema AND cl.relname = c.table_name AND a.attname = c.column_name
+      ) END AS formatted_type
+    FROM information_schema.columns c
+    WHERE c.table_schema = ? AND c.table_name = ANY(?);
   `,
   BULK_INDEXES: /* sql */ `
     SELECT
@@ -100,6 +115,11 @@ const SQL_QUERIES = {
 };
 
 const toStrapiType = (column: RawColumn) => {
+  if (column.data_type === 'USER-DEFINED' && column.udt_name === 'vector') {
+    const dimensions = Number(column.formatted_type?.match(/vector\((\d+)\)/)?.[1]);
+    return { type: 'vector', args: Number.isInteger(dimensions) ? [dimensions] : [] };
+  }
+
   const rootType = column.data_type.toLowerCase().match(/[^(), ]+/)?.[0];
 
   switch (rootType) {
@@ -193,9 +213,9 @@ export default class PostgresqlSchemaInspector implements SchemaInspector {
   }
 
   async getTables(): Promise<string[]> {
-    const { rows } = await this.db.connection.raw<{ rows: RawTable[] }>(SQL_QUERIES.TABLE_LIST, [
-      this.getDatabaseSchema(),
-    ]);
+    const { rows } = await this.db.connection.execute<RawTable>(
+      raw(SQL_QUERIES.TABLE_LIST, [this.getDatabaseSchema()])
+    );
 
     return rows.map((row) => row.table_name);
   }
@@ -205,10 +225,9 @@ export default class PostgresqlSchemaInspector implements SchemaInspector {
       return new Map();
     }
 
-    const { rows } = await this.db.connection.raw<{ rows: RawColumn[] }>(SQL_QUERIES.BULK_COLUMNS, [
-      dbSchema,
-      tableNames,
-    ]);
+    const { rows } = await this.db.connection.execute<RawColumn>(
+      raw(SQL_QUERIES.BULK_COLUMNS, [dbSchema, sql.param(tableNames)])
+    );
 
     const result = new Map<string, Column[]>();
 
@@ -243,10 +262,9 @@ export default class PostgresqlSchemaInspector implements SchemaInspector {
       return new Map();
     }
 
-    const { rows } = await this.db.connection.raw<{ rows: RawIndex[] }>(SQL_QUERIES.BULK_INDEXES, [
-      dbSchema,
-      tableNames,
-    ]);
+    const { rows } = await this.db.connection.execute<RawIndex>(
+      raw(SQL_QUERIES.BULK_INDEXES, [dbSchema, sql.param(tableNames)])
+    );
 
     // Group by table, then by indexrelid
     const byTable = new Map<string, Map<string, Index>>();
@@ -302,17 +320,15 @@ export default class PostgresqlSchemaInspector implements SchemaInspector {
       return new Map();
     }
 
-    const { rows } = await this.db.connection.raw<{
-      rows: Array<{
-        table_name: string;
-        constraint_name: string;
-        column_name: string;
-        on_update: string;
-        on_delete: string;
-        foreign_table: string;
-        fk_column_name: string;
-      }>;
-    }>(SQL_QUERIES.BULK_FOREIGN_KEYS, [dbSchema, tableNames]);
+    const { rows } = await this.db.connection.execute<{
+      table_name: string;
+      constraint_name: string;
+      column_name: string;
+      on_update: string;
+      on_delete: string;
+      foreign_table: string;
+      fk_column_name: string;
+    }>(raw(SQL_QUERIES.BULK_FOREIGN_KEYS, [dbSchema, sql.param(tableNames)]));
 
     // Group by table_name, then by constraint_name
     const byTable = new Map<string, Map<string, ForeignKey>>();

@@ -1,4 +1,8 @@
-import type { Knex } from 'knex';
+import { sql } from 'drizzle-orm';
+
+import type { Executor } from '../connection';
+import { assignments, equals } from '../utils/sql';
+import * as ddl from './ddl';
 
 import { getOperationComment } from '../migrations/file-builder';
 
@@ -52,7 +56,7 @@ export interface AttributeRenames {
  * the given renames. Runs inside the migration transaction `trx`.
  */
 export type AttributeRenameHandler = (
-  trx: Knex,
+  trx: Executor,
   renames: AttributeRenames['renames']
 ) => Promise<void>;
 
@@ -76,15 +80,9 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
     db.logger.info(`[rename migration] applied: ${comment}`);
   };
 
-  // A knex SchemaBuilder accumulates statements, so build a fresh one per call.
-  const schemaOf = (trx: Knex) => db.getSchemaConnection(trx);
-  const hasTable = (trx: Knex, table: string) => schemaOf(trx).hasTable(table);
-  const hasColumn = (trx: Knex, table: string, column: string) =>
-    schemaOf(trx).hasColumn(table, column);
-  const tableOf = (trx: Knex, table: string) => {
-    const schemaName = db.getSchemaName();
-    return schemaName ? trx(table).withSchema(schemaName) : trx(table);
-  };
+  const hasTable = (trx: Executor, table: string) => ddl.hasTable(db, table, trx);
+  const hasColumn = (trx: Executor, table: string, column: string) =>
+    ddl.hasColumn(db, table, column, trx);
 
   /**
    * Brings every index / constraint from the `pairs` list that exists on
@@ -92,7 +90,7 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
    * dropped otherwise (schema sync then re-creates it under the new name).
    */
   const syncSchemaObjectNames = async (
-    trx: Knex,
+    trx: Executor,
     table: string,
     pairs: Array<{ from: string; to: string }>
   ): Promise<void> => {
@@ -118,7 +116,7 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
      * Renames a column, then the index / unique / foreign-key constraints named
      * after it (`<table>_<column>_index|unique|fk`) where supported.
      */
-    async renameColumn(trx: Knex, op: RenameColumnOperation): Promise<boolean> {
+    async renameColumn(trx: Executor, op: RenameColumnOperation): Promise<boolean> {
       const comment = getOperationComment({ kind: 'renameColumn', ...op });
 
       if (!(await hasTable(trx, op.table))) {
@@ -136,9 +134,7 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
         return false;
       }
 
-      await schemaOf(trx).alterTable(op.table, (table) => {
-        table.renameColumn(op.from, op.to);
-      });
+      await trx.execute(ddl.renameColumn(db, op.table, op.from, op.to));
 
       await syncSchemaObjectNames(trx, op.table, [
         {
@@ -163,7 +159,7 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
      * Renames a table (typically a relation join table), then the indexes and
      * constraints named after it where supported.
      */
-    async renameTable(trx: Knex, op: RenameTableOperation): Promise<boolean> {
+    async renameTable(trx: Executor, op: RenameTableOperation): Promise<boolean> {
       const comment = getOperationComment({ kind: 'renameTable', ...op });
 
       if (!(await hasTable(trx, op.from))) {
@@ -176,7 +172,7 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
         return false;
       }
 
-      await schemaOf(trx).renameTable(op.from, op.to);
+      await trx.execute(ddl.renameTable(db, op.from, op.to));
 
       // Every name a join table's metadata derives from the table name (see
       // `createJoinTable` in metadata/relations.ts and the component link
@@ -206,7 +202,7 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
      * component link table). Guarded on the table and `guardColumn` (defaults
      * to the first updated column) existing, and on rows matching `where`.
      */
-    async updateRows(trx: Knex, op: UpdateRowsOperation): Promise<boolean> {
+    async updateRows(trx: Executor, op: UpdateRowsOperation): Promise<boolean> {
       const comment = getOperationComment({ kind: 'updateRows', ...op });
       const [firstSetColumn] = Object.keys(op.set);
       const guardColumn = op.guardColumn ?? firstSetColumn;
@@ -226,8 +222,10 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
         Object.entries(op.where).filter(([key]) => !(key in op.set))
       );
       const countRows = async (where: Record<string, unknown>): Promise<number> => {
-        const [row] = await tableOf(trx, op.table).where(where).count({ count: '*' });
-        return Number(row?.count ?? 0);
+        const { rows } = await trx.execute<{ count: unknown }>(
+          sql`select count(*) as ${sql.identifier('count')} from ${db.table(op.table)} where ${equals(where)}`
+        );
+        return Number(rows[0]?.count ?? 0);
       };
 
       // Without source rows there is nothing to rename. Rows carrying the
@@ -254,16 +252,18 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
       // an attribute with the target name was deleted earlier). Updating would
       // merge them into the renamed field and resurrect deleted content, so
       // they go first.
-      const removed = await tableOf(trx, op.table)
-        .where({ ...scope, ...op.set })
-        .delete();
+      const { affectedRows: removed } = await trx.execute(
+        sql`delete from ${db.table(op.table)} where ${equals({ ...scope, ...op.set })}`
+      );
       if (removed > 0) {
         db.logger.info(
           `[rename migration] removed ${removed} orphan row(s) already matching ${JSON.stringify(op.set)} in "${op.table}" before: ${comment}`
         );
       }
 
-      await tableOf(trx, op.table).where(op.where).update(op.set);
+      await trx.execute(
+        sql`update ${db.table(op.table)} set ${assignments(op.set)} where ${equals(op.where)}`
+      );
 
       logApplied(comment);
       return true;
@@ -286,7 +286,7 @@ export const createRenameHelpers = ({ db }: RenameHelpersDeps) => {
      * registration order, inside `trx`. The database package itself stores
      * nothing keyed by attribute name, so with no handler this is a no-op.
      */
-    async applyAttributeRenames(trx: Knex, op: AttributeRenamesOperation): Promise<boolean> {
+    async applyAttributeRenames(trx: Executor, op: AttributeRenamesOperation): Promise<boolean> {
       const comment = getOperationComment({ kind: 'attributeRenames', ...op });
 
       if (attributeRenameHandlers.size === 0) {

@@ -27,7 +27,8 @@
  */
 
 import type { UID } from '@strapi/types';
-import type { Database, Migration } from '@strapi/database';
+import { sql } from '@strapi/database';
+import type { Database, Migration, Transaction } from '@strapi/database';
 import { createId } from '@paralleldrive/cuid2';
 import { contentTypes } from '@strapi/utils';
 import createDebug from 'debug';
@@ -39,9 +40,40 @@ import {
   getDzJoinTableName,
 } from '../../utils/transform-content-types-to-models';
 import { serializeJsonColumns } from './serialize-json-columns';
+import {
+  and,
+  assignments,
+  column,
+  columnList,
+  equals,
+  insertStatement,
+  isIn,
+  or,
+  selectRows,
+  type Row,
+  type SQL,
+} from '../../utils/sql';
 
 type DocumentVersion = { documentId: string; locale: string };
-type Knex = Parameters<Migration['up']>[0];
+
+/** A table name, schema-qualified on postgres */
+const table = (tableName: string) => strapi.db.table(tableName);
+
+/** `select * from table where ...` (optionally with an order by clause) */
+const selectAll = (trx: Transaction, tableName: string, where: SQL, orderBy: SQL = sql``) =>
+  selectRows(trx, sql`select * from ${table(tableName)} where ${where}${orderBy}`);
+
+/** `delete from table where id = ?` */
+const deleteById = (trx: Transaction, tableName: string, id: unknown) =>
+  trx.execute(sql`delete from ${table(tableName)} where ${equals({ id })}`);
+
+/** `update table set ... where id = ?`, returning the number of updated rows */
+const updateById = async (trx: Transaction, tableName: string, id: unknown, values: Row) => {
+  const { affectedRows } = await trx.execute(
+    sql`update ${table(tableName)} set ${assignments(values)} where ${equals({ id })}`
+  );
+  return affectedRows;
+};
 
 type MetadataWithOptionalPrimaryKey = {
   primaryKey?: string | { columnName?: string; name?: string };
@@ -129,8 +161,8 @@ const resolvePrimaryKeyColumn = (meta: MetadataWithOptionalPrimaryKey): string =
 /**
  * Check if the model has draft and publish enabled.
  */
-const hasDraftAndPublish = async (trx: Knex, meta: any) => {
-  const hasTable = await trx.schema.hasTable(meta.tableName);
+const hasDraftAndPublish = async (trx: Transaction, meta: any) => {
+  const hasTable = await strapi.db.hasTable(meta.tableName, trx);
 
   if (!hasTable) {
     return false;
@@ -196,7 +228,7 @@ async function copyPublishedEntriesToDraft({
   uid,
 }: {
   db: Database;
-  trx: Knex;
+  trx: Transaction;
   uid: string;
 }) {
   const meta = db.metadata.get(uid);
@@ -210,33 +242,21 @@ async function copyPublishedEntriesToDraft({
    * SELECT columnName1, columnName2, columnName3, ...
    * FROM tableName
    */
-  await trx
-    // INSERT INTO tableName (columnName1, columnName2, columnName3, ...)
-    .into(
-      trx.raw(`?? (${columnsToCopy.map(() => `??`).join(', ')})`, [
-        meta.tableName,
-        ...columnsToCopy,
-      ])
-    )
-    .insert((subQb: typeof trx) => {
-      // SELECT columnName1, columnName2, columnName3, ...
-      subQb
-        .select(
-          ...columnsToCopy.map((att: string) => {
-            // NOTE: these literals reference Strapi's built-in system columns. They never get shortened by
-            // the identifier migration (5.0.0-01-convert-identifiers-long-than-max-length) so we can safely
-            // compare/use them directly here.
-            if (att === 'published_at') {
-              return trx.raw('NULL as ??', 'published_at');
-            }
+  // NOTE: `published_at` references Strapi's built-in system column. It never gets shortened by
+  // the identifier migration (5.0.0-01-convert-identifiers-long-than-max-length) so we can safely
+  // compare/use it directly here.
+  const selectedColumns = sql.join(
+    columnsToCopy.map((att: string) =>
+      att === 'published_at' ? sql`NULL as ${column('published_at')}` : column(att)
+    ),
+    sql`, `
+  );
 
-            return att;
-          })
-        )
-        .from(meta.tableName)
-        // Only select entries that were published
-        .whereNotNull('published_at');
-    });
+  await trx.execute(
+    sql`insert into ${table(meta.tableName)} (${columnList(columnsToCopy)}) select ${selectedColumns} from ${table(
+      meta.tableName
+    )} where ${column('published_at')} is not null`
+  );
 }
 
 /**
@@ -244,7 +264,15 @@ async function copyPublishedEntriesToDraft({
  * every category of relation (self, inbound, outbound, components) using direct SQL so
  * the migration can scale without calling `discardDraft` entry by entry.
  */
-async function copyRelationsToDrafts({ db, trx, uid }: { db: Database; trx: Knex; uid: string }) {
+async function copyRelationsToDrafts({
+  db,
+  trx,
+  uid,
+}: {
+  db: Database;
+  trx: Transaction;
+  uid: string;
+}) {
   const meta = db.metadata.get(uid);
   if (!meta) {
     return;
@@ -338,7 +366,7 @@ async function copyMorphRowsByIdMap({
   filter,
   contextReason,
 }: {
-  trx: Knex;
+  trx: Transaction;
   tableName: string;
   columnToRewrite: string;
   idMap: Map<number, number>;
@@ -351,11 +379,11 @@ async function copyMorphRowsByIdMap({
   const originalIds = Array.from(idMap.keys());
   const chunks = chunkArray(originalIds, getBatchSize(trx, 500));
   for (const chunk of chunks) {
-    let q = trx(tableName).select('*').whereIn(columnToRewrite, chunk);
+    const conditions = [isIn(columnToRewrite, chunk)];
     if (filter) {
-      q = q.where(filter.column, filter.value);
+      conditions.push(equals({ [filter.column]: filter.value }));
     }
-    const rows = await q;
+    const rows = await selectAll(trx, tableName, and(...conditions));
     if (rows.length === 0) continue;
     const toInsert: Array<Record<string, any>> = [];
     for (const row of rows) {
@@ -388,7 +416,7 @@ async function copyMorphRowsByPairs({
   filter,
   contextReason,
 }: {
-  trx: Knex;
+  trx: Transaction;
   tableName: string;
   columnToRewrite: string;
   pairs: Array<{ originalId: number; draftId: number }>;
@@ -401,11 +429,11 @@ async function copyMorphRowsByPairs({
   const originalIds = [...new Set(pairs.map((p) => p.originalId))];
   const chunks = chunkArray(originalIds, getBatchSize(trx, 500));
   for (const chunk of chunks) {
-    let q = trx(tableName).select('*').whereIn(columnToRewrite, chunk);
+    const conditions = [isIn(columnToRewrite, chunk)];
     if (filter) {
-      q = q.where(filter.column, filter.value);
+      conditions.push(equals({ [filter.column]: filter.value }));
     }
-    const rows = await q;
+    const rows = await selectAll(trx, tableName, and(...conditions));
     if (rows.length === 0) continue;
     const toInsert: Array<Record<string, any>> = [];
     for (const row of rows) {
@@ -455,7 +483,7 @@ async function copyMediaMorphToDraftsForContentType({
   uid,
   publishedToDraftMap,
 }: {
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   publishedToDraftMap: Map<number, number>;
 }) {
@@ -480,7 +508,7 @@ async function copySourceSideMorphRelationsForContentType({
   uid,
   publishedToDraftMap,
 }: {
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   publishedToDraftMap: Map<number, number>;
 }) {
@@ -516,7 +544,7 @@ async function copySourceSideMorphRelationsForClonedComponents({
   trx,
   clonedComponentPairsCache,
 }: {
-  trx: Knex;
+  trx: Transaction;
   clonedComponentPairsCache: ClonedComponentPairsCache;
 }) {
   const uploadMorph = getUploadMorphTableInfo();
@@ -583,7 +611,7 @@ async function buildExistingRelationMap({
   updates,
   batchSize,
 }: {
-  trx: Knex;
+  trx: Transaction;
   tableName: string;
   sourceColumnName: string;
   targetColumnName: string;
@@ -597,17 +625,16 @@ async function buildExistingRelationMap({
 
   const queryChunks = chunkArray(updates, batchSize);
   for (const chunk of queryChunks) {
-    const rows = await trx(tableName)
-      .select(['id', sourceColumnName, targetColumnName])
-      .where((qb) => {
-        for (const update of chunk) {
-          qb.orWhere((subQb) => {
-            subQb
-              .where(sourceColumnName, update.sourceId)
-              .where(targetColumnName, update.newTargetId);
-          });
-        }
-      });
+    const rows = await selectRows(
+      trx,
+      sql`select ${columnList(['id', sourceColumnName, targetColumnName])} from ${table(
+        tableName
+      )} where ${or(
+        chunk.map((update) =>
+          equals({ [sourceColumnName]: update.sourceId, [targetColumnName]: update.newTargetId })
+        )
+      )}`
+    );
 
     for (const row of rows) {
       const key = `${row[sourceColumnName]}_${row[targetColumnName]}`;
@@ -622,10 +649,8 @@ async function buildExistingRelationMap({
  * Chooses a safe batch size for bulk operations depending on the database engine,
  * falling back to smaller units on engines (notably SQLite) that have low limits.
  */
-function getBatchSize(trx: Knex, defaultSize: number = 1000): number {
-  const client = trx.client.config.client;
-  const isSQLite =
-    typeof client === 'string' && ['sqlite', 'sqlite3', 'better-sqlite3'].includes(client);
+function getBatchSize(_trx: Transaction, defaultSize: number = 1000): number {
+  const isSQLite = strapi.db.connection.client === 'sqlite';
 
   // SQLite documentation states that the maximum number of terms in a
   // compound SELECT statement is 500 by default.
@@ -638,16 +663,17 @@ function getBatchSize(trx: Knex, defaultSize: number = 1000): number {
  * Applies stable ordering to join-table queries so cloning work is deterministic and
  * matches the ordering logic used by the entity service (important for tests and DZ order).
  */
-const applyJoinTableOrdering = (qb: any, joinTable: any, sourceColumnName: string) => {
+const getJoinTableOrderBy = (joinTable: any, sourceColumnName: string): SQL => {
   const seenColumns = new Set<string>();
+  const clauses: SQL[] = [];
 
-  const enqueueColumn = (column?: string, direction: 'asc' | 'desc' = 'asc') => {
-    if (!column || seenColumns.has(column)) {
+  const enqueueColumn = (columnName?: string, direction: 'asc' | 'desc' = 'asc') => {
+    if (!columnName || seenColumns.has(columnName)) {
       return;
     }
 
-    seenColumns.add(column);
-    qb.orderBy(column, direction);
+    seenColumns.add(columnName);
+    clauses.push(sql`${column(columnName)} ${sql.raw(direction)}`);
   };
 
   enqueueColumn(sourceColumnName, 'asc');
@@ -672,6 +698,8 @@ const applyJoinTableOrdering = (qb: any, joinTable: any, sourceColumnName: strin
   enqueueColumn(joinTable?.orderColumnName, 'asc');
   enqueueColumn(joinTable?.orderColumn, 'asc');
   enqueueColumn('id', 'asc');
+
+  return sql` order by ${sql.join(clauses, sql`, `)}`;
 };
 
 /**
@@ -779,7 +807,7 @@ async function getExistingRelationKeys({
   filterIds,
   filterColumnName,
 }: {
-  trx: Knex;
+  trx: Transaction;
   joinTable: any;
   sourceColumnName: string;
   targetColumnName: string;
@@ -795,11 +823,12 @@ async function getExistingRelationKeys({
 
   const idChunks = chunkArray(filterIds, getBatchSize(trx, 1000));
   for (const chunk of idChunks) {
-    const existingRelationsQuery = trx(joinTable.name).select('*').whereIn(columnName, chunk);
-
-    applyJoinTableOrdering(existingRelationsQuery, joinTable, sourceColumnName);
-
-    const existingRelations = await existingRelationsQuery;
+    const existingRelations = await selectAll(
+      trx,
+      joinTable.name,
+      isIn(columnName, chunk),
+      getJoinTableOrderBy(joinTable, sourceColumnName)
+    );
 
     for (const relation of existingRelations) {
       const targetId = normalizeId(relation[targetColumnName]) ?? relation[targetColumnName];
@@ -821,7 +850,7 @@ async function insertRelationsWithDuplicateHandling({
   relations,
   context = {},
 }: {
-  trx: Knex;
+  trx: Transaction;
   tableName: string;
   relations: Array<Record<string, any>>;
   context?: Record<string, any>;
@@ -831,18 +860,31 @@ async function insertRelationsWithDuplicateHandling({
   }
 
   try {
-    await trx.batchInsert(tableName, relations, getBatchSize(trx, 1000));
+    // Like knex's `batchInsert`, all the chunks are inserted in a savepoint: a duplicate rolls
+    // them all back, and keeps the transaction usable on postgres for the fallback below.
+    const savepoint = await trx.savepoint();
+    try {
+      const batchSize = getBatchSize(trx, 1000);
+      for (const chunk of chunkArray(relations, batchSize)) {
+        await savepoint.execute(insertStatement(strapi.db, tableName, chunk));
+      }
+    } catch (error) {
+      await savepoint.rollback();
+      throw error;
+    }
+    await savepoint.commit();
   } catch (error: any) {
     // If batch insert fails due to duplicates, try with conflict handling
     if (!isDuplicateEntryError(error)) {
       throw error;
     }
 
-    const client = trx.client.config.client;
-    if (client === 'postgres' || client === 'pg') {
+    if (strapi.db.connection.client === 'postgres') {
       for (const relation of relations) {
         try {
-          await trx(tableName).insert(relation).onConflict().ignore();
+          await trx.execute(
+            insertStatement(strapi.db, tableName, [relation], { ignoreDuplicates: true })
+          );
         } catch (err: any) {
           if (err.code !== '23505' && !err.message?.includes('duplicate key')) {
             throw err;
@@ -867,14 +909,7 @@ const componentMetaCache = new Map<string, any>();
 
 const SKIPPED_RELATION_SAMPLE_LIMIT = 5;
 
-const supportsReturning = (trx: Knex) => {
-  const client = trx.client.config.client;
-  if (typeof client !== 'string') {
-    return false;
-  }
-
-  return ['postgres', 'pg'].includes(client.toLowerCase());
-};
+const supportsReturning = () => strapi.db.connection.client === 'postgres';
 
 type SkippedRelationContext = {
   sourceUid: string;
@@ -997,30 +1032,14 @@ const isDuplicateEntryError = (error: any): boolean => {
  * bulk operations fall back to single inserts to resolve constraint conflicts.
  */
 const insertRowWithDuplicateHandling = async (
-  trx: Knex,
+  trx: Transaction,
   tableName: string,
   row: Record<string, any>,
   context: Record<string, any> = {}
 ) => {
   try {
-    const client = trx.client.config.client;
-
-    if (
-      client === 'postgres' ||
-      client === 'pg' ||
-      client === 'sqlite3' ||
-      client === 'better-sqlite3'
-    ) {
-      await trx(tableName).insert(row).onConflict().ignore();
-      return;
-    }
-
-    if (client === 'mysql' || client === 'mysql2') {
-      await trx.raw(`INSERT IGNORE INTO ?? SET ?`, [tableName, row]);
-      return;
-    }
-
-    await trx(tableName).insert(row);
+    // `insert ignore` on mysql, `on conflict do nothing` on postgres and sqlite
+    await trx.execute(insertStatement(strapi.db, tableName, [row], { ignoreDuplicates: true }));
   } catch (error: any) {
     if (!isDuplicateEntryError(error)) {
       const details = JSON.stringify(context);
@@ -1174,9 +1193,9 @@ function listComponentParentSchemas(componentUid: string): ParentSchemaInfo[] {
  * Memoized helper for checking whether a table exists. Avoids repeating expensive
  * information_schema queries when we touch the same join table many times.
  */
-async function ensureTableExists(trx: Knex, tableName: string): Promise<boolean> {
+async function ensureTableExists(trx: Transaction, tableName: string): Promise<boolean> {
   if (!joinTableExistsCache.has(tableName)) {
-    const exists = await trx.schema.hasTable(tableName);
+    const exists = await strapi.db.hasTable(tableName, trx);
     joinTableExistsCache.set(tableName, exists);
   }
 
@@ -1184,7 +1203,7 @@ async function ensureTableExists(trx: Knex, tableName: string): Promise<boolean>
 }
 
 type FilterRelationsWithExistingTargetsParams<T> = {
-  trx: Knex;
+  trx: Transaction;
   targetUid?: string;
   relations: T[];
   getTargetId: (relation: T) => any;
@@ -1249,7 +1268,13 @@ async function filterRelationsWithExistingTargets<T>({
   const idChunks = chunkArray(uniqueIds, getBatchSize(trx, 1000));
 
   for (const chunk of idChunks) {
-    const rows = await trx(tableName).select(primaryKeyColumn).whereIn(primaryKeyColumn, chunk);
+    const rows = await selectRows(
+      trx,
+      sql`select ${column(primaryKeyColumn)} from ${table(tableName)} where ${isIn(
+        primaryKeyColumn,
+        chunk
+      )}`
+    );
     for (const row of rows) {
       const value = row[primaryKeyColumn];
       existingKeys.add(toComparisonKey(value));
@@ -1301,7 +1326,7 @@ const getParentInstanceCacheKey = (
  * per-instance lookup took whichever row the database returned first.
  */
 async function prefetchComponentParentInstances(
-  trx: Knex,
+  trx: Transaction,
   identifiers: any,
   componentRelations: Array<Record<string, any>>,
   excludeUid: string | undefined,
@@ -1363,14 +1388,18 @@ async function prefetchComponentParentInstances(
       for (const idChunk of chunkArray(unresolved, getBatchSize(trx, 1000))) {
         let rows: Array<Record<string, any>>;
         try {
-          rows = await trx(parentJoinTableName)
-            .select(componentIdColumn, entityIdColumn)
-            .where(componentTypeColumn, componentUid)
-            .whereIn(
-              componentIdColumn,
-              idChunk.map((id) => ids.get(id)!)
-            )
-            .orderBy('id');
+          rows = await selectRows(
+            trx,
+            sql`select ${columnList([componentIdColumn, entityIdColumn])} from ${table(
+              parentJoinTableName
+            )} where ${and(
+              equals({ [componentTypeColumn]: componentUid }),
+              isIn(
+                componentIdColumn,
+                idChunk.map((id) => ids.get(id)!)
+              )
+            )} order by ${column('id')}`
+          );
         } catch {
           // as with a failed per-instance lookup, these instances move on to the next table
           continue;
@@ -1410,7 +1439,7 @@ async function prefetchComponentParentInstances(
  * should propagate to drafts, and is cached for performance.
  */
 async function findComponentParentInstance(
-  trx: Knex,
+  trx: Transaction,
   identifiers: any,
   componentUid: string,
   componentId: number | string,
@@ -1442,12 +1471,15 @@ async function findComponentParentInstance(
         continue;
       }
 
-      const parentRow = await trx(parentJoinTableName)
-        .where({
-          [parentComponentIdColumn]: componentId,
-          [parentComponentTypeColumn]: componentUid,
-        })
-        .first(parentEntityIdColumn);
+      const [parentRow] = await selectRows(
+        trx,
+        sql`select ${column(parentEntityIdColumn)} from ${table(parentJoinTableName)} where ${equals(
+          {
+            [parentComponentIdColumn]: componentId,
+            [parentComponentTypeColumn]: componentUid,
+          }
+        )} limit 1`
+      );
 
       if (parentRow) {
         const parentInstance: ComponentParentInstance = {
@@ -1485,7 +1517,7 @@ const getComponentMeta = (componentUid: string) => {
  * short-circuiting a lot of recursion when deciding relation propagation rules.
  */
 async function hasDraftPublishAncestorForParent(
-  trx: Knex,
+  trx: Transaction,
   identifiers: any,
   parent: ComponentParentInstance,
   caches: ComponentHierarchyCaches
@@ -1527,7 +1559,7 @@ async function hasDraftPublishAncestorForParent(
  * component or content type. We mirror discardDraft's propagation guard.
  */
 async function hasDraftPublishAncestorForComponent(
-  trx: Knex,
+  trx: Transaction,
   identifiers: any,
   componentUid: string,
   componentId: number | string,
@@ -1559,23 +1591,17 @@ async function hasDraftPublishAncestorForComponent(
 }
 
 /**
- * Abstracts `NOW()` handling so that timestamps stay consistent across databases—
- * using Knex's native function when available and falling back to JS dates otherwise.
+ * Abstracts `NOW()` handling so that timestamps stay consistent across databases: the
+ * database's `CURRENT_TIMESTAMP`, as knex's `fn.now()` rendered it.
  */
-const resolveNowValue = (trx: Knex) => {
-  if (typeof trx.fn?.now === 'function') {
-    return trx.fn.now();
-  }
-
-  return new Date();
-};
+const resolveNowValue = (): SQL => sql`CURRENT_TIMESTAMP`;
 
 /**
  * Builds or retrieves the published→draft id map for a target content type, caching
  * the result so nested relation remapping can reuse the work.
  */
 async function getDraftMapForTarget(
-  trx: Knex,
+  trx: Transaction,
   targetUid: string,
   draftMapCache: Map<string, Map<number, number> | null>
 ): Promise<Map<number, number> | null> {
@@ -1605,7 +1631,7 @@ async function getDraftMapForTarget(
  * This is needed to check if a target ID is already a draft and find its published version.
  */
 async function getDraftToPublishedMap(
-  trx: Knex,
+  trx: Transaction,
   targetUid: string,
   reverseMapCache: Map<string, Map<number, number> | null>,
   draftMapCache?: Map<string, Map<number, number> | null>
@@ -1642,7 +1668,7 @@ async function getDraftToPublishedMap(
  * Checks if a target ID is published or draft by querying the database.
  */
 async function getTargetPublicationState(
-  trx: Knex,
+  trx: Transaction,
   targetId: number | string,
   targetUid: string
 ): Promise<'published' | 'draft' | null> {
@@ -1651,10 +1677,12 @@ async function getTargetPublicationState(
     return null;
   }
 
-  const target = await trx(targetMeta.tableName)
-    .select('published_at')
-    .where('id', targetId)
-    .first();
+  const [target] = await selectRows(
+    trx,
+    sql`select ${column('published_at')} from ${table(targetMeta.tableName)} where ${equals({
+      id: targetId,
+    })} limit 1`
+  );
 
   if (!target) {
     return null;
@@ -1671,7 +1699,7 @@ async function getTargetPublicationState(
  * When mapping for a published component: maps draft targets → published targets (if needed)
  */
 async function mapTargetId(
-  trx: Knex,
+  trx: Transaction,
   originalId: number | string | null,
   targetUid: string | undefined,
   parentUid: string,
@@ -1760,7 +1788,7 @@ const ensureObjectWithoutId = (row: Record<string, any>) => {
  * keys to draft targets. Mirrors the runtime clone logic but operates entirely in SQL.
  */
 async function cloneComponentRelationJoinTables(
-  trx: Knex,
+  trx: Transaction,
   componentMeta: any,
   componentUid: string,
   originalComponentId: number,
@@ -1806,9 +1834,11 @@ async function cloneComponentRelationJoinTables(
       componentMeta.relationsLogPrinted = true;
     }
 
-    const relations = await trx(joinTable.name)
-      .select('*')
-      .where(sourceColumnName, originalComponentId);
+    const relations = await selectAll(
+      trx,
+      joinTable.name,
+      equals({ [sourceColumnName]: originalComponentId })
+    );
 
     if (relations.length === 0) {
       continue;
@@ -1912,7 +1942,7 @@ async function cloneComponentInstance({
   isForDraftEntity = true,
   reverseMapCache,
 }: {
-  trx: Knex;
+  trx: Transaction;
   componentUid: string;
   componentId: number;
   parentUid: string;
@@ -1929,10 +1959,12 @@ async function cloneComponentInstance({
 
   const componentTableName = componentMeta.tableName;
   const componentPrimaryKey = Number.isNaN(Number(componentId)) ? componentId : Number(componentId);
-  const componentRow = await trx(componentTableName)
-    .select('*')
-    .where('id', componentPrimaryKey)
-    .first();
+  const [componentRow] = await selectRows(
+    trx,
+    sql`select * from ${table(componentTableName)} where ${equals({
+      id: componentPrimaryKey,
+    })} limit 1`
+  );
 
   if (!componentRow) {
     return componentId;
@@ -1947,11 +1979,11 @@ async function cloneComponentInstance({
   }
 
   if ('updated_at' in newComponentRow) {
-    newComponentRow.updated_at = resolveNowValue(trx);
+    newComponentRow.updated_at = resolveNowValue();
   }
 
   if ('created_at' in newComponentRow && newComponentRow.created_at == null) {
-    newComponentRow.created_at = resolveNowValue(trx);
+    newComponentRow.created_at = resolveNowValue();
   }
 
   for (const attribute of Object.values(componentMeta.attributes) as any) {
@@ -1981,35 +2013,44 @@ async function cloneComponentInstance({
     );
   }
 
-  // mysql2 deserializes JSON columns on SELECT but knex does not re-serialize
+  // mysql2 deserializes JSON columns on SELECT but does not re-serialize
   // them on INSERT. Ensure any object values in JSON/blocks columns are stringified.
   serializeJsonColumns(newComponentRow, componentMeta);
 
+  const insertComponent = insertStatement(strapi.db, componentTableName, [newComponentRow]);
+
   let insertResult;
-  if (supportsReturning(trx)) {
+  if (supportsReturning()) {
     try {
-      insertResult = await trx(componentTableName).insert(newComponentRow, ['id']);
+      insertResult = (await trx.execute(sql`${insertComponent} returning ${column('id')}`)).rows;
     } catch {
-      insertResult = await trx(componentTableName).insert(newComponentRow);
+      insertResult = (await trx.execute(insertComponent)).insertId;
     }
   } else {
-    insertResult = await trx(componentTableName).insert(newComponentRow);
+    // the auto-increment id of the row (mysql, sqlite)
+    insertResult = (await trx.execute(insertComponent)).insertId;
   }
 
   let newComponentId = resolveInsertedId(insertResult);
 
   if (!newComponentId) {
     if ('document_id' in newComponentRow && newComponentRow.document_id) {
-      const insertedRow = await trx(componentTableName)
-        .select('id')
-        .where('document_id', newComponentRow.document_id)
-        .orderBy('id', 'desc')
-        .first();
+      const [insertedRow] = await selectRows(
+        trx,
+        sql`select ${column('id')} from ${table(componentTableName)} where ${equals({
+          document_id: newComponentRow.document_id,
+        })} order by ${column('id')} desc limit 1`
+      );
       newComponentId = insertedRow?.id ?? null;
     }
 
     if (!newComponentId) {
-      const insertedRow = await trx(componentTableName).select('id').orderBy('id', 'desc').first();
+      const [insertedRow] = await selectRows(
+        trx,
+        sql`select ${column('id')} from ${table(componentTableName)} order by ${column(
+          'id'
+        )} desc limit 1`
+      );
       newComponentId = insertedRow?.id ?? null;
     }
   }
@@ -2062,11 +2103,15 @@ async function cloneComponentInstance({
       if (attr.type === 'component') {
         const nestedJoinTableName = getComponentJoinTableName(collectionName, identifiers);
         if (!(await ensureTableExists(trx, nestedJoinTableName))) continue;
-        const nestedRows = await trx(nestedJoinTableName)
-          .select('*')
-          .where(entityIdCol, componentPrimaryKey)
-          .where(componentTypeCol, attr.component)
-          .where(fieldCol, attrName);
+        const nestedRows = await selectAll(
+          trx,
+          nestedJoinTableName,
+          equals({
+            [entityIdCol]: componentPrimaryKey,
+            [componentTypeCol]: attr.component,
+            [fieldCol]: attrName,
+          })
+        );
         for (const row of nestedRows) {
           const nestedId = Number(row[componentIdCol]);
           if (Number.isNaN(nestedId)) continue;
@@ -2091,10 +2136,11 @@ async function cloneComponentInstance({
       } else if (attr.type === 'dynamiczone' && Array.isArray(attr.components)) {
         const dzJoinTableName = getDzJoinTableName(collectionName, identifiers);
         if (!(await ensureTableExists(trx, dzJoinTableName))) continue;
-        const dzRows = await trx(dzJoinTableName)
-          .select('*')
-          .where(entityIdCol, componentPrimaryKey)
-          .where(fieldCol, attrName);
+        const dzRows = await selectAll(
+          trx,
+          dzJoinTableName,
+          equals({ [entityIdCol]: componentPrimaryKey, [fieldCol]: attrName })
+        );
         for (const row of dzRows) {
           const nestedType = row[componentTypeCol];
           const nestedId = Number(row[componentIdCol]);
@@ -2138,7 +2184,7 @@ async function buildPublishedToDraftMap({
   meta,
   options = {},
 }: {
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   meta: any;
   options?: DraftMapOptions;
@@ -2154,12 +2200,20 @@ async function buildPublishedToDraftMap({
     return null;
   }
 
-  const [publishedEntries, draftEntries] = await Promise.all([
-    // `document_id`, `locale`, and `published_at` are core columns that keep their exact names after the
-    // identifier-shortening migration, so selecting them by literal is safe.
-    trx(meta.tableName).select(['id', 'document_id', 'locale']).whereNotNull('published_at') as any,
-    trx(meta.tableName).select(['id', 'document_id', 'locale']).whereNull('published_at') as any,
-  ]);
+  // `document_id`, `locale`, and `published_at` are core columns that keep their exact names after the
+  // identifier-shortening migration, so selecting them by literal is safe.
+  const selectEntries = sql`select ${columnList(['id', 'document_id', 'locale'])} from ${table(
+    meta.tableName
+  )}`;
+  // One transaction is one connection: run the two selects one after the other
+  const publishedEntries = await selectRows(
+    trx,
+    sql`${selectEntries} where ${column('published_at')} is not null`
+  );
+  const draftEntries = await selectRows(
+    trx,
+    sql`${selectEntries} where ${column('published_at')} is null`
+  );
 
   if (publishedEntries.length === 0 || draftEntries.length === 0) {
     return null;
@@ -2228,7 +2282,7 @@ async function copyRelationsForContentType({
   uid,
   publishedToDraftMap,
 }: {
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   publishedToDraftMap: Map<number, number>;
 }) {
@@ -2268,13 +2322,12 @@ async function copyRelationsForContentType({
         .filter((value): value is number => value != null) as number[];
 
       // Get relations where the source is a published entry (in batches)
-      const relationsQuery = trx(joinTable.name)
-        .select('*')
-        .whereIn(sourceColumnName, publishedIdsChunk);
-
-      applyJoinTableOrdering(relationsQuery, joinTable, sourceColumnName);
-
-      const relations = await relationsQuery;
+      const relations = await selectAll(
+        trx,
+        joinTable.name,
+        isIn(sourceColumnName, publishedIdsChunk),
+        getJoinTableOrderBy(joinTable, sourceColumnName)
+      );
 
       if (relations.length === 0) {
         continue;
@@ -2300,7 +2353,7 @@ async function copyRelationsForContentType({
             [targetColumnName]: newTargetId,
           };
         })
-        .filter(Boolean);
+        .filter((relation): relation is Row => relation !== null);
 
       if (newRelations.length === 0) {
         continue;
@@ -2346,7 +2399,7 @@ async function copyRelationsFromOtherContentTypes({
   uid,
   publishedToDraftMap,
 }: {
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   publishedToDraftMap: Map<number, number>;
 }) {
@@ -2419,11 +2472,12 @@ async function copyRelationsFromOtherContentTypes({
       const publishedIdChunks = chunkArray(publishedTargetIds, getBatchSize(trx, 1000));
 
       for (const chunk of publishedIdChunks) {
-        const relationsQuery = trx(joinTable.name).select('*').whereIn(targetColumnName, chunk);
-
-        applyJoinTableOrdering(relationsQuery, joinTable, sourceColumnName);
-
-        const relations = await relationsQuery;
+        const relations = await selectAll(
+          trx,
+          joinTable.name,
+          isIn(targetColumnName, chunk),
+          getJoinTableOrderBy(joinTable, sourceColumnName)
+        );
         if (relations.length === 0) {
           continue;
         }
@@ -2485,7 +2539,7 @@ async function copyRelationsToOtherContentTypes({
   uid,
   publishedToDraftMap,
 }: {
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   publishedToDraftMap: Map<number, number>;
 }) {
@@ -2540,13 +2594,12 @@ async function copyRelationsToOtherContentTypes({
 
     for (const publishedIdsChunk of publishedIdsChunks) {
       // Get relations where the source is a published entry of our content type (in batches)
-      const relationsQuery = trx(joinTable.name)
-        .select('*')
-        .whereIn(sourceColumnName, publishedIdsChunk);
-
-      applyJoinTableOrdering(relationsQuery, joinTable, sourceColumnName);
-
-      const relations = await relationsQuery;
+      const relations = await selectAll(
+        trx,
+        joinTable.name,
+        isIn(sourceColumnName, publishedIdsChunk),
+        getJoinTableOrderBy(joinTable, sourceColumnName)
+      );
 
       if (relations.length === 0) {
         continue;
@@ -2585,7 +2638,7 @@ async function copyRelationsToOtherContentTypes({
             [targetColumnName]: newTargetId,
           };
         })
-        .filter(Boolean);
+        .filter((relation): relation is Row => relation !== null);
 
       const { relations: safeRelations, skippedIds } = await filterRelationsWithExistingTargets({
         trx,
@@ -2663,7 +2716,7 @@ async function updateJoinColumnRelations({
   uid,
 }: {
   db: Database;
-  trx: Knex;
+  trx: Transaction;
   uid: string;
 }) {
   const meta = db.metadata.get(uid);
@@ -2722,10 +2775,13 @@ async function updateJoinColumnRelations({
 
     for (const draftIdsChunk of draftIdsChunks) {
       // Get draft entries with their foreign key values
-      const draftEntriesWithFk = await trx(meta.tableName)
-        .select(['id', foreignKeyColumn])
-        .whereIn('id', draftIdsChunk)
-        .whereNotNull(foreignKeyColumn);
+      const draftEntriesWithFk = await selectRows(
+        trx,
+        sql`select ${columnList(['id', foreignKeyColumn])} from ${table(meta.tableName)} where ${and(
+          isIn('id', draftIdsChunk),
+          sql`${column(foreignKeyColumn)} is not null`
+        )}`
+      );
 
       const updates = draftEntriesWithFk.reduce<
         Array<{ id: number | string; draftTargetId: number | string }>
@@ -2748,20 +2804,18 @@ async function updateJoinColumnRelations({
         continue;
       }
 
-      const caseFragments = updates.map(() => 'WHEN ? THEN ?').join(' ');
-      const idsPlaceholders = updates.map(() => '?').join(', ');
+      const caseFragments = sql.join(
+        updates.map(({ id, draftTargetId }) => sql`WHEN ${id} THEN ${draftTargetId}`),
+        sql` `
+      );
 
-      await trx.raw(
-        `UPDATE ?? SET ?? = CASE ?? ${caseFragments} ELSE ?? END WHERE ?? IN (${idsPlaceholders})`,
-        [
-          meta.tableName,
-          foreignKeyColumn,
+      await trx.execute(
+        sql`UPDATE ${table(meta.tableName)} SET ${column(foreignKeyColumn)} = CASE ${column(
+          'id'
+        )} ${caseFragments} ELSE ${column(foreignKeyColumn)} END WHERE ${isIn(
           'id',
-          ...updates.flatMap(({ id, draftTargetId }) => [id, draftTargetId]),
-          foreignKeyColumn,
-          'id',
-          ...updates.map(({ id }) => id),
-        ]
+          updates.map(({ id }) => id)
+        )}`
       );
     }
   }
@@ -2771,14 +2825,17 @@ async function updateJoinColumnRelations({
  * Fixes existing v4 draft entries' join table relations by converting published targets to draft targets.
  * This ensures that draft entries point to draft targets, not published ones.
  */
-async function fixExistingDraftRelations({ trx, uid }: { trx: Knex; uid: string }) {
+async function fixExistingDraftRelations({ trx, uid }: { trx: Transaction; uid: string }) {
   const meta = strapi.db.metadata.get(uid);
   if (!meta) {
     return;
   }
 
   // Get all draft entity IDs (including existing v4 drafts, not just newly created ones)
-  const draftEntities = await trx(meta.tableName).select('id').whereNull('published_at');
+  const draftEntities = await selectRows(
+    trx,
+    sql`select ${column('id')} from ${table(meta.tableName)} where ${column('published_at')} is null`
+  );
 
   if (draftEntities.length === 0) {
     return;
@@ -2841,9 +2898,12 @@ async function fixExistingDraftRelations({ trx, uid }: { trx: Knex; uid: string 
 
     for (const draftIdsChunk of draftIdsChunks) {
       // Get all relations for these draft entries
-      const relations = await trx(joinTable.name)
-        .whereIn(sourceColumnName, draftIdsChunk)
-        .select('id', sourceColumnName, targetColumnName);
+      const relations = await selectRows(
+        trx,
+        sql`select ${columnList(['id', sourceColumnName, targetColumnName])} from ${table(
+          joinTable.name
+        )} where ${isIn(sourceColumnName, draftIdsChunk)}`
+      );
 
       if (relations.length === 0) {
         continue;
@@ -2854,9 +2914,12 @@ async function fixExistingDraftRelations({ trx, uid }: { trx: Knex; uid: string 
         continue;
       }
 
-      const targets = await trx(targetMeta.tableName)
-        .whereIn('id', targetIds)
-        .select('id', 'published_at');
+      const targets = await selectRows(
+        trx,
+        sql`select ${columnList(['id', 'published_at'])} from ${table(
+          targetMeta.tableName
+        )} where ${isIn('id', targetIds)}`
+      );
 
       const targetPublicationState = new Map(
         targets.map((t) => [Number(t.id), t.published_at !== null ? 'published' : 'draft'])
@@ -2916,15 +2979,15 @@ async function fixExistingDraftRelations({ trx, uid }: { trx: Knex; uid: string 
 
               if (existingRelationId && existingRelationId !== update.relationId) {
                 // If relation to draft target already exists, delete the published target relation
-                await trx(joinTable.name).where('id', update.relationId).delete();
+                await deleteById(trx, joinTable.name, update.relationId);
                 debug(
                   `[fixExistingDraftRelations] ${uid}: Deleted relation ${update.relationId} (entry ${update.sourceId} -> published target ${update.oldTargetId}), draft relation already exists (-> ${update.newTargetId})`
                 );
               } else {
                 // Update the relation to point to draft target
-                const updated = await trx(joinTable.name)
-                  .where('id', update.relationId)
-                  .update({ [targetColumnName]: update.newTargetId });
+                const updated = await updateById(trx, joinTable.name, update.relationId, {
+                  [targetColumnName]: update.newTargetId,
+                });
                 if (updated > 0) {
                   debug(
                     `[fixExistingDraftRelations] ${uid}: Updated relation ${update.relationId} (entry ${update.sourceId} -> published target ${update.oldTargetId} -> draft target ${update.newTargetId})`
@@ -2934,7 +2997,7 @@ async function fixExistingDraftRelations({ trx, uid }: { trx: Knex; uid: string 
             } catch (error: any) {
               // If update fails due to duplicate key, try deleting the published target relation instead
               if (isDuplicateEntryError(error)) {
-                await trx(joinTable.name).where('id', update.relationId).delete();
+                await deleteById(trx, joinTable.name, update.relationId);
                 debug(
                   `[fixExistingDraftRelations] ${uid}: Deleted relation ${update.relationId} due to duplicate key error (entry ${update.sourceId})`
                 );
@@ -2953,7 +3016,7 @@ async function fixExistingDraftRelations({ trx, uid }: { trx: Knex; uid: string 
  * Fixes existing v4 draft entries' component relations by converting published targets to draft targets.
  * This ensures that draft components point to draft targets, not published ones.
  */
-async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid: string }) {
+async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Transaction; uid: string }) {
   const meta = strapi.db.metadata.get(uid);
   if (!meta) {
     return;
@@ -2971,13 +3034,16 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
   const componentIdColumn = getComponentJoinColumnInverseName(identifiers);
   const componentTypeColumn = getComponentTypeColumn(identifiers);
 
-  const hasTable = await trx.schema.hasTable(joinTableName);
+  const hasTable = await strapi.db.hasTable(joinTableName, trx);
   if (!hasTable) {
     return;
   }
 
   // Get all draft entity IDs (including existing v4 drafts, not just newly created ones)
-  const draftEntities = await trx(meta.tableName).select('id').whereNull('published_at');
+  const draftEntities = await selectRows(
+    trx,
+    sql`select ${column('id')} from ${table(meta.tableName)} where ${column('published_at')} is null`
+  );
 
   if (draftEntities.length === 0) {
     return;
@@ -2988,9 +3054,11 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
 
   for (const draftIdsChunk of draftIdsChunks) {
     // Get components that belong to draft entities
-    const componentRelations = await trx(joinTableName)
-      .select('*')
-      .whereIn(entityIdColumn, draftIdsChunk);
+    const componentRelations = await selectAll(
+      trx,
+      joinTableName,
+      isIn(entityIdColumn, draftIdsChunk)
+    );
 
     if (componentRelations.length === 0) {
       continue;
@@ -3022,7 +3090,7 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
         }
         const targetColumn = attr.joinTable.inverseJoinColumn.name;
 
-        const hasRelationTable = await trx.schema.hasTable(relationJoinTable);
+        const hasRelationTable = await strapi.db.hasTable(relationJoinTable, trx);
         if (!hasRelationTable) continue;
 
         // Get component IDs that belong to draft entities
@@ -3033,9 +3101,12 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
         if (componentIds.length === 0) continue;
 
         // Get all relations for these components
-        const relations = await trx(relationJoinTable)
-          .whereIn(sourceColumn, componentIds)
-          .select('id', sourceColumn, targetColumn);
+        const relations = await selectRows(
+          trx,
+          sql`select ${columnList(['id', sourceColumn, targetColumn])} from ${table(
+            relationJoinTable
+          )} where ${isIn(sourceColumn, componentIds)}`
+        );
 
         if (relations.length === 0) continue;
 
@@ -3046,9 +3117,12 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
         const targetIds = [...new Set(relations.map((r) => r[targetColumn]).filter(Boolean))];
         if (targetIds.length === 0) continue;
 
-        const targets = await trx(targetMeta.tableName)
-          .whereIn('id', targetIds)
-          .select('id', 'published_at');
+        const targets = await selectRows(
+          trx,
+          sql`select ${columnList(['id', 'published_at'])} from ${table(
+            targetMeta.tableName
+          )} where ${isIn('id', targetIds)}`
+        );
 
         const targetPublicationState = new Map(
           targets.map((t) => [Number(t.id), t.published_at !== null ? 'published' : 'draft'])
@@ -3112,15 +3186,15 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
 
                 if (existingRelationId && existingRelationId !== update.relationId) {
                   // If relation to draft target already exists, delete the published target relation
-                  await trx(relationJoinTable).where('id', update.relationId).delete();
+                  await deleteById(trx, relationJoinTable, update.relationId);
                   debug(
                     `[fixExistingDraftComponentRelations] ${uid}: Deleted relation ${update.relationId} (component ${update.componentId} -> published target ${update.oldTargetId}), draft relation already exists (-> ${update.newTargetId})`
                   );
                 } else {
                   // Update the relation to point to draft target
-                  const updated = await trx(relationJoinTable)
-                    .where('id', update.relationId)
-                    .update({ [targetColumn]: update.newTargetId });
+                  const updated = await updateById(trx, relationJoinTable, update.relationId, {
+                    [targetColumn]: update.newTargetId,
+                  });
                   if (updated > 0) {
                     debug(
                       `[fixExistingDraftComponentRelations] ${uid}: Updated relation ${update.relationId} (component ${update.componentId} -> published target ${update.oldTargetId} -> draft target ${update.newTargetId})`
@@ -3130,7 +3204,7 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
               } catch (error: any) {
                 // If update fails due to duplicate key, try deleting the published target relation instead
                 if (isDuplicateEntryError(error)) {
-                  await trx(relationJoinTable).where('id', update.relationId).delete();
+                  await deleteById(trx, relationJoinTable, update.relationId);
                   debug(
                     `[fixExistingDraftComponentRelations] ${uid}: Deleted relation ${update.relationId} due to duplicate key error (component ${update.componentId})`
                   );
@@ -3151,7 +3225,13 @@ async function fixExistingDraftComponentRelations({ trx, uid }: { trx: Knex; uid
  * After duplicating nested components, the published tree keeps the original components;
  * their relation _lnk rows must point to published targets so the published view resolves them.
  */
-async function fixPublishedComponentRelationTargets({ trx, uid }: { trx: Knex; uid: string }) {
+async function fixPublishedComponentRelationTargets({
+  trx,
+  uid,
+}: {
+  trx: Transaction;
+  uid: string;
+}) {
   const meta = strapi.db.metadata.get(uid);
   if (!meta) return;
 
@@ -3167,9 +3247,14 @@ async function fixPublishedComponentRelationTargets({ trx, uid }: { trx: Knex; u
 
   if (!(await ensureTableExists(trx, joinTableName))) return;
 
-  const publishedIds = (await trx(meta.tableName).select('id').whereNotNull('published_at')).map(
-    (r) => Number(r.id)
-  );
+  const publishedIds = (
+    await selectRows(
+      trx,
+      sql`select ${column('id')} from ${table(meta.tableName)} where ${column(
+        'published_at'
+      )} is not null`
+    )
+  ).map((r) => Number(r.id));
   if (publishedIds.length === 0) return;
 
   const reverseMapCache = new Map<string, Map<number, number> | null>();
@@ -3183,9 +3268,12 @@ async function fixPublishedComponentRelationTargets({ trx, uid }: { trx: Knex; u
     if (level === 0) {
       const chunks = chunkArray(publishedIds, getBatchSize(trx, 1000));
       for (const chunk of chunks) {
-        const rows = await trx(joinTableName)
-          .select(componentIdColumn, componentTypeColumn)
-          .whereIn(entityIdColumn, chunk);
+        const rows = await selectRows(
+          trx,
+          sql`select ${columnList([componentIdColumn, componentTypeColumn])} from ${table(
+            joinTableName
+          )} where ${isIn(entityIdColumn, chunk)}`
+        );
         for (const row of rows) {
           const type = row[componentTypeColumn];
           const id = Number(row[componentIdColumn]);
@@ -3205,9 +3293,12 @@ async function fixPublishedComponentRelationTargets({ trx, uid }: { trx: Knex; u
         if (!(await ensureTableExists(trx, nestedTable))) continue;
         const idChunks = chunkArray(ids, getBatchSize(trx, 1000));
         for (const idChunk of idChunks) {
-          const rows = await trx(nestedTable)
-            .select(componentIdColumn, componentTypeColumn)
-            .whereIn(entityIdColumn, idChunk);
+          const rows = await selectRows(
+            trx,
+            sql`select ${columnList([componentIdColumn, componentTypeColumn])} from ${table(
+              nestedTable
+            )} where ${isIn(entityIdColumn, idChunk)}`
+          );
           for (const row of rows) {
             const type = row[componentTypeColumn];
             const id = Number(row[componentIdColumn]);
@@ -3245,9 +3336,12 @@ async function fixPublishedComponentRelationTargets({ trx, uid }: { trx: Knex; u
       const targetColumn = attr.joinTable.inverseJoinColumn.name;
       if (!(await ensureTableExists(trx, relationJoinTable))) continue;
 
-      const relations = await trx(relationJoinTable)
-        .whereIn(sourceColumn, ids)
-        .select('id', sourceColumn, targetColumn);
+      const relations = await selectRows(
+        trx,
+        sql`select ${columnList(['id', sourceColumn, targetColumn])} from ${table(
+          relationJoinTable
+        )} where ${isIn(sourceColumn, ids)}`
+      );
       if (relations.length === 0) continue;
 
       const targetMeta = strapi.db.metadata.get(targetUid);
@@ -3255,9 +3349,12 @@ async function fixPublishedComponentRelationTargets({ trx, uid }: { trx: Knex; u
       const targetIdList = [...new Set(relations.map((r) => r[targetColumn]).filter(Boolean))];
       if (targetIdList.length === 0) continue;
 
-      const targets = await trx(targetMeta.tableName)
-        .whereIn('id', targetIdList)
-        .select('id', 'published_at');
+      const targets = await selectRows(
+        trx,
+        sql`select ${columnList(['id', 'published_at'])} from ${table(
+          targetMeta.tableName
+        )} where ${isIn('id', targetIdList)}`
+      );
       const targetState = new Map(
         targets.map((t) => [Number(t.id), t.published_at !== null ? 'published' : 'draft'])
       );
@@ -3300,17 +3397,17 @@ async function fixPublishedComponentRelationTargets({ trx, uid }: { trx: Knex; u
             const existingRelationId = existingRelationMap.get(key);
 
             if (existingRelationId != null && existingRelationId !== update.relationId) {
-              await trx(relationJoinTable).where('id', update.relationId).delete();
+              await deleteById(trx, relationJoinTable, update.relationId);
               continue;
             }
             try {
-              await trx(relationJoinTable)
-                .where('id', update.relationId)
-                .update({ [targetColumn]: update.newTargetId });
+              await updateById(trx, relationJoinTable, update.relationId, {
+                [targetColumn]: update.newTargetId,
+              });
               existingRelationMap.set(key, update.relationId);
             } catch (error: any) {
               if (isDuplicateEntryError(error)) {
-                await trx(relationJoinTable).where('id', update.relationId).delete();
+                await deleteById(trx, relationJoinTable, update.relationId);
               } else {
                 throw error;
               }
@@ -3330,7 +3427,7 @@ async function copyComponentRelations({
   uid,
   publishedToDraftMap,
 }: {
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   publishedToDraftMap: Map<number, number>;
 }) {
@@ -3354,7 +3451,7 @@ async function copyComponentRelations({
   const fieldColumn = identifiers.FIELD_COLUMN;
 
   // Check if component join table exists
-  const hasTable = await trx.schema.hasTable(joinTableName);
+  const hasTable = await strapi.db.hasTable(joinTableName, trx);
   if (!hasTable) {
     return;
   }
@@ -3369,9 +3466,11 @@ async function copyComponentRelations({
 
   for (const publishedIdsChunk of publishedIdsChunks) {
     // Get component relations for published entries
-    const componentRelations = await trx(joinTableName)
-      .select('*')
-      .whereIn(entityIdColumn, publishedIdsChunk);
+    const componentRelations = await selectAll(
+      trx,
+      joinTableName,
+      isIn(entityIdColumn, publishedIdsChunk)
+    );
 
     if (componentRelations.length === 0) {
       continue;
@@ -3552,20 +3651,25 @@ async function copyComponentRelations({
     const existingKeys = new Set<string>();
 
     for (const relationChunk of relationChunks) {
-      const existingRelations = await trx(joinTableName)
-        .select([entityIdColumn, componentIdColumn, fieldColumn, componentTypeColumn])
-        .where((qb) => {
+      const existingRelations = await selectRows(
+        trx,
+        sql`select ${columnList([
+          entityIdColumn,
+          componentIdColumn,
+          fieldColumn,
+          componentTypeColumn,
+        ])} from ${table(joinTableName)} where ${or(
           // Build OR conditions for each relation in this chunk
-          for (const relation of relationChunk) {
-            qb.orWhere((subQb) => {
-              subQb
-                .where(entityIdColumn, relation[entityIdColumn])
-                .where(componentIdColumn, relation[componentIdColumn])
-                .where(fieldColumn, relation[fieldColumn])
-                .where(componentTypeColumn, relation[componentTypeColumn]);
-            });
-          }
-        });
+          relationChunk.map((relation) =>
+            equals({
+              [entityIdColumn]: relation[entityIdColumn],
+              [componentIdColumn]: relation[componentIdColumn],
+              [fieldColumn]: relation[fieldColumn],
+              [componentTypeColumn]: relation[componentTypeColumn],
+            })
+          )
+        )}`
+      );
 
       // Add existing relation keys to the set
       for (const existing of existingRelations) {
@@ -3583,17 +3687,21 @@ async function copyComponentRelations({
     if (newComponentRelations.length > 0) {
       // Insert component relations with PostgreSQL-specific ON CONFLICT handling
       // Component relations use a different conflict resolution than regular relations
-      const client = trx.client.config.client;
-
-      if (client === 'postgres' || client === 'pg') {
+      if (strapi.db.connection.client === 'postgres') {
         // PostgreSQL: Batch insert with ON CONFLICT DO NOTHING for better throughput.
         const relationChunks = chunkArray(newComponentRelations, getBatchSize(trx, 500));
         let insertedCount = 0;
         for (const relationChunk of relationChunks) {
-          await trx(joinTableName)
-            .insert(relationChunk)
-            .onConflict([entityIdColumn, componentIdColumn, fieldColumn, componentTypeColumn])
-            .ignore();
+          await trx.execute(
+            insertStatement(strapi.db, joinTableName, relationChunk, {
+              ignoreDuplicates: [
+                entityIdColumn,
+                componentIdColumn,
+                fieldColumn,
+                componentTypeColumn,
+              ],
+            })
+          );
           insertedCount += relationChunk.length;
         }
         if (insertedCount > 0) {
@@ -3654,7 +3762,7 @@ async function copyComponentRelations({
  * 2 pass migration to create the draft entries for all the published entries.
  * And then copy relations directly using database queries.
  */
-const migrateUp = async (trx: Knex, db: Database) => {
+const migrateUp = async (trx: Transaction, db: Database) => {
   strapi.log.info('[discard-drafts] Migration started');
   const dpModels = [];
   for (const meta of db.metadata.values()) {
@@ -3752,7 +3860,7 @@ export async function* getBatchToDiscard({
   defaultBatchSize = 1000,
 }: {
   db: Database;
-  trx: Knex;
+  trx: Transaction;
   uid: string;
   defaultBatchSize?: number;
 }) {

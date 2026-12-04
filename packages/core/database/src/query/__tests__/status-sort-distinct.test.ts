@@ -1,5 +1,8 @@
-import knex from 'knex';
+import { sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 
+import { renderQuery } from '../../connection/utils';
+import type { Query } from '../../connection';
 import createQueryBuilder from '../query-builder';
 import { createScopeRegistry } from '../scopes';
 import type { Database } from '../..';
@@ -26,8 +29,9 @@ type BuildDbOptions = {
 };
 
 const buildDb = ({ uid = UID, tableName = 'articles', i18n = false }: BuildDbOptions = {}) => {
-  // Real pg knex instance — used purely to render the SQL string (no connection).
-  const connection = knex({ client: 'pg' });
+  // The Drizzle postgres dialect — used purely to render the SQL string (no connection).
+  const dialect = new PgDialect();
+  const connection = { toSQL: (query: Query) => renderQuery(dialect, query) };
 
   const attributes: Record<string, unknown> = {
     id: { type: 'integer', columnName: 'id' },
@@ -49,9 +53,7 @@ const buildDb = ({ uid = UID, tableName = 'articles', i18n = false }: BuildDbOpt
 
   const db = {
     connection,
-    getConnection(tableNameArg?: string) {
-      return tableNameArg ? connection(tableNameArg) : connection;
-    },
+    table: (name: string) => sql.identifier(name),
     unstable_scopes: createScopeRegistry(),
     metadata: {
       get(metaUid: string) {
@@ -62,6 +64,7 @@ const buildDb = ({ uid = UID, tableName = 'articles', i18n = false }: BuildDbOpt
       },
     },
     dialect: {
+      client: 'postgres',
       useReturning() {
         return false;
       },
@@ -85,8 +88,7 @@ const addRelationJoin = (qb: ReturnType<typeof createQueryBuilder>) => {
 };
 
 const getSqlParts = (qb: ReturnType<typeof createQueryBuilder>) => {
-  const { sql } = qb.getKnexQuery().toSQL();
-  const lower = sql.toLowerCase();
+  const lower = qb.toSQL().sql.toLowerCase();
   const orderIdx = lower.indexOf(' order by ');
 
   return {

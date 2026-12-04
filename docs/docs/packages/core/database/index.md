@@ -1,16 +1,17 @@
 ---
 title: '@strapi/database'
 sidebar_label: 'database'
-description: 'Database layer on top of Knex: model metadata, schema sync, migrations, queries, relations, lifecycles and transactions.'
+description: 'Database layer on top of Drizzle ORM and the native drivers: model metadata, schema sync, migrations, queries, relations, lifecycles, transactions and vectors.'
 package: '@strapi/database'
 status: draft
 review_notes:
   - Written from the package source on develop; needs a maintainer review.
+  - Updated for the move from Knex to Drizzle ORM.
 ---
 
 ## Purpose
 
-`@strapi/database` is the database layer of the server. It sits on top of Knex and turns content type schemas into tables, columns and join tables. It keeps the database schema in sync with the application, and it runs queries, relation writes, migrations, lifecycles and transactions. It runs on the server only.
+`@strapi/database` is the database layer of the server. It renders SQL with Drizzle ORM, runs it on the native drivers (`pg`, `mysql2`, `better-sqlite3`), and turns content type schemas into tables, columns and join tables. It keeps the database schema in sync with the application, and it runs queries, relation writes, migrations, lifecycles and transactions. It runs on the server only.
 
 `@strapi/core` creates one `Database` instance and exposes it as `strapi.db`. The Document Service and the core services read and write data through it. Application developers use `strapi.db.query(uid)`, `strapi.db.transaction` and the `Event` type of lifecycles. The package README says it is meant to be used inside Strapi only.
 
@@ -18,7 +19,11 @@ review_notes:
 
 ### The `Database` class
 
-`Database` in [`src/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/index.ts) owns the Knex connection, the dialect and the providers listed below. The constructor builds them. `init({ models })` loads the models into the metadata and validates them. `@strapi/core` calls `init` and then `schema.sync()` during `bootstrap()`. See [Server lifecycle](../../../architecture/02-server-lifecycle.md).
+`Database` in [`src/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/index.ts) owns the connection, the dialect and the providers listed below. The constructor builds them. `init({ models })` loads the models into the metadata and validates them. `@strapi/core` calls `init` and then `schema.sync()` during `bootstrap()`. See [Server lifecycle](../../../architecture/02-server-lifecycle.md).
+
+### Connection and SQL
+
+`db.connection` is a `Connection`: the pool of the client's native driver, with `execute(query)` for statements built with Drizzle's `sql` template. `db.execute()` runs a statement on the current transaction, and `db.drizzle` and `db.tables` give typed Drizzle queries on tables generated from the models. Read [Connection and SQL](./06-connection.md).
 
 ### Dialects
 
@@ -34,7 +39,7 @@ A `Dialect` class per client hides the differences between databases. The client
 
 ### Entity manager, repositories and query builder
 
-`db.query(uid)` returns a repository with `findOne`, `findMany`, `create`, `update`, `delete`, `count` and relation helpers. The entity manager implements them and delegates to the query builder, which builds Knex queries for filters, populate, ordering and search. Repositories work at the row level. The Document Service adds draft and publish and locale logic on top. See [Document write path](../../../architecture/05-document-write-path.md). Code: [`src/entity-manager`](https://github.com/strapi/strapi/tree/develop/packages/core/database/src/entity-manager) and [`src/query`](https://github.com/strapi/strapi/tree/develop/packages/core/database/src/query).
+`db.query(uid)` returns a repository with `findOne`, `findMany`, `create`, `update`, `delete`, `count` and relation helpers. The entity manager implements them and delegates to the query builder, which builds SQL for filters, populate, ordering and search with Drizzle's `sql` template. Repositories work at the row level. The Document Service adds draft and publish and locale logic on top. See [Document write path](../../../architecture/05-document-write-path.md). Code: [`src/entity-manager`](https://github.com/strapi/strapi/tree/develop/packages/core/database/src/entity-manager) and [`src/query`](https://github.com/strapi/strapi/tree/develop/packages/core/database/src/query).
 
 ### Relations
 
@@ -42,7 +47,11 @@ The entity manager writes relations into join tables and keeps their order. Poly
 
 ### Transactions
 
-`db.transaction(callback)` runs the callback in a Knex transaction. It stores the transaction in an async context (`transactionCtx`), so queries inside the callback use it without an explicit argument. Nested calls reuse the outer transaction. Read [Transactions](./02-transactions.md).
+`db.transaction(callback)` runs the callback in a transaction on a connection held out of the pool. It stores the transaction in an async context (`transactionCtx`), so queries inside the callback use it without an explicit argument. Nested calls reuse the outer transaction. Read [Transactions](./02-transactions.md).
+
+### Vectors
+
+The `vector` attribute type stores embeddings: `vector(n)` with pgvector on postgres, JSON on sqlite and mysql. `$nearest` orders by distance and `$near` filters by distance, on postgres and sqlite. Read [Vectors](./07-vectors.md).
 
 ### Migrations
 
@@ -62,6 +71,8 @@ Two providers run migrations: the user provider for files in `database/migration
 
 ## Related
 
+- [Connection and SQL](./06-connection.md): drivers, transactions, and the Drizzle API.
+- [Vectors](./07-vectors.md): the vector attribute and nearest-neighbour queries.
 - [Schema sync](../../../architecture/07-schema-sync.md): how content types become tables at boot.
 - [Document write path](../../../architecture/05-document-write-path.md): how the Document Service calls this package.
 - [Server lifecycle](../../../architecture/02-server-lifecycle.md): where `init` and `sync` run.

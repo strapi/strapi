@@ -142,26 +142,25 @@ describe('runtime database identity', () => {
   };
   const sqliteRow = { version: '3.45.1' };
 
-  it('reads Postgres, MySQL, and SQLite Knex shapes', () => {
+  it('reads Postgres, MySQL, and SQLite `{ rows }` results', () => {
     assert.deepEqual(assertDialectIdentity('postgres', { rows: [postgresRow] }), {
       client: 'postgres',
       database: 'strapi_test',
       version: postgresRow.version,
     });
 
-    const fields = [{ name: 'database' }, { name: 'version' }];
-    assert.deepEqual(assertDialectIdentity('mysql', [[mysqlRow], fields]), {
+    assert.deepEqual(assertDialectIdentity('mysql', { rows: [mysqlRow] }), {
       client: 'mysql',
       database: 'strapi_test',
       version: '8.0.36',
     });
-    assert.deepEqual(assertDialectIdentity('mysql', [[mariadbRow], fields]), {
+    assert.deepEqual(assertDialectIdentity('mysql', { rows: [mariadbRow] }), {
       client: 'mysql',
       database: 'strapi_test',
       version: mariadbRow.version,
     });
 
-    assert.deepEqual(assertDialectIdentity('sqlite', [sqliteRow]), {
+    assert.deepEqual(assertDialectIdentity('sqlite', { rows: [sqliteRow] }), {
       client: 'sqlite',
       database: 'main',
       version: '3.45.1',
@@ -170,7 +169,7 @@ describe('runtime database identity', () => {
 
   it('normalizes driver column casing without printing a connection URL', () => {
     assert.equal(
-      assertDialectIdentity('mysql', [[{ DATABASE: 'strapi_test', VERSION: '8.4.0-log' }], []])
+      assertDialectIdentity('mysql', { rows: [{ DATABASE: 'strapi_test', VERSION: '8.4.0-log' }] })
         .version,
       '8.4.0-log'
     );
@@ -205,17 +204,17 @@ describe('runtime database identity', () => {
         { rows: [{ database: '', version: 'PostgreSQL 16.4' }] },
         /current_database\(\) is empty/,
       ],
-      ['mysql', [[{ database: null, version: '8.0.36' }], []], /DATABASE\(\) is empty/],
-      ['mysql', [[{ database: 'strapi_test', version: '' }], []], /not MySQL-compatible/],
+      ['mysql', { rows: [{ database: null, version: '8.0.36' }] }, /DATABASE\(\) is empty/],
+      ['mysql', { rows: [{ database: 'strapi_test', version: '' }] }, /not MySQL-compatible/],
       [
         'mysql',
-        [[{ database: 'strapi_test', version: 'PostgreSQL 16.4' }], []],
+        { rows: [{ database: 'strapi_test', version: 'PostgreSQL 16.4' }] },
         /not MySQL-compatible/,
       ],
-      ['sqlite', [{ version: '' }], /sqlite_version\(\) returned ""/],
-      ['sqlite', [{ version: 'PostgreSQL 16.4' }], /sqlite_version\(\)/],
-      ['mysql', [[], [{ name: 'database' }]], /returned 0 rows/],
-      ['sqlite', [{ version: 'not-a-version' }], /sqlite_version\(\)/],
+      ['sqlite', { rows: [{ version: '' }] }, /sqlite_version\(\) returned ""/],
+      ['sqlite', { rows: [{ version: 'PostgreSQL 16.4' }] }, /sqlite_version\(\)/],
+      ['mysql', { rows: [] }, /returned 0 rows/],
+      ['sqlite', { rows: [{ version: 'not-a-version' }] }, /sqlite_version\(\)/],
       ['sqlite', { rows: ['not-a-row'] }, /unexpected row/],
     ];
 
@@ -232,7 +231,7 @@ describe('runtime verifier', () => {
       db: {
         dialect: { client },
         connection: {
-          async raw(sql) {
+          async execute(sql) {
             state.sql.push(sql);
             if (rawError) {
               throw rawError;
@@ -272,14 +271,11 @@ describe('runtime verifier', () => {
       },
       {
         client: 'mysql',
-        rawResult: [
-          [{ database: 'strapi_test', version: '10.11.6-MariaDB' }],
-          [{ name: 'version' }],
-        ],
+        rawResult: { rows: [{ database: 'strapi_test', version: '10.11.6-MariaDB' }] },
       },
       {
         client: 'sqlite',
-        rawResult: [{ version: '3.45.1' }],
+        rawResult: { rows: [{ version: '3.45.1' }] },
       },
     ];
 
@@ -304,7 +300,7 @@ describe('runtime verifier', () => {
   it('fails the historical postgres request when the loaded dialect is sqlite', async () => {
     const { instance, state } = fakeApp({
       client: 'sqlite',
-      rawResult: [{ version: '3.45.1' }],
+      rawResult: { rows: [{ version: '3.45.1' }] },
     });
 
     await assert.rejects(
@@ -412,7 +408,7 @@ describe('runtime verifier', () => {
   it('surfaces destroy failures after a successful identity check', async () => {
     const { instance } = fakeApp({
       client: 'sqlite',
-      rawResult: [{ version: '3.45.1' }],
+      rawResult: { rows: [{ version: '3.45.1' }] },
       destroyError: new Error('destroy failed'),
     });
 

@@ -1,3 +1,6 @@
+import { sql } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+
 import { deleteRelations } from '../regular-relations';
 import { createQueryBuilder } from '../../query';
 
@@ -44,21 +47,14 @@ const createBuilder = (results: unknown[] = []) => {
 };
 
 const createDb = () => {
-  const rawResult = { transacting: jest.fn() };
-  const knexChain: Record<string, jest.Mock> = {};
-  for (const method of ['select', 'rowNumber', 'where']) {
-    knexChain[method] = jest.fn(() => knexChain);
-  }
-  knexChain.toSQL = jest.fn(() => ({ sql: 'select', bindings: [] }));
-
-  const connection = Object.assign(
-    jest.fn(() => knexChain),
-    { raw: jest.fn(() => rawResult) }
-  );
+  // runs the statements renumbering the order columns
+  const executor = { execute: jest.fn(async () => ({ rows: [], affectedRows: 0 })) };
 
   return {
-    connection,
-    getConnection: jest.fn(() => ({ raw: jest.fn(() => rawResult) })),
+    executor,
+    getExecutor: jest.fn(() => executor),
+    table: (name: string) => sql.identifier(name),
+    dialect: { client: 'sqlite' },
     getSchemaName: jest.fn(() => undefined),
     metadata: new Map(),
   } as any;
@@ -67,7 +63,13 @@ const createDb = () => {
 describe('deleteRelations', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    global.strapi = { db: { dialect: { client: 'sqlite' }, metadata: new Map() } } as any;
+    global.strapi = {
+      db: {
+        dialect: { client: 'sqlite' },
+        metadata: new Map(),
+        table: (name: string) => sql.identifier(name),
+      },
+    } as any;
   });
 
   it('deletes every relation of a one-way to-many attribute with a single statement', async () => {
@@ -84,7 +86,7 @@ describe('deleteRelations', () => {
     expect(builder.where).toHaveBeenCalledWith({ links_id: 1, tag_id: { $notIn: [] } });
     expect(builder.execute).toHaveBeenCalledTimes(1);
     // nothing left on this side, so no order column was renumbered
-    expect(db.connection.raw).not.toHaveBeenCalled();
+    expect(db.executor.execute).not.toHaveBeenCalled();
   });
 
   it('keeps the batched deletion when some relations of the entity are kept', async () => {
@@ -103,7 +105,11 @@ describe('deleteRelations', () => {
 
     expect(builder.select).toHaveBeenCalledWith('tag_id');
     expect(builder.delete).toHaveBeenCalledTimes(1);
-    expect(db.connection.raw).toHaveBeenCalledTimes(1);
+    expect(db.executor.execute).toHaveBeenCalledTimes(1);
+    const [statement] = db.executor.execute.mock.calls[0];
+    expect(new SQLiteSyncDialect().sqlToQuery(statement).sql).toMatch(
+      /^UPDATE "links_tags_lnk" as a SET "tag_ord" = "b"\."src_order" FROM \( select "id", row_number\(\) over \(partition by "links_id" order by "tag_ord"\)/
+    );
   });
 
   it('keeps the batched deletion when only some relations are deleted', async () => {

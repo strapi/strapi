@@ -3,11 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Database } from '..';
-
-interface PoolClient {
-  acquireConnection(): Promise<unknown>;
-  releaseConnection(connection: unknown): Promise<unknown>;
-}
+import { AcquireTimeoutError } from '../connection';
 
 // The SQLite dialect resolves the filename to an absolute path, so use a real temporary file
 const tempDbFile = () =>
@@ -23,7 +19,6 @@ const createDb = () =>
     connection: {
       client: 'sqlite',
       connection: { filename: tempDbFile() },
-      useNullAsDefault: true,
       pool: { min: 0, max: 1 },
       acquireConnectionTimeout: 200,
     },
@@ -46,17 +41,20 @@ describe('Database#transaction stack traces', () => {
 
   it('reports the code that waited for the transaction when the pool times out', async () => {
     db = createDb();
-    const client = db.connection.client as unknown as PoolClient;
-    const held = await client.acquireConnection();
+    // SQLite has a single connection: a transaction holds it until it ends
+    const held = await db.connection.transaction();
 
     try {
       const error = (await startTransactionFromCaller(db).catch((e: Error) => e)) as Error;
 
-      expect(error.name).toBe('KnexTimeoutError');
-      expect(error.stack?.split('\n')[1]).toContain('acquireConnection');
+      expect(error).toBeInstanceOf(AcquireTimeoutError);
+      expect(error.name).toBe('AcquireTimeoutError');
+      // raised by the pool's acquire timeout, with no frame of ours...
+      expect(error.stack?.split('\n')[1]).toMatch(/connection[\\/]utils/);
+      // ...until the caller frames are appended
       expect(error.stack).toContain('startTransactionFromCaller');
     } finally {
-      await client.releaseConnection(held);
+      await held.rollback();
     }
   });
 

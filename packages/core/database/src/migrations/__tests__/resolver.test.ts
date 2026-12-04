@@ -2,35 +2,33 @@ import path from 'path';
 import os from 'os';
 
 import fse from 'fs-extra';
-import knex from 'knex';
 
+import { Database } from '../..';
+import { createTestSql } from '../../__tests__/sql.test.utils';
 import { migrationResolver } from '../resolver';
 import { createStorage } from '../storage';
 import { wrapTransaction } from '../common';
 
+const silentLogger = { info() {}, warn() {}, error() {}, debug() {} };
+
+const createDb = () =>
+  new Database({
+    connection: { client: 'sqlite', connection: { filename: ':memory:' } },
+    settings: { migrations: { dir: os.tmpdir() } },
+    logger: silentLogger,
+  });
+
 describe('migrationResolver', () => {
   let tempDir: string;
-  let sqlite: knex.Knex;
-  let db: any;
+  let db: Database;
 
   beforeEach(async () => {
     tempDir = await fse.mkdtemp(path.join(os.tmpdir(), 'strapi-migration-resolver-'));
-    sqlite = knex({
-      client: 'better-sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true,
-    });
-
-    db = {
-      getSchemaConnection: () => sqlite.schema,
-      getConnection: (tableName?: string) => (tableName ? sqlite(tableName) : sqlite),
-      transaction: (fn: (params: { trx: knex.Knex.Transaction }) => Promise<void>) =>
-        sqlite.transaction((trx) => fn({ trx })),
-    };
+    db = createDb();
   });
 
   afterEach(async () => {
-    await sqlite.destroy();
+    await db.destroy();
     await fse.remove(tempDir);
   });
 
@@ -45,13 +43,11 @@ describe('migrationResolver', () => {
     await fse.writeFile(
       migrationPath,
       `module.exports = {
-        async up(knex) {
-          await knex.schema.createTable('items', (table) => {
-            table.increments('id');
-          });
+        async up(trx) {
+          await trx.execute('create table items (id integer primary key autoincrement)');
         },
-        async down(knex) {
-          await knex.schema.dropTable('items');
+        async down(trx) {
+          await trx.execute('drop table items');
         },
       };`
     );
@@ -62,11 +58,15 @@ describe('migrationResolver', () => {
       context: { db },
     });
 
+    const transaction = jest.spyOn(db, 'transaction');
+
     await migration.up();
-    expect(await sqlite.schema.hasTable('items')).toBe(true);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(await createTestSql(db).hasTable('items')).toBe(true);
 
     await migration.down();
-    expect(await sqlite.schema.hasTable('items')).toBe(false);
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(await createTestSql(db).hasTable('items')).toBe(false);
   });
 
   it('runs sql migrations and rejects down', async () => {
@@ -80,50 +80,36 @@ describe('migrationResolver', () => {
     });
 
     await migration.up();
-    expect(await sqlite.schema.hasTable('notes')).toBe(true);
+    expect(await createTestSql(db).hasTable('notes')).toBe(true);
     await expect(migration.down()).rejects.toThrow('Down migration is not supported for sql files');
   });
 });
 
 describe('wrapTransaction', () => {
   it('rolls back when the migration throws', async () => {
-    const sqlite = knex({
-      client: 'better-sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true,
-    });
+    const db = createDb();
+    const testSql = createTestSql(db);
+    await testSql.createTable('items', ['id', ['name', 'string']]);
 
-    const db = {
-      transaction: (fn: (params: { trx: knex.Knex.Transaction }) => Promise<void>) =>
-        sqlite.transaction((trx) => fn({ trx })),
-    } as any;
-
-    const wrapped = wrapTransaction(db)(async () => {
+    const wrapped = wrapTransaction(db)(async (trx) => {
+      await trx.execute(`insert into items (name) values ('kept?')`);
       throw new Error('rollback me');
     });
 
     await expect(wrapped()).rejects.toThrow('rollback me');
-    await sqlite.destroy();
+    expect(await testSql.select('items')).toEqual([]);
+    await db.destroy();
   });
 });
 
 describe('createStorage integration', () => {
   it('creates the table and tracks executed migrations', async () => {
-    const sqlite = knex({
-      client: 'better-sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true,
-    });
-
-    const db = {
-      getSchemaConnection: () => sqlite.schema,
-      getConnection: (tableName?: string) => (tableName ? sqlite(tableName) : sqlite),
-    } as any;
+    const db = createDb();
 
     const storage = createStorage({ db, tableName: 'strapi_migrations_test' });
 
     await expect(storage.executed()).resolves.toEqual([]);
-    expect(await sqlite.schema.hasTable('strapi_migrations_test')).toBe(true);
+    expect(await createTestSql(db).hasTable('strapi_migrations_test')).toBe(true);
 
     await storage.logMigration({ name: '001-first.js' });
     await storage.logMigration({ name: '002-second.js' });
@@ -133,6 +119,6 @@ describe('createStorage integration', () => {
     await storage.unlogMigration({ name: '002-second.js' });
     await expect(storage.executed()).resolves.toEqual(['001-first.js']);
 
-    await sqlite.destroy();
+    await db.destroy();
   });
 });

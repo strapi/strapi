@@ -7,8 +7,9 @@ describe('Audit logs service | findManyUsers', () => {
     { id: 2, email: 'bob@test.io', username: 'bob', firstname: null, lastname: null },
   ];
 
-  const mockPluck = vi.fn().mockResolvedValue([1, 2]);
-  const mockDistinct = vi.fn(() => ({ pluck: mockPluck }));
+  const mockExecute = vi.fn().mockResolvedValue([{ user_id: 1 }, { user_id: 2 }]);
+  const mockGroupBy = vi.fn(() => ({ execute: mockExecute }));
+  const mockSelect = vi.fn(() => ({ groupBy: mockGroupBy }));
   const mockFindPage = vi.fn().mockResolvedValue({
     results: authors,
     pagination: { page: 1, pageSize: 10, pageCount: 1, total: 2 },
@@ -16,7 +17,7 @@ describe('Audit logs service | findManyUsers', () => {
 
   const strapi = {
     db: {
-      connection: vi.fn(() => ({ distinct: mockDistinct })),
+      queryBuilder: vi.fn(() => ({ select: mockSelect })),
       metadata: {
         get: vi.fn(() => ({
           attributes: {
@@ -43,8 +44,9 @@ describe('Audit logs service | findManyUsers', () => {
 
     const result = await service.findManyUsers({ page: 1, pageSize: 10 });
 
-    expect(strapi.db.connection).toHaveBeenCalledWith('strapi_audit_logs_user_lnk');
-    expect(mockPluck).toHaveBeenCalledWith('user_id');
+    expect(strapi.db.queryBuilder).toHaveBeenCalledWith('strapi_audit_logs_user_lnk');
+    expect(mockSelect).toHaveBeenCalledWith(['user_id']);
+    expect(mockGroupBy).toHaveBeenCalledWith(['user_id']);
     expect(strapi.db.query).toHaveBeenCalledWith('admin::user');
     expect(mockFindPage).toHaveBeenCalledWith(
       expect.objectContaining({

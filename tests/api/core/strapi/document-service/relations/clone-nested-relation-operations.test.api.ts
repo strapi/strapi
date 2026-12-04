@@ -3,9 +3,12 @@
  * source entry's populated relation data when cloning.
  */
 import type { Core, UID } from '@strapi/types';
-import type { Knex } from 'knex';
+import { sql } from '@strapi/database';
+import type { Transaction } from '@strapi/database';
 
 import { testInTransaction } from '../../../../utils';
+
+const { selectRows } = require('../../../../utils/table-rows');
 import { applyDeferredCloneRelationCopies } from '../../../../../../packages/core/core/src/services/document-service/utils/clone-relations';
 
 const { createTestBuilder } = require('api-tests/builder');
@@ -474,7 +477,7 @@ describe('Document Service clone nested relation operation payloads', () => {
 
   testInTransaction(
     'clone applies duplicate-form selected target for a useJoinTable:false relation inside a component',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const originalTag = await createTag('Inline Component Original Tag');
       const selectedTag = await createTag('Inline Component Selected Tag');
       await strapi.documents(TAG_UID).publish({ documentId: selectedTag.documentId });
@@ -518,12 +521,14 @@ describe('Document Service clone nested relation operation payloads', () => {
       const tagColumn = (
         componentMeta.attributes.legacyTag as { joinColumn?: { name?: string } } | undefined
       )?.joinColumn?.name;
-      const clonedComponentRow = await strapi.db
-        .connection(componentMeta.tableName)
-        .where({ id: clonedProduct.details?.id })
-        .select([tagColumn!])
-        .transacting(trx)
-        .first();
+      const clonedComponentRow = (
+        await selectRows(
+          strapi.db,
+          componentMeta.tableName,
+          { id: clonedProduct.details?.id },
+          { columns: [tagColumn!], trx }
+        )
+      )[0];
 
       expect({
         cloneLegacyTagDocumentId: nestedLegacyTagDocumentId(clonedProduct.details),
@@ -540,7 +545,7 @@ describe('Document Service clone nested relation operation payloads', () => {
 
   testInTransaction(
     'clone applies duplicate-form selected target for a morphToOne relation inside a component',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const originalTag = await createTag('Morph Component Original Tag');
       const selectedTag = await createTag('Morph Component Selected Tag');
       await strapi.documents(TAG_UID).publish({ documentId: selectedTag.documentId });
@@ -590,12 +595,14 @@ describe('Document Service clone nested relation operation payloads', () => {
           | { morphColumn?: { idColumn?: { name?: string }; typeColumn?: { name?: string } } }
           | undefined
       )?.morphColumn;
-      const clonedComponentRow = await strapi.db
-        .connection(componentMeta.tableName)
-        .where({ id: clonedProduct.details?.id })
-        .select([morphColumn!.idColumn!.name!, morphColumn!.typeColumn!.name!])
-        .transacting(trx)
-        .first();
+      const clonedComponentRow = (
+        await selectRows(
+          strapi.db,
+          componentMeta.tableName,
+          { id: clonedProduct.details?.id },
+          { columns: [morphColumn!.idColumn!.name!, morphColumn!.typeColumn!.name!], trx }
+        )
+      )[0];
 
       expect({
         cloneMorphDocumentId: nestedMorphDocumentId(clonedProduct.details),
@@ -804,7 +811,7 @@ describe('Document Service clone nested relation operation payloads', () => {
 
   testInTransaction(
     'clone does not copy a morph onto another row when a dynamic zone block changes component',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const victimTag = await createTag('Zone Swap Victim Tag');
       const sourceTag = await createTag('Zone Swap Source Tag');
       const victimTagRow = await strapi.db.query(TAG_UID).findOne({
@@ -850,12 +857,14 @@ describe('Document Service clone nested relation operation payloads', () => {
       const idColumn = morphColumn!.idColumn!.name!;
       const typeColumn = morphColumn!.typeColumn!.name!;
       const readMorph = async (id: number) => {
-        const row = await strapi.db
-          .connection(componentMeta.tableName)
-          .where({ id })
-          .select([idColumn, typeColumn])
-          .transacting(trx)
-          .first();
+        const row = (
+          await selectRows(
+            strapi.db,
+            componentMeta.tableName,
+            { id },
+            { columns: [idColumn, typeColumn], trx }
+          )
+        )[0];
 
         return {
           morphId: row?.[idColumn] ?? null,
@@ -871,11 +880,13 @@ describe('Document Service clone nested relation operation payloads', () => {
       // Component ids are per table. Pad the replacement component so the clone
       // block id equals the victim row id; that is the row a bad copy would update.
       const plainMeta = strapi.db.metadata.get(PLAIN_BLOCK_UID);
-      const plainMax = await strapi.db
-        .connection(plainMeta.tableName)
-        .max({ maxId: 'id' })
-        .transacting(trx)
-        .first();
+      const {
+        rows: [plainMax],
+      } = await trx.execute(
+        sql`select max(${sql.identifier('id')}) as ${sql.identifier('maxId')} from ${strapi.db.table(
+          plainMeta.tableName
+        )}`
+      );
       let nextPlainId = Number(plainMax?.maxId ?? 0) + 1;
       let pad = 0;
       while (nextPlainId < victimBlock!.id!) {
@@ -931,7 +942,7 @@ describe('Document Service clone nested relation operation payloads', () => {
 
   testInTransaction(
     'clone restores the source morph onto a replaced dynamic zone block when disconnect does not match',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const decoyTag = await createTag('Zone swap decoy morph');
       const sourceTag = await createTag('Zone swap kept morph');
       const unrelatedTag = await createTag('Zone swap unrelated morph');
@@ -978,12 +989,14 @@ describe('Document Service clone nested relation operation payloads', () => {
       const idColumn = morphColumn!.idColumn!.name!;
       const typeColumn = morphColumn!.typeColumn!.name!;
       const readPlainMorph = async (id: number) => {
-        const row = await strapi.db
-          .connection(plainMeta.tableName)
-          .where({ id })
-          .select([idColumn, typeColumn])
-          .transacting(trx)
-          .first();
+        const row = (
+          await selectRows(
+            strapi.db,
+            plainMeta.tableName,
+            { id },
+            { columns: [idColumn, typeColumn], trx }
+          )
+        )[0];
 
         return {
           morphId: row?.[idColumn] ?? null,

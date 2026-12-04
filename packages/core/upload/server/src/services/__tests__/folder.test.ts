@@ -1,3 +1,4 @@
+import { sql } from '@strapi/database';
 import { errors } from '@strapi/utils';
 import { sortBy } from 'lodash';
 
@@ -8,6 +9,20 @@ jest.mock('lodash', () => {
 
   return { ...actual, sortBy: jest.fn(actual.sortBy) };
 });
+
+/** The SQL text of a Drizzle `sql` object, without its bound values. */
+const sqlText = (chunk: unknown): string => {
+  if (chunk === null || typeof chunk !== 'object') {
+    return '';
+  }
+  if ('queryChunks' in chunk && Array.isArray(chunk.queryChunks)) {
+    return chunk.queryChunks.map(sqlText).join('');
+  }
+  if ('value' in chunk && Array.isArray(chunk.value)) {
+    return chunk.value.join('');
+  }
+  return '';
+};
 
 const folderUID = '1';
 const rootPathRegex = /^\/[0-9]*$/i;
@@ -73,7 +88,7 @@ describe('folder', () => {
 
     let trx: { get: jest.Mock; commit: jest.Mock; rollback: jest.Mock };
     let queryBuilder: jest.Mock;
-    let connectionChains: Chain[];
+    let execute: jest.Mock;
 
     // `movedFolder` is what the locked lookup of the moved folder answers, `destinationFolder`
     // what the lookup of the new parent answers (`undefined`: the row is gone).
@@ -84,19 +99,23 @@ describe('folder', () => {
       movedFolder: { pathId: number; path: string } | undefined;
       destinationFolder: { path: string } | undefined;
     }) => {
-      trx = { get: jest.fn(), commit: jest.fn(), rollback: jest.fn() };
-      connectionChains = [];
+      // The destination lookup is a statement run on the transaction.
+      execute = jest.fn(async () => ({
+        rows: destinationFolder ? [destinationFolder] : [],
+        affectedRows: 0,
+      }));
+      const transaction = { execute };
+      trx = { get: jest.fn(() => transaction), commit: jest.fn(), rollback: jest.fn() };
 
       const createChain = (resolve: (calls: string[]) => unknown): Chain => {
         const chain = { calls: [] } as unknown as Chain;
         [
           'select',
           'where',
-          'orWhere',
           'transacting',
           'forUpdate',
-          'forShare',
           'first',
+          'raw',
           'delete',
           'insert',
           'update',
@@ -110,12 +129,6 @@ describe('folder', () => {
             return chain;
           };
         });
-        // The knex chain is awaited directly, without `execute()`.
-        chain.then = (onFulfilled: unknown, onRejected: unknown) =>
-          Promise.resolve(resolve(chain.calls)).then(
-            onFulfilled as (value: unknown) => unknown,
-            onRejected as (reason: unknown) => unknown
-          );
         return chain;
       };
 
@@ -132,14 +145,11 @@ describe('folder', () => {
           }),
           transaction: jest.fn(async () => trx),
           queryBuilder,
-          getConnection: jest.fn(() => {
-            const chain = createChain((calls) => (calls.includes('first') ? destinationFolder : 1));
-            connectionChains.push(chain);
-            return chain;
-          }),
-          connection: { raw: jest.fn() },
+          table: (name: string) => sql`${sql.identifier(name)}`,
+          dialect: { client: 'postgres' },
           metadata: {
-            get: () => ({
+            get: (uid: string) => ({
+              tableName: uid,
               attributes: {
                 parent: {
                   joinTable: {
@@ -182,7 +192,7 @@ describe('folder', () => {
       expect(trx.rollback).toHaveBeenCalled();
       expect(trx.commit).not.toHaveBeenCalled();
       expect(queryBuilder).not.toHaveBeenCalledWith(joinTableName);
-      expect(connectionChains).toHaveLength(0);
+      expect(execute).not.toHaveBeenCalled();
     });
 
     test('takes a share lock on the destination folder, not an exclusive one', async () => {
@@ -193,11 +203,10 @@ describe('folder', () => {
       expect(trx.commit).toHaveBeenCalled();
       // A share lock keeps the destination from being deleted or moved until the move commits,
       // and still lets other requests create subfolders or upload files into it.
-      const destinationLookup = connectionChains.find((chain) => chain.calls.includes('first'));
-      expect(destinationLookup?.calls).toEqual(
-        expect.arrayContaining(['transacting', 'forShare', 'first'])
-      );
-      expect(destinationLookup?.calls).not.toContain('forUpdate');
+      expect(execute).toHaveBeenCalledTimes(1);
+      const destinationLookup = sqlText(execute.mock.calls[0][0]).toLowerCase();
+      expect(destinationLookup).toContain('for share');
+      expect(destinationLookup).not.toContain('for update');
     });
   });
 

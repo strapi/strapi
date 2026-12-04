@@ -82,7 +82,7 @@ asserts which layer a failure comes from (JSON-RPC error, input validation, hand
 
 ### Server scripts
 
-What no route reaches and `queryDb` / `documents` don't cover (transactions, the knex
+What no route reaches and `queryDb` / `documents` don't cover (transactions, the database
 connection, the schema inspector, query scopes, lifecycles, document service middlewares, log
 calls) runs in the server, in a **server script**: a CommonJS file next to the test, in a
 `server/` folder, copied into the app before boot.
@@ -135,27 +135,27 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
 
 ## Coming from `tests/api`
 
-| Old suite (`api-tests/*`)                       | Here                                                                                                                                                                                           |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createStrapiInstance()` + `strapi.destroy()`   | `setupApp()` + `stopAllServers()`                                                                                                                                                              |
-| `createTestBuilder().addContentTypes().build()` | `scaffold` of `setupApp` (`scaffoldContentType`, `scaffoldComponent`)                                                                                                                          |
-| `builder.addFixtures()`                         | `entries` of the seed plan, or `seed(server, plan)` in a test                                                                                                                                  |
-| `createAuthRequest({ strapi, userInfo })`       | `createAdminClient(server, credentials)`, user seeded in `adminUsers`                                                                                                                          |
-| `createContentAPIRequest()` (auth bypassed)     | `createContentAPIClient(server, { token })`: seed an API token                                                                                                                                 |
-| `createRequest()`                               | `createClient(server)` or `request()`                                                                                                                                                          |
-| `createUtils(strapi).createRole/createUser…`    | `adminRoles` and `adminUsers` of the seed plan, or the admin API                                                                                                                               |
-| `strapi.db.query()`, `strapi.documents()`       | `queryDb()`, `documents()`                                                                                                                                                                     |
-| any other `strapi.*` (transactions, knex, logs) | an action of a [server script](#server-scripts), `runInServer()`                                                                                                                               |
-| `createStrapiInstance({ bootstrap })`           | `bootstrap` of a server script                                                                                                                                                                 |
-| `createStrapiInstance({ register })` on config  | `scaffoldConfig()` (database config is read before any plugin registers)                                                                                                                       |
-| `jest.spyOn(strapi.log, 'error')`               | a server script action that wraps `strapi.log.error` and returns the calls                                                                                                                     |
-| `jest.useFakeTimers()` + `jest.setSystemTime()` | a server script that freezes `Date` in the server (`tests/plugins/content-releases/server/frozen-clock.js`) and `vi.useFakeTimers({ toFake: ['Date'] })` in the test, at the same time         |
-| `documents.use()`, `db.lifecycles.subscribe()`  | a server script action that adds them after boot, with their state set by other actions (`tests/plugins/content-releases/server/releases.js`)                                                  |
-| `dotenv` + `DATABASE_CLIENT` for DB conditions  | `databaseFromEnv().client` with `describe.skipIf` / `test.skipIf`                                                                                                                              |
-| `strapi.eventHub.on()`, webhook events          | `createWebhookReceiver()` and a webhook created through the admin API, for the events webhooks accept (`entry.*`, `media.*`; EE only: `releases.publish`, `review-workflows.updateEntryStage`) |
-| `strapi.eventHub.on()`, other events            | a server script action that subscribes (`strapi.eventHub.subscribe`) and another that returns what it saw (`tests/core/mcp/server/mcp-audit-logs.js`)                                          |
-| `describeOnCondition(edition === 'EE')`         | `describeEE()` / `describeIfFeature()` from `@strapi/tests-shared/vitest`                                                                                                                      |
-| `rq.asHTTPS()`                                  | `headers: { 'x-forwarded-proto': 'https' }`, with Koa's proxy trust on in the app's server config                                                                                              |
+| Old suite (`api-tests/*`)                                          | Here                                                                                                                                                                                           |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createStrapiInstance()` + `strapi.destroy()`                      | `setupApp()` + `stopAllServers()`                                                                                                                                                              |
+| `createTestBuilder().addContentTypes().build()`                    | `scaffold` of `setupApp` (`scaffoldContentType`, `scaffoldComponent`)                                                                                                                          |
+| `builder.addFixtures()`                                            | `entries` of the seed plan, or `seed(server, plan)` in a test                                                                                                                                  |
+| `createAuthRequest({ strapi, userInfo })`                          | `createAdminClient(server, credentials)`, user seeded in `adminUsers`                                                                                                                          |
+| `createContentAPIRequest()` (auth bypassed)                        | `createContentAPIClient(server, { token })`: seed an API token                                                                                                                                 |
+| `createRequest()`                                                  | `createClient(server)` or `request()`                                                                                                                                                          |
+| `createUtils(strapi).createRole/createUser…`                       | `adminRoles` and `adminUsers` of the seed plan, or the admin API                                                                                                                               |
+| `strapi.db.query()`, `strapi.documents()`                          | `queryDb()`, `documents()`                                                                                                                                                                     |
+| any other `strapi.*` (transactions, the database connection, logs) | an action of a [server script](#server-scripts), `runInServer()`                                                                                                                               |
+| `createStrapiInstance({ bootstrap })`                              | `bootstrap` of a server script                                                                                                                                                                 |
+| `createStrapiInstance({ register })` on config                     | `scaffoldConfig()` (database config is read before any plugin registers)                                                                                                                       |
+| `jest.spyOn(strapi.log, 'error')`                                  | a server script action that wraps `strapi.log.error` and returns the calls                                                                                                                     |
+| `jest.useFakeTimers()` + `jest.setSystemTime()`                    | a server script that freezes `Date` in the server (`tests/plugins/content-releases/server/frozen-clock.js`) and `vi.useFakeTimers({ toFake: ['Date'] })` in the test, at the same time         |
+| `documents.use()`, `db.lifecycles.subscribe()`                     | a server script action that adds them after boot, with their state set by other actions (`tests/plugins/content-releases/server/releases.js`)                                                  |
+| `dotenv` + `DATABASE_CLIENT` for DB conditions                     | `databaseFromEnv().client` with `describe.skipIf` / `test.skipIf`                                                                                                                              |
+| `strapi.eventHub.on()`, webhook events                             | `createWebhookReceiver()` and a webhook created through the admin API, for the events webhooks accept (`entry.*`, `media.*`; EE only: `releases.publish`, `review-workflows.updateEntryStage`) |
+| `strapi.eventHub.on()`, other events                               | a server script action that subscribes (`strapi.eventHub.subscribe`) and another that returns what it saw (`tests/core/mcp/server/mcp-audit-logs.js`)                                          |
+| `describeOnCondition(edition === 'EE')`                            | `describeEE()` / `describeIfFeature()` from `@strapi/tests-shared/vitest`                                                                                                                      |
+| `rq.asHTTPS()`                                                     | `headers: { 'x-forwarded-proto': 'https' }`, with Koa's proxy trust on in the app's server config                                                                                              |
 
 What has no equivalent yet:
 

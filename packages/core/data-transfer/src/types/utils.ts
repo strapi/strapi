@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/ban-types */
 import type { Duplex, Readable, Transform, Writable } from 'stream';
-import type { Knex } from 'knex';
+import type { Transaction as DatabaseTransaction } from '@strapi/database';
 import type { Struct } from '@strapi/types';
 import type { IAsset, IEntity, ILink } from './common-entities';
 import type { IDestinationProvider, ISourceProvider } from './providers';
@@ -105,7 +105,7 @@ export type IProviderTransferResults = {};
 export type ISourceProviderTransferResults = {};
 export type IDestinationProviderTransferResults = {};
 
-export type TransactionCallback = (trx?: Knex.Transaction) => Promise<void>;
+export type TransactionCallback = (trx?: DatabaseTransaction) => Promise<void>;
 export type Transaction = {
   attach<T = undefined>(callback: TransactionCallback): Promise<T | undefined>;
   end(): boolean;

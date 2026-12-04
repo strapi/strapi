@@ -1,4 +1,6 @@
-import { collect } from '../../../../__tests__/test-utils';
+import { sql } from '@strapi/database';
+
+import { collect, sqlText } from '../../../../__tests__/test-utils';
 import { DEFAULT_DETAILED_WARNING_LIMIT } from '../../../../utils/capped-warnings';
 import { createLinksStream, formatOrphanedLinksExportSummary } from '../links';
 
@@ -10,50 +12,27 @@ describe('createLinksStream', () => {
       chapter_ord: index + 1,
     }));
 
-    const connection = {
-      client: { connectionSettings: {} },
-      queryBuilder() {
-        let joinMode: 'inner' | 'left' | null = null;
+    // An inner join drops the orphans; a left join reports their missing ends.
+    const execute = jest.fn(async (query: unknown) => {
+      const text = sqlText(query);
 
-        const qb: Record<string, unknown> = {
-          from: jest.fn().mockReturnThis(),
-          select: jest.fn().mockReturnThis(),
-          innerJoin: jest.fn(function innerJoin() {
-            joinMode = 'inner';
-            return this;
-          }),
-          leftJoin: jest.fn(function leftJoin() {
-            joinMode = 'left';
-            return this;
-          }),
-          whereNotNull: jest.fn().mockReturnThis(),
-          whereNull: jest.fn().mockReturnThis(),
-          where: jest.fn().mockReturnThis(),
-          transacting: jest.fn().mockReturnThis(),
-          then(resolve: (value: unknown) => void) {
-            if (joinMode === 'inner') {
-              resolve([]);
-              return;
-            }
+      if (text.includes(' inner join ')) {
+        return { rows: [], affectedRows: 0 };
+      }
 
-            if (joinMode === 'left') {
-              resolve(
-                joinTableRows.map((row) => ({
-                  ...row,
-                  __left_exists: row.chapter_id,
-                  __right_exists: null,
-                }))
-              );
-              return;
-            }
-
-            resolve(joinTableRows);
-          },
+      if (text.includes(' left join ')) {
+        return {
+          rows: joinTableRows.map((row) => ({
+            ...row,
+            __left_exists: row.chapter_id,
+            __right_exists: null,
+          })),
+          affectedRows: 0,
         };
+      }
 
-        return qb;
-      },
-    };
+      return { rows: joinTableRows, affectedRows: 0 };
+    });
 
     return {
       contentTypes: {
@@ -61,7 +40,8 @@ describe('createLinksStream', () => {
       },
       components: {},
       db: {
-        connection,
+        execute,
+        table: (name: string) => sql`${sql.identifier(name)}`,
         metadata: {
           get: jest.fn((uid: string) => {
             if (uid === 'api::node.node') {

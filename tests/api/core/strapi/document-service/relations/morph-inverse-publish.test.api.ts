@@ -4,6 +4,8 @@ import { createContentAPIRequest } from 'api-tests/request';
 
 import { createTestSetup, destroyTestSetup } from '../../../../utils/builder-helper';
 
+const { selectRows } = require('../../../../utils/table-rows');
+
 const NOTE_UID = 'api::morph-note.morph-note' as const;
 const REMARK_UID = 'api::morph-remark.morph-remark' as const;
 const CARD_UID = 'api::morph-card.morph-card' as const;
@@ -167,7 +169,7 @@ describe('Document Service inverse morphMany of a morphToOne', () => {
   const getRemarkSubjects = async () => {
     const { attributes, tableName } = strapi.db.metadata.get(REMARK_UID);
     const { idColumn, typeColumn } = (attributes.subject as any).morphColumn;
-    const rows = await strapi.db.getConnection(tableName).select('*').orderBy('id');
+    const rows = await selectRows(strapi.db, tableName, {}, { orderBy: 'id' });
     return rows.map((row: Record<string, unknown>) => ({
       id: row.id,
       subjectId: row[idColumn.name],
@@ -377,7 +379,7 @@ describe('Document Service inverse morphMany of a morphToOne', () => {
     const republished = await findPublished();
     const { attributes, tableName } = strapi.db.metadata.get(PIN_UID);
     const { idColumn } = (attributes.holder as any).morphColumn;
-    const [row] = await strapi.db.getConnection(tableName).select('*').where({ id: pin.id });
+    const [row] = await selectRows(strapi.db, tableName, { id: pin.id });
     expect(republished?.id).not.toBe(published?.id);
     expect(row[idColumn.name]).toBe(republished?.id);
   });
@@ -434,7 +436,7 @@ describe('Document Service inverse morphMany of a morphToOne', () => {
       const republished = await findPublished();
       const { attributes, tableName } = strapi.db.metadata.get(PIN_UID);
       const { idColumn } = (attributes.holder as any).morphColumn;
-      const [row] = await strapi.db.getConnection(tableName).select('*').where({ id: pin.id });
+      const [row] = await selectRows(strapi.db, tableName, { id: pin.id });
       expect(republished?.id).not.toBe(published?.id);
       expect(row[idColumn.name]).toBe(republished?.id);
     });

@@ -10,11 +10,13 @@
  * - Legitimate rows are never deleted (single relations remain)
  * - If the component's parent does not support D&P, nothing is deleted
  */
+import { sql } from '@strapi/database';
 import type { Core } from '@strapi/types';
 // Note: Avoid wrapping in a transaction to prevent pool deadlocks with SQLite
 
 const { createTestBuilder } = require('api-tests/builder');
 const { createStrapiInstance } = require('api-tests/strapi');
+const { selectRows, insertRows, deleteRows } = require('../../../utils/table-rows');
 
 // Local cleaner used for tests to have full control and avoid coupling to core internals
 const testCleaner = async (
@@ -41,20 +43,18 @@ const testCleaner = async (
     const targetColumn = relation.joinTable.inverseJoinColumn.name;
 
     // Load join rows with target published_at
-    const rows = await db
-      .connection(joinTableName)
-      .select(
-        `${joinTableName}.id as join_id`,
-        `${joinTableName}.${sourceColumn} as source_id`,
-        `${joinTableName}.${targetColumn} as target_id`,
-        `${targetModel.tableName}.published_at as target_published_at`,
-        `${targetModel.tableName}.document_id as target_document_id`
-      )
-      .leftJoin(
-        targetModel.tableName,
-        `${joinTableName}.${targetColumn}`,
-        `${targetModel.tableName}.id`
-      );
+    const join = sql.identifier(joinTableName);
+    const target = sql.identifier(targetModel.tableName);
+    const { rows } = await db.execute(
+      sql`select ${join}.${sql.identifier('id')} as ${sql.identifier('join_id')},
+        ${join}.${sql.identifier(sourceColumn)} as ${sql.identifier('source_id')},
+        ${join}.${sql.identifier(targetColumn)} as ${sql.identifier('target_id')},
+        ${target}.${sql.identifier('published_at')} as ${sql.identifier('target_published_at')},
+        ${target}.${sql.identifier('document_id')} as ${sql.identifier('target_document_id')}
+      from ${db.table(joinTableName)} as ${join}
+      left join ${db.table(targetModel.tableName)} as ${target}
+        on ${join}.${sql.identifier(targetColumn)} = ${target}.${sql.identifier('id')}`
+    );
 
     // Group by component instance (source)
     const bySource: Record<string, any[]> = {};
@@ -82,18 +82,20 @@ const testCleaner = async (
         let productParent = null;
         let boxParent = null;
         if (productCmpsTable) {
-          productParent = await db
-            .connection(productCmpsTable)
-            .select('entity_id')
-            .where('cmp_id', Number(sourceId))
-            .first();
+          [productParent = null] = await selectRows(
+            db,
+            productCmpsTable,
+            { cmp_id: Number(sourceId) },
+            { columns: ['entity_id'] }
+          );
         }
         if (!productParent && boxCmpsTable) {
-          boxParent = await db
-            .connection(boxCmpsTable)
-            .select('entity_id')
-            .where('cmp_id', Number(sourceId))
-            .first();
+          [boxParent = null] = await selectRows(
+            db,
+            boxCmpsTable,
+            { cmp_id: Number(sourceId) },
+            { columns: ['entity_id'] }
+          );
         }
         if (boxParent) parentSupportsDP = false;
       } catch (e) {
@@ -122,7 +124,7 @@ const testCleaner = async (
     }
 
     if (toDelete.length > 0) {
-      await db.connection(joinTableName).whereIn('id', toDelete).del();
+      await deleteRows(db, joinTableName, { id: toDelete });
     }
 
     return toDelete.length;
@@ -272,12 +274,12 @@ const getArticleTagsRelationInfo = () => {
 };
 
 const selectAll = async (table: string) => {
-  const rows = await strapi.db.connection(table).select('*');
+  const rows = await selectRows(strapi.db, table);
   return rows as any[];
 };
 
 const selectBySource = async (table: string, sourceColumn: string, sourceId: number) => {
-  const rows = await strapi.db.connection(table).select('*').where(sourceColumn, sourceId);
+  const rows = await selectRows(strapi.db, table, { [sourceColumn]: sourceId });
   return rows as any[];
 };
 
@@ -333,7 +335,7 @@ describe('Unidirectional join-table repair (components)', () => {
     const insertRow = { ...draftRow };
     delete (insertRow as any).id;
     insertRow[targetColumn] = publishedTag.id;
-    await strapi.db.connection(joinTableName).insert(insertRow);
+    await insertRows(strapi.db, joinTableName, insertRow);
 
     rows = await selectBySource(joinTableName, sourceColumn, sourceId);
 
@@ -384,7 +386,7 @@ describe('Unidirectional join-table repair (components)', () => {
     const insertRow = { ...draftRow } as any;
     delete insertRow.id;
     insertRow[targetColumn] = publishedTag.id;
-    await strapi.db.connection(joinTableName).insert(insertRow);
+    await insertRows(strapi.db, joinTableName, insertRow);
 
     rows = await selectBySource(joinTableName, sourceColumn, sourceId);
 
@@ -493,11 +495,9 @@ describe('Unidirectional join-table repair (components)', () => {
     });
 
     // Find the component instance id directly from the join table using the draft target
-    const rowForDraft = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .where(targetColumn, draftTag.id)
-      .first();
+    const rowForDraft = (
+      await selectRows(strapi.db, joinTableName, { [targetColumn]: draftTag.id })
+    )[0];
 
     expect(rowForDraft).toBeDefined();
     const sourceId = rowForDraft[sourceColumn];
@@ -512,7 +512,7 @@ describe('Unidirectional join-table repair (components)', () => {
     const duplicate = { ...draftRow };
     delete (duplicate as any).id;
     duplicate[targetColumn] = publishedTag.id;
-    await strapi.db.connection(joinTableName).insert(duplicate);
+    await insertRows(strapi.db, joinTableName, duplicate);
 
     rows = await selectBySource(joinTableName, sourceColumn, sourceId);
 
@@ -551,10 +551,9 @@ describe('Unidirectional join-table repair (components)', () => {
     });
 
     // Identify the two component instances by selecting rows pointing to the draft tag
-    const draftRowsAll = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .where(targetColumn, draftTag.id);
+    const draftRowsAll = await selectRows(strapi.db, joinTableName, {
+      [targetColumn]: draftTag.id,
+    });
     expect(draftRowsAll.length).toBeGreaterThanOrEqual(2);
 
     // Take two distinct sources
@@ -572,7 +571,7 @@ describe('Unidirectional join-table repair (components)', () => {
       const dup = { ...baseRow } as any;
       delete dup.id;
       dup[targetColumn] = publishedTag.id;
-      await strapi.db.connection(joinTableName).insert(dup);
+      await insertRows(strapi.db, joinTableName, dup);
     }
 
     // Sanity: each selected source should now have both draft and published
@@ -628,11 +627,7 @@ describe('Unidirectional join-table repair (components)', () => {
     });
 
     // Identify the source component instance (row pointing to draftR)
-    const baseRow = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .where(targetColumn, draftR.id)
-      .first();
+    const baseRow = (await selectRows(strapi.db, joinTableName, { [targetColumn]: draftR.id }))[0];
     expect(baseRow).toBeDefined();
     const sourceId = baseRow[sourceColumn];
 
@@ -640,13 +635,13 @@ describe('Unidirectional join-table repair (components)', () => {
     const rowToS = { ...baseRow } as any;
     delete rowToS.id;
     rowToS[targetColumn] = draftS.id;
-    await strapi.db.connection(joinTableName).insert(rowToS);
+    await insertRows(strapi.db, joinTableName, rowToS);
 
     // Also add a published link for GTagS to simulate mixed states across different documents (still legitimate)
     const rowToSPublished = { ...baseRow } as any;
     delete rowToSPublished.id;
     rowToSPublished[targetColumn] = publishedS.id;
-    await strapi.db.connection(joinTableName).insert(rowToSPublished);
+    await insertRows(strapi.db, joinTableName, rowToSPublished);
 
     // Sanity: we now have at least 3 rows for the same source (R-draft, S-draft, S-published)
     let rows = await selectBySource(joinTableName, sourceColumn, sourceId);
@@ -656,7 +651,7 @@ describe('Unidirectional join-table repair (components)', () => {
     const rowToRPublished = { ...baseRow } as any;
     delete rowToRPublished.id;
     rowToRPublished[targetColumn] = publishedR.id;
-    await strapi.db.connection(joinTableName).insert(rowToRPublished);
+    await insertRows(strapi.db, joinTableName, rowToRPublished);
 
     rows = await selectBySource(joinTableName, sourceColumn, sourceId);
     // We should have at least: R-draft, R-published, S-draft, S-published
@@ -693,11 +688,9 @@ describe('Unidirectional join-table repair (components)', () => {
     });
 
     // Load the join row for this article->draftTag
-    const initial = await strapi.db
-      .connection(joinTableName)
-      .select('*')
-      .where(targetColumn, draftTag.id)
-      .first();
+    const initial = (
+      await selectRows(strapi.db, joinTableName, { [targetColumn]: draftTag.id })
+    )[0];
     expect(initial).toBeDefined();
     const sourceId = initial[sourceColumn];
 
@@ -705,7 +698,7 @@ describe('Unidirectional join-table repair (components)', () => {
     const dup = { ...initial } as any;
     delete dup.id;
     dup[targetColumn] = publishedTag.id;
-    await strapi.db.connection(joinTableName).insert(dup);
+    await insertRows(strapi.db, joinTableName, dup);
 
     // Sanity check
     let rows = await selectBySource(joinTableName, sourceColumn, sourceId);

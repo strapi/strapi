@@ -1,7 +1,7 @@
 import type { ID } from '../types';
 
 /**
- * MySQL/MariaDB inserts do not use RETURNING. Knex reports only the first
+ * MySQL/MariaDB inserts do not use RETURNING. the driver reports only the first
  * auto-increment id of a multi-row INSERT (`[insertId]`), while InnoDB assigns
  * the rest `auto_increment_increment` apart. Postgres and SQLite already
  * return one id per row.
@@ -41,11 +41,10 @@ const idsFromInsertResult = (
  * otherwise (Group Replication, Galera).
  */
 const readAutoIncrementStep = async (connection: {
-  raw: (sql: string) => Promise<unknown>;
+  execute: (sql: string) => Promise<{ rows: unknown[] }>;
 }): Promise<number> => {
   try {
-    const result = await connection.raw('SELECT @@auto_increment_increment AS step');
-    const rows = Array.isArray(result) ? result[0] : (result as { rows?: unknown }).rows;
+    const { rows } = await connection.execute('SELECT @@auto_increment_increment AS step');
     const step = Number(
       Array.isArray(rows) ? (rows[0] as { step?: unknown } | undefined)?.step : undefined
     );

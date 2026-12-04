@@ -1,9 +1,11 @@
-import type { Knex } from 'knex';
 import createDebug from 'debug';
 import type { Migration } from '../common';
 import type { Metadata } from '../../metadata';
 import { type Database } from '../..';
+import type { Transaction } from '../../connection';
 import { identifiers } from '../../utils/identifiers';
+import { sql } from '../../utils/sql';
+import * as ddl from '../../schema/ddl';
 
 const debug = createDebug('strapi::database::migration');
 
@@ -23,13 +25,13 @@ type IdentifierDiffs = {
 
 export const renameIdentifiersLongerThanMaxLength: Migration = {
   name: '5.0.0-rename-identifiers-longer-than-max-length',
-  async up(knex, db) {
+  async up(trx, db) {
     const md = db.metadata;
 
     const diffs = findDiffs(md);
     // migrate indexes before tables so we know to target the original tableName
     for (const indexDiff of diffs.indexes) {
-      await renameIndex(knex, db, indexDiff);
+      await renameIndex(trx, db, indexDiff);
     }
 
     // migrate columns before table names so we know to target the original tableName
@@ -37,28 +39,25 @@ export const renameIdentifiersLongerThanMaxLength: Migration = {
       const { full, short } = columnDiff;
       const tableName = full.tableName;
 
-      const hasTable = await knex.schema.hasTable(tableName);
+      const hasTable = await ddl.hasTable(db, tableName, trx);
 
       if (hasTable) {
-        // tablebuilder methods MUST be synchronous and so you cannot use async inside it, which is why we check the column here
-        const hasColumn = await knex.schema.hasColumn(tableName, full.columnName);
+        const hasColumn = await ddl.hasColumn(db, tableName, full.columnName, trx);
 
         if (hasColumn) {
-          await knex.schema.alterTable(tableName, async (table) => {
-            debug(`renaming column ${full.columnName} to ${short.columnName}`);
-            table.renameColumn(full.columnName, short.columnName);
-          });
+          debug(`renaming column ${full.columnName} to ${short.columnName}`);
+          await trx.execute(ddl.renameColumn(db, tableName, full.columnName, short.columnName));
         }
       }
     }
 
     // migrate table names
     for (const tableDiff of diffs.tables) {
-      const hasTable = await knex.schema.hasTable(tableDiff.full.tableName);
+      const hasTable = await ddl.hasTable(db, tableDiff.full.tableName, trx);
 
       if (hasTable) {
         debug(`renaming table ${tableDiff.full.tableName} to ${tableDiff.short.tableName}`);
-        await knex.schema.renameTable(tableDiff.full.tableName, tableDiff.short.tableName);
+        await trx.execute(ddl.renameTable(db, tableDiff.full.tableName, tableDiff.short.tableName));
       }
     }
   },
@@ -67,8 +66,8 @@ export const renameIdentifiersLongerThanMaxLength: Migration = {
   },
 };
 
-const renameIndex = async (knex: Knex, db: Database, diff: IndexDiff) => {
-  const client = db.config.connection.client;
+const renameIndex = async (trx: Transaction, db: Database, diff: IndexDiff) => {
+  const client = db.dialect.client;
   const short = diff.short;
   const full = diff.full;
 
@@ -83,36 +82,36 @@ const renameIndex = async (knex: Knex, db: Database, diff: IndexDiff) => {
     return;
   }
 
+  let statement;
+  if (client === 'mysql') {
+    statement = sql`ALTER TABLE ${db.table(full.tableName)} RENAME INDEX ${sql.identifier(
+      full.indexName
+    )} TO ${sql.identifier(short.indexName)}`;
+  } else if (client === 'postgres') {
+    const schema = db.getSchemaName();
+    const index = schema
+      ? sql`${sql.identifier(schema)}.${sql.identifier(full.indexName)}`
+      : sql.identifier(full.indexName);
+    statement = sql`ALTER INDEX ${index} RENAME TO ${sql.identifier(short.indexName)}`;
+  } else {
+    // SQLite doesn't support renaming, so rather than trying to drop/recreate we'll let db sync handle it
+    debug(`SQLite does not support index renaming, not renaming index ${full.indexName}`);
+    return;
+  }
+
   debug(`renaming index from ${full.indexName} to ${short.indexName}`);
 
   // If schema creation has never actually run before, none of these will exist, and they will throw an error
   // we have no way of running an "if exists" other than a per-dialect manual check, which we won't do
   // because even if it fails for some other reason, the schema sync will recreate them anyway
-  // Therefore, we wrap this in a nested transaction (considering we are running this migration in a transaction)
-  // so that we can suppress the error
+  // Therefore, we run it in a savepoint (the migration runs in a transaction) so that we can suppress the error
+  const savepoint = await trx.savepoint();
   try {
-    await knex.transaction(async (trx) => {
-      if (client === 'mysql' || client === 'mariadb') {
-        await knex
-          .raw('ALTER TABLE ?? RENAME INDEX ?? TO ??', [
-            full.tableName,
-            full.indexName,
-            short.indexName,
-          ])
-          .transacting(trx);
-      } else if (client === 'pg' || client === 'postgres') {
-        await knex
-          .raw('ALTER INDEX ?? RENAME TO ??', [full.indexName, short.indexName])
-          .transacting(trx);
-      } else if (['sqlite', 'sqlite3', 'better-sqlite3'].includes(client as any)) {
-        // SQLite doesn't support renaming, so rather than trying to drop/recreate we'll let db sync handle it
-        debug(`SQLite does not support index renaming, not renaming index ${full.indexName}`);
-      } else {
-        debug(`No db client name matches, not renaming index ${full.indexName}`);
-      }
-    });
+    await savepoint.execute(statement);
+    await savepoint.commit();
   } catch (err) {
-    debug(`error creating index: ${JSON.stringify(err)}`);
+    await savepoint.rollback();
+    debug(`error renaming index: ${JSON.stringify(err)}`);
   }
 };
 

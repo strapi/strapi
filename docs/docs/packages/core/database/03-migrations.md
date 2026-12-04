@@ -21,14 +21,14 @@ Every migration should follow this API
 ```ts
 export default {
   name: 'name-of-migration',
-  async up(knex: Knex, db: Database): void {},
-  async down(knex: Knex, db: Database): void {},
+  async up(trx: Transaction, db: Database): void {},
+  async down(trx: Transaction, db: Database): void {},
 };
 ```
 
 ## User migrations
 
-User migrations live in the application's `database/migrations` directory (or `<outDir>/database/migrations` when `database.settings.useTypescriptMigrations` is enabled, in which case the compiled output is discovered). They run before schema sync, inside a transaction, and receive `(knex, db)` where `db` is the `Database` instance. In `strapi develop`, the cluster primary recompiles the app before it forks the new worker on every reload, so a `.ts` migration written to the source directory (for example by the Content-Type Builder) is emitted to `<outDir>/database/migrations` and discovered on that same reload. `strapi build` does the same for production.
+User migrations live in the application's `database/migrations` directory (or `<outDir>/database/migrations` when `database.settings.useTypescriptMigrations` is enabled, in which case the compiled output is discovered). They run before schema sync, inside a transaction, and receive `(trx, db)`: `trx` is the `Transaction` (run statements with `trx.execute()`, see [Connection and SQL](./06-connection.md)) and `db` is the `Database` instance. A `.sql` file runs as is with `trx.execute()`. In `strapi develop`, the cluster primary recompiles the app before it forks the new worker on every reload, so a `.ts` migration written to the source directory (for example by the Content-Type Builder) is emitted to `<outDir>/database/migrations` and discovered on that same reload. `strapi build` does the same for production.
 
 ### File ordering
 
@@ -64,7 +64,7 @@ Some data outside the content tables refers to fields by name, for example the `
 Every generated file therefore ends with one logical step that carries the save's renames, composed per model from the first name to the last (`a -> tmp, b -> a, tmp -> b` becomes `{ a: 'b', b: 'a' }`):
 
 ```js
-await db.schema.applyAttributeRenames(knex, {
+await db.schema.applyAttributeRenames(trx, {
   renames: {
     'api::article.article': { title: 'heading' },
     'default.hero': { caption: 'label' },

@@ -13,18 +13,18 @@
  */
 import { createId } from '@paralleldrive/cuid2';
 import { snakeCase } from 'lodash';
-import type { Knex } from 'knex';
-
 import type { Migration } from '../common';
 import { createHeartbeatLogger, type HeartbeatLogger } from '../heartbeat';
 import type { Database } from '../..';
 import type { Meta } from '../../metadata';
+import type { Transaction } from '../../connection';
+import * as ddl from '../../schema/ddl';
+import { sql } from '../../utils/sql';
 
-function getBatchSize(trx: Knex, defaultSize: number = 1000): number {
-  const client = trx.client.config.client;
-  const isSQLite =
-    typeof client === 'string' && ['sqlite', 'sqlite3', 'better-sqlite3'].includes(client);
-  return isSQLite ? Math.min(defaultSize, 250) : defaultSize;
+const col = (name: string) => sql.identifier(name);
+
+function getBatchSize(db: Database, defaultSize: number = 1000): number {
+  return db.dialect.client === 'sqlite' ? Math.min(defaultSize, 250) : defaultSize;
 }
 
 // Union-find (disjoint-set) helpers used to cluster localization-linked rows in memory.
@@ -69,7 +69,7 @@ const union = (parent: Map<number, number>, a: number, b: number): void => {
 // pending ones — but only pending (NULL) rows are ever written.
 const migrateDocumentIdsWithLocalizations = async (
   db: Database,
-  knex: Knex,
+  trx: Transaction,
   meta: Meta,
   heartbeat: HeartbeatLogger
 ) => {
@@ -77,11 +77,14 @@ const migrateDocumentIdsWithLocalizations = async (
   const joinColumn = snakeCase(`${singularName}_id`);
   const inverseJoinColumn = snakeCase(`inv_${singularName}_id`);
   const joinTableName = snakeCase(`${meta.tableName}_localizations_links`);
-  const batchSize = getBatchSize(knex);
+  const batchSize = getBatchSize(db);
+  const table = db.table(meta.tableName);
 
   const pendingIds: number[] = (
-    await knex(meta.tableName).select('id').whereNull('document_id')
-  ).map((row: { id: number }) => row.id);
+    await trx.execute<{ id: number }>(
+      sql`select ${col('id')} from ${table} where ${col('document_id')} is null`
+    )
+  ).rows.map((row) => row.id);
 
   if (pendingIds.length === 0) {
     return;
@@ -96,10 +99,11 @@ const migrateDocumentIdsWithLocalizations = async (
   const links: Array<Record<string, number>> = [];
   for (let i = 0; i < pendingIds.length; i += batchSize) {
     const idChunk = pendingIds.slice(i, i + batchSize);
-    const chunkLinks = await knex(joinTableName)
-      .select(joinColumn, inverseJoinColumn)
-      .whereIn(joinColumn, idChunk)
-      .orWhereIn(inverseJoinColumn, idChunk);
+    const { rows: chunkLinks } = await trx.execute<Record<string, number>>(
+      sql`select ${col(joinColumn)}, ${col(inverseJoinColumn)} from ${db.table(
+        joinTableName
+      )} where ${col(joinColumn)} in ${idChunk} or ${col(inverseJoinColumn)} in ${idChunk}`
+    );
     links.push(...chunkLinks);
   }
 
@@ -117,9 +121,9 @@ const migrateDocumentIdsWithLocalizations = async (
   const neighborIdList = [...neighborIds];
   for (let i = 0; i < neighborIdList.length; i += batchSize) {
     const idChunk = neighborIdList.slice(i, i + batchSize);
-    const rows: Array<{ id: number; document_id: string | null }> = await knex(meta.tableName)
-      .select('id', 'document_id')
-      .whereIn('id', idChunk);
+    const { rows } = await trx.execute<{ id: number; document_id: string | null }>(
+      sql`select ${col('id')}, ${col('document_id')} from ${table} where ${col('id')} in ${idChunk}`
+    );
     for (const row of rows) {
       if (row.document_id) {
         existingDocumentIds.set(row.id, row.document_id);
@@ -190,7 +194,11 @@ const migrateDocumentIdsWithLocalizations = async (
     const slice = groupEntries.slice(i, i + batchSize);
     await Promise.all(
       slice.map(([documentId, ids]) =>
-        knex(meta.tableName).whereIn('id', ids).update({ document_id: documentId })
+        trx.execute(
+          sql`update ${table} set ${col('document_id')} = ${documentId} where ${col(
+            'id'
+          )} in ${ids}`
+        )
       )
     );
     processed += slice.reduce((sum, [, ids]) => sum + ids.length, 0);
@@ -205,20 +213,44 @@ const migrateDocumentIdsWithLocalizations = async (
 // Migrate document ids for tables that don't have localizations
 const migrationDocumentIds = async (
   db: Database,
-  knex: Knex,
+  trx: Transaction,
   meta: Meta,
   heartbeat: HeartbeatLogger
 ) => {
-  const batchSize = getBatchSize(knex);
-  const total = +(await knex(meta.tableName).count('* as recordsLeft').whereNull('document_id'))[0]
-    .recordsLeft;
+  const batchSize = getBatchSize(db);
+  const table = db.table(meta.tableName);
+  const total = Number(
+    (
+      await trx.execute<{ recordsLeft: number | string }>(
+        sql`select count(*) as ${col('recordsLeft')} from ${table} where ${col(
+          'document_id'
+        )} is null`
+      )
+    ).rows[0].recordsLeft
+  );
   let recordsLeft = total;
   while (recordsLeft > 0) {
     const currentBatchSize = recordsLeft < batchSize ? recordsLeft : batchSize;
     const updateRecords = (
-      await knex(meta.tableName).select('id').whereNull('document_id').limit(currentBatchSize)
-    ).map((item) => ({ id: item.id, document_id: createId() }));
-    await knex(meta.tableName).insert(updateRecords).onConflict('id').merge();
+      await trx.execute<{ id: number }>(
+        sql`select ${col('id')} from ${table} where ${col('document_id')} is null limit ${sql.raw(
+          String(Math.trunc(currentBatchSize))
+        )}`
+      )
+    ).rows.map((item) => ({ id: item.id, document_id: createId() }));
+    if (updateRecords.length === 0) {
+      break;
+    }
+    // one statement per batch: set each row's new id with a CASE on the primary key
+    const cases = sql.join(
+      updateRecords.map((record) => sql`when ${record.id} then ${record.document_id}`),
+      sql` `
+    );
+    await trx.execute(
+      sql`update ${table} set ${col('document_id')} = case ${col('id')} ${cases} end where ${col(
+        'id'
+      )} in ${updateRecords.map((record) => record.id)}`
+    );
     recordsLeft -= updateRecords.length;
     const processed = total - recordsLeft;
     heartbeat.tick(
@@ -237,48 +269,64 @@ const isDuplicateColumnError = (error: unknown): boolean => {
   return false;
 };
 
-const createDocumentIdColumn = async (knex: Knex, tableName: string) => {
+const createDocumentIdColumn = async (trx: Transaction, db: Database, tableName: string) => {
+  const addColumn = ddl.addColumn(db, tableName, { name: 'document_id', type: 'string' });
+
+  // MySQL commits DDL implicitly, which drops any savepoint: run the statement directly
+  if (db.dialect.client !== 'postgres') {
+    try {
+      await trx.execute(addColumn);
+    } catch (error) {
+      if (!isDuplicateColumnError(error)) {
+        throw error;
+      }
+    }
+    return;
+  }
+
+  // A failed statement aborts a postgres transaction: run it in a savepoint
+  const savepoint = await trx.savepoint();
   try {
-    await knex.schema.alterTable(tableName, (table) => {
-      table.string('document_id');
-    });
+    await savepoint.execute(addColumn);
+    await savepoint.commit();
   } catch (error) {
+    await savepoint.rollback();
     if (!isDuplicateColumnError(error)) {
       throw error;
     }
   }
 };
 
-const hasLocalizationsJoinTable = async (knex: Knex, tableName: string) => {
+const hasLocalizationsJoinTable = async (trx: Transaction, db: Database, tableName: string) => {
   const joinTableName = snakeCase(`${tableName}_localizations_links`);
-  return knex.schema.hasTable(joinTableName);
+  return ddl.hasTable(db, joinTableName, trx);
 };
 
 export const createdDocumentId: Migration = {
   name: '5.0.0-02-created-document-id',
-  async up(knex, db) {
+  async up(trx, db) {
     const heartbeat = createHeartbeatLogger((message) => {
       db.logger.info(message);
     });
 
     for (const meta of db.metadata.values()) {
-      const hasTable = await knex.schema.hasTable(meta.tableName);
+      const hasTable = await ddl.hasTable(db, meta.tableName, trx);
 
       if (!hasTable) {
         continue;
       }
 
       if ('documentId' in meta.attributes) {
-        const hasDocumentIdColumn = await knex.schema.hasColumn(meta.tableName, 'document_id');
+        const hasDocumentIdColumn = await ddl.hasColumn(db, meta.tableName, 'document_id', trx);
 
         if (!hasDocumentIdColumn) {
-          await createDocumentIdColumn(knex, meta.tableName);
+          await createDocumentIdColumn(trx, db, meta.tableName);
         }
 
-        if (await hasLocalizationsJoinTable(knex, meta.tableName)) {
-          await migrateDocumentIdsWithLocalizations(db, knex, meta, heartbeat);
+        if (await hasLocalizationsJoinTable(trx, db, meta.tableName)) {
+          await migrateDocumentIdsWithLocalizations(db, trx, meta, heartbeat);
         } else {
-          await migrationDocumentIds(db, knex, meta, heartbeat);
+          await migrationDocumentIds(db, trx, meta, heartbeat);
         }
       }
     }

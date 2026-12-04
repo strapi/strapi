@@ -1,5 +1,7 @@
-import type { Knex } from 'knex';
-
+import type { Database } from '../..';
+import type { Transaction } from '../../connection';
+import * as ddl from '../../schema/ddl';
+import { sql } from '../../utils/sql';
 import type { Migration } from '../common';
 
 /**
@@ -9,20 +11,20 @@ import type { Migration } from '../common';
  *
  * This function creates the `published_at` column if it doesn't exist.
  */
-const createPublishedAtColumn = async (db: Knex, tableName: string) => {
-  await db.schema.alterTable(tableName, (table) => {
-    table.string('published_at');
-  });
+const createPublishedAtColumn = async (trx: Transaction, db: Database, tableName: string) => {
+  await trx.execute(ddl.addColumn(db, tableName, { name: 'published_at', type: 'string' }));
 
   // Non DP content types should have their `published_at` column set to a date
-  await db(tableName).update({ published_at: new Date() });
+  await trx.execute(
+    sql`update ${db.table(tableName)} set ${sql.identifier('published_at')} = ${new Date()}`
+  );
 };
 
 export const createdPublishedAt: Migration = {
   name: '5.0.0-04-created-published-at',
-  async up(knex, db) {
+  async up(trx, db) {
     for (const meta of db.metadata.values()) {
-      const hasTable = await knex.schema.hasTable(meta.tableName);
+      const hasTable = await ddl.hasTable(db, meta.tableName, trx);
 
       if (!hasTable) {
         continue;
@@ -36,10 +38,10 @@ export const createdPublishedAt: Migration = {
       }
 
       // Create publishedAt column if it doesn't exist
-      const hasPublishedAtColumn = await knex.schema.hasColumn(meta.tableName, 'published_at');
+      const hasPublishedAtColumn = await ddl.hasColumn(db, meta.tableName, 'published_at', trx);
 
       if (meta.attributes.publishedAt && !hasPublishedAtColumn) {
-        await createPublishedAtColumn(knex, meta.tableName);
+        await createPublishedAtColumn(trx, db, meta.tableName);
       }
     }
   },

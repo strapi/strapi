@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import type { Database } from '../..';
 import type { Attribute, MorphRelationalAttribute } from '../../types';
 
@@ -37,7 +38,7 @@ const filterMorphRelationalAttributes = (
  *
  * Note: This function does not check for orphaned IDs, only orphaned morph types.
  *
- * @param db - The database object containing metadata and a Knex connection.
+ * @param db - The database object containing metadata and a connection.
  * @param options.pivot - The name of the column in the join table representing the morph type.
  */
 export const removeOrphanMorphType = async (
@@ -54,7 +55,10 @@ export const removeOrphanMorphType = async (
       const joinTableName = attribute.joinTable.name;
 
       // Query distinct morph types from the join table
-      const morphTypes = await db.connection(joinTableName).distinct(pivot).pluck(pivot);
+      const { rows } = await db.execute<Record<string, string>>(
+        sql`select distinct ${sql.identifier(pivot)} from ${db.table(joinTableName)}`
+      );
+      const morphTypes = rows.map((row) => row[pivot]);
 
       for (const morphType of morphTypes) {
         // Check if metadata for the morph type exists
@@ -74,7 +78,9 @@ export const removeOrphanMorphType = async (
             `Removing invalid morph type "${morphType}" from table "${joinTableName}".`
           );
           try {
-            await db.connection(joinTableName).where(pivot, morphType).del();
+            await db.execute(
+              sql`delete from ${db.table(joinTableName)} where ${sql.identifier(pivot)} = ${morphType}`
+            );
           } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             db.logger.error(

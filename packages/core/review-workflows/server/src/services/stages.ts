@@ -295,14 +295,14 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
       // Update the `updated_at` field of the entity, so that the `status` is not considered `Modified`
       // NOTE: `updatedAt` is a protected attribute that can not be modified directly from the query layer
-      //        hence the knex query builder is used here.
-      const { tableName } = strapi.db.metadata.get(model);
+      //        hence the query builder, which writes columns as given, is used here.
       await strapi.db
-        .connection(tableName)
-        .where({ id: entityToUpdate.id })
+        .queryBuilder(model)
         .update({
           updated_at: new Date(entityToUpdate.updatedAt),
-        });
+        })
+        .where({ id: entityToUpdate.id })
+        .execute();
 
       metrics.sendDidChangeEntryStage();
 
@@ -315,7 +315,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
      *  - If fromStageId is null, all entities without a stage will be assigned the new stage
      *  - If fromStageId is a number, all entities with that stage will be assigned the new stage
      *
-     * For performance reasons we use knex queries directly.
+     * For performance reasons we use SQL queries on the join table directly.
      *
      * @param {string} contentTypeUID
      * @param {number | undefined | null} fromStageId
@@ -338,31 +338,41 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         // Update all already existing links to the new stage
         if (fromStageId === undefined) {
           return strapi.db
-            .getConnection()
-            .from(joinTable.name)
+            .queryBuilder(joinTable.name)
             .update({ [invJoinColumn]: toStageId })
-            .transacting(trx);
+            .transacting(trx)
+            .execute();
         }
 
-        // Update all links from the specified stage to the new stage
-        const selectStatement = strapi.db
-          .getConnection()
-          .select({ [joinColumn]: 't1.id', [invJoinColumn]: toStageId })
-          .from(`${tableName} as t1`)
-          .leftJoin(`${joinTable.name} as t2`, `t1.id`, `t2.${joinColumn}`)
-          .where(`t2.${invJoinColumn}`, fromStageId)
-          .toSQL();
+        const { raw } = strapi.db.queryBuilder(joinTable.name);
+        const joinTableName = strapi.db.table(joinTable.name);
 
-        // Insert rows for all entries of the content type that have the specified stage
-        return strapi.db
-          .getConnection(joinTable.name)
-          .insert(
-            strapi.db.connection.raw(
-              `(${joinColumn}, ${invJoinColumn})  ${selectStatement.sql}`,
-              selectStatement.bindings
-            )
+        const hasFromStage =
+          fromStageId === null
+            ? raw('?? is null', [`t2.${invJoinColumn}`])
+            : raw('?? = ?', [`t2.${invJoinColumn}`, fromStageId]);
+
+        // Insert rows for all entries of the content type that have the specified stage.
+        // `strapi.db.execute` runs in the transaction of the current context.
+        return strapi.db.execute(
+          raw(
+            'insert into ?? (??, ??) select ??, ? from ?? as ?? left join ?? as ?? on ?? = ?? where ?',
+            [
+              joinTableName,
+              joinColumn,
+              invJoinColumn,
+              't1.id',
+              toStageId,
+              strapi.db.table(tableName),
+              't1',
+              joinTableName,
+              't2',
+              't1.id',
+              `t2.${joinColumn}`,
+              hasFromStage,
+            ]
           )
-          .transacting(trx);
+        );
       });
     },
 
@@ -381,7 +391,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
       // Delete all stage links for the content type
       return strapi.db.transaction(async ({ trx }) =>
-        strapi.db.getConnection().from(joinTable.name).delete().transacting(trx)
+        strapi.db.queryBuilder(joinTable.name).delete().transacting(trx).execute()
       );
     },
   };

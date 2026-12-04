@@ -2,7 +2,10 @@ import path from 'path';
 import os from 'os';
 
 import fse from 'fs-extra';
-import knex from 'knex';
+
+import { Database } from '../..';
+import type { Transaction } from '../../connection';
+import { createTestSql } from '../../__tests__/sql.test.utils';
 
 import { createUserMigrationProvider } from '../users';
 import { createInternalMigrationProvider } from '../internal';
@@ -13,13 +16,7 @@ jest.mock('../internal-migrations', () => ({
   internalMigrations: [],
 }));
 
-const createTestDatabase = (options?: { runMigrations?: boolean; migrationsDir?: string }) => {
-  const sqlite = knex({
-    client: 'better-sqlite3',
-    connection: { filename: ':memory:' },
-    useNullAsDefault: true,
-  });
-
+const createTestDatabase = (options: { runMigrations?: boolean; migrationsDir: string }) => {
   const logger = {
     info: jest.fn(),
     warn: jest.fn(),
@@ -27,37 +24,33 @@ const createTestDatabase = (options?: { runMigrations?: boolean; migrationsDir?:
     debug: jest.fn(),
   };
 
-  const db = {
-    getSchemaConnection: () => sqlite.schema,
-    getConnection: (tableName?: string) => (tableName ? sqlite(tableName) : sqlite),
-    transaction: (fn: (params: { trx: knex.Knex.Transaction }) => Promise<void>) =>
-      sqlite.transaction((trx) => fn({ trx })),
-    runInPhase: (_phase: string, fn: () => Promise<unknown>) => fn(),
-    logger,
-    config: {
-      settings: {
-        runMigrations: options?.runMigrations ?? true,
-        migrations: {
-          dir: options?.migrationsDir ?? '',
-        },
+  const db = new Database({
+    connection: {
+      client: 'sqlite',
+      connection: { filename: ':memory:' },
+    },
+    settings: {
+      runMigrations: options.runMigrations ?? true,
+      migrations: {
+        dir: options.migrationsDir,
       },
     },
-  };
+    logger,
+  });
 
-  return { db: db as any, sqlite, logger };
+  return { db, sqlite: createTestSql(db), logger };
 };
 
+/** A user migration file, run with the migration transaction as its first argument */
 const writeJsMigration = async (dir: string, filename: string, tableName: string) => {
   await fse.writeFile(
     path.join(dir, filename),
     `module.exports = {
-      async up(knex) {
-        await knex.schema.createTable('${tableName}', (table) => {
-          table.increments('id');
-        });
+      async up(trx) {
+        await trx.execute('CREATE TABLE "${tableName}" ("id" integer PRIMARY KEY AUTOINCREMENT)');
       },
-      async down(knex) {
-        await knex.schema.dropTable('${tableName}');
+      async down(trx) {
+        await trx.execute('DROP TABLE "${tableName}"');
       },
     };`
   );
@@ -87,17 +80,21 @@ describe('migration providers', () => {
       await expect(provider.shouldRun()).resolves.toBe(true);
 
       await provider.up();
-      expect(await sqlite.schema.hasTable('widgets')).toBe(true);
-      expect(await sqlite('strapi_migrations').select('name')).toEqual([{ name: '001-create.js' }]);
+      expect(await sqlite.hasTable('widgets')).toBe(true);
+      expect(await sqlite.select('strapi_migrations', ['name'])).toEqual([
+        { name: '001-create.js' },
+      ]);
 
       await provider.up();
-      expect(await sqlite('strapi_migrations').select('name')).toEqual([{ name: '001-create.js' }]);
+      expect(await sqlite.select('strapi_migrations', ['name'])).toEqual([
+        { name: '001-create.js' },
+      ]);
 
       await provider.down();
-      expect(await sqlite.schema.hasTable('widgets')).toBe(false);
-      expect(await sqlite('strapi_migrations').select('name')).toEqual([]);
+      expect(await sqlite.hasTable('widgets')).toBe(false);
+      expect(await sqlite.select('strapi_migrations', ['name'])).toEqual([]);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('runs multiple user migrations in alphabetical filename order', async () => {
@@ -109,14 +106,14 @@ describe('migration providers', () => {
 
       await provider.up();
 
-      expect(await sqlite.schema.hasTable('first_table')).toBe(true);
-      expect(await sqlite.schema.hasTable('second_table')).toBe(true);
-      expect(await sqlite('strapi_migrations').orderBy('id').select('name')).toEqual([
+      expect(await sqlite.hasTable('first_table')).toBe(true);
+      expect(await sqlite.hasTable('second_table')).toBe(true);
+      expect(await sqlite.select('strapi_migrations', ['name'], {}, 'id')).toEqual([
         { name: '001-first.js' },
         { name: '002-second.js' },
       ]);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('skips user migrations already recorded in strapi_migrations', async () => {
@@ -132,10 +129,12 @@ describe('migration providers', () => {
       await expect(provider.shouldRun()).resolves.toBe(false);
       await provider.up();
 
-      expect(await sqlite.schema.hasTable('widgets')).toBe(false);
-      expect(await sqlite('strapi_migrations').select('name')).toEqual([{ name: '001-create.js' }]);
+      expect(await sqlite.hasTable('widgets')).toBe(false);
+      expect(await sqlite.select('strapi_migrations', ['name'])).toEqual([
+        { name: '001-create.js' },
+      ]);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('runs only pending user migrations when some are already logged', async () => {
@@ -152,14 +151,14 @@ describe('migration providers', () => {
       await expect(provider.shouldRun()).resolves.toBe(true);
       await provider.up();
 
-      expect(await sqlite.schema.hasTable('first_table')).toBe(false);
-      expect(await sqlite.schema.hasTable('second_table')).toBe(true);
-      expect(await sqlite('strapi_migrations').orderBy('name').select('name')).toEqual([
+      expect(await sqlite.hasTable('first_table')).toBe(false);
+      expect(await sqlite.hasTable('second_table')).toBe(true);
+      expect(await sqlite.select('strapi_migrations', ['name'], {}, 'name')).toEqual([
         { name: '001-first.js' },
         { name: '002-second.js' },
       ]);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('applies sql migrations and records the filename', async () => {
@@ -173,20 +172,20 @@ describe('migration providers', () => {
 
       await provider.up();
 
-      expect(await sqlite.schema.hasTable('notes')).toBe(true);
-      expect(await sqlite('strapi_migrations').select('name')).toEqual([{ name: '001-notes.sql' }]);
+      expect(await sqlite.hasTable('notes')).toBe(true);
+      expect(await sqlite.select('strapi_migrations', ['name'])).toEqual([
+        { name: '001-notes.sql' },
+      ]);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('does not log a failed user migration and does not continue to later ones', async () => {
       await fse.writeFile(
         path.join(tempDir, '001-ok.js'),
         `module.exports = {
-          async up(knex) {
-            await knex.schema.createTable('ok_table', (table) => {
-              table.increments('id');
-            });
+          async up(trx) {
+            await trx.execute('CREATE TABLE "ok_table" ("id" integer PRIMARY KEY AUTOINCREMENT)');
           },
           async down() { /* noop */ },
         };`
@@ -207,35 +206,33 @@ describe('migration providers', () => {
 
       await expect(provider.up()).rejects.toThrow('intentional failure');
 
-      expect(await sqlite.schema.hasTable('ok_table')).toBe(true);
-      expect(await sqlite.schema.hasTable('skip_table')).toBe(false);
-      expect(await sqlite('strapi_migrations').select('name')).toEqual([{ name: '001-ok.js' }]);
+      expect(await sqlite.hasTable('ok_table')).toBe(true);
+      expect(await sqlite.hasTable('skip_table')).toBe(false);
+      expect(await sqlite.select('strapi_migrations', ['name'])).toEqual([{ name: '001-ok.js' }]);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
   });
 
   describe('createInternalMigrationProvider', () => {
     it('runs registered migrations through the internal storage table', async () => {
-      const { db, sqlite, logger } = createTestDatabase();
+      const { db, sqlite, logger } = createTestDatabase({ migrationsDir: tempDir });
       const provider = createInternalMigrationProvider(db);
 
       await provider.register({
         name: 'test-internal',
-        async up(knex) {
-          await knex.schema.createTable('internal_only', (table) => {
-            table.increments('id');
-          });
+        async up(trx) {
+          await createTestSql(db, trx).createTable('internal_only', ['id']);
         },
-        async down(knex) {
-          await knex.schema.dropTable('internal_only');
+        async down(trx) {
+          await createTestSql(db, trx).dropTable('internal_only');
         },
       });
 
       await expect(provider.shouldRun()).resolves.toBe(true);
       await provider.up();
-      expect(await sqlite.schema.hasTable('internal_only')).toBe(true);
-      expect(await sqlite('strapi_migrations_internal').select('name')).toEqual([
+      expect(await sqlite.hasTable('internal_only')).toBe(true);
+      expect(await sqlite.select('strapi_migrations_internal', ['name'])).toEqual([
         { name: 'test-internal' },
       ]);
       expect(logger.info).toHaveBeenCalledWith(
@@ -254,15 +251,13 @@ describe('migration providers', () => {
       );
       expect(logger.debug).not.toHaveBeenCalled();
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('skips registered internal migrations already recorded in storage', async () => {
-      const { db, sqlite, logger } = createTestDatabase();
-      const up = jest.fn(async (knex: knex.Knex) => {
-        await knex.schema.createTable('should_not_exist', (table) => {
-          table.increments('id');
-        });
+      const { db, sqlite, logger } = createTestDatabase({ migrationsDir: tempDir });
+      const up = jest.fn(async (trx: Transaction) => {
+        await createTestSql(db, trx).createTable('should_not_exist', ['id']);
       });
 
       const storage = createStorage({ db, tableName: 'strapi_migrations_internal' });
@@ -282,18 +277,18 @@ describe('migration providers', () => {
       await provider.up();
 
       expect(up).not.toHaveBeenCalled();
-      expect(await sqlite.schema.hasTable('should_not_exist')).toBe(false);
-      expect(await sqlite('strapi_migrations_internal').select('name')).toEqual([
+      expect(await sqlite.hasTable('should_not_exist')).toBe(false);
+      expect(await sqlite.select('strapi_migrations_internal', ['name'])).toEqual([
         { name: 'already-applied' },
       ]);
       expect(logger.info).not.toHaveBeenCalled();
       expect(logger.debug).not.toHaveBeenCalled();
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('runs registered migrations in registration order and only pending ones', async () => {
-      const { db, sqlite } = createTestDatabase();
+      const { db, sqlite } = createTestDatabase({ migrationsDir: tempDir });
       const provider = createInternalMigrationProvider(db);
       const order: string[] = [];
 
@@ -324,12 +319,12 @@ describe('migration providers', () => {
       await provider.up();
 
       expect(order).toEqual(['b']);
-      expect(await sqlite('strapi_migrations_internal').orderBy('name').select('name')).toEqual([
+      expect(await sqlite.select('strapi_migrations_internal', ['name'], {}, 'name')).toEqual([
         { name: 'internal-a' },
         { name: 'internal-b' },
       ]);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
   });
 
@@ -342,27 +337,26 @@ describe('migration providers', () => {
 
       await provider.providers.internal.register({
         name: 'after-user',
-        async up(knex) {
-          const hasUserTable = await knex.schema.hasTable('user_table');
+        async up(trx) {
+          const trxSql = createTestSql(db, trx);
+          const hasUserTable = await trxSql.hasTable('user_table');
           if (!hasUserTable) {
             throw new Error('internal migration ran before user migration');
           }
 
-          await knex.schema.createTable('internal_table', (table) => {
-            table.increments('id');
-          });
+          await trxSql.createTable('internal_table', ['id']);
         },
-        async down(knex) {
-          await knex.schema.dropTable('internal_table');
+        async down(trx) {
+          await createTestSql(db, trx).dropTable('internal_table');
         },
       });
 
       await provider.up();
 
-      expect(await sqlite.schema.hasTable('user_table')).toBe(true);
-      expect(await sqlite.schema.hasTable('internal_table')).toBe(true);
+      expect(await sqlite.hasTable('user_table')).toBe(true);
+      expect(await sqlite.hasTable('internal_table')).toBe(true);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('shouldRun is false when user and internal providers have nothing pending', async () => {
@@ -372,14 +366,14 @@ describe('migration providers', () => {
       await expect(provider.shouldRun()).resolves.toBe(false);
       await provider.up();
 
-      expect(await sqlite.schema.hasTable('strapi_migrations')).toBe(true);
-      expect(await sqlite.schema.hasTable('strapi_migrations_internal')).toBe(true);
+      expect(await sqlite.hasTable('strapi_migrations')).toBe(true);
+      expect(await sqlite.hasTable('strapi_migrations_internal')).toBe(true);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
 
     it('exposes createFileBuilder and forwards down to pending providers', async () => {
-      const { db, sqlite } = createTestDatabase({ migrationsDir: tempDir });
+      const { db } = createTestDatabase({ migrationsDir: tempDir });
       const provider = createMigrationsProvider(db);
 
       expect(provider.createFileBuilder().hasChanges()).toBe(false);
@@ -390,7 +384,7 @@ describe('migration providers', () => {
       await provider.down();
       expect(internalDown).toHaveBeenCalledTimes(1);
 
-      await sqlite.destroy();
+      await db.destroy();
     });
   });
 });

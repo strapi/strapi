@@ -7,10 +7,12 @@
  * ownership lookup the dominant cost of a publish. This suite checks the outcome for every kind of
  * owner, and that the number of lookup queries depends on the schema, not on the amount of content.
  */
+import { sql } from '@strapi/database';
 import type { Core } from '@strapi/types';
 
 const { createTestBuilder } = require('api-tests/builder');
 const { createStrapiInstance } = require('api-tests/strapi');
+const { selectRows, insertRows } = require('../../../../utils/table-rows');
 
 let strapi: Core.Strapi;
 const builder = createTestBuilder();
@@ -122,7 +124,12 @@ const getLinkJoinTable = () => {
 
 const getLinksTargeting = async (targetId: number) => {
   const { name, linkColumn, targetColumn } = getLinkJoinTable();
-  const rows = await strapi.db.connection(name).select(linkColumn).where(targetColumn, targetId);
+  const rows = await selectRows(
+    strapi.db,
+    name,
+    { [targetColumn]: targetId },
+    { columns: [linkColumn] }
+  );
   return rows.map((row) => row[linkColumn]).sort((a, b) => a - b);
 };
 
@@ -133,15 +140,17 @@ const getLinksTargeting = async (targetId: number) => {
  */
 const pointLinkOnlyAt = async (linkId: number, targetId: number) => {
   const { name, linkColumn, targetColumn } = getLinkJoinTable();
-  const rows = await strapi.db.connection(name).select('*').where(linkColumn, linkId);
+  const rows = await selectRows(strapi.db, name, { [linkColumn]: linkId });
 
   if (rows.length === 0) {
     throw new Error(`no link rows for ${linkId}`);
   }
 
-  await strapi.db.connection(name).where(linkColumn, linkId).whereNot(targetColumn, targetId).del();
+  await strapi.db.execute(
+    sql`delete from ${strapi.db.table(name)} where ${sql.identifier(linkColumn)} = ${linkId} and ${sql.identifier(targetColumn)} <> ${targetId}`
+  );
 
-  const remaining = await strapi.db.connection(name).select('*').where(linkColumn, linkId);
+  const remaining = await selectRows(strapi.db, name, { [linkColumn]: linkId });
 
   if (remaining.length === 1 && remaining[0][targetColumn] === targetId) {
     return;
@@ -153,7 +162,7 @@ const pointLinkOnlyAt = async (linkId: number, targetId: number) => {
 
   const template = { ...rows[0] };
   delete template.id;
-  await strapi.db.connection(name).insert({ ...template, [targetColumn]: targetId });
+  await insertRows(strapi.db, name, { ...template, [targetColumn]: targetId });
 };
 
 const getTargetVersions = async () => {

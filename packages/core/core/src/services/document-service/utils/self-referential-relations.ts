@@ -1,6 +1,19 @@
 import { keyBy, omit } from 'lodash';
 import type { Data, UID } from '@strapi/types';
-import type { Database, JoinTable } from '@strapi/database';
+import { sql } from '@strapi/database';
+import type { JoinTable, Transaction } from '@strapi/database';
+
+import {
+  and,
+  assignments,
+  batchInsert,
+  column,
+  equals,
+  isIn,
+  isNotIn,
+  selectRows,
+  type Row,
+} from '../../../utils/sql';
 
 interface VersionEntry {
   id: Data.ID;
@@ -17,14 +30,12 @@ interface RelationData {
 }
 
 type TargetStatus = 'draft' | 'published';
-type DatabaseQueryBuilder = ReturnType<Database['getConnection']>;
-type DatabaseTransaction = Parameters<DatabaseQueryBuilder['transacting']>[0];
 
 const entryKey = (entry: { document_id: unknown; locale: unknown }) =>
   `${String(entry.document_id)}:${String(entry.locale)}`;
 
 const getCounterparts = async (
-  trx: DatabaseTransaction,
+  trx: Transaction,
   tableName: string,
   idsToResolve: unknown[],
   status: TargetStatus
@@ -35,50 +46,42 @@ const getCounterparts = async (
     return {};
   }
 
-  const drafts = await strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereIn('id', ids)
-    .transacting(trx);
+  const selectEntries = sql`select ${column('id')}, ${column('document_id')}, ${column(
+    'locale'
+  )} from ${strapi.db.table(tableName)}`;
+
+  const drafts = await selectRows<{ id: Data.ID; document_id: unknown; locale: unknown }>(
+    trx,
+    sql`${selectEntries} where ${isIn('id', ids)}`
+  );
 
   if (drafts.length === 0) {
     return {};
   }
 
-  const documentIds = [
-    ...new Set(drafts.map((entry: { document_id: Data.ID }) => entry.document_id)),
-  ];
+  const documentIds = [...new Set(drafts.map((entry) => entry.document_id))];
 
-  const counterpartsQuery = strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereIn('document_id', documentIds)
-    .transacting(trx);
-
-  const counterparts =
+  const publishedAtCondition =
     status === 'published'
-      ? await counterpartsQuery.whereNotNull('published_at')
-      : await counterpartsQuery.whereNull('published_at');
+      ? sql`${column('published_at')} is not null`
+      : sql`${column('published_at')} is null`;
+
+  const counterparts = await selectRows<{ id: Data.ID; document_id: unknown; locale: unknown }>(
+    trx,
+    sql`${selectEntries} where ${and(isIn('document_id', documentIds), publishedAtCondition)}`
+  );
 
   const counterpartByDocument = keyBy(counterparts, entryKey);
 
-  return drafts.reduce(
-    (
-      acc: Record<string, Data.ID>,
-      draft: { id: Data.ID; document_id: unknown; locale: unknown }
-    ) => {
-      const counterpart = counterpartByDocument[entryKey(draft)];
+  return drafts.reduce((acc: Record<string, Data.ID>, draft) => {
+    const counterpart = counterpartByDocument[entryKey(draft)];
 
-      if (counterpart) {
-        acc[String(draft.id)] = counterpart.id;
-      }
+    if (counterpart) {
+      acc[String(draft.id)] = counterpart.id;
+    }
 
-      return acc;
-    },
-    {}
-  );
+    return acc;
+  }, {});
 };
 
 /**
@@ -134,13 +137,14 @@ const load = async (
       // Load relations where both source and target are among the entries being processed.
       // These are the self-referential relations that would be lost during the
       // delete-and-recreate cycle.
-      const selfRelations = await strapi.db
-        .getConnection()
-        .select('*')
-        .from(joinTable.name)
-        .whereIn(sourceColumnName, sourceIds)
-        .whereIn(targetColumnName, sourceIds)
-        .transacting(trx);
+      const selectJoinRows = sql`select * from ${strapi.db.table(joinTable.name)}`;
+      const selfRelations = await selectRows(
+        trx,
+        sql`${selectJoinRows} where ${and(
+          isIn(sourceColumnName, sourceIds),
+          isIn(targetColumnName, sourceIds)
+        )}`
+      );
 
       if (selfRelations.length > 0) {
         updates.push({
@@ -156,20 +160,20 @@ const load = async (
       // restoring stale old rows that were removed from the copied state.
       // One transaction is one connection. Overlapping selects on it make
       // node-postgres warn, and pg 9 rejects the second query.
-      const sourceDraftRelations = await strapi.db
-        .getConnection()
-        .select('*')
-        .from(joinTable.name)
-        .whereIn(sourceColumnName, sourceIds)
-        .whereNotIn(targetColumnName, sourceIds)
-        .transacting(trx);
-      const targetDraftRelations = await strapi.db
-        .getConnection()
-        .select('*')
-        .from(joinTable.name)
-        .whereIn(targetColumnName, sourceIds)
-        .whereNotIn(sourceColumnName, sourceIds)
-        .transacting(trx);
+      const sourceDraftRelations = await selectRows(
+        trx,
+        sql`${selectJoinRows} where ${and(
+          isIn(sourceColumnName, sourceIds),
+          isNotIn(targetColumnName, sourceIds)
+        )}`
+      );
+      const targetDraftRelations = await selectRows(
+        trx,
+        sql`${selectJoinRows} where ${and(
+          isIn(targetColumnName, sourceIds),
+          isNotIn(sourceColumnName, sourceIds)
+        )}`
+      );
 
       const targetCounterparts = await getCounterparts(
         trx,
@@ -301,11 +305,14 @@ const sync = async (
       // Relation writes may have already recreated the remapped pair. In that case restore
       // the saved join-row metadata (notably order columns) instead of inserting a duplicate.
       const newSourceIds = [...new Set(deduped.map((r) => String(r[sourceColumn])))];
-      const existingRows = await trx(joinTable.name)
-        .whereIn(sourceColumn, newSourceIds)
-        .select(sourceColumn, targetColumn);
+      const existingRows = await selectRows(
+        trx,
+        sql`select ${column(sourceColumn)}, ${column(targetColumn)} from ${strapi.db.table(
+          joinTable.name
+        )} where ${isIn(sourceColumn, newSourceIds)}`
+      );
 
-      const existingSet = new Set(existingRows.map((r: Record<string, unknown>) => pairKey(r)));
+      const existingSet = new Set(existingRows.map((r: Row) => pairKey(r)));
       const toUpdate = deduped.filter((r) => existingSet.has(pairKey(r)));
       const toInsert = deduped.filter((r) => !existingSet.has(pairKey(r)));
 
@@ -323,13 +330,15 @@ const sync = async (
           continue;
         }
 
-        await trx(joinTable.name)
-          .where({ [sourceColumn]: sourceId, [targetColumn]: targetId })
-          .update(dataToRestore);
+        await trx.execute(
+          sql`update ${strapi.db.table(joinTable.name)} set ${assignments(
+            dataToRestore
+          )} where ${equals({ [sourceColumn]: sourceId, [targetColumn]: targetId })}`
+        );
       }
 
       if (toInsert.length > 0) {
-        await trx.batchInsert(joinTable.name, toInsert as any[], batchSize);
+        await batchInsert(strapi.db, trx, joinTable.name, toInsert, batchSize);
       }
     }
   });

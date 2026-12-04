@@ -4,6 +4,8 @@ import { createTestBuilder } from 'api-tests/builder';
 import { createStrapiInstance } from 'api-tests/strapi';
 import type { Core } from '@strapi/types';
 
+const { selectRows, insertRows, deleteRows } = require('../../utils/table-rows');
+
 const CREATE = 'plugin::content-manager.explorer.create';
 const READ = 'plugin::content-manager.explorer.read';
 const UPDATE = 'plugin::content-manager.explorer.update';
@@ -76,7 +78,7 @@ const getRoleTables = (strapi: Core.Strapi) => {
 
 const findRolePermissionIds = async (strapi: Core.Strapi) => {
   const tables = getRoleTables(strapi);
-  const links: Row[] = await strapi.db.connection(tables.permissionRoleLinks).select();
+  const links: Row[] = await selectRows(strapi.db, tables.permissionRoleLinks);
 
   return links.map((link) => link[tables.permissionColumn] as number);
 };
@@ -87,13 +89,12 @@ const findRolePermissionIds = async (strapi: Core.Strapi) => {
  */
 const deleteAllRoles = async (strapi: Core.Strapi) => {
   const tables = getRoleTables(strapi);
-  const knex = strapi.db.connection;
   const permissionIds = await findRolePermissionIds(strapi);
 
-  await knex(tables.permissionRoleLinks).del();
-  await knex(tables.userRoleLinks).del();
-  await knex(tables.permissions).whereIn('id', permissionIds).del();
-  await knex(tables.roles).del();
+  await deleteRows(strapi.db, tables.permissionRoleLinks);
+  await deleteRows(strapi.db, tables.userRoleLinks);
+  await deleteRows(strapi.db, tables.permissions, { id: permissionIds });
+  await deleteRows(strapi.db, tables.roles);
 };
 
 /**
@@ -102,13 +103,13 @@ const deleteAllRoles = async (strapi: Core.Strapi) => {
  */
 const snapshotRoles = async (strapi: Core.Strapi): Promise<RolesSnapshot> => {
   const tables = getRoleTables(strapi);
-  const knex = strapi.db.connection;
-
   return {
-    roles: await knex(tables.roles).select(),
-    permissions: await knex(tables.permissions).whereIn('id', await findRolePermissionIds(strapi)),
-    permissionRoleLinks: await knex(tables.permissionRoleLinks).select(),
-    userRoleLinks: await knex(tables.userRoleLinks).select(),
+    roles: await selectRows(strapi.db, tables.roles),
+    permissions: await selectRows(strapi.db, tables.permissions, {
+      id: await findRolePermissionIds(strapi),
+    }),
+    permissionRoleLinks: await selectRows(strapi.db, tables.permissionRoleLinks),
+    userRoleLinks: await selectRows(strapi.db, tables.userRoleLinks),
   };
 };
 
@@ -125,12 +126,15 @@ const toInsertableRow = (row: Row): Row =>
 
 const restoreRoles = async (strapi: Core.Strapi, snapshot: RolesSnapshot) => {
   const tables = getRoleTables(strapi);
-  const knex = strapi.db.connection;
 
   await deleteAllRoles(strapi);
 
-  const insert = (table: string, rows: Row[]) =>
-    knex.batchInsert<Row>(table, rows.map(toInsertableRow), 100);
+  const insert = async (table: string, rows: Row[]) => {
+    const insertable = rows.map(toInsertableRow);
+    for (let i = 0; i < insertable.length; i += 100) {
+      await insertRows(strapi.db, table, insertable.slice(i, i + 100));
+    }
+  };
 
   await insert(tables.roles, snapshot.roles);
   await insert(tables.permissions, snapshot.permissions);

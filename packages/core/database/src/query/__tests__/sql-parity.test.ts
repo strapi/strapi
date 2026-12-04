@@ -1,10 +1,8 @@
-import knex from 'knex';
-import type { Knex } from 'knex';
-import { createEntityManager } from '../../entity-manager';
-import { createMetadata } from '../../metadata';
-import { createScopeRegistry } from '../scopes';
+import os from 'node:os';
+
+import { Database } from '../..';
 import { metadataToSchema } from '../../schema/schema';
-import type { Database } from '../..';
+import { createTestSql } from '../../__tests__/sql.test.utils';
 import type { Model } from '../../types';
 
 // A change to these snapshots is a change to the SQL that Strapi sends to the database
@@ -49,81 +47,80 @@ const models = [
   },
 ];
 
-const setup = async (connection: Knex) => {
-  // Model requires the morph joinTable, which createMetadata adds
-  const metadata = createMetadata(models as unknown as Model[]);
+type Statement = { sql: string; bindings: unknown[] };
+
+/** The connection logs each statement as `<sql> <JSON bindings>` */
+const parseStatement = (message: string): Statement => {
+  for (let at = message.lastIndexOf(' ['); at >= 0; at = message.lastIndexOf(' [', at - 1)) {
+    try {
+      return { sql: message.slice(0, at), bindings: JSON.parse(message.slice(at + 1)) };
+    } catch {
+      // the bindings start at an earlier ` [`
+    }
+  }
+  return { sql: message, bindings: [] };
+};
+
+/** A real SQLite database whose statements are recorded in `statements` */
+const setup = async (statements: Statement[]) => {
+  const db = new Database({
+    connection: { client: 'sqlite', connection: { filename: ':memory:' }, debug: true },
+    settings: { migrations: { dir: os.tmpdir() } },
+    logger: {
+      info() {},
+      warn() {},
+      error() {},
+      debug(message) {
+        statements.push(parseStatement(String(message)));
+      },
+    },
+  });
+
+  // Model requires the morph joinTable, which loadModels adds
+  db.metadata.loadModels(models as unknown as Model[]);
+  const testSql = createTestSql(db);
 
   // Columns only: indexes and foreign keys do not change the SQL that queries build
-  for (const table of metadataToSchema(metadata).tables) {
-    await connection.schema.createTable(table.name, (t) => {
-      for (const { type, name } of table.columns) {
-        // These models only map to these Knex column methods, none with args
-        t[type as 'increments' | 'string' | 'integer' | 'double'](name);
-      }
-    });
+  for (const table of metadataToSchema(db.metadata).tables) {
+    await testSql.createTable(table.name, table.columns);
   }
 
-  await connection('categories').insert([{ name: 'News' }, { name: 'Sport' }]);
-  await connection('tags').insert([{ name: 'red' }, { name: 'blue' }]);
-  await connection('articles').insert([{ title: 'A1' }, { title: 'A2' }, { title: 'A3' }]);
-  await connection('articles_category_lnk').insert([
+  await testSql.insert('categories', [{ name: 'News' }, { name: 'Sport' }]);
+  await testSql.insert('tags', [{ name: 'red' }, { name: 'blue' }]);
+  await testSql.insert('articles', [{ title: 'A1' }, { title: 'A2' }, { title: 'A3' }]);
+  await testSql.insert('articles_category_lnk', [
     { article_id: 1, category_id: 1 },
     { article_id: 2, category_id: 2 },
     { article_id: 3, category_id: 1 },
   ]);
-  await connection('articles_tags_lnk').insert([
+  await testSql.insert('articles_tags_lnk', [
     { article_id: 1, tag_id: 1, tag_ord: 1 },
     { article_id: 1, tag_id: 2, tag_ord: 2 },
     { article_id: 2, tag_id: 2, tag_ord: 1 },
   ]);
-  await connection('articles_targets_mph').insert([
+  await testSql.insert('articles_targets_mph', [
     { article_id: 1, targets_id: 1, targets_type: CATEGORY_UID, field: 'targets', order: 1 },
     { article_id: 1, targets_id: 2, targets_type: TAG_UID, field: 'targets', order: 2 },
   ]);
 
-  // Stub with only the members the entity manager uses
-  const db = {
-    connection,
-    metadata,
-    config: { settings: {} },
-    unstable_scopes: createScopeRegistry(),
-    getConnection: (table?: string) => (table ? connection(table) : connection),
-    dialect: {
-      client: 'sqlite',
-      useReturning: () => false,
-      transformErrors(e: Error) {
-        throw e;
-      },
-    },
-    lifecycles: {
-      run: jest.fn(async () => undefined),
-    },
-  } as unknown as Database;
-
-  // Populate reads the entity manager from db
-  db.entityManager = createEntityManager(db);
-  return db.entityManager;
+  return db;
 };
 
 describe('SQL parity snapshot', () => {
-  let connection: Knex;
-  let em: ReturnType<typeof createEntityManager>;
-  let statements: { sql: string; bindings: unknown[] }[];
+  let db: Database;
+  let em: Database['entityManager'];
+  let statements: Statement[];
 
   beforeEach(async () => {
-    connection = knex({
-      client: 'better-sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true,
-    });
-    em = await setup(connection);
     statements = [];
-    // Populate runs extra queries at execute time that toSQL() does not show
-    connection.on('query', ({ sql, bindings }) => statements.push({ sql, bindings }));
+    db = await setup(statements);
+    em = db.entityManager;
+    // Populate runs extra queries at execute time that toSQL() does not show: record them all
+    statements.length = 0;
   });
 
   afterEach(async () => {
-    await connection.destroy();
+    await db.destroy();
   });
 
   it('select with a relation filter', async () => {

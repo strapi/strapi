@@ -1,7 +1,7 @@
 import { Writable, Readable } from 'stream';
 import path from 'path';
 import * as fse from 'fs-extra';
-import type { Knex } from 'knex';
+import type { Transaction as DatabaseTransaction } from '@strapi/database';
 import type { Core, Struct } from '@strapi/types';
 import type { IDestinationProvider, IMetadata, ProviderType, Transaction } from '../../../types';
 import type { IDiagnosticReporter } from '../../../utils/diagnostic';
@@ -139,7 +139,7 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
     return restore.deleteRecords(this.strapi, this.options.restore);
   }
 
-  async #deleteAllAssets(trx?: Knex.Transaction) {
+  async #deleteAllAssets(trx?: DatabaseTransaction) {
     assertValidStrapi(this.strapi);
     // if we're not restoring files, don't touch the files
     if (!this.#areAssetsIncluded()) {

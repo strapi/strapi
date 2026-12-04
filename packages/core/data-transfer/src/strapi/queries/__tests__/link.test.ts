@@ -1,3 +1,6 @@
+import { sql } from '@strapi/database';
+
+import { sqlText } from '../../../__tests__/test-utils';
 import { createLinkQuery, filterValidRelationalAttributes } from '../link';
 
 describe('link queries relation filters', () => {
@@ -57,7 +60,10 @@ describe('link queries relation filters', () => {
 });
 
 describe('createLinkQuery', () => {
-  const createQueryBuilderMock = ({
+  const table = (name: string) => sql`${sql.identifier(name)}`;
+
+  /** `execute()` answering `rows`, filtered or annotated as the statement asks. */
+  const createExecuteMock = ({
     rows,
     filterInnerJoin,
     annotateLeftJoin,
@@ -69,72 +75,23 @@ describe('createLinkQuery', () => {
     annotateLeftJoin?: (row: Record<string, unknown>) => Record<string, unknown>;
     filterExists?: (row: Record<string, unknown>) => boolean;
     annotateExists?: (row: Record<string, unknown>) => Record<string, unknown>;
-  }) => {
-    let joinMode: 'inner' | 'left' | null = null;
-    let whereExists = false;
-    let selectExists = false;
+  }) =>
+    jest.fn(async (query: unknown) => {
+      const text = sqlText(query);
+      let result = rows;
 
-    const qb: Record<string, unknown> = {
-      from: jest.fn().mockReturnThis(),
-      select: jest.fn((...args: unknown[]) => {
-        const flat = args.flat(Infinity);
-        if (
-          flat.some(
-            (arg) =>
-              arg &&
-              typeof arg === 'object' &&
-              ((arg as { isRaw?: boolean }).isRaw ||
-                '__target_exists' in (arg as Record<string, unknown>))
-          )
-        ) {
-          selectExists = true;
-        }
-        return qb;
-      }),
-      innerJoin: jest.fn(function innerJoin() {
-        joinMode = 'inner';
-        return this;
-      }),
-      leftJoin: jest.fn(function leftJoin() {
-        joinMode = 'left';
-        return this;
-      }),
-      whereExists: jest.fn(function whereExistsFn() {
-        whereExists = true;
-        return this;
-      }),
-      whereRaw: jest.fn().mockReturnThis(),
-      whereNotNull: jest.fn().mockReturnThis(),
-      whereNull: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      transacting: jest.fn().mockReturnThis(),
-      then(resolve: (value: unknown) => void) {
-        if (whereExists && filterExists) {
-          resolve(rows.filter(filterExists));
-          return;
-        }
+      if (filterExists && / and exists \(/.test(text)) {
+        result = rows.filter(filterExists);
+      } else if (annotateExists && text.includes('as "__target_exists"')) {
+        result = rows.map(annotateExists);
+      } else if (filterInnerJoin && text.includes(' inner join ')) {
+        result = rows.filter(filterInnerJoin);
+      } else if (annotateLeftJoin && text.includes(' left join ')) {
+        result = rows.map(annotateLeftJoin);
+      }
 
-        if (selectExists && annotateExists) {
-          resolve(rows.map(annotateExists));
-          return;
-        }
-
-        if (joinMode === 'inner' && filterInnerJoin) {
-          resolve(rows.filter(filterInnerJoin));
-          return;
-        }
-
-        if (joinMode === 'left' && annotateLeftJoin) {
-          resolve(rows.map(annotateLeftJoin));
-          return;
-        }
-
-        resolve(rows);
-      },
-    };
-
-    return qb;
-  };
+      return { rows: result, affectedRows: 0 };
+    });
 
   const buildJoinTableStrapi = ({
     joinTableRows,
@@ -145,26 +102,22 @@ describe('createLinkQuery', () => {
     existingLeftIds?: Set<number>;
     existingRightIds?: Set<number>;
   }) => {
-    const connection = {
-      client: { connectionSettings: {} },
-      queryBuilder: jest.fn(() =>
-        createQueryBuilderMock({
-          rows: joinTableRows,
-          filterInnerJoin: (row) =>
-            existingLeftIds.has(row.chapter_id as number) &&
-            existingRightIds.has(row.node_id as number),
-          annotateLeftJoin: (row) => ({
-            ...row,
-            __left_exists: existingLeftIds.has(row.chapter_id as number) ? row.chapter_id : null,
-            __right_exists: existingRightIds.has(row.node_id as number) ? row.node_id : null,
-          }),
-        })
-      ),
-    };
+    const execute = createExecuteMock({
+      rows: joinTableRows,
+      filterInnerJoin: (row) =>
+        existingLeftIds.has(row.chapter_id as number) &&
+        existingRightIds.has(row.node_id as number),
+      annotateLeftJoin: (row) => ({
+        ...row,
+        __left_exists: existingLeftIds.has(row.chapter_id as number) ? row.chapter_id : null,
+        __right_exists: existingRightIds.has(row.node_id as number) ? row.node_id : null,
+      }),
+    });
 
     return {
       db: {
-        connection,
+        execute,
+        table,
         metadata: {
           has: jest.fn(() => true),
           get: jest.fn((uid: string) => {
@@ -250,19 +203,15 @@ describe('createLinkQuery', () => {
   });
 
   test('does not export joinColumn links when the relation target is missing', async () => {
-    const connection = {
-      client: { connectionSettings: {} },
-      raw: jest.fn((sql: string, bindings?: unknown[]) => ({ sql, bindings, isRaw: true })),
-      queryBuilder: () =>
-        createQueryBuilderMock({
-          rows: [{ id: 1, author_id: 42 }],
-          filterExists: () => false,
-        }),
-    };
+    const execute = createExecuteMock({
+      rows: [{ id: 1, author_id: 42 }],
+      filterExists: () => false,
+    });
 
     const strapi = {
       db: {
-        connection,
+        execute,
+        table,
         metadata: {
           has: jest.fn(() => true),
           get: jest.fn((uid: string) => {
@@ -298,22 +247,18 @@ describe('createLinkQuery', () => {
   });
 
   test('exports joinColumn links using referencedColumn when it is not id', async () => {
-    const connection = {
-      client: { connectionSettings: {} },
-      raw: jest.fn((sql: string, bindings?: unknown[]) => ({ sql, bindings, isRaw: true })),
-      queryBuilder: () =>
-        createQueryBuilderMock({
-          rows: [
-            { id: 1, document_id: 'doc-1' },
-            { id: 2, document_id: 'doc-1' },
-          ],
-          filterExists: (row) => row.document_id === 'doc-1',
-        }),
-    };
+    const execute = createExecuteMock({
+      rows: [
+        { id: 1, document_id: 'doc-1' },
+        { id: 2, document_id: 'doc-1' },
+      ],
+      filterExists: (row) => row.document_id === 'doc-1',
+    });
 
     const strapi = {
       db: {
-        connection,
+        execute,
+        table,
         metadata: {
           has: jest.fn(() => true),
           get: jest.fn((uid: string) => ({
@@ -358,27 +303,23 @@ describe('createLinkQuery', () => {
 
   test('does not duplicate joinColumn links when referencedColumn matches multiple rows', async () => {
     const onOrphanedLink = jest.fn();
-    const connection = {
-      client: { connectionSettings: {} },
-      raw: jest.fn((sql: string, bindings?: unknown[]) => ({ sql, bindings, isRaw: true })),
-      queryBuilder: () =>
-        createQueryBuilderMock({
-          rows: [
-            { id: 1, document_id: 'doc-1' },
-            { id: 2, document_id: 'doc-1' },
-          ],
-          // A JOIN on document_id against two matching target locales would yield 4 rows.
-          // EXISTS must preserve owner cardinality (exactly one result per owner row).
-          annotateExists: (row) => ({
-            ...row,
-            __target_exists: row.document_id === 'doc-1',
-          }),
-        }),
-    };
+    const execute = createExecuteMock({
+      rows: [
+        { id: 1, document_id: 'doc-1' },
+        { id: 2, document_id: 'doc-1' },
+      ],
+      // A JOIN on document_id against two matching target locales would yield 4 rows.
+      // EXISTS must preserve owner cardinality (exactly one result per owner row).
+      annotateExists: (row) => ({
+        ...row,
+        __target_exists: row.document_id === 'doc-1',
+      }),
+    });
 
     const strapi = {
       db: {
-        connection,
+        execute,
+        table,
         metadata: {
           has: jest.fn(() => true),
           get: jest.fn((uid: string) => ({
@@ -409,11 +350,11 @@ describe('createLinkQuery', () => {
     expect(links).toHaveLength(2);
     expect(links.map((link) => link.left.ref)).toEqual([1, 2]);
     expect(onOrphanedLink).not.toHaveBeenCalled();
-    // SQLite rejects `exists ((subquery))` in SELECT; the expression must be
-    // wrapped so Knex's QueryBuilder binding only adds one pair of parentheses.
-    expect(connection.raw).toHaveBeenCalledWith(
-      '(exists ?) as ??',
-      expect.arrayContaining([expect.anything(), '__target_exists'])
+    // SQLite rejects an unwrapped `exists (subquery)` aliased in SELECT: it must be
+    // wrapped in exactly one pair of parentheses.
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(sqlText(execute.mock.calls[0][0])).toContain(
+      ', (exists (select 1 from "articles" as "target" where "target"."document_id" = "owner"."document_id")) as "__target_exists" from'
     );
   });
 
@@ -428,7 +369,7 @@ describe('createLinkQuery', () => {
       existingRightIds: new Set([2]),
     });
 
-    const queryBuilder = strapi.db.connection.queryBuilder as jest.Mock;
+    const execute = strapi.db.execute as jest.Mock;
     const links = [];
 
     for await (const link of createLinkQuery(strapi, undefined, { onOrphanedLink })().generateAll(
@@ -437,7 +378,7 @@ describe('createLinkQuery', () => {
       links.push(link);
     }
 
-    expect(queryBuilder).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(1);
     expect(links).toEqual([
       expect.objectContaining({
         left: expect.objectContaining({ ref: 1 }),
@@ -482,24 +423,12 @@ describe('createLinkQuery', () => {
       },
     ];
 
-    const connection = {
-      client: { connectionSettings: {} },
-      queryBuilder() {
-        const qb: Record<string, unknown> = {
-          from: jest.fn().mockReturnThis(),
-          select: jest.fn().mockReturnThis(),
-          transacting: jest.fn().mockReturnThis(),
-          then(resolve: (value: unknown) => void) {
-            resolve(morphRows);
-          },
-        };
-        return qb;
-      },
-    };
+    const execute = jest.fn(async () => ({ rows: morphRows, affectedRows: 0 }));
 
     const strapi = {
       db: {
-        connection,
+        execute,
+        table,
         metadata: {
           has: jest.fn(() => true),
           get: jest.fn(() => ({
@@ -576,26 +505,14 @@ describe('createLinkQuery', () => {
       },
     ];
 
-    const connection = {
-      client: { connectionSettings: {} },
-      queryBuilder() {
-        const qb: Record<string, unknown> = {
-          from: jest.fn().mockReturnThis(),
-          select: jest.fn().mockReturnThis(),
-          transacting: jest.fn().mockReturnThis(),
-          then(resolve: (value: unknown) => void) {
-            resolve(morphRows);
-          },
-        };
-        return qb;
-      },
-    };
+    const execute = jest.fn(async () => ({ rows: morphRows, affectedRows: 0 }));
 
     const knownUids = new Set(['plugin::upload.file', 'api::article.article']);
 
     const strapi = {
       db: {
-        connection,
+        execute,
+        table,
         metadata: {
           has: jest.fn((uid: string) => knownUids.has(uid)),
           get: jest.fn((uid: string) => {

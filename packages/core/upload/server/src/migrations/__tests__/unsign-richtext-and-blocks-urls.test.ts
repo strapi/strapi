@@ -127,11 +127,13 @@ const createFakeDb = (
   const uidByTable = Object.fromEntries(Object.entries(tableNames).map(([uid, t]) => [t, uid]));
   const schemas: Record<string, any> = { ...contentTypes, ...components };
 
-  const getSchemaConnection = jest.fn(() => ({
-    hasTable: async (tableName: string) => Object.values(tableNames).includes(tableName),
-    hasColumn: async (tableName: string, column: string) =>
-      !missingColumns.includes(`${uidByTable[tableName]}.${column}`),
-  }));
+  // The last argument is the transaction the checks run on
+  const hasTable = jest.fn<Promise<boolean>, [string, unknown]>(async (tableName) =>
+    Object.values(tableNames).includes(tableName)
+  );
+  const hasColumn = jest.fn<Promise<boolean>, [string, string, unknown]>(
+    async (tableName, column) => !missingColumns.includes(`${uidByTable[tableName]}.${column}`)
+  );
 
   const db = {
     metadata: {
@@ -143,10 +145,11 @@ const createFakeDb = (
         ),
       }),
     },
-    getSchemaConnection,
+    hasTable,
+    hasColumn,
   } as unknown as Database;
 
-  return { db, query, update, findMany, getSchemaConnection };
+  return { db, query, update, findMany, hasTable, hasColumn };
 };
 
 const setupStrapi = ({ isPrivate = true, query }: { isPrivate?: boolean; query: jest.Mock }) => {
@@ -416,16 +419,17 @@ describe('Upload | migrations | unsign-richtext-and-blocks-urls', () => {
         { id: 1, body: `![alt](${BUCKET_URL}/photo_abc123.png?X-Amz-Signature=expired)` },
       ],
     };
-    const { db, query, getSchemaConnection } = createFakeDb(rows);
+    const { db, query, hasTable, hasColumn } = createFakeDb(rows);
     setupStrapi({ query });
 
     await unsignRichtextAndBlocksUrls.up(trx, db);
 
     // A call with no argument falls back to the root connection, which on SQLite
     // waits on the single pooled connection the transaction already holds
-    expect(getSchemaConnection).toHaveBeenCalled();
-    expect(getSchemaConnection).not.toHaveBeenCalledWith();
-    getSchemaConnection.mock.calls.forEach((call) => expect(call).toEqual([trx]));
+    expect(hasTable).toHaveBeenCalled();
+    expect(hasColumn).toHaveBeenCalled();
+    hasTable.mock.calls.forEach((call) => expect(call[1]).toBe(trx));
+    hasColumn.mock.calls.forEach((call) => expect(call[2]).toBe(trx));
   });
 
   test('skips a schema when none of its columns exist yet', async () => {

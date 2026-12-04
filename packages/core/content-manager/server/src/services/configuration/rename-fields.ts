@@ -38,7 +38,7 @@ const createContentManagerConfigurationRenamer = ({
     }
 
     // Fresh database: the table is created by schema sync after the migrations.
-    if (!(await strapi.db.getSchemaConnection(trx).hasTable('strapi_core_store_settings'))) {
+    if (!(await strapi.db.hasTable('strapi_core_store_settings', trx))) {
       return;
     }
 

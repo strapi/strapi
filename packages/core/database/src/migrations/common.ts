@@ -1,4 +1,4 @@
-import type { Knex } from 'knex';
+import type { Transaction } from '../connection';
 
 import type { Database } from '..';
 import type { MigrationFileBuilder } from './file-builder';
@@ -40,7 +40,11 @@ export type MigrationResolver = (params: MigrationResolverParams) => {
   down: MigrationRunnerFn;
 };
 
-export type MigrationFn = (knex: Knex.Transaction, db: Database) => Promise<void>;
+/**
+ * A migration step. `trx` is the migration's transaction: run SQL with `trx.execute(sql`...`)` or
+ * write Drizzle queries with `trx.drizzle`.
+ */
+export type MigrationFn = (trx: Transaction, db: Database) => Promise<void>;
 
 export type Migration = {
   name: string;

@@ -55,12 +55,9 @@ const migrateSchema = async (
   const { tableName } = meta;
   // The schema checks must run on the migration transaction: on SQLite the pool
   // has a single connection, so a root-connection query would wait on it forever.
-  // Each check takes a fresh builder: a knex SchemaBuilder queues its statements,
-  // so a reused one re-runs the earlier checks and resolves to an always-truthy array
-  const schemaConnection = () => db.getSchemaConnection(trx);
 
   // On a fresh project the migrations run before the tables exist
-  if (!(await schemaConnection().hasTable(tableName))) {
+  if (!(await db.hasTable(tableName, trx))) {
     return progress;
   }
 
@@ -75,7 +72,7 @@ const migrateSchema = async (
         ? attributeMeta.columnName
         : attribute.name;
 
-    if (await schemaConnection().hasColumn(tableName, columnName)) {
+    if (await db.hasColumn(tableName, columnName, trx)) {
       existing.push(attribute);
     }
   }

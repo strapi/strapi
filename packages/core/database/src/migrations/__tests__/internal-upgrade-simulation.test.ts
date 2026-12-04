@@ -1,5 +1,6 @@
-import knex from 'knex';
+import os from 'node:os';
 
+import { Database } from '../..';
 import { createInternalMigrationProvider } from '../internal';
 import { internalMigrations } from '../internal-migrations';
 import { createStorage } from '../storage';
@@ -14,12 +15,6 @@ import { createStorage } from '../storage';
  */
 
 const createTestDatabase = () => {
-  const sqlite = knex({
-    client: 'better-sqlite3',
-    connection: { filename: ':memory:' },
-    useNullAsDefault: true,
-  });
-
   const logger = {
     info: jest.fn(),
     warn: jest.fn(),
@@ -27,22 +22,21 @@ const createTestDatabase = () => {
     debug: jest.fn(),
   };
 
-  const db = {
-    getSchemaConnection: () => sqlite.schema,
-    getConnection: (tableName?: string) => (tableName ? sqlite(tableName) : sqlite),
-    transaction: (fn: (params: { trx: knex.Knex.Transaction }) => Promise<void>) =>
-      sqlite.transaction((trx) => fn({ trx })),
-    runInPhase: (_phase: string, fn: () => Promise<unknown>) => fn(),
+  const db = new Database({
+    connection: { client: 'sqlite', connection: { filename: ':memory:' } },
+    settings: { runMigrations: true, migrations: { dir: os.tmpdir() } },
     logger,
-    config: {
-      settings: {
-        runMigrations: true,
-        migrations: { dir: '' },
-      },
-    },
-  };
+  });
 
-  return { db: db as any, sqlite };
+  /** The names recorded in the storage table, by `order` column */
+  const loggedNames = async (order: 'id' | 'name') =>
+    (
+      await db.execute<{ name: string }>(
+        `select name from strapi_migrations_internal order by ${order}`
+      )
+    ).rows;
+
+  return { db, loggedNames };
 };
 
 describe('internal migration upgrade simulation', () => {
@@ -62,7 +56,7 @@ describe('internal migration upgrade simulation', () => {
   });
 
   it('does not re-run internal migrations when strapi_migrations_internal already has every name', async () => {
-    const { db, sqlite } = createTestDatabase();
+    const { db, loggedNames } = createTestDatabase();
     const storage = createStorage({ db, tableName: 'strapi_migrations_internal' });
 
     await storage.executed();
@@ -79,15 +73,13 @@ describe('internal migration upgrade simulation', () => {
       expect(spy).not.toHaveBeenCalled();
     }
 
-    expect(await sqlite('strapi_migrations_internal').orderBy('name').select('name')).toEqual(
-      [...migrationNames].sort().map((name) => ({ name }))
-    );
+    expect(await loggedNames('name')).toEqual([...migrationNames].sort().map((name) => ({ name })));
 
-    await sqlite.destroy();
+    await db.destroy();
   });
 
   it('runs all internal migrations and records their names on an empty storage table', async () => {
-    const { db, sqlite } = createTestDatabase();
+    const { db, loggedNames } = createTestDatabase();
     const provider = createInternalMigrationProvider(db);
 
     await expect(provider.shouldRun()).resolves.toBe(true);
@@ -97,18 +89,16 @@ describe('internal migration upgrade simulation', () => {
       expect(spy).toHaveBeenCalledTimes(1);
     }
 
-    expect(await sqlite('strapi_migrations_internal').orderBy('id').select('name')).toEqual(
-      migrationNames.map((name) => ({ name }))
-    );
+    expect(await loggedNames('id')).toEqual(migrationNames.map((name) => ({ name })));
     await expect(provider.shouldRun()).resolves.toBe(false);
 
-    await sqlite.destroy();
+    await db.destroy();
   });
 
   it('skips already-logged internal migrations and runs only pending ones', async () => {
     expect(migrationNames.length).toBeGreaterThan(1);
 
-    const { db, sqlite } = createTestDatabase();
+    const { db, loggedNames } = createTestDatabase();
     const storage = createStorage({ db, tableName: 'strapi_migrations_internal' });
     const alreadyLogged = migrationNames.slice(0, -1);
     const pendingName = migrationNames[migrationNames.length - 1];
@@ -131,12 +121,10 @@ describe('internal migration upgrade simulation', () => {
       }
     });
 
-    expect(await sqlite('strapi_migrations_internal').orderBy('id').select('name')).toEqual(
-      migrationNames.map((name) => ({ name }))
-    );
+    expect(await loggedNames('id')).toEqual(migrationNames.map((name) => ({ name })));
     expect(upSpies[migrationNames.indexOf(pendingName)]).toHaveBeenCalledTimes(1);
     await expect(provider.shouldRun()).resolves.toBe(false);
 
-    await sqlite.destroy();
+    await db.destroy();
   });
 });

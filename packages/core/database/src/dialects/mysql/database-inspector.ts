@@ -17,13 +17,15 @@ export default class MysqlDatabaseInspector {
     this.db = db;
   }
 
-  async getInformation(nativeConnection?: unknown): Promise<Information> {
+  async getInformation(run?: (sql: string) => Promise<unknown>): Promise<Information> {
     let database: Information['database'];
     let versionNumber: Information['version'];
     try {
-      const [results] = await this.db.connection
-        .raw(SQL_QUERIES.VERSION)
-        .connection(nativeConnection);
+      const results = (
+        run
+          ? await run(SQL_QUERIES.VERSION)
+          : (await this.db.connection.execute(SQL_QUERIES.VERSION)).rows
+      ) as Array<{ version: string }>;
       const versionSplit = results[0].version.split('-');
       const databaseName = versionSplit[1];
       versionNumber = versionSplit[0];

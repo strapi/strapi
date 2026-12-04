@@ -34,14 +34,13 @@ const models: Model[] = [
   },
 ];
 
-const createSqliteDb = (settings: { poolTimeoutDiagnostics?: boolean } = {}) =>
+const createSqliteDb = () =>
   new Database({
     connection: {
       client: 'sqlite',
       connection: { filename: tempDbFile() },
-      useNullAsDefault: true,
     },
-    settings: { migrations: { dir: os.tmpdir() }, ...settings },
+    settings: { migrations: { dir: os.tmpdir() } },
     logger: silentLogger,
   });
 
@@ -101,7 +100,7 @@ describe('Database errors outside of its lifecycle', () => {
       db = createSqliteDb();
       await db.init({ models });
 
-      await expect(db.connection.raw('select 1 as one')).resolves.toBeDefined();
+      await expect(db.connection.execute('select 1 as one')).resolves.toBeDefined();
     });
 
     it('says the connection was closed by destroy() for a raw query', async () => {
@@ -109,7 +108,7 @@ describe('Database errors outside of its lifecycle', () => {
       await destroyed.init({ models });
       await destroyed.destroy();
 
-      await expect(destroyed.connection.raw('select 1')).rejects.toThrow(
+      await expect(destroyed.connection.execute('select 1')).rejects.toThrow(
         new Error(destroyedMessage)
       );
     });
@@ -122,31 +121,25 @@ describe('Database errors outside of its lifecycle', () => {
       await expect(destroyed.query(ITEM_UID).count()).rejects.toThrow(new Error(destroyedMessage));
     });
 
-    it('keeps the original knex error as the cause', async () => {
+    it('says the connection was closed by destroy() for a transaction', async () => {
       const destroyed = createSqliteDb();
       await destroyed.init({ models });
       await destroyed.destroy();
 
-      const error = await destroyed.connection.raw('select 1').catch((e: unknown) => e);
-
-      expect(error).toBeInstanceOf(Error);
-      expect((error as Error).cause).toEqual(new Error('Unable to acquire a connection'));
+      await expect(destroyed.transaction(async () => 'never')).rejects.toThrow(
+        new Error(destroyedMessage)
+      );
     });
 
-    it.each([
-      ['with pool timeout diagnostics', {}],
-      ['without pool timeout diagnostics', { poolTimeoutDiagnostics: false }],
-    ])('explains a query once after a second destroy(), %s', async (_, settings) => {
-      const destroyed = createSqliteDb(settings);
+    it('explains a query once after a second destroy()', async () => {
+      const destroyed = createSqliteDb();
       await destroyed.init({ models });
       await destroyed.destroy();
       await destroyed.destroy();
 
-      const error = await destroyed.connection.raw('select 1').catch((e: unknown) => e);
+      const error = await destroyed.connection.execute('select 1').catch((e: unknown) => e);
 
       expect(error).toEqual(new Error(destroyedMessage));
-      expect((error as Error).cause).toEqual(new Error('Unable to acquire a connection'));
-      expect((error as Error).cause).not.toHaveProperty('cause');
     });
   });
 });

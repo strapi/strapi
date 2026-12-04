@@ -1,5 +1,7 @@
 'use strict';
 
+const { sql } = require('@strapi/database');
+
 const AUTHOR_UID = 'api::qs-author.qs-author';
 const ARTICLE_UID = 'api::qs-article.qs-article';
 const POST_UID = 'api::qs-post.qs-post';
@@ -33,7 +35,22 @@ const joinTable = (strapi, uid, name) => {
   return 'joinTable' in attribute && attribute.joinTable ? attribute.joinTable.name : name;
 };
 
-const table = (strapi, uid) => strapi.db.connection(strapi.db.metadata.get(uid).tableName);
+/** Raw rows of a table, past the scopes: plain SQL, not the query builder. */
+const rawRows = async (strapi, tableName, where = {}) => {
+  const conditions = Object.entries(where).map(
+    ([column, value]) => sql`${sql.identifier(column)} = ${value}`
+  );
+  const filter = conditions.length > 0 ? sql` where ${sql.join(conditions, sql` and `)}` : sql``;
+  const { rows } = await strapi.db.execute(
+    sql`select * from ${strapi.db.table(tableName)}${filter} order by ${sql.identifier('id')}`
+  );
+  return rows;
+};
+
+const firstRawRow = async (strapi, uid, where) => {
+  const [row] = await rawRows(strapi, strapi.db.metadata.get(uid).tableName, where);
+  return row ?? null;
+};
 
 module.exports = {
   actions: {
@@ -45,11 +62,11 @@ module.exports = {
 
     // Reads past the scope, to prove a hidden row is still there and unchanged
     async rawArticle({ strapi }, { title }) {
-      return (await table(strapi, ARTICLE_UID).where({ title }).first()) ?? null;
+      return firstRawRow(strapi, ARTICLE_UID, { title });
     },
 
     async rawAuthor({ strapi }, { name }) {
-      return (await table(strapi, AUTHOR_UID).where({ name }).first()) ?? null;
+      return firstRawRow(strapi, AUTHOR_UID, { name });
     },
 
     // The join reads the author with type select, so a scope on update does not hide D there
@@ -119,7 +136,7 @@ module.exports = {
           joinTable(strapi, POST_UID, 'author'),
           joinTable(strapi, POST_UID, 'seo'),
           strapi.db.metadata.get(SEO_UID).tableName,
-        ].map((name) => strapi.db.connection(name).orderBy('id'))
+        ].map((name) => rawRows(strapi, name))
       );
     },
   },

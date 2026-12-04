@@ -1,6 +1,7 @@
 import { get, has, merge, set, unset } from 'lodash';
 
 import type { Core, Schema, UID } from '@strapi/types';
+import { sql } from '@strapi/database';
 import { contentTypes, traverseEntity } from '@strapi/utils';
 import { isNumeric, traverseEntityRelations } from '../transform/relations/utils/map-relation';
 import {
@@ -10,6 +11,7 @@ import {
 } from '../transform/relations/utils/i18n';
 import { getRelationTargetStatus } from '../transform/relations/utils/dp';
 import { setDefaultLocaleToRelation } from '../transform/relations/transform/default-locale';
+import { batchInsert, column, columnList, equals, selectRows } from '../../../utils/sql';
 
 const RELATION_OPERATIONS = ['connect', 'disconnect', 'set'] as const;
 type TraversableData = Parameters<typeof traverseEntity>[2];
@@ -579,14 +581,13 @@ export const copyCloneRelationRows = async (
   const { joinColumn } = joinTable;
 
   await strapi.db.transaction(async ({ trx }) => {
-    const rows = (await strapi.db
-      .getConnection(joinTable.name)
-      .where({
+    const rows = await selectRows(
+      trx,
+      sql`select * from ${strapi.db.table(joinTable.name)} where ${equals({
         [joinColumn.name]: sourceEntryId,
         ...('on' in joinTable && joinTable.on),
-      })
-      .select('*')
-      .transacting(trx)) as Record<string, unknown>[];
+      })}`
+    );
 
     const rowsToCopy = rows.map((row) => {
       const copiedRow = { ...row, [joinColumn.name]: targetEntryId };
@@ -594,12 +595,7 @@ export const copyCloneRelationRows = async (
       return copiedRow;
     });
 
-    for (let index = 0; index < rowsToCopy.length; index += batchSize) {
-      await strapi.db
-        .getConnection(joinTable.name)
-        .insert(rowsToCopy.slice(index, index + batchSize))
-        .transacting(trx);
-    }
+    await batchInsert(strapi.db, trx, joinTable.name, rowsToCopy, batchSize);
   });
 };
 
@@ -627,12 +623,12 @@ const copyFkColumnRelation = async (
   const joinColumnName = attribute.joinColumn.name;
 
   await strapi.db.transaction(async ({ trx }) => {
-    const sourceRow = await strapi.db
-      .getConnection(meta.tableName)
-      .where({ id: sourceEntryId })
-      .select([joinColumnName])
-      .transacting(trx)
-      .first();
+    const [sourceRow] = await selectRows(
+      trx,
+      sql`select ${column(joinColumnName)} from ${strapi.db.table(meta.tableName)} where ${equals({
+        id: sourceEntryId,
+      })} limit 1`
+    );
 
     if (!sourceRow) {
       return;
@@ -677,12 +673,12 @@ const copyMorphToOneRelation = async (
   const sourceMeta = strapi.db.metadata.get(sourceUid);
 
   await strapi.db.transaction(async ({ trx }) => {
-    const sourceRow = await strapi.db
-      .getConnection(sourceMeta.tableName)
-      .where({ id: sourceEntryId })
-      .select([idColumn.name, typeColumn.name])
-      .transacting(trx)
-      .first();
+    const [sourceRow] = await selectRows(
+      trx,
+      sql`select ${columnList([idColumn.name, typeColumn.name])} from ${strapi.db.table(
+        sourceMeta.tableName
+      )} where ${equals({ id: sourceEntryId })} limit 1`
+    );
 
     if (!sourceRow) {
       return;

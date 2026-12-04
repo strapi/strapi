@@ -1,22 +1,29 @@
-import type { Knex } from 'knex';
-
 import path from 'node:path';
 
+import { sql, type SQL } from 'drizzle-orm';
 import { Dialect, getDialect } from './dialects';
 import { createSchemaProvider, SchemaProvider } from './schema';
 import { createMetadata, Metadata } from './metadata';
 import { createEntityManager, EntityManager } from './entity-manager';
 import { createMigrationsProvider, MigrationProvider } from './migrations';
 import { createLifecyclesProvider, LifecycleProvider } from './lifecycles';
-import { createConnection } from './connection';
+import { createConnection, Connection } from './connection';
+import type {
+  ConnectionConfig,
+  ExecuteOptions,
+  Executor,
+  Query,
+  QueryResult,
+  Transaction,
+} from './connection';
+import * as ddl from './schema/ddl';
+import { createDrizzleSchema, type DrizzleSchema } from './drizzle';
 import * as errors from './errors';
 import { Callback, transactionCtx, TransactionObject } from './transaction-context';
 import { validateDatabase } from './validations';
 import { appendCallerStack } from './utils/async-stack';
 import type { Model } from './types';
 import { createRepairManager, type RepairManager } from './repairs';
-import { installPoolDiagnostics, type PoolDiagnostics } from './pool-diagnostics';
-import { withStrapiKnexLog } from './utils/knex-log';
 import { createScopeRegistry, type ScopeRegistry } from './query/scopes';
 
 /**
@@ -45,8 +52,20 @@ const formatHookError = (error: unknown): string => {
 const asThrownError = (error: unknown): Error =>
   error instanceof Error ? error : new Error(String(error));
 
-export { isKnexQuery } from './utils/knex';
-export { isDatabaseClientKind } from './connection';
+export { isSQLQuery, raw } from './utils/sql';
+export { isDatabaseClientKind, Connection, Transaction, QueryTimeoutError } from './connection';
+export type {
+  ConnectionConfig,
+  ExecuteOptions,
+  Executor,
+  Query,
+  QueryEvent,
+  QueryResult,
+} from './connection';
+export { createDrizzleSchema } from './drizzle';
+export type { DrizzleSchema } from './drizzle';
+export { sql } from 'drizzle-orm';
+export type { SQL } from 'drizzle-orm';
 export { attributeNaming } from './metadata';
 export { createField } from './fields';
 export type { AttributeNaming, Meta } from './metadata';
@@ -63,24 +82,11 @@ export type { QueryScope, QueryScopeContext, ScopeRegistry } from './query/scope
 export type { Attribute, Model, JoinTable } from './types';
 export type { AttributeRenameHandler, AttributeRenames } from './schema';
 export type { Identifiers } from './utils/identifiers';
-export { POOL_TIMEOUT_CODE } from './pool-diagnostics';
-export type {
-  EventLoopDelay,
-  PoolDiagnostics,
-  PoolState,
-  PoolTimeoutDetails,
-} from './pool-diagnostics';
+export type { PoolState } from './connection';
 
 interface Settings {
   forceMigration?: boolean;
   runMigrations?: boolean;
-  /**
-   * Describe the pool on knex connection pool timeouts (details on the error, a docs link, one
-   * warning block per 30 s). Defaults to true; false leaves knex's error untouched. Must be a
-   * boolean (for example `env.bool('DATABASE_POOL_TIMEOUT_DIAGNOSTICS', true)`): a string is not
-   * read as false.
-   */
-  poolTimeoutDiagnostics?: boolean;
   /**
    * Maximum time in milliseconds a query run through the query builder's `execute()` may run
    * before the database cancels it. Unset by default (no limit). Only applied on clients that
@@ -100,8 +106,22 @@ export type Logger = Record<
   (message: string | Record<string, unknown>) => void
 >;
 
+/** What the callback of `db.transaction(cb)` receives */
+export interface TransactionCallbackParams {
+  /** The transaction: run statements with `trx.execute()` or `trx.drizzle` */
+  trx: Transaction;
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
+  /** Runs `cb` after the outermost transaction commits */
+  onCommit: (cb: Callback) => void;
+  /** Runs `cb` after the outermost transaction rolls back */
+  onRollback: (cb: Callback) => void;
+}
+
+export type TransactionCallback = (params: TransactionCallbackParams) => unknown;
+
 export interface DatabaseConfig {
-  connection: Knex.Config;
+  connection: ConnectionConfig;
   settings: Settings;
   logger?: Logger;
   /** Lifecycle phase of the host application, e.g. "boot" or "runtime", for pool timeout reports. */
@@ -113,7 +133,7 @@ const assertValidQueryTimeout = (queryTimeout: unknown) => {
     return;
   }
 
-  // A string (e.g. a raw `env('DATABASE_QUERY_TIMEOUT')`) would be silently ignored by knex, leaving
+  // A string (e.g. a raw `env('DATABASE_QUERY_TIMEOUT')`) would be silently ignored, leaving
   // users thinking they are protected when they are not
   if (typeof queryTimeout !== 'number' || !Number.isFinite(queryTimeout) || queryTimeout <= 0) {
     // JSON.stringify keeps strings quoted ("5000" vs 5000) but turns NaN and Infinity into null
@@ -126,53 +146,8 @@ const assertValidQueryTimeout = (queryTimeout: unknown) => {
   }
 };
 
-const afterCreate =
-  (db: Database) =>
-  (
-    nativeConnection: unknown,
-    done: (error: Error | null, nativeConnection: unknown) => Promise<void>
-  ) => {
-    // run initialize for it since commands such as postgres SET and sqlite PRAGMA are per-connection
-    db.dialect.initialize(nativeConnection).then(() => {
-      return done(null, nativeConnection);
-    });
-  };
-
-const afterDestroyWrappers = new WeakSet<() => Promise<unknown>>();
-
-/**
- * Once the pool is closed, knex rejects every query with "Unable to acquire a connection". Add
- * why to that message. Only the rejection changes: a query that gets a connection, for example
- * after `connection.initialize()` re-created the pool, runs as before.
- */
-const explainQueriesAfterDestroy = (client: Knex.Client) => {
-  // A second destroy() must not wrap the wrapper: the knex error has to stay the `cause`
-  if (afterDestroyWrappers.has(client.acquireConnection) === true) {
-    return;
-  }
-
-  const acquireConnection: () => Promise<unknown> = client.acquireConnection;
-
-  client.acquireConnection = async function acquireConnectionAfterDestroy(this: Knex.Client) {
-    try {
-      return await acquireConnection.call(this);
-    } catch (error) {
-      if (this.pool === undefined) {
-        throw new Error(
-          'Unable to acquire a connection: the database connection was closed by destroy(). ' +
-            'Queries cannot run once the database, or the Strapi instance that owns it, is destroyed.',
-          { cause: error }
-        );
-      }
-
-      throw error;
-    }
-  };
-  afterDestroyWrappers.add(client.acquireConnection);
-};
-
 class Database {
-  connection: Knex;
+  connection: Connection;
 
   dialect: Dialect;
 
@@ -193,9 +168,6 @@ class Database {
   repair: RepairManager;
 
   logger: Logger;
-
-  /** Set unless `settings.poolTimeoutDiagnostics` is false or the install failed. */
-  private poolDiagnostics?: PoolDiagnostics;
 
   private phase?: string;
 
@@ -218,47 +190,14 @@ class Database {
 
     this.dialect = getDialect(this);
 
-    let knexConfig: Knex.Config = this.config.connection;
-
-    // for object connections, we can configure the dialect synchronously
-    if (typeof this.config.connection.connection !== 'function') {
-      this.dialect.configure();
-    }
-    // for connection functions, we wrap it so that we can modify it with dialect configure before it reaches knex
-    else {
-      this.logger.warn(
-        'Knex connection functions are currently experimental. Attempting to access the connection object before database initialization will result in errors.'
-      );
-
-      knexConfig = {
-        ...this.config.connection,
-        connection: async () => {
-          // @ts-expect-error confirmed it was a function above
-          const conn = await this.config.connection.connection();
-          this.dialect.configure(conn);
-          return conn;
-        },
-      };
-    }
-
     this.metadata = createMetadata([]);
 
-    this.connection = createConnection(withStrapiKnexLog(knexConfig, this.logger), {
-      pool: { afterCreate: afterCreate(this) },
+    this.connection = createConnection(this.config.connection, {
+      configure: (settings) => this.dialect.configure(settings),
+      // per-connection settings: sqlite pragmas, postgres search_path, mysql session variables
+      onConnect: (native, run) => this.dialect.initialize(native, run),
+      logger: this.logger,
     });
-
-    if (this.config.settings.poolTimeoutDiagnostics !== false) {
-      try {
-        this.poolDiagnostics = installPoolDiagnostics(this.connection, {
-          logger: { warn: (message) => this.logger.warn(message) },
-          getPhase: () => this.phase ?? this.config.getPhase?.(),
-        });
-      } catch (error) {
-        // Diagnostics are optional: failing to install them must not stop the application booting
-        const reason = error instanceof Error ? error.message : String(error);
-        this.logger.debug(`[database] pool timeout diagnostics not installed: ${reason}`);
-      }
-    }
 
     this.schema = createSchemaProvider(this);
 
@@ -272,28 +211,8 @@ class Database {
   }
 
   async init({ models }: { models: Model[] }) {
-    if (typeof this.config.connection.connection === 'function') {
-      /*
-       * User code needs to be able to access `connection.connection` directly as if
-       * it were always an object. For a connection function, that doesn't happen
-       * until the pool is created, so we need to do that here
-       *
-       * TODO: In the next major version, we need to replace all internal code that
-       * directly references `connection.connection` prior to init, and make a breaking
-       * change that it cannot be relied on to exist before init so that we can call
-       * this feature stable.
-       */
-      this.logger.debug('Forcing Knex to make real connection to db');
-
-      // sqlite does not support connection pooling so acquireConnection doesn't work
-      if (this.config.connection.client === 'sqlite') {
-        await this.connection.raw('SELECT 1');
-      } else {
-        // release it straight away, otherwise it holds a pool slot for the life of the process
-        const conn = await this.connection.client.acquireConnection();
-        await this.connection.client.releaseConnection(conn);
-      }
-    }
+    // a connection function is resolved, and the pool opened, here
+    await this.connection.ready();
 
     this.metadata.loadModels(models);
     this.isInitialized = true;
@@ -343,8 +262,9 @@ class Database {
 
   /**
    * Run work inside a DB transaction. On a fulfilled callback, the transaction
-   * is committed; on rejection, it is rolled back. The callback receives Knex
-   * `commit` and `rollback` helpers: if you call `rollback` and return without
+   * is committed; on rejection, it is rolled back. The callback receives the transaction
+   * (`trx`, whose `drizzle` property is a Drizzle database bound to it) and `commit` and
+   * `rollback` helpers: if you call `rollback` and return without
    * throwing, the implementation avoids attempting a second `commit` on an
    * already-finalised transactor.
    *
@@ -353,14 +273,16 @@ class Database {
    * the error are committed with the outer transaction. Use `savepoint` to undo them.
    */
   transaction(): Promise<TransactionObject>;
-  transaction<TCallback extends Callback>(c: TCallback): Promise<ReturnType<TCallback>>;
-  async transaction<TCallback extends Callback>(
+  transaction<TCallback extends TransactionCallback>(
+    c: TCallback
+  ): Promise<Awaited<ReturnType<TCallback>>>;
+  async transaction<TCallback extends TransactionCallback>(
     cb?: TCallback
-  ): Promise<ReturnType<TCallback> | TransactionObject> {
+  ): Promise<Awaited<ReturnType<TCallback>> | TransactionObject> {
     const notNestedTransaction = !transactionCtx.get();
     const trx = notNestedTransaction
       ? await this.startTransaction()
-      : (transactionCtx.get() as Knex.Transaction);
+      : (transactionCtx.get() as Transaction);
     const logger = this.logger;
 
     async function commit() {
@@ -391,14 +313,14 @@ class Database {
       trx,
       async () => {
         try {
-          const callbackParams = {
+          const callbackParams: TransactionCallbackParams = {
             trx,
             commit,
             rollback,
             onCommit: transactionCtx.onCommit,
             onRollback: transactionCtx.onRollback,
           };
-          const res = await cb(callbackParams);
+          const res = (await cb(callbackParams)) as Awaited<ReturnType<TCallback>>;
           await commit();
           return res;
         } catch (error) {
@@ -423,10 +345,10 @@ class Database {
   }
 
   /**
-   * Starts a top-level knex transaction. knex resolves it through a promise chain that async stack
-   * traces cannot follow, so on failure the stack is extended with the frames of our callers.
+   * Starts a top-level transaction. On failure the stack is extended with the frames of our
+   * callers, which the pool's promise chain loses.
    */
-  private async startTransaction(): Promise<Knex.Transaction> {
+  private async startTransaction(): Promise<Transaction> {
     try {
       return await this.connection.transaction();
     } catch (error) {
@@ -436,20 +358,84 @@ class Database {
   }
 
   getSchemaName(): string | undefined {
-    return this.connection.client.connectionSettings.schema;
+    return this.connection.settings.schema;
   }
 
-  getConnection(): Knex;
-  getConnection(tableName?: string): Knex.QueryBuilder;
-  getConnection(tableName?: string): Knex | Knex.QueryBuilder {
+  /**
+   * The executor statements should run on: the transaction of the current context, if any,
+   * otherwise the pool.
+   */
+  getExecutor(): Transaction | Connection {
+    return (transactionCtx.get() as Transaction | null | undefined) ?? this.connection;
+  }
+
+  /**
+   * Runs a statement (a Drizzle `sql` object or a plain string) in the current transaction, if
+   * any, and returns its rows.
+   *
+   * @example
+   * const { rows } = await strapi.db.execute(sql`select count(*) as count from ${db.table('files')}`);
+   */
+  execute<TRow = Record<string, any>>(
+    query: Query,
+    options?: ExecuteOptions
+  ): Promise<QueryResult<TRow>> {
+    return this.getExecutor().execute<TRow>(query, options);
+  }
+
+  /**
+   * The Drizzle database to use for hand-written queries: bound to the transaction of the current
+   * context, if any, otherwise to the pool.
+   *
+   * Strapi's tables are available as Drizzle tables in `db.tables`.
+   */
+  get drizzle(): any {
+    return this.getExecutor().drizzle;
+  }
+
+  private cachedDrizzleSchema?: { metadata: Metadata; size: number; schema: DrizzleSchema };
+
+  /**
+   * The Drizzle schema generated from the models: one Drizzle table per Strapi table (content
+   * types, components, join tables), typed for the configured dialect.
+   */
+  get drizzleSchema(): DrizzleSchema {
+    const cached = this.cachedDrizzleSchema;
+    if (cached && cached.metadata === this.metadata && cached.size === this.metadata.size) {
+      return cached.schema;
+    }
+
+    const schema = createDrizzleSchema(this);
+    this.cachedDrizzleSchema = { metadata: this.metadata, size: this.metadata.size, schema };
+    return schema;
+  }
+
+  /** Drizzle tables of all the models, by table name. */
+  get tables() {
+    return this.drizzleSchema.tables;
+  }
+
+  /** A table identifier, qualified with the configured postgres schema. */
+  table(tableName: string): SQL {
     const schema = this.getSchemaName();
-    const connection = tableName ? this.connection(tableName) : this.connection;
-    return schema ? connection.withSchema(schema) : connection;
+    return schema
+      ? sql`${sql.identifier(schema)}.${sql.identifier(tableName)}`
+      : sql`${sql.identifier(tableName)}`;
+  }
+
+  /** Whether a table exists (in the configured schema), checked on `trx` or the current executor */
+  hasTable(tableName: string, trx?: Executor): Promise<boolean> {
+    return ddl.hasTable(this, tableName, trx);
+  }
+
+  /** Whether a column exists on a table, checked on `trx` or the current executor */
+  hasColumn(tableName: string, columnName: string, trx?: Executor): Promise<boolean> {
+    return ddl.hasColumn(this, tableName, columnName, trx);
   }
 
   // Returns basic info about the database connection
   getInfo() {
-    const connectionSettings = this.connection?.client?.connectionSettings || {};
+    const connectionSettings = this.connection?.settings || {};
     const client = this.dialect?.client || '';
 
     let displayName = '';
@@ -473,11 +459,6 @@ class Database {
       schema,
       client,
     };
-  }
-
-  getSchemaConnection(trx = this.connection) {
-    const schema = this.getSchemaName();
-    return schema ? trx.schema.withSchema(schema) : trx.schema;
   }
 
   queryBuilder(uid: string) {
@@ -507,11 +488,7 @@ class Database {
       settleError = error;
     }
 
-    try {
-      await this.lifecycles.clear();
-    } finally {
-      this.poolDiagnostics?.dispose();
-    }
+    await this.lifecycles.clear();
 
     // Close the pool before reporting a drain failure. Throwing from `finally`
     // hides a close failure, and lint rejects that throw.
@@ -522,7 +499,6 @@ class Database {
         this.logger.warn('Closing the database connection with transaction hooks still running');
       }
       await this.connection.destroy();
-      explainQueriesAfterDestroy(this.connection.client);
     } catch (error) {
       failedToClose = true;
       closeError = error;

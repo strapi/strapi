@@ -48,7 +48,7 @@ Defines settings related to the Strapi backend server, such as 'host' and 'port'
 
 Defines the database configuration options.
 
-NOTE: Most of this is defined by Knex, be careful when adding options that they are compatible or placed in the appropriate location
+NOTE: `connection.connection` is passed to the database driver (`pg`, `mysql2` or `better-sqlite3`), so its options are the driver's. See the `@strapi/database` [Connection and SQL](../../database/06-connection.md) page.
 
 #### api
 

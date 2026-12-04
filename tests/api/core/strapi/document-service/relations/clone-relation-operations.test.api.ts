@@ -3,9 +3,11 @@
  * original entry's populated relation data.
  */
 import type { Core, UID } from '@strapi/types';
-import type { Knex } from 'knex';
+import type { Transaction } from '@strapi/database';
 
 import { testInTransaction } from '../../../../utils';
+
+const { selectRows } = require('../../../../utils/table-rows');
 
 const { createTestBuilder } = require('api-tests/builder');
 const modelsUtils = require('api-tests/models');
@@ -259,7 +261,7 @@ const findProductWithTags = (documentId: string) =>
   });
 
 const readPlainRelation = async (
-  trx: Knex.Transaction,
+  trx: Transaction,
   entryId: number,
   attributeName: 'tag' | 'mto'
 ) => {
@@ -272,12 +274,9 @@ const readPlainRelation = async (
     attributeName === 'tag' ? attribute.joinColumn?.name : attribute.morphColumn?.idColumn?.name;
   const typeColumn = attribute.morphColumn?.typeColumn?.name;
   const columns = [idColumn!, ...(typeColumn ? [typeColumn] : [])];
-  const row = await strapi.db
-    .connection(meta.tableName)
-    .where({ id: entryId })
-    .select(columns)
-    .transacting(trx)
-    .first();
+  const row = (
+    await selectRows(strapi.db, meta.tableName, { id: entryId }, { columns: columns, trx })
+  )[0];
 
   return {
     id: row?.[idColumn!] ?? null,
@@ -733,7 +732,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone does not copy an inverse useJoinTable:false joinColumn as an FK',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const inverse = await strapi.documents(FK_INVERSE_UID).create({
         data: { name: 'Inverse source' },
       });
@@ -765,12 +764,14 @@ describe('Document Service clone relation operation payloads', () => {
       const inverseColumn = (
         ownerMeta.attributes.inverse as { joinColumn?: { name?: string } } | undefined
       )?.joinColumn?.name;
-      const decoyRow = await strapi.db
-        .connection(ownerMeta.tableName)
-        .where({ id: decoy.id })
-        .select([inverseColumn!])
-        .transacting(trx)
-        .first();
+      const decoyRow = (
+        await selectRows(
+          strapi.db,
+          ownerMeta.tableName,
+          { id: decoy.id },
+          { columns: [inverseColumn!], trx }
+        )
+      )[0];
 
       expect({
         cloneOwnerDocumentId: clone?.owner?.documentId ?? null,
@@ -824,7 +825,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone honors connect status:published for an inline D&P target',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const tag = await createTag('Published connect target');
       await strapi.documents(TAG_UID).publish({ documentId: tag.documentId });
 
@@ -857,12 +858,14 @@ describe('Document Service clone relation operation payloads', () => {
         ?.joinColumn?.name;
       expect(tagColumn).toBeDefined();
 
-      const cloneRow = await strapi.db
-        .connection(plainMeta.tableName)
-        .where({ id: result.entries[0].id })
-        .select([tagColumn!])
-        .transacting(trx)
-        .first();
+      const cloneRow = (
+        await selectRows(
+          strapi.db,
+          plainMeta.tableName,
+          { id: result.entries[0].id },
+          { columns: [tagColumn!], trx }
+        )
+      )[0];
 
       expect({
         storedTagId: cloneRow?.[tagColumn!] ?? null,
@@ -994,7 +997,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone clears an inline FK when documentId disconnect matches the other publication row',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const tag = await createTag('Draft row disconnect target');
       await strapi.documents(TAG_UID).publish({ documentId: tag.documentId });
       const draftRow = await strapi.db.query(TAG_UID).findOne({
@@ -1036,7 +1039,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone keeps an inline FK when disconnect names only the other publication status',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const tag = await createTag('Status specific disconnect target');
       await strapi.documents(TAG_UID).publish({ documentId: tag.documentId });
       const draftRow = await strapi.db.query(TAG_UID).findOne({
@@ -1063,7 +1066,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone clears a morphToOne when documentId disconnect matches the other publication row',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const tag = await createTag('Morph draft row disconnect target');
       await strapi.documents(TAG_UID).publish({ documentId: tag.documentId });
       const draftRow = await strapi.db.query(TAG_UID).findOne({
@@ -1104,7 +1107,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone accepts a single object connect for an inline relation',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const originalTag = await createTag('Object connect original');
       const selectedTag = await createTag('Object connect selected');
       const source = await strapi.documents(PLAIN_UID).create({
@@ -1145,7 +1148,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone accepts a single object set and a single object disconnect',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const originalTag = await createTag('Object set original');
       const selectedTag = await createTag('Object set selected');
       const disconnectSource = await strapi.documents(PLAIN_UID).create({
@@ -1188,7 +1191,7 @@ describe('Document Service clone relation operation payloads', () => {
 
   testInTransaction(
     'clone accepts a single object connect for a morphToOne',
-    async (trx: Knex.Transaction) => {
+    async (trx: Transaction) => {
       const originalTag = await createTag('Object morph original');
       const selectedTag = await createTag('Object morph selected');
       const originalRow = await strapi.db.query(TAG_UID).findOne({

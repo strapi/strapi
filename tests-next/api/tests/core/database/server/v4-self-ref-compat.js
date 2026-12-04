@@ -3,7 +3,7 @@
 module.exports = {
   actions: {
     hasTable({ strapi }, { table }) {
-      return strapi.db.getSchemaConnection().hasTable(table);
+      return strapi.db.hasTable(table);
     },
   },
 };

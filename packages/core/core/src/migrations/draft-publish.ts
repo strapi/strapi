@@ -22,7 +22,7 @@ const enableDraftAndPublish = async ({ oldContentTypes, contentTypes }: Input) =
   }
 
   // run the after content types migrations
-  return strapi.db.transaction(async (trx) => {
+  return strapi.db.transaction(async ({ trx }) => {
     for (const uid in contentTypes) {
       if (!oldContentTypes[uid]) {
         continue;

@@ -14,14 +14,16 @@ export const migrationResolver: MigrationResolver = ({ name, path: migrationPath
     throw new Error(`Migration ${name} has no path`);
   }
 
-  // if sql file run with knex raw
+  // a .sql file runs as is
   if (migrationPath.match(/\.sql$/)) {
     const sql = fse.readFileSync(migrationPath, 'utf8');
 
     return {
       name,
       path: migrationPath,
-      up: wrapTransaction(db)((knex) => knex.raw(sql)),
+      up: wrapTransaction(db)(async (trx) => {
+        await trx.execute(sql);
+      }),
       async down() {
         throw new Error('Down migration is not supported for sql files');
       },

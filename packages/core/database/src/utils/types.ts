@@ -20,6 +20,7 @@ const SCALAR_TYPES = new Set([
   'timestamp',
   'boolean',
   'blocks',
+  'vector',
 ]);
 
 const STRING_TYPES = new Set(['string', 'text', 'uid', 'email', 'enumeration', 'richtext']);

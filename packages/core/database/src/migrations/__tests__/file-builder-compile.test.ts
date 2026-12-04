@@ -20,8 +20,9 @@ import { migrationResolver } from '../resolver';
  *   production build of an app that has a generated rename migration.
  *
  * The fixture is a throwaway app dir: the vanilla tsconfig, a package.json,
- * and the monorepo's `node_modules` symlinked in so `knex`, `@strapi/strapi`
- * and `@strapi/types` resolve exactly as they do from a user app.
+ * and the monorepo's `node_modules` symlinked in so `@strapi/strapi` and
+ * `@strapi/types` resolve exactly as they do from a user app (their type
+ * declarations must be built, e.g. by `yarn build`).
  */
 
 // Each test builds a full `tsc` program over the `@strapi/strapi` types: ~2s in

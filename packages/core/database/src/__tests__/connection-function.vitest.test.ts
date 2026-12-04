@@ -1,36 +1,46 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, it, expect, afterEach, afterAll } from 'vitest';
 
 import { Database } from '../index';
 
 const silentLogger = { info() {}, warn() {}, error() {}, debug() {} };
 
-const connectionSettings = {
-  host: '127.0.0.1',
-  port: 5432,
-  database: 'strapi',
-  user: 'strapi',
-  password: 'strapi',
-};
+const dbFile = path.join(
+  os.tmpdir(),
+  `strapi-connection-function-${process.pid}-${Math.random().toString(36).slice(2)}.db`
+);
+
+const connectionSettings = { filename: dbFile };
+
+afterAll(() => {
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    rmSync(`${dbFile}${suffix}`, { force: true });
+  }
+});
 
 /**
- * The knex client and its tarn pool are real; only the driver-level connections are fakes,
- * so pool accounting can be asserted without a running Postgres server.
+ * A real SQLite database configured with a connection function, which is only resolved (and
+ * the driver only opened) on first use, as for any client.
  */
-const createPostgresDatabase = () => {
+const createDatabase = () => {
+  let calls = 0;
+
   const db = new Database({
     connection: {
-      client: 'postgres',
-      connection: async () => ({ ...connectionSettings }),
-      pool: { min: 0, max: 2 },
+      client: 'sqlite',
+      async connection() {
+        calls += 1;
+        return { ...connectionSettings };
+      },
+      pool: { min: 0, max: 1 },
     },
-    settings: { migrations: { dir: 'migrations' } },
+    settings: { migrations: { dir: os.tmpdir() } },
     logger: silentLogger,
   });
 
-  db.connection.client.acquireRawConnection = async () => ({});
-  db.connection.client.destroyRawConnection = async () => {};
-
-  return db;
+  return { db, getCalls: () => calls };
 };
 
 describe('Database#init with a connection function', () => {
@@ -41,28 +51,45 @@ describe('Database#init with a connection function', () => {
     db = undefined;
   });
 
-  it('resolves the connection function so connectionSettings is available after init', async () => {
-    db = createPostgresDatabase();
+  it('resolves the connection function so the connection settings are available after init', async () => {
+    const created = createDatabase();
+    db = created.db;
+
+    // nothing is opened before init
+    expect(db.connection.native).toBeUndefined();
+    expect(created.getCalls()).toBe(0);
 
     await db.init({ models: [] });
 
-    expect(db.connection.client.connectionSettings).toMatchObject(connectionSettings);
+    expect(db.connection.settings).toMatchObject(connectionSettings);
+    expect(db.connection.native).toBeDefined();
+    expect(created.getCalls()).toBe(1);
+  });
+
+  it('resolves the connection function once for concurrent first uses', async () => {
+    const created = createDatabase();
+    db = created.db;
+
+    await Promise.all([db.connection.ready(), db.connection.ready(), db.execute('select 1')]);
+
+    expect(created.getCalls()).toBe(1);
   });
 
   it('returns the connection it opens to the pool', async () => {
-    db = createPostgresDatabase();
+    db = createDatabase().db;
 
     await db.init({ models: [] });
+    await db.execute('select 1');
 
-    expect(db.connection.client.pool.numUsed()).toBe(0);
+    expect(db.connection.poolState()).toMatchObject({ used: 0, pending: 0 });
   });
 
   it('can be destroyed after init', async () => {
-    // tarn's pool.destroy() waits for every borrowed connection to be released
-    const created = createPostgresDatabase();
+    const { db: created } = createDatabase();
 
     await created.init({ models: [] });
 
     await expect(created.destroy()).resolves.toBeUndefined();
+    await expect(created.execute('select 1')).rejects.toThrow(/destroy/);
   });
 });

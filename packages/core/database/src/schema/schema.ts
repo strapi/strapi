@@ -34,7 +34,7 @@ const createColumn = (name: string, attribute: Attribute): Column => {
   };
 };
 
-const createTable = (meta: Meta): Table => {
+const createTable = (meta: Meta, options: SchemaOptions): Table => {
   const table: Table = {
     name: meta.tableName,
     indexes: meta.indexes || [],
@@ -109,6 +109,20 @@ const createTable = (meta: Meta): Table => {
       const columnName = identifiers.getName(attribute.columnName || key);
 
       const column = createColumn(columnName, attribute);
+
+      if (attribute.type === 'vector') {
+        assertVectorDimensions(meta, key, attribute);
+        // Approximate nearest neighbour indexes only exist with pgvector; other databases scan
+        if (attribute.vectorIndex && options.client === 'postgres') {
+          const { metric = 'cosine', method = 'hnsw' } = attribute.vectorIndex;
+          table.indexes.push({
+            // a change of metric or method is a new index: the old one is dropped by sync
+            name: identifiers.getIndexName([table.name, column.name, method, metric]),
+            columns: [columnName],
+            vector: { metric, method },
+          });
+        }
+      }
 
       if (column.unique) {
         table.indexes.push({
@@ -213,19 +227,38 @@ const getColumnType = (attribute: Attribute) => {
     case 'boolean': {
       return { type: 'boolean' };
     }
+    case 'vector': {
+      return { type: 'vector', args: [attribute.dimensions] };
+    }
     default: {
       throw new Error(`Unknown type ${attribute.type}`);
     }
   }
 };
 
-export const metadataToSchema = (metadata: Metadata): Schema => {
+export interface SchemaOptions {
+  /** The database client: some indexes only exist on one of them */
+  client?: string;
+}
+
+const assertVectorDimensions = (meta: Meta, key: string, attribute: Attribute) => {
+  const { dimensions } = attribute as { dimensions?: unknown };
+  if (typeof dimensions !== 'number' || !Number.isInteger(dimensions) || dimensions < 1) {
+    throw new Error(
+      `The vector attribute "${key}" of "${meta.uid}" needs a positive integer "dimensions", got ${JSON.stringify(
+        dimensions
+      )}`
+    );
+  }
+};
+
+export const metadataToSchema = (metadata: Metadata, options: SchemaOptions = {}): Schema => {
   const schema: Schema = {
     tables: [],
   };
 
   metadata.forEach((metadata) => {
-    schema.tables.push(createTable(metadata));
+    schema.tables.push(createTable(metadata, options));
   });
 
   return schema;

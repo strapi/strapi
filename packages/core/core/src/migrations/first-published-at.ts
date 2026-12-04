@@ -15,7 +15,7 @@ const enableFirstPublishedAt = async ({ oldContentTypes, contentTypes }: Input) 
     return;
   }
 
-  return strapi.db.transaction(async (trx) => {
+  return strapi.db.transaction(async ({ trx }) => {
     for (const uid in contentTypes) {
       if (!oldContentTypes[uid]) {
         continue;

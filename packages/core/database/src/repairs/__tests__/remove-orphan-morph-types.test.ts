@@ -1,26 +1,50 @@
+import { sql } from 'drizzle-orm';
+import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core';
+
 import { removeOrphanMorphType } from '../operations/remove-orphan-morph-types';
 import type { Database } from '../..';
+import type { Query } from '../../connection';
+
+const sqliteDialect = new SQLiteSyncDialect();
 
 const PIVOT_COLUMN = 'component_type';
 const DEFAULT_TYPE = 'default_mycompo';
 
 describe('removeOrphanMorphType', () => {
   let mockDb: jest.Mocked<Database>;
+  let statements: Array<{ sql: string; params: unknown[] }>;
+
+  /** Tables whose morph types were read */
+  const queriedTables = () =>
+    statements
+      .map(({ sql: text }) => text.match(/^select distinct "component_type" from "(\w+)"$/)?.[1])
+      .filter(Boolean);
+
+  /** The rows deleted, as [table, morph type] */
+  const deletions = () =>
+    statements
+      .filter(({ sql: text }) => text.startsWith('delete'))
+      .map(({ sql: text, params }) => [text.match(/^delete from "(\w+)"/)?.[1], params[0]]);
 
   beforeEach(() => {
+    statements = [];
     mockDb = {
       metadata: {
         values: jest.fn(),
         get: jest.fn(),
       },
-      connection: jest.fn().mockImplementation(() => ({
-        distinct: jest.fn().mockReturnValue({
-          pluck: jest.fn().mockResolvedValue(['validType', DEFAULT_TYPE]),
-        }),
-        where: jest.fn().mockReturnValue({
-          del: jest.fn().mockResolvedValue(1),
-        }),
-      })),
+      table: (name: string) => sql.identifier(name),
+      execute: jest.fn(async (query: Query) => {
+        const rendered = sqliteDialect.sqlToQuery((query as any).getSQL());
+        statements.push(rendered);
+        if (rendered.sql.startsWith('select distinct')) {
+          return {
+            rows: ['validType', DEFAULT_TYPE].map((type) => ({ [PIVOT_COLUMN]: type })),
+            affectedRows: 0,
+          };
+        }
+        return { rows: [], affectedRows: 1 };
+      }),
       logger: {
         debug: jest.fn(),
         error: jest.fn(),
@@ -65,7 +89,9 @@ describe('removeOrphanMorphType', () => {
     expect(mockDb.logger.debug).toHaveBeenCalledWith(
       expect.stringContaining(`Removing invalid morph type "${DEFAULT_TYPE}"`)
     );
-    expect(mockDb.connection).toHaveBeenCalledWith('some_table');
+    expect(queriedTables()).toEqual(['some_table']);
+    // only the type without metadata is deleted
+    expect(deletions()).toEqual([['some_table', DEFAULT_TYPE]]);
   });
 
   it('should not query the database when there are no attributes with the specified pivot', async () => {
@@ -92,7 +118,7 @@ describe('removeOrphanMorphType', () => {
 
     await removeOrphanMorphType(mockDb, { pivot: PIVOT_COLUMN });
 
-    expect(mockDb.connection).not.toHaveBeenCalled();
+    expect(mockDb.execute).not.toHaveBeenCalled();
     expect(mockDb.logger.debug).toHaveBeenCalledWith(
       expect.stringContaining(`Removing orphaned morph type: "${PIVOT_COLUMN}"`)
     );
@@ -161,9 +187,9 @@ describe('removeOrphanMorphType', () => {
 
     await removeOrphanMorphType(mockDb, { pivot: PIVOT_COLUMN });
 
-    expect(mockDb.connection).toHaveBeenCalledWith('table_with_component_type');
-    expect(mockDb.connection).toHaveBeenCalledWith('another_table_with_component_type');
-    expect(mockDb.connection).not.toHaveBeenCalledWith('table_without_component_type');
+    expect(queriedTables()).toContain('table_with_component_type');
+    expect(queriedTables()).toContain('another_table_with_component_type');
+    expect(queriedTables()).not.toContain('table_without_component_type');
 
     expect(mockDb.logger.debug).toHaveBeenCalledWith(
       expect.stringContaining(
@@ -208,7 +234,7 @@ describe('removeOrphanMorphType', () => {
 
     await removeOrphanMorphType(mockDb, { pivot: PIVOT_COLUMN });
 
-    expect(mockDb.connection).toHaveBeenCalledWith('countries_cmps');
+    expect(queriedTables()).toContain('countries_cmps');
     expect(mockDb.logger.debug).toHaveBeenCalledWith(
       expect.stringContaining(`Removing orphaned morph type: "${PIVOT_COLUMN}"`)
     );

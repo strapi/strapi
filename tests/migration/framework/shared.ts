@@ -108,7 +108,7 @@ function buildDatabaseEnvForClient(
   const postgresPort = process.env.POSTGRES_PORT || '5432';
   const mysqlPort = process.env.MYSQL_PORT || '3306';
   const mariadbPort = process.env.MARIADB_PORT || '3307';
-  // Strapi exposes postgres | mysql | sqlite only (Knex mysql2 against MariaDB uses client "mysql").
+  // Strapi exposes postgres | mysql | sqlite only (MariaDB runs on the mysql client).
   const base = {
     DATABASE_CLIENT: client === 'mariadb' ? 'mysql' : client,
     DATABASE_HOST: process.env.DATABASE_HOST || 'localhost',

@@ -78,15 +78,23 @@ const columnName = (meta: any, attr: string): string => {
   return a.columnName as string;
 };
 
-const emptyIdSelection = (knex: any, table: string, idCol: string) =>
-  knex(table).select(`${table}.${idCol}`).whereRaw('0 = 1');
+/**
+ * The `sql` template tag of `@strapi/database` (Drizzle's). Passed in, rather than imported, as
+ * `@strapi/utils` does not depend on the database layer.
+ */
+export interface PublicationFilterSqlTag {
+  (strings: TemplateStringsArray, ...params: any[]): unknown;
+  identifier(value: string): unknown;
+}
 
 /**
  * Extra `id IN (subquery)` filter for publicationFilter, scoped to (documentId, locale) when i18n is enabled.
  * Document-scoped modes use `documentId` only. Returns null when the model does not use draft & publish.
+ *
+ * Every identifier comes from the model metadata and is quoted; no user input reaches the SQL.
  */
 export const buildPublicationFilterWhere = (
-  knex: any,
+  sql: PublicationFilterSqlTag,
   meta: any,
   model: Model | undefined,
   mode: PublicationFilterMode,
@@ -96,220 +104,90 @@ export const buildPublicationFilterWhere = (
     return null;
   }
 
-  const table = meta.tableName;
   const idCol = columnName(meta, 'id');
   const docCol = columnName(meta, 'documentId');
   const pubCol = columnName(meta, 'publishedAt');
   const updatedCol = columnName(meta, 'updatedAt');
   const hasLocale = Boolean(meta.attributes.locale);
   const localeCol = hasLocale ? columnName(meta, 'locale') : null;
+  const table = sql.identifier(meta.tableName);
 
-  const pairOn = (aliasA: string, aliasB: string) => {
-    const parts = [`${aliasA}.${docCol} = ${aliasB}.${docCol}`];
-    if (localeCol) {
-      parts.push(
-        `(${aliasA}.${localeCol} = ${aliasB}.${localeCol} OR (${aliasA}.${localeCol} IS NULL AND ${aliasB}.${localeCol} IS NULL))`
-      );
+  /** `alias.column`, quoted */
+  const ref = (alias: 'd' | 'p', column: string) =>
+    sql`${sql.identifier(alias)}.${sql.identifier(column)}`;
+
+  const documentOn = (a: 'd' | 'p', b: 'd' | 'p') => sql`${ref(a, docCol)} = ${ref(b, docCol)}`;
+
+  const pairOn = (a: 'd' | 'p', b: 'd' | 'p') => {
+    if (!localeCol) {
+      return documentOn(a, b);
     }
-    return parts.join(' AND ');
+    return sql`${documentOn(a, b)} AND (${ref(a, localeCol)} = ${ref(b, localeCol)} OR (${ref(
+      a,
+      localeCol
+    )} IS NULL AND ${ref(b, localeCol)} IS NULL))`;
   };
 
-  const documentOn = (aliasA: string, aliasB: string) =>
-    `${aliasA}.${docCol} = ${aliasB}.${docCol}`;
+  const idIn = (sub: unknown) => ({ id: { $in: sql`(${sub})` } });
 
-  const idIn = (sub: any) => ({ id: { $in: sub } });
+  const emptyIdSelection = () =>
+    idIn(sql`select ${sql.identifier(idCol)} from ${table} where 0 = 1`);
+
+  type Version = 'd' | 'p';
+
+  /**
+   * Ids of the `outer` versions (d: draft, p: published) for which a matching `inner` version
+   * exists (or not), optionally comparing their update times.
+   */
+  const select = (
+    outer: Version,
+    { exists, on, compare }: { exists: boolean; on: typeof pairOn; compare?: '>' | '<=' }
+  ) => {
+    const inner: Version = outer === 'd' ? 'p' : 'd';
+    const isNull = (alias: Version) =>
+      alias === 'd' ? sql`${ref('d', pubCol)} IS NULL` : sql`${ref('p', pubCol)} IS NOT NULL`;
+    const updated =
+      compare === '>'
+        ? sql` AND ${ref('d', updatedCol)} > ${ref('p', updatedCol)}`
+        : compare === '<='
+          ? sql` AND ${ref('d', updatedCol)} <= ${ref('p', updatedCol)}`
+          : sql``;
+    const existence = exists ? sql`EXISTS` : sql`NOT EXISTS`;
+
+    return idIn(
+      sql`select ${ref(outer, idCol)} from ${table} as ${sql.identifier(outer)} where ${isNull(
+        outer
+      )} and ${existence} (select 1 from ${table} as ${sql.identifier(inner)} where ${on(
+        inner,
+        outer
+      )} and ${isNull(inner)}${updated})`
+    );
+  };
+
+  const target: Version = status === 'draft' ? 'd' : 'p';
 
   switch (mode) {
-    case 'never-published': {
-      if (status === 'published') {
-        return idIn(emptyIdSelection(knex, table, idCol));
-      }
-
-      const sub = knex(`${table} as d`)
-        .select(`d.${idCol}`)
-        .whereNull(`d.${pubCol}`)
-        .whereNotExists(function excludePublishedVersion(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as p`)
-            .whereRaw(pairOn('p', 'd'))
-            .whereNotNull(`p.${pubCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    case 'has-published-version': {
-      if (status === 'draft') {
-        const sub = knex(`${table} as d`)
-          .select(`d.${idCol}`)
-          .whereNull(`d.${pubCol}`)
-          .whereExists(function includePublishedVersion(this: any) {
-            this.select(knex.raw('1'))
-              .from(`${table} as p`)
-              .whereRaw(pairOn('p', 'd'))
-              .whereNotNull(`p.${pubCol}`);
-          });
-
-        return idIn(sub);
-      }
-
-      const sub = knex(`${table} as p`)
-        .select(`p.${idCol}`)
-        .whereNotNull(`p.${pubCol}`)
-        .whereExists(function includeDraftVersion(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as d`)
-            .whereRaw(pairOn('d', 'p'))
-            .whereNull(`d.${pubCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    case 'modified': {
-      if (status === 'draft') {
-        const sub = knex(`${table} as d`)
-          .select(`d.${idCol}`)
-          .whereNull(`d.${pubCol}`)
-          .whereExists(function includeModifiedPublishedVersion(this: any) {
-            this.select(knex.raw('1'))
-              .from(`${table} as p`)
-              .whereRaw(pairOn('p', 'd'))
-              .whereNotNull(`p.${pubCol}`)
-              .whereRaw(`d.${updatedCol} > p.${updatedCol}`);
-          });
-
-        return idIn(sub);
-      }
-
-      const sub = knex(`${table} as p`)
-        .select(`p.${idCol}`)
-        .whereNotNull(`p.${pubCol}`)
-        .whereExists(function includeModifiedDraftVersion(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as d`)
-            .whereRaw(pairOn('d', 'p'))
-            .whereNull(`d.${pubCol}`)
-            .whereRaw(`d.${updatedCol} > p.${updatedCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    case 'unmodified': {
-      if (status === 'draft') {
-        const sub = knex(`${table} as d`)
-          .select(`d.${idCol}`)
-          .whereNull(`d.${pubCol}`)
-          .whereExists(function includeUnmodifiedPublishedVersion(this: any) {
-            this.select(knex.raw('1'))
-              .from(`${table} as p`)
-              .whereRaw(pairOn('p', 'd'))
-              .whereNotNull(`p.${pubCol}`)
-              .whereRaw(`d.${updatedCol} <= p.${updatedCol}`);
-          });
-
-        return idIn(sub);
-      }
-
-      const sub = knex(`${table} as p`)
-        .select(`p.${idCol}`)
-        .whereNotNull(`p.${pubCol}`)
-        .whereExists(function includeUnmodifiedDraftVersion(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as d`)
-            .whereRaw(pairOn('d', 'p'))
-            .whereNull(`d.${pubCol}`)
-            .whereRaw(`d.${updatedCol} <= p.${updatedCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    case 'never-published-document': {
-      if (status === 'published') {
-        return idIn(emptyIdSelection(knex, table, idCol));
-      }
-
-      const sub = knex(`${table} as d`)
-        .select(`d.${idCol}`)
-        .whereNull(`d.${pubCol}`)
-        .whereNotExists(function excludePublishedDocument(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as p`)
-            .whereRaw(documentOn('p', 'd'))
-            .whereNotNull(`p.${pubCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    case 'has-published-version-document': {
-      if (status === 'draft') {
-        const sub = knex(`${table} as d`)
-          .select(`d.${idCol}`)
-          .whereNull(`d.${pubCol}`)
-          .whereExists(function includePublishedDocument(this: any) {
-            this.select(knex.raw('1'))
-              .from(`${table} as p`)
-              .whereRaw(documentOn('p', 'd'))
-              .whereNotNull(`p.${pubCol}`);
-          });
-
-        return idIn(sub);
-      }
-
-      const sub = knex(`${table} as p`)
-        .select(`p.${idCol}`)
-        .whereNotNull(`p.${pubCol}`)
-        .whereExists(function includeDraftDocument(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as d`)
-            .whereRaw(documentOn('d', 'p'))
-            .whereNull(`d.${pubCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    case 'published-without-draft': {
-      if (status === 'draft') {
-        return idIn(emptyIdSelection(knex, table, idCol));
-      }
-
-      const sub = knex(`${table} as p`)
-        .select(`p.${idCol}`)
-        .whereNotNull(`p.${pubCol}`)
-        .whereNotExists(function excludeDraftVersion(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as d`)
-            .whereRaw(pairOn('d', 'p'))
-            .whereNull(`d.${pubCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    case 'published-with-draft': {
-      if (status === 'draft') {
-        return idIn(emptyIdSelection(knex, table, idCol));
-      }
-
-      const sub = knex(`${table} as p`)
-        .select(`p.${idCol}`)
-        .whereNotNull(`p.${pubCol}`)
-        .whereExists(function includeDraftVersion(this: any) {
-          this.select(knex.raw('1'))
-            .from(`${table} as d`)
-            .whereRaw(pairOn('d', 'p'))
-            .whereNull(`d.${pubCol}`);
-        });
-
-      return idIn(sub);
-    }
-
-    default: {
+    case 'never-published':
+      return status === 'published'
+        ? emptyIdSelection()
+        : select('d', { exists: false, on: pairOn });
+    case 'has-published-version':
+      return select(target, { exists: true, on: pairOn });
+    case 'modified':
+      return select(target, { exists: true, on: pairOn, compare: '>' });
+    case 'unmodified':
+      return select(target, { exists: true, on: pairOn, compare: '<=' });
+    case 'never-published-document':
+      return status === 'published'
+        ? emptyIdSelection()
+        : select('d', { exists: false, on: documentOn });
+    case 'has-published-version-document':
+      return select(target, { exists: true, on: documentOn });
+    case 'published-without-draft':
+      return status === 'draft' ? emptyIdSelection() : select('p', { exists: false, on: pairOn });
+    case 'published-with-draft':
+      return status === 'draft' ? emptyIdSelection() : select('p', { exists: true, on: pairOn });
+    default:
       return null;
-    }
   }
 };

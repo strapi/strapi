@@ -5,8 +5,8 @@
 const CALLER_STACK_LIMIT = 50;
 
 /**
- * knex starts a transaction through a promise chain that V8's async stack traces cannot follow, so
- * an error raised while the transaction waits for its connection carries knex frames only. Append
+ * A transaction waits for a pooled connection through callbacks that V8's async stack traces cannot
+ * follow, so an error raised while it waits carries driver frames only. Append
  * the frames of the code awaiting us, captured here, so the stack reaches the caller. The error
  * object itself (class, name, message) is unchanged.
  */

@@ -80,24 +80,25 @@ const JS_TEMPLATE = `'use strict';
 
 ${HEADER_COMMENT}
 module.exports = {
-  async up(knex, db) {
+  async up(trx, db) {
 {{body}}
   },
-  async down(knex, db) {
+  async down(trx, db) {
     // Down migrations are not generated for automatically generated migrations.
   },
 };
 `;
 
-const TS_TEMPLATE = `import type { Knex } from 'knex';
-import type { Core } from '@strapi/strapi';
+const TS_TEMPLATE = `import type { Core } from '@strapi/strapi';
+
+type Transaction = Parameters<Core.Strapi['db']['schema']['renameTable']>[0];
 
 ${HEADER_COMMENT}
 export default {
-  async up(knex: Knex, db: Core.Strapi['db']) {
+  async up(trx: Transaction, db: Core.Strapi['db']) {
 {{body}}
   },
-  async down(knex: Knex, db: Core.Strapi['db']) {
+  async down(trx: Transaction, db: Core.Strapi['db']) {
     // Down migrations are not generated for automatically generated migrations.
   },
 };
@@ -109,13 +110,13 @@ const TEMPLATES: Record<MigrationFileFormat, string> = {
 };
 
 const RENAME_COLUMN_SNIPPET = `    // {{comment}}
-    await db.schema.renameColumn(knex, { table: {{table}}, from: {{from}}, to: {{to}} });`;
+    await db.schema.renameColumn(trx, { table: {{table}}, from: {{from}}, to: {{to}} });`;
 
 const RENAME_TABLE_SNIPPET = `    // {{comment}}
-    await db.schema.renameTable(knex, { from: {{from}}, to: {{to}} });`;
+    await db.schema.renameTable(trx, { from: {{from}}, to: {{to}} });`;
 
 const UPDATE_ROWS_SNIPPET = `    // {{comment}}
-    await db.schema.updateRows(knex, {
+    await db.schema.updateRows(trx, {
       table: {{table}},
       guardColumn: {{guardColumn}},
       where: {{where}},
@@ -123,7 +124,7 @@ const UPDATE_ROWS_SNIPPET = `    // {{comment}}
     });`;
 
 const ATTRIBUTE_RENAMES_SNIPPET = `    // {{comment}}
-    await db.schema.applyAttributeRenames(knex, {
+    await db.schema.applyAttributeRenames(trx, {
       renames: {{renames}},
     });`;
 
