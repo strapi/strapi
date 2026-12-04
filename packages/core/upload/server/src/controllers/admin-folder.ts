@@ -52,8 +52,11 @@ export default {
       model: FOLDER_MODEL_UID,
     });
 
-    await permissionsManager.validateQuery(ctx.query);
-    const query = await permissionsManager.sanitizeQuery(ctx.query);
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...userQuery } = ctx.query;
+
+    await permissionsManager.validateQuery(userQuery);
+    const query = await permissionsManager.sanitizeQuery(userQuery);
 
     const dbQuery = strapi.get('query-params').transform(
       FOLDER_MODEL_UID,

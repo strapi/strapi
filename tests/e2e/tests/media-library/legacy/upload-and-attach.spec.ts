@@ -1,3 +1,4 @@
+// Stays in the legacy suite: it needs the server started with USE_LEGACY_MEDIA_LIBRARY=true, until the ui suite can set server flags per spec.
 import { test, expect } from '../../../../fixtures';
 import path from 'path';
 

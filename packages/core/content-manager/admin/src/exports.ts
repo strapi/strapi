@@ -25,7 +25,12 @@ export type {
   ListFieldLayout,
   ListLayout,
 } from './hooks/useDocumentLayout';
-export type { InjectableListViewFilter } from './constants/hooks';
+export type {
+  InjectableListViewFilter,
+  InjectableBulkPublishHeader as unstable_InjectableBulkPublishHeader,
+  InjectBulkPublishColumnsArgs as unstable_InjectBulkPublishColumnsArgs,
+  MutateSelectionLabelArgs as unstable_MutateSelectionLabelArgs,
+} from './constants/hooks';
 export * from './features/DocumentRBAC';
 export { useI18nSharedFieldsLock as unstable_useI18nSharedFieldsLock } from './features/I18nSharedFieldsLock';
 export type {
