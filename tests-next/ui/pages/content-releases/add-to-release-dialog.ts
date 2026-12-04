@@ -14,6 +14,9 @@ export class AddToReleaseDialog {
 
   readonly continueButton: Locator;
 
+  /** The `Add to release` bulk action of the list view, shown once entries are selected. */
+  readonly bulkActionButton: Locator;
+
   private readonly page: Page;
 
   constructor(page: Page) {
@@ -21,6 +24,7 @@ export class AddToReleaseDialog {
     this.root = page.getByRole('dialog', { name: 'Add to release' });
     this.releaseSelect = page.getByRole('combobox', { name: 'Select a release' });
     this.continueButton = page.getByRole('button', { name: 'Continue' });
+    this.bulkActionButton = page.getByRole('button', { name: /add to release/i });
   }
 
   /** From the edit view's Entry panel menu. */
@@ -43,7 +47,7 @@ export class AddToReleaseDialog {
 
   /** From the bulk actions of the list view, once entries are selected. */
   async openFromBulkActions() {
-    await this.page.getByRole('button', { name: 'add to release' }).click();
+    await this.bulkActionButton.click();
     await expect(this.releaseSelect).toBeVisible();
   }
 

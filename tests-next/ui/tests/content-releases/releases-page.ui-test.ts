@@ -252,4 +252,30 @@ test.describe('Releases page', { tag: '@ee' }, () => {
       await expect(column.release('The Diamond Dogs')).toBeVisible();
     });
   });
+
+  test.describe('without draft & publish', () => {
+    // Categories have no draft & publish: one entry, so the list has a row to select
+    test.use({
+      seedPlan: {
+        ...BASE_SEED,
+        entries: [
+          ...BASE_SEED.entries,
+          { uid: 'api::category.category', locale: 'en', data: { shorttext: 'Kits' } },
+        ],
+      },
+    });
+
+    test('Should not show "add to release" bulk action for content types without draft & publish enabled', async ({
+      page,
+    }) => {
+      const list = new ListViewPage(page);
+      const dialog = new AddToReleaseDialog(page);
+
+      await list.goto('api::category.category', 'Category');
+      await list.selectAllEntries();
+      // The bulk actions must be rendered, otherwise the check below passes on an empty bar
+      await expect(list.bulkAction('Delete')).toBeVisible();
+      await expect(dialog.bulkActionButton).toBeHidden();
+    });
+  });
 });

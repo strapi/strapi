@@ -364,9 +364,12 @@ export class EditViewPage {
     await expect(item).toBeHidden();
   }
 
-  /** The status of the entry, in the header: `documentStatus('modified')`. */
+  /**
+   * The status of the entry, in the header: `documentStatus('modified')`. The entries of its
+   * relation fields show the same statuses below it, so the header's is the first.
+   */
   documentStatus(status: 'draft' | 'published' | 'modified'): Locator {
-    return this.page.getByRole('status', { name: status, exact: true });
+    return this.page.getByRole('main').getByRole('status', { name: status, exact: true }).first();
   }
 
   /**
