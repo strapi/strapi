@@ -23,7 +23,7 @@ The plugin declares two content types: `plugin::upload.file` and `plugin::upload
 
 ### Upload provider
 
-`register` in `server/src/register.ts` creates the provider and stores it in `strapi.plugin('upload').provider`. `createProvider` reads `provider`, `providerOptions` and `actionOptions` from the `plugin::upload` config. The default provider is `local`. It loads `@strapi/provider-upload-<name>`, or the module of that name, and calls its `init(providerOptions)`. The provider must implement `delete` and either `upload` or `uploadStream`. See [Providers](./01-backend/00-providers.md).
+`register` in `server/src/register.ts` creates the provider and stores it in `strapi.plugin('upload').provider`. `createProvider` reads `provider`, `providerOptions` and `actionOptions` from the `plugin::upload` config. The default provider is `local`. It loads `@strapi/provider-upload-<name>`, or the module of that name, and calls its `init(providerOptions)`. The provider must implement `delete` and either `upload` or `uploadStream`. `createProvider` wraps the provider's enumerable function members, and the contract methods it reads through the prototype, in an async function that defaults its options argument to `actionOptions[methodName]`: the second argument, or the third for `replace` and `replaceStream`, where a `null` entry counts as missing. A provider-specific method on a class prototype is not exposed. It forwards the arguments after the options, and runs the provider's methods with `this` bound to the provider instance. `isPrivate`, `getSignedUrl`, `checkFileSize` and `extend` fall back on defaults from a base prototype. See [Providers](./01-backend/00-providers.md) for the full contract.
 
 ### Upload flow
 
