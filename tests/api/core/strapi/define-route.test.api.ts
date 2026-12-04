@@ -6,16 +6,19 @@ import { createStrapiInstance } from 'api-tests/strapi';
 
 /**
  * Routes defined with `factories.defineRoute`, in an API module of the test app:
- * - `refunds` and `private-refunds` have a function handler that reads `ctx.input`;
- * - `pay` references a core controller action, which parses with `payRoute.parseInput(ctx)` and then
- *   calls `this.sanitizeInput`. The route keeps its string handler, so Strapi generates its scope.
+ * - `refunds`, `private-refunds` and `discounts` have a function handler that reads `ctx.input`;
+ * - `pay` references a core controller action, which parses with `await payRoute.parseInput(ctx)`
+ *   and then calls `this.sanitizeInput`. The route keeps its string handler, so Strapi generates its
+ *   scope.
  *
- * The module files are written before the app boots and removed after.
+ * The app adds a required query param and an input param to these routes at registration, as a
+ * plugin can. The module files are written before the app boots and removed after.
  */
 const API_NAME = 'validated-order';
 const UID = `api::${API_NAME}.${API_NAME}`;
 const PAY_ACTION = `${UID}.pay`;
 const STATUS_ACTION = `${UID}.status`;
+const POLICY = `api::${API_NAME}.is-allowed`;
 
 const files = {
   [`content-types/${API_NAME}/schema.json`]: JSON.stringify({
@@ -59,6 +62,31 @@ const files = {
       handler: echo,
     });
 
+    // A policy runs before the parse: a request without \`x-allow\` gets a 403, whatever its body.
+    const guardedRefundRoute = factories.defineRoute({
+      method: 'POST',
+      path: '/validated-orders/:id/guarded-refunds',
+      request: refundRequest,
+      config: { auth: false, policies: ['${POLICY}'] },
+      handler: echo,
+    });
+
+    const discountRoute = factories.defineRoute({
+      method: 'POST',
+      path: '/validated-orders/:id/discounts',
+      request: {
+        params: { id: z.coerce.number().int() },
+        body: {
+          'application/json': z
+            .object({ min: z.number(), max: z.number() })
+            .refine(({ min, max }) => min <= max, { message: 'min must not exceed max', path: ['min'] }),
+        },
+      },
+      config: { auth: false },
+      handler: echo,
+    });
+
+    // \`looseObject\` keeps the keys it does not declare, so \`sanitizeInput\` has an \`id\` to remove.
     const payRoute = factories.defineRoute({
       method: 'POST',
       path: '/validated-orders/:id/pay',
@@ -68,7 +96,7 @@ const files = {
         query: { notify: z.stringbool().optional() },
         body: {
           'application/json': z.object({
-            data: z.object({ title: z.string(), amount: z.number().int() }),
+            data: z.looseObject({ title: z.string(), amount: z.number().int() }),
           }),
         },
       },
@@ -103,8 +131,20 @@ const files = {
     module.exports = {
       payRoute,
       statusRoute,
-      routes: [refundRoute, privateRefundRoute, payRoute, showRoute, statusRoute, cancelRoute],
+      routes: [
+        refundRoute,
+        privateRefundRoute,
+        guardedRefundRoute,
+        discountRoute,
+        payRoute,
+        showRoute,
+        statusRoute,
+        cancelRoute,
+      ],
     };
+  `,
+  [`policies/is-allowed.js`]: `
+    module.exports = (policyContext) => policyContext.request.get('x-allow') === 'yes';
   `,
   [`controllers/${API_NAME}.js`]: `
     const { factories } = require('@strapi/strapi');
@@ -112,13 +152,13 @@ const files = {
 
     module.exports = factories.createCoreController('${UID}', () => ({
       async pay(ctx) {
-        const input = payRoute.parseInput(ctx);
+        const input = await payRoute.parseInput(ctx);
         const sanitized = await this.sanitizeInput(input.body.data, ctx);
 
         return { input, sanitized };
       },
       async status(ctx) {
-        return { input: statusRoute.parseInput(ctx) };
+        return { input: await statusRoute.parseInput(ctx) };
       },
     }));
   `,
@@ -158,6 +198,11 @@ describe('Routes defined with factories.defineRoute', () => {
         s.contentAPI.addQueryParams({
           search: {
             schema: (z) => z.string().max(10).optional(),
+            matchRoute: (route) => route.path.startsWith('/validated-orders'),
+          },
+          // Required: a defined route does not parse it, so requests without it pass.
+          channel: {
+            schema: (z) => z.string(),
             matchRoute: (route) => route.path.startsWith('/validated-orders'),
           },
         });
@@ -216,13 +261,35 @@ describe('Routes defined with factories.defineRoute', () => {
       expect(res.body.error.name).toBe('UnsupportedMediaTypeError');
     });
 
-    test('parses a param added with addQueryParams', async () => {
+    test('leaves out the params added at registration, and does not require them', async () => {
       const res = await agent
         .post('/api/validated-orders/7/refunds?search=shoes')
-        .send({ amount: 5 });
+        .send({ amount: 5, clientMutationId: 'abc' });
 
       expect(res.status).toBe(200);
-      expect(res.body.input.query).toEqual({ search: 'shoes' });
+      expect(res.body.input).toEqual({ params: { id: 7 }, query: {}, body: { amount: 5 } });
+      expect(res.body.raw.query).toEqual({ search: 'shoes' });
+    });
+
+    test('keeps the refinement of a body that addInputParams merged a param into', async () => {
+      const route = strapi.apis[API_NAME].routes[API_NAME].routes.find(
+        ({ path: routePath }) => routePath === '/validated-orders/:id/discounts'
+      );
+      expect(Object.keys(route.request.body['application/json'].shape)).toContain(
+        'clientMutationId'
+      );
+
+      const res = await agent.post('/api/validated-orders/7/discounts').send({ min: 5, max: 1 });
+
+      expect(res.status).toBe(400);
+      expect(pathsOf(res)).toEqual(['body.min']);
+    });
+
+    test('answers 400 at body to a POST without a body', async () => {
+      const res = await agent.post('/api/validated-orders/7/refunds');
+
+      expect(res.status).toBe(400);
+      expect(pathsOf(res)).toEqual(['body']);
     });
 
     test('authenticates before it parses', async () => {
@@ -231,6 +298,21 @@ describe('Routes defined with factories.defineRoute', () => {
         .send({ amount: '5' });
 
       expect(res.status).toBe(401);
+    });
+
+    test('runs the policies before it parses', async () => {
+      const denied = await agent
+        .post('/api/validated-orders/abc/guarded-refunds')
+        .send({ amount: 'five' });
+
+      expect(denied.status).toBe(403);
+
+      const allowed = await agent
+        .post('/api/validated-orders/abc/guarded-refunds')
+        .set('x-allow', 'yes')
+        .send({ amount: 'five' });
+
+      expect(allowed.status).toBe(400);
     });
   });
 
@@ -244,14 +326,20 @@ describe('Routes defined with factories.defineRoute', () => {
       const res = await agent.get('/api/validated-orders/7');
 
       expect(res.status).toBe(200);
-      expect(res.body.input).toEqual({ params: { id: 7 }, query: {} });
+      expect(res.body.input).toEqual({ params: { id: 7 } });
     });
 
-    test('a multipart or form request passes as a request without a body', async () => {
+    test('a JSON, multipart or form request passes, and its body is not in ctx.input', async () => {
+      const json = await agent.post('/api/validated-orders/7/cancel').send({ reason: 'late' });
+
+      expect(json.status).toBe(200);
+      expect(json.body.input).toEqual({ params: { id: 7 } });
+      expect(json.body.raw.body).toEqual({ reason: 'late' });
+
       const multipart = await agent.post('/api/validated-orders/7/cancel').field('reason', 'late');
 
       expect(multipart.status).toBe(200);
-      expect(multipart.body.input).toEqual({ params: { id: 7 }, query: {} });
+      expect(multipart.body.input).toEqual({ params: { id: 7 } });
 
       const form = await agent
         .post('/api/validated-orders/7/cancel')
@@ -259,14 +347,14 @@ describe('Routes defined with factories.defineRoute', () => {
         .send({ reason: 'late' });
 
       expect(form.status).toBe(200);
-      expect(form.body.input).toEqual({ params: { id: 7 }, query: {} });
+      expect(form.body.input).toEqual({ params: { id: 7 } });
     });
 
     test('a GET request to a controller action passes', async () => {
       const res = await agent.get('/api/validated-orders/7/status');
 
       expect(res.status).toBe(200);
-      expect(res.body.input).toEqual({ params: { id: 7 }, query: {} });
+      expect(res.body.input).toEqual({ params: { id: 7 } });
     });
   });
 
@@ -294,14 +382,15 @@ describe('Routes defined with factories.defineRoute', () => {
       test('hands coerced values to the action, which sanitizes them', async () => {
         const res = await agent
           .post('/api/validated-orders/7/pay?notify=true&extra=1')
-          .send({ data: { title: 't', amount: 5, id: 99, extra: 1 } });
+          .send({ data: { title: 't', amount: 5, id: 99 } });
 
         expect(res.status).toBe(200);
         expect(res.body).toEqual({
+          // Validated, not sanitized: the parsed body still has the \`id\` that sanitizeInput removes.
           input: {
             params: { id: 7 },
             query: { notify: true },
-            body: { data: { title: 't', amount: 5 } },
+            body: { data: { title: 't', amount: 5, id: 99 } },
           },
           sanitized: { title: 't', amount: 5 },
         });
@@ -330,13 +419,13 @@ describe('Routes defined with factories.defineRoute', () => {
         expect(res.status).toBe(415);
       });
 
-      test('parses a param added with addQueryParams', async () => {
+      test('leaves out a param added with addQueryParams', async () => {
         const res = await agent
           .post('/api/validated-orders/7/pay?search=shoes')
           .send({ data: { title: 't', amount: 5 } });
 
         expect(res.status).toBe(200);
-        expect(res.body.input.query).toEqual({ search: 'shoes' });
+        expect(res.body.input.query).toEqual({});
       });
     });
   });

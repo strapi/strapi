@@ -71,6 +71,9 @@ export const pingRoute = defineRoute({
   },
 });
 
+// Without `config`, the route's `config` is the route config type, as on any route.
+true satisfies Assert<IsEqual<(typeof pingRoute)['config'], Core.RouteConfig | undefined>>;
+
 // A body declared for several media types is the union of their outputs.
 export const uploadRoute = defineRoute({
   method: 'POST',
@@ -101,7 +104,7 @@ true satisfies Assert<
 >;
 
 // A route whose handler is a controller action keeps the action name, so Strapi generates its
-// permission scope. The action parses with the route's own `parseInput`.
+// permission scope. The action parses with the route's own `parseInput`, which resolves to the input.
 export const payRoute = defineRoute({
   method: 'POST',
   path: '/orders/:id/pay',
@@ -119,7 +122,7 @@ type PayInput = { params: { id: number }; body: { data: { amount: number } } };
 // In a plain controller object.
 export const orderController = {
   async pay(ctx) {
-    const input = payRoute.parseInput(ctx);
+    const input = await payRoute.parseInput(ctx);
 
     true satisfies Assert<IsEqual<typeof input, PayInput>>;
     true satisfies Assert<IsEqual<typeof input, Core.ValidatedRouteInputOf<typeof payRoute>>>;
@@ -136,7 +139,7 @@ export const orderController = {
 // In a core controller, next to the sanitize helpers.
 export const coreOrderController = createCoreController('api::order.order', {
   async pay(ctx) {
-    const { params, body } = payRoute.parseInput(ctx);
+    const { params, body } = await payRoute.parseInput(ctx);
     const data = await this.sanitizeInput(body.data, ctx);
 
     true satisfies Assert<IsEqual<typeof params, { id: number }>>;
@@ -149,7 +152,7 @@ export const coreOrderController = createCoreController('api::order.order', {
 true satisfies Assert<
   IsEqual<
     ReturnType<(typeof refundRoute)['parseInput']>,
-    Core.ValidatedRouteInputOf<typeof refundRoute>
+    Promise<Core.ValidatedRouteInputOf<typeof refundRoute>>
   >
 >;
 

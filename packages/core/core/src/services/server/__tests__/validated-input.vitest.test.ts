@@ -1,11 +1,7 @@
 import { errors, z } from '@strapi/utils';
 import { describe, expect, test } from 'vitest';
 
-import {
-  assertRouteRequest,
-  createValidatedInputParser,
-  parseRouteInput,
-} from '../validated-input';
+import { assertRouteRequest, createValidatedInputParser } from '../validated-input';
 
 type FakeRequest = {
   params?: Record<string, string>;
@@ -36,9 +32,9 @@ const createContext = ({ params = {}, query = {}, body, contentType = null }: Fa
   },
 });
 
-const getError = (run: () => unknown) => {
+const getError = async (run: () => Promise<unknown>) => {
   try {
-    run();
+    await run();
   } catch (error) {
     return error as Error & { status?: number; details?: unknown };
   }
@@ -102,34 +98,44 @@ describe('assertRouteRequest', () => {
       'is not an exact media type'
     );
   });
+
+  test.each([
+    ['application/json; charset=utf-8', 'application/json'],
+    ['Application/JSON', 'application/json'],
+    [' text/plain', 'text/plain'],
+  ])('rejects the media type %j, to be written %j', (key, mediaType) => {
+    expect(() => assertRouteRequest({ body: { [key]: z.string() } })).toThrow(
+      `request.body: write "${key}" as "${mediaType}". A request matches its media type without parameters.`
+    );
+  });
 });
 
 describe('createValidatedInputParser', () => {
   describe('params and query', () => {
-    test('coerces only through the schema', () => {
+    test('coerces only through the schema', async () => {
       const parse = createValidatedInputParser({
         params: { id: z.coerce.number().int(), slug: z.string() },
         query: { notify: z.stringbool(), page: z.coerce.number().default(1) },
       });
 
-      const input = parse(
+      const input = await parse(
         createContext({ params: { id: '7', slug: 'x' }, query: { notify: 'false' } })
       );
 
       expect(input).toEqual({ params: { id: 7, slug: 'x' }, query: { notify: false, page: 1 } });
     });
 
-    test('strips unknown keys and leaves the raw values unchanged', () => {
+    test('strips unknown keys and leaves the raw values unchanged', async () => {
       const parse = createValidatedInputParser({ query: { page: z.coerce.number() } });
       const query = { page: '2', _: '1700000000', filters: { title: 'a' } };
 
-      const input = parse(createContext({ query }));
+      const input = await parse(createContext({ query }));
 
       expect(input).toEqual({ query: { page: 2 } });
       expect(query).toEqual({ page: '2', _: '1700000000', filters: { title: 'a' } });
     });
 
-    test('parses nested qs objects', () => {
+    test('parses nested qs objects', async () => {
       const parse = createValidatedInputParser({
         query: {
           pagination: z
@@ -138,20 +144,20 @@ describe('createValidatedInputParser', () => {
         },
       });
 
-      const input = parse(
+      const input = await parse(
         createContext({ query: { pagination: { page: '3', withCount: 'true' } } })
       );
 
       expect(input).toEqual({ query: { pagination: { page: 3, withCount: true } } });
     });
 
-    test('rejects with every issue, prefixed by its part', () => {
+    test('rejects with every issue, prefixed by its part', async () => {
       const parse = createValidatedInputParser({
         params: { id: z.coerce.number().int() },
         query: { sort: z.enum(['asc', 'desc']) },
       });
 
-      const error = getError(() =>
+      const error = await getError(() =>
         parse(createContext({ params: { id: 'abc' }, query: { sort: 'up' } }))
       );
 
@@ -173,29 +179,19 @@ describe('createValidatedInputParser', () => {
       },
     });
 
-    test('uses the schema of the request media type, without its parameters', () => {
-      expect(
+    test('uses the schema of the request media type, without its parameters', async () => {
+      await expect(
         parse(
           createContext({ body: { amount: 5 }, contentType: 'application/json; charset=utf-8' })
         )
-      ).toEqual({ body: { amount: 5 } });
-      expect(
+      ).resolves.toEqual({ body: { amount: 5 } });
+      await expect(
         parse(createContext({ body: { amount: '5' }, contentType: 'multipart/form-data' }))
-      ).toEqual({ body: { amount: 5 } });
+      ).resolves.toEqual({ body: { amount: 5 } });
     });
 
-    test('matches a declared media type that has parameters', () => {
-      const parseText = createValidatedInputParser({
-        body: { 'text/plain; charset=utf-8': z.string() },
-      });
-
-      expect(parseText(createContext({ body: 'hi', contentType: 'text/plain' }))).toEqual({
-        body: 'hi',
-      });
-    });
-
-    test('rejects a body that does not match its schema', () => {
-      const error = getError(() =>
+    test('rejects a body that does not match its schema', async () => {
+      const error = await getError(() =>
         parse(createContext({ body: { amount: '5' }, contentType: 'application/json' }))
       );
 
@@ -203,8 +199,10 @@ describe('createValidatedInputParser', () => {
       expect(error.details).toMatchObject({ errors: [{ path: ['body', 'amount'] }] });
     });
 
-    test('answers 415 for an undeclared media type', () => {
-      const error = getError(() => parse(createContext({ body: 'x', contentType: 'text/plain' })));
+    test('answers 415 for an undeclared media type', async () => {
+      const error = await getError(() =>
+        parse(createContext({ body: 'x', contentType: 'text/plain' }))
+      );
 
       expect(error.status).toBe(415);
       expect(error.message).toBe(
@@ -213,78 +211,59 @@ describe('createValidatedInputParser', () => {
       expect(error.details).toMatchObject({ errors: [{ path: ['body'] }] });
     });
 
-    test('parses a request without a body as an undefined body', () => {
+    test('parses a request without a body as an undefined body', async () => {
       const parseOptional = createValidatedInputParser({
         body: { 'application/json': z.object({ amount: z.number() }).optional() },
       });
 
-      expect(parseOptional(createContext({ body: {} }))).toEqual({ body: undefined });
+      await expect(parseOptional(createContext({ body: {} }))).resolves.toEqual({
+        body: undefined,
+      });
 
-      const error = getError(() => parse(createContext({ body: {} })));
+      const error = await getError(() => parse(createContext({ body: {} })));
 
       expect(error).toBeInstanceOf(errors.ValidationError);
       expect(error.details).toMatchObject({ errors: [{ path: ['body'] }] });
     });
 
-    test('parses a missing body as valid when the body is optional', () => {
-      const request = { body: { 'application/json': z.object({ clientMutationId: z.string() }) } };
-
-      expect(() => createValidatedInputParser(request)(createContext({ body: {} }))).toThrow();
-      expect(
-        createValidatedInputParser(request, { bodyOptional: true })(createContext({ body: {} }))
-      ).toEqual({ body: undefined });
-    });
-
-    test('parses a body of an undeclared media type as no body when the body is optional', () => {
-      const request = { body: { 'application/json': z.object({ clientMutationId: z.string() }) } };
-      const ctx = createContext({ body: { file: 'x' }, contentType: 'multipart/form-data' });
-
-      expect(() => createValidatedInputParser(request)(ctx)).toThrow(
-        'Request body must be sent as'
-      );
-      expect(createValidatedInputParser(request, { bodyOptional: true })(ctx)).toEqual({
-        body: undefined,
-      });
-    });
-
-    test('treats an empty body as no body', () => {
+    test('treats an empty body as no body', async () => {
       const ctx = createContext({ body: {}, contentType: 'text/plain' });
       const emptyCtx = { ...ctx, request: { ...ctx.request, length: 0 } };
 
-      expect(() => parse(ctx)).toThrow('Request body must be sent as');
-      expect(() => parse(emptyCtx)).toThrow('Invalid input: expected object, received undefined');
-    });
-
-    test('rejects a media type declared twice', () => {
-      expect(() =>
-        createValidatedInputParser({
-          body: { 'text/plain': z.string(), 'text/plain; charset=utf-8': z.string() },
-        })
-      ).toThrow('"text/plain" is declared twice');
+      await expect(parse(ctx)).rejects.toThrow('Request body must be sent as');
+      await expect(parse(emptyCtx)).rejects.toThrow(
+        'Invalid input: expected object, received undefined'
+      );
     });
   });
 
-  test('returns only the declared parts', () => {
+  test('runs asynchronous refinements, and rejects with a ValidationError', async () => {
+    const parse = createValidatedInputParser({
+      body: {
+        'application/json': z.object({
+          code: z.string().refine(async (code) => code !== 'taken', 'Code already used'),
+        }),
+      },
+    });
+
+    await expect(
+      parse(createContext({ body: { code: 'free' }, contentType: 'application/json' }))
+    ).resolves.toEqual({ body: { code: 'free' } });
+
+    const error = await getError(() =>
+      parse(createContext({ body: { code: 'taken' }, contentType: 'application/json' }))
+    );
+
+    expect(error).toBeInstanceOf(errors.ValidationError);
+    expect(error.message).toBe('Code already used');
+    expect(error.details).toMatchObject({ errors: [{ path: ['body', 'code'] }] });
+  });
+
+  test('returns only the declared parts', async () => {
     const parse = createValidatedInputParser({});
 
-    expect(parse(createContext({ params: { id: '1' }, query: { a: 'b' } }))).toEqual({});
-  });
-});
-
-describe('parseRouteInput', () => {
-  test('parses with the current request of the route', () => {
-    const route = { request: { query: { page: z.coerce.number() } } };
-    const ctx = createContext({ query: { page: '2', search: 'x' } });
-
-    expect(parseRouteInput(ctx, route)).toEqual({ query: { page: 2 } });
-
-    // As registration does when it merges the params of `addQueryParams`.
-    route.request = { query: { ...route.request.query, search: z.string() } as never };
-
-    expect(parseRouteInput(ctx, route)).toEqual({ query: { page: 2, search: 'x' } });
-  });
-
-  test('parses nothing for a route without request', () => {
-    expect(parseRouteInput(createContext({ query: { a: 'b' } }), {})).toEqual({});
+    await expect(parse(createContext({ params: { id: '1' }, query: { a: 'b' } }))).resolves.toEqual(
+      {}
+    );
   });
 });

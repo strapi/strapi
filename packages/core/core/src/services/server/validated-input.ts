@@ -1,6 +1,6 @@
 import createError from 'http-errors';
 import type { Core } from '@strapi/types';
-import { validateZodSchema, z } from '@strapi/utils';
+import { validateZodSchemaAsync, z } from '@strapi/utils';
 
 type RequestContext = {
   params?: Record<string, string>;
@@ -10,16 +10,7 @@ type RequestContext = {
 
 type InputPart = 'params' | 'query' | 'body';
 
-type Parser = (ctx: RequestContext) => Record<string, unknown>;
-
-type ParserOptions = {
-  /**
-   * Parses a missing body, or a body of an undeclared media type, as no body. For a route that
-   * declares no body: `addInputParams` merges a JSON body schema into every matched route, and that
-   * schema must not make a body required or reject a multipart or form request.
-   */
-  bodyOptional?: boolean;
-};
+type Parser = (ctx: RequestContext) => Promise<Record<string, unknown>>;
 
 // Request bodies whose values arrive as strings, like params and query values.
 const FORM_MEDIA_TYPES = new Set(['multipart/form-data', 'application/x-www-form-urlencoded']);
@@ -102,8 +93,8 @@ const findStringIssue = (schema: z.ZodType, part: InputPart): string | undefined
 };
 
 /**
- * The media type a body schema key stands for, without parameters: `'text/plain; charset=utf-8'`
- * matches a `text/plain` request. Throws for keys that cannot match exactly.
+ * The media type a body schema key stands for, without parameters and in lower case. Throws for keys
+ * that cannot match exactly.
  */
 const toMediaType = (key: string) => {
   const mediaType = key.split(';')[0].trim().toLowerCase();
@@ -122,7 +113,10 @@ const toMediaType = (key: string) => {
  *
  * - a `params`, `query` or form body schema that can never accept the strings a request carries,
  *   such as `z.number()` or `z.coerce.boolean()`;
- * - a body media type that cannot match a request exactly, such as `application/*`;
+ * - a body media type that cannot match a request exactly, such as `application/*`, or that is not
+ *   written as the media type alone, such as `application/json; charset=utf-8`. A request matches its
+ *   media type without parameters, and `addInputParams` merges its params into the
+ *   `application/json` key only;
  * - a schema that cannot be converted to the JSON Schema of the OpenAPI document, such as
  *   `.transform()`. One such schema fails the generation of the whole document.
  */
@@ -149,27 +143,34 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
   }
 
   for (const [key, schema] of Object.entries(request.body ?? {})) {
-    check(`request.body["${key}"]`, 'body', schema, FORM_MEDIA_TYPES.has(toMediaType(key)));
+    const mediaType = toMediaType(key);
+
+    if (mediaType !== key) {
+      throw new TypeError(
+        `request.body: write "${key}" as "${mediaType}". A request matches its media type without parameters.`
+      );
+    }
+
+    check(`request.body["${key}"]`, 'body', schema, FORM_MEDIA_TYPES.has(mediaType));
   }
 };
 
 /**
- * Builds the function that parses a request with a route's `request` schemas.
+ * Builds the function that parses a request with a route's `request` schemas. Expects a `request`
+ * that `assertRouteRequest` accepts.
  *
  * - `params` and `query` are parsed as objects: unknown keys are stripped, and no value is coerced
  *   unless its schema coerces it (`z.coerce.number()`, `z.stringbool()`).
  * - The body schema is the one of the request media type, matched without parameters. A request
  *   without a body, or with an empty one, parses `undefined` with the first declared schema, so an
- *   optional body passes. A body of an undeclared media type answers 415, unless `bodyOptional` is set.
- * - On failure, throws a `ValidationError` (400) whose `details.errors[].path` starts with the part.
+ *   optional body passes. A body of an undeclared media type answers 415.
+ * - Runs asynchronous refinements. On failure, rejects with a `ValidationError` (400) whose
+ *   `details.errors[].path` starts with the part.
  *
  * koa-body parses no body for GET, HEAD and DELETE by default, so a body declared on these methods
  * always parses `undefined`.
  */
-export const createValidatedInputParser = (
-  request: Core.RouteRequest,
-  { bodyOptional = false }: ParserOptions = {}
-): Parser => {
+export const createValidatedInputParser = (request: Core.RouteRequest): Parser => {
   const shape: Record<string, z.ZodType> = {};
 
   for (const part of ['params', 'query'] as const) {
@@ -180,85 +181,40 @@ export const createValidatedInputParser = (
     }
   }
 
-  const bodySchemas = new Map<string, z.ZodType>();
+  const bodySchemas = Object.entries(request.body ?? {});
 
-  for (const [key, schema] of Object.entries(request.body ?? {})) {
-    const mediaType = toMediaType(key);
+  if (bodySchemas.length === 0) {
+    const validate = validateZodSchemaAsync(z.object(shape));
 
-    if (bodySchemas.has(mediaType)) {
-      throw new TypeError(`request.body: "${mediaType}" is declared twice.`);
-    }
-
-    bodySchemas.set(mediaType, schema);
+    return (ctx) => validate({ params: { ...ctx.params }, query: ctx.query });
   }
 
-  const mediaTypes = [...bodySchemas.keys()];
-
-  if (mediaTypes.length === 0) {
-    const schema = z.object(shape);
-
-    return (ctx) => validateZodSchema(schema)({ params: { ...ctx.params }, query: ctx.query });
-  }
-
-  const schemasByMediaType = new Map(
-    mediaTypes.map((mediaType) => [
+  const mediaTypes = bodySchemas.map(([mediaType]) => mediaType);
+  const validators = new Map(
+    bodySchemas.map(([mediaType, body]) => [
       mediaType,
-      z.object({
-        ...shape,
-        body: bodyOptional
-          ? (bodySchemas.get(mediaType) as z.ZodType).optional()
-          : (bodySchemas.get(mediaType) as z.ZodType),
-      }),
+      validateZodSchemaAsync(z.object({ ...shape, body })),
     ])
   );
 
-  return (ctx) => {
+  return async (ctx) => {
     // Koa's `is()` counts a `Content-Length: 0` request as having a body.
     const matched = ctx.request.length === 0 ? null : ctx.request.is(mediaTypes);
-    // An optional body was not declared by the route: another media type is a request without it.
-    const hasBody = typeof matched === 'string' || (matched === false && bodyOptional === false);
+    const hasBody = matched !== null;
     const mediaType = hasBody ? matched : mediaTypes[0];
-    const schema = typeof mediaType === 'string' ? schemasByMediaType.get(mediaType) : undefined;
+    const validate = typeof mediaType === 'string' ? validators.get(mediaType) : undefined;
 
-    if (schema === undefined) {
+    if (validate === undefined) {
       const message = `Request body must be sent as ${mediaTypes.join(' or ')}`;
       throw createError(415, message, {
         details: { errors: [{ path: ['body'], message, name: 'UnsupportedMediaTypeError' }] },
       });
     }
 
-    return validateZodSchema(schema)({
+    return validate({
       params: { ...ctx.params },
       query: ctx.query,
       body: hasBody ? ctx.request.body : undefined,
     });
   };
-};
-
-// One parser per `request` object and body option. Registration replaces `route.request` when it
-// merges the params of `addQueryParams` and `addInputParams`, so the next parse builds a parser that
-// includes them.
-const parsers = { required: new WeakMap<Core.RouteRequest, Parser>(), optional: new WeakMap() };
-const NO_REQUEST: Core.RouteRequest = {};
-
-/**
- * Parses the request with the current `request` schemas of `route`. The raw `ctx.params`,
- * `ctx.query` and `ctx.request.body` are left unchanged.
- */
-export const parseRouteInput = (
-  ctx: RequestContext,
-  route: { request?: Core.RouteRequest },
-  options: ParserOptions = {}
-): Record<string, unknown> => {
-  const request = route.request ?? NO_REQUEST;
-  const cache: WeakMap<Core.RouteRequest, Parser> =
-    options.bodyOptional === true ? parsers.optional : parsers.required;
-  let parse = cache.get(request);
-
-  if (parse === undefined) {
-    parse = createValidatedInputParser(request, options);
-    cache.set(request, parse);
-  }
-
-  return parse(ctx);
 };

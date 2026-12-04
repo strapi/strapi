@@ -18,7 +18,8 @@ import createKoaApp from '../services/server/koa';
 /**
  * Sends real HTTP requests through the middlewares a Strapi app runs for a route: the errors, query
  * (qs) and body (koa-body) middlewares, then the route chain built by `compose-endpoint`. Only the
- * auth service is replaced: a request is authenticated when it sends `Authorization: Bearer ok`.
+ * auth and policies services are replaced: a request is authenticated when it sends
+ * `Authorization: Bearer ok`, and a route's policies are the functions in its `config.policies`.
  */
 const createApp = (routes: Core.RouteInput[], controllers: Record<string, unknown> = {}) => {
   const app = createKoaApp({});
@@ -29,7 +30,9 @@ const createApp = (routes: Core.RouteInput[], controllers: Record<string, unknow
     plugin: () => undefined,
     get(name: string) {
       if (name === 'policies') {
-        return { resolve: () => [] };
+        return {
+          resolve: (policies: unknown[]) => policies.map((handler) => ({ handler, config: {} })),
+        };
       }
 
       if (name === 'auth') {
@@ -103,15 +106,15 @@ contentAPI.addInputParams({ clientMutationId: { schema: z.string().max(100).opti
 contentAPI.applyExtraParamsToRoutes([showRoute, statusRoute, cancelRoute] as Core.Route[]);
 
 const orderController = {
-  pay(ctx: any) {
-    return { input: payRoute.parseInput(ctx) };
+  async pay(ctx: any) {
+    return { input: await payRoute.parseInput(ctx) };
   },
-  status(ctx: any) {
-    return { input: statusRoute.parseInput(ctx) };
+  async status(ctx: any) {
+    return { input: await statusRoute.parseInput(ctx) };
   },
 };
 
-// Registration replaces `route.request` when it merges the params of `addQueryParams`.
+// As registration does when it merges the params of `addQueryParams`: it replaces `route.request`.
 const searchRoute = defineRoute({
   method: 'GET',
   path: '/search',
@@ -145,6 +148,37 @@ describe('factories.defineRoute', () => {
           request: {
             query: {
               pagination: z.object({ page: z.coerce.number().int().min(1) }).optional(),
+            },
+          },
+          handler: echo,
+        }),
+        defineRoute({
+          method: 'POST',
+          path: '/orders/:id/guarded-refunds',
+          request: {
+            params: { id: z.coerce.number().int() },
+            body: { 'application/json': z.object({ amount: z.number().positive() }) },
+          },
+          config: {
+            policies: [(policyContext: any) => policyContext.request.get('x-allow') === 'yes'],
+            middlewares: [
+              (ctx: any, next: () => Promise<unknown>) => {
+                ctx.request.body = { amount: Number(ctx.request.body.amount) };
+
+                return next();
+              },
+            ],
+          },
+          handler: echo,
+        }),
+        defineRoute({
+          method: 'POST',
+          path: '/coupons',
+          request: {
+            body: {
+              'application/json': z.object({
+                code: z.string().refine(async (code) => code !== 'taken', 'Code already used'),
+              }),
             },
           },
           handler: echo,
@@ -243,18 +277,79 @@ describe('factories.defineRoute', () => {
     expect(invalid.body.error.details.errors[0].path).toEqual(['body', 'amount']);
   });
 
-  test('parses the params that registration adds to the route', async () => {
+  test('parses only the schemas the route declares, not the params registration adds', async () => {
     const res = await request(app)
       .get('/search?page=2&term=shoes')
       .set('Authorization', 'Bearer ok')
       .expect(200);
 
-    expect(res.body.input).toEqual({ query: { page: 2, term: 'shoes' } });
+    expect(res.body.input).toEqual({ query: { page: 2 } });
+    expect(res.body.raw.query).toEqual({ page: '2', term: 'shoes' });
   });
 
   test('authenticates before it parses', async () => {
     await request(app).post('/orders/abc/refunds').send({ amount: '5' }).expect(401);
     await request(app).post('/orders/abc/pay').send({ amount: '5' }).expect(401);
+  });
+
+  test('runs the policies and the route middlewares before it parses', async () => {
+    // The policy denies a request without `x-allow`, the middleware turns a string amount into a number.
+    await request(app)
+      .post('/orders/abc/guarded-refunds')
+      .set('Authorization', 'Bearer ok')
+      .send({ amount: 'five' })
+      .expect(403);
+
+    const res = await request(app)
+      .post('/orders/7/guarded-refunds')
+      .set('Authorization', 'Bearer ok')
+      .set('x-allow', 'yes')
+      .send({ amount: '5' })
+      .expect(200);
+
+    expect(res.body.input).toEqual({ params: { id: 7 }, body: { amount: 5 } });
+  });
+
+  test('answers 400, not 415, to a POST without a body when the body is required', async () => {
+    const withoutBody = await request(app)
+      .post('/orders/7/refunds')
+      .set('Authorization', 'Bearer ok')
+      .expect(400);
+
+    expect(
+      withoutBody.body.error.details.errors.map(({ path }: { path: string[] }) => path)
+    ).toEqual([['body']]);
+
+    // `Content-Length: 0` with a media type Koa does not match: still a request without a body.
+    const empty = await request(app)
+      .post('/orders/7/refunds')
+      .set('Authorization', 'Bearer ok')
+      .set('Content-Type', 'text/plain')
+      .send('')
+      .expect(400);
+
+    expect(empty.body.error.details.errors.map(({ path }: { path: string[] }) => path)).toEqual([
+      ['body'],
+    ]);
+  });
+
+  test('answers 400 for an asynchronous refinement that fails', async () => {
+    const res = await request(app)
+      .post('/coupons')
+      .set('Authorization', 'Bearer ok')
+      .send({ code: 'taken' })
+      .expect(400);
+
+    expect(res.body.error).toMatchObject({ name: 'ValidationError', message: 'Code already used' });
+    expect(res.body.error.details.errors[0].path).toEqual(['body', 'code']);
+
+    const valid = await request(app)
+      .post('/coupons')
+      .set('Authorization', 'Bearer ok')
+      .send({ code: 'free' })
+      .expect(200);
+
+    expect(valid.body.input).toEqual({ body: { code: 'free' } });
   });
 
   describe('when addInputParams merged a JSON body into a route that declares none', () => {
@@ -263,7 +358,7 @@ describe('factories.defineRoute', () => {
 
       const res = await request(app).get('/orders/7').set('Authorization', 'Bearer ok').expect(200);
 
-      expect(res.body.input).toMatchObject({ params: { id: 7 } });
+      expect(res.body.input).toEqual({ params: { id: 7 } });
     });
 
     test('a GET request to a controller action passes', async () => {
@@ -272,10 +367,10 @@ describe('factories.defineRoute', () => {
         .set('Authorization', 'Bearer ok')
         .expect(200);
 
-      expect(res.body.input).toMatchObject({ params: { id: 7 } });
+      expect(res.body.input).toEqual({ params: { id: 7 } });
     });
 
-    test('a POST request without a body passes, and a body is parsed', async () => {
+    test('a POST request passes, and its body is not in the parsed request', async () => {
       await request(app).post('/orders/7/cancel').set('Authorization', 'Bearer ok').expect(200);
 
       const res = await request(app)
@@ -284,7 +379,8 @@ describe('factories.defineRoute', () => {
         .send({ clientMutationId: 'abc' })
         .expect(200);
 
-      expect(res.body.input).toEqual({ params: { id: 7 }, body: { clientMutationId: 'abc' } });
+      expect(res.body.input).toEqual({ params: { id: 7 } });
+      expect(res.body.raw.body).toEqual({ clientMutationId: 'abc' });
     });
 
     test('a multipart or form request passes as a request without a body', async () => {
@@ -306,6 +402,161 @@ describe('factories.defineRoute', () => {
 
       expect(form.body.input).toEqual({ params: { id: 7 } });
     });
+  });
+
+  describe('when addQueryParams and addInputParams merged params into the route', () => {
+    let mergedApp: ReturnType<typeof createApp>;
+
+    const range = z
+      .object({ min: z.number(), max: z.number() })
+      .refine(({ min, max }) => min <= max, { message: 'min must not exceed max', path: ['min'] });
+
+    const mergedRoutes = [
+      defineRoute({
+        method: 'POST',
+        path: '/ranges',
+        request: { body: { 'application/json': range } },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/strict',
+        request: { body: { 'application/json': z.strictObject({ amount: z.number() }) } },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/payments',
+        request: {
+          body: {
+            'application/json': z.union([
+              z.object({ card: z.string() }),
+              z.object({ iban: z.string() }),
+            ]),
+          },
+        },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/batches',
+        request: { body: { 'application/json': z.array(z.object({ id: z.number() })) } },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/notes',
+        request: { body: { 'application/json': z.object({ text: z.string() }).optional() } },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/uploads',
+        request: { body: { 'multipart/form-data': z.object({ name: z.string() }) } },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'GET',
+        path: '/catalog',
+        request: { query: { page: z.coerce.number() } },
+        handler: echo,
+      }),
+    ];
+
+    beforeAll(() => {
+      // As registration does for an app that adds required params to every content API route.
+      const contentAPI = createContentAPI({} as Core.Strapi);
+      contentAPI.addQueryParams({ tag: { schema: z.string() } });
+      contentAPI.addInputParams({ clientMutationId: { schema: z.string() } });
+      contentAPI.applyExtraParamsToRoutes(mergedRoutes as Core.Route[]);
+
+      mergedApp = createApp(mergedRoutes);
+    });
+
+    const send = (path: string, body: unknown) =>
+      request(mergedApp)
+        .post(path)
+        .set('Authorization', 'Bearer ok')
+        .send(body as object);
+
+    test('keeps the refinement of a declared body', async () => {
+      const res = await send('/ranges', { min: 5, max: 1 }).expect(400);
+
+      expect(res.body.error.details.errors).toMatchObject([
+        { path: ['body', 'min'], message: 'min must not exceed max' },
+      ]);
+
+      const valid = await send('/ranges', { min: 1, max: 5 }).expect(200);
+
+      expect(valid.body.input).toEqual({ body: { min: 1, max: 5 } });
+    });
+
+    test('keeps a strict body strict', async () => {
+      const res = await send('/strict', { amount: 5, clientMutationId: 'abc' }).expect(400);
+
+      expect(res.body.error.details.errors).toMatchObject([{ path: ['body'] }]);
+    });
+
+    test('parses a union, an array and an optional body as declared', async () => {
+      expect((await send('/payments', { iban: 'FR76' }).expect(200)).body.input).toEqual({
+        body: { iban: 'FR76' },
+      });
+      expect((await send('/batches', [{ id: 1 }]).expect(200)).body.input).toEqual({
+        body: [{ id: 1 }],
+      });
+
+      const withoutBody = await request(mergedApp)
+        .post('/notes')
+        .set('Authorization', 'Bearer ok')
+        .expect(200);
+
+      expect(withoutBody.body.input).toEqual({});
+    });
+
+    test('answers 415 to a JSON request on a route that declares only a multipart body', async () => {
+      const res = await send('/uploads', { name: 'a' }).expect(415);
+
+      expect(res.body.error.message).toBe('Request body must be sent as multipart/form-data');
+
+      const multipart = await request(mergedApp)
+        .post('/uploads')
+        .set('Authorization', 'Bearer ok')
+        .field('name', 'a')
+        .expect(200);
+
+      expect(multipart.body.input).toEqual({ body: { name: 'a' } });
+    });
+
+    test('does not require the merged params, and leaves them out of the parsed request', async () => {
+      const res = await request(mergedApp)
+        .get('/catalog?page=2')
+        .set('Authorization', 'Bearer ok')
+        .expect(200);
+
+      expect(res.body.input).toEqual({ query: { page: 2 } });
+
+      const withParam = await send('/ranges', { min: 1, max: 5, clientMutationId: 'abc' }).expect(
+        200
+      );
+
+      expect(withParam.body.input).toEqual({ body: { min: 1, max: 5 } });
+      expect(withParam.body.raw.body).toEqual({ min: 1, max: 5, clientMutationId: 'abc' });
+    });
+  });
+
+  test('rejects a body media type written with parameters or in upper case', () => {
+    for (const mediaType of ['application/json; charset=utf-8', 'Application/JSON']) {
+      expect(() =>
+        defineRoute({
+          method: 'POST',
+          path: '/orders',
+          request: { body: { [mediaType]: z.object({ amount: z.number() }) } },
+          handler: echo,
+        })
+      ).toThrow(
+        `defineRoute POST /orders: request.body: write "${mediaType}" as "application/json".`
+      );
+    }
   });
 
   test('leaves routes defined without the helper unchanged', async () => {
@@ -402,7 +653,10 @@ describe('factories.defineRoute', () => {
 describe('route listing, serialization and OpenAPI', () => {
   // A Strapi app reduced to what route registration, `getRoutesMap` and OpenAPI read. Its routes go
   // through the real `server.initRouting()`.
-  const createRegisteredApp = (routes: Core.RouteInput[]) => {
+  const createRegisteredApp = (
+    routes: Core.RouteInput[],
+    register: (app: Core.Strapi) => void = () => undefined
+  ) => {
     const app: any = {
       config: {
         get(key: string, defaultValue?: unknown) {
@@ -425,11 +679,106 @@ describe('route listing, serialization and OpenAPI', () => {
 
     app.api = (name: string) => app.apis[name];
     app.contentAPI = createContentAPI(app);
+    register(app);
     app.server = createServer(app);
     app.server.initRouting();
 
     return app;
   };
+
+  test('document the params that registration merges, without changing a declared body', async () => {
+    const routes = [
+      defineRoute({
+        method: 'POST',
+        path: '/ranges',
+        request: {
+          body: {
+            'application/json': z
+              .object({ min: z.number(), max: z.number() })
+              .refine(({ min, max }) => min <= max),
+          },
+        },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/strict',
+        request: { body: { 'application/json': z.strictObject({ amount: z.number() }) } },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/payments',
+        request: {
+          body: {
+            'application/json': z.union([
+              z.object({ card: z.string() }),
+              z.object({ iban: z.string() }),
+            ]),
+          },
+        },
+        handler: echo,
+      }),
+      defineRoute({
+        method: 'POST',
+        path: '/uploads',
+        request: { body: { 'multipart/form-data': z.object({ name: z.string() }) } },
+        handler: echo,
+      }),
+    ];
+
+    const app = createRegisteredApp(routes, ({ contentAPI }) => {
+      contentAPI.addQueryParams({ tag: { schema: (zod) => zod.string().optional() } });
+      contentAPI.addInputParams({
+        clientMutationId: { schema: (zod) => zod.string().optional() },
+      });
+    });
+
+    try {
+      const { document } = generate(app, { type: 'content-api' });
+      const bodyOf = (path: string) => document.paths?.[path]?.post?.requestBody;
+
+      expect(document.paths?.['/ranges']?.post?.parameters).toMatchObject([
+        { name: 'tag', in: 'query' },
+      ]);
+      expect(bodyOf('/ranges')).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              properties: {
+                min: { type: 'number' },
+                max: { type: 'number' },
+                clientMutationId: { type: 'string' },
+              },
+            },
+          },
+        },
+      });
+      // OpenAPI cannot show the refinement: the merged route schema still has it.
+      const merged = (app.apis.order.routes.order.routes[0] as Core.Route).request?.body?.[
+        'application/json'
+      ];
+
+      expect(merged?.safeParse({ min: 1, max: 5, clientMutationId: 'a' }).success).toBe(true);
+      expect(merged?.safeParse({ min: 5, max: 1, clientMutationId: 'a' }).success).toBe(false);
+
+      const strictSchema = bodyOf('/strict')?.content?.['application/json']?.schema;
+
+      expect(strictSchema).toMatchObject({
+        type: 'object',
+        required: ['amount'],
+        additionalProperties: false,
+      });
+      expect(Object.keys(strictSchema?.properties ?? {})).toEqual(['amount']);
+      expect(bodyOf('/payments')).toMatchObject({
+        content: { 'application/json': { schema: { anyOf: [{}, {}] } } },
+      });
+      expect(Object.keys(bodyOf('/uploads')?.content ?? {})).toEqual(['multipart/form-data']);
+    } finally {
+      await app.server.destroy();
+    }
+  });
 
   test('do not carry parseInput', async () => {
     const route = defineRoute({
