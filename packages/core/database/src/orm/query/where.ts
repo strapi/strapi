@@ -360,6 +360,96 @@ const relationExists = (value: unknown): boolean | undefined => {
   return undefined;
 };
 
+type Truth = 'true' | 'false' | 'unknown';
+
+const and3 = (values: Truth[]): Truth => {
+  if (values.includes('false')) return 'false';
+  return values.includes('unknown') ? 'unknown' : 'true';
+};
+
+const or3 = (values: Truth[]): Truth => {
+  if (values.includes('true')) return 'true';
+  return values.includes('unknown') ? 'unknown' : 'false';
+};
+
+const not3 = (value: Truth): Truth => {
+  if (value === 'unknown') return value;
+  return value === 'true' ? 'false' : 'true';
+};
+
+/** A column filter (a value, or `{ $operator: value }`) on a NULL column */
+const columnOnNull = (value: unknown): Truth => {
+  if (value === null) {
+    return 'true';
+  }
+
+  if (!isRecord(value) || isSqlWrapper(value) || isKnexQuery(value)) {
+    // `= value`, `IN (...)`: NULL compares to unknown
+    return 'unknown';
+  }
+
+  return and3(
+    Object.entries(value).map(([operator, operand]): Truth => {
+      switch (operator) {
+        case '$null':
+          return toNullOperand(operand) ? 'true' : 'false';
+        case '$notNull':
+          return toNullOperand(operand) ? 'false' : 'true';
+        case '$eq':
+          return operand === null ? 'true' : 'unknown';
+        case '$not':
+          return not3(columnOnNull(operand));
+        case '$and':
+          return Array.isArray(operand) ? and3(operand.map(columnOnNull)) : 'unknown';
+        case '$or':
+          return Array.isArray(operand) ? or3(operand.map(columnOnNull)) : 'unknown';
+        default:
+          return 'unknown';
+      }
+    })
+  );
+};
+
+/**
+ * How `where` on `uid` reads on the row of NULLs the Knex engine's LEFT JOIN gives an owner
+ * without a related row (relations of that row are NULL as well), in SQL's three-valued logic.
+ */
+const matchesNullRow = (uid: string, where: unknown, ctx: WhereContext): Truth => {
+  if (Array.isArray(where)) {
+    return and3(where.map((sub) => matchesNullRow(uid, sub, ctx)));
+  }
+
+  if (!isRecord(where)) {
+    return 'unknown';
+  }
+
+  const { attributes } = ctx.metadata.get(uid);
+
+  return and3(
+    Object.entries(where).map(([key, value]): Truth => {
+      if (key === '$and' || key === '$or') {
+        const nested = Array.isArray(value)
+          ? value.map((sub) => matchesNullRow(uid, sub, ctx))
+          : [];
+        return key === '$and' ? and3(nested) : or3(nested);
+      }
+      if (key === '$not') {
+        return not3(matchesNullRow(uid, value, ctx));
+      }
+
+      const attribute = attributes[key] as any;
+      if (attribute && types.isRelation(attribute.type)) {
+        if (!attribute.target) return 'unknown';
+        const exists = relationExists(value);
+        if (exists !== undefined) return exists ? 'false' : 'true';
+        return matchesNullRow(attribute.target, value, ctx);
+      }
+
+      return columnOnNull(value);
+    })
+  );
+};
+
 const relationFilter = (attribute: any, where: unknown, ctx: WhereContext): RqbFilter => {
   if (!attribute.target || (attribute.joinTable && !attribute.joinTable.inverseJoinColumn)) {
     throw new Error(`You cannot filter on polymorphic relation ${attribute.relation}`);
@@ -484,9 +574,20 @@ export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbF
 
     if (types.isRelation(attribute.type)) {
       const exists = relationExists(value);
-      conditions.push({
-        [relationKey(key)]: exists ?? relationFilter(attribute, value, ctx),
-      });
+      if (exists !== undefined) {
+        conditions.push({ [relationKey(key)]: exists });
+        continue;
+      }
+
+      const filter = { [relationKey(key)]: relationFilter(attribute, value, ctx) };
+      // a filter the Knex engine's row of NULLs matches keeps the rows without a related row too
+      const nullRow =
+        'target' in attribute && attribute.target
+          ? matchesNullRow(attribute.target, value, ctx)
+          : 'unknown';
+      conditions.push(
+        nullRow === 'true' ? { OR: [filter, { [relationKey(key)]: false }] } : filter
+      );
       continue;
     }
 

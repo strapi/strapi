@@ -266,6 +266,32 @@ describe('Drizzle findMany matches the Knex engine', () => {
     ['relation $null', ARTICLE, { where: { tags: { $null: true } }, orderBy: 'id' }],
     ['relation $notNull', ARTICLE, { where: { tags: { $notNull: true } }, orderBy: 'id' }],
     ['relation id $null', ARTICLE, { where: { tags: { id: { $null: true } } }, orderBy: 'id' }],
+    // the Knex engine's LEFT JOIN gives a row without a relation a row of NULLs to match
+    [
+      'relation column $null',
+      ARTICLE,
+      { where: { author: { name: { $null: true } } }, orderBy: 'id' },
+    ],
+    [
+      'relation column $null or value',
+      ARTICLE,
+      { where: { author: { $or: [{ name: null }, { name: 'Bob' }] } }, orderBy: 'id' },
+    ],
+    [
+      'relation column $notNull false',
+      ARTICLE,
+      { where: { tags: { name: { $notNull: false } } }, orderBy: 'id' },
+    ],
+    [
+      'relation column $not of a value',
+      ARTICLE,
+      { where: { author: { $not: { name: 'Bob' } } }, orderBy: 'id' },
+    ],
+    [
+      'nested relation column $null',
+      TAG,
+      { where: { articles: { author: { name: { $null: true } } } }, orderBy: 'id' },
+    ],
     ['media $eq', ARTICLE, { where: { cover: { $eq: 2 } }, orderBy: 'id' }],
     ['joinColumn with an on function', ARTICLE, { populate: { siblings: true }, orderBy: 'id' }],
     [
