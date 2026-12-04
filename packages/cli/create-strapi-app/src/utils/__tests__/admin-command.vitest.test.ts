@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import {
   createAdminUser,
@@ -7,7 +11,9 @@ import {
   getFailureReason,
   parseAdminOptions,
   readAdminOptions,
+  resolveStrapiBin,
 } from '../admin-command';
+import type { Run } from '../admin-command';
 
 const noEnv = {};
 
@@ -117,23 +123,21 @@ describe('parseAdminOptions', () => {
     }
   );
 
-  // On Windows, cmd.exe reads the arguments twice, and a `"` lets `&` run a second command.
-  it.each([
-    [{ adminEmail: '"x&calc"@example.com', adminPassword: 'Secret123' }, '--admin-email'],
-    [
+  // The admin command runs with Node and no shell, so the value cannot run a command.
+  it('accepts a double quote in the first name', () => {
+    const result = parseAdminOptions(
       { adminEmail: 'dev@example.com', adminPassword: 'Secret123', adminFirstname: 'K"&calc' },
-      '--admin-firstname',
-    ],
-  ])('rejects a double quote in %o', (options, flag) => {
-    const result = parseAdminOptions(options, noEnv);
+      noEnv
+    );
 
-    expect(result.ok === false && result.error).toBe(`${flag} must not contain a double quote (")`);
+    expect(result.ok && result.admin?.firstname).toBe('K"&calc');
   });
 
-  // `admin:create-user --password-stdin` removes one final line break, so the CLI checks the same
-  // value. Otherwise 8 characters and a newline pass here, then fail after the install.
+  // `admin:create-user --password-stdin` removes one final line break. The password is checked
+  // without it and kept as given, so the child removes the line break once and stores the value
+  // that was checked here.
   it.each(['Secret12\n', 'Secret12\r\n'])(
-    'removes one final line break from the password %j',
+    'checks the password %j without its final line break and keeps it as given',
     (password) => {
       expect(
         parseAdminOptions(
@@ -142,7 +146,7 @@ describe('parseAdminOptions', () => {
         )
       ).toEqual({
         ok: true,
-        admin: { email: 'dev@example.com', password: 'Secret12', firstname: 'Admin' },
+        admin: { email: 'dev@example.com', password, firstname: 'Admin' },
       });
     }
   );
@@ -155,6 +159,19 @@ describe('parseAdminOptions', () => {
 
     expect(result.ok === false && result.error).toContain('at least 8 characters');
   });
+
+  // Only one line break is removed, here and in the child. `Secret1\n` is the 8-character value
+  // that both check and that the child stores. Removing a line break here and another in the
+  // child would check `Secret1\n` here, then fail on `Secret1` after the install.
+  it.each(['Secret1\n\n', 'Secret1\r\n\r\n'])(
+    'removes only one final line break from %j',
+    (adminPassword) => {
+      expect(parseAdminOptions({ adminEmail: 'dev@example.com', adminPassword }, noEnv)).toEqual({
+        ok: true,
+        admin: { email: 'dev@example.com', password: adminPassword, firstname: 'Admin' },
+      });
+    }
+  );
 });
 
 describe('readAdminOptions', () => {
@@ -178,18 +195,55 @@ describe('readAdminOptions', () => {
   });
 });
 
+describe('resolveStrapiBin', () => {
+  const tempDirs: string[] = [];
+
+  afterAll(() => {
+    for (const dir of tempDirs) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  const createProject = (bin: unknown) => {
+    const rootPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'csa-strapi-bin-')));
+    tempDirs.push(rootPath);
+    const strapiDir = path.join(rootPath, 'node_modules', '@strapi', 'strapi');
+    fs.mkdirSync(strapiDir, { recursive: true });
+    fs.writeFileSync(path.join(strapiDir, 'package.json'), JSON.stringify({ bin }));
+    // A template script with the same name must not be used.
+    fs.writeFileSync(
+      path.join(rootPath, 'package.json'),
+      JSON.stringify({ scripts: { strapi: 'exit 0' } })
+    );
+    return { rootPath, strapiDir };
+  };
+
+  it.each(['./bin/strapi.js', { strapi: './bin/strapi.js' }])(
+    'returns the binary of the installed @strapi/strapi (bin: %o)',
+    (bin) => {
+      const { rootPath, strapiDir } = createProject(bin);
+
+      expect(resolveStrapiBin(rootPath)).toBe(path.join(strapiDir, 'bin', 'strapi.js'));
+    }
+  );
+
+  it('throws when @strapi/strapi is not installed', () => {
+    const rootPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'csa-strapi-bin-')));
+    tempDirs.push(rootPath);
+
+    expect(() => resolveStrapiBin(rootPath)).toThrow();
+  });
+});
+
 describe('getCreateAdminArgs', () => {
   const admin = { email: 'dev@example.com', password: 'Secret 123', firstname: 'Kai' };
+  const strapiBin = '/tmp/my-app/node_modules/@strapi/strapi/bin/strapi.js';
 
-  it.each([
-    ['npm', 'npx'],
-    ['yarn', 'yarn'],
-    ['pnpm', 'pnpm'],
-  ] as const)('runs the local strapi binary with %s', (packageManager, file) => {
-    expect(getCreateAdminArgs(packageManager, admin)).toEqual({
-      file,
+  it('runs the strapi binary with Node, not through a package manager', () => {
+    expect(getCreateAdminArgs(strapiBin, admin)).toEqual({
+      file: process.execPath,
       args: [
-        'strapi',
+        strapiBin,
         'admin:create-user',
         '--firstname=Kai',
         '--email=dev@example.com',
@@ -200,7 +254,7 @@ describe('getCreateAdminArgs', () => {
   });
 
   it('puts the password on stdin only, never in the arguments or the environment', () => {
-    const result = getCreateAdminArgs('npm', admin);
+    const result = getCreateAdminArgs(strapiBin, admin);
 
     expect(result.args.join(' ')).not.toContain(admin.password);
     expect(result).not.toHaveProperty('env');
@@ -261,22 +315,6 @@ describe('getFailureReason', () => {
     );
   });
 
-  // yarn classic and pnpm print the script command line first. It holds the first name, which can
-  // match the error pattern (`Mustafa` contains `must`).
-  it.each([
-    '$ strapi admin:create-user --firstname=Mustafa --email=dev@example.com --password-stdin',
-    '> strapi "admin:create-user" "--firstname=Mustafa" "--email=dev@example.com" "--password-stdin"',
-  ])('skips the command line that the package manager prints: %s', (echo) => {
-    const output = [
-      '> my-app@0.1.0 strapi /home/dev/my-app',
-      echo,
-      'User with email "dev@example.com" already exists',
-      'error Command failed with exit code 1.',
-    ].join('\n');
-
-    expect(getFailureReason(output)).toBe('User with email "dev@example.com" already exists');
-  });
-
   it('falls back to the last line, then to a default', () => {
     expect(getFailureReason('first\nlast\n')).toBe('last');
     expect(getFailureReason('')).toBe('unknown error');
@@ -284,18 +322,22 @@ describe('getFailureReason', () => {
 });
 
 describe('createAdminUser', () => {
-  const scope = { packageManager: 'npm' as const, rootPath: '/tmp/my-app' };
+  const scope = { rootPath: '/tmp/my-app' };
   const admin = { email: 'dev@example.com', password: 'Secret123', firstname: 'Kai' };
+  const strapiBin = '/tmp/my-app/node_modules/@strapi/strapi/bin/strapi.js';
+  const resolveBin = vi.fn(() => strapiBin);
+  const create = (run: Run) => createAdminUser(scope, admin, { run, resolveBin });
 
   it('runs admin:create-user in the project, with the password as the only stdin', async () => {
-    const run = vi.fn().mockResolvedValue({});
+    const run = vi.fn<Run>().mockResolvedValue({});
 
-    await expect(createAdminUser(scope, admin, run)).resolves.toEqual({ ok: true });
+    await expect(create(run)).resolves.toEqual({ ok: true });
 
+    expect(resolveBin).toHaveBeenCalledWith('/tmp/my-app');
     expect(run).toHaveBeenCalledWith(
-      'npx',
+      process.execPath,
       [
-        'strapi',
+        strapiBin,
         'admin:create-user',
         '--firstname=Kai',
         '--email=dev@example.com',
@@ -307,37 +349,53 @@ describe('createAdminUser', () => {
   });
 
   it('returns the reason from the child output when the command fails', async () => {
-    const run = vi.fn().mockRejectedValue(
-      Object.assign(new Error('Command failed: npx strapi admin:create-user'), {
+    const run = vi.fn<Run>().mockRejectedValue(
+      Object.assign(new Error('Command failed: node strapi.js admin:create-user'), {
         all: 'User with email "dev@example.com" already exists',
       })
     );
 
-    await expect(createAdminUser(scope, admin, run)).resolves.toEqual({
+    await expect(create(run)).resolves.toEqual({
       ok: false,
       reason: 'User with email "dev@example.com" already exists',
     });
   });
 
   it('returns the spawn error when the command cannot start', async () => {
-    const run = vi.fn().mockRejectedValue(
-      Object.assign(new Error('Command failed with ENOENT: npx strapi admin:create-user'), {
+    const run = vi.fn<Run>().mockRejectedValue(
+      Object.assign(new Error('Command failed with ENOENT: node strapi.js admin:create-user'), {
         all: '',
-        originalMessage: 'spawn npx ENOENT',
+        originalMessage: 'spawn node ENOENT',
         code: 'ENOENT',
       })
     );
 
-    await expect(createAdminUser(scope, admin, run)).resolves.toEqual({
+    await expect(create(run)).resolves.toEqual({
       ok: false,
-      reason: 'spawn npx ENOENT',
+      reason: 'spawn node ENOENT',
     });
   });
 
-  it('returns the error code when there is no message', async () => {
-    const run = vi.fn().mockRejectedValue(Object.assign(new Error(), { code: 'EACCES' }));
+  it('fails without running a command when @strapi/strapi is not installed', async () => {
+    const run = vi.fn<Run>();
+    const result = await createAdminUser(scope, admin, {
+      run,
+      resolveBin() {
+        throw new Error("Cannot find module '@strapi/strapi/package.json'");
+      },
+    });
 
-    await expect(createAdminUser(scope, admin, run)).resolves.toEqual({
+    expect(result).toEqual({
+      ok: false,
+      reason: 'the @strapi/strapi package is not installed in the project',
+    });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('returns the error code when there is no message', async () => {
+    const run = vi.fn<Run>().mockRejectedValue(Object.assign(new Error(), { code: 'EACCES' }));
+
+    await expect(create(run)).resolves.toEqual({
       ok: false,
       reason: 'EACCES',
     });

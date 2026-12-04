@@ -95,6 +95,15 @@ describe('admin user commands', () => {
         expect(await findAdminUser(email)).toMatchObject({ Active: 'true' });
       });
 
+      // Only one line break is removed: create-strapi-app checks `Secret1\n` (8 characters) and
+      // sends the password as given, so this command must accept the same value.
+      it('removes only one final line break', async () => {
+        const result = await createFromStdin('stdin.twolf@strapi.io', 'Secret1\n\n');
+
+        expect(result.code, result.output).toBe(0);
+        expect(await findAdminUser('stdin.twolf@strapi.io')).toMatchObject({ Active: 'true' });
+      });
+
       it('fails on an empty stdin', async () => {
         const result = await createFromStdin('stdin.empty@strapi.io', '');
 

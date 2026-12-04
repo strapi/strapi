@@ -33,6 +33,10 @@ export interface Options {
 
 export interface AdminUser {
   email: string;
+  /**
+   * As given. `admin:create-user --password-stdin` removes one final line break, and
+   * create-strapi-app checks the password without it (see `parseAdminOptions`).
+   */
   password: string;
   firstname: string;
 }

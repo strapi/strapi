@@ -1,12 +1,13 @@
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+
 import execa from 'execa';
 
 import { EMAIL_REGEX } from './email-regex';
 import type { AdminUser, Options, PackageManager } from '../types';
 
-// npm needs npx to run a local binary. yarn and pnpm run the `strapi` script of the template, or
-// the local binary when the script is missing, so the command also works for external templates.
-// When they run the script, yarn classic and pnpm print the command line first (see
-// `getFailureReason`).
+// The command shown to the developer. create-strapi-app itself runs the installed binary with Node
+// (see `resolveStrapiBin`), so a `strapi` script of the template cannot replace the command.
 const STRAPI_BIN: Record<PackageManager, [string, ...string[]]> = {
   npm: ['npx', 'strapi'],
   yarn: ['yarn', 'strapi'],
@@ -32,14 +33,10 @@ const getPasswordError = (password: string) => {
   return null;
 };
 
-// `strapi admin:create-user --password-stdin` removes one line break at the end of stdin. The same
-// value is checked here, so a password read from a file with a final newline passes or fails both.
+// `strapi admin:create-user --password-stdin` removes one line break at the end of stdin. The
+// password is checked without it, and goes to stdin as it was given, so that the line break is
+// removed once only: both processes then check and store the same value.
 const stripFinalLineBreak = (password: string) => password.replace(/\r?\n$/, '');
-
-// On Windows, the admin command runs through the `.cmd` file of npx, yarn or pnpm, and cmd.exe
-// reads the arguments twice. cross-spawn escapes `"` for one read only, so a `"` in a value lets
-// the second read run a character such as `&` as a command. Values with `"` are refused.
-const hasDoubleQuote = (value: string) => value.includes('"');
 
 export type AdminOptionsResult =
   { ok: true; admin: AdminUser | null } | { ok: false; error: string };
@@ -61,8 +58,7 @@ export const parseAdminOptions = (
   const email = adminEmail?.trim();
   // Read the environment only when the flag is missing: an empty `--admin-password` must fail
   // the password rules, not fall back to the variable.
-  const rawPassword = adminPassword ?? (env[ADMIN_PASSWORD_ENV] || undefined);
-  const password = rawPassword === undefined ? undefined : stripFinalLineBreak(rawPassword);
+  const password = adminPassword ?? (env[ADMIN_PASSWORD_ENV] || undefined);
   const firstname = adminFirstname?.trim() || DEFAULT_ADMIN_FIRSTNAME;
 
   if (email === undefined) {
@@ -94,15 +90,7 @@ export const parseAdminOptions = (
     return { ok: false, error: `--admin-email "${email}" is not a valid email address` };
   }
 
-  if (hasDoubleQuote(email)) {
-    return { ok: false, error: '--admin-email must not contain a double quote (")' };
-  }
-
-  if (hasDoubleQuote(firstname)) {
-    return { ok: false, error: '--admin-firstname must not contain a double quote (")' };
-  }
-
-  const passwordError = getPasswordError(password);
+  const passwordError = getPasswordError(stripFinalLineBreak(password));
 
   if (passwordError) {
     return { ok: false, error: `The admin password ${passwordError}` };
@@ -128,18 +116,37 @@ export const readAdminOptions = (
 };
 
 /**
+ * The `strapi` binary of the `@strapi/strapi` package installed in the project. Running it with
+ * Node skips the package manager: with yarn or pnpm, `strapi` would run the `strapi` script of a
+ * template when it has one, and that script can exit with 0 without creating the admin. Node also
+ * gets the arguments as they are, with no shell, on every platform.
+ */
+export const resolveStrapiBin = (rootPath: string) => {
+  const requireFromProject = createRequire(join(rootPath, 'package.json'));
+  const packageJsonPath = requireFromProject.resolve('@strapi/strapi/package.json');
+  const { bin } = requireFromProject(packageJsonPath) as {
+    bin?: string | Record<string, string>;
+  };
+  const binPath = typeof bin === 'string' ? bin : bin?.strapi;
+
+  if (!binPath) {
+    throw new Error(`${packageJsonPath} has no strapi binary`);
+  }
+
+  return join(dirname(packageJsonPath), binPath);
+};
+
+/**
  * File, arguments and stdin that create the admin. `admin:create-user` skips its prompt when it
  * gets a value as a flag. The password goes on stdin with `--password-stdin`, never in the
  * arguments or the environment, so it is not in the process list, in an execa error message, or
  * in the environment of the processes that `admin:create-user` starts.
  */
-export const getCreateAdminArgs = (packageManager: PackageManager, admin: AdminUser) => {
-  const [file, ...binArgs] = STRAPI_BIN[packageManager];
-
+export const getCreateAdminArgs = (strapiBin: string, admin: AdminUser) => {
   return {
-    file,
+    file: process.execPath,
     args: [
-      ...binArgs,
+      strapiBin,
       'admin:create-user',
       `--firstname=${admin.firstname}`,
       `--email=${admin.email}`,
@@ -182,9 +189,6 @@ export const getCreateAdminCommandTemplate = (
   ].join(' ');
 
 const STACK_FRAME = /^\s*at\s/;
-// The command line that yarn classic (`$ strapi ...`) and pnpm (`> strapi ...`) print before they
-// run a script. It holds the first name and email, which can match `ERROR_LINE` (`Mustafa`).
-const SCRIPT_ECHO = /^[$>]\s/;
 const ERROR_LINE = /error|already exists|required|invalid|must/i;
 
 /**
@@ -195,14 +199,14 @@ export const getFailureReason = (output: string) => {
   const lines = output
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line !== '' && !STACK_FRAME.test(line) && !SCRIPT_ECHO.test(line));
+    .filter((line) => line !== '' && !STACK_FRAME.test(line));
 
   return lines.find((line) => ERROR_LINE.test(line)) ?? lines.at(-1) ?? 'unknown error';
 };
 
 export type CreateAdminResult = { ok: true } | { ok: false; reason: string };
 
-type Run = (
+export type Run = (
   file: string,
   args: string[],
   options: execa.Options
@@ -210,11 +214,22 @@ type Run = (
 
 /** Runs `strapi admin:create-user` in the new project. */
 export const createAdminUser = async (
-  { packageManager, rootPath }: { packageManager: PackageManager; rootPath: string },
+  { rootPath }: { rootPath: string },
   admin: AdminUser,
-  run: Run = execa
+  {
+    run = execa,
+    resolveBin = resolveStrapiBin,
+  }: { run?: Run; resolveBin?: typeof resolveStrapiBin } = {}
 ): Promise<CreateAdminResult> => {
-  const { file, args, input } = getCreateAdminArgs(packageManager, admin);
+  let strapiBin: string;
+
+  try {
+    strapiBin = resolveBin(rootPath);
+  } catch {
+    return { ok: false, reason: 'the @strapi/strapi package is not installed in the project' };
+  }
+
+  const { file, args, input } = getCreateAdminArgs(strapiBin, admin);
 
   try {
     // stdin holds only the password and then ends, so nothing can wait for an answer.
