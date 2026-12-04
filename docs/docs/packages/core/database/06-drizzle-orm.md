@@ -157,7 +157,7 @@ New code uses `db.query()`, `db.queryBuilder()` or the document service.
 - Code that uses `db.connection` (Knex) outside a transaction runs on Knex's own pool on Postgres and MySQL. It works, but does not see the writes of a Drizzle transaction that has not committed yet, as with the Knex engine.
 - On SQLite, a Knex transaction opened with `db.connection.transaction()` (migrations) does not hold the connection lock as a whole. Migrations run during startup, before requests.
 - A migration that calls `db.query()` runs that query outside the migration's Knex transaction.
-- Postgres and MySQL have been tested at the connection and transaction level, and Postgres with the vector tests (`orm/__tests__/vector.test.ts`), not yet with the API test suites. The document service API suite passes on SQLite.
+- The document service API suite passes on SQLite and Postgres, and the content-manager and core strapi API suites on SQLite. MySQL has been tested at the connection and transaction level only, not yet with the API test suites.
 - Every Drizzle query is re-emitted as a Knex `query` event on `db.connection`, so code that listens to it (the API tests' database reset, for example) keeps working. The event has `engine: 'drizzle'`.
 - Knex parity quirk: populating a `morphOne` / `morphMany` whose target is a `morphToOne` with a `select` that leaves out the morph id column returns an empty value on the Knex engine, because it matches the rows to their owner by that column. Publish, discard draft and clone rely on that empty value, so the Drizzle engine returns it too. Fixing it means changing those document service flows first.
 - Knex quirks the Drizzle engine does not copy:
