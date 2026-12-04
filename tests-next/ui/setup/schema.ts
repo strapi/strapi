@@ -1,6 +1,7 @@
 import { scaffoldComponent, scaffoldContentType, type App } from '@strapi/tests-shared';
 
 import { COMPONENTS } from './schema/components';
+import { CONDITIONAL_FIELDS_COMPONENTS } from './schema/conditional-fields';
 import { CONTENT_TYPES } from './schema/content-types';
 
 export { COMPONENTS, CONTENT_TYPES };
@@ -21,7 +22,7 @@ export { COMPONENTS, CONTENT_TYPES };
  * TESTS_REGENERATE=true.
  */
 export const scaffoldUiSchema = (app: App) => {
-  for (const component of COMPONENTS) {
+  for (const component of [...COMPONENTS, ...CONDITIONAL_FIELDS_COMPONENTS]) {
     scaffoldComponent(app, component);
   }
   for (const contentType of CONTENT_TYPES) {

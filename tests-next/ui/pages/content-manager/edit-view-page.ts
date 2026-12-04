@@ -4,7 +4,10 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { ConfirmDialog, Notifications } from '../../components';
 
+import { DraftRelationsDialog } from './draft-relations-dialog';
+import { DynamicZone } from './dynamic-zone';
 import { localeCode, localeUrl } from './locale-url';
+import { RelationModal } from './relation-modal';
 
 /** Content Manager > an entry: the edit view. */
 export class EditViewPage {
@@ -69,15 +72,12 @@ export class EditViewPage {
 
   /**
    * Adds an empty component to a dynamic zone, from its picker: `addEmptyComponent(
-   * 'variationBlocks', 'Product', 'variations')`. On a collection type the component's tile opens
-   * a menu: an empty component, or a copy of an existing one.
+   * 'variationBlocks', 'Product', 'variations')`, expanding the category when it is collapsed
+   * (the picker opens with its first one expanded). On a collection type the component's tile
+   * opens a menu: an empty component, or a copy of an existing one.
    */
   async addEmptyComponent(zone: string, category: string, component: string) {
-    await this.page.getByRole('button', { name: `Add a component to ${zone}` }).click();
-    await this.page
-      .getByRole('region', { name: category, exact: true })
-      .getByRole('button', { name: component, exact: true })
-      .click();
+    await new DynamicZone(this.page, zone).openComponentMenu(category, component);
     // Named `Empty component Start with blank fields`.
     await this.page.getByRole('menuitem', { name: 'Empty component' }).click();
   }
@@ -303,5 +303,133 @@ export class EditViewPage {
     await this.headerAction(`Delete entry (${name})`).click();
     await new ConfirmDialog(this.page).confirm();
     await new Notifications(this.page).dismiss('Deleted document');
+  }
+
+  /** An enumeration field of the entry, by its label. */
+  enumField(label: string): Locator {
+    return this.page.getByRole('combobox', { name: label, exact: true });
+  }
+
+  /** Picks a value in an enumeration field: `selectEnum('personality', 'playful')`. */
+  async selectEnum(label: string, value: string) {
+    await this.enumField(label).click();
+    await this.page.getByRole('option', { name: value, exact: true }).click();
+  }
+
+  /** The `There are validation errors in your document` notification of a failed save or publish. */
+  get validationErrors(): Locator {
+    return this.page.getByRole('alert').filter({ hasText: 'There are validation errors' });
+  }
+
+  /**
+   * Adds an empty entry to a repeatable component, by the component's attribute name:
+   * `addRepeatableEntry('links')`. Its first entry comes from the `No entry yet. Click to add
+   * one.` button, a name every empty component field shares and nothing in the accessibility
+   * tree ties to its field: this is the one CSS selector of the page, the button next to the
+   * field's label (`links (0)`). On a collection type the button opens a menu:
+   * an empty entry, or a copy of an existing one.
+   */
+  async addRepeatableEntry(name: string) {
+    const label = this.page
+      .locator(':scope > div label')
+      .filter({ hasText: new RegExp(`^${name}\\s\\(\\d+\\)$`) });
+    await this.page.locator('div').filter({ has: label }).locator(':scope > button').click();
+    // Named `Empty entry Start with blank fields`.
+    await this.page.getByRole('menuitem', { name: 'Empty entry' }).click();
+  }
+
+  /**
+   * A tab of a draft-and-publish entry: its `Draft` version or its `Published` one. The tabs are
+   * named in lower case (`published`), hence no `exact`.
+   */
+  tab(name: 'Draft' | 'Published'): Locator {
+    return this.page.getByRole('tab', { name });
+  }
+
+  /** A date field of the entry, by its label: a combobox that opens a date picker. */
+  dateField(label: string): Locator {
+    return this.page.getByRole('combobox', { name: label, exact: true });
+  }
+
+  /** An error notification, such as `There are validation errors in your document…`. */
+  errorNotification(text: string | RegExp): Locator {
+    return this.page.getByRole('alert').filter({ hasText: text });
+  }
+
+  /** Waits for an error notification and closes it. */
+  async dismissError(text: string | RegExp) {
+    const item = this.page.getByRole('listitem').filter({ has: this.errorNotification(text) });
+    await expect(item).toBeVisible();
+    await item.getByRole('button', { name: 'Close' }).click();
+    await expect(item).toBeHidden();
+  }
+
+  /** The status of the entry, in the header: `documentStatus('modified')`. */
+  documentStatus(status: 'draft' | 'published' | 'modified'): Locator {
+    return this.page.getByRole('status', { name: status, exact: true });
+  }
+
+  /**
+   * Publishes an entry whose relations point to drafts: Strapi asks first (`1 linked entry is
+   * still in draft…`), and publishes on confirm. Waits for the `Published document` notification.
+   */
+  async publishConfirmingDraftRelations() {
+    await this.publishButton.click();
+    await this.confirmPublish();
+  }
+
+  /** The error under a field of the form: `fieldError('This value is required')`. */
+  fieldError(text: string): Locator {
+    return this.page.getByRole('paragraph').filter({ hasText: text });
+  }
+
+  /** Picks a day of the current month in the date picker of a date field. */
+  async pickDate(label: string, date: Date) {
+    await this.dateField(label).click();
+    const day = date.toLocaleString('en-US', {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    });
+    await this.page.getByRole('gridcell', { name: day }).click();
+  }
+
+  /** Publishes from the open confirmation dialog, and waits for the document to be published. */
+  async confirmPublish() {
+    await new DraftRelationsDialog(this.page).publishButton.click();
+    await new Notifications(this.page).dismiss('Published document');
+  }
+
+  /**
+   * Publishes an entry whose relations point to drafts: Strapi asks first (`1 linked entry is
+   * still in draft…`), and the Publish button of the dialog confirms. Waits for the `Published
+   * document` notification and closes it.
+   */
+  async publishWithDraftRelations() {
+    await this.publishButton.click();
+    await new DraftRelationsDialog(this.page).publishButton.click();
+    await new Notifications(this.page).dismiss('Published document');
+  }
+
+  /**
+   * Opens a related entry from its relation (`relation`): the relation modal, then its
+   * `Go to entry` button, which opens the related entry's edit view.
+   */
+  async goToRelation(entryTitle: string) {
+    await this.relation(entryTitle).click();
+    await new RelationModal(this.page).goToEntryButton.click();
+  }
+
+  /**
+   * Deletes the entry (`Delete entry` in the header menu) and waits for the `Deleted document`
+   * notification. It isn't closed: on WebKit its Close button can keep moving while the page
+   * goes back to the list, and the click never lands.
+   */
+  async deleteEntry() {
+    await this.headerActionsButton.click();
+    await this.page.getByRole('menuitem', { name: /^Delete entry/ }).click();
+    await new ConfirmDialog(this.page).confirm();
+    await expect(new Notifications(this.page).get('Deleted document')).toBeVisible();
   }
 }

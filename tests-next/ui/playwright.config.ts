@@ -1,7 +1,8 @@
+import os from 'node:os';
 import path from 'node:path';
 
 import { defineConfig, devices, type Project, type ReporterDescription } from '@playwright/test';
-import { editionFromEnv } from '@strapi/tests-shared';
+import { SUITE_PORT_RANGE, editionFromEnv } from '@strapi/tests-shared';
 
 import type { AppOptions } from './fixtures/app';
 
@@ -29,7 +30,13 @@ const projects: Project<AppOptions>[] = [
     ? [
         {
           name: 'webkit',
-          use: { ...devices['Desktop Safari'], serverMode: 'develop' as const },
+          // Desktop Safari renders at a device scale factor of 2. CI has no GPU, so WebKit draws
+          // four times the pixels on the CPU: 1 makes the tests about a quarter faster there.
+          use: {
+            ...devices['Desktop Safari'],
+            deviceScaleFactor: 1,
+            serverMode: 'develop' as const,
+          },
         },
       ]
     : []),
@@ -73,9 +80,14 @@ export default defineConfig<AppOptions>({
         ...piwiReporter,
       ]
     : [['list'], ...piwiReporter],
+  // CI keeps no browser to replay a failure in: a trace of each failed test lands in the HTML
+  // report, which the workflow uploads.
+  use: { trace: 'retain-on-failure' },
   globalSetup: './setup/global-setup.ts',
-  // One app and DB per run for now. Parallel workers and sharding need one app each (CMS-2483,
-  // see fixtures/app.ts).
-  workers: 1,
+  // One app and DB per worker (fixtures/app.ts). Files run in parallel, the tests of a file in
+  // order in one worker (the `file` reset scope needs it), and `--shard` splits by file.
+  fullyParallel: false,
+  // Playwright's default (half the CPU cores), capped to the ui port range: one port per worker.
+  workers: Math.min(Math.max(1, Math.floor(os.cpus().length / 2)), SUITE_PORT_RANGE),
   projects,
 });

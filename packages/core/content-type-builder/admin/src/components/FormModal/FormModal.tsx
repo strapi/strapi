@@ -1233,6 +1233,7 @@ export const FormModal = () => {
     targetUid,
     forTarget,
     contentTypeSchema: type,
+    ...(isCreatingContentType && { kind: isCreating ? kind : (modifiedData.kind ?? kind) }),
   };
 
   const advancedForm = formToDisplay.advanced({
