@@ -661,6 +661,8 @@ const isScalarUnchanged = (
     case 'json':
     case 'blocks':
       return isEqual(toComparableJson(stored), toComparableJson(incoming));
+    case 'vector':
+      return isEqual(stored, incoming);
     default:
       // passwords and unknown types: assume a change
       return false;

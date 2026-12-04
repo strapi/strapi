@@ -35,9 +35,13 @@ describe('createConnection', () => {
     const first = createConnection(userConfig, { onConnect: firstStrapiHook });
     const second = createConnection(userConfig, { onConnect: secondStrapiHook });
 
+    // sqlite opens its single connection on first use
+    expect(firstStrapiHook).not.toHaveBeenCalled();
+    expect(secondStrapiHook).not.toHaveBeenCalled();
+
+    await first.execute('SELECT 1');
     await second.execute('SELECT 1');
 
-    // sqlite opens its single connection when the connection is created
     expect(firstStrapiHook).toHaveBeenCalledTimes(1);
     expect(secondStrapiHook).toHaveBeenCalledTimes(1);
     expect(firstStrapiHook.mock.calls[0][0]).toBe(first.native);

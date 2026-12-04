@@ -141,6 +141,11 @@ export const attributeToInputSchema = (
       const s = z.any();
       return required === true ? s : s.optional();
     }
+    case 'vector': {
+      const { required, dimensions } = attr as Schema.Attribute.Vector;
+      const s = z.array(z.number()).length(dimensions);
+      return required === true ? s : s.optional();
+    }
     case 'blocks': {
       const { required } = attr as Schema.Attribute.Blocks;
       const s = buildBlocksInputSchema();

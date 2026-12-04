@@ -44,6 +44,7 @@ const iconByTypes: Record<Schema.Attribute.Kind, React.ReactElement> = {
   component: <ComponentField />,
   dynamiczone: <DynamicZoneField />,
   blocks: <BlocksField />,
+  vector: <NumberField />,
 };
 
 interface FieldTypeIconProps {

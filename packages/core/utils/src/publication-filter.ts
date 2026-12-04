@@ -146,12 +146,11 @@ export const buildPublicationFilterWhere = (
     const inner: Version = outer === 'd' ? 'p' : 'd';
     const isNull = (alias: Version) =>
       alias === 'd' ? sql`${ref('d', pubCol)} IS NULL` : sql`${ref('p', pubCol)} IS NOT NULL`;
-    const updated =
-      compare === '>'
-        ? sql` AND ${ref('d', updatedCol)} > ${ref('p', updatedCol)}`
-        : compare === '<='
-          ? sql` AND ${ref('d', updatedCol)} <= ${ref('p', updatedCol)}`
-          : sql``;
+    const comparisons = {
+      '>': sql` AND ${ref('d', updatedCol)} > ${ref('p', updatedCol)}`,
+      '<=': sql` AND ${ref('d', updatedCol)} <= ${ref('p', updatedCol)}`,
+    };
+    const updated = compare ? comparisons[compare] : sql``;
     const existence = exists ? sql`EXISTS` : sql`NOT EXISTS`;
 
     return idIn(

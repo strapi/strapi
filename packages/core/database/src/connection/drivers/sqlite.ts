@@ -49,13 +49,28 @@ export const createSqliteDriver = (
       delete nativeOptions[key];
     }
   });
-  const native = new BetterSqlite3(filename, nativeOptions);
+  // Opened on first use, as knex did: creating a Database (to read its metadata, or in a
+  // command that never queries) does not create the database file.
+  let native: any;
+  let ready: Promise<unknown> = Promise.resolve();
+  let handleDrizzle: any;
+
+  const open = () => {
+    if (!native) {
+      native = new BetterSqlite3(filename, nativeOptions);
+      handleDrizzle = drizzle(native);
+      // the dialect's per-connection setup (pragmas, vector functions) runs before any query
+      ready = Promise.resolve(hooks.onConnect?.(native, async (text: string) => runSync(text)));
+    }
+    return native;
+  };
 
   const lock = new Mutex();
   const acquireTimeout =
     config.acquireConnectionTimeout ?? config.pool?.acquireTimeoutMillis ?? 60_000;
 
   const runSync = (query: Query): QueryResult<any> => {
+    open();
     const { sql, params } = renderQuery(sqlDialect, query);
     hooks.onQuery?.(sql, params);
 
@@ -88,16 +103,18 @@ export const createSqliteDriver = (
     }
   };
 
-  const ready = Promise.resolve(hooks.onConnect?.(native, async (text: string) => runSync(text)));
-
-  const handleDrizzle = drizzle(native);
-
   return {
     client: 'sqlite',
     sqlDialect,
-    native,
-    drizzle: handleDrizzle,
+    get native() {
+      return open();
+    },
+    get drizzle() {
+      open();
+      return handleDrizzle;
+    },
     async execute(query) {
+      open();
       await ready;
       // a transaction holds the only connection: wait for it to end
       if (!lock.isLocked) {
@@ -111,6 +128,7 @@ export const createSqliteDriver = (
       }
     },
     async acquire(): Promise<ConnectionHandle> {
+      open();
       await ready;
       const release = await lock.acquire(acquireTimeout);
       return {
@@ -122,7 +140,7 @@ export const createSqliteDriver = (
       };
     },
     async destroy() {
-      if (native.open) {
+      if (native?.open) {
         native.close();
       }
     },

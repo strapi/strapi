@@ -1,11 +1,16 @@
-import type { Knex } from 'knex';
+import type { Core } from '@strapi/strapi';
+
+type Transaction = Parameters<Core.Strapi['db']['schema']['renameTable']>[0];
 
 /**
  * Migration `{{ name }}`
+ *
+ * Run statements on `trx`, for example `await trx.execute(sql`...`)`
+ * with `import { sql } from '@strapi/database';`.
  */
 
 export default {
-  up: async (knex: Knex) => {
+  up: async (trx: Transaction, db: Core.Strapi['db']) => {
 
   },
 };
