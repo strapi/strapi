@@ -1,8 +1,7 @@
-import { describeOnCondition } from '../../../utils/shared';
-import { testLoggedIn as test, expect } from './fixtures';
-import { createReleaseOfMatches } from './release-api';
+import { expect, test } from '../../fixtures';
+import { ReleaseDetailsPage } from '../../pages';
 
-const edition = process.env.STRAPI_DISABLE_EE === 'true' ? 'CE' : 'EE';
+import { adminApi, createReleaseOfMatches } from './release-api';
 
 const RELEASE_NAME = 'Matchday';
 
@@ -10,9 +9,13 @@ const RELEASE_NAME = 'Matchday';
 const PUBLISHED = 'Will Kitman';
 const SKIPPED = ['Nathan Shelley', 'Roy Kent'];
 
-describeOnCondition(edition === 'EE')('Release page - skipped entries', () => {
-  test.beforeEach(async ({ page, details }) => {
-    const releaseId = await createReleaseOfMatches(page, {
+test.describe('Release page - skipped entries', { tag: '@ee' }, () => {
+  // Its own matches and release, again before each test
+  test.use({ resetScope: 'test', requires: { ee: ['cms-content-releases'] } });
+
+  test.beforeEach(async ({ page, storageStates, seed }) => {
+    const details = new ReleaseDetailsPage(page);
+    const releaseId = await createReleaseOfMatches(adminApi(page, storageStates), seed, {
       name: RELEASE_NAME,
       releaseCondition: 'allow_partial',
       matches: [
@@ -28,36 +31,29 @@ describeOnCondition(edition === 'EE')('Release page - skipped entries', () => {
     await expect(details.publishButton).toBeHidden();
   });
 
-  test('the page shows what the run did to each entry', async ({ page, details }) => {
-    await expect(page.getByText('Released 1 of 3 entries', { exact: true })).toBeVisible();
-    await expect(page.getByText('2 skipped', { exact: true })).toBeVisible();
+  test('the page shows what the run did to each entry', async ({ page }) => {
+    const details = new ReleaseDetailsPage(page);
+
+    await expect(details.text('Released 1 of 3 entries')).toBeVisible();
+    await expect(details.text('2 skipped')).toBeVisible();
     await expect(details.tab('All', 3)).toBeVisible();
     await expect(details.tab('Released', 1)).toBeVisible();
     await expect(details.tab('Skipped', 2)).toBeVisible();
 
-    await expect(details.entryRow(PUBLISHED).getByText('Done', { exact: true })).toBeVisible();
+    await expect(details.entryText(PUBLISHED, 'Done')).toBeVisible();
     for (const name of SKIPPED) {
-      await expect(
-        details.entryRow(name).getByRole('button', { name: `Why ${name} was skipped` })
-      ).toBeVisible();
+      await expect(details.reasonButton(name, 'was skipped')).toBeVisible();
     }
 
-    await expect(
-      details.entryRow(SKIPPED[0]).getByRole('link', { name: 'Open entry' })
-    ).toBeVisible();
+    await expect(details.openEntryLink(SKIPPED[0])).toBeVisible();
 
-    await details
-      .entryRow(SKIPPED[0])
-      .getByRole('button', { name: `Why ${SKIPPED[0]} was skipped` })
-      .click();
-    const reason = page.getByRole('dialog');
+    await details.reasonButton(SKIPPED[0], 'was skipped').click();
     // The status, and the reason beside it
-    await expect(reason.getByText('Skipped', { exact: true })).toBeVisible();
-    await expect(reason.getByText('Validation error', { exact: true })).toBeVisible();
-    await expect(reason.getByText('Opponent', { exact: true })).toBeVisible();
-    await expect(reason.getByRole('link', { name: 'Go to entry' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(reason).toBeHidden();
+    await expect(details.reasonText('Skipped')).toBeVisible();
+    await expect(details.reasonText('Validation error')).toBeVisible();
+    await expect(details.reasonText('Opponent')).toBeVisible();
+    await expect(details.reasonEntryLink).toBeVisible();
+    await details.closeReason();
 
     await details.tab('Skipped').click();
     await expect(page).toHaveURL(/filter=skipped/);
@@ -68,8 +64,9 @@ describeOnCondition(edition === 'EE')('Release page - skipped entries', () => {
   });
 
   test('a user can create a new release from the entries a partial release skipped', async ({
-    details,
+    page,
   }) => {
+    const details = new ReleaseDetailsPage(page);
     const drawer = await details.openSkippedEntriesDrawer();
 
     await expect(drawer.carriedOverHeading(2)).toBeVisible();
@@ -93,9 +90,8 @@ describeOnCondition(edition === 'EE')('Release page - skipped entries', () => {
     await expect(details.publishButton).toBeVisible();
   });
 
-  test('an entry removed from the side panel is left out of the new release', async ({
-    details,
-  }) => {
+  test('an entry removed from the side panel is left out of the new release', async ({ page }) => {
+    const details = new ReleaseDetailsPage(page);
     const [removed, kept] = SKIPPED;
     const drawer = await details.openSkippedEntriesDrawer();
 
