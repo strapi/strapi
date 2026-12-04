@@ -51,7 +51,7 @@ describe('Authenticated User Controller', () => {
       await authenticatedUserController.getMe(ctx);
 
       expect(sanitizeUser).toHaveBeenCalledWith(user);
-      expect(ctx.body).toStrictEqual({ data: sanitized });
+      expect(ctx.body).toStrictEqual({ data: { ...sanitized, hasLocalPassword: false } });
     });
   });
 
@@ -81,20 +81,21 @@ describe('Authenticated User Controller', () => {
   });
 
   describe('updateMe', () => {
-    const currentUser = { id: 42, password: 'stored-hash' };
+    const currentUser = { id: 42, email: 'kept@example.com', password: 'stored-hash' };
 
     test('Returns validation error when email is already used by another admin', async () => {
       const exists = vi.fn(() => Promise.resolve(true));
       const updateById = vi.fn();
       const sanitizeUser = vi.fn((user) => user);
       const badRequest = vi.fn();
-      const body = { email: 'taken@example.com', firstname: 'Kai' };
+      const body = { email: 'taken@example.com', firstname: 'Kai', currentPassword: 'pw' };
 
       setStrapi({
         admin: {
           services: {
             user: { exists, updateById, sanitizeUser },
-            auth: { validatePassword: vi.fn() },
+            auth: { validatePassword: vi.fn(() => Promise.resolve(true)) },
+            mfa: { isEnabled: () => false },
           },
         },
       });
@@ -128,7 +129,8 @@ describe('Authenticated User Controller', () => {
         admin: {
           services: {
             user: { exists, updateById, sanitizeUser },
-            auth: { validatePassword: vi.fn() },
+            auth: { validatePassword: vi.fn(() => Promise.resolve(true)) },
+            mfa: { isEnabled: () => false },
           },
         },
       });
@@ -156,15 +158,19 @@ describe('Authenticated User Controller', () => {
       const updatedUser = { id: currentUser.id, email: 'fresh@example.com', firstname: 'Kai' };
       const updateById = vi.fn(() => Promise.resolve(updatedUser));
       const sanitizeUser = vi.fn((user) => user);
-      const body = { email: 'fresh@example.com' };
+      const body = { email: 'fresh@example.com', currentPassword: 'pw' };
 
       setStrapi({
         admin: {
           services: {
             user: { exists, updateById, sanitizeUser },
-            auth: { validatePassword: vi.fn() },
+            auth: { validatePassword: vi.fn(() => Promise.resolve(true)) },
+            mfa: { isEnabled: () => false },
           },
         },
+        plugins: { email: { services: { email: { sendTemplatedEmail: vi.fn() } } } },
+        config: { get: vi.fn() },
+        log: { error: vi.fn() },
       });
 
       const ctx = createContext({ body }, { state: { user: currentUser } }) as any;
@@ -174,7 +180,7 @@ describe('Authenticated User Controller', () => {
       expect(updateById).toHaveBeenCalledWith(currentUser.id, {
         email: body.email,
       });
-      expect(ctx.body).toStrictEqual({ data: updatedUser });
+      expect(ctx.body).toStrictEqual({ data: { ...updatedUser, hasLocalPassword: true } });
       expect(sanitizeUser).toHaveBeenCalledWith(updatedUser);
     });
 
@@ -187,7 +193,8 @@ describe('Authenticated User Controller', () => {
         admin: {
           services: {
             user: { exists: vi.fn(), updateById, sanitizeUser },
-            auth: { validatePassword: vi.fn() },
+            auth: { validatePassword: vi.fn(() => Promise.resolve(true)) },
+            mfa: { isEnabled: () => false },
           },
         },
       });
@@ -214,7 +221,8 @@ describe('Authenticated User Controller', () => {
         admin: {
           services: {
             user: { exists, updateById, sanitizeUser },
-            auth: { validatePassword: vi.fn() },
+            auth: { validatePassword: vi.fn(() => Promise.resolve(true)) },
+            mfa: { isEnabled: () => false },
           },
         },
       });
@@ -243,6 +251,7 @@ describe('Authenticated User Controller', () => {
           services: {
             user: { exists, updateById, sanitizeUser },
             auth: { validatePassword },
+            mfa: { isEnabled: () => false },
           },
         },
       });
@@ -276,6 +285,7 @@ describe('Authenticated User Controller', () => {
           services: {
             user: { exists, updateById, sanitizeUser },
             auth: { validatePassword },
+            mfa: { isEnabled: () => false },
           },
         },
       });
@@ -312,6 +322,7 @@ describe('Authenticated User Controller', () => {
           services: {
             user: { exists, updateById, sanitizeUser },
             auth: { validatePassword },
+            mfa: { isEnabled: () => false },
           },
         },
         sessionManager: sessionManagerFn,
@@ -342,6 +353,7 @@ describe('Authenticated User Controller', () => {
           services: {
             user: { exists, updateById, sanitizeUser },
             auth: { validatePassword },
+            mfa: { isEnabled: () => false },
           },
         },
       });
@@ -375,6 +387,7 @@ describe('Authenticated User Controller', () => {
           services: {
             user: { exists, updateById, sanitizeUser },
             auth: { validatePassword },
+            mfa: { isEnabled: () => false },
           },
         },
         sessionManager: sessionManagerFn,
@@ -411,6 +424,7 @@ describe('Authenticated User Controller', () => {
           services: {
             user: { exists, updateById, sanitizeUser },
             auth: { validatePassword },
+            mfa: { isEnabled: () => false },
           },
         },
         sessionManager: sessionManagerFn,
@@ -425,6 +439,275 @@ describe('Authenticated User Controller', () => {
       expect(updateById).not.toHaveBeenCalled();
       expect(badRequest).toHaveBeenCalledWith('ValidationError', {
         email: ['Email already taken'],
+      });
+    });
+  });
+
+  describe('updateMe: credential changes', () => {
+    const user = {
+      id: 42,
+      email: 'current@example.com',
+      firstname: 'Kai',
+      password: 'stored-hash',
+    };
+
+    const setup = ({
+      passwordValid = true,
+      mfaEnabled = false,
+      enrolled = false,
+      assertFactor = vi.fn(() => Promise.resolve()),
+    }: {
+      passwordValid?: boolean;
+      mfaEnabled?: boolean;
+      enrolled?: boolean;
+      assertFactor?: ReturnType<typeof vi.fn>;
+    } = {}) => {
+      const updateById = vi.fn((id, data) => Promise.resolve({ ...user, ...data, id }));
+      const validatePassword = vi.fn(() => Promise.resolve(passwordValid));
+      const sendTemplatedEmail = vi.fn(() => Promise.resolve());
+      setStrapi({
+        admin: {
+          services: {
+            user: {
+              exists: vi.fn(() => Promise.resolve(false)),
+              updateById,
+              sanitizeUser: vi.fn(({ password: _p, ...rest }) => rest),
+            },
+            auth: { validatePassword },
+            mfa: {
+              isEnabled: () => mfaEnabled,
+              isEnrolled: vi.fn(() => Promise.resolve(enrolled)),
+              assertFactor,
+            },
+          },
+        },
+        plugins: { email: { services: { email: { sendTemplatedEmail } } } },
+        config: { get: vi.fn() },
+        log: { error: vi.fn() },
+      });
+      return { updateById, validatePassword, sendTemplatedEmail, assertFactor };
+    };
+
+    const call = async (
+      body: object,
+      { state = {} as object, owner = user }: { state?: object; owner?: object } = {}
+    ) => {
+      const badRequest = vi.fn();
+      const forbidden = vi.fn();
+      const ctx = createContext(
+        { body },
+        { badRequest, forbidden, state: { user: owner, ...state } }
+      ) as any;
+      await authenticatedUserController.updateMe(ctx);
+      return { ctx, badRequest, forbidden };
+    };
+
+    test('an email change is rejected without the current password', async () => {
+      const { updateById } = setup();
+
+      const { badRequest } = await call({ email: 'new@example.com' });
+
+      expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+        currentPassword: ['Your current password is required to change your email'],
+      });
+      expect(updateById).not.toHaveBeenCalled();
+    });
+
+    test('an email change is rejected with a wrong current password', async () => {
+      const { updateById } = setup({ passwordValid: false });
+
+      const { badRequest } = await call({ email: 'new@example.com', currentPassword: 'nope' });
+
+      expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+        currentPassword: ['Invalid credentials'],
+      });
+      expect(updateById).not.toHaveBeenCalled();
+    });
+
+    test('an email change is applied with the right current password', async () => {
+      const { updateById, validatePassword } = setup();
+
+      const { ctx } = await call({ email: 'new@example.com', currentPassword: 'right' });
+
+      expect(validatePassword).toHaveBeenCalledWith('right', 'stored-hash');
+      expect(updateById).toHaveBeenCalledWith(42, { email: 'new@example.com' });
+      expect(ctx.body.data.email).toBe('new@example.com');
+      expect(ctx.body.data.hasLocalPassword).toBe(true);
+    });
+
+    test('the previous address is told when the email changes', async () => {
+      const { sendTemplatedEmail } = setup();
+
+      await call({ email: 'new@example.com', currentPassword: 'right' });
+
+      await vi.waitFor(() => expect(sendTemplatedEmail).toHaveBeenCalledTimes(1));
+      expect(sendTemplatedEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'current@example.com' }),
+        expect.anything(),
+        expect.objectContaining({ newEmail: 'new@example.com' })
+      );
+    });
+
+    test('resending the same email needs no re-authentication', async () => {
+      const { updateById, validatePassword, sendTemplatedEmail } = setup();
+
+      const { badRequest } = await call({ email: 'CURRENT@example.com', firstname: 'Kim' });
+
+      expect(badRequest).not.toHaveBeenCalled();
+      expect(validatePassword).not.toHaveBeenCalled();
+      expect(updateById).toHaveBeenCalledWith(42, {
+        email: 'current@example.com',
+        firstname: 'Kim',
+      });
+      expect(sendTemplatedEmail).not.toHaveBeenCalled();
+    });
+
+    describe('with two-factor authentication enrolled', () => {
+      test('an email change also needs a second-factor code', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        const { badRequest } = await call({ email: 'new@example.com', currentPassword: 'right' });
+
+        expect(badRequest).toHaveBeenCalledWith('A two-factor code is required for this action', {
+          code: 'MFA_REAUTH_REQUIRED',
+        });
+        expect(assertFactor).not.toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('a wrong code stops the change', async () => {
+        const assertFactor = vi.fn(() => Promise.reject(new Error('Invalid code')));
+        const { updateById } = setup({ mfaEnabled: true, enrolled: true, assertFactor });
+
+        await expect(
+          call({ email: 'new@example.com', currentPassword: 'right', code: '000000' })
+        ).rejects.toThrow('Invalid code');
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('the password and a valid code apply the change', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        await call({ email: 'new@example.com', currentPassword: 'right', code: ' 123456 ' });
+
+        expect(assertFactor).toHaveBeenCalledWith('42', '123456');
+        expect(updateById).toHaveBeenCalledWith(42, { email: 'new@example.com' });
+      });
+
+      test('a password change also needs a second-factor code', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        const { badRequest } = await call({ password: 'NewPassw0rd!', currentPassword: 'right' });
+
+        expect(badRequest).toHaveBeenCalledWith('A two-factor code is required for this action', {
+          code: 'MFA_REAUTH_REQUIRED',
+        });
+        expect(assertFactor).not.toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('a password change applies with the current password and a valid code', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        await call({ password: 'NewPassw0rd!', currentPassword: 'right', code: '123456' });
+
+        expect(assertFactor).toHaveBeenCalledWith('42', '123456');
+        expect(updateById).toHaveBeenCalledWith(42, { password: 'NewPassw0rd!' });
+      });
+
+      test('other profile fields need no code', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+
+        const { badRequest } = await call({ firstname: 'Kim' });
+
+        expect(badRequest).not.toHaveBeenCalled();
+        expect(assertFactor).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(42, { firstname: 'Kim' });
+      });
+
+      test('the code is not asked for while the feature is off', async () => {
+        const { updateById, assertFactor } = setup({ mfaEnabled: false, enrolled: true });
+
+        await call({ email: 'new@example.com', currentPassword: 'right' });
+
+        expect(assertFactor).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalled();
+      });
+    });
+
+    describe('an account with no local password', () => {
+      const ssoUser = { ...user, password: null };
+
+      test('cannot change its email from the profile', async () => {
+        const { updateById } = setup();
+
+        const { badRequest } = await call({ email: 'new@example.com' }, { owner: ssoUser });
+
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          email: ['Your email is managed by your identity provider'],
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('can still update other profile fields', async () => {
+        const { updateById } = setup();
+
+        const { ctx } = await call(
+          { email: 'current@example.com', firstname: 'Kim' },
+          { owner: ssoUser }
+        );
+
+        expect(updateById).toHaveBeenCalledWith(42, {
+          email: 'current@example.com',
+          firstname: 'Kim',
+        });
+        expect(ctx.body.data.hasLocalPassword).toBe(false);
+      });
+    });
+
+    describe('a request authenticated by an admin API token', () => {
+      const tokenState = {
+        auth: { strategy: { name: 'admin-token' }, credentials: { id: 5 } },
+      };
+
+      test('cannot change the email', async () => {
+        const { updateById } = setup();
+
+        const { forbidden } = await call(
+          { email: 'new@example.com', currentPassword: 'right' },
+          { state: tokenState }
+        );
+
+        expect(forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('cannot change the password', async () => {
+        const { updateById } = setup();
+
+        const { forbidden } = await call(
+          { password: 'NewPassword1', currentPassword: 'right' },
+          { state: tokenState }
+        );
+
+        expect(forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('can still update other profile fields', async () => {
+        const { updateById } = setup();
+
+        const { forbidden } = await call(
+          { firstname: 'Kim', email: 'current@example.com', preferedLanguage: 'fr' },
+          { state: tokenState }
+        );
+
+        expect(forbidden).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(42, {
+          firstname: 'Kim',
+          email: 'current@example.com',
+          preferedLanguage: 'fr',
+        });
       });
     });
   });

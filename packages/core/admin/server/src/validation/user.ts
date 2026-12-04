@@ -26,6 +26,7 @@ const profileUpdateSchema = yup
         password !== undefined ? schema.required() : schema
       )
       .notNull(),
+    code: yup.string().max(32).notNull(),
     preferedLanguage: yup.string().nullable(),
   })
   .noUnknown();

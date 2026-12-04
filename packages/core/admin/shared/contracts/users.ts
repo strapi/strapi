@@ -11,7 +11,10 @@ export declare namespace GetMe {
   }
 
   export interface Response {
-    data: SanitizedAdminUser;
+    data: SanitizedAdminUser & {
+      /** False for an account that signs in only through its identity provider. */
+      hasLocalPassword: boolean;
+    };
     error?: errors.ApplicationError;
   }
 }
@@ -23,6 +26,9 @@ export declare namespace UpdateMe {
   export interface BaseRequestBody {
     password?: string;
     currentPassword?: string;
+    /** A TOTP or recovery code: required with `currentPassword` to change the email when the
+     * account has two-factor authentication. */
+    code?: string;
     email?: string;
     firstname?: string;
     lastname?: string;
@@ -36,7 +42,7 @@ export declare namespace UpdateMe {
   }
 
   export interface Response {
-    data: SanitizedAdminUser;
+    data: SanitizedAdminUser & { hasLocalPassword: boolean };
     error?:
       | errors.ApplicationError
       | errors.ValidationError<'ValidationError', { currentPassword: ['Invalid credentials'] }>
