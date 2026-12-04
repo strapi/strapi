@@ -1,52 +1,34 @@
 import { BASE_SEED, UPLOADS, accessToken, expect, test } from '../../../fixtures';
-import {
-  ContentTypeBuilderPage,
-  EditViewPage,
-  LegacyMediaField,
-  LegacyUploadDialog,
-  ListViewPage,
-} from '../../../pages';
+import { EditViewPage, LegacyMediaField, LegacyUploadDialog, ListViewPage } from '../../../pages';
 
 /**
  * The `media.upload-and-attach` critical path, against the **legacy** media field, to be deleted
  * with the legacy Media Library. Every step below (the "Add new assets" upload step, "Upload 1
  * asset to the library", "Finish", the carousel) belongs to the legacy input: the current field
  * is covered by `media-library-content-manager.ui-test.ts`.
+ *
+ * The legacy test added a single media field to Article in the Content-Type Builder first (its
+ * schema had none). The ui schema has one, `Author.profile`: the test attaches the asset there.
  */
-test.use({
-  appVariant: 'legacy-media-library',
-  seedPlan: BASE_SEED,
-  resetScope: 'test',
-  // The test adds a media field to Article in the Content-Type Builder.
-  changesSchema: true,
-});
+test.use({ appVariant: 'legacy-media-library', seedPlan: BASE_SEED });
 
 test(
   'an uploaded asset can be attached to an entry, published, and is served by the API',
   { tag: ['@critical'] },
   async ({ page, seeded, storageStates }) => {
     expect(seeded.media.length).toBeGreaterThan(0);
-    const builder = new ContentTypeBuilderPage(page);
     const list = new ListViewPage(page);
     const entry = new EditViewPage(page);
-    const cover = new LegacyMediaField(page, 'cover');
+    const profile = new LegacyMediaField(page, 'profile');
     const picker = new LegacyUploadDialog(page);
 
-    // The Article of the schema has no media field: the field under test is created first.
-    await page.goto('/admin');
-    await builder.open('Article');
-    await builder.addField('Media');
-    await builder.fieldDialog.name.fill('cover');
-    await builder.fieldDialog.choose('Single media');
-    await builder.fieldDialog.finish();
-    await builder.save();
-
     // --- Create an entry and open the picker from the media field's empty state ---
-    await list.open('Article');
+    await page.goto('/admin');
+    await list.open('Author');
     await list.createEntry();
     await entry.waitFor('Create an entry');
-    await entry.textField('title').fill('Article with cover');
-    await cover.emptyState.click();
+    await entry.textField('name').fill('Author with a profile picture');
+    await profile.emptyState.click();
 
     // The base seed has assets: the picker opens on its browse step, and the upload step is
     // behind "Add more assets".
@@ -63,8 +45,8 @@ test(
     await expect(picker.root).toBeHidden();
 
     // --- Attached in the form, before saving ---
-    await expect(cover.emptyState).toBeHidden();
-    await expect(cover.asset('test-image.jpg')).toBeVisible();
+    await expect(profile.emptyState).toBeHidden();
+    await expect(profile.asset('test-image.jpg')).toBeVisible();
 
     // --- Save, then publish ---
     await entry.saveAndWait();
@@ -72,21 +54,21 @@ test(
 
     // --- Survives a reload: the relation persisted, it wasn't just held in form state ---
     await page.reload();
-    await expect(cover.asset('test-image.jpg')).toBeVisible();
+    await expect(profile.asset('test-image.jpg')).toBeVisible();
 
     // --- The API returns the media populated, and the file is really served ---
     const res = await page.request.get(
-      `/content-manager/collection-types/api::article.article/${entry.documentId()}`,
+      `/content-manager/collection-types/api::author.author/${entry.documentId()}`,
       { headers: { Authorization: `Bearer ${accessToken(storageStates.admin)}` } }
     );
     expect(res.status(), 'GET content-manager entry').toBe(200);
     const { data } = await res.json();
 
-    expect(data.cover, 'media field was not populated on the returned entry').toBeTruthy();
-    expect(data.cover.name).toBe('test-image.jpg');
+    expect(data.profile, 'media field was not populated on the returned entry').toBeTruthy();
+    expect(data.profile.name).toBe('test-image.jpg');
     // Upload -> attach -> publish -> served. Without this the test would pass against a broken
     // provider that records the relation but never persists the file.
-    const media = await page.request.get(data.cover.url);
-    expect(media.status(), `GET ${data.cover.url}`).toBe(200);
+    const media = await page.request.get(data.profile.url);
+    expect(media.status(), `GET ${data.profile.url}`).toBe(200);
   }
 );
