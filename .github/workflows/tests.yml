@@ -470,7 +470,8 @@ jobs:
   # - Never run this job from `pull_request_target` or `workflow_run`: code that no maintainer
   #   has reviewed could then read the license and the plugins.
   # - The plugins are installed in $RUNNER_TEMP, outside every path that caches and artifacts
-  #   use. Traces are recorded without snapshots, so they hold no network responses.
+  #   use. Traces are recorded without snapshots, so they hold no network responses. The app of
+  #   the ui suite loads the plugins from there and never copies them.
   e2e_enterprise_plugins:
     if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true')
     continue-on-error: ${{ !startsWith(github.head_ref, 'releases/') && !startsWith(github.base_ref, 'releases/') }}
@@ -514,23 +515,21 @@ jobs:
           tests/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
+      # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
+      # plugins of STRAPI_ENTERPRISE_PLUGINS_PATH in its app; the domain skips without them.
       - name: Run [EE] e2e enterprise plugins E2E tests
         id: e2e
-        uses: ./.github/actions/run-e2e-tests
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=chromium tests/enterprise-plugins
         env:
+          STRAPI_TEST_EDITION: ee
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLAYWRIGHT_TRACE_SNAPSHOTS: 'false'
-        with:
-          runEE: true
-          disableLicensePing: false
-          domains: enterprise-plugins
-          jestOptions: '--project=chromium'
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ failure() && steps.e2e.outcome == 'failure' }}
         with:
-          name: ee-enterprise-plugins-${{ matrix.plugin-versions }}-playwright-trace-${{ github.run_id }}-${{ github.job }}
-          path: test-apps/e2e/test-results/**/trace.zip
+          name: ee-enterprise-plugins-${{ matrix.plugin-versions }}-reports-${{ github.run_id }}-${{ github.job }}
+          path: test-apps/next/reports/ui-html/
           retention-days: 1
 
   e2e_ee:

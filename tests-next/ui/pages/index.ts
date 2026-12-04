@@ -15,6 +15,8 @@ export { PreviewPage } from './content-manager/preview-page';
 export { HomePage } from './home-page';
 export { ProfilePage } from './profile-page';
 export { InternationalizationPage } from './settings/internationalization-page';
+export { MediaLibrarySettingsPage } from './settings/media-library-settings-page';
+export { PluginsPage } from './settings/plugins-page';
 export { RelationField } from './content-manager/relation-field';
 export { RelationModal } from './content-manager/relation-modal';
 export { RolePage } from './settings/role-page';
