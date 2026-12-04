@@ -2,6 +2,7 @@ import type { Attribute, ScalarAttribute, RelationalAttribute } from '../types';
 
 const SCALAR_TYPES = new Set([
   'increments',
+  'vector',
   'password',
   'email',
   'string',

@@ -56,6 +56,12 @@ const isPlainRecord = (value: unknown): value is Record<string, unknown> => isPl
 const BOOLEAN_CAST_OPERATORS = new Set(['$null', '$notNull']);
 
 /**
+ * Operators whose operand is an object by design, checked by the database layer:
+ * `$near` takes `{ vector, distance, metric? }`.
+ */
+const OBJECT_OPERAND_OPERATORS = new Set(['$near']);
+
+/**
  * Operators whose object operand is a map of operators, searched in turn.
  */
 const LOGICAL_OPERATORS = new Set(['$not', '$and', '$or']);
@@ -217,7 +223,11 @@ const findObjectOperand = (
   }
 
   for (const [operator, operand] of Object.entries(filter)) {
-    if (isOperator(operator) === false || BOOLEAN_CAST_OPERATORS.has(operator) === true) {
+    if (
+      isOperator(operator) === false ||
+      BOOLEAN_CAST_OPERATORS.has(operator) === true ||
+      OBJECT_OPERAND_OPERATORS.has(operator) === true
+    ) {
       continue;
     }
 

@@ -131,6 +131,8 @@ export const mapAttributeToSchema = (
       return attributes.integerToSchema(attribute);
     case 'json':
       return attributes.jsonToSchema(attribute);
+    case 'vector':
+      return attributes.vectorToSchema(attribute);
     case 'media':
       return attributes.mediaToSchema(strapi, attribute);
     case 'relation':
@@ -236,6 +238,8 @@ export const mapAttributeToInputSchema = (
       return attributes.integerToInputSchema(attribute);
     case 'json':
       return attributes.jsonToInputSchema(attribute);
+    case 'vector':
+      return attributes.vectorToInputSchema(attribute);
     case 'media':
       return attributes.mediaToInputSchema(attribute);
     case 'relation':

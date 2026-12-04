@@ -22,6 +22,7 @@ const TAG = 'api::tag.tag';
 const SEO = 'default.seo';
 const CTA = 'default.cta';
 const REMARK = 'api::remark.remark';
+const FILE = 'plugin::upload.file';
 
 const base = (uid: string, tableName: string, attributes: Record<string, unknown>): Model =>
   ({
@@ -67,6 +68,7 @@ const models: Model[] = [
         inverseJoinColumn: { name: 'cmp_id', referencedColumn: 'id' },
       },
     },
+    cover: { type: 'relation', relation: 'morphOne', target: FILE, morphBy: 'related' },
     remarks: { type: 'relation', relation: 'morphMany', target: REMARK, morphBy: 'subject' },
     blocks: {
       type: 'relation',
@@ -88,6 +90,10 @@ const models: Model[] = [
   base(TAG, 'tags', {
     name: { type: 'string' },
     articles: { type: 'relation', relation: 'manyToMany', target: ARTICLE, mappedBy: 'tags' },
+  }),
+  base(FILE, 'files', {
+    name: { type: 'string' },
+    related: { type: 'relation', relation: 'morphToMany' },
   }),
   base(REMARK, 'remarks', {
     text: { type: 'string' },
@@ -154,6 +160,12 @@ describe('Drizzle findMany matches the Knex engine', () => {
       { meta_title: 'SEO 1' },
       { meta_title: 'SEO 2' },
     ]);
+    await knex('files').insert([{ name: 'a.png' }, { name: 'b.png' }]);
+    await knex('files_related_mph').insert([
+      { file_id: 2, related_id: 1, related_type: ARTICLE, field: 'cover', order: 1 },
+      { file_id: 1, related_id: 2, related_type: ARTICLE, field: 'cover', order: 1 },
+      { file_id: 1, related_id: 3, related_type: TAG, field: 'cover', order: 1 },
+    ]);
     await knex('remarks').insert([
       { text: 'r1', target_id: 1, target_type: ARTICLE },
       { text: 'r2', target_id: 1, target_type: ARTICLE },
@@ -209,6 +221,15 @@ describe('Drizzle findMany matches the Knex engine', () => {
     ],
     ['relation by id', ARTICLE, { where: { author: 1 }, orderBy: 'id' }],
     ['relation by $in', ARTICLE, { where: { tags: { $in: [2, 3] } }, orderBy: 'id' }],
+    ['relation $null', ARTICLE, { where: { tags: { $null: true } }, orderBy: 'id' }],
+    ['relation $notNull', ARTICLE, { where: { tags: { $notNull: true } }, orderBy: 'id' }],
+    ['relation id $null', ARTICLE, { where: { tags: { id: { $null: true } } }, orderBy: 'id' }],
+    ['media $eq', ARTICLE, { where: { cover: { $eq: 2 } }, orderBy: 'id' }],
+    ['media fields', ARTICLE, { where: { cover: { name: 'a.png' } }, orderBy: 'id' }],
+    ['media $null', ARTICLE, { where: { cover: { $null: true } }, orderBy: 'id' }],
+    ['media populate', ARTICLE, { populate: ['cover'], orderBy: 'id' }],
+    ['relation null', AUTHOR, { where: { articles: null }, orderBy: 'id' }],
+    ['component $null', ARTICLE, { where: { seo: { $null: true } }, orderBy: 'id' }],
     ['relation fields', ARTICLE, { where: { tags: { name: 'x' } }, orderBy: 'id' }],
     ['nested relation', TAG, { where: { articles: { author: { name: 'Bob' } } }, orderBy: 'id' }],
     ['order by relation', ARTICLE, { orderBy: [{ author: { name: 'desc' } }, { id: 'asc' }] }],
@@ -223,6 +244,23 @@ describe('Drizzle findMany matches the Knex engine', () => {
       },
     ],
     ['populate count', ARTICLE, { populate: { tags: { count: true } }, orderBy: 'id' }],
+    [
+      'populate with select',
+      ARTICLE,
+      {
+        populate: {
+          author: { select: ['name'] },
+          tags: { select: ['name'] },
+          seo: { select: ['metaTitle'] },
+        },
+        orderBy: 'id',
+      },
+    ],
+    [
+      'inverse populate with select',
+      AUTHOR,
+      { populate: { articles: { select: ['title'] } }, orderBy: 'id' },
+    ],
     ['select with populate', ARTICLE, { select: ['title'], populate: ['author'], orderBy: 'id' }],
     ['component', ARTICLE, { populate: { seo: { select: ['metaTitle'] } }, orderBy: 'id' }],
     ['two components in one join table', ARTICLE, { populate: ['seo', 'cta'], orderBy: 'id' }],
@@ -242,6 +280,16 @@ describe('Drizzle findMany matches the Knex engine', () => {
       'dynamic zone with on',
       ARTICLE,
       { populate: { blocks: { on: { [CTA]: { select: ['label'] } } } } as any, orderBy: 'id' },
+    ],
+    [
+      'dynamic zone with on and where',
+      ARTICLE,
+      {
+        populate: {
+          blocks: { on: { [CTA]: { select: ['id'], where: { label: 'Read' } } } },
+        } as any,
+        orderBy: 'id',
+      },
     ],
   ];
 

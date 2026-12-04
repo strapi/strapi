@@ -4,6 +4,8 @@ import knex from 'knex';
 import * as types from '../../utils/types';
 import { createJoin } from './join';
 import { toColumnName } from './transform';
+import { InvalidVectorError } from '../../errors';
+import { KNEX_VECTOR_SEARCH } from '../../errors/invalid-vector';
 
 import type { Ctx } from '../types';
 
@@ -122,6 +124,10 @@ export const processOrderBy = (orderBy: OrderBy, ctx: OrderByCtx): OrderByValue[
 
       if (!attribute) {
         throw new Error(`Attribute ${key} not found on model ${uid}`);
+      }
+
+      if (attribute.type === 'vector' && _.isPlainObject(direction)) {
+        throw new InvalidVectorError(KNEX_VECTOR_SEARCH);
       }
 
       if (types.isScalar(attribute.type)) {

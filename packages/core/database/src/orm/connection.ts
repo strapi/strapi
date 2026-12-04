@@ -18,6 +18,7 @@
  *   database whose queries skip the lock.
  * - Every other query waits for the lock. This is what Strapi had with a one-connection pool.
  */
+import { registerVectorFunctions } from '../dialects/sqlite/vector-functions';
 import type { OrmDialect } from './tables';
 
 /** The parts of a Drizzle database (or transaction) that Strapi's query layer calls */
@@ -55,7 +56,12 @@ export interface OrmConnectionConfig {
   pool?: { min?: number; max?: number };
   /** RQB v2 relations, from `defineRelations` */
   relations?: unknown;
+  /** Called with every query Drizzle sends */
+  onQuery?: (sql: string, params: unknown[]) => void;
 }
+
+const toLogger = (config: OrmConnectionConfig) =>
+  config.onQuery ? { logQuery: config.onQuery } : undefined;
 
 /** A FIFO mutex */
 export const createConnectionLock = () => {
@@ -161,6 +167,8 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
   const filename = String(config.connection.filename ?? ':memory:');
   const raw = new Database(filename);
   raw.pragma('foreign_keys = ON');
+  // nearest-neighbour search on vector attributes (`orm/query/vector.ts`)
+  registerVectorFunctions(raw);
 
   const lock = createConnectionLock();
 
@@ -208,9 +216,10 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
   });
 
   const relations = config.relations as never;
-  const db = drizzle(createClient((fn) => lock.run(fn)) as never, { relations });
+  const logger = toLogger(config);
+  const db = drizzle(createClient((fn) => lock.run(fn)) as never, { relations, logger });
   // queries of the transaction holding the lock
-  const txDb = drizzle(createClient(async (fn) => fn()) as never, { relations });
+  const txDb = drizzle(createClient(async (fn) => fn()) as never, { relations, logger });
 
   let savepoints = 0;
 
@@ -289,7 +298,11 @@ const createPostgresConnection = async (config: OrmConnectionConfig): Promise<Or
     min: config.pool?.min,
     max: config.pool?.max,
   });
-  const db = drizzle({ client: pool, relations: config.relations as never });
+  const db = drizzle({
+    client: pool,
+    relations: config.relations as never,
+    logger: toLogger(config),
+  });
   // the pg.PoolClient the transaction holds
   const begin = () =>
     liftTransaction(
@@ -314,7 +327,11 @@ const createMysqlConnection = async (config: OrmConnectionConfig): Promise<OrmCo
     ...config.connection,
     connectionLimit: config.pool?.max,
   });
-  const db = drizzle({ client: pool as never, relations: config.relations as never });
+  const db = drizzle({
+    client: pool as never,
+    relations: config.relations as never,
+    logger: toLogger(config),
+  });
   // mysql2's promise connection wraps the callback connection Knex expects
   const begin = () =>
     liftTransaction(

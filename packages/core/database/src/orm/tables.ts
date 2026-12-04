@@ -91,6 +91,11 @@ const sqlType = (column: Column, dialect: OrmDialect): string | null => {
     }
     case 'boolean':
       return dialect === 'mysql' ? 'tinyint(1)' : 'boolean';
+    case 'vector':
+      // pgvector on Postgres; JSON text elsewhere. A raw type, like the others: the vector
+      // field (`fields/vector.ts`) already writes the text form Drizzle's `vector` would encode.
+      if (dialect === 'postgres') return `vector(${args[0]})`;
+      return dialect === 'mysql' ? 'json' : 'text';
     default:
       throw new Error(`Unsupported column type "${type}" for column "${column.name}"`);
   }
@@ -246,6 +251,14 @@ const tableFactory = (dialect: OrmDialect, schemaName?: string) => {
   return mysqlCore.mysqlTable as (...args: any[]) => DrizzleTable;
 };
 
+/** pgvector operator class of each metric, for vector indexes */
+const VECTOR_OPERATOR_CLASSES = {
+  cosine: 'vector_cosine_ops',
+  l2: 'vector_l2_ops',
+  innerProduct: 'vector_ip_ops',
+  l1: 'vector_l1_ops',
+} as const;
+
 const coreFor = (dialect: OrmDialect) => {
   if (dialect === 'sqlite') return sqliteCore;
   if (dialect === 'postgres') return pgCore;
@@ -275,6 +288,17 @@ const createExtraConfig =
       const [first, ...rest] = cols(index.columns);
 
       if (dialect === 'mysql' && !index.type && fkNames.has(index.name)) {
+        continue;
+      }
+
+      // Approximate nearest neighbour indexes exist with pgvector only; other databases scan
+      if (index.vector) {
+        if (dialect === 'postgres') {
+          const { method = 'hnsw', metric = 'cosine' } = index.vector;
+          extras.push(
+            core.index(index.name).using(method, (first as any).op(VECTOR_OPERATOR_CLASSES[metric]))
+          );
+        }
         continue;
       }
 

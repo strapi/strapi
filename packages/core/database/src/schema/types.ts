@@ -26,6 +26,8 @@ export interface Index {
   columns: string[];
   name: string;
   type?: IndexType;
+  /** An approximate nearest neighbour index on a vector column (postgres only) */
+  vector?: { metric?: 'cosine' | 'l2' | 'innerProduct' | 'l1'; method?: 'hnsw' | 'ivfflat' };
 }
 
 export interface ForeignKey {

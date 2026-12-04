@@ -86,6 +86,29 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
   };
 
   /**
+   * Vector columns need the pgvector extension on Postgres. It is created if it is missing, which
+   * needs the CREATE privilege on the database; otherwise an administrator has to create it.
+   */
+  const enableVectorExtension = async (schema: Schema) => {
+    const hasVectors = schema.tables.some((table) =>
+      table.columns.some((column) => column.type === 'vector')
+    );
+    if (db.dialect.client !== 'postgres' || !hasVectors) {
+      return;
+    }
+
+    try {
+      await db.connection.raw('CREATE EXTENSION IF NOT EXISTS vector');
+    } catch (error) {
+      throw new Error(
+        `Vector attributes need the pgvector extension, which could not be enabled: ${
+          error instanceof Error ? error.message : String(error)
+        }. Install pgvector on the database server, or have an administrator run "CREATE EXTENSION vector".`
+      );
+    }
+  };
+
+  /**
    * Tables that Enterprise Edition features ask to keep when they leave the schema (core store
    * key `persisted_tables`), for example after a downgrade to Community Edition.
    */
@@ -173,6 +196,9 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
         protectedTables: await readPersistedTables(),
       });
 
+      if (statements.length > 0) {
+        await enableVectorExtension(this.schema);
+      }
       await applyStatements(statements);
       await this.schemaStorage.add(this.schema);
 

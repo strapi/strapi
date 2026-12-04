@@ -608,6 +608,28 @@ export const datesValidator = (
   return addUniqueValidator(schema, metas, options);
 };
 
+/**
+ * A vector: an array of finite numbers with exactly the attribute's `dimensions`
+ */
+const vectorValidator = (metas: ValidatorMetas<Schema.Attribute.Vector>) => {
+  const { dimensions } = metas.attr;
+
+  return yup
+    .mixed()
+    .nullable()
+    .test('vector', `must be an array of ${dimensions} numbers`, (value) => {
+      if (value === null || value === undefined) {
+        return true;
+      }
+
+      return (
+        Array.isArray(value) &&
+        value.length === dimensions &&
+        value.every((item) => typeof item === 'number' && Number.isFinite(item))
+      );
+    });
+};
+
 export const Validators = {
   string: stringValidator,
   text: stringValidator,
@@ -627,4 +649,5 @@ export const Validators = {
   datetime: datesValidator,
   timestamp: datesValidator,
   blocks: blocksValidator,
+  vector: vectorValidator,
 };

@@ -1,6 +1,12 @@
 import { hasSort } from '../sort-query';
 
 describe('hasSort', () => {
+  it('treats a nearest-neighbour sort on a vector attribute as a sort', () => {
+    expect(hasSort({ embedding: { $nearest: [1, 0, 0] } })).toBe(true);
+    expect(hasSort([{ embedding: { $nearest: { vector: [1, 0], metric: 'l2' } } }])).toBe(true);
+    expect(hasSort({ embedding: { $nearest: null } })).toBe(false);
+  });
+
   it.each([
     ['undefined', undefined],
     ['null', null],

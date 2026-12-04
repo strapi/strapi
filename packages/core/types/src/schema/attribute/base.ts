@@ -35,7 +35,8 @@ export type Kind =
   | 'relation'
   | 'component'
   | 'dynamiczone'
-  | 'blocks';
+  | 'blocks'
+  | 'vector';
 
 /**
  * Most basic shape of a schema attribute

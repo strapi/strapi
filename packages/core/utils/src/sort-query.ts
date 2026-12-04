@@ -35,6 +35,11 @@ function hasMeaningfulSortObject(sort: SortParamsObject): boolean {
   return Object.keys(sort).some((key) => {
     const order = sort[key];
 
+    // a nearest-neighbour sort on a vector attribute: { embedding: { $nearest: [...] } }
+    if (key === '$nearest') {
+      return order !== undefined && order !== null;
+    }
+
     if (typeof order === 'string') {
       return order.length > 0;
     }

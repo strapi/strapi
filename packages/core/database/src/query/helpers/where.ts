@@ -6,7 +6,8 @@ import { isOperator, isOperatorOfType } from '@strapi/utils';
 import * as types from '../../utils/types';
 import { createField } from '../../fields';
 import { toRecognisedBoolean } from '../../fields/boolean';
-import { InvalidBooleanError } from '../../errors';
+import { InvalidBooleanError, InvalidVectorError } from '../../errors';
+import { KNEX_VECTOR_SEARCH } from '../../errors/invalid-vector';
 import { createJoin } from './join';
 import { toColumnName } from './transform';
 import { escapeQuery } from './search';
@@ -73,6 +74,10 @@ const processSingleAttributeWhere = (
 
     if (!isOperatorOfType('where', key)) {
       throw new Error(`Undefined attribute level operator ${key}`);
+    }
+
+    if (key === '$near') {
+      throw new InvalidVectorError(KNEX_VECTOR_SEARCH);
     }
 
     filters[key] = processAttributeWhere(attribute, value, key);

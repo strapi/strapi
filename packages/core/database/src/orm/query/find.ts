@@ -14,12 +14,14 @@
  * The params and result shapes are the ones of the Knex query builder, which stays the reference
  * implementation until the Drizzle engine replaces it.
  */
+import { sql, type SQL } from 'drizzle-orm';
 import { castArray, isPlainObject } from 'lodash';
 
 import * as types from '../../utils/types';
 import { fromRow } from '../../query/helpers/transform';
 import { joinTargetKey, relationKey } from '../relations';
 import { toRqbSearch, toRqbWhere, type RqbFilter } from './where';
+import { assertDimensions, toNearestOperand, vectorDistance } from './vector';
 
 import type { Meta, Metadata } from '../../metadata';
 import type { DrizzleDatabase } from '../connection';
@@ -215,9 +217,11 @@ const toRqbOrderBy = (
   orderBy: unknown,
   ctx: FindContext,
   aggregated = false
-): Record<string, unknown> => {
+): Record<string, unknown> | RqbOrderCallback => {
   const meta = ctx.metadata.get(uid);
   const order: Record<string, unknown> = {};
+  /** Nearest-neighbour sorts, by the position they take among the order's keys */
+  const distances = new Map<string, (table: Row) => SQL>();
 
   const direction = (value: unknown): string => {
     const dir: Direction = `${value ?? 'asc'}`.toLowerCase() === 'desc' ? 'desc' : 'asc';
@@ -237,18 +241,39 @@ const toRqbOrderBy = (
       throw new Error(`Attribute ${key} not found on model ${uid}`);
     }
 
+    if (attribute.type === 'vector' && isRecord(value) && '$nearest' in value) {
+      if (aggregated) {
+        throw new Error(`Cannot order by the distance of ${key} through a relation`);
+      }
+      const { vector, metric } = toNearestOperand(value.$nearest);
+      assertDimensions(vector, attribute.dimensions, key);
+      const column = columnName(meta, key);
+      // a placeholder keeps the sort's position among the other keys
+      order[`$nearest:${column}`] = 'asc';
+      distances.set(`$nearest:${column}`, (table) =>
+        vectorDistance(ctx.dialect, sql`${table[column]}`, vector, metric)
+      );
+      return;
+    }
+
     if (types.isScalar(attribute.type)) {
       order[columnName(meta, key)] = direction(value);
       return;
     }
 
     if (attribute.type === 'relation' && attribute.target && isRecord(value)) {
+      const nested = (target: string, isAggregated: boolean) => {
+        const nestedOrder = toRqbOrderBy(target, value, ctx, isAggregated);
+        if (typeof nestedOrder === 'function') {
+          throw new Error(`Cannot order by a vector distance through the relation ${key}`);
+        }
+        return nestedOrder;
+      };
+
       if (attribute.joinTable?.inverseJoinColumn) {
         order[relationKey(key)] = {
-          [joinTargetKey(attribute.joinTable, tableOf(attribute.target, ctx))]: toRqbOrderBy(
+          [joinTargetKey(attribute.joinTable, tableOf(attribute.target, ctx))]: nested(
             attribute.target,
-            value,
-            ctx,
             true
           ),
         };
@@ -257,7 +282,7 @@ const toRqbOrderBy = (
 
       if (attribute.joinColumn) {
         const many = !['oneToOne', 'manyToOne'].includes(attribute.relation);
-        order[relationKey(key)] = toRqbOrderBy(attribute.target, value, ctx, aggregated || many);
+        order[relationKey(key)] = nested(attribute.target, aggregated || many);
         return;
       }
     }
@@ -275,8 +300,28 @@ const toRqbOrderBy = (
     }
   }
 
-  return order;
+  if (distances.size === 0) {
+    return order;
+  }
+
+  // RQB's order object only takes columns and relations: a distance needs the callback form
+  return (table, { asc, desc }) =>
+    Object.entries(order).map(([key, dir]) => {
+      const distance = distances.get(key);
+      if (distance) {
+        return asc(distance(table));
+      }
+      if (typeof dir !== 'string' || !(key in table)) {
+        throw new Error('A nearest-neighbour sort cannot be combined with a sort on a relation');
+      }
+      return dir === 'desc' ? desc(table[key] as SQL) : asc(table[key] as SQL);
+    });
 };
+
+type RqbOrderCallback = (
+  table: Row,
+  operators: { asc(value: unknown): SQL; desc(value: unknown): SQL }
+) => SQL[];
 
 /* -------------------------------------------------------------------------------------------- */
 /* populate                                                                                      */
@@ -365,7 +410,12 @@ const loadedRelation = (
     };
   }
 
-  const plan = planFind(target, { ...value, filters }, ctx);
+  // Knex parity: a relation through a join column also selects the column it references
+  const select =
+    !via && attribute.joinColumn && value.select != null
+      ? [...castArray(value.select), attribute.joinColumn.referencedColumn]
+      : value.select;
+  const plan = planFind(target, { ...value, select, filters }, ctx);
 
   if (via) {
     // limit / offset apply per owner, to its join rows
@@ -455,7 +505,9 @@ const loadMorphTargets = async (
       {
         select: params.select ? [...castArray(params.select), 'id'] : undefined,
         populate: params.populate,
-        where: { id: { $in: [...new Set(ids)] } },
+        where: {
+          $and: [{ id: { $in: [...new Set(ids)] } }, ...(params.where ? [params.where] : [])],
+        },
         filters,
       },
       ctx

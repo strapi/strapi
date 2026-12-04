@@ -262,6 +262,28 @@ export const integerToSchema = (attribute: Schema.Attribute.Integer): z.Schema =
  * @param attribute - The JSON attribute object from the Strapi schema.
  * @returns A Zod schema representing the JSON field.
  */
+/**
+ * Converts a vector attribute to a Zod schema: an array of `dimensions` numbers.
+ */
+export const vectorToSchema = (attribute: Schema.Attribute.Vector): z.Schema => {
+  const { writable, required, dimensions } = attribute;
+
+  const schema = augmentSchema(z.array(z.number()).length(dimensions), [
+    maybeRequired(required),
+    maybeReadonly(writable),
+  ]);
+
+  return schema.describe(`A vector of ${dimensions} numbers`);
+};
+
+export const vectorToInputSchema = (attribute: Schema.Attribute.Vector) => {
+  const { required, dimensions } = attribute;
+
+  const schema = augmentSchema(z.array(z.number()).length(dimensions), [maybeRequired(required)]);
+
+  return schema.describe(`A vector of ${dimensions} numbers`);
+};
+
 export const jsonToSchema = (attribute: Schema.Attribute.JSON): z.Schema => {
   const { writable, required, default: defaultValue } = attribute;
 

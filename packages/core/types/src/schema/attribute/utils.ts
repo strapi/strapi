@@ -121,6 +121,7 @@ export type Value<TAttribute extends Attribute.Attribute, TGuard = unknown> = Gu
     datetime: Attribute.GetDateTimeValue<TAttribute>;
     time: Attribute.GetTimeValue<TAttribute>;
     timestamp: Attribute.GetTimestampValue<TAttribute>;
+    vector: Attribute.GetVectorValue<TAttribute>;
     // Populatable
     component: Attribute.GetComponentValue<TAttribute>;
     dynamiczone: Attribute.GetDynamicZoneValue<TAttribute>;

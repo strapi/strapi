@@ -20,3 +20,4 @@ export type * from './text';
 export type * from './time';
 export type * from './timestamp';
 export type * from './uid';
+export type * from './vector';

@@ -51,6 +51,15 @@ const cleanSchemaAttributes = (
         schemaAttributes[prop] = { type: 'string', format: 'email' };
         break;
       }
+      case 'vector': {
+        schemaAttributes[prop] = {
+          type: 'array',
+          items: { type: 'number' },
+          minItems: attribute.dimensions,
+          maxItems: attribute.dimensions,
+        };
+        break;
+      }
       case 'string':
       case 'text':
       case 'richtext': {

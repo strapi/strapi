@@ -18,6 +18,7 @@ import { toRecognisedBoolean } from '../../fields/boolean';
 import { InvalidBooleanError } from '../../errors';
 import { escapeQuery } from '../../query/helpers/search';
 import { joinTargetKey, relationKey } from '../relations';
+import { assertDimensions, toNearOperand, vectorDistance } from './vector';
 
 import type { Meta, Metadata } from '../../metadata';
 import type { Attribute } from '../../types';
@@ -164,6 +165,20 @@ const operatorFilter = (
   });
 
   switch (operator) {
+    case '$near': {
+      if (attribute?.type !== 'vector') {
+        throw new Error(`$near only applies to vector attributes`);
+      }
+      const near = toNearOperand(rawValue);
+      assertDimensions(near.vector, (attribute as { dimensions?: number }).dimensions, column);
+      return {
+        RAW: rawCondition(
+          column,
+          (col) =>
+            sql`${vectorDistance(dialect, col, near.vector, near.metric)} <= ${near.distance}`
+        ),
+      };
+    }
     case '$not':
       return { NOT: columnFilter(column, rawValue, attribute, ctx) };
     case '$in':
@@ -292,6 +307,36 @@ const targetFilter = (targetUid: string, where: unknown, ctx: WhereContext): Rqb
   return toRqbWhere(targetUid, where, ctx);
 };
 
+/**
+ * `{ relation: null }`, `{ relation: { $null: true } }`, `{ relation: { id: { $null: true } } }`...
+ * keep the rows without a related row, as the Knex engine's LEFT JOIN on the target id does.
+ * RQB turns a boolean relation filter into `EXISTS` / `NOT EXISTS`.
+ */
+const relationExists = (value: unknown): boolean | undefined => {
+  if (value === null) {
+    return false;
+  }
+
+  if (!isRecord(value) || Object.keys(value).length !== 1) {
+    return undefined;
+  }
+
+  if ('$null' in value) {
+    return !toNullOperand(value.$null);
+  }
+
+  if ('$notNull' in value) {
+    return toNullOperand(value.$notNull);
+  }
+
+  // the target id: null only when there is no related row
+  if ('id' in value) {
+    return relationExists(value.id);
+  }
+
+  return undefined;
+};
+
 const relationFilter = (attribute: any, where: unknown, ctx: WhereContext): RqbFilter => {
   if (!attribute.target || (attribute.joinTable && !attribute.joinTable.inverseJoinColumn)) {
     throw new Error(`You cannot filter on polymorphic relation ${attribute.relation}`);
@@ -308,6 +353,14 @@ const relationFilter = (attribute: any, where: unknown, ctx: WhereContext): RqbF
   if (attribute.joinTable) {
     const { tableName } = ctx.metadata.get(attribute.target);
     return { [joinTargetKey(attribute.joinTable, tableName)]: filter };
+  }
+
+  // morphOne / morphMany through the target's morph join table (media): join rows -> target
+  if (attribute.morphBy) {
+    const morphAttribute = ctx.metadata.get(attribute.target).attributes[attribute.morphBy] as any;
+    if (morphAttribute?.joinTable) {
+      return { [relationKey(morphAttribute.joinTable.joinColumn.name)]: filter };
+    }
   }
 
   return filter;
@@ -358,7 +411,10 @@ export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbF
     }
 
     if (types.isRelation(attribute.type)) {
-      conditions.push({ [relationKey(key)]: relationFilter(attribute, value, ctx) });
+      const exists = relationExists(value);
+      conditions.push({
+        [relationKey(key)]: exists ?? relationFilter(attribute, value, ctx),
+      });
       continue;
     }
 
