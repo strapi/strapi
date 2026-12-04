@@ -1,6 +1,8 @@
-import { test, expect } from '@playwright/test';
+// Stays in the legacy suite: it saves a field in the Content-Type Builder, which restarts the
+// server. The Content-Type Builder migration will move it.
+import { test, expect } from '../../../fixtures';
 import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
-import { login } from '../../../utils/login';
+import { loginWithApi } from '../../../utils/login';
 import { navToHeader, clickAndWait } from '../../../utils/shared';
 import {
   addAttributesToContentType,
@@ -10,8 +12,8 @@ import {
 test.describe('Decimal field hint with min/max values', () => {
   test.beforeEach(async ({ page }) => {
     await resetDatabaseAndImportDataFromPath('with-admin');
+    await loginWithApi({ page });
     await page.goto('/admin');
-    await login({ page });
   });
 
   test('should display correct hint for decimal field with min/max values in content manager', async ({

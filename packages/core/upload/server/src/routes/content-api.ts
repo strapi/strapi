@@ -15,6 +15,8 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
         query: { id: validator.fileIdOrDocumentId.optional() },
         // Note: multipart/form-data is handled by Koa middleware, not Zod
       },
+      // This route sends 201 for a new upload but 200 when `?id` replaces a file or updates its
+      // info. `responseStatus` documents one status per route, so it stays at 200.
       response: z.union([validator.file, validator.files]),
     },
     {
@@ -68,6 +70,28 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
         params: { id: validator.fileIdOrDocumentId },
       },
       response: validator.file,
+    },
+    {
+      method: 'GET',
+      path: '/folders',
+      handler: 'folder.find',
+      request: {
+        query: {
+          sort: validator.querySort.optional(),
+          pagination: validator.pagination.optional(),
+          filters: validator.filters.optional(),
+        },
+      },
+      response: validator.paginatedFolders,
+    },
+    {
+      method: 'GET',
+      path: '/folders/:id',
+      handler: 'folder.findOne',
+      request: {
+        params: { id: validator.folderIdOrDocumentId },
+      },
+      response: z.object({ data: validator.folder }),
     },
   ];
 });

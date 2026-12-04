@@ -7,7 +7,7 @@ import Dialect from '../dialect';
 import SqliteSchemaInspector from './schema-inspector';
 import type { Database } from '../..';
 
-const UNSUPPORTED_OPERATORS = ['$jsonSupersetOf'];
+const UNSUPPORTED_OPERATORS = new Set(['$jsonSupersetOf']);
 
 /** SQLite compound SELECT limit (SQLITE_MAX_COMPOUND_SELECT); Knex batch insert uses UNION ALL per row. */
 const SQLITE_BATCH_INSERT_SIZE = 500;
@@ -29,7 +29,11 @@ export default class SqliteDialect extends Dialect {
     const connection =
       conn || (this.db.config.connection.connection as Knex.Sqlite3ConnectionConfig);
     if (typeof connection !== 'string') {
-      connection.filename = path.resolve(connection.filename);
+      // ':memory:' is a special filename for an in-memory database, not a
+      // path on disk, so it must not be resolved against the cwd.
+      if (connection.filename !== ':memory:') {
+        connection.filename = path.resolve(connection.filename);
+      }
     }
 
     const dbDir = path.dirname(connection.filename);
@@ -87,7 +91,7 @@ export default class SqliteDialect extends Dialect {
   }
 
   supportsOperator(operator: string) {
-    return !UNSUPPORTED_OPERATORS.includes(operator);
+    return !UNSUPPORTED_OPERATORS.has(operator);
   }
 
   async startSchemaUpdate() {

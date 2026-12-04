@@ -1,13 +1,18 @@
 import type { Data, Modules } from '@strapi/types';
 import type { errors } from '@strapi/utils';
-import { AdminRole, Permission, SanitizedAdminRole } from './shared';
+import { AdminRole, Permission, SanitizedAdminRole, type PluginInputValues } from './shared';
 
 export type SanitizedPermission = Pick<
   Permission,
   'id' | 'action' | 'actionParameters' | 'subject' | 'properties' | 'conditions'
 >;
 
-type SanitizedAdminRoleWithUsersCount = SanitizedAdminRole & { usersCount?: number };
+type SanitizedAdminRoleWithUsersCount = SanitizedAdminRole & {
+  usersCount?: number;
+  /** Set when a plugin makes the role read-only, with `unstable_addReadOnlyReasons` */
+  readOnly?: boolean;
+  readOnlyReason?: string;
+};
 
 /**
  * GET /roles/:id/permissions - Get the permissions of a role
@@ -42,6 +47,7 @@ export declare namespace UpdatePermissions {
     error?:
       | errors.ApplicationError
       | errors.NotFoundError // One of the permissions not found
+      | errors.ForbiddenError // The requester does not hold one of the permissions
       | errors.YupValidationError;
   }
 }
@@ -67,7 +73,10 @@ export declare namespace FindRole {
  */
 export declare namespace FindRoles {
   export interface Request {
-    query: Modules.EntityService.Params.Pick<'admin::role', 'sort' | 'filters' | 'fields'>;
+    query: Modules.EntityService.Params.Pick<'admin::role', 'sort' | 'filters' | 'fields'> & {
+      /** The values of the plugin filters on the list, by plugin id. Core does not read them */
+      plugins?: Record<string, unknown>;
+    };
     body: {};
   }
 
@@ -86,6 +95,7 @@ export declare namespace Create {
     body: {
       name: string;
       description?: string;
+      plugins?: PluginInputValues | null;
     };
   }
 
@@ -105,6 +115,7 @@ export declare namespace Update {
     body: {
       name?: string;
       description?: string;
+      plugins?: PluginInputValues | null;
     };
   }
 
