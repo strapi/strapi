@@ -104,6 +104,23 @@ const mergeOneQueryParamIntoRoute = (
   route.request = { ...route.request, query: { ...query, [param]: schema } };
 };
 
+/**
+ * Whether an input param can be added to a JSON body schema without changing what the body accepts:
+ * an object that accepts unknown keys. A strict object, a union, an array or an optional object
+ * cannot take a new key.
+ */
+const acceptsExtraKeys = (schema: z.core.$ZodType): schema is z.core.$ZodObject => {
+  const def = schema._zod.def as { type: string; catchall?: z.core.$ZodType };
+
+  return def.type === 'object' && def.catchall?._zod.def.type !== 'never';
+};
+
+/**
+ * Adds an input param to the `application/json` body schema of a route, to document it and to let
+ * the content API validate and sanitize it. A route that declares no body media type gets a JSON
+ * body. A body that declares other media types only, or whose JSON schema cannot take a new key (see
+ * `acceptsExtraKeys`), is kept as declared: the param is not added to it.
+ */
 const mergeOneInputParamIntoRoute = (
   route: Core.Route,
   param: string,
@@ -112,20 +129,30 @@ const mergeOneInputParamIntoRoute = (
 ): void => {
   if (matchRoute && !matchRoute(route)) return;
   const jsonKey = 'application/json';
-  type RouteBody = NonNullable<NonNullable<Core.Route['request']>['body']>;
-  const body: RouteBody = route.request?.body ? { ...route.request.body } : ({} as RouteBody);
+  const body = route.request?.body ?? {};
+
+  if (Object.keys(body).length === 0) {
+    route.request = { ...route.request, body: { [jsonKey]: z.object({ [param]: schema }) } };
+    return;
+  }
+
   const existing = body[jsonKey];
-  const base =
-    existing && typeof existing === 'object' && 'shape' in existing
-      ? (existing as { shape: Record<string, z.ZodType> }).shape
-      : {};
-  if (param in base) {
+
+  if (existing === undefined || acceptsExtraKeys(existing) === false) {
+    return;
+  }
+
+  if (param in existing._zod.def.shape) {
     throw new Error(
       `contentAPI.addInputParams: param "${param}" already exists on route ${route.method} ${route.path}`
     );
   }
-  body[jsonKey] = z.object({ ...base, [param]: schema }) as RouteBody[keyof RouteBody];
-  route.request = { ...route.request, body };
+
+  // Keeps the refinements, the unknown-key handling and the zod class of the declared object.
+  route.request = {
+    ...route.request,
+    body: { ...body, [jsonKey]: z.core.util.safeExtend(existing, { [param]: schema }) },
+  };
 };
 
 /**
@@ -232,7 +259,8 @@ const createContentAPI = (strapi: Core.Strapi) => {
 
   /**
    * Register extra input params (root-level body.data). Keys = param names; values = { schema, matchRoute? }.
-   * Any Zod type allowed; enforced at registration time.
+   * Any Zod type allowed; enforced at registration time. See `mergeOneInputParamIntoRoute` for the
+   * routes whose body gets the param.
    */
   const addInputParams = (options: Modules.ContentAPI.AddInputParamsOptions) => {
     Object.entries(options).forEach(([param, rest]) => addInputParam({ param, ...rest }));
