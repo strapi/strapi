@@ -9,13 +9,13 @@ interface RoleRowProps {
   headers: Table.Header<AdminRole, object>[];
   icons: Array<Required<Pick<IconButtonProps, 'children' | 'label' | 'onClick'>>>;
   rowIndex: number;
-  canUpdate?: boolean;
+  /** Opens the role, when the user can. Not read from `icons`, which hold only the allowed actions */
+  onClick?: () => void;
   cursor?: string;
 }
 
-const RoleRow = ({ role, headers, icons, rowIndex, canUpdate, cursor }: RoleRowProps) => {
+const RoleRow = ({ role, headers, icons, rowIndex, onClick, cursor }: RoleRowProps) => {
   const { formatMessage } = useIntl();
-  const [, editObject] = icons;
 
   const usersCountText = formatMessage(
     {
@@ -26,13 +26,7 @@ const RoleRow = ({ role, headers, icons, rowIndex, canUpdate, cursor }: RoleRowP
   );
 
   return (
-    <Tr
-      cursor={cursor}
-      aria-rowindex={rowIndex}
-      key={role.id}
-      // @ts-expect-error – the prop uses `HTMLButtonElement` but we just specify `HTMLElement`
-      onClick={canUpdate ? editObject.onClick : undefined}
-    >
+    <Tr cursor={cursor} aria-rowindex={rowIndex} key={role.id} onClick={onClick}>
       {headers.map((header) => {
         switch (header.name) {
           case 'name':
