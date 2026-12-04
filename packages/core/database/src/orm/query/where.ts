@@ -81,6 +81,18 @@ const toSubquery = (value: unknown): SQL | undefined => {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   isPlainObject(value) && !isSqlWrapper(value) && !isKnexQuery(value);
 
+/** The operand of a JSON operator, as the Knex query builder sends it */
+const jsonOperand = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    return JSON.stringify(value);
+  }
+  try {
+    return JSON.stringify(JSON.parse(value.replace(/\n|\t/g, '')));
+  } catch {
+    return value;
+  }
+};
+
 const LIKE_SPECIAL_CHARS = '%_\\';
 const escapeLike = (value: unknown) => escapeQuery(`${value}`, LIKE_SPECIAL_CHARS);
 
@@ -235,6 +247,17 @@ const operatorFilter = (
       return like(`%${escapeLike(rawValue)}%`, false, true);
     case '$notContainsi':
       return like(`%${escapeLike(rawValue)}%`, true, true);
+    case '$jsonSupersetOf': {
+      // as Knex: a JSON object or array is serialized, and a JSON string normalized
+      const json = jsonOperand(rawValue);
+      if (dialect === 'postgres') {
+        return { RAW: rawCondition(column, (col) => sql`${col} @> ${json}`) };
+      }
+      if (dialect === 'mysql') {
+        return { RAW: rawCondition(column, (col) => sql`json_contains(${col}, ${json})`) };
+      }
+      throw new Error(`Operator $jsonSupersetOf is not supported on ${dialect}`);
+    }
     default:
       throw new Error(`Undefined attribute level operator ${operator}`);
   }

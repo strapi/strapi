@@ -89,6 +89,8 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     increments: [] as Array<{ column: string; amount: number }>,
     filters: null as unknown,
     search: null as string | null,
+    /** `forUpdate()`: lock the selected rows until the transaction ends */
+    lock: false,
     /** The builder calls, replayed on a Knex query builder once `join()` is called */
     calls: [] as Array<[string, unknown[]]>,
     joined: false,
@@ -172,8 +174,28 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     });
   };
 
-  /** Ids of the rows the update / delete applies to */
-  const targetIds = async (ctx: FindContext, type: 'update' | 'delete') => {
+  /**
+   * `SELECT ... FOR UPDATE` on the rows a locking select reads, before it reads them: the lock
+   * waits for the transactions that hold those rows, and the read that follows sees what they
+   * wrote. RQB has no row locks, so the rows are locked by id. SQLite has no row locks, and its
+   * single connection serialises writers anyway.
+   */
+  const lockRows = async (ctx: FindContext) => {
+    if (orm.dialect === 'sqlite') {
+      return;
+    }
+    const ids = await targetIds(ctx, 'select');
+    for (const batch of _.chunk(ids, ID_BATCH)) {
+      await ctx.db
+        .select({ id: table().id })
+        .from(table())
+        .where(inArray(table().id, batch))
+        .for('update');
+    }
+  };
+
+  /** Ids of the rows a write (or a locking select) applies to */
+  const targetIds = async (ctx: FindContext, type: QueryType) => {
     const where = rootWhere(ctx, type);
     const rows: Array<{ id: unknown }> = await ctx.db.query[meta.tableName].findMany({
       columns: { id: true },
@@ -402,8 +424,8 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
       return this;
     },
 
-    // Row locks are not taken: every write runs in a transaction, and SQLite serialises them
     forUpdate() {
+      state.lock = true;
       return this;
     },
 
@@ -481,6 +503,9 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
       try {
         switch (state.type) {
           case 'select': {
+            if (state.lock) {
+              await lockRows(ctx);
+            }
             const { plan, query } = selectQuery(ctx);
             const rows = await plan.map(await query, { mapResults });
             // the Knex engine maps a missing row to null
