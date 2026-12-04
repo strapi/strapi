@@ -1,6 +1,14 @@
 import type { ParameterizedContext } from 'koa';
 
 import type { RouteConfig, MiddlewareHandler } from '../core';
+import type { IsStrict } from '../core/strictness';
+
+/**
+ * What `verify` resolves to: nothing when the route disables auth, otherwise what the strategy's
+ * `verify` resolves to, if it has one (`packages/core/core/src/services/auth/index.ts:123-135`).
+ * Strategies define it, so strict types resolve it to `unknown`; without them it stays `any`.
+ */
+type VerifyResult = IsStrict extends true ? unknown : any;
 
 /**
  * What a strategy's `authenticate` returns. The service awaits it, so it may also be returned
@@ -98,5 +106,5 @@ export interface AuthenticationService {
   verify: (
     auth: AuthenticationInfo,
     config?: RouteConfig['auth'] | StrategyVerifyConfig
-  ) => Promise<any>;
+  ) => Promise<VerifyResult>;
 }

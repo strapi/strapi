@@ -1,5 +1,5 @@
 import { merge } from 'lodash';
-import { async } from '@strapi/utils';
+import { async, type queryParams } from '@strapi/utils';
 
 import type { Context } from 'koa';
 
@@ -58,7 +58,9 @@ export default {
       (q) => (isUsed === undefined ? q : addUsageFilter(q, isUsed))
     )(userQuery);
 
-    const { results: files, pagination } = await getService('upload').findPage(query);
+    const { results: files, pagination } = await getService('upload').findPage(
+      query as queryParams.Params
+    );
 
     // Sign file urls for private providers
     const signedFiles = await async.map(files, getService('file').signFileUrls);
