@@ -1,7 +1,4 @@
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-
+import { cleanupDistDirectory } from '../../../node/core/clean-dist';
 import { action } from '../ts/generate-types';
 
 const mockResolveOutDir = jest.fn();
@@ -17,51 +14,67 @@ jest.mock('@strapi/core', () => ({
   createStrapi: () => ({ register: async () => ({ destroy: jest.fn() }) }),
 }));
 
+// The cleanup itself is tested in node/core/__tests__/clean-dist.test.ts
+jest.mock('../../../node/core/clean-dist', () => ({
+  cleanupDistDirectory: jest.fn(),
+}));
+
+const mockCleanup = jest.mocked(cleanupDistDirectory);
+
 describe('ts:generate-types', () => {
-  let distDir: string;
-  let distContentAtCompile: string[] | undefined;
-
-  beforeEach(async () => {
-    distDir = await fs.mkdtemp(path.join(os.tmpdir(), 'strapi-typegen-dist-'));
-    // Outputs of a previous compile: the admin build, the TypeScript cache, and the compiled
-    // config and content type of sources deleted since then
-    await fs.mkdir(path.join(distDir, 'build'));
-    await fs.writeFile(path.join(distDir, 'build', 'index.html'), '');
-    await fs.writeFile(path.join(distDir, 'tsconfig.tsbuildinfo'), '');
-    await fs.mkdir(path.join(distDir, 'config'));
-    await fs.writeFile(path.join(distDir, 'config', 'custom.js'), '');
-    await fs.mkdir(path.join(distDir, 'src', 'api', 'article'), { recursive: true });
-
-    distContentAtCompile = undefined;
-    mockCompileStrapi.mockReset();
-    mockCompileStrapi.mockImplementation(async () => {
-      distContentAtCompile = (await fs.readdir(distDir)).sort();
-      return { appDir: '/app', distDir };
-    });
+  beforeEach(() => {
     mockResolveOutDir.mockReset();
+    mockCleanup.mockReset();
+    mockCleanup.mockResolvedValue({ status: 'cleaned' });
+    mockCompileStrapi.mockReset();
+    mockCompileStrapi.mockResolvedValue({ appDir: process.cwd(), distDir: '/app/dist' });
   });
 
-  afterEach(async () => {
-    await fs.rm(distDir, { recursive: true, force: true });
-  });
-
-  test('removes the stale outputs from the dist dir before it compiles a TypeScript app', async () => {
-    mockResolveOutDir.mockResolvedValue(distDir);
+  test('cleans the dist dir of a TypeScript app before it compiles the app', async () => {
+    mockResolveOutDir.mockResolvedValue('/app/dist');
 
     await action({ silent: true });
 
+    expect(mockResolveOutDir).toHaveBeenCalledWith(process.cwd());
+    expect(mockCleanup).toHaveBeenCalledTimes(1);
+    expect(mockCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({ appDir: process.cwd(), distDir: '/app/dist' })
+    );
     expect(mockCompileStrapi).toHaveBeenCalledTimes(1);
-    expect(distContentAtCompile).toEqual(['build', 'tsconfig.tsbuildinfo']);
-    expect(await fs.readdir(path.join(distDir, 'build'))).toEqual(['index.html']);
+    expect(mockCleanup.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCompileStrapi.mock.invocationCallOrder[0]
+    );
   });
 
-  test('does not touch any folder for a JavaScript app', async () => {
+  test('passes no dist dir for a JavaScript app, so nothing is removed', async () => {
     // A JavaScript app has no outDir
     mockResolveOutDir.mockResolvedValue(undefined);
 
     await action({ silent: true });
 
+    expect(mockResolveOutDir).toHaveBeenCalledWith(process.cwd());
+    expect(mockCleanup).toHaveBeenCalledWith(
+      expect.objectContaining({ appDir: process.cwd(), distDir: undefined })
+    );
     expect(mockCompileStrapi).toHaveBeenCalledTimes(1);
-    expect(distContentAtCompile).toEqual(['build', 'config', 'src', 'tsconfig.tsbuildinfo']);
+  });
+
+  test('fails without compiling when the cleanup fails', async () => {
+    mockResolveOutDir.mockResolvedValue('/app/dist');
+    mockCleanup.mockResolvedValue({ status: 'failed', error: new Error('EACCES') });
+
+    await expect(action({ silent: true })).rejects.toThrow(
+      'Could not clean the dist dir before compiling: Error: EACCES'
+    );
+    expect(mockCompileStrapi).not.toHaveBeenCalled();
+  });
+
+  test('still compiles when the cleanup refuses a dist dir that contains the app', async () => {
+    mockResolveOutDir.mockResolvedValue(process.cwd());
+    mockCleanup.mockResolvedValue({ status: 'refused' });
+
+    await action({ silent: true });
+
+    expect(mockCompileStrapi).toHaveBeenCalledTimes(1);
   });
 });

@@ -87,7 +87,12 @@ const develop = async ({
 
     if (tsconfig?.config) {
       // Build without diagnostics in case schemas have changed
-      await cleanupDistDirectory({ distDir: tsconfig?.config?.options?.outDir, logger, timer });
+      await cleanupDistDirectory({
+        appDir: cwd,
+        distDir: tsconfig?.config?.options?.outDir,
+        logger,
+        timer,
+      });
       try {
         await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: true } });
       } catch (err: unknown) {
@@ -149,6 +154,7 @@ const develop = async ({
             try {
               // Build without diagnostics in case schemas have changed
               await cleanupDistDirectory({
+                appDir: cwd,
                 distDir: tsconfig?.config?.options?.outDir,
                 logger,
                 timer,
@@ -297,7 +303,12 @@ const develop = async ({
         timer.start('compilingTS');
         compilingTsSpinner.start();
 
-        await cleanupDistDirectory({ distDir: tsconfig?.config?.options?.outDir, logger, timer });
+        await cleanupDistDirectory({
+          appDir: cwd,
+          distDir: tsconfig?.config?.options?.outDir,
+          logger,
+          timer,
+        });
         await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: false } });
 
         const compilingDuration = timer.end('compilingTS');
