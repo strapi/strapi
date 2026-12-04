@@ -3,6 +3,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import { toVector } from '../../fields/vector';
 import { SQLITE_VECTOR_FUNCTIONS } from '../../dialects/sqlite/vector-functions';
 import type { ClientName } from '../sql-builder';
+import { InvalidVectorError } from '../../errors';
 
 export type VectorMetric = 'cosine' | 'l2' | 'innerProduct' | 'l1';
 
@@ -34,7 +35,7 @@ export const toMetric = (value: unknown): VectorMetric => {
     return value as VectorMetric;
   }
 
-  throw new Error(
+  throw new InvalidVectorError(
     `Unknown vector metric ${JSON.stringify(value)}: use one of ${VECTOR_METRICS.join(', ')}`
   );
 };
@@ -77,7 +78,7 @@ export const toNearestOperand = (value: unknown): { vector: number[]; metric: Ve
     return { vector: toVector(vector), metric: toMetric(metric) };
   }
 
-  throw new Error('$nearest expects a vector, or { vector, metric }');
+  throw new InvalidVectorError('$nearest expects a vector, or { vector, metric }');
 };
 
 /**
@@ -89,14 +90,14 @@ export const toNearOperand = (
   value: unknown
 ): { vector: number[]; metric: VectorMetric; distance: number } => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('$near expects { vector, distance, metric? }');
+    throw new InvalidVectorError('$near expects { vector, distance, metric? }');
   }
 
   const { vector, distance, metric } = value as Record<string, unknown>;
   const maxDistance = typeof distance === 'string' ? Number(distance) : distance;
 
   if (typeof maxDistance !== 'number' || !Number.isFinite(maxDistance)) {
-    throw new Error('$near expects a finite number as `distance`');
+    throw new InvalidVectorError('$near expects a finite number as `distance`');
   }
 
   return { vector: toVector(vector), metric: toMetric(metric), distance: maxDistance };
@@ -105,7 +106,7 @@ export const toNearOperand = (
 /** Checks a query vector against the attribute's dimensions, for a clear error */
 export const assertDimensions = (vector: number[], dimensions: unknown, attributeName: string) => {
   if (typeof dimensions === 'number' && vector.length !== dimensions) {
-    throw new Error(
+    throw new InvalidVectorError(
       `The vector for "${attributeName}" has ${vector.length} dimensions, expected ${dimensions}`
     );
   }

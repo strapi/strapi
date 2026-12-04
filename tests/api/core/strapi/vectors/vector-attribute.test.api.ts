@@ -135,4 +135,18 @@ describe('Vector attributes', () => {
     expect(res.statusCode).toBe(200);
     expect(titles(res.body.data)).toEqual(['y', 'xy']);
   });
+
+  test('answers a malformed vector query with a 400', async () => {
+    if (!supportsSearch()) {
+      return;
+    }
+
+    const res = await rq({
+      method: 'GET',
+      url: '/vec-docs',
+      qs: { filters: { embedding: { $near: { vector: [1, 0], distance: 0.5 } } } },
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
 });

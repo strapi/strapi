@@ -1,4 +1,5 @@
 import Field from './field';
+import { InvalidVectorError } from '../errors';
 
 /**
  * Parses a vector into numbers, or throws. A vector is an array of finite numbers, or its JSON
@@ -8,13 +9,15 @@ export const toVector = (value: unknown): number[] => {
   const list = typeof value === 'string' ? JSON.parse(value) : value;
 
   if (!Array.isArray(list) || list.length === 0) {
-    throw new Error('A vector must be a non-empty array of numbers');
+    throw new InvalidVectorError('A vector must be a non-empty array of numbers');
   }
 
   return list.map((item) => {
     const number = typeof item === 'string' && item.trim() !== '' ? Number(item) : item;
     if (typeof number !== 'number' || !Number.isFinite(number)) {
-      throw new Error(`A vector must only contain finite numbers, got ${JSON.stringify(item)}`);
+      throw new InvalidVectorError(
+        `A vector must only contain finite numbers, got ${JSON.stringify(item)}`
+      );
     }
     return number;
   });
