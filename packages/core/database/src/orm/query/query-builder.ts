@@ -177,24 +177,24 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
   /**
    * `SELECT ... FOR UPDATE` on the rows a locking select reads, before it reads them: the lock
    * waits for the transactions that hold those rows, and the read that follows sees what they
-   * wrote. RQB has no row locks, so the rows are locked by id. SQLite has no row locks, and its
-   * single connection serialises writers anyway.
+   * wrote. RQB has no row locks, so the lock runs the SQL of an RQB query of the matching ids
+   * with `for update`. It must be the transaction's first read of them: on MySQL, a plain read
+   * would fix the transaction's snapshot before the lock is taken. SQLite has no row locks, and
+   * its single connection serialises writers anyway.
    */
   const lockRows = async (ctx: FindContext) => {
     if (orm.dialect === 'sqlite') {
       return;
     }
-    const ids = await targetIds(ctx, 'select');
-    for (const batch of _.chunk(ids, ID_BATCH)) {
-      await ctx.db
-        .select({ id: table().id })
-        .from(table())
-        .where(inArray(table().id, batch))
-        .for('update');
-    }
+    const where = rootWhere(ctx, 'select');
+    const ids = ctx.db.query[meta.tableName].findMany({
+      columns: { id: true },
+      ...(where ? { where } : {}),
+    });
+    await ctx.db.execute(sql`${ids.getSQL()} for update`);
   };
 
-  /** Ids of the rows a write (or a locking select) applies to */
+  /** Ids of the rows a write applies to */
   const targetIds = async (ctx: FindContext, type: QueryType) => {
     const where = rootWhere(ctx, type);
     const rows: Array<{ id: unknown }> = await ctx.db.query[meta.tableName].findMany({
