@@ -31,6 +31,11 @@ export { twoFrames } from './frames';
 export { BlocksField, MediaField } from './content-manager/media-field';
 export { AssetDetailsDrawer } from './media-library/asset-details-drawer';
 export { AssetsPage } from './media-library/assets-page';
+export {
+  LegacyAssetsPage,
+  LegacyMediaField,
+  LegacyUploadDialog,
+} from './media-library/legacy-media-library';
 export { dispatchDrag, filesDataTransfer } from './media-library/drop-files';
 export { UploadProgressDialog } from './media-library/upload-progress-dialog';
 export {
