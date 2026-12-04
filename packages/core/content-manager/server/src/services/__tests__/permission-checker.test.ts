@@ -12,13 +12,17 @@ const createPermissionsManagerMock = () => ({
   addPermissionsQueryTo: jest.fn((query: any) => query),
 });
 
-const createStrapiMock = (permissionsManager = createPermissionsManagerMock()) => ({
+const createStrapiMock = (
+  permissionsManager = createPermissionsManagerMock(),
+  contentTypes: Record<string, unknown> = {}
+) => ({
   service: jest.fn(() => ({
     createPermissionsManager: jest.fn(() => permissionsManager),
     actionProvider: {
       unstable_aliases: jest.fn(() => []),
     },
   })),
+  getModel: jest.fn((uid: string) => contentTypes[uid]),
 });
 
 describe('permission-checker', () => {
@@ -129,5 +133,50 @@ describe('permission-checker', () => {
       query,
       'plugin::content-manager.explorer.delete'
     );
+  });
+
+  test('refuses every action on a content type hidden from the content manager', () => {
+    const strapi = createStrapiMock(createPermissionsManagerMock(), {
+      'plugin::users-permissions.role': {
+        pluginOptions: { 'content-manager': { visible: false } },
+      },
+    });
+    const userAbility = {
+      rulesFor: jest.fn(() => []),
+      can: jest.fn(() => true),
+      cannot: jest.fn(() => false),
+    } as unknown as Ability;
+
+    const permissionChecker = permissionCheckerService({ strapi } as any).create({
+      userAbility,
+      model: 'plugin::users-permissions.role',
+    });
+
+    expect(permissionChecker.can('plugin::content-manager.explorer.read')).toBe(false);
+    expect(permissionChecker.cannot('plugin::content-manager.explorer.read')).toBe(true);
+    expect(userAbility.can).not.toHaveBeenCalled();
+    expect(userAbility.cannot).not.toHaveBeenCalled();
+  });
+
+  test('lets a hidden content type through when the caller opts out of the refusal', () => {
+    const strapi = createStrapiMock(createPermissionsManagerMock(), {
+      'plugin::users-permissions.role': {
+        pluginOptions: { 'content-manager': { visible: false } },
+      },
+    });
+    const userAbility = {
+      rulesFor: jest.fn(() => []),
+      can: jest.fn(() => true),
+      cannot: jest.fn(() => false),
+    } as unknown as Ability;
+
+    const permissionChecker = permissionCheckerService({ strapi } as any).create({
+      userAbility,
+      model: 'plugin::users-permissions.role',
+      allowHidden: true,
+    });
+
+    expect(permissionChecker.can('plugin::content-manager.explorer.read')).toBe(true);
+    expect(permissionChecker.cannot('plugin::content-manager.explorer.read')).toBe(false);
   });
 });

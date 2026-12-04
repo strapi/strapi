@@ -10,7 +10,7 @@ let rqEditor;
 let utils;
 let editorUserId;
 
-describe('CM API - hidden content type read (#23622)', () => {
+describe('CM API - hidden content types are not readable by route (#23622)', () => {
   beforeAll(async () => {
     strapi = await createStrapiInstance();
     utils = createUtils(strapi);
@@ -41,7 +41,7 @@ describe('CM API - hidden content type read (#23622)', () => {
     await strapi.destroy();
   });
 
-  test('super admin can read plugin::users-permissions.role via content manager', async () => {
+  test('super admin cannot read plugin::users-permissions.role via content manager', async () => {
     const role = await strapi.db.query('plugin::users-permissions.role').findOne({
       where: { type: 'public' },
     });
@@ -51,12 +51,40 @@ describe('CM API - hidden content type read (#23622)', () => {
       url: `/content-manager/collection-types/plugin::users-permissions.role/${role.documentId}`,
     });
 
+    expect(res.statusCode).toBe(403);
+  });
+
+  test('super admin cannot list plugin::users-permissions.role via content manager', async () => {
+    const res = await rq({
+      method: 'GET',
+      url: '/content-manager/collection-types/plugin::users-permissions.role',
+    });
+
+    expect(res.statusCode).toBe(403);
+  });
+
+  test('super admin cannot browse relations of a hidden content type via content manager', async () => {
+    const res = await rq({
+      method: 'GET',
+      url: '/content-manager/relations/plugin::users-permissions.role/permissions',
+    });
+
+    expect(res.statusCode).toBe(403);
+  });
+
+  test('super admin still reads the relation to the hidden role from a user', async () => {
+    const role = await strapi.db.query('plugin::users-permissions.role').findOne({
+      where: { type: 'public' },
+    });
+
+    const res = await rq({
+      method: 'GET',
+      url: '/content-manager/relations/plugin::users-permissions.user/role',
+    });
+
     expect(res.statusCode).toBe(200);
-    expect(res.body.data).toEqual(
-      expect.objectContaining({
-        documentId: role.documentId,
-        name: role.name,
-      })
+    expect(res.body.results).toEqual(
+      expect.arrayContaining([expect.objectContaining({ documentId: role.documentId })])
     );
   });
 

@@ -33,6 +33,7 @@ import { COLLECTION_TYPES, SINGLE_TYPES } from '../../../../../constants/collect
 import { PERMISSIONS } from '../../../../../constants/plugin';
 import { DocumentRBAC, useDocumentRBAC } from '../../../../../features/DocumentRBAC';
 import { I18nSharedFieldsLock } from '../../../../../features/I18nSharedFieldsLock';
+import { useContentTypeSchema } from '../../../../../hooks/useContentTypeSchema';
 import { useDoc, useDocument, type UseDocument } from '../../../../../hooks/useDocument';
 import { type DocumentMeta } from '../../../../../hooks/useDocumentContext';
 import { useDocumentLayout } from '../../../../../hooks/useDocumentLayout';
@@ -858,6 +859,14 @@ const RelationModalTrigger = ({
   const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const fullPageUrl = getFullPageUrl(relation, query.plugins);
 
+  // A hidden content type has no edit view: its document can't be fetched by route,
+  // so the label stays plain text instead of a link or a modal trigger.
+  const { schema } = useContentTypeSchema(relation.model);
+
+  if (schema?.isDisplayed === false) {
+    return <HiddenRelationLabel>{children}</HiddenRelationLabel>;
+  }
+
   if (relationOpenMode === 'newTab') {
     return (
       <StyledRelationLink to={fullPageUrl} target="_blank" rel="noopener noreferrer">
@@ -883,6 +892,14 @@ const RelationModalTrigger = ({
     </StyledTextButton>
   );
 };
+
+const HiddenRelationLabel = styled.span`
+  font-size: ${({ theme }) => theme.fontSizes[2]};
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+`;
 
 const StyledTextButton = styled(TextButton)`
   max-width: 100%;

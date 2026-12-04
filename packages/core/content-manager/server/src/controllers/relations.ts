@@ -3,7 +3,7 @@ import { property, uniq, uniqBy, flow, isEmpty } from 'lodash';
 import { isOperatorOfType, contentTypes, relations, errors } from '@strapi/utils';
 import type { Data, Modules, UID } from '@strapi/types';
 
-import { getService } from '../utils';
+import { getService, isHiddenContentType } from '../utils';
 import { validateFindAvailable, validateFindExisting } from './validation/relations';
 import { isListable } from '../services/utils/configuration/attributes';
 import { indexByDocumentId } from './utils/document-status';
@@ -30,9 +30,11 @@ const addFiltersClause = (params: any, filtersClause: any) => {
 };
 
 const sanitizeMainField = (model: any, mainField: any, userAbility: any) => {
+  // A hidden content type can be a relation target: its label must still resolve.
   const permissionChecker = getService('permission-checker').create({
     userAbility,
     model: model.uid,
+    allowHidden: true,
   });
 
   // Whether the main field can be displayed or not, regardless of permissions.
@@ -193,6 +195,11 @@ export default {
 
     const isComponent = sourceSchema.modelType === 'component';
     if (!isComponent) {
+      // Hidden content types are valid relation targets, not relation sources reachable by route
+      if (isHiddenContentType(sourceSchema)) {
+        throw new errors.ForbiddenError();
+      }
+
       if (permissionChecker.cannot.read(null, targetField)) {
         throw new errors.ForbiddenError();
       }
