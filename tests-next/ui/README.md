@@ -197,8 +197,8 @@ test.use({ appVariant: 'strapi-cloud' });
   slot, 2.5 to 3.1 s. The other files don't pay anything: their worker starts on the default app
   as before. Prefer the default app: a variant only for what the default app can't show.
 - **With `changesSchema`**: the restore puts the variant's own `src` and database back
-  (`appTemplate`), so a variant file can save in the Content-Type Builder
-  ([`tests/media-library/legacy/upload-and-attach.ui-test.ts`](./tests/media-library/legacy/upload-and-attach.ui-test.ts)).
+  (`appTemplate`), so a variant file can save in the Content-Type Builder. Prefer a field the
+  [schema](#the-schema-and-the-base-seed) already has: no variant file changes the schema today.
 - **Self-tests**: [`tests/app/app-variant-1.ui-test.ts`](./tests/app/app-variant-1.ui-test.ts) runs
   on the `legacy-media-library` variant (its admin has the flag) and `app-variant-2` checks that
   the next file runs on the default app. Run them with `--workers=1`.
