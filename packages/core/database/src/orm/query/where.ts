@@ -36,8 +36,49 @@ interface WhereContext {
 const isSqlWrapper = (value: unknown): boolean =>
   value != null && typeof (value as { getSQL?: unknown }).getSQL === 'function';
 
+/** A Knex query builder or raw, as callers written for the Knex engine pass in filters */
+const isKnexQuery = (value: unknown): value is { toSQL(): { sql: string; bindings: unknown[] } } =>
+  value != null &&
+  typeof value === 'object' &&
+  typeof (value as { toSQL?: unknown }).toSQL === 'function' &&
+  !isSqlWrapper(value);
+
+/**
+ * Compiles a Knex query into Drizzle SQL. Knex is deprecated on the Drizzle engine, but a Knex
+ * subquery in a filter (`{ id: { $in: knex('t').select('id') } }`) still runs, on Drizzle.
+ */
+const knexToSql = (query: { toSQL(): { sql: string; bindings: readonly unknown[] } }): SQL => {
+  const { sql: text, bindings } = query.toSQL();
+  const parts = text.split('?');
+
+  if (parts.length - 1 !== bindings.length) {
+    throw new Error('Cannot run a Knex query with literal question marks on the Drizzle engine');
+  }
+
+  const chunks: SQL[] = [];
+  parts.forEach((part, index) => {
+    chunks.push(sql.raw(part));
+    if (index < bindings.length) {
+      chunks.push(sql`${bindings[index]}`);
+    }
+  });
+
+  return sql`(${sql.join(chunks)})`;
+};
+
+/** A subquery value (Knex or Drizzle) as Drizzle SQL, or undefined for a plain value */
+const toSubquery = (value: unknown): SQL | undefined => {
+  if (isKnexQuery(value)) {
+    return knexToSql(value);
+  }
+  if (isSqlWrapper(value)) {
+    return sql`(${value as SQL})`;
+  }
+  return undefined;
+};
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  isPlainObject(value) && !isSqlWrapper(value);
+  isPlainObject(value) && !isSqlWrapper(value) && !isKnexQuery(value);
 
 const LIKE_SPECIAL_CHARS = '%_\\';
 const escapeLike = (value: unknown) => escapeQuery(`${value}`, LIKE_SPECIAL_CHARS);
@@ -85,6 +126,27 @@ const operatorFilter = (
   ctx: WhereContext
 ): RqbFilter => {
   const { dialect } = ctx;
+
+  // A subquery value: compare the column with its result
+  const subquery = toSubquery(rawValue);
+  if (subquery) {
+    const comparisons: Record<string, string> = {
+      $eq: '=',
+      $ne: '<>',
+      $in: 'IN',
+      $notIn: 'NOT IN',
+      $gt: '>',
+      $gte: '>=',
+      $lt: '<',
+      $lte: '<=',
+    };
+    if (!comparisons[operator]) {
+      throw new Error(`Operator ${operator} does not accept a subquery`);
+    }
+    return {
+      RAW: rawCondition(column, (col) => sql`${col} ${sql.raw(comparisons[operator])} ${subquery}`),
+    };
+  }
 
   // A list given to a single-value operator means "any of them"
   if (Array.isArray(rawValue) && !isOperatorOfType('array', operator)) {

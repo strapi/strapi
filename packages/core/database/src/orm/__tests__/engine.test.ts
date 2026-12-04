@@ -117,6 +117,20 @@ const scenario = async (db: Database) => {
     ).rejects.toThrow('savepoint');
   });
 
+  // Knex code written for the Knex engine joins the transaction it is given
+  await db.transaction(async ({ trx }) => {
+    await trx('tags').insert({ name: 'knex kept' });
+    await q(TAG).create({ data: { name: 'query kept' } });
+  });
+  await expect(
+    db.transaction(async ({ trx }) => {
+      await trx('tags').insert({ name: 'knex dropped' });
+      expect(await q(TAG).count({ where: { name: 'knex dropped' } })).toBe(1);
+      throw new Error('rollback');
+    })
+  ).rejects.toThrow('rollback');
+  seen.push(await db.connection('tags').select('name').orderBy('id'));
+
   seen.push(await q(ARTICLE).delete({ where: { id: second.id }, populate }));
   seen.push(await q(TAG).deleteMany({ where: { name: { $in: ['c'] } } }));
   seen.push(await q(ARTICLE).findMany({ populate, orderBy: 'id' }));

@@ -26,6 +26,8 @@ export type DrizzleDatabase = any;
 export interface OrmTransaction {
   /** The Drizzle database to run the transaction's queries on */
   db: DrizzleDatabase;
+  /** The driver connection the transaction runs on (better-sqlite3, pg client, mysql2) */
+  connection: unknown;
   commit(): Promise<void>;
   rollback(): Promise<void>;
   /** Opens a savepoint inside this transaction */
@@ -42,6 +44,8 @@ export interface OrmConnection {
    */
   transaction<T>(cb: (tx: DrizzleDatabase) => Promise<T>): Promise<T>;
   close(): Promise<void>;
+  /** SQLite only: the one driver connection, and the lock that serialises it */
+  sqlite?: { raw: unknown; lock: ReturnType<typeof createConnectionLock> };
 }
 
 export interface OrmConnectionConfig {
@@ -107,7 +111,8 @@ const ROLLBACK = Symbol('rollback');
  * callback runs, and keeps the callback open until `commit()` or `rollback()`.
  */
 const liftTransaction = (
-  open: (cb: (tx: DrizzleDatabase) => Promise<void>) => Promise<unknown>
+  open: (cb: (tx: DrizzleDatabase) => Promise<void>) => Promise<unknown>,
+  driverConnection: (tx: DrizzleDatabase) => unknown
 ): Promise<OrmTransaction> =>
   new Promise((resolve, reject) => {
     let started = false;
@@ -120,6 +125,7 @@ const liftTransaction = (
       started = true;
       resolve({
         db: tx,
+        connection: driverConnection(tx),
         async commit() {
           end('commit');
           await done;
@@ -132,7 +138,7 @@ const liftTransaction = (
             }
           });
         },
-        savepoint: () => liftTransaction((cb) => tx.transaction(cb)),
+        savepoint: () => liftTransaction((cb) => tx.transaction(cb), driverConnection),
       });
 
       if ((await outcome) === 'rollback') {
@@ -215,6 +221,7 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
 
     return {
       db: txDb,
+      connection: raw,
       async commit() {
         raw.exec(`RELEASE ${name}`);
       },
@@ -250,6 +257,7 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
 
     return {
       db: txDb,
+      connection: raw,
       async commit() {
         end('COMMIT');
       },
@@ -268,6 +276,7 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
     async close() {
       await lock.run(() => raw.close());
     },
+    sqlite: { raw, lock },
   };
 };
 
@@ -281,7 +290,12 @@ const createPostgresConnection = async (config: OrmConnectionConfig): Promise<Or
     max: config.pool?.max,
   });
   const db = drizzle({ client: pool, relations: config.relations as never });
-  const begin = () => liftTransaction((cb) => db.transaction(cb));
+  // the pg.PoolClient the transaction holds
+  const begin = () =>
+    liftTransaction(
+      (cb) => db.transaction(cb),
+      (tx) => tx.session.client
+    );
 
   return {
     dialect: 'postgres',
@@ -301,7 +315,12 @@ const createMysqlConnection = async (config: OrmConnectionConfig): Promise<OrmCo
     connectionLimit: config.pool?.max,
   });
   const db = drizzle({ client: pool as never, relations: config.relations as never });
-  const begin = () => liftTransaction((cb) => db.transaction(cb));
+  // mysql2's promise connection wraps the callback connection Knex expects
+  const begin = () =>
+    liftTransaction(
+      (cb) => db.transaction(cb),
+      (tx) => tx.session.client.connection
+    );
 
   return {
     dialect: 'mysql',

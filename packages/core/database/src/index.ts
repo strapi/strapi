@@ -20,6 +20,7 @@ import { withStrapiKnexLog } from './utils/knex-log';
 import { createScopeRegistry, type ScopeRegistry } from './query/scopes';
 import { createOrm, getEngine, type DatabaseEngine, type Orm } from './orm';
 import { toTransactor } from './orm/transaction';
+import { openKnexTransaction, shareSqliteConnection } from './orm/knex-bridge';
 
 /**
  * Commit and rollback hooks run after the transaction has already settled.
@@ -314,6 +315,11 @@ class Database {
     if (this.engine === 'drizzle') {
       await this.orm?.connection.close();
       this.orm = await createOrm(this);
+
+      const { sqlite } = this.orm.connection;
+      if (sqlite) {
+        await shareSqliteConnection(this.connection, sqlite.raw, sqlite.lock);
+      }
     }
     this.isInitialized = true;
     await validateDatabase(this);
@@ -448,8 +454,18 @@ class Database {
   private async startTransaction(): Promise<Knex.Transaction> {
     try {
       if (this.orm) {
-        // The transaction context only calls the Knex transaction methods a transactor has
-        return toTransactor(await this.orm.connection.begin()) as unknown as Knex.Transaction;
+        const ormTrx = await this.orm.connection.begin();
+        try {
+          const knexTrx = await openKnexTransaction(
+            this.connection,
+            this.orm.dialect,
+            ormTrx.connection
+          );
+          return toTransactor(ormTrx, knexTrx);
+        } catch (error) {
+          await ormTrx.rollback();
+          throw error;
+        }
       }
       return await this.connection.transaction();
     } catch (error) {
