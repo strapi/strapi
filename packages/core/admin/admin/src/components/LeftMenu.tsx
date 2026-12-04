@@ -90,6 +90,14 @@ const LeftMenu = ({
     setIsBurgerMenuShown(false);
   }, [pathname]);
 
+  // The burger menu is hidden with CSS on desktop, but stays mounted: close it when the screen
+  // reaches desktop, so the plugin menus in it do not render a second time next to the desktop ones
+  React.useEffect(() => {
+    if (isDesktop) {
+      setIsBurgerMenuShown(false);
+    }
+  }, [isDesktop]);
+
   const listLinksAlphabeticallySorted = [...pluginsSectionLinks, ...generalSectionLinks].sort(
     (a, b) => formatter.compare(formatMessage(a.intlLabel), formatMessage(b.intlLabel))
   );

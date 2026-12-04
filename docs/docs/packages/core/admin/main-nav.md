@@ -48,7 +48,7 @@ app.unstable_addMainNavMenu({
 ```
 
 - `id`: unique. Adding the same id twice throws.
-- `Component`: renders the menu, and gets `showLabel`, true in the mobile burger menu. It reads its data once, for the trigger and the items. Rendering `null` hides the menu, for example for users who should not see it. Core renders it in a box the size of the trigger, 4px larger on each side for the focus ring, and clips anything larger. The tooltip and the menu render outside the box. A component that fails to render is hidden, with an error in the console, and the rest of the admin keeps working.
+- `Component`: renders the menu, and gets `showLabel`, true in the mobile burger menu. It reads its data once, for the trigger and the items. Rendering `null` hides the menu, for example for users who should not see it. Core renders it in a box the size of the trigger, 4px larger on each side for the focus ring, and clips anything larger. The tooltip and the menu render outside the box. A component that fails to render is hidden, with an error in the console, and the rest of the admin keeps working. A component that suspends, such as a `React.lazy` one, waits in its own slot.
 
 `unstable_MainNavMenu` draws the menu like the profile menu, so plugin menus look the same:
 

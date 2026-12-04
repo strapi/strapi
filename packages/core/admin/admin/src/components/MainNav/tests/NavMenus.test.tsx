@@ -147,6 +147,27 @@ describe('NavMenus', () => {
     }
   });
 
+  it('lets a plugin menu that suspends wait on its own, and keeps the others', async () => {
+    const mainNav = new MainNav();
+    mainNav.addMenu({
+      id: 'lazy',
+      // Never resolves, like a lazy component still loading
+      Component: React.lazy(() => new Promise<never>(() => {})),
+    });
+    mainNav.addMenu({
+      id: 'spaces',
+      Component: ({ showLabel }) => (
+        <MainNavMenu label="Space" current={CONTROL_CENTER} showLabel={showLabel} />
+      ),
+    });
+
+    render(<NavMenus />, { providerOptions: { mainNav } });
+
+    expect(
+      await screen.findByRole('button', { name: 'Space: Control center' })
+    ).toBeInTheDocument();
+  });
+
   it('shows a read-only value without a menu', async () => {
     renderMenu({ current: { label: 'Pebble & Pine', icon: <span>PP</span> }, readOnly: true });
 
