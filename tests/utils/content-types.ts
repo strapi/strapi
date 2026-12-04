@@ -124,14 +124,6 @@ function isRelationAttribute(attribute: AddAttribute): attribute is AddRelationA
 type numberFormat = 'integer' | 'big integer' | 'decimal';
 type dateFormat = 'date' | 'time' | 'datetime';
 
-export interface CreateContentTypeOptions {
-  name: string;
-  singularId?: string;
-  pluralId?: string;
-  folder?: string;
-  attributes: AddAttribute[];
-}
-
 export interface CreateComponentOptions {
   name: string;
   icon: string;
@@ -205,12 +197,6 @@ export const selectComponentIcon = async (page: Page, icon: string) => {
   // verify the correct icon was selected
   const isChecked = await iconResult.isChecked();
   expect(isChecked).toBe(true);
-};
-
-// open the component builder
-export const openComponentBuilder = async (page: Page) => {
-  await clickAndWait(page, page.getByRole('link', { name: 'Content-Type Builder' }));
-  await clickAndWait(page, page.getByRole('button', { name: 'Create new component' }));
 };
 
 // The initial "create a component" screen from the content type builder nav
@@ -677,95 +663,10 @@ const saveAndVerifyContent = async (
   // TODO: verify that it appears in the sidenav
 };
 
-// Refactored method for creating a component
-export const createComponent = async (page: Page, options: CreateComponentOptions) => {
-  await openComponentBuilder(page);
-  await fillCreateComponent(page, options);
-
-  await clickAndWait(page, page.getByRole('button', { name: 'Continue' }));
-
-  await clickAndWait(page, page.getByRole('button', { name: 'Add new field' }).first());
-
-  await addAttributes(page, options.attributes, { contentTypeName: options.name });
-
-  await saveAndVerifyContent(page, options);
-};
-
 export const startCreateContentType = async (page: Page, type: 'single' | 'collection') => {
   const label = type === 'single' ? 'New Single-Type' : 'New Collection-Type';
   await page.getByRole('button', { name: label }).click();
   await page.getByRole('menuitem', { name: label }).click();
-};
-
-// Helper function for creating content types
-const createContentType = async (
-  page: Page,
-  options: CreateContentTypeOptions,
-  type: 'single' | 'collection'
-) => {
-  const { name, singularId, pluralId } = options;
-
-  const headingName = type === 'single' ? 'Create a single type' : 'Create a collection type';
-
-  await startCreateContentType(page, type);
-  await expect(page.getByRole('heading', { name: headingName })).toBeVisible();
-
-  const displayName = page.getByLabel('Display name');
-  await displayName.fill(name);
-
-  const singularIdField = page.getByLabel('API ID (Singular)');
-  await expect(singularIdField).toHaveValue(singularId || kebabCase(name));
-  if (singularId) {
-    await singularIdField.fill(singularId);
-  }
-
-  const pluralIdField = page.getByLabel('API ID (Plural)');
-  await expect(pluralIdField).toHaveValue(pluralId || pluralize(kebabCase(name)));
-  if (pluralId) {
-    await pluralIdField.fill(pluralId);
-  }
-
-  if (options.folder) {
-    await page.getByLabel('Select a folder or enter a value to create a new one').click();
-    await page.getByRole('option', { name: options.folder }).click();
-  }
-
-  await page.getByRole('button', { name: 'Continue' }).click();
-
-  await clickAndWait(page, page.getByRole('button', { name: 'Add new field' }).first());
-
-  await addAttributes(page, options.attributes, { contentTypeName: name });
-
-  await saveAndVerifyContent(page, options);
-};
-
-// Refactored method for creating a single type
-export const createSingleType = async (page: Page, options: CreateContentTypeOptions) => {
-  await createContentType(page, options, 'single');
-};
-
-// Refactored method for creating a collection type
-export const createCollectionType = async (page: Page, options: CreateContentTypeOptions) => {
-  await createContentType(page, options, 'collection');
-};
-
-export const addAttributeToComponent = async (
-  page: Page,
-  componentName: string,
-  attribute: AddAttribute
-) => {
-  await clickAndWait(page, page.getByRole('link', { name: 'Content-Type Builder' }));
-  await clickAndWait(page, page.getByRole('link', { name: componentName }));
-  await clickAndWait(
-    page,
-    page.getByRole('button', { name: 'Add another field to this component' })
-  );
-  await addAttributes(page, [attribute]);
-
-  await saveAndVerifyContent(page, {
-    name: componentName,
-    attributes: [attribute],
-  });
 };
 
 export const addAttributesToContentType = async (
@@ -794,17 +695,4 @@ export const removeAttributeFromComponent = async (
   await clickAndWait(page, page.getByRole('button', { name: 'Delete ' + attributeName }));
 
   await saveAndVerifyContent(page, { name: componentName, attributes: [] });
-};
-
-export const deleteComponent = async (page: Page, componentName: string) => {
-  await clickAndWait(page, page.getByRole('link', { name: 'Content-Type Builder' }));
-  await clickAndWait(page, page.getByRole('link', { name: componentName }));
-  await clickAndWait(page, page.getByRole('button', { name: 'Edit', exact: true }));
-
-  // need to accept the browser modal
-  page.on('dialog', (dialog) => dialog.accept());
-  await clickAndWait(page, page.getByRole('button', { name: 'Delete', exact: true }));
-  await clickAndWait(page, page.getByRole('button', { name: 'Save' }));
-
-  await waitForRestart(page);
 };

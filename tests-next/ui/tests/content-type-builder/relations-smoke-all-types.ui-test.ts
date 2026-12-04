@@ -1,8 +1,6 @@
-import { test, expect } from '../../../fixtures';
-import { resetFiles } from '../../../utils/file-reset';
-import { sharedSetup } from '../../../utils/setup';
-import { createCollectionType, type AddAttribute } from '../../../utils/content-types';
-import { clickAndWait, findAndClose, navToHeader } from '../../../utils/shared';
+import { expect, test } from '../../fixtures';
+import { ContentTypeBuilderPage, EditViewPage, ListViewPage, RelationField } from '../../pages';
+import { createContentType, type FieldSpec } from './fields';
 
 // Critical path #11 — relations.smoke-all-types
 //
@@ -10,7 +8,7 @@ import { clickAndWait, findAndClose, navToHeader } from '../../../utils/shared';
 // (oneWay / oneToOne / oneToMany / manyToOne / manyToMany / manyWay) in a single CTB save, then
 // verifies each one renders in the Content Manager editor and that a relation can actually be
 // connected and persisted. (CTB-side creation of all types is already covered by
-// create-collection-type.spec.ts; this closes the Content-Manager side.)
+// create-collection-type.ui-test.ts; this closes the Content-Manager side.)
 const CT_NAME = 'Relsmoke';
 const RELATION_FIELDS = [
   'relOneWay',
@@ -22,27 +20,33 @@ const RELATION_FIELDS = [
 ] as const;
 
 test.describe('Relations - smoke all relation types in the editor', { tag: ['@critical'] }, () => {
-  // Long timeout — creating the content type restarts the server
-  test.describe.configure({ timeout: 500000 });
-
-  test.beforeEach(async ({ page }) => {
-    await sharedSetup('relations-smoke-all-types', page, {
-      login: true,
-      resetFiles: true,
-      importData: 'with-admin',
-      resetAlways: true,
-    });
-    await clickAndWait(page, page.getByRole('link', { name: 'Content-Type Builder' }));
+  // The legacy spec imported `with-admin` for one of its articles, the relation's target: the
+  // test seeds that article alone. The base seed's 9 uploads would take it over 12 s on WebKit.
+  test.use({
+    seedPlan: {
+      entries: [
+        {
+          uid: 'api::article.article',
+          ref: 'article-west-ham',
+          locale: 'en',
+          data: { title: 'West Ham post match analysis', slug: 'west-ham-post-match-analysis' },
+        },
+      ],
+    },
+    resetScope: 'test',
+    changesSchema: true,
   });
 
-  test.afterAll(async () => {
-    await resetFiles();
+  test.beforeEach(async ({ page, seeded }) => {
+    expect(seeded.entries.some(({ ref }) => ref === 'article-west-ham')).toBe(true);
+    await page.goto('/admin');
+    await new ContentTypeBuilderPage(page).openHome();
   });
 
   test('every relation type renders in the editor and can be connected', async ({ page }) => {
-    // Build one CT with all six relation types (all targeting the seeded Article). A trailing text
-    // field keeps a relation from being the last attribute (relations self-submit on Finish).
-    const attributes: AddAttribute[] = [
+    // Build one CT with all six relation types (all targeting the seeded Article), and a text
+    // field before and after them.
+    const attributes: FieldSpec[] = [
       { type: 'text', name: 'title' },
       {
         type: 'relation',
@@ -77,7 +81,7 @@ test.describe('Relations - smoke all relation types in the editor', { tag: ['@cr
       { type: 'text', name: 'note' },
     ];
 
-    await createCollectionType(page, {
+    await createContentType(page, 'collection', {
       name: CT_NAME,
       singularId: 'relsmoke',
       pluralId: 'relsmokes',
@@ -85,17 +89,18 @@ test.describe('Relations - smoke all relation types in the editor', { tag: ['@cr
     });
 
     // Content Manager: open a fresh entry and confirm every relation type renders.
-    await navToHeader(page, ['Content Manager', CT_NAME], CT_NAME);
-    await clickAndWait(page, page.getByRole('link', { name: 'Create new entry' }).last());
+    const list = new ListViewPage(page);
+    const entry = new EditViewPage(page);
+    await list.open(CT_NAME);
+    await list.createEntry();
     for (const field of RELATION_FIELDS) {
-      await expect(page.getByRole('combobox', { name: field })).toBeVisible();
+      await expect(entry.relationField(field)).toBeVisible();
     }
 
     // Connect a relation and confirm it persists — proves the type is usable end-to-end, not just rendered.
-    await page.getByRole('combobox', { name: 'relManyWay' }).click();
-    await page.getByRole('option', { name: 'West Ham post match analysis' }).click();
-    await clickAndWait(page, page.getByRole('button', { name: 'Save' }));
-    await findAndClose(page, 'Saved Document');
-    await expect(page.getByRole('button', { name: 'West Ham post match analysis' })).toBeVisible();
+    const relManyWay = new RelationField(page, 'relManyWay');
+    await relManyWay.connect('West Ham post match analysis');
+    await entry.saveAndWait();
+    await expect(relManyWay.relation('West Ham post match analysis')).toBeVisible();
   });
 });
