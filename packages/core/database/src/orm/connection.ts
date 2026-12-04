@@ -1,6 +1,11 @@
 /**
  * Drizzle connections owned by Strapi, one per database client.
  *
+ * Strapi opens transactions in two ways: with a callback, and "lifted" (`begin()` returns an
+ * object, and the caller commits or rolls back later). Drizzle only has callback transactions, so
+ * a lifted transaction runs Drizzle's callback and keeps it open until the caller ends it, as
+ * Payload does.
+ *
  * Postgres and MySQL use Drizzle's own drivers over a connection pool: each transaction takes a
  * pooled connection, so transactions and other queries run side by side.
  *
@@ -9,24 +14,31 @@
  * uses Drizzle's async `sqlite-proxy` driver over that connection and serialises access with a
  * lock:
  *
- * - The lock admits one holder at a time.
- * - A transaction holds it from `BEGIN` to `COMMIT`/`ROLLBACK`. Its own queries are recognised
- *   through AsyncLocalStorage and pass straight through.
+ * - A transaction takes the lock from `BEGIN` to `COMMIT` / `ROLLBACK`, and gets its own Drizzle
+ *   database whose queries skip the lock.
  * - Every other query waits for the lock. This is what Strapi had with a one-connection pool.
  */
-import { AsyncLocalStorage } from 'node:async_hooks';
-
 import type { OrmDialect } from './tables';
 
 /** The parts of a Drizzle database (or transaction) that Strapi's query layer calls */
 export type DrizzleDatabase = any;
 
+export interface OrmTransaction {
+  /** The Drizzle database to run the transaction's queries on */
+  db: DrizzleDatabase;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+  /** Opens a savepoint inside this transaction */
+  savepoint(): Promise<OrmTransaction>;
+}
+
 export interface OrmConnection {
   dialect: OrmDialect;
   db: DrizzleDatabase;
+  /** Opens a transaction the caller ends with `commit()` or `rollback()` */
+  begin(): Promise<OrmTransaction>;
   /**
-   * Runs `cb` in a transaction. A nested call inside `cb` opens a savepoint.
-   * The transaction commits when `cb` resolves and rolls back when it throws.
+   * Runs `cb` in a transaction, which commits when `cb` resolves and rolls back when it throws.
    */
   transaction<T>(cb: (tx: DrizzleDatabase) => Promise<T>): Promise<T>;
   close(): Promise<void>;
@@ -41,13 +53,8 @@ export interface OrmConnectionConfig {
   relations?: unknown;
 }
 
-/**
- * A FIFO lock whose holder is identified by an AsyncLocalStorage token, so code running inside
- * the holder's async context re-enters it without waiting.
- */
+/** A FIFO mutex */
 export const createConnectionLock = () => {
-  const owner = new AsyncLocalStorage<symbol>();
-  let holder: symbol | null = null;
   let tail: Promise<void> = Promise.resolve();
 
   const acquire = async (): Promise<() => void> => {
@@ -62,15 +69,10 @@ export const createConnectionLock = () => {
   };
 
   return {
-    /** True when the caller runs inside the context that holds the lock */
-    isHeld: () => holder !== null && owner.getStore() === holder,
+    acquire,
 
-    /** Runs `fn` once the lock is free, unless the caller already holds it */
+    /** Runs `fn` once the lock is free */
     async run<T>(fn: () => T | Promise<T>): Promise<T> {
-      if (holder !== null && owner.getStore() === holder) {
-        return fn();
-      }
-
       const release = await acquire();
       try {
         return await fn();
@@ -78,21 +80,73 @@ export const createConnectionLock = () => {
         release();
       }
     },
-
-    /** Takes the lock for the whole of `fn`, and marks `fn`'s async context as the holder */
-    async hold<T>(fn: () => Promise<T>): Promise<T> {
-      const release = await acquire();
-      const token = Symbol('connection-lock-holder');
-      holder = token;
-      try {
-        return await owner.run(token, fn);
-      } finally {
-        holder = null;
-        release();
-      }
-    },
   };
 };
+
+/** Callback transactions on top of lifted ones */
+const runInTransaction = async <T>(
+  begin: () => Promise<OrmTransaction>,
+  cb: (tx: DrizzleDatabase) => Promise<T>
+): Promise<T> => {
+  const trx = await begin();
+  let result: T;
+  try {
+    result = await cb(trx.db);
+  } catch (error) {
+    await trx.rollback();
+    throw error;
+  }
+  await trx.commit();
+  return result;
+};
+
+const ROLLBACK = Symbol('rollback');
+
+/**
+ * Lifts a Drizzle callback transaction (or savepoint): resolves with the transaction once the
+ * callback runs, and keeps the callback open until `commit()` or `rollback()`.
+ */
+const liftTransaction = (
+  open: (cb: (tx: DrizzleDatabase) => Promise<void>) => Promise<unknown>
+): Promise<OrmTransaction> =>
+  new Promise((resolve, reject) => {
+    let started = false;
+    let end!: (outcome: 'commit' | 'rollback') => void;
+    const outcome = new Promise<'commit' | 'rollback'>((resolveOutcome) => {
+      end = resolveOutcome;
+    });
+
+    const done = open(async (tx) => {
+      started = true;
+      resolve({
+        db: tx,
+        async commit() {
+          end('commit');
+          await done;
+        },
+        async rollback() {
+          end('rollback');
+          await done.catch((error) => {
+            if (error !== ROLLBACK) {
+              throw error;
+            }
+          });
+        },
+        savepoint: () => liftTransaction((cb) => tx.transaction(cb)),
+      });
+
+      if ((await outcome) === 'rollback') {
+        // eslint-disable-next-line @typescript-eslint/no-throw-literal
+        throw ROLLBACK;
+      }
+    });
+
+    done.catch((error) => {
+      if (!started) {
+        reject(error);
+      }
+    });
+  });
 
 const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmConnection> => {
   const { default: Database } = await import('better-sqlite3');
@@ -123,9 +177,10 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
       return value;
     });
 
-  const client = {
+  /** The proxy client; `guard` decides whether a query waits for the lock */
+  const createClient = (guard: <T>(fn: () => T) => Promise<T>) => ({
     all: (query: string, params: unknown[], rowMode: 'array' | 'object') =>
-      lock.run(() => {
+      guard(() => {
         const statement = prepare(query, rowMode);
         if (statement.reader) {
           return statement.all(...bind(params));
@@ -134,9 +189,9 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
         return [];
       }),
     get: (query: string, params: unknown[], rowMode: 'array' | 'object') =>
-      lock.run(() => prepare(query, rowMode).get(...bind(params))),
+      guard(() => prepare(query, rowMode).get(...bind(params))),
     run: (query: string, params: unknown[]) =>
-      lock.run(() => {
+      guard(() => {
         const statement = raw.prepare(query);
         if (statement.reader) {
           // e.g. `INSERT ... RETURNING` run without reading the rows
@@ -144,19 +199,72 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
         }
         return statement.run(...bind(params));
       }),
+  });
+
+  const relations = config.relations as never;
+  const db = drizzle(createClient((fn) => lock.run(fn)) as never, { relations });
+  // queries of the transaction holding the lock
+  const txDb = drizzle(createClient(async (fn) => fn()) as never, { relations });
+
+  let savepoints = 0;
+
+  const savepoint = async (): Promise<OrmTransaction> => {
+    savepoints += 1;
+    const name = `strapi_sp_${savepoints}`;
+    raw.exec(`SAVEPOINT ${name}`);
+
+    return {
+      db: txDb,
+      async commit() {
+        raw.exec(`RELEASE ${name}`);
+      },
+      async rollback() {
+        raw.exec(`ROLLBACK TO ${name}`);
+        raw.exec(`RELEASE ${name}`);
+      },
+      savepoint,
+    };
   };
 
-  const db = drizzle(client as never, { relations: config.relations as never });
+  const begin = async (): Promise<OrmTransaction> => {
+    const release = await lock.acquire();
+    try {
+      raw.exec('BEGIN');
+    } catch (error) {
+      release();
+      throw error;
+    }
+
+    let ended = false;
+    const end = (statement: string) => {
+      if (ended) {
+        return;
+      }
+      ended = true;
+      try {
+        raw.exec(statement);
+      } finally {
+        release();
+      }
+    };
+
+    return {
+      db: txDb,
+      async commit() {
+        end('COMMIT');
+      },
+      async rollback() {
+        end('ROLLBACK');
+      },
+      savepoint,
+    };
+  };
 
   return {
     dialect: 'sqlite',
     db,
-    transaction(cb) {
-      if (lock.isHeld()) {
-        throw new Error('Nested transactions must use the transaction object they were given');
-      }
-      return lock.hold(() => db.transaction(cb));
-    },
+    begin,
+    transaction: (cb) => runInTransaction(begin, cb),
     async close() {
       await lock.run(() => raw.close());
     },
@@ -173,11 +281,13 @@ const createPostgresConnection = async (config: OrmConnectionConfig): Promise<Or
     max: config.pool?.max,
   });
   const db = drizzle({ client: pool, relations: config.relations as never });
+  const begin = () => liftTransaction((cb) => db.transaction(cb));
 
   return {
     dialect: 'postgres',
     db,
-    transaction: (cb) => db.transaction(cb),
+    begin,
+    transaction: (cb) => runInTransaction(begin, cb),
     close: () => pool.end(),
   };
 };
@@ -191,11 +301,13 @@ const createMysqlConnection = async (config: OrmConnectionConfig): Promise<OrmCo
     connectionLimit: config.pool?.max,
   });
   const db = drizzle({ client: pool as never, relations: config.relations as never });
+  const begin = () => liftTransaction((cb) => db.transaction(cb));
 
   return {
     dialect: 'mysql',
     db,
-    transaction: (cb) => db.transaction(cb),
+    begin,
+    transaction: (cb) => runInTransaction(begin, cb),
     close: () => pool.end(),
   };
 };
