@@ -228,7 +228,11 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   ([`FieldDialog`](./pages/content-type-builder/content-type-builder-page.ts)): two kind
   buttons both named `has many` (`data-relation-type` tells them apart), two `Field name` boxes
   (their `name` attribute), and a target menu button named after the current target
-  (`aria-haspopup`). Page objects build on these; specs don't.
+  (`aria-haspopup`). The builder's list of fields also holds the fields of each component
+  field, inside its row and under their own names (`seo` has a `title`, like Article):
+  [`ContentTypeBuilderPage.editField`](./pages/content-type-builder/content-type-builder-page.ts)
+  takes the first `Edit <field>` button, the type's own field, listed before the component's.
+  Page objects build on these; specs don't.
   [`RolesPage.row`](./pages/settings/roles-page.ts) replaces a substring row match,
   [`Navigation.settingsLink`](./components/navigation.ts) replaces the XPath of `navToHeader`.
 - **Waits**: no `networkidle`, no `clickAndWait`, no `waitForTimeout`. After a click, wait for
