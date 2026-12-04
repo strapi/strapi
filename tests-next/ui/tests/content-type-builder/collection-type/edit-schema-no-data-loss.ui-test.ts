@@ -1,10 +1,24 @@
-import { BASE_SEED, expect, test } from '../../../fixtures';
+import { expect, test } from '../../../fixtures';
 import { ContentTypeBuilderPage, EditViewPage, ListViewPage } from '../../../pages';
 import { addFieldsToContentType } from '../fields';
 
 test.describe('CTB - Edit schema without data loss', { tag: ['@critical', '@smoke'] }, () => {
-  // The base seed is seeded by the test that reads `seeded` (its West Ham article) only.
-  test.use({ seedPlan: BASE_SEED, resetScope: 'test', changesSchema: true });
+  // The test that reads `seeded` needs one article, the base seed's West Ham one: it seeds that
+  // article alone. The base seed's 9 uploads took it to 29 s on CI, with its two saves.
+  test.use({
+    seedPlan: {
+      entries: [
+        {
+          uid: 'api::article.article',
+          ref: 'article-west-ham',
+          locale: 'en',
+          data: { title: 'West Ham post match analysis', slug: 'west-ham-post-match-analysis' },
+        },
+      ],
+    },
+    resetScope: 'test',
+    changesSchema: true,
+  });
 
   test.beforeEach(async ({ page }) => {
     await page.goto('/admin');

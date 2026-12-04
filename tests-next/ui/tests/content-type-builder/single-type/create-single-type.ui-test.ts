@@ -15,9 +15,10 @@ test.describe('Create single type with all field types', () => {
   const advancedRequired = { required: true };
   const advancedRegex = { required: true, regexp: '^(?!.*fail).*' };
 
-  // The legacy test added the three lists below to one type, in one save. It takes more than the
-  // 30 s of a test on WebKit, so each list is now a test of its own, which creates the type.
-  const scalarFields: FieldSpec[] = [
+  // The legacy test added the lists below to one type, in one save. It takes more than the 30 s of
+  // a test on WebKit, so each list is now a test of its own, which creates the type. The scalar
+  // fields make two lists: in one test they took 28–31 s on CI.
+  const textAndNumberFields: FieldSpec[] = [
     { type: 'text', name: 'testtext', advanced: advancedRegex },
     { type: 'boolean', name: 'testboolean', advanced: advancedRequired },
     { type: 'blocks', name: 'testblocks', advanced: advancedRequired },
@@ -41,6 +42,9 @@ test.describe('Create single type with all field types', () => {
       advanced: advancedRequired,
     },
     { type: 'email', name: 'testemail', advanced: advancedRequired },
+  ];
+
+  const dateMediaAndChoiceFields: FieldSpec[] = [
     {
       type: 'date',
       name: 'testdateonlydate',
@@ -191,18 +195,26 @@ test.describe('Create single type with all field types', () => {
   };
 
   test(
-    'Can create a single type with all field types: scalar fields',
+    'Can create a single type with all field types: text and number fields',
     { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
-      await createContentType(page, 'single', { ...options, attributes: scalarFields });
+      await createContentType(page, 'single', { ...options, attributes: textAndNumberFields });
 
       // Verify the single type is usable in the Content Manager. Single types open directly to the
-      // edit form (no list view), so the scalar fields should render. Closes #2 (visible in CM).
+      // edit form (no list view), so the fields should render. Closes #2 (visible in CM).
       const entry = new EditViewPage(page);
       await new Navigation(page).openContentManager(options.name);
       await expect(entry.textField('testtext')).toBeVisible();
       await expect(entry.checkbox('testboolean')).toBeVisible();
       await expect(entry.textField('testemail')).toBeVisible();
+    }
+  );
+
+  test(
+    'Can create a single type with all field types: date, media and choice fields',
+    { tag: ['@critical', '@smoke'] },
+    async ({ page }) => {
+      await createContentType(page, 'single', { ...options, attributes: dateMediaAndChoiceFields });
     }
   );
 

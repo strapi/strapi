@@ -28,9 +28,10 @@ test.describe('Create a new component', () => {
   const advancedRequired = { required: true };
   const advancedRegex = { required: true, regexp: '^(?!.*fail).*' };
 
-  // The legacy test added the three lists below to one component, in one save. It takes more than
-  // the 30 s of a test on WebKit, so each list is now a test of its own.
-  const scalarFields: FieldSpec[] = [
+  // The legacy test added the lists below to one component, in one save. It takes more than the
+  // 30 s of a test on WebKit, so each list is now a test of its own. The scalar fields make two
+  // lists: in one test they took 28 s on CI.
+  const textAndNumberFields: FieldSpec[] = [
     { type: 'text', name: 'testtext', advanced: advancedRegex },
     { type: 'boolean', name: 'testboolean', advanced: advancedRequired },
     { type: 'blocks', name: 'testblocks', advanced: advancedRequired },
@@ -54,6 +55,9 @@ test.describe('Create a new component', () => {
       advanced: advancedRequired,
     },
     { type: 'email', name: 'testemail', advanced: advancedRequired },
+  ];
+
+  const dateMediaAndChoiceFields: FieldSpec[] = [
     {
       type: 'date',
       name: 'testdateonlydate',
@@ -159,8 +163,14 @@ test.describe('Create a new component', () => {
     icon: 'paint',
   };
 
-  test('Can create a component with all field types: scalar fields', async ({ page }) => {
-    await createComponent(page, { ...options, attributes: scalarFields });
+  test('Can create a component with all field types: text and number fields', async ({ page }) => {
+    await createComponent(page, { ...options, attributes: textAndNumberFields });
+  });
+
+  test('Can create a component with all field types: date, media and choice fields', async ({
+    page,
+  }) => {
+    await createComponent(page, { ...options, attributes: dateMediaAndChoiceFields });
   });
 
   test('Can create a component with all field types: relations', async ({ page }) => {
