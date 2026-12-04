@@ -143,47 +143,42 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
   /**
    * The stored schema, brought in line with the tables that exist: what a migration renamed or
    * dropped since the last sync is taken out, and what it created under a name the new schema
-   * uses is taken from the database. Otherwise the plan would drop what is no longer there and
-   * create what already is.
+   * uses is added, with its definition from the new schema. Otherwise the plan would drop what is
+   * no longer there and create what already is. The database only tells which tables, columns,
+   * indexes and foreign keys exist: the schema inspector does not read back every detail of a
+   * definition (auto-increment primary keys, for one).
    */
   const reconcileWithDatabase = async (stored: Schema, schema: Schema): Promise<Schema> => {
     const live = await db.dialect.schemaInspector.getSchema();
     const liveTables = new Map(live.tables.map((table) => [table.name, table]));
-    const wanted = new Map(schema.tables.map((table) => [table.name, table]));
+    const storedTables = new Map(stored.tables.map((table) => [table.name, table]));
 
-    const merge = <T extends { name: string }>(
-      previous: T[],
-      existing: T[],
-      target: T[] | undefined
-    ): T[] => {
-      const existingNames = new Set(existing.map((item) => item.name));
-      const previousNames = new Set(previous.map((item) => item.name));
-      const targetNames = new Set((target ?? []).map((item) => item.name));
+    const merge = <T extends { name: string }>(previous: T[], existing: T[], target: T[]): T[] => {
+      const exists = new Set(existing.map((item) => item.name));
+      const known = new Set(previous.map((item) => item.name));
       return [
-        ...previous.filter((item) => existingNames.has(item.name)),
-        ...existing.filter((item) => !previousNames.has(item.name) && targetNames.has(item.name)),
+        ...previous.filter((item) => exists.has(item.name)),
+        ...target.filter((item) => exists.has(item.name) && !known.has(item.name)),
       ];
     };
 
-    const storedNames = new Set(stored.tables.map((table) => table.name));
-    const tables = stored.tables
+    const empty = { columns: [], indexes: [], foreignKeys: [] };
+    const tables = [
+      ...stored.tables,
+      ...schema.tables.filter((table) => !storedTables.has(table.name)),
+    ]
       .filter((table) => liveTables.has(table.name))
       .map((table) => {
         const existing = liveTables.get(table.name)!;
-        const target = wanted.get(table.name);
+        const previous = storedTables.get(table.name) ?? { ...table, ...empty };
+        const target = schema.tables.find((t) => t.name === table.name) ?? empty;
         return {
-          ...table,
-          columns: merge(table.columns, existing.columns, target?.columns),
-          indexes: merge(table.indexes, existing.indexes, target?.indexes),
-          foreignKeys: merge(table.foreignKeys, existing.foreignKeys, target?.foreignKeys),
+          ...previous,
+          columns: merge(previous.columns, existing.columns, target.columns),
+          indexes: merge(previous.indexes, existing.indexes, target.indexes),
+          foreignKeys: merge(previous.foreignKeys, existing.foreignKeys, target.foreignKeys),
         };
       });
-
-    for (const table of live.tables) {
-      if (!storedNames.has(table.name) && wanted.has(table.name)) {
-        tables.push(table);
-      }
-    }
 
     return { tables };
   };

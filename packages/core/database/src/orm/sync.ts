@@ -142,6 +142,31 @@ const isMissingHintsError = (error: unknown): error is { missingHints: MissingHi
 const isForeignKeysPragma = (statement: string) =>
   /^\s*pragma\s+foreign_keys\s*=\s*(on|off)\s*;?\s*$/i.test(statement);
 
+/**
+ * Postgres drops the constraints and indexes on a column with the column. drizzle-kit may drop
+ * the column first and then the constraint (a link table whose unique constraint covers the
+ * column of a retargeted relation), so on Postgres the drop of a constraint or an index that is
+ * already gone is skipped.
+ */
+const dropIfExists = (statement: string) =>
+  statement
+    .replace(/^(ALTER TABLE .+ DROP CONSTRAINT )(?!IF EXISTS )/i, '$1IF EXISTS ')
+    .replace(
+      /^(DROP INDEX )(?!IF EXISTS )(CONCURRENTLY )?/i,
+      (_m, drop, concurrently = '') => `${drop}${concurrently}IF EXISTS `
+    );
+
+const adjustStatements = (dialect: OrmDialect, statements: string[]): string[] => {
+  switch (dialect) {
+    case 'sqlite':
+      return statements.filter((statement) => !isForeignKeysPragma(statement));
+    case 'postgres':
+      return statements.map(dropIfExists);
+    default:
+      return statements;
+  }
+};
+
 /** Bounded, so a hint drizzle-kit keeps asking for can't loop forever */
 const MAX_HINT_ROUNDS = 10;
 
@@ -175,9 +200,7 @@ export const createSchemaSync = (options: SchemaSyncOptions): SchemaSync => {
       for (let round = 0; round < MAX_HINT_ROUNDS; round += 1) {
         try {
           const statements = await kit.generateMigration(prev as never, cur as never, { hints });
-          return dialect === 'sqlite'
-            ? statements.filter((s) => !isForeignKeysPragma(s))
-            : statements;
+          return adjustStatements(dialect, statements);
         } catch (error) {
           if (!isMissingHintsError(error)) {
             throw error;

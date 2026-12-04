@@ -43,39 +43,62 @@ describe('schema sync after a rename migration', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test.each(['knex', 'drizzle'] as const)(
-    'keeps the renamed table and its rows on the %s engine',
-    async (engine) => {
-      const open = async (models: Model[]) => {
-        const db = new Database({
-          connection: {
-            client: 'sqlite',
-            connection: { filename: path.join(dir, `${engine}.db`) },
-            useNullAsDefault: true,
-          },
-          settings: { engine, forceMigration: true, migrations: { dir: path.join(dir, 'm') } },
-        } as any);
-        await db.init({ models });
-        await db.schema.sync();
-        return db;
-      };
+  const connections: Array<[string, (engine: string) => unknown, string | undefined]> = [
+    ['sqlite', (engine) => ({ filename: path.join(dir, `${engine}.db`) }), 'sqlite'],
+    [
+      'postgres',
+      () => JSON.parse(process.env.ORM_TEST_POSTGRES ?? '{}'),
+      process.env.ORM_TEST_POSTGRES,
+    ],
+    ['mysql', () => JSON.parse(process.env.ORM_TEST_MYSQL ?? '{}'), process.env.ORM_TEST_MYSQL],
+  ];
 
-      const before = await open([model('books', 'title')]);
-      await before.connection('books').insert({ title: 'Dune' });
-      // what the migration does, before the next sync
-      await before.connection.schema.renameTable('books', 'novels');
-      await before.connection.schema.alterTable('novels', (table) => {
-        table.renameColumn('title', 'name');
-      });
-      await before.destroy();
+  describe.each(connections)('on %s', (client, connection, enabled) => {
+    (enabled ? test.each : test.skip.each)(['knex', 'drizzle'] as const)(
+      'keeps the renamed table and its rows on the %s engine',
+      async (engine) => {
+        const open = async (models: Model[]) => {
+          const db = new Database({
+            connection: { client, connection: connection(engine), useNullAsDefault: true },
+            settings: { engine, forceMigration: true, migrations: { dir: path.join(dir, 'm') } },
+          } as any);
+          await db.init({ models });
+          return db;
+        };
 
-      const after = await open([model('novels', 'name')]);
-      try {
-        expect(await after.connection('novels').select('name')).toEqual([{ name: 'Dune' }]);
-        expect(await after.connection.schema.hasTable('books')).toBe(false);
-      } finally {
-        await after.destroy();
+        const reset = await open([model('books', 'title')]);
+        try {
+          for (const table of ['books', 'novels', 'strapi_database_schema']) {
+            await reset.connection.schema.dropTableIfExists(table);
+          }
+        } finally {
+          await reset.destroy();
+        }
+
+        const before = await open([model('books', 'title')]);
+        await before.schema.sync();
+        await before.connection('books').insert({ title: 'Dune' });
+        // what the migration does, before the next sync
+        await before.connection.schema.renameTable('books', 'novels');
+        await before.connection.schema.alterTable('novels', (table) => {
+          table.renameColumn('title', 'name');
+        });
+        await before.destroy();
+
+        const after = await open([model('novels', 'name')]);
+        try {
+          await after.schema.sync();
+          expect(await after.connection('novels').select('name')).toEqual([{ name: 'Dune' }]);
+          expect(await after.connection.schema.hasTable('books')).toBe(false);
+          // the table works as Strapi created it: its id is still generated
+          await after.connection('novels').insert({ name: 'Emma' });
+          const [{ count }] = await after.connection('novels').count({ count: '*' });
+          expect(Number(count)).toBe(2);
+        } finally {
+          await after.connection.raw('DROP TABLE IF EXISTS novels');
+          await after.destroy();
+        }
       }
-    }
-  );
+    );
+  });
 });

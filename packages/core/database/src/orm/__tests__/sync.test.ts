@@ -179,6 +179,31 @@ describe('createSchemaSync', () => {
     expect(statements.some((s) => s.includes('RENAME'))).toBe(false);
     expect(statements.some((s) => s.startsWith('CREATE TABLE "labels"'))).toBe(true);
   });
+  test('skips the drop of a Postgres constraint that went with its column', async () => {
+    const link = (other: string): Schema => ({
+      tables: [
+        {
+          name: 'books_shelf_lnk',
+          columns: [
+            { name: 'id', type: 'increments', args: [{ primary: true, primaryKey: true }] },
+            { name: 'book_id', type: 'integer', args: [], unsigned: true },
+            { name: other, type: 'integer', args: [], unsigned: true },
+          ],
+          indexes: [{ name: 'books_shelf_lnk_uq', columns: ['book_id', other], type: 'unique' }],
+          foreignKeys: [],
+        },
+      ],
+    });
+
+    const sync = createSchemaSync({ dialect: 'postgres', allowDataLoss: true });
+    const statements = await sync.plan(link('shelf_id'), link('case_id'));
+
+    expect(statements).toContain(
+      'ALTER TABLE "books_shelf_lnk" DROP CONSTRAINT IF EXISTS "books_shelf_lnk_uq";'
+    );
+    expect(statements.filter((s) => /DROP (CONSTRAINT|INDEX) (?!IF EXISTS)/.test(s))).toEqual([]);
+  });
+
   test('leaves foreign keys to the caller when it rebuilds a SQLite table', async () => {
     // a type change rebuilds the table on SQLite
     const changed = structuredClone(schema);
