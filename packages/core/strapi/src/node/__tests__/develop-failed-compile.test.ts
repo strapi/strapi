@@ -311,6 +311,22 @@ describe('develop worker', () => {
     expect(strapiInstance.start).toHaveBeenCalledTimes(1);
   });
 
+  test('warns in one line when type files were written unformatted', async () => {
+    mockCompile.mockResolvedValue(undefined);
+    mockGenerate.mockResolvedValue({
+      contentTypes: { output: '', formatted: false },
+      components: { output: '', formatted: true },
+    });
+
+    const logger = await runDevelop();
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('contentTypes.d.ts'));
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('components.d.ts'));
+    expect(logger.spinner().succeed).toHaveBeenCalled();
+    expect(strapiInstance.start).toHaveBeenCalledTimes(1);
+  });
+
   test('keeps the app running when the TypeScript compile succeeds', async () => {
     mockCompile.mockResolvedValue(undefined);
 

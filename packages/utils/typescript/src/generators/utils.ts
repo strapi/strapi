@@ -94,15 +94,15 @@ export const getErrorMessage = (error: unknown): string => {
 export const formatOrWarn = async (
   content: string,
   { logger, filename }: { logger: Logger; filename: string }
-): Promise<string> => {
+): Promise<{ output: string; formatted: boolean }> => {
   try {
-    return await format(content);
+    return { output: await format(content), formatted: true };
   } catch (error) {
     logger.warn(
       `Could not format ${chalk.bold(filename)}, writing it unformatted: ${getErrorMessage(error)}`
     );
 
-    return content;
+    return { output: content, formatted: false };
   }
 };
 
@@ -242,6 +242,18 @@ export const timer = () => {
 };
 
 export type Logger = ReturnType<typeof createLogger>;
+
+/**
+ * What each artifact generator (content-types, components) returns.
+ */
+export type GeneratorReport = {
+  output: string;
+  stats: Record<string, unknown>;
+  /**
+   * false when formatting failed and the output is written unformatted
+   */
+  formatted: boolean;
+};
 
 /**
  * Options passed to each artifact generator (content-types, components).

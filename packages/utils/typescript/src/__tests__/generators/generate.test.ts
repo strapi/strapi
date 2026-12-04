@@ -100,6 +100,26 @@ describe('generate', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  test('reports which definitions were written unformatted', async () => {
+    mockPrettierFormat.mockImplementation(async (content: string) => {
+      if (content.includes('ApiArticleArticle')) {
+        throw new Error('a prettier plugin failed');
+      }
+
+      return content;
+    });
+
+    const reports = await generate({
+      strapi: createStrapi(),
+      pwd,
+      logger: { silent: true },
+      artifacts: { contentTypes: true, components: true },
+    });
+
+    expect(reports.contentTypes.formatted).toBe(false);
+    expect(reports.components.formatted).toBe(true);
+  });
+
   test('keeps the message of a non-Error formatting failure', async () => {
     mockPrettierFormat.mockRejectedValue({ message: 'plugin failed' });
 
