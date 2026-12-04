@@ -16,16 +16,31 @@ const isErrorWithCode = (error: any): error is ErrorWithCode => {
   return error && typeof error.code === 'string';
 };
 
-const isForeignKeyConstraintError = (e: Error) => {
-  const MYSQL_FK_ERROR_CODES = ['1452', '1557', '1216', '1217', '1451'];
-  const POSTGRES_FK_ERROR_CODE = '23503';
-  const SQLITE_FK_ERROR_CODE = 'SQLITE_CONSTRAINT_FOREIGNKEY';
+// mysql2 sets `code` to the symbolic name and `errno` to the numeric code.
+// Only the errors an INSERT into a join table can raise are listed:
+// 1452 ER_NO_REFERENCED_ROW_2 (MySQL >= 5.5) and 1216 ER_NO_REFERENCED_ROW (older servers).
+const MYSQL_FK_ERRNOS = [1452, 1216];
+const MYSQL_FK_ERROR_CODES = ['ER_NO_REFERENCED_ROW_2', 'ER_NO_REFERENCED_ROW'];
+const POSTGRES_FK_ERROR_CODE = '23503';
+const SQLITE_FK_ERROR_CODE = 'SQLITE_CONSTRAINT_FOREIGNKEY';
 
-  if (isErrorWithCode(e) && e.code) {
-    return [SQLITE_FK_ERROR_CODE, POSTGRES_FK_ERROR_CODE, ...MYSQL_FK_ERROR_CODES].includes(e.code);
+const FK_ERROR_CODES = [SQLITE_FK_ERROR_CODE, POSTGRES_FK_ERROR_CODE, ...MYSQL_FK_ERROR_CODES];
+
+export const isForeignKeyConstraintError = (e: Error) => {
+  if (isErrorWithCode(e) && FK_ERROR_CODES.includes(e.code)) {
+    return true;
   }
 
-  return e.message.toLowerCase().includes('foreign key constraint');
+  const { errno } = e as { errno?: unknown };
+  if (typeof errno === 'number' && MYSQL_FK_ERRNOS.includes(errno)) {
+    return true;
+  }
+
+  // Fallback for drivers that only expose a generic code (e.g. `SQLITE_CONSTRAINT`)
+  // or no code at all.
+  return (
+    typeof e.message === 'string' && e.message.toLowerCase().includes('foreign key constraint')
+  );
 };
 
 const isAbortedTransactionError = (e: Error) => {
