@@ -140,6 +140,54 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
     return { tables: databaseSchema.tables.filter((table) => names.has(table.name)) };
   };
 
+  /**
+   * The stored schema, brought in line with the tables that exist: what a migration renamed or
+   * dropped since the last sync is taken out, and what it created under a name the new schema
+   * uses is taken from the database. Otherwise the plan would drop what is no longer there and
+   * create what already is.
+   */
+  const reconcileWithDatabase = async (stored: Schema, schema: Schema): Promise<Schema> => {
+    const live = await db.dialect.schemaInspector.getSchema();
+    const liveTables = new Map(live.tables.map((table) => [table.name, table]));
+    const wanted = new Map(schema.tables.map((table) => [table.name, table]));
+
+    const merge = <T extends { name: string }>(
+      previous: T[],
+      existing: T[],
+      target: T[] | undefined
+    ): T[] => {
+      const existingNames = new Set(existing.map((item) => item.name));
+      const previousNames = new Set(previous.map((item) => item.name));
+      const targetNames = new Set((target ?? []).map((item) => item.name));
+      return [
+        ...previous.filter((item) => existingNames.has(item.name)),
+        ...existing.filter((item) => !previousNames.has(item.name) && targetNames.has(item.name)),
+      ];
+    };
+
+    const storedNames = new Set(stored.tables.map((table) => table.name));
+    const tables = stored.tables
+      .filter((table) => liveTables.has(table.name))
+      .map((table) => {
+        const existing = liveTables.get(table.name)!;
+        const target = wanted.get(table.name);
+        return {
+          ...table,
+          columns: merge(table.columns, existing.columns, target?.columns),
+          indexes: merge(table.indexes, existing.indexes, target?.indexes),
+          foreignKeys: merge(table.foreignKeys, existing.foreignKeys, target?.foreignKeys),
+        };
+      });
+
+    for (const table of live.tables) {
+      if (!storedNames.has(table.name) && wanted.has(table.name)) {
+        tables.push(table);
+      }
+    }
+
+    return { tables };
+  };
+
   return {
     get schema() {
       if (!state.schema) {
@@ -187,11 +235,14 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
     async syncSchema(): Promise<SchemaDiff['status']> {
       debug('Synchronizing database schema');
 
-      // The previous schema is the one Strapi stored after its last sync. Without one (a new
+      // The previous schema is the one Strapi stored after its last sync, reconciled with the
+      // tables that exist (migrations may have changed them since). Without one (a new
       // database, or one whose schema table was emptied), the tables that already exist are read
       // from the database, restricted to the tables Strapi manages, so they are not created twice.
       const storedSchema = await this.schemaStorage.read();
-      const previousSchema = storedSchema?.schema ?? (await readManagedTables(this.schema));
+      const previousSchema = storedSchema
+        ? await reconcileWithDatabase(storedSchema.schema, this.schema)
+        : await readManagedTables(this.schema);
 
       const statements = await getSchemaSync().plan(previousSchema, this.schema, {
         protectedTables: await readPersistedTables(),
