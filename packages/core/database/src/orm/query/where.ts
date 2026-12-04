@@ -377,6 +377,35 @@ const group = (kind: 'AND' | 'OR', filters: RqbFilter[]): RqbFilter => {
 };
 
 /**
+ * `{ $not: { relation: filter } }` as the Knex engine runs it. Knex joins the relation, so
+ * `NOT (target.column = x)` is NULL, and false, for a row without a related entry. A `NOT EXISTS`
+ * would match that row, so the negation goes inside the relation instead:
+ * `{ relation: { $not: filter } }`, and `{ $not: { relation: null } }` keeps the rows that have one.
+ */
+const negatedRelationFilter = (
+  uid: string,
+  value: unknown,
+  ctx: WhereContext
+): RqbFilter | undefined => {
+  if (!isRecord(value) || Object.keys(value).length !== 1) {
+    return undefined;
+  }
+
+  const [[key, filter]] = Object.entries(value);
+  const attribute = ctx.metadata.get(uid).attributes[key];
+  if (!attribute || !types.isRelation(attribute.type)) {
+    return undefined;
+  }
+
+  const exists = relationExists(filter);
+  if (exists !== undefined) {
+    return { [relationKey(key)]: !exists };
+  }
+
+  return toRqbWhere(uid, { [key]: { $not: filter } }, ctx);
+};
+
+/**
  * Converts the `where` of a query on `uid` into an RQB filter for that model's table.
  */
 export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbFilter {
@@ -405,6 +434,12 @@ export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbF
     }
 
     if (key === '$not') {
+      const negated = negatedRelationFilter(uid, value, ctx);
+      if (negated) {
+        conditions.push(negated);
+        continue;
+      }
+
       const inner = toRqbWhere(uid, value, ctx);
       conditions.push(Object.keys(inner).length > 0 ? { NOT: inner } : {});
       continue;

@@ -252,6 +252,27 @@ describe('Drizzle findMany matches the Knex engine', () => {
       ARTICLE,
       { populate: { tags: { offset: 1, limit: -1 } }, where: { id: 1 } },
     ],
+    [
+      'root $not of a relation',
+      ARTICLE,
+      { where: { $not: { author: { name: 'Bob' } } }, orderBy: 'id' },
+    ],
+    [
+      'root $not of a to-many relation',
+      ARTICLE,
+      { where: { $not: { tags: { name: 'x' } } }, orderBy: 'id' },
+    ],
+    ['root $not of a null relation', ARTICLE, { where: { $not: { author: null } }, orderBy: 'id' }],
+    [
+      'root $not of a $notNull relation',
+      ARTICLE,
+      { where: { $not: { tags: { $notNull: true } } }, orderBy: 'id' },
+    ],
+    [
+      'root $not of a media',
+      ARTICLE,
+      { where: { $not: { cover: { name: 'a.png' } } }, orderBy: 'id' },
+    ],
     ['empty $and', ARTICLE, { where: { $and: [] }, orderBy: 'id' }],
     ['empty $or', ARTICLE, { where: { $or: [] }, orderBy: 'id' }],
     ['$or with an empty filter', ARTICLE, { where: { $or: [{}, { views: 5 }] }, orderBy: 'id' }],
