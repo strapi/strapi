@@ -48,6 +48,8 @@ const models: Model[] = [
     flag: { type: 'boolean' },
     meta: { type: 'json' },
     publishedAt: { type: 'datetime' },
+    documentId: { type: 'string' },
+    updatedAt: { type: 'datetime' },
     author: { type: 'relation', relation: 'manyToOne', target: AUTHOR, inversedBy: 'articles' },
     tags: { type: 'relation', relation: 'manyToMany', target: TAG, inversedBy: 'articles' },
     seo: {
@@ -149,10 +151,35 @@ describe('Drizzle findMany matches the Knex engine', () => {
 
     await knex('authors').insert([{ name: 'Ann' }, { name: 'Bob' }]);
     await knex('tags').insert([{ name: 'x' }, { name: 'y' }, { name: 'Z_%' }]);
+    // documents: d1 is published with a newer draft (modified), d2 is a draft only
     await knex('articles').insert([
-      { title: 'Hello world', views: 10, flag: true, meta: '{"a":1}', published_at: '2024-01-01' },
-      { title: 'hello again', views: 5, flag: false, meta: null, published_at: null },
-      { title: '100% Z_% match', views: null, flag: true, meta: '[1,2]', published_at: null },
+      {
+        title: 'Hello world',
+        views: 10,
+        flag: true,
+        meta: '{"a":1}',
+        published_at: '2024-01-01',
+        document_id: 'd1',
+        updated_at: '2024-01-01',
+      },
+      {
+        title: 'hello again',
+        views: 5,
+        flag: false,
+        meta: null,
+        published_at: null,
+        document_id: 'd1',
+        updated_at: '2024-02-01',
+      },
+      {
+        title: '100% Z_% match',
+        views: null,
+        flag: true,
+        meta: '[1,2]',
+        published_at: null,
+        document_id: 'd2',
+        updated_at: '2024-01-01',
+      },
     ]);
     await knex(authorLink.name).insert([
       { [authorLink.joinColumn.name]: 1, [authorLink.inverseJoinColumn.name]: 2, article_ord: 1 },
@@ -286,6 +313,8 @@ describe('Drizzle findMany matches the Knex engine', () => {
       },
     ],
     ['a column sorted twice', ARTICLE, { orderBy: [{ flag: 'asc' }, { flag: 'desc' }, 'id'] }],
+    ['status', ARTICLE, { orderBy: ['status', 'id'] }],
+    ['status desc', ARTICLE, { orderBy: [{ status: 'desc' }, { id: 'asc' }] }],
     ['empty $and', ARTICLE, { where: { $and: [] }, orderBy: 'id' }],
     ['empty $or', ARTICLE, { where: { $or: [] }, orderBy: 'id' }],
     ['$or with an empty filter', ARTICLE, { where: { $or: [{}, { views: 5 }] }, orderBy: 'id' }],

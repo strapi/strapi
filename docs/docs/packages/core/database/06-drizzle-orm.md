@@ -114,11 +114,12 @@ The quirks that needed handling:
 - A join column whose `on` is a function of the loaded rows (`on({ results })`, like the `localizations` of i18n, which leaves out the rows already loaded) is loaded after the main query too, in one query for all the rows of a level.
 - An empty `$and`, `$or` or `$not` is no filter, and empty filters inside a group are left out, as Knex drops empty where groups.
 - SQLite and MySQL need a `LIMIT` with an `OFFSET`: an offset without a limit gets the largest safe integer as its limit, as Knex does.
+- Ordering by `status` ranks each row like the Knex engine: 0 for a draft without a published version, 1 for a draft newer than its published version, 2 otherwise, with correlated subqueries on the same table (and the same locale when localized). RQB's order object only takes columns and relations, so a status sort, like a vector distance, uses RQB's callback form, and cannot be combined with a sort on a relation.
 - `count` loads the matching ids and counts them. A SQL `count(*)` is a follow-up.
 
 [`src/orm/__tests__/find.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/find.test.ts) runs the same params on both engines over one SQLite file and compares the results. It covers the where operators, relation filters, relation ordering, populate (paths, sort, filters, count, select), components and dynamic zones.
 
-Not supported yet: ordering by `status`, and filters on polymorphic relations.
+Not supported yet: filters on polymorphic relations.
 
 ## Query engine
 

@@ -238,6 +238,31 @@ const mergeOrder = (
   }
 };
 
+/**
+ * The publication status of a row as a rank, like the Knex engine's status sort:
+ * 0 for a draft without a published version, 1 for a draft newer than its published version
+ * (modified), 2 otherwise. Versions are matched by document id, and by locale when localized.
+ */
+const statusRank = (uid: string, table: Row, ctx: FindContext): SQL => {
+  const meta = ctx.metadata.get(uid);
+  const { attributes } = meta;
+  if (!attributes.publishedAt || !attributes.documentId) {
+    throw new Error(`Cannot order by status on model ${uid}: missing publishedAt or documentId`);
+  }
+
+  const col = (key: string) => columnName(meta, key);
+  const sub = (key: string) => sql`${sql.identifier('sub')}.${sql.identifier(col(key))}`;
+  const outer = (key: string) => table[col(key)] as SQL;
+  const published = sql`${sub('documentId')} = ${outer('documentId')} and ${sub(
+    'publishedAt'
+  )} is not null${'locale' in attributes ? sql` and ${sub('locale')} = ${outer('locale')}` : sql``}`;
+  const from = sql`${sql.identifier(meta.tableName)} ${sql.identifier('sub')}`;
+
+  return sql`case when not exists (select 1 from ${from} where ${published}) then 0 when ${outer(
+    'updatedAt'
+  )} > (select max(${sub('updatedAt')}) from ${from} where ${published}) then 1 else 2 end`;
+};
+
 const toRqbOrderBy = (
   uid: string,
   orderBy: unknown,
@@ -246,8 +271,8 @@ const toRqbOrderBy = (
 ): Record<string, unknown> | RqbOrderCallback => {
   const meta = ctx.metadata.get(uid);
   const order: Record<string, unknown> = {};
-  /** Nearest-neighbour sorts, by the position they take among the order's keys */
-  const distances = new Map<string, (table: Row) => SQL>();
+  /** Computed sorts (nearest-neighbour distances, status), by their position among the keys */
+  const expressions = new Map<string, (table: Row) => SQL>();
 
   const direction = (value: unknown): string => {
     const dir: Direction = `${value ?? 'asc'}`.toLowerCase() === 'desc' ? 'desc' : 'asc';
@@ -259,7 +284,13 @@ const toRqbOrderBy = (
 
   const add = (key: string, value: unknown) => {
     if (key === 'status') {
-      throw new Error('Ordering by status is not supported by the Drizzle engine yet');
+      if (aggregated) {
+        throw new Error('Cannot order by status through a relation');
+      }
+      // a placeholder keeps the sort's position among the other keys
+      order.$status ??= direction(value);
+      expressions.set('$status', (table) => statusRank(uid, table, ctx));
+      return;
     }
 
     const attribute = meta.attributes[key] as any;
@@ -276,7 +307,7 @@ const toRqbOrderBy = (
       const column = columnName(meta, key);
       // a placeholder keeps the sort's position among the other keys
       order[`$nearest:${column}`] = 'asc';
-      distances.set(`$nearest:${column}`, (table) =>
+      expressions.set(`$nearest:${column}`, (table) =>
         vectorDistance(ctx.dialect, sql`${table[column]}`, vector, metric)
       );
       return;
@@ -327,21 +358,21 @@ const toRqbOrderBy = (
     }
   }
 
-  if (distances.size === 0) {
+  if (expressions.size === 0) {
     return order;
   }
 
-  // RQB's order object only takes columns and relations: a distance needs the callback form
+  // RQB's order object only takes columns and relations: an expression needs the callback form
   return (table, { asc, desc }) =>
     Object.entries(order).map(([key, dir]) => {
-      const distance = distances.get(key);
-      if (distance) {
-        return asc(distance(table));
+      const expression = expressions.get(key);
+      const value = expression ? expression(table) : table[key];
+      if (typeof dir !== 'string' || value === undefined) {
+        throw new Error(
+          'A sort on a vector distance or on status cannot be combined with a sort on a relation'
+        );
       }
-      if (typeof dir !== 'string' || !(key in table)) {
-        throw new Error('A nearest-neighbour sort cannot be combined with a sort on a relation');
-      }
-      return dir === 'desc' ? desc(table[key] as SQL) : asc(table[key] as SQL);
+      return dir === 'desc' ? desc(value) : asc(value);
     });
 };
 
