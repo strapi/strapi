@@ -15,12 +15,14 @@ import {
   snapshotDatabase,
   startServer,
   writeProbe,
+  type App,
   type InstanceFeatures,
   type Requirements,
   type Server,
   type ServerMode,
 } from '@strapi/tests-shared';
 
+import { prepareAppVariant, variantAppName, type AppVariant } from '../setup/app-variants';
 import { ROLES, loginRoles, storageStatePath, type Role } from './auth';
 
 /**
@@ -47,7 +49,8 @@ export const UI_APP_NAME = 'ui';
  * snapshot and uploads. Named after `parallelIndex`, which stays in [0, workers): a worker
  * restarted after a failure reuses its slot's copy and port.
  */
-export const workerAppName = (parallelIndex: number) => `${UI_APP_NAME}-${parallelIndex}`;
+export const workerAppName = (parallelIndex: number, variant?: AppVariant | null) =>
+  `${variant ? variantAppName(UI_APP_NAME, variant) : UI_APP_NAME}-${parallelIndex}`;
 
 /**
  * When the database goes back to the worker's snapshot (RFC D4):
@@ -66,6 +69,13 @@ export type ResetScope = 'file' | 'test';
 export interface AppOptions {
   /** How the Strapi server runs. Set per Playwright project. */
   serverMode: ServerMode;
+  /**
+   * Run the spec file on another app than the default one (`setup/app-variants.ts`), for example
+   * `test.use({ appVariant: 'legacy-media-library' })`, at the top of the file. A worker option:
+   * Playwright runs the file in a worker of its own, which copies the variant's app, and the
+   * next file without it in a worker on the default app. Default `null`.
+   */
+  appVariant: AppVariant | null;
 }
 
 export interface ResetOptions {
@@ -99,6 +109,8 @@ export interface AuthOptions {
 }
 
 export interface AppWorkerFixtures {
+  /** The app the worker's app is a copy of: the ui app, or the one of `appVariant`. */
+  appTemplate: App;
   /** The Strapi server of this worker, started once per worker. */
   server: Server;
   /**
@@ -135,13 +147,23 @@ export const test = base.extend<
   AppOptions & AppWorkerFixtures
 >({
   serverMode: ['develop', { scope: 'worker', option: true }],
+  appVariant: [null, { scope: 'worker', option: true }],
   resetScope: ['file', { option: true }],
   requires: [{}, { option: true }],
   changesSchema: [false, { option: true }],
   role: ['admin', { option: true }],
 
+  appTemplate: [
+    async ({ appVariant }, use) => {
+      const template = appPaths(UI_APP_NAME);
+      await use(appVariant ? await prepareAppVariant(template, appVariant) : template);
+    },
+    // A variant's first worker builds its admin panel (once per run at most, kept between runs).
+    { scope: 'worker', timeout: 180_000 },
+  ],
+
   server: [
-    async ({ serverMode }, use, workerInfo) => {
+    async ({ serverMode, appVariant, appTemplate }, use, workerInfo) => {
       // playwright.config.ts caps the default; this catches a larger --workers.
       if (workerInfo.config.workers > SUITE_PORT_RANGE) {
         throw new Error(
@@ -150,7 +172,7 @@ export const test = base.extend<
       }
 
       // One app per worker: a server on its own SQLite file, snapshot and uploads.
-      const app = cloneApp(appPaths(UI_APP_NAME), workerAppName(workerInfo.parallelIndex));
+      const app = cloneApp(appTemplate, workerAppName(workerInfo.parallelIndex, appVariant));
       // A worker restarted after a failure must not start on the previous worker's data.
       await resetDatabase(app, SQLITE);
       const server = await startServer(app, {
@@ -225,12 +247,12 @@ export const test = base.extend<
   ],
 
   schemaRestore: [
-    async ({ server, resetScope, changesSchema, databaseOwner }, use, testInfo) => {
+    async ({ server, appTemplate, resetScope, changesSchema, databaseOwner }, use, testInfo) => {
       // At the reset points of databaseReset, which runs after this fixture (it depends on it).
       const newFile = databaseOwner.file !== testInfo.file;
       const reset = newFile || (resetScope === 'test' && currentHookType(testInfo) !== 'afterAll');
       if (databaseOwner.schemaChanged && reset) {
-        await restoreApp(server, appPaths(UI_APP_NAME));
+        await restoreApp(server, appTemplate);
         databaseOwner.schemaChanged = false;
       }
       if (changesSchema && resetScope === 'test' && currentHookType(testInfo) === 'beforeAll') {
