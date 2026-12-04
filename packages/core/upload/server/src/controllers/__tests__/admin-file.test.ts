@@ -16,6 +16,42 @@ jest.mock('../../utils');
 
 const mockGetService = getService as jest.MockedFunction<typeof getService>;
 
+describe('Admin File Controller - find', () => {
+  it('leaves the plugins param out of the files query', async () => {
+    const pm = {
+      isAllowed: true,
+      validateQuery: jest.fn(),
+      sanitizeQuery: jest.fn((query) => query),
+      addPermissionsQueryTo: jest.fn((query) => query),
+      sanitizeOutput: jest.fn((data) => data),
+    };
+    const findPage = jest.fn().mockResolvedValue({ results: [], pagination: {} });
+
+    const services: Record<string, unknown> = {
+      upload: { findPage },
+      file: { signFileUrls: jest.fn((file) => file) },
+    };
+
+    mockGetService.mockImplementation(
+      (serviceName: string) => services[serviceName] as ReturnType<typeof getService>
+    );
+    global.strapi = {
+      admin: {
+        services: { permission: { createPermissionsManager: jest.fn().mockReturnValue(pm) } },
+      },
+      features: { future: { isEnabled: () => false } },
+    } as unknown as typeof global.strapi;
+
+    await adminFileController.find({
+      state: { userAbility: {} },
+      query: { page: '1', plugins: { spaces: { space: 'france' } } },
+    } as unknown as Context);
+
+    expect(pm.validateQuery).toHaveBeenCalledWith({ page: '1' });
+    expect(findPage).toHaveBeenCalledWith({ page: '1', populate: { folder: true } });
+  });
+});
+
 describe('Admin File Controller - generateAIMetadata', () => {
   let ctx: Partial<Context>;
   let pm: { isAllowed: boolean };
