@@ -299,7 +299,8 @@ const develop = async ({
           generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
           generatingTsSpinner.succeed();
         } catch (err: unknown) {
-          // A type generation failure is reported, but the app still starts with the previous types
+          // A type generation failure is reported, and develop goes on to the next step.
+          // The type files can be stale, or partly updated when a save failed midway.
           timer.end('generatingTS');
           generatingTsSpinner.fail();
           logger.error(err instanceof Error ? err.message : String(err));

@@ -69,8 +69,22 @@ export const format = async (content: string): Promise<string> => {
   return prettier.format(content, config);
 };
 
-export const getErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+/**
+ * Read the message of a thrown value. Prettier plugins can throw anything, not only an Error, so a
+ * thrown object with a string `message` keeps its message.
+ */
+export const getErrorMessage = (error: unknown): string => {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+
+  return String(error);
+};
 
 /**
  * Format the given definitions, or return them unformatted when formatting throws (for example

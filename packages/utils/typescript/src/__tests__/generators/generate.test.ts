@@ -100,12 +100,22 @@ describe('generate', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  test('keeps the message of a non-Error formatting failure', async () => {
+    mockPrettierFormat.mockRejectedValue({ message: 'plugin failed' });
+
+    await generate({ strapi: createStrapi(), pwd, artifacts: { contentTypes: true } });
+
+    expect(warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('plugin failed'));
+  });
+
   test('rejects and writes no file when a generator fails for another reason', async () => {
+    mockPrettierFormat.mockImplementation(async (content: string) => content);
+    // The second generator fails, so the first one has already run: no file may be saved yet
     const strapi = {
-      get contentTypes(): never {
+      contentTypes: createStrapi().contentTypes,
+      get components(): never {
         throw new Error('invalid schema');
       },
-      components: {},
     };
 
     await expect(
@@ -115,7 +125,7 @@ describe('generate', () => {
         logger: { silent: true },
         artifacts: { contentTypes: true, components: true },
       })
-    ).rejects.toThrow(/contentTypes.*invalid schema/);
+    ).rejects.toThrow(/components.*invalid schema/);
 
     expect(await fse.pathExists(generatedFile('contentTypes.d.ts'))).toBe(false);
     expect(await fse.pathExists(generatedFile('components.d.ts'))).toBe(false);
