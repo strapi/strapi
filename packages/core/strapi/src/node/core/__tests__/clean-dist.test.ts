@@ -135,6 +135,63 @@ describe('cleanupDistDirectory', () => {
     expect(await listDir(appDir)).toEqual(expect.arrayContaining(['src', 'package.json']));
   });
 
+  test.each([
+    ['a symlink to the app dir', '.'],
+    ['a symlink to a parent of the app dir', '..'],
+  ])('refuses to clean %s and keeps the sources', async (_, target) => {
+    const { logger } = createLogger();
+    const linkedDistDir = path.join(rootDir, 'linked-dist');
+    await fs.symlink(path.resolve(appDir, target), linkedDistDir);
+    const appContentBefore = await listDir(appDir);
+
+    const result = await cleanupDistDirectory({
+      appDir,
+      distDir: linkedDistDir,
+      logger,
+      timer: getTimer(),
+    });
+
+    expect(result).toEqual({ status: 'refused' });
+    expect(logger.spinner).not.toHaveBeenCalled();
+    expect(await listDir(appDir)).toEqual(appContentBefore);
+  });
+
+  test('refuses to clean a symlink inside the app dir that points to a parent of the app dir', async () => {
+    const { logger } = createLogger();
+    const linkedDistDir = path.join(appDir, 'linked-dist');
+    await fs.symlink(rootDir, linkedDistDir);
+
+    const result = await cleanupDistDirectory({
+      appDir,
+      distDir: linkedDistDir,
+      logger,
+      timer: getTimer(),
+    });
+
+    expect(result).toEqual({ status: 'refused' });
+    expect(await listDir(appDir)).toEqual(expect.arrayContaining(['src', 'package.json']));
+  });
+
+  test('refuses to clean the app dir spelled in another case on a case-insensitive file system', async () => {
+    const { logger } = createLogger();
+    const otherCaseAppDir = path.join(rootDir, 'APP');
+    // On a case-sensitive file system, that dir does not exist, so there is nothing to clean
+    const isCaseInsensitive = await fs
+      .access(otherCaseAppDir)
+      .then(() => true)
+      .catch(() => false);
+
+    const result = await cleanupDistDirectory({
+      appDir,
+      distDir: otherCaseAppDir,
+      logger,
+      timer: getTimer(),
+    });
+
+    expect(result).toEqual({ status: isCaseInsensitive === true ? 'refused' : 'skipped' });
+    expect(await listDir(appDir)).toEqual(expect.arrayContaining(['src', 'package.json']));
+  });
+
   test('cleans a dist dir whose name starts with ".." inside the app dir', async () => {
     const { logger } = createLogger();
     const dotDotDistDir = path.join(appDir, '..dist');

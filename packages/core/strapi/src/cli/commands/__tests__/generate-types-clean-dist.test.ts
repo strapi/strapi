@@ -61,10 +61,14 @@ describe('ts:generate-types', () => {
 
   test('fails without compiling when the cleanup fails', async () => {
     mockResolveOutDir.mockResolvedValue('/app/dist');
-    mockCleanup.mockResolvedValue({ status: 'failed', error: new Error('EACCES') });
+    const error = new Error('EACCES');
+    mockCleanup.mockResolvedValue({ status: 'failed', error });
 
     await expect(action({ silent: true })).rejects.toThrow(
-      'Could not clean the dist dir before compiling: Error: EACCES'
+      expect.objectContaining({
+        message: 'Could not clean the dist dir before compiling',
+        cause: error,
+      })
     );
     expect(mockCompileStrapi).not.toHaveBeenCalled();
   });

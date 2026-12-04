@@ -11,10 +11,23 @@ type CleanupDistResult =
   | { status: 'failed'; error: unknown };
 
 /**
- * Whether `distDir` is the app dir or one of its parents. Cleaning such a dir deletes the sources.
+ * The real path on disk: symlinks resolved and, on case-insensitive file systems, the case as stored.
+ * Falls back to the resolved path when it cannot be read.
  */
-const containsAppDir = (distDir: string, appDir: string) => {
-  const relativeAppDir = path.relative(path.resolve(distDir), path.resolve(appDir));
+const toRealPath = async (dir: string) => {
+  try {
+    return await fs.realpath(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+};
+
+/**
+ * Whether `distDir` is the app dir or one of its parents. Cleaning such a dir deletes the sources.
+ * It compares the real paths, so a symlink or a path in another case cannot get past it.
+ */
+const containsAppDir = async (distDir: string, appDir: string) => {
+  const relativeAppDir = path.relative(await toRealPath(distDir), await toRealPath(appDir));
 
   if (relativeAppDir === '') {
     return true;
@@ -61,7 +74,7 @@ const cleanupDistDirectory = async ({
     return { status: 'skipped' };
   }
 
-  if (containsAppDir(distDir, appDir) === true) {
+  if ((await containsAppDir(distDir, appDir)) === true) {
     logger.warn(
       `Not cleaning the dist dir ${distDir}: it is the app dir or one of its parents, cleaning it would delete the sources. Set "outDir" in tsconfig.json to a dir inside the app, for example "dist".`
     );
@@ -82,15 +95,15 @@ const cleanupDistDirectory = async ({
       await fs.rm(path.resolve(distDir, filename), { recursive: true, force: true });
     }
   } catch (err: unknown) {
-    const generatingDuration = timer.end(timerName);
-    cleaningSpinner.text = `Error cleaning dist dir: ${err} (${prettyTime(generatingDuration)})`;
-    cleaningSpinner?.fail();
+    const cleaningDuration = timer.end(timerName);
+    cleaningSpinner.text = `Error cleaning dist dir: ${err} (${prettyTime(cleaningDuration)})`;
+    cleaningSpinner.fail();
     return { status: 'failed', error: err };
   }
 
-  const generatingDuration = timer.end(timerName);
-  cleaningSpinner.text = `Cleaning dist dir (${prettyTime(generatingDuration)})`;
-  cleaningSpinner?.succeed();
+  const cleaningDuration = timer.end(timerName);
+  cleaningSpinner.text = `Cleaning dist dir (${prettyTime(cleaningDuration)})`;
+  cleaningSpinner.succeed();
   return { status: 'cleaned' };
 };
 
