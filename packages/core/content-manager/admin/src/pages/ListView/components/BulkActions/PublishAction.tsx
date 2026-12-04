@@ -5,6 +5,7 @@ import {
   getYupValidationErrors,
   Table,
   useQueryParams,
+  useStrapiApp,
   useTable,
 } from '@strapi/admin/strapi-admin';
 import {
@@ -28,6 +29,8 @@ import { Link, useLocation } from 'react-router-dom';
 import { styled } from 'styled-components';
 import { ValidationError } from 'yup';
 
+import { COLLECTION_TYPES } from '../../../../constants/collections';
+import { HOOKS } from '../../../../constants/hooks';
 import { useDocumentRBAC } from '../../../../features/DocumentRBAC';
 import { useContentTypeSchema } from '../../../../hooks/useContentTypeSchema';
 import { useDocumentActions } from '../../../../hooks/useDocumentActions';
@@ -45,8 +48,20 @@ import { transformDocument } from '../../../EditView/utils/data';
 
 import { ConfirmDialogPublishAll, ConfirmDialogPublishAllProps } from './ConfirmBulkActionDialog';
 
+import type {
+  InjectableBulkPublishHeader,
+  InjectBulkPublishColumnsArgs,
+} from '../../../../constants/hooks';
 import type { BulkActionComponent } from '../../../../content-manager';
 import type { Document } from '../../../../hooks/useDocument';
+import type { ListCellMeta } from '../../../../hooks/useDocumentLayout';
+import type { UID } from '@strapi/types';
+
+const EMPTY_ROWS_TO_DISPLAY: NonNullable<SelectedEntriesTableContentProps['rowsToDisplay']> = [];
+const EMPTY_ENTRIES_TO_PUBLISH: NonNullable<SelectedEntriesTableContentProps['entriesToPublish']> =
+  [];
+const EMPTY_VALIDATION_ERRORS: NonNullable<SelectedEntriesTableContentProps['validationErrors']> =
+  {};
 
 type ContentManagerQueryPlugins = {
   i18n?: {
@@ -194,23 +209,31 @@ interface SelectedEntriesTableContentProps {
   rowsToDisplay?: TableRow[];
   entriesToPublish?: TableRow['documentId'][];
   validationErrors: Record<string, EntryValidationTextProps['validationErrors']>;
+  model: UID.ContentType;
 }
+
+type BulkPublishTableHeader = Omit<InjectableBulkPublishHeader, 'label'> & { label: string };
 
 const TABLE_HEADERS = [
   { name: 'documentId', label: 'documentId' },
   { name: 'name', label: 'name' },
   { name: 'status', label: 'status' },
   { name: 'publicationStatus', label: 'Publication status' },
-];
+] satisfies InjectableBulkPublishHeader[];
 
-const SelectedEntriesTableContent = ({
-  isPublishing,
-  rowsToDisplay = [],
-  entriesToPublish = [],
-  validationErrors = {},
-}: SelectedEntriesTableContentProps) => {
-  const { pathname } = useLocation();
+/**
+ * The edit button column has no header cell, but the table counts it in its columns
+ * (`aria-colcount`, keyboard navigation)
+ */
+const EDIT_COLUMN: BulkPublishTableHeader = { name: '__bulkPublishEdit', label: '' };
+
+/**
+ * Runs `INJECT_COLUMN_IN_BULK_PUBLISH_TABLE`. Like `INJECT_COLUMN_IN_TABLE`, it trusts what the
+ * plugins return.
+ */
+const useBulkPublishHeaders = (model: UID.ContentType): BulkPublishTableHeader[] => {
   const { formatMessage } = useIntl();
+  const runHookWaterfall = useStrapiApp('useBulkPublishHeaders', (state) => state.runHookWaterfall);
 
   const {
     list: {
@@ -221,50 +244,103 @@ const SelectedEntriesTableContent = ({
   const shouldDisplayMainField =
     mainField != null && mainField !== 'id' && mainField !== 'documentId';
 
+  return React.useMemo(() => {
+    const { displayedHeaders } = runHookWaterfall<InjectBulkPublishColumnsArgs>(
+      HOOKS.INJECT_COLUMN_IN_BULK_PUBLISH_TABLE,
+      {
+        // Copies, so a plugin that edits a core header in place does not change later modals
+        displayedHeaders: TABLE_HEADERS.filter(
+          (head) => head.name !== 'name' || shouldDisplayMainField
+        ).map((header) => ({ ...header })),
+        model,
+      }
+    );
+
+    return [
+      ...displayedHeaders.map((header) => ({
+        ...header,
+        label: typeof header.label === 'string' ? header.label : formatMessage(header.label),
+      })),
+      EDIT_COLUMN,
+    ];
+  }, [runHookWaterfall, shouldDisplayMainField, model, formatMessage]);
+};
+
+const SelectedEntriesTableContent = ({
+  isPublishing,
+  rowsToDisplay = EMPTY_ROWS_TO_DISPLAY,
+  entriesToPublish = EMPTY_ENTRIES_TO_PUBLISH,
+  validationErrors = EMPTY_VALIDATION_ERRORS,
+  model,
+}: SelectedEntriesTableContentProps) => {
+  const { pathname } = useLocation();
+  const { formatMessage } = useIntl();
+  const tableHeaders = useTable(
+    'SelectedEntriesTableContent',
+    (state) => state.headers
+  ) as BulkPublishTableHeader[];
+  const headers = tableHeaders.filter(({ name }) => name !== EDIT_COLUMN.name);
+  const meta = React.useMemo<ListCellMeta>(
+    () => ({ collectionType: COLLECTION_TYPES, model }),
+    [model]
+  );
+
+  const {
+    list: {
+      settings: { mainField },
+    },
+  } = useDocLayout();
+
+  const renderCoreCell = (name: string, row: TableRow) => {
+    switch (name) {
+      case 'documentId':
+        return <Typography>{row.documentId}</Typography>;
+      case 'name':
+        return <Typography>{row[mainField as keyof TableRow]}</Typography>;
+      case 'status':
+        return <DocumentStatus status={row.status} maxWidth={'min-content'} />;
+      case 'publicationStatus':
+        return isPublishing && entriesToPublish.includes(row.documentId) ? (
+          <Flex gap={2}>
+            <Typography>
+              {formatMessage({
+                id: 'content-manager.success.record.publishing',
+                defaultMessage: 'Publishing...',
+              })}
+            </Typography>
+            <Loader small />
+          </Flex>
+        ) : (
+          <EntryValidationText
+            validationErrors={validationErrors[row.documentId]}
+            status={row.status}
+          />
+        );
+      default:
+        return null;
+    }
+  };
+
   return (
     <Table.Content>
       <Table.Head>
         <Table.HeaderCheckboxCell />
-        {TABLE_HEADERS.filter((head) => head.name !== 'name' || shouldDisplayMainField).map(
-          (head) => (
-            <Table.HeaderCell key={head.name} {...head} />
-          )
-        )}
+        {headers.map(({ name, label }) => (
+          <Table.HeaderCell key={name} name={name} label={label} />
+        ))}
       </Table.Head>
       <Table.Loading />
       <Table.Body>
         {rowsToDisplay.map((row) => (
           <Table.Row key={row.id}>
             <Table.CheckboxCell id={row.id} />
-            <Table.Cell>
-              <Typography>{row.documentId}</Typography>
-            </Table.Cell>
-            {shouldDisplayMainField && (
-              <Table.Cell>
-                <Typography>{row[mainField as keyof TableRow]}</Typography>
+            {headers.map((header) => (
+              <Table.Cell key={header.name}>
+                {typeof header.cellFormatter === 'function'
+                  ? header.cellFormatter(row, header, meta)
+                  : renderCoreCell(header.name, row)}
               </Table.Cell>
-            )}
-            <Table.Cell>
-              <DocumentStatus status={row.status} maxWidth={'min-content'} />
-            </Table.Cell>
-            <Table.Cell>
-              {isPublishing && entriesToPublish.includes(row.documentId) ? (
-                <Flex gap={2}>
-                  <Typography>
-                    {formatMessage({
-                      id: 'content-manager.success.record.publishing',
-                      defaultMessage: 'Publishing...',
-                    })}
-                  </Typography>
-                  <Loader small />
-                </Flex>
-              ) : (
-                <EntryValidationText
-                  validationErrors={validationErrors[row.documentId]}
-                  status={row.status}
-                />
-              )}
-            </Table.Cell>
+            ))}
             <Table.Cell>
               <Flex>
                 <IconButton
@@ -516,11 +592,16 @@ const SelectedEntriesModalContent = ({
 
     const res = await bulkPublishAction({ model: model, documentIds: entriesToPublish, params });
     if (!('error' in res)) {
-      const unpublishedEntries = rows.filter((row) => {
-        return !entriesToPublish.includes(row.documentId);
-      });
-      // Keep selection of the entries in list view that were not published
-      setListViewSelectedDocuments(unpublishedEntries);
+      const unpublishedIds = new Set(
+        rows
+          .filter((row) => !entriesToPublish.includes(row.documentId))
+          .map(({ documentId }) => documentId)
+      );
+      // Keep selection of the entries in list view that were not published. Select the list
+      // view rows, not the documents fetched for validation, as the list selection holds list rows.
+      setListViewSelectedDocuments(
+        listViewSelectedEntries.filter(({ documentId }) => unpublishedIds.has(documentId))
+      );
     }
   };
 
@@ -541,6 +622,8 @@ const SelectedEntriesModalContent = ({
             rowsToDisplay={rows}
             entriesToPublish={entriesToPublish}
             validationErrors={validationErrors}
+            // The list view's model, from the URL
+            model={model as UID.ContentType}
           />
         </Box>
       </Modal.Body>
@@ -580,6 +663,31 @@ const SelectedEntriesModalContent = ({
 };
 
 /* -------------------------------------------------------------------------------------------------
+ * BulkPublishTableRoot
+ * -----------------------------------------------------------------------------------------------*/
+
+interface BulkPublishTableRootProps {
+  children: React.ReactNode;
+  documents: TableRow[];
+  /** The list view's model, from the URL */
+  model: UID.ContentType;
+}
+
+/**
+ * The table of the modal, with the columns plugins add. `SelectedEntriesTableContent` reads them
+ * from the table, so its column count includes them.
+ */
+const BulkPublishTableRoot = ({ children, documents, model }: BulkPublishTableRootProps) => {
+  const headers = useBulkPublishHeaders(model);
+
+  return (
+    <Table.Root rows={documents} defaultSelectedRows={documents} headers={headers}>
+      {children}
+    </Table.Root>
+  );
+};
+
+/* -------------------------------------------------------------------------------------------------
  * PublishAction
  * -----------------------------------------------------------------------------------------------*/
 
@@ -610,7 +718,7 @@ const PublishAction: BulkActionComponent = ({ documents, model }) => {
       }),
       content: ({ onClose }) => {
         return (
-          <Table.Root rows={documents} defaultSelectedRows={documents} headers={TABLE_HEADERS}>
+          <BulkPublishTableRoot documents={documents} model={model as UID.ContentType}>
             <SelectedEntriesModalContent
               listViewSelectedEntries={documents}
               toggleModal={() => {
@@ -620,7 +728,7 @@ const PublishAction: BulkActionComponent = ({ documents, model }) => {
               setListViewSelectedDocuments={setListViewSelectedDocuments}
               model={model}
             />
-          </Table.Root>
+          </BulkPublishTableRoot>
         );
       },
       onClose: () => {
@@ -630,4 +738,4 @@ const PublishAction: BulkActionComponent = ({ documents, model }) => {
   };
 };
 
-export { PublishAction, SelectedEntriesModalContent };
+export { BulkPublishTableRoot, PublishAction, SelectedEntriesModalContent };

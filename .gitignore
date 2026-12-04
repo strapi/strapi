@@ -49,6 +49,7 @@ $RECYCLE.BIN/
 *.exe
 # Deliberate e2e fixture for the upload MIME-denylist test — not a build artifact.
 !tests/e2e/data/uploads/blocked-file.exe
+!tests-next/ui/fixtures/uploads/*.exe
 *.o
 *.seed
 *.so
@@ -100,7 +101,6 @@ package-lock.json
 ############################
 # Ignore real env files anywhere; tracked templates use other names (e.g. `.env.example`).
 **/.env
-!tests/cli/data/*.tar.gz
 
 ############################
 # Tests
@@ -154,7 +154,7 @@ npm-debug.log
 # Playwright
 ############################
 playwright-report
-tests/e2e/playwright-storage-state.json
+tests/e2e/playwright-storage-state*.json
 test-results
 
 ############################

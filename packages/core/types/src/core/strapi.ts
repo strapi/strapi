@@ -43,25 +43,72 @@ export interface Strapi extends Container {
   admin: Core.Module;
   isLoaded: boolean;
   db: Database;
-  app: any;
+  /** The application's `src/index` module, once the loader has read it. */
+  app?: AppModule;
   EE?: boolean;
   ai: Modules.AI.AiNamespace;
   ee: {
     seats: number | null | undefined;
     type: string | null | undefined;
+    expireAt?: string | null | undefined;
     isEE: boolean;
     isTrial: boolean;
     subscriptionId?: string | null | undefined;
     planPriceId?: string | null | undefined;
+    licenseStatus: 'none' | 'active' | 'expired' | 'unknown';
+    // ISO date string from the license registry (a timestamp is also accepted)
+    renewalDate: string | number | null;
+    planFeatureCatalog: string[];
+    retainedLicense: {
+      features?: Array<
+        { name: string; options?: Record<string, unknown>; [key: string]: unknown } | string
+      >;
+      expireAt?: string;
+      seats?: number;
+      type?: string;
+      isTrial?: boolean;
+      subscriptionId?: string;
+      planPriceId?: string;
+      renewalDate?: string | number;
+    } | null;
     getTrialEndDate: ({
       strapi,
     }: {
       strapi: Core.Strapi;
     }) => Promise<{ trialEndsAt: string } | null>;
+    /** Active admin users across all instances, or `null` when missing or older than 48 hours. */
+    getAdminUsersAcrossInstances: ({ strapi }: { strapi: Core.Strapi }) => Promise<{
+      activeUsers: number;
+      contractedUsers: number | null;
+      updatedAt: string;
+    } | null>;
     features: {
       isEnabled: (feature: string) => boolean;
       list: () => { name: string; [key: string]: any }[];
       get: (feature: string) => string | { name: string; [key: string]: any } | undefined;
+    };
+    entitlements: {
+      register: (input: {
+        feature: string;
+        limits: Array<{
+          key: string;
+          unit?: 'days' | 'count';
+          // Handed the feature as the license lists it (live, or a lapsed license's retained
+          // snapshot); returns the limit the feature enforces.
+          get: (
+            feature?:
+              string | { name: string; options?: Record<string, unknown>; [key: string]: unknown }
+          ) => unknown;
+        }>;
+      }) => void;
+      list: () => Array<{
+        feature: string;
+        limits: Array<{ key: string; unit?: 'days' | 'count'; value: number | null }>;
+      }>;
+      listRetained: () => Array<{
+        feature: string;
+        limits: Array<{ key: string; unit?: 'days' | 'count'; value: number | null }>;
+      }>;
     };
   };
   features: Modules.Features.FeaturesService;
@@ -103,6 +150,32 @@ export interface Strapi extends Container {
   start(): Promise<Strapi>;
   destroy(): Promise<void>;
   sendStartupTelemetry(): void;
+  // Keep this shape in sync with `detectCustomizations` in
+  // @strapi/core (packages/core/core/src/utils/detect-customizations.ts).
+  getCustomizations: () => {
+    apis: Array<{
+      uid: string;
+      customController: boolean;
+      customService: boolean;
+      customRoutes: boolean;
+    }>;
+    // Every registered controller (api::, plugin::, admin::)
+    controllers: Array<{ uid: string; custom: boolean }>;
+    // Plugins overridden through src/extensions
+    extendedPlugins: string[];
+    // customControllers spans every namespace; the other two are per api
+    counts: { customControllers: number; customServices: number; customRoutes: number };
+    srcIndex: {
+      present: boolean;
+      registerDefined: boolean;
+      registerNonEmpty: boolean;
+      bootstrapDefined: boolean;
+      bootstrapNonEmpty: boolean;
+      destroyDefined: boolean;
+      destroyNonEmpty: boolean;
+      beyondTemplate: boolean;
+    };
+  };
   openAdmin({ isInitialized }: { isInitialized: boolean }): void;
   postListen(): Promise<void>;
   listen(): Promise<void>;
@@ -119,12 +192,36 @@ export interface Strapi extends Container {
     : TSchemaUID extends UID.Component
       ? Schema.Component<TSchemaUID>
       : never;
+  /**
+   * @deprecated Use {@link Database.query | strapi.db.query} instead, or the Document Service (`strapi.documents`) for most content operations. Will be removed in the next major version.
+   */
   query(uid: UID.Schema): ReturnType<Database['query']>;
+}
+
+/**
+ * A lifecycle of the application's `src/index` module. Strapi calls it detached from the module,
+ * so `this` is `void`: `this.*` inside a lifecycle is a type error.
+ */
+export type AppLifecycle = (
+  this: void,
+  { strapi }: { strapi: Strapi }
+) => Promise<unknown> | unknown;
+
+/** The application's `src/index` module, as `loaders/src-index.ts` in `@strapi/core` validates it. */
+export interface AppModule {
+  register?: AppLifecycle;
+  bootstrap?: AppLifecycle;
+  destroy?: AppLifecycle;
 }
 
 export interface Reloader {
   isReloading: boolean;
   isWatching: boolean;
+  /**
+   * Turns file watching back on without skipping the next reload.
+   * Setting `isWatching` from `false` to `true` skips the next `reload()` call instead.
+   */
+  resumeWatching(): void;
   (): void;
 }
 

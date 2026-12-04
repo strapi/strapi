@@ -8,9 +8,11 @@ import type { StrapiApp } from '../StrapiApp';
  * StrapiApp
  * -----------------------------------------------------------------------------------------------*/
 interface StrapiAppContextValue
-  extends Pick<
+  extends
+    Pick<
       StrapiApp,
       | 'customFields'
+      | 'formFields'
       | 'getPlugin'
       | 'getAdminInjectedComponents'
       | 'plugins'

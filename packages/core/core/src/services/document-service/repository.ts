@@ -1,4 +1,4 @@
-import { omit, assoc, curry, isEmpty, pick } from 'lodash/fp';
+import { curry, isEmpty, omit, pick } from 'lodash';
 
 import {
   async,
@@ -9,7 +9,7 @@ import {
 } from '@strapi/utils';
 
 import type { UID, Modules } from '@strapi/types';
-import { wrapInTransaction, type RepositoryFactoryMethod } from './common';
+import { wrapInTransaction, wrapWriteInTransaction, type RepositoryFactoryMethod } from './common';
 import * as DP from './draft-and-publish';
 import * as i18n from './internationalization';
 import { copyNonLocalizedFields } from './internationalization';
@@ -25,10 +25,16 @@ import { createEventManager } from './events';
 import * as unidirectionalRelations from './utils/unidirectional-relations';
 import * as bidirectionalRelations from './utils/bidirectional-relations';
 import * as selfReferentialRelations from './utils/self-referential-relations';
+import * as inverseMorphRelations from './utils/inverse-morph-relations';
 import entityValidator from '../entity-validator';
 import { addFirstPublishedAtToDraft, filterDataFirstPublishedAt } from './first-published-at';
 import { runParallelWithOrderedErrors } from './utils/ordered-parallel';
-import { copyCloneRelationRows, prepareCloneData } from './utils/clone-relations';
+import { createStrapiUnavailableError, isStrapiUnavailableError } from './middlewares/errors';
+import {
+  applyDeferredCloneRelationCopies,
+  applyPostCloneRelationUpdates,
+  prepareCloneData,
+} from './utils/clone-relations';
 
 const { validators } = validate;
 
@@ -52,11 +58,28 @@ const assertDocumentIdProvided = (documentId: unknown, action: string) => {
   }
 };
 
+/**
+ * Reads the content type from `global.strapi`. A repository is created on the first
+ * `strapi.documents(uid)` call for a uid, before any document middleware runs, so this call
+ * explains a missing Strapi itself.
+ */
+const getContentType = (uid: UID.ContentType) => {
+  try {
+    return strapi.contentType(uid);
+  } catch (error) {
+    if (isStrapiUnavailableError(error) === true) {
+      throw createStrapiUnavailableError(`strapi.documents('${uid}')`, error);
+    }
+
+    throw error;
+  }
+};
+
 export const createContentTypeRepository: RepositoryFactoryMethod = (
   uid,
   validator = entityValidator
 ) => {
-  const contentType = strapi.contentType(uid);
+  const contentType = getContentType(uid);
   const hasDraftAndPublish = contentTypesUtils.hasDraftAndPublish(contentType);
 
   // Define the validations that should be performed
@@ -65,7 +88,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
   const filtersValidations = ['nonAttributesOperators', 'dynamicZones', 'morphRelations'];
   const populateValidations = {
     sort: sortValidations,
-    field: fieldValidations,
+    fields: fieldValidations,
     filters: filtersValidations,
     populate: ['nonAttributesOperators'],
   };
@@ -229,7 +252,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     });
     const withCount = parseWithCount(params.withCount);
 
-    const result = { ...omit(PAGINATION_KEYS, params) };
+    const result = { ...omit(params, PAGINATION_KEYS) };
     if (page !== undefined) result.page = page;
     if (pageSize !== undefined) result.pageSize = pageSize;
     if (start !== undefined) result.start = start;
@@ -251,7 +274,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       return params;
     }
 
-    return pick(ALLOWED_DOCUMENT_ROOT_PARAM_KEYS as unknown as string[], params) as Record<
+    return pick(params, ALLOWED_DOCUMENT_ROOT_PARAM_KEYS as unknown as string[]) as Record<
       string,
       unknown
     >;
@@ -337,7 +360,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       transformParamsToQuery(uid)
     )(params || {});
 
-    return strapi.db.query(uid).findMany(query);
+    return await strapi.db.query(uid).findMany(query);
   }
 
   async function findFirst(params = {} as any) {
@@ -352,7 +375,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       transformParamsToQuery(uid)
     )(params);
 
-    return strapi.db.query(uid).findOne(query);
+    return await strapi.db.query(uid).findOne(query);
   }
 
   // TODO: do we really want to add filters on the findOne now that we have findFirst ?
@@ -368,10 +391,10 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       i18n.localeToLookup(contentType),
       transformParamsDocumentId(uid),
       transformParamsToQuery(uid),
-      (query) => assoc('where', { ...query.where, documentId }, query)
+      (query) => ({ ...query, where: { ...query.where, documentId } })
     )(params);
 
-    return strapi.db.query(uid).findOne(query);
+    return await strapi.db.query(uid).findOne(query);
   }
 
   async function deleteDocument(opts = {} as any) {
@@ -379,29 +402,32 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
 
     const lookupQuery = await async.pipe(
       validateParams,
-      omit('status'),
+      (value) => omit(value, 'status'),
       i18n.defaultLocale(contentType),
       i18n.multiLocaleToLookup(contentType),
       transformParamsToQuery(uid),
-      (query) => assoc('where', { ...query.where, documentId }, query)
+      (query) => ({ ...query, where: { ...query.where, documentId } })
     )(params);
 
     const selectionQuery = await async.pipe(
       validateParams,
-      omit('status'),
+      (value) => omit(value, 'status'),
       pickSelectionParams,
       transformParamsToQuery(uid)
     )(params);
 
     if (hasDraftAndPublish && params.status === 'draft') {
-      throw new Error('Cannot delete a draft document');
+      throw new errors.ValidationError('Cannot delete only the draft of a document.');
     }
 
     const entriesToDelete = await strapi.db.query(uid).findMany(lookupQuery);
 
-    const deletedEntries = await async.map(entriesToDelete, (entryToDelete: any) =>
-      entries.delete(entryToDelete.id, selectionQuery)
-    );
+    // Each delete loads and removes components, so they cannot share this
+    // transaction's connection concurrently.
+    const deletedEntries = [];
+    for (const entryToDelete of entriesToDelete) {
+      deletedEntries.push(await entries.delete(entryToDelete.id, selectionQuery));
+    }
 
     entriesToDelete.forEach(emitEvent('entry.delete'));
 
@@ -425,7 +451,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     emitEvent('entry.create', doc);
 
     if (hasDraftAndPublish && params.status === 'published') {
-      return publish({
+      return await publish({
         ...params,
         documentId: doc.documentId,
       }).then((doc) => doc.entries[0]);
@@ -462,35 +488,69 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       entriesToClone,
       async (entryToClone: Record<string, unknown>) => {
         const sourceEntryId = entryToClone.id as number;
-        const originalData = omit(['id', 'createdAt', 'updatedAt'], entryToClone) as Record<
+        const originalData = omit(entryToClone, ['id', 'createdAt', 'updatedAt']) as Record<
           string,
           unknown
         >;
-        const { data, relationsToCopy } = await prepareCloneData(
+        const { data, deferredCopies, postCloneUpdates } = await prepareCloneData(
           originalData,
           queryParams.data,
           contentType,
           (modelUid) => strapi.getModel(modelUid as UID.Schema)
         );
-        const dataWithDocumentId = assoc('documentId', newDocumentId, data);
+        const dataWithDocumentId = { ...data, documentId: newDocumentId };
         const doc = await entries.create({
           ...queryParams,
           data: dataWithDocumentId,
           status: 'draft',
         });
 
-        await copyCloneRelationRows(strapi, uid, sourceEntryId, doc.id, relationsToCopy);
-
-        if (relationsToCopy.length === 0) {
-          return doc;
-        }
+        const needsRelationFollowUp = deferredCopies.length > 0 || postCloneUpdates.length > 0;
 
         const selectionQuery = transformParamsToQuery(
           uid,
           pickSelectionParams({ ...queryParams, status: 'draft' }) as any
         );
 
-        return strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: doc.id } });
+        const clonedEntry = needsRelationFollowUp
+          ? await strapi.db.query(uid).findOne({
+              ...selectionQuery,
+              where: { id: doc.id },
+              populate: getDeepPopulate(uid, { relationalFields: ['id'] }),
+            })
+          : doc;
+
+        if (clonedEntry) {
+          await applyDeferredCloneRelationCopies(
+            strapi,
+            uid,
+            sourceEntryId,
+            doc.id,
+            originalData,
+            clonedEntry as Record<string, unknown>,
+            deferredCopies
+          );
+
+          await applyPostCloneRelationUpdates(
+            strapi,
+            uid,
+            sourceEntryId,
+            doc.id,
+            {
+              ...(clonedEntry as Record<string, unknown>),
+              documentId: doc.documentId,
+              locale: entryToClone.locale ?? queryParams.locale ?? queryParams.data?.locale,
+            },
+            originalData,
+            postCloneUpdates
+          );
+        }
+
+        if (!needsRelationFollowUp) {
+          return doc;
+        }
+
+        return await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: doc.id } });
       }
     );
 
@@ -536,10 +596,15 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         .findOne({ where: { documentId } });
 
       if (documentExists) {
-        const mergedData = await copyNonLocalizedFields(contentType, documentId, {
-          ...queryParams.data,
+        const mergedData = await copyNonLocalizedFields(
+          contentType,
           documentId,
-        });
+          {
+            ...queryParams.data,
+            documentId,
+          },
+          { status: 'draft', strategy: 'fill' }
+        );
 
         updatedDraft = await entries.create({
           ...queryParams,
@@ -550,7 +615,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     }
 
     if (hasDraftAndPublish && updatedDraft && params.status === 'published') {
-      return publish({
+      return await publish({
         ...params,
         documentId,
       }).then((doc) => doc.entries[0]);
@@ -570,7 +635,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       transformParamsToQuery(uid)
     )(params);
 
-    return strapi.db.query(uid).count(query);
+    return await strapi.db.query(uid).count(query);
   }
 
   async function publish(opts = {} as any) {
@@ -583,25 +648,34 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       i18n.multiLocaleToLookup(contentType)
     )(params);
 
-    const [draftsToPublish, oldPublishedVersions] = await Promise.all([
-      strapi.db.query(uid).findMany({
-        where: {
-          ...queryParams?.lookup,
-          documentId,
-          publishedAt: null, // Ignore lookup
-        },
-        // Populate relations, media, compos and dz
-        populate: getDeepPopulate(uid, { relationalFields: ['documentId', 'locale'] }),
-      }),
-      strapi.db.query(uid).findMany({
-        where: {
-          ...queryParams?.lookup,
-          documentId,
-          publishedAt: { $ne: null },
-        },
-        select: ['id', 'locale'],
-      }),
-    ]);
+    // Deep populate issues its own queries. Run these lookups one after another
+    // so they stay on this transaction's single connection.
+    const draftsToPublish = await strapi.db.query(uid).findMany({
+      where: {
+        ...queryParams?.lookup,
+        documentId,
+        publishedAt: null, // Ignore lookup
+      },
+      // Populate relations, media, compos and dz
+      populate: getDeepPopulate(uid, { relationalFields: ['documentId', 'locale'] }),
+    });
+    const oldPublishedVersions = await strapi.db.query(uid).findMany({
+      where: {
+        ...queryParams?.lookup,
+        documentId,
+        publishedAt: { $ne: null },
+      },
+      select: ['id', 'locale'],
+    });
+    // All published locales of this document (not scoped to the publish lookup).
+    // Used so a first publish of FR can inherit EN published shared fields.
+    const publishedVersions = await strapi.db.query(uid).findMany({
+      where: {
+        documentId,
+        publishedAt: { $ne: null },
+      },
+      select: ['locale'],
+    });
 
     // Load any unidirectional relation targetting the old published entries
     const relationsToSync = await unidirectionalRelations.load(
@@ -611,7 +685,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         oldVersions: oldPublishedVersions,
       },
       {
-        shouldPropagateRelation: components.createComponentRelationFilter(),
+        filterRelationsToPropagate: components.createComponentRelationFilter(),
       }
     );
 
@@ -626,18 +700,62 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       'published'
     );
 
-    // Delete old published versions
-    await async.map(oldPublishedVersions, (entry: any) => entries.delete(entry.id));
+    // Links the old published versions own through an inverse morphOne / morphMany of a
+    // morphToOne. Deleting these versions below clears them, so they are re-pointed to the new
+    // published versions once created.
+    const inverseMorphLinks = await inverseMorphRelations.load(
+      uid,
+      oldPublishedVersions.map((entry: any) => entry.id)
+    );
+
+    // Delete old published versions. Each delete loads and removes components,
+    // so they cannot share this transaction's connection concurrently.
+    for (const entry of oldPublishedVersions) {
+      await entries.delete(entry.id);
+    }
 
     // Add firstPublishedAt to draft if it doesn't exist
-    const updatedDraft = await async.map(draftsToPublish, (draft: any) =>
-      addFirstPublishedAtToDraft(draft, entries.update, contentType)
+    const updatedDraft: any[] = [];
+    for (const draft of draftsToPublish) {
+      updatedDraft.push(await addFirstPublishedAtToDraft(draft, entries.update, contentType));
+    }
+
+    // First publish of a locale must inherit shared fields from an existing
+    // published sibling. Copying the draft would publish unpublished shared
+    // edits and i18n sync would then overwrite every published locale.
+    const publishedLocales = new Set(
+      (publishedVersions as Array<{ locale?: string }>).map((entry) => entry.locale)
+    );
+    // Republishing a locale in the same call publishes its draft shared values,
+    // and its old published row (an inheritance source) was deleted above.
+    const republishesALocale = updatedDraft.some((draft: any) =>
+      publishedLocales.has(draft.locale)
     );
 
-    // Transform draft entry data and create published versions
-    const publishedEntries = await async.map(updatedDraft, (draft: any) =>
-      entries.publish(draft, queryParams)
-    );
+    // Transform draft entry data and create published versions. One at a time:
+    // each publish loads components on this transaction's connection.
+    const publishedEntries: any[] = [];
+    for (const draft of updatedDraft) {
+      const isFirstPublishForLocale = !publishedLocales.has(draft.locale);
+      const hasPublishedSibling = [...publishedLocales].some((locale) => locale !== draft.locale);
+
+      let entryToPublish = draft;
+      if (
+        hasDraftAndPublish &&
+        isFirstPublishForLocale &&
+        hasPublishedSibling &&
+        !republishesALocale
+      ) {
+        entryToPublish = await copyNonLocalizedFields(contentType, documentId, draft, {
+          status: 'published',
+          strategy: 'replace',
+        });
+      }
+
+      publishedEntries.push(await entries.publish(entryToPublish, queryParams));
+    }
+
+    await inverseMorphRelations.sync(uid, documentId, oldPublishedVersions, inverseMorphLinks);
 
     // Sync unidirectional relations with the new published entries
     await unidirectionalRelations.sync(
@@ -659,9 +777,28 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       selfRelationsToSync
     );
 
-    publishedEntries.forEach(emitEvent('entry.publish'));
+    // The published entries were read back on create (with the caller's fields and populate),
+    // before the re-point above: read them again so the response lists the links they own
+    let entriesToReturn: any[] = publishedEntries;
 
-    return { documentId, entries: publishedEntries };
+    if (inverseMorphLinks.length > 0) {
+      const selectionQuery = transformParamsToQuery(
+        uid,
+        pickSelectionParams({ ...queryParams, status: 'published' }) as any
+      );
+
+      // One at a time: a populate issues its own queries on this transaction's connection
+      entriesToReturn = [];
+      for (const entry of publishedEntries) {
+        entriesToReturn.push(
+          await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })
+        );
+      }
+    }
+
+    entriesToReturn.forEach(emitEvent('entry.publish'));
+
+    return { documentId, entries: entriesToReturn };
   }
 
   async function unpublish(opts = {} as any) {
@@ -673,12 +810,14 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       i18n.defaultLocale(contentType),
       i18n.multiLocaleToLookup(contentType),
       transformParamsToQuery(uid),
-      (query) => assoc('where', { ...query.where, documentId, publishedAt: { $ne: null } }, query)
+      (query) => ({ ...query, where: { ...query.where, documentId, publishedAt: { $ne: null } } })
     )(params);
 
-    // Delete all published versions
+    // Delete all published versions. Component cleanup shares this connection.
     const versionsToDelete = await strapi.db.query(uid).findMany(query);
-    await async.map(versionsToDelete, (entry: any) => entries.delete(entry.id));
+    for (const entry of versionsToDelete) {
+      await entries.delete(entry.id);
+    }
 
     versionsToDelete.forEach(emitEvent('entry.unpublish'));
     return { documentId, entries: versionsToDelete };
@@ -694,25 +833,43 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       i18n.multiLocaleToLookup(contentType)
     )(params);
 
-    const [versionsToDraft, oldDrafts] = await Promise.all([
-      strapi.db.query(uid).findMany({
-        where: {
-          ...queryParams?.lookup,
-          documentId,
-          publishedAt: { $ne: null },
-        },
-        // Populate relations, media, compos and dz
-        populate: getDeepPopulate(uid, { relationalFields: ['documentId', 'locale'] }),
-      }),
-      strapi.db.query(uid).findMany({
-        where: {
-          ...queryParams?.lookup,
-          documentId,
-          publishedAt: null,
-        },
-        select: ['id', 'locale'],
-      }),
-    ]);
+    const versionsToDraft = await strapi.db.query(uid).findMany({
+      where: {
+        ...queryParams?.lookup,
+        documentId,
+        publishedAt: { $ne: null },
+      },
+      // Populate relations, media, compos and dz
+      populate: getDeepPopulate(uid, { relationalFields: ['documentId', 'locale'] }),
+    });
+    const drafts = await strapi.db.query(uid).findMany({
+      where: {
+        ...queryParams?.lookup,
+        documentId,
+        publishedAt: null,
+      },
+      select: ['id', 'locale'],
+    });
+
+    // A draft without a published version has nothing to be restored from. Discarding it would
+    // delete the document (or the locale) instead of resetting it, so refuse when no requested
+    // locale has a published version, and keep the draft-only locales of a multi-locale call.
+    const isLocalized = strapi.localization.isLocalizedContentType(contentType);
+
+    if (versionsToDraft.length === 0 && drafts.length > 0) {
+      const message = 'Cannot discard the draft: the document has no published version to restore';
+
+      if (isLocalized === false) {
+        throw new errors.ValidationError(message);
+      }
+
+      const locales: string[] = [...new Set<string>(drafts.map((draft) => draft.locale))].sort();
+      throw new errors.ValidationError(`${message} in ${locales.join(', ')}`, { locales });
+    }
+
+    const publishedLocales = new Set(versionsToDraft.map((entry) => entry.locale));
+    const oldDrafts =
+      isLocalized === true ? drafts.filter((draft) => publishedLocales.has(draft.locale)) : drafts;
 
     // Load any unidirectional relation targeting the old drafts
     const relationsToSync = await unidirectionalRelations.load(
@@ -722,7 +879,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         oldVersions: oldDrafts,
       },
       {
-        shouldPropagateRelation: components.createComponentRelationFilter(),
+        filterRelationsToPropagate: components.createComponentRelationFilter(),
       }
     );
 
@@ -733,13 +890,16 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
 
     const selfRelationsToSync = await selfReferentialRelations.load(uid, versionsToDraft, 'draft');
 
-    // Delete old drafts
-    await async.map(oldDrafts, (entry: any) => entries.delete(entry.id));
+    // Delete old drafts one at a time; component cleanup queries share this connection.
+    for (const entry of oldDrafts) {
+      await entries.delete(entry.id);
+    }
 
     // Transform published entry data and create draft versions
-    const draftEntries = await async.map(versionsToDraft, (entry: any) =>
-      entries.discardDraft(entry, queryParams)
-    );
+    const draftEntries: any[] = [];
+    for (const entry of versionsToDraft) {
+      draftEntries.push(await entries.discardDraft(entry, queryParams));
+    }
 
     // Sync unidirectional relations with the new draft entries
     await unidirectionalRelations.sync(
@@ -766,7 +926,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
   }
 
   async function updateComponents(entry: any, data: any) {
-    return components.updateComponents(uid, entry, data);
+    return await components.updateComponents(uid, entry, data);
   }
 
   function omitComponentData(data: any) {
@@ -777,14 +937,14 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     findMany: wrapInTransaction(findMany),
     findFirst: wrapInTransaction(findFirst),
     findOne: wrapInTransaction(findOne),
-    delete: wrapInTransaction(deleteDocument),
-    create: wrapInTransaction(create),
-    clone: wrapInTransaction(clone),
-    update: wrapInTransaction(update),
+    delete: wrapWriteInTransaction(deleteDocument),
+    create: wrapWriteInTransaction(create),
+    clone: wrapWriteInTransaction(clone),
+    update: wrapWriteInTransaction(update),
     count: wrapInTransaction(count),
-    publish: hasDraftAndPublish ? wrapInTransaction(publish) : (undefined as any),
-    unpublish: hasDraftAndPublish ? wrapInTransaction(unpublish) : (undefined as any),
-    discardDraft: hasDraftAndPublish ? wrapInTransaction(discardDraft) : (undefined as any),
+    publish: hasDraftAndPublish ? wrapWriteInTransaction(publish) : (undefined as any),
+    unpublish: hasDraftAndPublish ? wrapWriteInTransaction(unpublish) : (undefined as any),
+    discardDraft: hasDraftAndPublish ? wrapWriteInTransaction(discardDraft) : (undefined as any),
 
     updateComponents,
     omitComponentData,

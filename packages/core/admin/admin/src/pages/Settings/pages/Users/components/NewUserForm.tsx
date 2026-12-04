@@ -9,13 +9,17 @@ import {
   Typography,
   Breadcrumbs,
   Crumb,
+  VisuallyHidden,
 } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 import * as yup from 'yup';
 
 import { Form, type FormHelpers } from '../../../../../components/Form';
 import { InputRenderer } from '../../../../../components/FormInputs/Renderer';
+import { PluginFormFields } from '../../../../../components/PluginFormFields';
+import { UnsavedChangesModal } from '../../../../../components/UnsavedChangesModal';
 import { useNotification } from '../../../../../features/Notifications';
+import { useStrapiApp } from '../../../../../features/StrapiApp';
 import { useAPIErrorHandler } from '../../../../../hooks/useAPIErrorHandler';
 import { useEnterprise } from '../../../../../hooks/useEnterprise';
 import { useCreateUserMutation } from '../../../../../services/users';
@@ -26,6 +30,7 @@ import { translatedErrors } from '../../../../../utils/translatedErrors';
 import { MagicLinkCE } from './MagicLinkCE';
 import { SelectRoles } from './SelectRoles';
 
+import type { PluginInputValues } from '../../../../../../../shared/contracts/shared';
 import type { Data } from '@strapi/types';
 
 interface ModalFormProps {
@@ -36,9 +41,11 @@ type FormLayout = FormLayoutInputProps[][];
 
 const ModalForm = ({ onToggle }: ModalFormProps) => {
   const [currentStep, setStep] = React.useState<keyof typeof STEPPER>('create');
+  const [createdUserValues, setCreatedUserValues] = React.useState<InitialData>();
   const [registrationToken, setRegistrationToken] = React.useState('');
   const { formatMessage } = useIntl();
   const { toggleNotification } = useNotification();
+  const formFields = useStrapiApp('ModalForm', (state) => state.formFields);
   const {
     _unstableFormatAPIError: formatAPIError,
     _unstableFormatValidationErrors: formatValidationErrors,
@@ -47,9 +54,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
     ROLE_LAYOUT,
     async () =>
       (
-        await import(
-          '../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/ModalForm'
-        )
+        await import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/ModalForm')
       ).ROLE_LAYOUT,
     {
       combine(ceRoles, eeRoles) {
@@ -64,9 +69,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
     FORM_INITIAL_VALUES,
     async () =>
       (
-        await import(
-          '../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/ModalForm'
-        )
+        await import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/ModalForm')
       ).FORM_INITIAL_VALUES,
     {
       combine(ceValues, eeValues) {
@@ -83,9 +86,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
     MagicLinkCE,
     async () =>
       (
-        await import(
-          '../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/MagicLinkEE'
-        )
+        await import('../../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/MagicLinkEE')
       ).MagicLinkEE
   );
 
@@ -108,6 +109,8 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
         setRegistrationToken(res.data.registrationToken);
       }
 
+      // The user now exists, so what the form shows is saved and closing must not warn.
+      setCreatedUserValues(body);
       goNext();
     } else {
       toggleNotification({
@@ -137,9 +140,20 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
   }
 
   return (
-    <Modal.Root defaultOpen onOpenChange={onToggle}>
+    // The list page only mounts this component while the modal is open.
+    <UnsavedChangesModal
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          onToggle();
+        }
+      }}
+    >
       <Modal.Content>
         <Modal.Header>
+          <VisuallyHidden>
+            <Modal.Title>{headerTitle}</Modal.Title>
+          </VisuallyHidden>
           {/**
            * TODO: this is not semantically correct and should be amended.
            */}
@@ -149,9 +163,11 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
         </Modal.Header>
         <Form
           method={currentStep === 'create' ? 'POST' : 'PUT'}
-          initialValues={initialValues ?? {}}
+          initialValues={createdUserValues ?? initialValues ?? {}}
           onSubmit={handleSubmit}
-          validationSchema={FORM_SCHEMA}
+          validationSchema={
+            formFields.replaces('user', 'roles') ? REPLACED_ROLES_SCHEMA : FORM_SCHEMA
+          }
         >
           {({ isSubmitting }) => {
             return (
@@ -204,9 +220,11 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
                       </Typography>
                       <Box paddingTop={4}>
                         <Grid.Root gap={5}>
-                          <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                            <SelectRoles disabled={isDisabled} />
-                          </Grid.Item>
+                          {formFields.replaces('user', 'roles') ? null : (
+                            <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                              <SelectRoles disabled={isDisabled} />
+                            </Grid.Item>
+                          )}
                           {roleLayout.map((row) => {
                             return row.map(({ size, ...field }) => {
                               return (
@@ -231,18 +249,21 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
                               );
                             });
                           })}
+                          <PluginFormFields form="user" disabled={isDisabled} />
                         </Grid.Root>
                       </Box>
                     </Box>
                   </Flex>
                 </Modal.Body>
                 <Modal.Footer>
-                  <Button variant="tertiary" onClick={onToggle} type="button">
-                    {formatMessage({
-                      id: 'app.components.Button.cancel',
-                      defaultMessage: 'Cancel',
-                    })}
-                  </Button>
+                  <Modal.Close>
+                    <Button variant="tertiary" type="button">
+                      {formatMessage({
+                        id: 'app.components.Button.cancel',
+                        defaultMessage: 'Cancel',
+                      })}
+                    </Button>
+                  </Modal.Close>
                   {currentStep === 'create' ? (
                     <Button type="submit" loading={isSubmitting}>
                       {formatMessage(buttonSubmitLabel)}
@@ -258,7 +279,7 @@ const ModalForm = ({ onToggle }: ModalFormProps) => {
           }}
         </Form>
       </Modal.Content>
-    </Modal.Root>
+    </UnsavedChangesModal>
   );
 };
 
@@ -268,6 +289,7 @@ interface InitialData {
   email?: string;
   roles?: Data.ID[];
   useSSORegistration?: boolean;
+  plugins?: PluginInputValues;
 }
 
 const FORM_INITIAL_VALUES = {
@@ -356,6 +378,9 @@ const FORM_SCHEMA = yup.object().shape({
       defaultMessage: 'This field is required',
     }),
 });
+
+// A plugin that replaces the roles field may send none: the server checks the roles it saves
+const REPLACED_ROLES_SCHEMA = FORM_SCHEMA.shape({ roles: yup.array() });
 
 const STEPPER = {
   create: {

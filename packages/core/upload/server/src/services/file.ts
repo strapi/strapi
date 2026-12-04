@@ -6,15 +6,16 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import fse from 'fs-extra';
-import { cloneDeep } from 'lodash/fp';
+import { cloneDeep } from 'lodash';
 import { async, errors, file as fileUtils } from '@strapi/utils';
 
 import { FOLDER_MODEL_UID, FILE_MODEL_UID } from '../constants';
 import { getService } from '../utils';
 
 import { Config, type File } from '../types';
+import type { UploadTooLargeDetails } from '../../../shared/contracts/files';
 
-const { ApplicationError } = errors;
+const { ApplicationError, ValidationError } = errors;
 const { bytesToHumanReadable } = fileUtils;
 
 const FETCH_TIMEOUT_MS = 60_000; // 60 seconds
@@ -160,17 +161,18 @@ const fetchUrlToInputFile = async (
     );
   }
 
-  const tooLargeError = () =>
-    new ApplicationError(
-      `File too large: maximum allowed size is ${bytesToHumanReadable(sizeLimit ?? 0)}`
-    );
+  const tooLargeError = (limit: number) =>
+    new ApplicationError(`File too large: maximum allowed size is ${bytesToHumanReadable(limit)}`, {
+      code: 'SizeLimitExceeded',
+      limit,
+    } satisfies UploadTooLargeDetails);
 
   const parsedContentLength = parseInt(response.headers.get('content-length') ?? '', 10);
   const totalBytes = Number.isFinite(parsedContentLength) ? parsedContentLength : null;
 
   // Check Content-Length header for early rejection of large files
   if (sizeLimit && totalBytes !== null && totalBytes > sizeLimit) {
-    throw tooLargeError();
+    throw tooLargeError(sizeLimit);
   }
 
   // Progress reporting is a side-channel for UI: a consumer that throws should not fail the import
@@ -218,7 +220,7 @@ const fetchUrlToInputFile = async (
           bytesWritten += chunk.length;
 
           if (sizeLimit && bytesWritten > sizeLimit) {
-            callback(tooLargeError());
+            callback(tooLargeError(sizeLimit));
             return;
           }
 
@@ -272,6 +274,12 @@ const getFolderPath = async (folderId?: number | null) => {
 
   const parentFolder = await strapi.db.query(FOLDER_MODEL_UID).findOne({ where: { id: folderId } });
 
+  // Request validation checks the folder exists, but it can be deleted (e.g. by another admin)
+  // before this lookup runs. Answer like the validation does instead of crashing on `null.path`.
+  if (parentFolder === null) {
+    throw new ValidationError('the folder does not exist');
+  }
+
   return parentFolder.path;
 };
 
@@ -313,5 +321,33 @@ const signFileUrls = async (file: File) => {
   return signedFile;
 };
 
+/**
+ * Ids of the files referenced by at least one entry or component, whatever its status or
+ * locale. It is a knex subquery, to be used as an `$in` / `$notIn` filter value, so the usage
+ * is resolved by the database without loading the relations.
+ *
+ * A component row left behind by a deleted entry still counts as a usage, because its
+ * references stay in the join table.
+ */
+const getUsedFileIdsSubquery = () => {
+  const { related } = strapi.db.metadata.get(FILE_MODEL_UID).attributes;
+
+  if (!('joinTable' in related) || !related.joinTable) {
+    throw new ApplicationError('The related attribute of the file model has no join table');
+  }
+
+  const { joinTable } = related;
+  const fileIdColumn = joinTable.joinColumn.name;
+
+  // `NOT IN` matches nothing when the subquery returns a NULL, so they are excluded.
+  return strapi.db.getConnection(joinTable.name).select(fileIdColumn).whereNotNull(fileIdColumn);
+};
+
 export type { UrlFetchedFile, FetchUrlResult, UrlFetchProgress };
-export default { getFolderPath, deleteByIds, signFileUrls, fetchUrlToInputFile };
+export default {
+  getFolderPath,
+  deleteByIds,
+  signFileUrls,
+  fetchUrlToInputFile,
+  getUsedFileIdsSubquery,
+};

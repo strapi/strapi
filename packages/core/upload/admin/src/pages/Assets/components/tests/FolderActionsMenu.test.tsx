@@ -16,12 +16,17 @@ jest.mock('@strapi/admin/strapi-admin', () => ({
   useClipboard: () => ({ copy: mockCopy }),
 }));
 
+const mockSelection = () => ({
+  deselect: mockDeselect,
+  selectedIds: new Set<number>([9, 10]),
+  selectedFolderIds: new Set<number>([8]),
+});
+
 jest.mock('../../hooks/useAssetSelection', () => ({
-  useAssetSelection: () => ({
-    deselect: mockDeselect,
-    selectedIds: new Set<number>([9, 10]),
-    selectedFolderIds: new Set<number>([8]),
-  }),
+  useAssetSelection: () => mockSelection(),
+  // The folder actions read the optional variant, so they also work in the
+  // folder tree, which renders outside the list's selection.
+  useAssetSelectionOptional: () => mockSelection(),
 }));
 
 // Deliberately not one of the folders returned by the default
@@ -368,5 +373,15 @@ describe('FolderActionsMenu', () => {
       expect(mockToggleNotification).not.toHaveBeenCalled();
       expect(mockDeselect).not.toHaveBeenCalled();
     });
+  });
+
+  it('hides rename, move and delete on a read-only folder', async () => {
+    const { user } = setup({ folder: { ...folder, readOnly: true } });
+    await openMenu(user);
+
+    expect(
+      await screen.findByRole('menuitem', { name: 'Copy link to folder' })
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
   });
 });

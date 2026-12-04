@@ -1,13 +1,13 @@
 'use strict';
 
 const _ = require('lodash');
-const { filter, map, pipe, prop } = require('lodash/fp');
 const urlJoin = require('url-join');
 const {
   template: { createStrictInterpolationRegExp },
   errors,
   objects,
   sanitizeRoutesMapForSerialization,
+  routesOf,
 } = require('@strapi/utils');
 
 const { getService } = require('../utils');
@@ -37,6 +37,9 @@ const transformRoutePrefixFor = (pluginName) => (route) => {
     path,
   };
 };
+
+// A route added to a router after route registration has no `info`
+const isContentApiRoute = (route) => route.info?.type === 'content-api';
 
 module.exports = ({ strapi }) => ({
   getActions({ defaultEnable = false } = {}) {
@@ -112,13 +115,7 @@ module.exports = ({ strapi }) => ({
     const routesMap = {};
 
     for (const [apiName, api] of Object.entries(strapi.apis)) {
-      const routes = _.flatMap(api.routes, (route) => {
-        if (_.has(route, 'routes')) {
-          return route.routes;
-        }
-
-        return route;
-      }).filter((route) => route.info.type === 'content-api');
+      const routes = Object.values(api.routes).flatMap(routesOf).filter(isContentApiRoute);
 
       if (routes.length === 0) {
         continue;
@@ -134,13 +131,11 @@ module.exports = ({ strapi }) => ({
     for (const [pluginName, plugin] of Object.entries(strapi.plugins)) {
       const transformPrefix = transformRoutePrefixFor(pluginName);
 
-      const routes = _.flatMap(plugin.routes, (route) => {
-        if (_.has(route, 'routes')) {
-          return route.routes.map(transformPrefix);
-        }
-
-        return transformPrefix(route);
-      }).filter((route) => route.info.type === 'content-api');
+      // A plugin may declare its routes as one array of routes instead of a record of routers
+      const pluginRoutes = Array.isArray(plugin.routes)
+        ? plugin.routes
+        : Object.values(plugin.routes).flatMap(routesOf);
+      const routes = pluginRoutes.map(transformPrefix).filter(isContentApiRoute);
 
       if (routes.length === 0) {
         continue;
@@ -164,7 +159,7 @@ module.exports = ({ strapi }) => ({
 
     const appActions = _.flatMap(strapi.apis, (api, apiName) => {
       return _.flatMap(api.controllers, (controller, controllerName) => {
-        return _.keys(controller).map((actionName) => {
+        return Object.keys(controller ?? {}).map((actionName) => {
           return `api::${apiName}.${controllerName}.${actionName}`;
         });
       });
@@ -172,7 +167,7 @@ module.exports = ({ strapi }) => ({
 
     const pluginsActions = _.flatMap(strapi.plugins, (plugin, pluginName) => {
       return _.flatMap(plugin.controllers, (controller, controllerName) => {
-        return _.keys(controller).map((actionName) => {
+        return Object.keys(controller ?? {}).map((actionName) => {
           return `plugin::${pluginName}.${controllerName}.${actionName}`;
         });
       });
@@ -193,10 +188,9 @@ module.exports = ({ strapi }) => ({
     if (permissionsFoundInDB.length === 0) {
       // create default permissions
       for (const role of roles) {
-        const toCreate = pipe(
-          filter(({ roleType }) => roleType === role.type || roleType === null),
-          map(prop('action'))
-        )(DEFAULT_PERMISSIONS);
+        const toCreate = DEFAULT_PERMISSIONS.filter(
+          ({ roleType }) => roleType === role.type || roleType === null
+        ).map(({ action }) => action);
 
         await Promise.all(
           toCreate.map((action) => {
