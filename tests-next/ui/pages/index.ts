@@ -1,6 +1,8 @@
 export { ForgotPasswordPage, LoginPage } from './auth/login-page';
 export { RegisterPage } from './auth/register-page';
 export { BulkLocaleDialog } from './content-manager/bulk-locale-dialog';
+export { ComponentField } from './content-manager/component-field';
+export { CopyComponentDialog } from './content-manager/copy-component-dialog';
 export { BulkPublishModal } from './content-manager/bulk-publish-modal';
 export { DraftRelationsDialog } from './content-manager/draft-relations-dialog';
 export { DynamicZone } from './content-manager/dynamic-zone';
