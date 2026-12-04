@@ -127,7 +127,7 @@ const MainNavTint = ({ color }: MainNavTintProps) => {
 /**
  * Renders the tint components out of sight and returns the colour of the first one that reports
  * one. The registry is locked once the admin renders, so the tints do not change. A tint that
- * fails to render is skipped
+ * fails to render is skipped, and one that suspends applies once it is ready
  */
 const useMainNavTint = () => {
   const tints = useStrapiApp('MainNav', (state) => state.unstable_mainNav.tints);
@@ -152,7 +152,10 @@ const useMainNavTint = () => {
       {tints.map(({ id, Component }) => (
         <TintContext.Provider key={id} value={reporters[id]}>
           <PluginErrorBoundary name={`tint "${id}"`}>
-            <Component />
+            {/* A lazy or suspending tint waits here, not in the Suspense above the navigation */}
+            <React.Suspense fallback={null}>
+              <Component />
+            </React.Suspense>
           </PluginErrorBoundary>
         </TintContext.Provider>
       ))}

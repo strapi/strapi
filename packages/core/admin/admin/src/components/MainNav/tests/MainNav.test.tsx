@@ -117,6 +117,22 @@ describe('MainNav', () => {
     }
   });
 
+  it('lets a tint that suspends wait on its own, and applies the next one', () => {
+    const mainNav = new MainNavApi();
+    mainNav.addTint({
+      id: 'lazy',
+      // Never resolves, like a lazy component still loading
+      Component: React.lazy(() => new Promise<never>(() => {})),
+    });
+    mainNav.addTint({ id: 'spaces', Component: () => <MainNavTint color="#7536e5" /> });
+
+    render(<MainNav />, { providerOptions: { mainNav } });
+
+    expect(screen.getByRole('navigation').style.getPropertyValue('--main-nav-tint')).toBe(
+      '#7536e5'
+    );
+  });
+
   it('skips a tint that is not a colour, or that color-mix() cannot use', () => {
     // jsdom has no CSS.supports. Browsers also accept CSS-wide keywords and var() as a colour
     const supports = jest.fn((property: string, value: string) => value !== 'space-green');
