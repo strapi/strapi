@@ -173,7 +173,11 @@ type StrictLicenseEntitlements = Omit<LegacyLicenseEntitlements, 'register'> & {
 };
 
 export interface Strapi extends StrapiContainer, Lookups {
-  server: Modules.Server.Server;
+  /**
+   * The HTTP server. With strict types enabled, `router`, `listRoutes()` and the APIs use the router
+   * types of `Modules.Server`; without strict types they keep `@types/koa__router`.
+   */
+  server: IsStrict extends false ? Modules.Server.Server : Modules.Server.StrictServer;
   log: Logger;
   fs: StrapiFS;
   /**
