@@ -132,6 +132,10 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
 - `scaffoldContentType` refuses a content type routed at `/api/tests` (`pluralName: 'tests'`):
   its `GET /api/tests/:id` would answer instead of the test plugin, and the server fails its
   edition check with a 403.
+- `scaffoldContentType` writes the schema `options` other than `draftAndPublish`
+  (`{ noStageAttribute: true }`) and the schema `config`
+  (`{ attributes: { title: { hidden: true } } }` hides a field in the Content Manager), as the
+  old builder did.
 
 ## Coming from `tests/api`
 
