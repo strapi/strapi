@@ -37,9 +37,8 @@ test.describe('Home', () => {
 
     // Go back to the home page, the assigned entry should be visible in the assigned widget
     await home.open();
-    const assignedEntry = home.widgetRow('Assigned to me', /^west ham/i);
-    await expect(assignedEntry).toBeVisible();
-    await expect(home.widgetRowCell('Assigned to me', /^west ham/i, /^west ham/i)).toBeVisible();
-    await expect(home.widgetRowCell('Assigned to me', /^west ham/i, /draft/i)).toBeVisible();
+    // The entry assigned last is the first row.
+    await expect(home.widgetRowCell('Assigned to me', 0, /^west ham/i)).toBeVisible();
+    await expect(home.widgetRowCell('Assigned to me', 0, /draft/i)).toBeVisible();
   });
 });

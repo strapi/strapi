@@ -72,19 +72,14 @@ export class HomePage {
     return this.widget(title).getByRole('link', { name, exact: true });
   }
 
-  /**
-   * A row of a widget's table, by the text of one of its cells: `widgetRow('Assigned to me',
-   * /^West Ham/)`.
-   */
-  widgetRow(title: string, cell: string | RegExp) {
-    return this.widget(title)
-      .getByRole('row')
-      .filter({ has: this.page.getByRole('gridcell', { name: cell }) });
+  /** A row of a widget's table, by position: `widgetRow('Assigned to me', 0)` is the first. */
+  widgetRow(title: string, index: number) {
+    return this.widget(title).getByRole('row').nth(index);
   }
 
-  /** A cell of a widget's row: `widgetRowCell('Assigned to me', /^West Ham/, /draft/i)`. */
-  widgetRowCell(title: string, row: string | RegExp, name: string | RegExp) {
-    return this.widgetRow(title, row).getByRole('gridcell', { name });
+  /** A cell of a widget's row, by position: `widgetRowCell('Assigned to me', 0, /draft/i)`. */
+  widgetRowCell(title: string, index: number, name: string | RegExp) {
+    return this.widgetRow(title, index).getByRole('gridcell', { name });
   }
 
   /** Removes a widget from the page, with its Delete button (shown on hover). */
