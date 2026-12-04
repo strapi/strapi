@@ -32,6 +32,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       api: ${{ steps.filter.outputs.api }}
       e2e: ${{ steps.filter.outputs.e2e }}
+      test_helpers: ${{ steps.filter.outputs.test_helpers }}
       migrations: ${{ steps.filter.outputs.migrations }}
       tests_next: ${{ steps.filter.outputs.tests_next }}
       docs: ${{ steps.filter.outputs.docs }}
@@ -233,9 +234,9 @@ jobs:
 
   unit_back_vitest:
     # frontend: admin source has *.vitest.test.ts files too (e.g. admin/src/utils/__tests__).
-    # e2e: the vitest projects include the e2e helpers in tests/utils.
-    # tests_next: the vitest projects include the unit tests of tests-next/shared.
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true' || needs.conditions.outputs.tests_next == 'true'
+    # test_helpers: the vitest projects include the unit tests of the e2e helpers (tests/utils) and
+    # of tests-next/shared.
+    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.test_helpers == 'true'
     name: 'unit_back_vitest (node: ${{ matrix.node }})'
     needs: [conditions, build]
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}

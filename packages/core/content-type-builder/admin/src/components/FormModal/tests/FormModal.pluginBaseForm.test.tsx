@@ -4,13 +4,14 @@ import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from 'react-router-dom';
 
 import { FormModal } from '../FormModal';
-import { actions, initialState } from '../reducer';
+import { actions, initialState, reducer } from '../reducer';
 
 import type { formsAPI as FormsAPI } from '../../../utils/formAPI';
 
 let mockFormsAPI: typeof FormsAPI;
 let mockReducerState = initialState;
 let mockActionType = 'edit';
+let mockKind = 'collectionType';
 const mockDispatch = jest.fn();
 
 jest.mock('react-redux', () => ({
@@ -37,7 +38,7 @@ jest.mock('../../FormModalNavigation/useFormModalNavigation', () => ({
     forTarget: 'contentType',
     modalType: 'contentType',
     isOpen: true,
-    kind: 'collectionType',
+    kind: mockKind,
     targetUid: 'api::article.article',
     activeTab: 'basic',
     setActiveTab: jest.fn(),
@@ -91,6 +92,10 @@ const demoItem = {
   intlLabel: { id: 'demo.mode', defaultMessage: 'Content availability' },
 };
 
+const KindProbe = ({ kind }: { kind?: string }) => <p>kind: {String(kind)}</p>;
+
+const kindItem = { ...demoItem, type: 'demo-kind' };
+
 type BaseItem = { name: string; type: string; intlLabel: { id: string; defaultMessage: string } };
 
 const setup = (
@@ -100,19 +105,23 @@ const setup = (
     item = demoItem,
     advancedItem,
     extraBase,
+    kind = 'collectionType',
   }: {
     actionType?: string;
+    kind?: string;
     item?: BaseItem;
     advancedItem?: BaseItem;
     extraBase?: () => unknown[];
   } = {}
 ) => {
   mockActionType = actionType;
-  mockDispatch.mockClear();
+  mockKind = kind;
+  mockDispatch.mockReset();
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires -- a fresh forms API: it is a module singleton
     mockFormsAPI = require('../../../utils/formAPI').formsAPI;
   });
+  mockFormsAPI.components.add({ id: 'demo-kind', component: KindProbe });
   mockFormsAPI.extendContentType({ form: { base: () => [item] } });
   if (extraBase) {
     mockFormsAPI.extendContentType({ form: { base: extraBase as never } });
@@ -131,7 +140,8 @@ const setup = (
     ...state,
   };
 
-  renderRTL(
+  // A new element each time, or rerender skips the update
+  const ui = () => (
     <MemoryRouter>
       <IntlProvider locale="en" messages={{}} onError={() => {}}>
         <DesignSystemProvider>
@@ -140,6 +150,9 @@ const setup = (
       </IntlProvider>
     </MemoryRouter>
   );
+  const { rerender } = renderRTL(ui());
+
+  return { rerender: () => rerender(ui()) };
 };
 
 // A plugin input that holds an object gets its errors on nested keys
@@ -255,5 +268,33 @@ describe('FormModal | plugin items on the Basic settings tab of a content type',
     expect(mockDispatch).toHaveBeenCalledWith(
       actions.setErrors({ errors: { pluralName: { id: 'Required', defaultMessage: 'Required' } } })
     );
+  });
+
+  it('gives a custom input the kind of the new content type on create', () => {
+    // Finish creates the type with the navigation kind, whatever the form state holds
+    setup(
+      { modifiedData: { displayName: 'Article', kind: 'collectionType', pluginOptions: {} } },
+      { actionType: 'create', item: kindItem, kind: 'singleType' }
+    );
+
+    expect(screen.getByText('kind: singleType')).toBeInTheDocument();
+  });
+
+  it('gives a custom input the kind from the form on edit, so a Type toggle shows', () => {
+    const { rerender } = setup(
+      { modifiedData: { displayName: 'Article', kind: 'collectionType', pluginOptions: {} } },
+      { item: kindItem }
+    );
+    // The store is a mock: apply what the modal dispatches to its state
+    mockDispatch.mockImplementation((action) => {
+      mockReducerState = reducer(mockReducerState, action);
+    });
+
+    expect(screen.getByText('kind: collectionType')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('radio', { name: /single type/i }));
+    rerender();
+
+    expect(screen.getByText('kind: singleType')).toBeInTheDocument();
   });
 });

@@ -1,12 +1,17 @@
 export { ForgotPasswordPage, LoginPage } from './auth/login-page';
 export { RegisterPage } from './auth/register-page';
 export { BulkLocaleDialog } from './content-manager/bulk-locale-dialog';
+export { ComponentField } from './content-manager/component-field';
+export { CopyComponentDialog } from './content-manager/copy-component-dialog';
 export { BulkPublishModal } from './content-manager/bulk-publish-modal';
 export { DraftRelationsDialog } from './content-manager/draft-relations-dialog';
 export { DynamicZone } from './content-manager/dynamic-zone';
 export { EditViewPage } from './content-manager/edit-view-page';
+export { EntriesWidgets } from './content-manager/entries-widgets';
 export { FillFromLocaleDialog } from './content-manager/fill-from-locale-dialog';
+export { HistoryPage } from './content-manager/history-page';
 export { ListViewPage } from './content-manager/list-view-page';
+export { PreviewPage } from './content-manager/preview-page';
 export { HomePage } from './home-page';
 export { ProfilePage } from './profile-page';
 export { InternationalizationPage } from './settings/internationalization-page';
