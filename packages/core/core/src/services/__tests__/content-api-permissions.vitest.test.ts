@@ -521,5 +521,57 @@ describe('Content API - Permissions', () => {
         false
       );
     });
+
+    describe('input params and a body the route declares', () => {
+      const applyInputParam = (body: Record<string, z.ZodType>) => {
+        const api = createContentAPI(global.strapi);
+        api.addInputParams({ clientMutationId: { schema: z.string().optional() } });
+        const route = contentAPIRoute({ method: 'POST', request: { body } });
+
+        api.applyExtraParamsToRoutes([route]);
+
+        return route.request?.body as Record<string, z.ZodType>;
+      };
+
+      it('adds the param to an object body and keeps its refinements and unknown keys', () => {
+        const range = z
+          .object({ min: z.number(), max: z.number() })
+          .refine(({ min, max }) => min <= max);
+        const document = z.object({ title: z.string() }).catchall(z.unknown());
+
+        const ranges = applyInputParam({ 'application/json': range })['application/json'];
+        const documents = applyInputParam({ 'application/json': document })['application/json'];
+
+        expect(ranges.safeParse({ min: 1, max: 5, clientMutationId: 'a' })).toMatchObject({
+          success: true,
+          data: { min: 1, max: 5, clientMutationId: 'a' },
+        });
+        expect(ranges.safeParse({ min: 5, max: 1 }).success).toBe(false);
+        expect(documents.parse({ title: 't', clientMutationId: 'a', tags: ['x'] })).toEqual({
+          title: 't',
+          clientMutationId: 'a',
+          tags: ['x'],
+        });
+      });
+
+      it.each([
+        ['a strict object', z.strictObject({ amount: z.number() })],
+        ['a union', z.union([z.object({ card: z.string() }), z.object({ iban: z.string() })])],
+        ['an array', z.array(z.object({ id: z.number() }))],
+        ['an optional object', z.object({ text: z.string() }).optional()],
+      ])('leaves %s body as declared', (_, schema) => {
+        expect(applyInputParam({ 'application/json': schema })).toEqual({
+          'application/json': schema,
+        });
+      });
+
+      it('adds no JSON body to a route that declares only another media type', () => {
+        const upload = z.object({ name: z.string() });
+
+        expect(applyInputParam({ 'multipart/form-data': upload })).toEqual({
+          'multipart/form-data': upload,
+        });
+      });
+    });
   });
 });

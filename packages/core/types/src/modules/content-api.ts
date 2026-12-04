@@ -179,6 +179,12 @@ export interface ContentApi {
   /**
    * Register extra input params (root-level body.data) to be merged into content-api route schemas.
    * Any Zod type is allowed (scalars, objects, arrays). Enforced at runtime.
+   *
+   * A param is merged into the `application/json` body schema of a route. A route that declares no
+   * body media type gets one. A JSON body that cannot take a new key (a strict object, a union, an
+   * array, an optional object), and a body that declares other media types only, are kept as
+   * declared: the param is not added to them. A route defined with `factories.defineRoute` does not
+   * parse the param.
    * Prefer `schema: (z) => …`. Strapi passes its own Zod into the callback, so apps do not import `zod`, `zod/v4`, or `@strapi/utils`.
    *
    * @example
