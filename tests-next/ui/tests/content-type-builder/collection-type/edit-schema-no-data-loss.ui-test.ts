@@ -2,7 +2,7 @@ import { BASE_SEED, expect, test } from '../../../fixtures';
 import { ContentTypeBuilderPage, EditViewPage, ListViewPage } from '../../../pages';
 import { addFieldsToContentType } from '../fields';
 
-test.describe('CTB - Edit schema without data loss', { tag: ['@critical'] }, () => {
+test.describe('CTB - Edit schema without data loss', { tag: ['@critical', '@smoke'] }, () => {
   // The base seed is seeded by the test that reads `seeded` (its West Ham article) only.
   test.use({ seedPlan: BASE_SEED, resetScope: 'test', changesSchema: true });
 

@@ -224,7 +224,7 @@ test.describe('Create collection type with all field types', () => {
 
   test(
     'Can create a collection type with all field types: scalar fields',
-    { tag: ['@critical'] },
+    { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
       await createContentType(page, 'collection', { ...options, attributes: scalarFields });
 
@@ -242,7 +242,7 @@ test.describe('Create collection type with all field types', () => {
 
   test(
     'Can create a collection type with all field types: relations',
-    { tag: ['@critical'] },
+    { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
       await createContentType(page, 'collection', { ...options, attributes: relationFields });
     }
@@ -250,7 +250,7 @@ test.describe('Create collection type with all field types', () => {
 
   test(
     'Can create a collection type with all field types: components and dynamic zone',
-    { tag: ['@critical'] },
+    { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
       await createContentType(page, 'collection', { ...options, attributes: componentFields });
     }

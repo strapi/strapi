@@ -4,7 +4,7 @@ import { addFieldsToContentType, type FieldSpec } from '../fields';
 
 test.describe(
   'CTB - Add component, DZ, and relation to existing CT',
-  { tag: ['@critical'] },
+  { tag: ['@critical', '@smoke'] },
   () => {
     test.use({ changesSchema: true });
 

@@ -14,7 +14,7 @@ test.describe('Edit single type', () => {
   });
 
   // Tests for GH#21398
-  test('Can update relation of type manyToOne to oneToOne', async ({ page }) => {
+  test('Can update relation of type manyToOne to oneWay', async ({ page }) => {
     const builder = new ContentTypeBuilderPage(page);
     const dialog = builder.fieldDialog;
 
@@ -26,7 +26,7 @@ test.describe('Edit single type', () => {
 
     await expect(builder.field('product')).toBeVisible();
 
-    // update relation in Content-Type Builder to oneToOne
+    // update relation in Content-Type Builder: a single type's default kind is oneWay
     await builder.editField('product');
     await dialog.finish();
     await builder.save();

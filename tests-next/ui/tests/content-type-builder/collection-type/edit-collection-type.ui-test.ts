@@ -14,7 +14,7 @@ test.describe('Edit collection type', () => {
   });
 
   // Tests for GH#21398
-  test('Can update relation of type manyToOne to oneToOne', async ({ page }) => {
+  test('Can update relation of type manyToOne to oneWay', async ({ page }) => {
     const builder = new ContentTypeBuilderPage(page);
     const dialog = builder.fieldDialog;
 
@@ -27,9 +27,7 @@ test.describe('Edit collection type', () => {
 
     await expect(builder.field('product')).toBeVisible();
 
-    // update relation in Content-Type Builder to oneToOne. The legacy test clicked the first kind
-    // button, `has one` (oneWay), whatever the test name says: a oneToOne also renames the field
-    // on the target (`articles` to `article`), and the builder then warns that the data is lost.
+    // update relation in Content-Type Builder to oneWay (`has one`)
     await builder.editField('product');
     await dialog.relationKind('oneWay').click();
     await dialog.finish();
