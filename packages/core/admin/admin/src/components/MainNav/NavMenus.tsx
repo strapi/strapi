@@ -99,6 +99,8 @@ const MainNavMenuImpl = ({
   const { formatMessage } = useIntl();
   const isDesktop = useIsDesktop();
   const theme = useTheme();
+  const [isMenuOpen, setIsMenuOpen] = React.useState(false);
+  const [isTooltipOpen, setIsTooltipOpen] = React.useState(false);
 
   if (loading) {
     const loadingName = formatMessage(
@@ -150,9 +152,20 @@ const MainNavMenuImpl = ({
     </Flex>
   );
 
-  // With its label shown, as in the mobile menu, the value needs no tooltip
+  // With its label shown, as in the mobile menu, the value needs no tooltip. It stays closed while
+  // the menu is open, where it would cover the items
   const withTooltip = (node: React.ReactNode) =>
-    showLabel ? node : <NavLink.Tooltip label={name}>{node}</NavLink.Tooltip>;
+    showLabel ? (
+      node
+    ) : (
+      <NavLink.Tooltip
+        label={name}
+        open={isTooltipOpen && !isMenuOpen}
+        onOpenChange={setIsTooltipOpen}
+      >
+        {node}
+      </NavLink.Tooltip>
+    );
 
   if (readOnly) {
     // 1080px is `theme.breakpoints.large`, where the trigger is a 4rem square too
@@ -170,7 +183,7 @@ const MainNavMenuImpl = ({
   }
 
   return (
-    <Menu.Root>
+    <Menu.Root onOpenChange={setIsMenuOpen}>
       {withTooltip(
         <MenuTrigger endIcon={null} fullWidth justifyContent="flex-start">
           {value}

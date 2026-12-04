@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 import { lightTheme } from '@strapi/design-system';
-import { act, render, screen } from '@tests/utils';
+import { act, fireEvent, render, screen } from '@tests/utils';
 
 import { MainNav } from '../../../core/apis/MainNav';
 import { MainNavMenu, NavMenus, type MainNavMenuProps } from '../NavMenus';
@@ -216,6 +216,33 @@ describe('NavMenus', () => {
 
     await mobileUser.hover(trigger);
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  it('hides the tooltip while the menu is open, so it does not cover the items', async () => {
+    const { user } = renderMenu();
+
+    const trigger = await screen.findByRole('button', { name: 'Space: Control center' });
+    await user.hover(trigger);
+    expect(await screen.findAllByRole('tooltip')).not.toHaveLength(0);
+
+    await user.click(trigger);
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+    // The pointer leaves the trigger and comes back while the menu is open. The modal menu blocks
+    // pointer events in Chrome, which user-event follows, so this sends them directly
+    fireEvent.pointerOut(trigger, { relatedTarget: document.body, pointerType: 'mouse' });
+    fireEvent.pointerOver(trigger, { relatedTarget: document.body, pointerType: 'mouse' });
+    fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+    // And it shows again once the menu is closed
+    await user.keyboard('[Escape]');
+    await user.unhover(trigger);
+    await user.hover(trigger);
+
+    expect(await screen.findAllByRole('tooltip')).not.toHaveLength(0);
   });
 
   it('opens the plugin items and closes once one is selected', async () => {
