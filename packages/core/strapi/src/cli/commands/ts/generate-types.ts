@@ -37,7 +37,7 @@ const action = async ({ debug, silent, verbose, outDir }: CmdOptions) => {
 
   if (cleanup.status === 'failed') {
     // Generating from a dist dir that still holds deleted sources would write wrong types
-    throw new Error(`Could not clean the dist dir before compiling: ${cleanup.error}`);
+    throw new Error('Could not clean the dist dir before compiling', { cause: cleanup.error });
   }
 
   const appContext = await compileStrapi({ ignoreDiagnostics: true });
