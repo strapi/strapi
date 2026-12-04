@@ -1,20 +1,14 @@
 {
   "ce": {
     "chromium": {
-      "admin/guided-tour.spec.ts": 26,
-      "admin/home.spec.ts": 33,
       "content-manager/preview.spec.ts": 1
     },
     "webkit": {
-      "admin/guided-tour.spec.ts": 44,
-      "admin/home.spec.ts": 85,
       "content-manager/preview.spec.ts": 1
     }
   },
   "ee": {
     "chromium": {
-      "admin/guided-tour.spec.ts": 1,
-      "admin/home.spec.ts": 43,
       "content-manager/preview.spec.ts": 14,
       "content-releases/releases-page.spec.ts": 56,
       "review-workflows/content-manager.spec.ts": 33,
@@ -22,8 +16,6 @@
       "review-workflows/settings.spec.ts": 27
     },
     "webkit": {
-      "admin/guided-tour.spec.ts": 1,
-      "admin/home.spec.ts": 56,
       "content-manager/preview.spec.ts": 21,
       "content-releases/releases-page.spec.ts": 64,
       "review-workflows/content-manager.spec.ts": 53,
