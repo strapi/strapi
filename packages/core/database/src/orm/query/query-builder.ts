@@ -274,7 +274,8 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
 
     select(args: string | string[]) {
       state.type = 'select';
-      state.select = [...new Set(_.castArray(args).filter((arg) => arg !== '*'))];
+      // `*` selects every column, even next to other columns (`['*', 'id']`), as on Knex
+      state.select = _.castArray(args).includes('*') ? [] : [...new Set(_.castArray(args))];
       if (_.castArray(args).some((arg) => typeof arg !== 'string')) {
         throw unsupported('A raw select expression');
       }
@@ -282,7 +283,9 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     },
 
     addSelect(args: string | string[]) {
-      if (state.select.length) {
+      if (_.castArray(args).includes('*')) {
+        state.select = [];
+      } else if (state.select.length) {
         state.select = [...new Set([...state.select, ..._.castArray(args)])];
       }
       return this;

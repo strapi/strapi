@@ -106,6 +106,8 @@ const scenario = async (db: Database) => {
   seen.push(
     await q(ARTICLE).findMany({ populate: { editor: { select: ['name'] } }, orderBy: 'id' })
   );
+  // `*` next to other columns selects every column
+  seen.push(await q(ARTICLE).findMany({ select: ['*', 'id'], orderBy: 'id' }));
   seen.push(await q(ARTICLE).findPage({ page: 1, pageSize: 1, orderBy: { title: 'desc' } }));
 
   seen.push(await q(ARTICLE).updateMany({ where: { views: { $lt: 3 } }, data: { views: 9 } }));
