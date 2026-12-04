@@ -103,6 +103,20 @@ The quirks that needed handling:
 | MySQL    | `double unsigned` order columns, `tinyint(1)` booleans        | Same types.                                                                                                   |
 | MySQL    | An index with the same name as its foreign key                | Not declared: MySQL creates that index for the foreign key, and drizzle-kit ignores it when it introspects.   |
 
+## Read path
+
+[`src/orm/query/find.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/query/find.ts) runs `findMany`, `findOne` and `count` on the relational query API (RQB v2). It takes the params of the Knex query builder and returns the same results. It is not wired into `db.query()` yet.
+
+- `where` becomes an RQB filter ([`src/orm/query/where.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/query/where.ts)). Relation filters become RQB relation filters, which Drizzle runs as `EXISTS` subqueries. LIKE and case-insensitive operators are raw SQL, to keep the `LOWER(...)` and `ESCAPE` behaviour of the Knex engine.
+- `orderBy` on a relation uses RQB relation ordering. A field reached through a `many` relation is aggregated: `asc(min)` or `desc(max)`.
+- `populate` becomes RQB `with`. A relation through a join table loads the join rows, ordered by the join table's order column, then the target behind each row. The result is flattened back into a list of targets. One query loads every relation of every level.
+- Dynamic zones, morphToOne and morphToMany targets live in a table named by a type column. They are loaded after the main query, with one query per type for all the rows of a level.
+- `count` loads the matching ids and counts them. A SQL `count(*)` is a follow-up.
+
+[`src/orm/__tests__/find.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/find.test.ts) runs the same params on both engines over one SQLite file and compares the results. It covers the where operators, relation filters, relation ordering, populate (paths, sort, filters, count, select), components and dynamic zones.
+
+Not supported yet: ordering by `status`, and filters on polymorphic relations.
+
 ## Package layout
 
 ```
@@ -111,9 +125,11 @@ packages/core/database/src/
   orm/
     tables.ts         # Schema -> Drizzle tables, per dialect
     sync.ts           # SchemaSync: drizzle-kit snapshot diff
-  connection/         # Strapi-owned connections; sqlite proxy driver + lock (planned)
+    relations.ts      # metadata -> RQB relations (join rows, not `through`)
+    connection.ts     # Strapi-owned connections; sqlite proxy driver + lock
+    query/where.ts    # Strapi where -> RQB filter
+    query/find.ts     # findMany / findOne / count on RQB
   transaction/        # lifted transactions bound to AsyncLocalStorage (planned)
-  query/              # Strapi query params -> RQB findMany args / where / orderBy (planned)
   entity-manager/     # writes via insert/update/delete().returning() (planned)
   fields/             # toDB / fromDB, including vector
 ```

@@ -1,0 +1,221 @@
+/**
+ * Differential tests of the Drizzle read path: the same params run on the Knex engine
+ * (`db.query(uid).findMany`) and on the Drizzle one (`findMany`) over the same SQLite file, and
+ * must return the same results.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { Database } from '../..';
+import { buildDrizzleTables } from '../tables';
+import { buildDrizzleRelations } from '../relations';
+import { createOrmConnection, type OrmConnection } from '../connection';
+import { findMany, count, type FindContext, type FindParams } from '../query/find';
+import type { Model } from '../../types';
+
+const ARTICLE = 'api::article.article';
+const AUTHOR = 'api::author.author';
+const TAG = 'api::tag.tag';
+const SEO = 'default.seo';
+const CTA = 'default.cta';
+
+const base = (uid: string, tableName: string, attributes: Record<string, unknown>): Model =>
+  ({
+    uid,
+    tableName,
+    singularName: uid.split('.').pop()!,
+    attributes: { id: { type: 'increments' }, ...attributes },
+  }) as Model;
+
+const componentJoinTable = (field: string) => ({
+  name: 'articles_cmps',
+  joinColumn: { name: 'entity_id', referencedColumn: 'id' },
+  on: { field },
+  orderColumnName: 'order',
+  orderBy: { order: 'asc' },
+  pivotColumns: ['entity_id', 'cmp_id', 'field', 'component_type'],
+});
+
+const models: Model[] = [
+  base(ARTICLE, 'articles', {
+    title: { type: 'string' },
+    views: { type: 'integer' },
+    flag: { type: 'boolean' },
+    meta: { type: 'json' },
+    publishedAt: { type: 'datetime' },
+    author: { type: 'relation', relation: 'manyToOne', target: AUTHOR, inversedBy: 'articles' },
+    tags: { type: 'relation', relation: 'manyToMany', target: TAG, inversedBy: 'articles' },
+    seo: {
+      type: 'relation',
+      relation: 'oneToOne',
+      target: SEO,
+      joinTable: {
+        ...componentJoinTable('seo'),
+        inverseJoinColumn: { name: 'cmp_id', referencedColumn: 'id' },
+      },
+    },
+    blocks: {
+      type: 'relation',
+      relation: 'morphToMany',
+      joinTable: {
+        ...componentJoinTable('blocks'),
+        morphColumn: {
+          idColumn: { name: 'cmp_id', referencedColumn: 'id' },
+          typeColumn: { name: 'component_type' },
+          typeField: '__component',
+        },
+      },
+    },
+  }),
+  base(AUTHOR, 'authors', {
+    name: { type: 'string' },
+    articles: { type: 'relation', relation: 'oneToMany', target: ARTICLE, mappedBy: 'author' },
+  }),
+  base(TAG, 'tags', {
+    name: { type: 'string' },
+    articles: { type: 'relation', relation: 'manyToMany', target: ARTICLE, mappedBy: 'tags' },
+  }),
+  base(SEO, 'components_default_seos', { metaTitle: { type: 'string' } }),
+  base(CTA, 'components_default_ctas', { label: { type: 'string' } }),
+  base('articles_cmps', 'articles_cmps', {
+    entity_id: { type: 'integer', column: { unsigned: true } },
+    cmp_id: { type: 'integer', column: { unsigned: true } },
+    component_type: { type: 'string' },
+    field: { type: 'string' },
+    order: { type: 'float', column: { unsigned: true, defaultTo: null } },
+  }),
+];
+
+describe('Drizzle findMany matches the Knex engine', () => {
+  let dir: string;
+  let db: Database;
+  let orm: OrmConnection;
+  let ctx: FindContext;
+
+  beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-orm-find-'));
+    const filename = path.join(dir, 'data.db');
+
+    db = new Database({
+      connection: { client: 'sqlite', connection: { filename }, useNullAsDefault: true },
+      settings: { migrations: { dir: path.join(dir, 'migrations') } },
+    } as any);
+    await db.init({ models });
+    await db.schema.sync();
+
+    const knex = db.connection;
+    const meta = db.metadata.get(ARTICLE);
+    const tagsLink = (meta.attributes.tags as any).joinTable;
+    const authorLink = (meta.attributes.author as any).joinTable;
+
+    await knex('authors').insert([{ name: 'Ann' }, { name: 'Bob' }]);
+    await knex('tags').insert([{ name: 'x' }, { name: 'y' }, { name: 'Z_%' }]);
+    await knex('articles').insert([
+      { title: 'Hello world', views: 10, flag: true, meta: '{"a":1}', published_at: '2024-01-01' },
+      { title: 'hello again', views: 5, flag: false, meta: null, published_at: null },
+      { title: '100% Z_% match', views: null, flag: true, meta: '[1,2]', published_at: null },
+    ]);
+    await knex(authorLink.name).insert([
+      { [authorLink.joinColumn.name]: 1, [authorLink.inverseJoinColumn.name]: 2, article_ord: 1 },
+      { [authorLink.joinColumn.name]: 2, [authorLink.inverseJoinColumn.name]: 1, article_ord: 1 },
+      { [authorLink.joinColumn.name]: 3, [authorLink.inverseJoinColumn.name]: 1, article_ord: 2 },
+    ]);
+    const tagRow = (article: number, tag: number, tagOrd: number, articleOrd: number) => ({
+      [tagsLink.joinColumn.name]: article,
+      [tagsLink.inverseJoinColumn.name]: tag,
+      [tagsLink.orderColumnName]: tagOrd,
+      [tagsLink.inverseOrderColumnName]: articleOrd,
+    });
+    await knex(tagsLink.name).insert([
+      tagRow(1, 2, 1, 1),
+      tagRow(1, 1, 2, 1),
+      tagRow(1, 3, 3, 1),
+      tagRow(2, 1, 1, 2),
+    ]);
+    await knex('components_default_seos').insert([
+      { meta_title: 'SEO 1' },
+      { meta_title: 'SEO 2' },
+    ]);
+    await knex('components_default_ctas').insert([{ label: 'Buy' }, { label: 'Read' }]);
+    await knex('articles_cmps').insert([
+      { entity_id: 1, cmp_id: 1, component_type: SEO, field: 'seo', order: 1 },
+      { entity_id: 2, cmp_id: 2, component_type: SEO, field: 'seo', order: 1 },
+      { entity_id: 1, cmp_id: 2, component_type: CTA, field: 'blocks', order: 2 },
+      { entity_id: 1, cmp_id: 2, component_type: SEO, field: 'blocks', order: 1 },
+      { entity_id: 1, cmp_id: 1, component_type: CTA, field: 'blocks', order: 3 },
+    ]);
+
+    const tables = buildDrizzleTables(db.schema.schema, { dialect: 'sqlite' });
+    const relations = buildDrizzleRelations(db.metadata, tables);
+    orm = await createOrmConnection({ client: 'sqlite', connection: { filename }, relations });
+    ctx = { metadata: db.metadata, dialect: 'sqlite', db: orm.db };
+  });
+
+  afterAll(async () => {
+    await orm?.close();
+    await db?.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const cases: Array<[string, string, FindParams]> = [
+    ['all rows', ARTICLE, { orderBy: { id: 'asc' } }],
+    ['select', ARTICLE, { select: ['title', 'views'], orderBy: 'id' }],
+    [
+      'scalar order and paging',
+      ARTICLE,
+      { orderBy: [{ views: 'desc' }, 'id'], limit: 2, offset: 1 },
+    ],
+    ['$eq / $ne', ARTICLE, { where: { title: { $ne: 'Hello world' } }, orderBy: 'id' }],
+    ['$containsi', ARTICLE, { where: { title: { $containsi: 'HELLO' } }, orderBy: 'id' }],
+    ['$contains escapes LIKE', ARTICLE, { where: { title: { $contains: 'Z_%' } }, orderBy: 'id' }],
+    ['$startsWith', ARTICLE, { where: { title: { $startsWith: 'hello' } }, orderBy: 'id' }],
+    ['$eqi', ARTICLE, { where: { title: { $eqi: 'HELLO AGAIN' } }, orderBy: 'id' }],
+    ['$in list', ARTICLE, { where: { id: [1, 3] }, orderBy: 'id' }],
+    ['$null', ARTICLE, { where: { publishedAt: { $null: true } }, orderBy: 'id' }],
+    ['$notNull', ARTICLE, { where: { views: { $notNull: true } }, orderBy: 'id' }],
+    ['$between', ARTICLE, { where: { views: { $between: [4, 9] } }, orderBy: 'id' }],
+    ['boolean cast', ARTICLE, { where: { flag: 'true' }, orderBy: 'id' }],
+    [
+      '$or / $not',
+      ARTICLE,
+      { where: { $or: [{ views: { $gt: 6 } }, { $not: { flag: true } }] }, orderBy: 'id' },
+    ],
+    ['relation by id', ARTICLE, { where: { author: 1 }, orderBy: 'id' }],
+    ['relation by $in', ARTICLE, { where: { tags: { $in: [2, 3] } }, orderBy: 'id' }],
+    ['relation fields', ARTICLE, { where: { tags: { name: 'x' } }, orderBy: 'id' }],
+    ['nested relation', TAG, { where: { articles: { author: { name: 'Bob' } } }, orderBy: 'id' }],
+    ['order by relation', ARTICLE, { orderBy: [{ author: { name: 'desc' } }, { id: 'asc' }] }],
+    ['populate all', ARTICLE, { populate: true, orderBy: 'id' }],
+    ['populate paths', AUTHOR, { populate: ['articles.tags', 'articles.author'], orderBy: 'id' }],
+    [
+      'populate with sort and filter',
+      ARTICLE,
+      {
+        populate: { tags: { orderBy: { name: 'desc' }, where: { name: { $ne: 'y' } } } },
+        orderBy: 'id',
+      },
+    ],
+    ['populate count', ARTICLE, { populate: { tags: { count: true } }, orderBy: 'id' }],
+    ['select with populate', ARTICLE, { select: ['title'], populate: ['author'], orderBy: 'id' }],
+    ['component', ARTICLE, { populate: { seo: { select: ['metaTitle'] } }, orderBy: 'id' }],
+    ['dynamic zone', ARTICLE, { populate: { blocks: true }, orderBy: 'id' }],
+    [
+      'dynamic zone with on',
+      ARTICLE,
+      { populate: { blocks: { on: { [CTA]: { select: ['label'] } } } } as any, orderBy: 'id' },
+    ],
+  ];
+
+  test.each(cases)('%s', async (_name, uid, params) => {
+    const expected = await db.query(uid as any).findMany(structuredClone(params) as any);
+    const actual = await findMany(uid, structuredClone(params), ctx);
+
+    expect(actual).toEqual(expected);
+  });
+
+  test('count', async () => {
+    const where = { tags: { name: { $in: ['x', 'y'] } } };
+    expect(await count(ARTICLE, { where }, ctx)).toBe(await db.query(ARTICLE).count({ where }));
+  });
+});

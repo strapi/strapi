@@ -136,6 +136,7 @@ const collectRelations = (metadata: Metadata): RelationSpec[] => {
         const targetMeta = metadata.get(attr.target);
         const morphAttribute = targetMeta.attributes[attr.morphBy] as any;
 
+        // morphToMany: the join table rows whose `field` is this attribute
         if (morphAttribute?.joinTable) {
           const { joinTable } = morphAttribute;
           const { idColumn, typeColumn } = joinTable.morphColumn;
@@ -147,7 +148,22 @@ const collectRelations = (metadata: Metadata): RelationSpec[] => {
             from: idColumn.referencedColumn,
             target: joinTable.name,
             to: idColumn.name,
-            where: { [typeColumn.name]: meta.uid, field: attr.morphBy },
+            where: { [typeColumn.name]: meta.uid, field: name },
+          });
+        }
+
+        // morphToOne: the target rows whose morph columns point at this model
+        if (morphAttribute?.morphColumn) {
+          const { idColumn, typeColumn } = morphAttribute.morphColumn;
+
+          add({
+            table: meta.tableName,
+            key: name,
+            kind: 'many',
+            from: idColumn.referencedColumn,
+            target: targetMeta.tableName,
+            to: idColumn.name,
+            where: { [typeColumn.name]: meta.uid },
           });
         }
       }

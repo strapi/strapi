@@ -1,0 +1,648 @@
+/**
+ * Strapi `findMany` on the Drizzle relational query API (RQB v2).
+ *
+ * A query is planned in one pass over the params:
+ *
+ * - `args`: the RQB arguments (`columns`, `where`, `orderBy`, `limit`, `offset`, `with`).
+ *   Every relation Drizzle can express (join columns, join tables, components, morphOne and
+ *   morphMany) is loaded by this single query, so a populate costs one round trip.
+ * - `map`: turns the RQB rows back into Strapi results. It renames columns to attributes
+ *   (`fromRow`), flattens join table rows into their targets, and runs the polymorphic phase:
+ *   dynamic zones and morphToOne / morphToMany targets live in a table named by a type column,
+ *   so they are loaded with one query per type, for all the rows of a level at once.
+ *
+ * The params and result shapes are the ones of the Knex query builder, which stays the reference
+ * implementation until the Drizzle engine replaces it.
+ */
+import { castArray, isPlainObject } from 'lodash';
+
+import * as types from '../../utils/types';
+import { fromRow } from '../../query/helpers/transform';
+import { relationKey } from '../relations';
+import { toRqbWhere, type RqbFilter } from './where';
+
+import type { Meta, Metadata } from '../../metadata';
+import type { DrizzleDatabase } from '../connection';
+import type { OrmDialect } from '../tables';
+
+type Row = Record<string, unknown>;
+type Direction = 'asc' | 'desc';
+
+export interface FindContext {
+  metadata: Metadata;
+  dialect: OrmDialect;
+  /** A Drizzle database or transaction with RQB relations */
+  db: DrizzleDatabase;
+}
+
+/** Filters added to every model the query reaches, e.g. by the document service */
+type ScopeFilters = ((ctx: { meta: Meta }) => unknown) | Record<string, unknown> | null;
+
+export interface FindParams {
+  select?: string | string[];
+  where?: unknown;
+  filters?: ScopeFilters;
+  orderBy?: unknown;
+  limit?: number;
+  offset?: number;
+  populate?: unknown;
+}
+
+interface PopulateValue {
+  select?: string | string[];
+  where?: unknown;
+  orderBy?: unknown;
+  sort?: unknown;
+  ordering?: Direction;
+  populate?: unknown;
+  count?: boolean;
+  on?: Record<string, PopulateValue | true>;
+}
+
+export interface FindPlan {
+  args: Row;
+  map(rows: Row[]): Promise<Row[]>;
+}
+
+const isRecord = (value: unknown): value is Row => isPlainObject(value);
+
+const hasSort = (sort: unknown) =>
+  sort != null &&
+  !(Array.isArray(sort) && sort.length === 0) &&
+  !(isRecord(sort) && !Object.keys(sort).length);
+
+const columnName = (meta: Meta, key: string) => {
+  const attribute = meta.attributes[key] as { columnName?: string } | undefined;
+  return attribute?.columnName ?? key;
+};
+
+/* -------------------------------------------------------------------------------------------- */
+/* populate params                                                                               */
+/* -------------------------------------------------------------------------------------------- */
+
+/** `true`, `['a', 'b.c']` or `{ a: {...} }` into `{ attribute: PopulateValue }`, relations only */
+const normalizePopulate = (meta: Meta, populate: unknown): Record<string, PopulateValue> => {
+  if (populate === false || populate == null) {
+    return {};
+  }
+
+  let map: Record<string, unknown> = {};
+
+  if (populate === true) {
+    for (const [name, attribute] of Object.entries(meta.attributes)) {
+      if (attribute.type === 'relation') {
+        map[name] = true;
+      }
+    }
+  } else if (Array.isArray(populate)) {
+    for (const path of populate as string[]) {
+      const [root, ...rest] = path.split('.');
+      const current = map[root];
+
+      if (rest.length === 0) {
+        map[root] = current ?? true;
+        continue;
+      }
+
+      const nested = rest.join('.');
+      if (isRecord(current)) {
+        current.populate = [nested].concat((current.populate as string[]) ?? []);
+      } else {
+        map[root] = { populate: [nested] };
+      }
+    }
+  } else if (isRecord(populate)) {
+    map = populate;
+  } else {
+    throw new Error('Populate must be an object');
+  }
+
+  const result: Record<string, PopulateValue> = {};
+  for (const [name, value] of Object.entries(map)) {
+    const attribute = meta.attributes[name];
+    if (attribute && types.isRelation(attribute.type) && value) {
+      result[name] = value === true ? {} : (value as PopulateValue);
+    }
+  }
+
+  return result;
+};
+
+/* -------------------------------------------------------------------------------------------- */
+/* columns, where, orderBy                                                                       */
+/* -------------------------------------------------------------------------------------------- */
+
+const selectColumns = (meta: Meta, select: string | string[] | undefined, required: string[]) => {
+  if (select == null || castArray(select).length === 0 || castArray(select).includes('*')) {
+    return undefined;
+  }
+
+  const columns: Record<string, true> = {};
+  for (const key of [...castArray(select), ...required]) {
+    columns[columnName(meta, key)] = true;
+  }
+
+  return columns;
+};
+
+const scopeFilter = (meta: Meta, filters: ScopeFilters | undefined) => {
+  if (filters == null) {
+    return undefined;
+  }
+
+  return typeof filters === 'function' ? filters({ meta }) : filters;
+};
+
+const buildWhere = (
+  uid: string,
+  where: unknown,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+): RqbFilter | undefined => {
+  const meta = ctx.metadata.get(uid);
+  const conditions = [where, scopeFilter(meta, filters)]
+    .filter((value) => value != null && !(isRecord(value) && Object.keys(value).length === 0))
+    .map((value) => toRqbWhere(uid, value, ctx));
+
+  if (conditions.length === 0) {
+    return undefined;
+  }
+
+  return conditions.length === 1 ? conditions[0] : { AND: conditions };
+};
+
+/**
+ * Strapi `orderBy` into an RQB order. RQB orders by fields of related rows itself; rows reached
+ * through a `many` relation are aggregated (`asc(min)` / `desc(max)`), as SQL needs one value.
+ */
+const toRqbOrderBy = (
+  uid: string,
+  orderBy: unknown,
+  ctx: FindContext,
+  aggregated = false
+): Record<string, unknown> => {
+  const meta = ctx.metadata.get(uid);
+  const order: Record<string, unknown> = {};
+
+  const direction = (value: unknown): string => {
+    const dir: Direction = `${value ?? 'asc'}`.toLowerCase() === 'desc' ? 'desc' : 'asc';
+    if (!aggregated) {
+      return dir;
+    }
+    return dir === 'asc' ? 'asc(min)' : 'desc(max)';
+  };
+
+  const add = (key: string, value: unknown) => {
+    if (key === 'status') {
+      throw new Error('Ordering by status is not supported by the Drizzle engine yet');
+    }
+
+    const attribute = meta.attributes[key] as any;
+    if (!attribute) {
+      throw new Error(`Attribute ${key} not found on model ${uid}`);
+    }
+
+    if (types.isScalar(attribute.type)) {
+      order[columnName(meta, key)] = direction(value);
+      return;
+    }
+
+    if (attribute.type === 'relation' && attribute.target && isRecord(value)) {
+      if (attribute.joinTable?.inverseJoinColumn) {
+        order[relationKey(key)] = {
+          [relationKey(attribute.joinTable.inverseJoinColumn.name)]: toRqbOrderBy(
+            attribute.target,
+            value,
+            ctx,
+            true
+          ),
+        };
+        return;
+      }
+
+      if (attribute.joinColumn) {
+        const many = !['oneToOne', 'manyToOne'].includes(attribute.relation);
+        order[relationKey(key)] = toRqbOrderBy(attribute.target, value, ctx, aggregated || many);
+        return;
+      }
+    }
+
+    throw new Error(`Cannot order by ${key} on model ${uid}`);
+  };
+
+  for (const entry of castArray(orderBy)) {
+    if (typeof entry === 'string') {
+      add(entry, 'asc');
+    } else if (isRecord(entry)) {
+      for (const [key, value] of Object.entries(entry)) {
+        add(key, value);
+      }
+    }
+  }
+
+  return order;
+};
+
+/* -------------------------------------------------------------------------------------------- */
+/* populate                                                                                      */
+/* -------------------------------------------------------------------------------------------- */
+
+interface PopulatePlan {
+  /** RQB `with` entry, when the relation is loaded by the main query */
+  with?: Row;
+  /** Columns of the owner the populate needs */
+  columns: string[];
+  /** Sets the populated value on each result, from the matching RQB rows */
+  apply(rows: Row[], results: Row[]): Promise<void>;
+}
+
+/** Splits `mapped` back into one slice per owner, given the number of items each one had */
+const split = <T>(mapped: T[], counts: number[]) => {
+  const slices: T[][] = [];
+  let index = 0;
+  for (const count of counts) {
+    slices.push(mapped.slice(index, index + count));
+    index += count;
+  }
+  return slices;
+};
+
+const isSingle = (attribute: any) =>
+  ['oneToOne', 'manyToOne', 'morphOne', 'morphToOne'].includes(attribute.relation);
+
+/** Join table order unless the populate sorts the targets, as the Knex engine does */
+const joinRowsOrder = (
+  joinTable: any,
+  target: string | undefined,
+  value: PopulateValue,
+  ctx: FindContext
+) => {
+  const explicit = value.orderBy ?? value.sort;
+
+  if (hasSort(explicit) && target) {
+    return { [relationKey(joinTable.inverseJoinColumn.name)]: toRqbOrderBy(target, explicit, ctx) };
+  }
+
+  if (joinTable.orderBy) {
+    return Object.fromEntries(
+      Object.entries(joinTable.orderBy).map(([column, dir]) => [column, value.ordering ?? dir])
+    );
+  }
+
+  return { id: 'asc' };
+};
+
+/** Populates a relation whose rows the main query loads, possibly through join table rows */
+const loadedRelation = (
+  attribute: any,
+  name: string,
+  value: PopulateValue,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext,
+  /** The join table column of the target, when the relation goes through join rows */
+  via?: { column: string; orderBy: Row; where?: RqbFilter }
+): PopulatePlan => {
+  const key = relationKey(name);
+  const target: string = attribute.target;
+  const single = isSingle(attribute);
+
+  if (value.count === true) {
+    const where = buildWhere(target, value.where, filters, ctx);
+    const args = via
+      ? {
+          columns: { [via.column]: true },
+          ...(where ? { where: { [relationKey(via.column)]: where } } : {}),
+        }
+      : { columns: { id: true }, ...(where ? { where } : {}) };
+
+    return {
+      with: { [key]: args },
+      columns: [],
+      async apply(rows, results) {
+        rows.forEach((row, i) => {
+          const related = row[key];
+          results[i][name] = { count: castArray(related ?? []).length };
+        });
+      },
+    };
+  }
+
+  const plan = planFind(target, { ...value, filters }, ctx);
+
+  if (via) {
+    // limit / offset apply per owner, to its join rows
+    const { where: targetWhere, limit, offset, ...targetArgs } = plan.args;
+    const joinWhere = targetWhere ? { [relationKey(via.column)]: targetWhere } : undefined;
+    const viaWhere = [via.where, joinWhere].filter(Boolean) as RqbFilter[];
+
+    return {
+      with: {
+        [key]: {
+          columns: { id: true },
+          orderBy: via.orderBy,
+          ...(limit != null ? { limit } : {}),
+          ...(offset != null ? { offset } : {}),
+          ...(viaWhere.length
+            ? { where: viaWhere.length === 1 ? viaWhere[0] : { AND: viaWhere } }
+            : {}),
+          with: { [relationKey(via.column)]: targetArgs },
+        },
+      },
+      columns: [],
+      async apply(rows, results) {
+        const perOwner = rows.map((row) =>
+          ((row[key] as Row[] | undefined) ?? [])
+            .map((joinRow) => joinRow[relationKey(via.column)] as Row | null)
+            .filter((targetRow): targetRow is Row => targetRow != null)
+        );
+        const mapped = split(
+          await plan.map(perOwner.flat()),
+          perOwner.map((r) => r.length)
+        );
+        mapped.forEach((targets, i) => {
+          results[i][name] = single ? (targets[0] ?? null) : targets;
+        });
+      },
+    };
+  }
+
+  return {
+    with: { [key]: plan.args },
+    columns: attribute.joinColumn ? [attribute.joinColumn.name] : [],
+    async apply(rows, results) {
+      const perOwner = rows.map((row) => {
+        const related = row[key] as Row | Row[] | null | undefined;
+        if (related == null) return [];
+        return Array.isArray(related) ? related : [related];
+      });
+      const mapped = split(
+        await plan.map(perOwner.flat()),
+        perOwner.map((r) => r.length)
+      );
+      mapped.forEach((targets, i) => {
+        results[i][name] = single ? (targets[0] ?? null) : targets;
+      });
+    },
+  };
+};
+
+/**
+ * Loads polymorphic targets: `refs[i]` lists the `{ type, id }` targets of result `i`, in order.
+ * One query per type, for every result of the level.
+ */
+const loadMorphTargets = async (
+  refs: Array<Array<{ type: string; id: unknown }>>,
+  value: PopulateValue,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+) => {
+  const { on, ...typePopulate } = value;
+  const allowed = isRecord(on) ? new Set(Object.keys(on)) : null;
+
+  const idsByType = new Map<string, unknown[]>();
+  for (const { type, id } of refs.flat()) {
+    if (id == null || !type || (allowed && !allowed.has(type)) || !ctx.metadata.get(type)) {
+      continue;
+    }
+    idsByType.set(type, [...(idsByType.get(type) ?? []), id]);
+  }
+
+  const byType = new Map<string, Record<string, Row>>();
+  for (const [type, ids] of idsByType) {
+    const typeValue = on?.[type];
+    const params: PopulateValue =
+      typeValue === true || typeValue == null ? typePopulate : typeValue;
+    const rows = await findMany(
+      type,
+      {
+        select: params.select ? [...castArray(params.select), 'id'] : undefined,
+        populate: params.populate,
+        where: { id: { $in: [...new Set(ids)] } },
+        filters,
+      },
+      ctx
+    );
+    byType.set(type, Object.fromEntries(rows.map((row) => [String(row.id), row])));
+  }
+
+  return refs.map((list) =>
+    list.flatMap(({ type, id }) => {
+      const row = byType.get(type)?.[String(id)];
+      return row ? [{ row, type }] : [];
+    })
+  );
+};
+
+/** Dynamic zones and morphToMany: join rows by the main query, targets per type */
+const morphToManyRelation = (
+  attribute: any,
+  name: string,
+  value: PopulateValue,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+): PopulatePlan => {
+  const key = relationKey(name);
+  const { joinTable } = attribute;
+  const { idColumn, typeColumn, typeField = '__type' } = joinTable.morphColumn;
+
+  return {
+    with: {
+      [key]: {
+        columns: { [idColumn.name]: true, [typeColumn.name]: true },
+        orderBy: joinTable.orderBy ?? { id: 'asc' },
+      },
+    },
+    columns: [],
+    async apply(rows, results) {
+      const refs = rows.map((row) =>
+        ((row[key] as Row[] | undefined) ?? []).map((joinRow) => ({
+          type: joinRow[typeColumn.name] as string,
+          id: joinRow[idColumn.name],
+        }))
+      );
+
+      if (value.count === true) {
+        const allowed = isRecord(value.on) ? new Set(Object.keys(value.on)) : null;
+        refs.forEach((list, i) => {
+          results[i][name] = {
+            count: list.filter((ref) => !allowed || allowed.has(ref.type)).length,
+          };
+        });
+        return;
+      }
+
+      const targets = await loadMorphTargets(refs, value, filters, ctx);
+      targets.forEach((list, i) => {
+        results[i][name] = list.map(({ row, type }) => ({ ...row, [typeField]: type }));
+      });
+    },
+  };
+};
+
+/** morphToOne: the morph columns are on the owner, targets per type */
+const morphToOneRelation = (
+  attribute: any,
+  name: string,
+  value: PopulateValue,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+): PopulatePlan => {
+  const { idColumn, typeColumn, typeField = '__type' } = attribute.morphColumn;
+
+  return {
+    columns: [idColumn.name, typeColumn.name],
+    async apply(rows, results) {
+      const refs = rows.map((row) => {
+        const id = row[idColumn.name];
+        const type = row[typeColumn.name] as string;
+        return id && type ? [{ type, id }] : [];
+      });
+
+      if (value.count === true) {
+        const allowed = isRecord(value.on) ? new Set(Object.keys(value.on)) : null;
+        refs.forEach((list, i) => {
+          results[i][name] = {
+            count: list.filter((ref) => !allowed || allowed.has(ref.type)).length,
+          };
+        });
+        return;
+      }
+
+      const targets = await loadMorphTargets(refs, value, filters, ctx);
+      targets.forEach((list, i) => {
+        const [first] = list;
+        results[i][name] = first ? { ...first.row, [typeField]: first.type } : null;
+      });
+    },
+  };
+};
+
+const planPopulate = (
+  meta: Meta,
+  name: string,
+  value: PopulateValue,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+): PopulatePlan => {
+  const attribute = meta.attributes[name] as any;
+
+  switch (attribute.relation) {
+    case 'morphToOne':
+      return morphToOneRelation(attribute, name, value, filters, ctx);
+    case 'morphToMany':
+      return morphToManyRelation(attribute, name, value, filters, ctx);
+    case 'morphOne':
+    case 'morphMany': {
+      const morphAttribute = ctx.metadata.get(attribute.target).attributes[
+        attribute.morphBy
+      ] as any;
+      if (morphAttribute?.joinTable) {
+        const { joinTable } = morphAttribute;
+        return loadedRelation(attribute, name, value, filters, ctx, {
+          column: joinTable.joinColumn.name,
+          orderBy: joinTable.orderBy ?? { id: 'asc' },
+        });
+      }
+      return loadedRelation(attribute, name, { orderBy: { id: 'asc' }, ...value }, filters, ctx);
+    }
+    default: {
+      if (attribute.joinTable) {
+        const { joinTable } = attribute;
+        return loadedRelation(attribute, name, value, filters, ctx, {
+          column: joinTable.inverseJoinColumn.name,
+          orderBy: joinRowsOrder(joinTable, attribute.target, value, ctx),
+        });
+      }
+      return loadedRelation(attribute, name, value, filters, ctx);
+    }
+  }
+};
+
+/* -------------------------------------------------------------------------------------------- */
+/* find                                                                                          */
+/* -------------------------------------------------------------------------------------------- */
+
+export const planFind = (
+  uid: string,
+  params: FindParams & PopulateValue,
+  ctx: FindContext
+): FindPlan => {
+  const meta = ctx.metadata.get(uid);
+  const populate = normalizePopulate(meta, params.populate);
+
+  const populated = Object.entries(populate).map(([name, value]) => ({
+    name,
+    plan: planPopulate(meta, name, value, params.filters, ctx),
+  }));
+
+  const required = Object.keys(populate).length && meta.attributes.id ? ['id'] : [];
+  const columns = selectColumns(meta, params.select, [
+    ...required,
+    ...populated.flatMap(({ plan }) => plan.columns),
+  ]);
+
+  const where = buildWhere(uid, params.where, params.filters, ctx);
+  const sort = params.orderBy ?? params.sort;
+  const orderBy = hasSort(sort) ? toRqbOrderBy(uid, sort, ctx) : undefined;
+
+  const withArgs = Object.assign({}, ...populated.map(({ plan }) => plan.with ?? {}));
+
+  const args: Row = {
+    ...(columns ? { columns } : {}),
+    ...(where ? { where } : {}),
+    ...(orderBy ? { orderBy } : {}),
+    ...(params.limit != null && params.limit >= 0 ? { limit: params.limit } : {}),
+    ...(params.offset ? { offset: params.offset } : {}),
+    ...(Object.keys(withArgs).length ? { with: withArgs } : {}),
+  };
+
+  return {
+    args,
+    async map(rows) {
+      const results = rows.map((row) => fromRow(meta, row) as Row);
+
+      for (const { plan } of populated) {
+        await plan.apply(rows, results);
+      }
+
+      return results;
+    },
+  };
+};
+
+export const findMany = async (
+  uid: string,
+  params: FindParams,
+  ctx: FindContext
+): Promise<Row[]> => {
+  const meta = ctx.metadata.get(uid);
+  const plan = planFind(uid, params, ctx);
+  const rows: Row[] = await ctx.db.query[meta.tableName].findMany(plan.args);
+
+  return plan.map(rows);
+};
+
+export const findOne = async (
+  uid: string,
+  params: FindParams,
+  ctx: FindContext
+): Promise<Row | null> => {
+  const [row] = await findMany(uid, { ...params, limit: 1 }, ctx);
+  return row ?? null;
+};
+
+/** Number of rows matching `where`. Only selects ids; a SQL `count(*)` is a follow-up. */
+export const count = async (
+  uid: string,
+  params: Pick<FindParams, 'where' | 'filters'>,
+  ctx: FindContext
+): Promise<number> => {
+  const meta = ctx.metadata.get(uid);
+  const where = buildWhere(uid, params.where, params.filters, ctx);
+  const rows: Row[] = await ctx.db.query[meta.tableName].findMany({
+    columns: { id: true },
+    ...(where ? { where } : {}),
+  });
+
+  return rows.length;
+};

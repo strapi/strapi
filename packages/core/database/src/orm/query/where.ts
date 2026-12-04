@@ -1,0 +1,303 @@
+/**
+ * Converts Strapi `where` params into a Drizzle relational query (RQB v2) filter.
+ *
+ * - Attribute names become column names, and values are cast by the attribute's field
+ *   (`toFilterValue`), as the Knex query builder did.
+ * - Relation filters become RQB relation filters, which Drizzle runs as `EXISTS` subqueries.
+ *   A relation through a join table filters the join rows, then the target behind them.
+ * - LIKE-based and case-insensitive operators are written as raw SQL, to keep the exact
+ *   `LOWER(...)` and `ESCAPE` behaviour of the Knex implementation on every dialect.
+ */
+import { sql, type SQL } from 'drizzle-orm';
+import { castArray, isPlainObject } from 'lodash';
+import { isOperator, isOperatorOfType } from '@strapi/utils';
+
+import * as types from '../../utils/types';
+import { createField } from '../../fields';
+import { toRecognisedBoolean } from '../../fields/boolean';
+import { InvalidBooleanError } from '../../errors';
+import { escapeQuery } from '../../query/helpers/search';
+import { relationKey } from '../relations';
+
+import type { Meta, Metadata } from '../../metadata';
+import type { Attribute } from '../../types';
+import type { OrmDialect } from '../tables';
+
+export type RqbFilter = Record<string, unknown>;
+
+interface WhereContext {
+  metadata: Metadata;
+  dialect: OrmDialect;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => isPlainObject(value);
+
+const LIKE_SPECIAL_CHARS = '%_\\';
+const escapeLike = (value: unknown) => escapeQuery(`${value}`, LIKE_SPECIAL_CHARS);
+
+const castValue = (value: unknown, attribute: Attribute | null) => {
+  if (!attribute || value === null || !types.isScalar(attribute.type)) {
+    return value;
+  }
+
+  return createField(attribute).toFilterValue(value);
+};
+
+/**
+ * Builds raw SQL conditions on a column. RQB calls `RAW` with the table being filtered, so the
+ * column is resolved there and stays correctly aliased inside nested `EXISTS` queries.
+ */
+const rawCondition =
+  (column: string, build: (col: SQL) => SQL) =>
+  (table: Record<string, unknown>): SQL =>
+    build(sql`${table[column]}`);
+
+const lower = (dialect: OrmDialect, col: SQL) =>
+  dialect === 'postgres' ? sql`LOWER(CAST(${col} AS VARCHAR))` : sql`LOWER(${col})`;
+
+const escapeClause = (dialect: OrmDialect) =>
+  dialect === 'sqlite' ? sql.raw(` ESCAPE '\\'`) : sql``;
+
+/** Same reading as the Knex query builder: `null`/`undefined` are false, junk throws */
+const toNullOperand = (value: unknown): boolean => {
+  const recognised = toRecognisedBoolean(value);
+
+  if (recognised === undefined) {
+    throw new InvalidBooleanError();
+  }
+
+  return recognised ?? false;
+};
+
+/** One `{ $operator: value }` on a column */
+const operatorFilter = (
+  column: string,
+  operator: string,
+  rawValue: unknown,
+  attribute: Attribute | null,
+  ctx: WhereContext
+): RqbFilter => {
+  const { dialect } = ctx;
+
+  // A list given to a single-value operator means "any of them"
+  if (Array.isArray(rawValue) && !isOperatorOfType('array', operator)) {
+    return { OR: rawValue.map((value) => operatorFilter(column, operator, value, attribute, ctx)) };
+  }
+
+  const cast = (value: unknown) => castValue(value, attribute);
+  const like = (pattern: string, negate = false, insensitive = false) => ({
+    RAW: rawCondition(column, (col) => {
+      const left = insensitive ? lower(dialect, col) : col;
+      const right = insensitive ? sql`LOWER(${pattern})` : sql`${pattern}`;
+      const op = negate ? sql.raw(' NOT LIKE ') : sql.raw(' LIKE ');
+      return sql`${left}${op}${right}${escapeClause(dialect)}`;
+    }),
+  });
+
+  switch (operator) {
+    case '$not':
+      return { NOT: columnFilter(column, rawValue, attribute, ctx) };
+    case '$in':
+      return { [column]: { in: castArray(rawValue).map(cast) } };
+    case '$notIn':
+      return { [column]: { notIn: castArray(rawValue).map(cast) } };
+    case '$eq':
+      return rawValue === null
+        ? { [column]: { isNull: true } }
+        : { [column]: { eq: cast(rawValue) } };
+    case '$ne':
+      return rawValue === null
+        ? { [column]: { isNotNull: true } }
+        : { [column]: { ne: cast(rawValue) } };
+    case '$eqi':
+    case '$nei': {
+      if (rawValue === null) {
+        return { [column]: operator === '$eqi' ? { isNull: true } : { isNotNull: true } };
+      }
+      const op = sql.raw(operator === '$eqi' ? ' = ' : ' <> ');
+      return {
+        RAW: rawCondition(column, (col) => sql`${lower(dialect, col)}${op}LOWER(${`${rawValue}`})`),
+      };
+    }
+    case '$gt':
+      return { [column]: { gt: cast(rawValue) } };
+    case '$gte':
+      return { [column]: { gte: cast(rawValue) } };
+    case '$lt':
+      return { [column]: { lt: cast(rawValue) } };
+    case '$lte':
+      return { [column]: { lte: cast(rawValue) } };
+    case '$null':
+      return { [column]: toNullOperand(rawValue) ? { isNull: true } : { isNotNull: true } };
+    case '$notNull':
+      return { [column]: toNullOperand(rawValue) ? { isNotNull: true } : { isNull: true } };
+    case '$between': {
+      const [from, to] = castArray(rawValue).map(cast);
+      return { [column]: { gte: from, lte: to } };
+    }
+    case '$startsWith':
+      return like(`${escapeLike(rawValue)}%`);
+    case '$startsWithi':
+      return like(`${escapeLike(rawValue)}%`, false, true);
+    case '$endsWith':
+      return like(`%${escapeLike(rawValue)}`);
+    case '$endsWithi':
+      return like(`%${escapeLike(rawValue)}`, false, true);
+    case '$contains':
+      return like(`%${escapeLike(rawValue)}%`);
+    case '$notContains':
+      return like(`%${escapeLike(rawValue)}%`, true);
+    case '$containsi':
+      return like(`%${escapeLike(rawValue)}%`, false, true);
+    case '$notContainsi':
+      return like(`%${escapeLike(rawValue)}%`, true, true);
+    default:
+      throw new Error(`Undefined attribute level operator ${operator}`);
+  }
+};
+
+/** The filter on one column: a value, a list of values, or an object of operators */
+const columnFilter = (
+  column: string,
+  value: unknown,
+  attribute: Attribute | null,
+  ctx: WhereContext
+): RqbFilter => {
+  if (!isRecord(value)) {
+    if (Array.isArray(value)) {
+      return { [column]: { in: value.map((v) => castValue(v, attribute)) } };
+    }
+    return operatorFilter(column, '$eq', value, attribute, ctx);
+  }
+
+  const conditions = Object.entries(value).map(([operator, operand]) => {
+    if (!isOperatorOfType('where', operator)) {
+      throw new Error(`Undefined attribute level operator ${operator}`);
+    }
+    return operatorFilter(column, operator, operand, attribute, ctx);
+  });
+
+  return conditions.length === 1 ? conditions[0] : { AND: conditions };
+};
+
+const columnName = (meta: Meta, key: string) => {
+  const attribute = meta.attributes[key] as { columnName?: string } | undefined;
+  return attribute?.columnName ?? key;
+};
+
+/**
+ * A filter on the target of a relation: either a filter object on the target's attributes, or
+ * a value / operator applied to the target's id (`{ author: 1 }`, `{ author: { $in: [1, 2] } }`).
+ */
+const targetFilter = (targetUid: string, where: unknown, ctx: WhereContext): RqbFilter => {
+  const targetMeta = ctx.metadata.get(targetUid);
+
+  if (!isRecord(where)) {
+    return columnFilter('id', where, targetMeta.attributes.id ?? null, ctx);
+  }
+
+  const keys = Object.keys(where);
+  const operatorKeys = keys.filter((key) => isOperator(key));
+
+  if (operatorKeys.length > 0 && operatorKeys.length !== keys.length) {
+    throw new Error('Operator and non-operator keys cannot be mixed in a relation where clause');
+  }
+
+  if (operatorKeys.length > 1) {
+    throw new Error(
+      `Only one operator key is allowed in a relation where clause, but found: ${operatorKeys}`
+    );
+  }
+
+  if (operatorKeys.length === 1) {
+    const [operator] = operatorKeys;
+    const operand = where[operator];
+    const filtersTargetFields =
+      operator === '$not' && isRecord(operand) && Object.keys(operand).some((k) => !isOperator(k));
+
+    if (!isOperatorOfType('group', operator) && !filtersTargetFields) {
+      return columnFilter('id', { [operator]: operand }, targetMeta.attributes.id ?? null, ctx);
+    }
+  }
+
+  return toRqbWhere(targetUid, where, ctx);
+};
+
+const relationFilter = (attribute: any, where: unknown, ctx: WhereContext): RqbFilter => {
+  if (!attribute.target || (attribute.joinTable && !attribute.joinTable.inverseJoinColumn)) {
+    throw new Error(`You cannot filter on polymorphic relation ${attribute.relation}`);
+  }
+
+  const filter = targetFilter(attribute.target, where, ctx);
+
+  // owner -> join rows -> target
+  if (attribute.joinTable) {
+    return { [relationKey(attribute.joinTable.inverseJoinColumn.name)]: filter };
+  }
+
+  return filter;
+};
+
+/**
+ * Converts the `where` of a query on `uid` into an RQB filter for that model's table.
+ */
+export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbFilter {
+  if (Array.isArray(where)) {
+    return { AND: where.map((sub) => toRqbWhere(uid, sub, ctx)) };
+  }
+
+  if (!isRecord(where)) {
+    throw new Error('Where must be an array or an object');
+  }
+
+  const meta = ctx.metadata.get(uid);
+  const conditions: RqbFilter[] = [];
+
+  for (const [key, value] of Object.entries(where)) {
+    if (isOperatorOfType('group', key)) {
+      if (!Array.isArray(value)) {
+        throw new Error(`Operator ${key} must be an array`);
+      }
+      const nested = value.map((sub) => toRqbWhere(uid, sub, ctx));
+      conditions.push(key === '$and' ? { AND: nested } : { OR: nested });
+      continue;
+    }
+
+    if (key === '$not') {
+      conditions.push({ NOT: toRqbWhere(uid, value, ctx) });
+      continue;
+    }
+
+    if (isOperatorOfType('where', key)) {
+      throw new Error(
+        `Only $and, $or and $not can only be used as root level operators. Found ${key}.`
+      );
+    }
+
+    const attribute = meta.attributes[key];
+
+    if (!attribute) {
+      // a raw column name, as the Knex query builder allowed
+      conditions.push(columnFilter(key, value, null, ctx));
+      continue;
+    }
+
+    if (types.isRelation(attribute.type)) {
+      conditions.push({ [relationKey(key)]: relationFilter(attribute, value, ctx) });
+      continue;
+    }
+
+    if (types.isScalar(attribute.type)) {
+      conditions.push(columnFilter(columnName(meta, key), value, attribute, ctx));
+      continue;
+    }
+
+    throw new Error(`You cannot filter on ${attribute.type} types`);
+  }
+
+  if (conditions.length === 0) {
+    return {};
+  }
+
+  return conditions.length === 1 ? conditions[0] : { AND: conditions };
+}
