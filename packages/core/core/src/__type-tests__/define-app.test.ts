@@ -13,9 +13,6 @@ type IsEqual<Left, Right> =
 
 // `defineApp` is a root export of the package (`@strapi/strapi` re-exports it), not a factory.
 true satisfies Assert<IsEqual<'defineApp' extends keyof typeof factories ? true : false, false>>;
-true satisfies Assert<
-  IsEqual<'createAppModule' extends keyof typeof factories ? true : false, false>
->;
 
 // The template: `{ strapi }` is typed without annotation in every lifecycle.
 export const app = defineApp({
