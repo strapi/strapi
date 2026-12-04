@@ -117,4 +117,30 @@ describe('LeftMenu', () => {
       jest.mocked(useIsDesktop).mockReturnValue(true);
     }
   });
+
+  it('closes the burger menu once the screen reaches desktop', async () => {
+    jest.mocked(useIsDesktop).mockReturnValue(false);
+    const props = {
+      generalSectionLinks: [],
+      pluginsSectionLinks: [],
+      topMobileNavigation: [],
+      burgerMobileNavigation: [],
+    };
+
+    try {
+      const { user, rerender } = renderRTL(<LeftMenu {...props} />);
+      const burger = screen.getByRole('button', { name: 'Menu', hidden: true });
+
+      await user.click(burger);
+      expect(burger).toHaveAttribute('aria-expanded', 'true');
+
+      // A resize past the large breakpoint, or a tablet rotation
+      jest.mocked(useIsDesktop).mockReturnValue(true);
+      rerender(<LeftMenu {...props} />);
+
+      expect(burger).toHaveAttribute('aria-expanded', 'false');
+    } finally {
+      jest.mocked(useIsDesktop).mockReturnValue(true);
+    }
+  });
 });

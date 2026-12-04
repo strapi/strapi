@@ -42,7 +42,7 @@ const NavMenu = ({ menu: { id, Component }, showLabel }: NavMenuProps) => {
   // The box keeps the plugin component to the size of the trigger, like the profile menu's, and
   // clips anything larger. It is 4px larger on each side for the focus ring, and the tooltip and
   // menu render outside it. Its content is centred, as a read-only value is shorter than the
-  // trigger. Without content, it takes no space, as when the component fails and is hidden.
+  // trigger. Without content, it takes no space, as when the component fails, or while it suspends.
   return (
     <div
       className={cn(
@@ -51,7 +51,11 @@ const NavMenu = ({ menu: { id, Component }, showLabel }: NavMenuProps) => {
       )}
     >
       <PluginErrorBoundary name={`menu "${id}"`}>
-        <Component showLabel={showLabel} />
+        {/* A lazy or suspending component waits here, not in the Suspense above the navigation,
+            which would show the loading page in place of every page */}
+        <React.Suspense fallback={null}>
+          <Component showLabel={showLabel} />
+        </React.Suspense>
       </PluginErrorBoundary>
     </div>
   );
