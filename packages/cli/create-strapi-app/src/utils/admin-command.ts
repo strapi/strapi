@@ -3,8 +3,10 @@ import execa from 'execa';
 import { EMAIL_REGEX } from './email-regex';
 import type { AdminUser, Options, PackageManager } from '../types';
 
-// npm needs npx to run a local binary. yarn and pnpm run local binaries directly. None of them
-// needs the `strapi` script in package.json, so the command also works for external templates.
+// npm needs npx to run a local binary. yarn and pnpm run the `strapi` script of the template, or
+// the local binary when the script is missing, so the command also works for external templates.
+// When they run the script, yarn classic and pnpm print the command line first (see
+// `getFailureReason`).
 const STRAPI_BIN: Record<PackageManager, [string, ...string[]]> = {
   npm: ['npx', 'strapi'],
   yarn: ['yarn', 'strapi'],
@@ -30,6 +32,15 @@ const getPasswordError = (password: string) => {
   return null;
 };
 
+// `strapi admin:create-user --password-stdin` removes one line break at the end of stdin. The same
+// value is checked here, so a password read from a file with a final newline passes or fails both.
+const stripFinalLineBreak = (password: string) => password.replace(/\r?\n$/, '');
+
+// On Windows, the admin command runs through the `.cmd` file of npx, yarn or pnpm, and cmd.exe
+// reads the arguments twice. cross-spawn escapes `"` for one read only, so a `"` in a value lets
+// the second read run a character such as `&` as a command. Values with `"` are refused.
+const hasDoubleQuote = (value: string) => value.includes('"');
+
 export type AdminOptionsResult =
   { ok: true; admin: AdminUser | null } | { ok: false; error: string };
 
@@ -50,7 +61,8 @@ export const parseAdminOptions = (
   const email = adminEmail?.trim();
   // Read the environment only when the flag is missing: an empty `--admin-password` must fail
   // the password rules, not fall back to the variable.
-  const password = adminPassword ?? (env[ADMIN_PASSWORD_ENV] || undefined);
+  const rawPassword = adminPassword ?? (env[ADMIN_PASSWORD_ENV] || undefined);
+  const password = rawPassword === undefined ? undefined : stripFinalLineBreak(rawPassword);
   const firstname = adminFirstname?.trim() || DEFAULT_ADMIN_FIRSTNAME;
 
   if (email === undefined) {
@@ -80,6 +92,14 @@ export const parseAdminOptions = (
 
   if (!EMAIL_REGEX.test(email)) {
     return { ok: false, error: `--admin-email "${email}" is not a valid email address` };
+  }
+
+  if (hasDoubleQuote(email)) {
+    return { ok: false, error: '--admin-email must not contain a double quote (")' };
+  }
+
+  if (hasDoubleQuote(firstname)) {
+    return { ok: false, error: '--admin-firstname must not contain a double quote (")' };
   }
 
   const passwordError = getPasswordError(password);
@@ -130,17 +150,19 @@ export const getCreateAdminArgs = (packageManager: PackageManager, admin: AdminU
 };
 
 /**
- * Quotes a value so the shell passes it as typed. In sh, bash and zsh, single quotes keep every
- * character, while double quotes expand `$` and `!`. A `'` inside the value closes, escapes and
- * reopens. cmd.exe does not read single quotes, so Windows gets double quotes.
+ * Quotes a value so sh, bash and zsh pass it as typed. Single quotes keep every character, while
+ * double quotes expand `$` and `!`. A `'` inside the value closes, escapes and reopens.
  */
-export const shellQuote = (value: string, platform: NodeJS.Platform = process.platform) =>
-  platform === 'win32' ? `"${value}"` : `'${value.replace(/'/g, `'\\''`)}'`;
+export const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 /**
  * The command to show when the project has no admin. Every value is quoted, so the shell does not
  * read `<` as a redirect, or expand `$` in a password typed between the quotes. After a failed
  * attempt, the email and first name are filled in, and the password stays a placeholder.
+ *
+ * Windows gets the command with no options, which asks for each value and hides the password. No
+ * quoting is safe in both of its shells: PowerShell expands `$` in double quotes, and cmd.exe
+ * keeps single quotes as part of the value.
  */
 export const getCreateAdminCommandTemplate = (
   packageManager: PackageManager,
@@ -150,12 +172,19 @@ export const getCreateAdminCommandTemplate = (
   [
     ...STRAPI_BIN[packageManager],
     'admin:create-user',
-    `--firstname=${shellQuote(admin?.firstname ?? '<first name>', platform)}`,
-    `--email=${shellQuote(admin?.email ?? '<email>', platform)}`,
-    `--password=${shellQuote('<password>', platform)}`,
+    ...(platform === 'win32'
+      ? []
+      : [
+          `--firstname=${shellQuote(admin?.firstname ?? '<first name>')}`,
+          `--email=${shellQuote(admin?.email ?? '<email>')}`,
+          `--password=${shellQuote('<password>')}`,
+        ]),
   ].join(' ');
 
 const STACK_FRAME = /^\s*at\s/;
+// The command line that yarn classic (`$ strapi ...`) and pnpm (`> strapi ...`) print before they
+// run a script. It holds the first name and email, which can match `ERROR_LINE` (`Mustafa`).
+const SCRIPT_ECHO = /^[$>]\s/;
 const ERROR_LINE = /error|already exists|required|invalid|must/i;
 
 /**
@@ -166,7 +195,7 @@ export const getFailureReason = (output: string) => {
   const lines = output
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line !== '' && !STACK_FRAME.test(line));
+    .filter((line) => line !== '' && !STACK_FRAME.test(line) && !SCRIPT_ECHO.test(line));
 
   return lines.find((line) => ERROR_LINE.test(line)) ?? lines.at(-1) ?? 'unknown error';
 };

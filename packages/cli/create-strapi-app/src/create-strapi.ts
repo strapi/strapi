@@ -326,8 +326,13 @@ async function createApp(scope: Scope) {
 }
 
 // `admin:create-user` with no options asks for each value, and hides the password as it is typed.
+// On Windows, the command shown already has no options (see `getCreateAdminCommandTemplate`).
 const PROMPT_HINT =
-  'To keep the password out of your shell history, run the command with no options: it asks for each value.';
+  process.platform === 'win32'
+    ? []
+    : [
+        'To keep the password out of your shell history, run the command with no options: it asks for each value.',
+      ];
 
 /**
  * Says clearly that the project has no admin, with the exact command to create one.
@@ -341,7 +346,7 @@ function logNoAdmin({ packageManager, invocation }: Scope) {
     chalk.cyan(getCreateAdminCommandTemplate(packageManager)),
     '',
     'The password needs 8 characters or more, with a lowercase letter, an uppercase letter and a number.',
-    PROMPT_HINT,
+    ...PROMPT_HINT,
     'You can also create the admin user in the browser, the first time you open the admin panel.',
   ]);
 
@@ -371,7 +376,7 @@ function logAdminFailed(
     '',
     chalk.cyan(getCreateAdminCommandTemplate(packageManager, admin)),
     '',
-    PROMPT_HINT,
+    ...PROMPT_HINT,
   ]);
 }
 

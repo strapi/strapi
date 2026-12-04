@@ -117,13 +117,43 @@ describe('parseAdminOptions', () => {
     }
   );
 
-  it('accepts a quoted local part like admin:create-user does', () => {
+  // On Windows, cmd.exe reads the arguments twice, and a `"` lets `&` run a second command.
+  it.each([
+    [{ adminEmail: '"x&calc"@example.com', adminPassword: 'Secret123' }, '--admin-email'],
+    [
+      { adminEmail: 'dev@example.com', adminPassword: 'Secret123', adminFirstname: 'K"&calc' },
+      '--admin-firstname',
+    ],
+  ])('rejects a double quote in %o', (options, flag) => {
+    const result = parseAdminOptions(options, noEnv);
+
+    expect(result.ok === false && result.error).toBe(`${flag} must not contain a double quote (")`);
+  });
+
+  // `admin:create-user --password-stdin` removes one final line break, so the CLI checks the same
+  // value. Otherwise 8 characters and a newline pass here, then fail after the install.
+  it.each(['Secret12\n', 'Secret12\r\n'])(
+    'removes one final line break from the password %j',
+    (password) => {
+      expect(
+        parseAdminOptions(
+          { adminEmail: 'dev@example.com' },
+          { STRAPI_INITIAL_ADMIN_PASSWORD: password }
+        )
+      ).toEqual({
+        ok: true,
+        admin: { email: 'dev@example.com', password: 'Secret12', firstname: 'Admin' },
+      });
+    }
+  );
+
+  it('rejects a 7-character password with a final line break', () => {
     const result = parseAdminOptions(
-      { adminEmail: '"dev team"@example.com', adminPassword: 'Secret123' },
+      { adminEmail: 'dev@example.com', adminPassword: 'Secret1\n' },
       noEnv
     );
 
-    expect(result.ok).toBe(true);
+    expect(result.ok === false && result.error).toContain('at least 8 characters');
   });
 });
 
@@ -198,13 +228,16 @@ describe('getCreateAdminCommandTemplate', () => {
     );
   });
 
-  it('uses double quotes on Windows, because cmd.exe does not read single quotes', () => {
-    expect(
-      getCreateAdminCommandTemplate('npm', { email: 'dev@example.com', firstname: 'Kai' }, 'win32')
-    ).toBe(
-      'npx strapi admin:create-user --firstname="Kai" --email="dev@example.com" --password="<password>"'
-    );
-  });
+  // PowerShell expands `$` in double quotes, and cmd.exe keeps single quotes in the value. The
+  // command with no options asks for each value instead.
+  it.each([undefined, { email: 'dev@example.com', firstname: 'Kai' }])(
+    'shows the command with no options on Windows (%o)',
+    (admin) => {
+      expect(getCreateAdminCommandTemplate('npm', admin, 'win32')).toBe(
+        'npx strapi admin:create-user'
+      );
+    }
+  );
 });
 
 describe('getFailureReason', () => {
@@ -226,6 +259,22 @@ describe('getFailureReason', () => {
     expect(getFailureReason('User with email "dev@example.com" already exists\n')).toBe(
       'User with email "dev@example.com" already exists'
     );
+  });
+
+  // yarn classic and pnpm print the script command line first. It holds the first name, which can
+  // match the error pattern (`Mustafa` contains `must`).
+  it.each([
+    '$ strapi admin:create-user --firstname=Mustafa --email=dev@example.com --password-stdin',
+    '> strapi "admin:create-user" "--firstname=Mustafa" "--email=dev@example.com" "--password-stdin"',
+  ])('skips the command line that the package manager prints: %s', (echo) => {
+    const output = [
+      '> my-app@0.1.0 strapi /home/dev/my-app',
+      echo,
+      'User with email "dev@example.com" already exists',
+      'error Command failed with exit code 1.',
+    ].join('\n');
+
+    expect(getFailureReason(output)).toBe('User with email "dev@example.com" already exists');
   });
 
   it('falls back to the last line, then to a default', () => {

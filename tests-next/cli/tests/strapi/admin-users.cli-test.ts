@@ -55,6 +55,65 @@ describe('admin user commands', () => {
         Roles: 'Super Admin',
       });
     });
+
+    // The arguments and stdin that create-strapi-app sends (see `getCreateAdminArgs` in
+    // create-strapi-app): flags with `=`, no last name, and the password on stdin only.
+    describe('--password-stdin', () => {
+      const createFromStdin = (email: string, input: string, ...extraArgs: string[]) =>
+        runStrapi(
+          app,
+          [
+            'admin:create-user',
+            '--firstname=Stdin',
+            `--email=${email}`,
+            '--password-stdin',
+            ...extraArgs,
+          ],
+          { database, input }
+        );
+
+      it('creates an active super admin with the password from stdin', async () => {
+        const result = await createFromStdin('stdin@strapi.io', password);
+
+        expect(result.code, result.output).toBe(0);
+        expect(await findAdminUser('stdin@strapi.io')).toMatchObject({
+          'First Name': 'Stdin',
+          Active: 'true',
+          Blocked: 'false',
+          Roles: 'Super Admin',
+        });
+      });
+
+      // create-strapi-app checks the password without this line break, so both must accept it.
+      it.each([
+        ['\n', 'stdin.lf@strapi.io'],
+        ['\r\n', 'stdin.crlf@strapi.io'],
+      ])('accepts an 8-character password followed by %j', async (lineBreak, email) => {
+        const result = await createFromStdin(email, `Secret12${lineBreak}`);
+
+        expect(result.code, result.output).toBe(0);
+        expect(await findAdminUser(email)).toMatchObject({ Active: 'true' });
+      });
+
+      it('fails on an empty stdin', async () => {
+        const result = await createFromStdin('stdin.empty@strapi.io', '');
+
+        expect(result.code, result.output).toBe(1);
+        expect(await findAdminUser('stdin.empty@strapi.io')).toBeUndefined();
+      });
+
+      it('fails when --password is also passed', async () => {
+        const result = await createFromStdin(
+          'stdin.both@strapi.io',
+          password,
+          `--password=${password}`
+        );
+
+        expect(result.code).toBe(1);
+        expect(result.output).toContain('Use --password or --password-stdin, not both');
+        expect(await findAdminUser('stdin.both@strapi.io')).toBeUndefined();
+      });
+    });
   });
 
   describe('admin:list-users', () => {
