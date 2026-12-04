@@ -69,6 +69,9 @@ export const format = async (content: string): Promise<string> => {
   return prettier.format(content, config);
 };
 
+export const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 /**
  * Format the given definitions, or return them unformatted when formatting throws (for example
  * when a Prettier plugin of the project fails on the generated code).
@@ -81,9 +84,9 @@ export const formatOrWarn = async (
   try {
     return await format(content);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-
-    logger.warn(`Could not format ${chalk.bold(filename)}, writing it unformatted: ${message}`);
+    logger.warn(
+      `Could not format ${chalk.bold(filename)}, writing it unformatted: ${getErrorMessage(error)}`
+    );
 
     return content;
   }

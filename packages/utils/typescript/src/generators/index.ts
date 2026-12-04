@@ -2,12 +2,9 @@ import path from 'node:path';
 import chalk from 'chalk';
 
 import { TYPES_ROOT_DIR, GENERATED_OUT_DIR } from './constants';
-import { saveDefinitionToFileSystem, createLogger, timer } from './utils';
+import { saveDefinitionToFileSystem, createLogger, getErrorMessage, timer } from './utils';
 import { generateContentTypesDefinitions } from './content-types';
 import { generateComponentsDefinitions } from './components';
-
-const getErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
 
 const GENERATORS = {
   contentTypes: generateContentTypesDefinitions,
@@ -86,7 +83,9 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
       } catch (e) {
         const reason = getErrorMessage(e);
 
-        logger.error(`Failed to generate types for ${boldArtifact}: ${reason}. Exiting`);
+        logger.error(
+          `Failed to generate types for ${boldArtifact}: ${reason}. Stopping the type generation`
+        );
         returnWithMessage();
 
         throw new Error(`Failed to generate types for ${artifact}: ${reason}`, { cause: e });
@@ -116,7 +115,7 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
       const reason = getErrorMessage(e);
 
       logger.error(
-        `An error occurred while saving ${boldArtifact} types to the filesystem: ${reason}. Exiting`
+        `An error occurred while saving ${boldArtifact} types to the filesystem: ${reason}. Stopping the type generation`
       );
       returnWithMessage();
 
