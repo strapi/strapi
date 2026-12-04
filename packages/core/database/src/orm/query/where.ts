@@ -367,11 +367,24 @@ const relationFilter = (attribute: any, where: unknown, ctx: WhereContext): RqbF
 };
 
 /**
+ * Combines filters as `AND` / `OR`. Like Knex, which drops an empty where group, empty filters
+ * are left out, and a group without filters is no filter.
+ */
+const group = (kind: 'AND' | 'OR', filters: RqbFilter[]): RqbFilter => {
+  const kept = filters.filter((filter) => Object.keys(filter).length > 0);
+  if (kept.length === 0) return {};
+  return kept.length === 1 ? kept[0] : { [kind]: kept };
+};
+
+/**
  * Converts the `where` of a query on `uid` into an RQB filter for that model's table.
  */
 export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbFilter {
   if (Array.isArray(where)) {
-    return { AND: where.map((sub) => toRqbWhere(uid, sub, ctx)) };
+    return group(
+      'AND',
+      where.map((sub) => toRqbWhere(uid, sub, ctx))
+    );
   }
 
   if (!isRecord(where)) {
@@ -387,12 +400,13 @@ export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbF
         throw new Error(`Operator ${key} must be an array`);
       }
       const nested = value.map((sub) => toRqbWhere(uid, sub, ctx));
-      conditions.push(key === '$and' ? { AND: nested } : { OR: nested });
+      conditions.push(group(key === '$and' ? 'AND' : 'OR', nested));
       continue;
     }
 
     if (key === '$not') {
-      conditions.push({ NOT: toRqbWhere(uid, value, ctx) });
+      const inner = toRqbWhere(uid, value, ctx);
+      conditions.push(Object.keys(inner).length > 0 ? { NOT: inner } : {});
       continue;
     }
 
@@ -426,11 +440,7 @@ export function toRqbWhere(uid: string, where: unknown, ctx: WhereContext): RqbF
     throw new Error(`You cannot filter on ${attribute.type} types`);
   }
 
-  if (conditions.length === 0) {
-    return {};
-  }
-
-  return conditions.length === 1 ? conditions[0] : { AND: conditions };
+  return group('AND', conditions);
 }
 
 /**

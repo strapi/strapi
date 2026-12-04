@@ -68,6 +68,21 @@ const models: Model[] = [
         inverseJoinColumn: { name: 'cmp_id', referencedColumn: 'id' },
       },
     },
+    // like the i18n `localizations`: rows sharing a column, without the rows already loaded
+    siblings: {
+      type: 'relation',
+      relation: 'oneToMany',
+      target: ARTICLE,
+      unstable_virtual: true,
+      joinColumn: {
+        name: 'flag',
+        referencedColumn: 'flag',
+        referencedTable: 'articles',
+        on: ({ results }: { results: Array<{ id: number }> }) => ({
+          id: { $notIn: results.map((r) => r.id) },
+        }),
+      },
+    },
     cover: { type: 'relation', relation: 'morphOne', target: FILE, morphBy: 'related' },
     remarks: { type: 'relation', relation: 'morphMany', target: REMARK, morphBy: 'subject' },
     blocks: {
@@ -225,6 +240,22 @@ describe('Drizzle findMany matches the Knex engine', () => {
     ['relation $notNull', ARTICLE, { where: { tags: { $notNull: true } }, orderBy: 'id' }],
     ['relation id $null', ARTICLE, { where: { tags: { id: { $null: true } } }, orderBy: 'id' }],
     ['media $eq', ARTICLE, { where: { cover: { $eq: 2 } }, orderBy: 'id' }],
+    ['joinColumn with an on function', ARTICLE, { populate: { siblings: true }, orderBy: 'id' }],
+    [
+      'joinColumn with an on function, select',
+      ARTICLE,
+      { populate: { siblings: { select: ['title'] } }, where: { id: 1 } },
+    ],
+    ['offset without a limit', ARTICLE, { orderBy: 'id', offset: 1 }],
+    [
+      'populate of one owner with an offset and limit -1',
+      ARTICLE,
+      { populate: { tags: { offset: 1, limit: -1 } }, where: { id: 1 } },
+    ],
+    ['empty $and', ARTICLE, { where: { $and: [] }, orderBy: 'id' }],
+    ['empty $or', ARTICLE, { where: { $or: [] }, orderBy: 'id' }],
+    ['$or with an empty filter', ARTICLE, { where: { $or: [{}, { views: 5 }] }, orderBy: 'id' }],
+    ['empty $not', ARTICLE, { where: { $not: {} }, orderBy: 'id' }],
     ['media fields', ARTICLE, { where: { cover: { name: 'a.png' } }, orderBy: 'id' }],
     ['media $null', ARTICLE, { where: { cover: { $null: true } }, orderBy: 'id' }],
     ['media populate', ARTICLE, { populate: ['cover'], orderBy: 'id' }],

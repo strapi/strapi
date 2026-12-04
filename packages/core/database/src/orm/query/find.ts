@@ -374,6 +374,92 @@ const joinRowsOrder = (
   return { id: 'asc' };
 };
 
+/**
+ * A relation through a join column whose `on` filter depends on the owner rows (`on({ results })`,
+ * like the `localizations` of i18n, which excludes the rows already loaded). The main query cannot
+ * know those rows, so the targets come from a second query, as on the Knex engine.
+ */
+const filteredJoinColumnRelation = (
+  attribute: any,
+  name: string,
+  value: PopulateValue,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+): PopulatePlan => {
+  const target: string = attribute.target;
+  const single = isSingle(attribute);
+  const { name: joinColumn, referencedColumn, on } = attribute.joinColumn;
+  const targetMeta = ctx.metadata.get(target);
+  const referenced =
+    Object.keys(targetMeta.attributes).find(
+      (key) => columnName(targetMeta, key) === referencedColumn
+    ) ?? referencedColumn;
+
+  return {
+    with: {},
+    columns: [joinColumn],
+    async apply(rows, results) {
+      const values = [...new Set(rows.map((row) => row[joinColumn]).filter((v) => v != null))];
+
+      const targets = values.length
+        ? await findMany(
+            target,
+            {
+              select: value.select != null ? [...castArray(value.select), referenced] : undefined,
+              populate: value.populate,
+              orderBy: value.orderBy ?? value.sort,
+              where: {
+                $and: [
+                  { [referenced]: { $in: values } },
+                  on({ populateValue: value, results }),
+                  ...(value.where ? [value.where] : []),
+                ],
+              },
+              filters,
+            },
+            ctx
+          )
+        : [];
+
+      // the owner rows are raw and the targets mapped: compare `1` and `true` as the same value
+      const keyOf = (v: unknown) => (typeof v === 'boolean' ? String(Number(v)) : String(v));
+      const byValue = new Map<string, Row[]>();
+      for (const row of targets) {
+        const k = keyOf(row[referenced]);
+        byValue.set(k, [...(byValue.get(k) ?? []), row]);
+      }
+
+      rows.forEach((row, i) => {
+        const related = byValue.get(keyOf(row[joinColumn])) ?? [];
+        if (value.count === true) {
+          results[i][name] = { count: related.length };
+        } else {
+          results[i][name] = single ? (related[0] ?? null) : related;
+        }
+      });
+    },
+  };
+};
+
+/**
+ * RQB `limit` / `offset`. SQLite and MySQL need a `LIMIT` with an `OFFSET`, so an offset without a
+ * limit gets the largest one, as Knex does.
+ */
+const paging = (
+  limit: number | null | undefined,
+  offset: number | null | undefined,
+  ctx: FindContext
+) => {
+  const hasLimit = limit != null && limit >= 0;
+  if (!offset) {
+    return hasLimit ? { limit } : {};
+  }
+  if (hasLimit || ctx.dialect === 'postgres') {
+    return hasLimit ? { limit, offset } : { offset };
+  }
+  return { limit: Number.MAX_SAFE_INTEGER, offset };
+};
+
 /** Populates a relation whose rows the main query loads, possibly through join table rows */
 const loadedRelation = (
   attribute: any,
@@ -388,6 +474,10 @@ const loadedRelation = (
   const target: string = attribute.target;
   const single = isSingle(attribute);
   const viaKey = via ? (via.key ?? relationKey(via.column)) : '';
+
+  if (!via && typeof attribute.joinColumn?.on === 'function') {
+    return filteredJoinColumnRelation(attribute, name, value, filters, ctx);
+  }
 
   if (value.count === true) {
     const where = buildWhere(target, value.where, filters, ctx);
@@ -428,8 +518,7 @@ const loadedRelation = (
         [key]: {
           columns: { id: true },
           orderBy: via.orderBy,
-          ...(limit != null ? { limit } : {}),
-          ...(offset != null ? { offset } : {}),
+          ...paging(limit as number | undefined, offset as number | undefined, ctx),
           ...(viaWhere.length
             ? { where: viaWhere.length === 1 ? viaWhere[0] : { AND: viaWhere } }
             : {}),
@@ -708,8 +797,7 @@ export const planFind = (
     ...(columns ? { columns } : {}),
     ...(where ? { where } : {}),
     ...(orderBy ? { orderBy } : {}),
-    ...(params.limit != null && params.limit >= 0 ? { limit: params.limit } : {}),
-    ...(params.offset ? { offset: params.offset } : {}),
+    ...paging(params.limit, params.offset, ctx),
     ...(Object.keys(withArgs).length ? { with: withArgs } : {}),
   };
 

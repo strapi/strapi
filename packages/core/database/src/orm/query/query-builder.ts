@@ -12,7 +12,11 @@
  * - `getKnexQuery()` returns the relational query itself, a Drizzle `SQLWrapper`, so it can be
  *   used as a subquery value in another `where`.
  *
- * Knex-only parts of the interface (`raw`, `ref`, `join`, raw select expressions, `groupBy`) throw:
+ * - `join()` switches the builder to the Knex query builder: the calls made on this builder are
+ *   replayed on a Knex one, which builds the query. As a subquery value, the Knex query is
+ *   compiled into Drizzle SQL by the `where` (see `knexToSql`); a select runs on Knex.
+ *
+ * Other Knex-only parts of the interface (`raw`, `ref`, raw select expressions, `groupBy`) throw:
  * callers that need them still have to be ported.
  */
 import { Readable } from 'node:stream';
@@ -24,12 +28,32 @@ import { toRow, toColumnName } from '../../query/helpers/transform';
 import { buildWhere, planFind, type FindContext, type QueryType } from './find';
 
 import type { Database } from '../..';
-import type { QueryBuilder } from '../../query/query-builder';
+import createKnexQueryBuilder, { type QueryBuilder } from '../../query/query-builder';
 
 type Row = Record<string, unknown>;
 type StateType = 'select' | 'insert' | 'update' | 'delete' | 'count' | 'max' | 'min' | 'truncate';
 
 const ID_BATCH = 500;
+
+/** The builder methods a Knex query builder replays, for a query that uses `join()` */
+const REPLAYED_METHODS = [
+  'getAlias',
+  'select',
+  'addSelect',
+  'where',
+  'join',
+  'orderBy',
+  'limit',
+  'offset',
+  'first',
+  'init',
+  'populate',
+  'search',
+  'filters',
+  'count',
+  'max',
+  'min',
+] as const;
 
 const unsupported = (feature: string) =>
   new Error(`${feature} is not supported by the Drizzle query engine`);
@@ -65,6 +89,11 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     increments: [] as Array<{ column: string; amount: number }>,
     filters: null as unknown,
     search: null as string | null,
+    /** The builder calls, replayed on a Knex query builder once `join()` is called */
+    calls: [] as Array<[string, unknown[]]>,
+    joined: false,
+    /** Like the Knex query builder, whose own alias is `t0` */
+    aliasCounter: 1,
   };
 
   const context = (): FindContext => ({
@@ -227,12 +256,18 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     alias: 't0',
     state: state as any,
 
-    getAlias: () => 't0',
+    /** The alias the Knex query builder would give, for the tables of a `join()` */
+    getAlias() {
+      const alias = `t${state.aliasCounter}`;
+      state.aliasCounter += 1;
+      return alias;
+    },
 
     clone() {
       const copy = createDrizzleQueryBuilder(uid, db);
-      Object.assign(copy.state, _.cloneDeep(_.omit(state, 'transaction')), {
+      Object.assign(copy.state, _.cloneDeep(_.omit(state, 'transaction', 'calls')), {
         transaction: state.transaction,
+        calls: [...state.calls],
       });
       return copy;
     },
@@ -395,7 +430,8 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     },
 
     join() {
-      throw unsupported('qb.join()');
+      state.joined = true;
+      return this;
     },
 
     mustUseAlias: () => false,
@@ -415,6 +451,10 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
 
     /** The query as a Drizzle `SQLWrapper`, usable as a subquery value in a `where` */
     getKnexQuery() {
+      if (state.joined) {
+        return knexBuilder().getKnexQuery();
+      }
+
       const ctx = context();
       if (['count', 'max', 'min'].includes(state.type)) {
         return aggregateQuery(ctx);
@@ -426,6 +466,13 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     },
 
     async execute<T>({ mapResults = true } = {}): Promise<T> {
+      if (state.joined) {
+        if (state.type !== 'select') {
+          throw unsupported(`qb.join() in a ${state.type} query`);
+        }
+        return knexBuilder().execute<T>({ mapResults });
+      }
+
       const ctx = context();
 
       try {
@@ -497,6 +544,34 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
       return Readable.from(rows()) as any;
     },
   };
+
+  /** The Knex query builder of a query that uses `join()`, with the same calls */
+  const knexBuilder = () => {
+    const knexQb = createKnexQueryBuilder(uid, db) as unknown as Record<
+      string,
+      (...args: unknown[]) => unknown
+    >;
+    state.calls.forEach(([method, args]) => knexQb[method](...args));
+    return knexQb as unknown as QueryBuilder;
+  };
+
+  // Record the calls made from outside (not those `init()` makes), so a Knex builder can replay them
+  const recording = { depth: 0 };
+  const recorded = qb as unknown as Record<string, (...args: unknown[]) => unknown>;
+  REPLAYED_METHODS.forEach((method) => {
+    const original = recorded[method];
+    recorded[method] = function replayable(this: unknown, ...args: unknown[]) {
+      if (recording.depth === 0) {
+        state.calls.push([method, args]);
+      }
+      recording.depth += 1;
+      try {
+        return original.apply(this, args);
+      } finally {
+        recording.depth -= 1;
+      }
+    };
+  });
 
   return qb as unknown as QueryBuilder;
 };

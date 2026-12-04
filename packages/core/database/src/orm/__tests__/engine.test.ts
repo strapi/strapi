@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import _ from 'lodash';
 
 import { Database } from '../..';
 import type { Model } from '../../types';
@@ -141,6 +142,32 @@ const scenario = async (db: Database) => {
     })
   ).rejects.toThrow('rollback');
   seen.push(await db.connection('tags').select('name').orderBy('id'));
+
+  // `join()` as the content manager uses it: the tags related to an article, as a subquery
+  const sub = db.queryBuilder(ARTICLE);
+  const alias = sub.getAlias();
+  const related = sub
+    .where({ id: first.id, [`${alias}.id`]: { $notNull: true } })
+    .join({ alias, targetField: 'tags' })
+    .select(`${alias}.id`)
+    .getKnexQuery();
+  seen.push(await q(TAG).findMany({ where: { id: { $notIn: related } }, orderBy: 'id' }));
+
+  // `join()` as the upload folders use it: a select with a column of the joined table
+  const qb = db.queryBuilder(ARTICLE);
+  const link = (db.metadata.get(ARTICLE).attributes.tags as any).joinTable;
+  const linkAlias = qb.getAlias();
+  const rows = (await qb
+    .select(['id', 'title', `${linkAlias}.${link.inverseJoinColumn.name} as tag`])
+    .join({
+      alias: linkAlias,
+      referencedTable: link.name,
+      referencedColumn: link.joinColumn.name,
+      rootColumn: link.joinColumn.referencedColumn,
+      rootTable: qb.alias,
+    })
+    .execute({ mapResults: false })) as Array<{ id: number; tag: number }>;
+  seen.push(_.sortBy(rows, ['id', 'tag']));
 
   seen.push(await q(ARTICLE).delete({ where: { id: second.id }, populate }));
   seen.push(await q(TAG).deleteMany({ where: { name: { $in: ['c'] } } }));

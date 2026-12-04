@@ -111,6 +111,9 @@ The quirks that needed handling:
 - `orderBy` on a relation uses RQB relation ordering. A field reached through a `many` relation is aggregated: `asc(min)` or `desc(max)`.
 - `populate` becomes RQB `with`. A relation through a join table loads the join rows, ordered by the join table's order column, then the target behind each row. The result is flattened back into a list of targets. One query loads every relation of every level.
 - Dynamic zones, morphToOne and morphToMany targets live in a table named by a type column. They are loaded after the main query, with one query per type for all the rows of a level.
+- A join column whose `on` is a function of the loaded rows (`on({ results })`, like the `localizations` of i18n, which leaves out the rows already loaded) is loaded after the main query too, in one query for all the rows of a level.
+- An empty `$and`, `$or` or `$not` is no filter, and empty filters inside a group are left out, as Knex drops empty where groups.
+- SQLite and MySQL need a `LIMIT` with an `OFFSET`: an offset without a limit gets the largest safe integer as its limit, as Knex does.
 - `count` loads the matching ids and counts them. A SQL `count(*)` is a follow-up.
 
 [`src/orm/__tests__/find.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/find.test.ts) runs the same params on both engines over one SQLite file and compares the results. It covers the where operators, relation filters, relation ordering, populate (paths, sort, filters, count, select), components and dynamic zones.
@@ -128,7 +131,8 @@ With the Drizzle engine, `Database.init()` builds the Drizzle tables and relatio
   - `count`, `max` and `min` are relational queries with an aggregate `extras`.
   - Inserts use Drizzle's insert builder. Updates and deletes first select the ids that match the filters, then write by id.
   - `getKnexQuery()` returns the relational query. Drizzle accepts it as a subquery value in another filter.
-  - The Knex-only parts of the interface (`raw`, `ref`, `join`, raw select expressions, `groupBy`) throw.
+  - `join()` switches a builder to the Knex query builder. The builder records its calls (`getAlias`, `where`, `select`, `join`, ...) and replays them on a Knex builder, and `getAlias()` gives the aliases Knex will. As a subquery value (the content manager excludes the relations already set this way), the Knex query is compiled into Drizzle SQL. A select (the upload folder tree) runs on Knex. A `join()` in a write throws.
+  - The other Knex-only parts of the interface (`raw`, `ref`, raw select expressions, `groupBy`) throw.
 - `db.transaction()` and `db.savepoint()` run on Drizzle transactions. [`src/orm/transaction.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/transaction.ts) gives a Drizzle transaction the methods the transaction context calls on a Knex transaction, so the context, its savepoints and its commit hooks are the same on both engines.
 - The entity manager's raw Knex statements (order renumbering with `ROW_NUMBER()`, the exclusion of rows of the same document, the highest order per target) are written with Drizzle's `sql` in [`src/orm/relations-sql.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/relations-sql.ts).
 - Query scopes and `filters` functions apply to every model a query reads: the root, relation filters, and populated relations.
@@ -152,8 +156,12 @@ New code uses `db.query()`, `db.queryBuilder()` or the document service.
 - Code that uses `db.connection` (Knex) outside a transaction runs on Knex's own pool on Postgres and MySQL. It works, but does not see the writes of a Drizzle transaction that has not committed yet, as with the Knex engine.
 - On SQLite, a Knex transaction opened with `db.connection.transaction()` (migrations) does not hold the connection lock as a whole. Migrations run during startup, before requests.
 - A migration that calls `db.query()` runs that query outside the migration's Knex transaction.
-- Postgres and MySQL have only been tested at the connection and transaction level, not with the API test suites.
+- Postgres and MySQL have been tested at the connection and transaction level, and Postgres with the vector tests (`orm/__tests__/vector.test.ts`), not yet with the API test suites. The document service API suite passes on SQLite.
+- Every Drizzle query is re-emitted as a Knex `query` event on `db.connection`, so code that listens to it (the API tests' database reset, for example) keeps working. The event has `engine: 'drizzle'`.
 - Knex parity quirk: populating a `morphOne` / `morphMany` whose target is a `morphToOne` with a `select` that leaves out the morph id column returns an empty value on the Knex engine, because it matches the rows to their owner by that column. Publish, discard draft and clone rely on that empty value, so the Drizzle engine returns it too. Fixing it means changing those document service flows first.
+- Knex quirks the Drizzle engine does not copy:
+  - A populate `offset` applies per owner. The Knex engine applies it once, to the query that loads the relation for every owner of a level, so the two only agree for a single owner (like `loadPages`).
+  - A `count` populate of a join column relation with an `on` function returns `{ count }`. The Knex engine returns an empty list there.
 
 ## Package layout
 
@@ -167,6 +175,7 @@ packages/core/database/src/
     connection.ts     # Strapi-owned connections, lifted transactions; sqlite proxy driver + lock
     transaction.ts    # a Drizzle transaction as the transaction context expects it
     knex-bridge.ts    # Knex (deprecated) on the Drizzle connections
+    query/vector.ts   # vector distances for $near and $nearest (see 07-vectors.md)
     relations-sql.ts  # entity manager join table statements in Drizzle `sql`
     index.ts          # engine selection; tables, relations and connection of a Database
     query/where.ts    # Strapi where and _q -> RQB filter
