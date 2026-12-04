@@ -632,12 +632,6 @@ export const addAttributes = async (
   }
 };
 
-export const startCreateContentType = async (page: Page, type: 'single' | 'collection') => {
-  const label = type === 'single' ? 'New Single-Type' : 'New Collection-Type';
-  await page.getByRole('button', { name: label }).click();
-  await page.getByRole('menuitem', { name: label }).click();
-};
-
 export const addAttributesToContentType = async (
   page: Page,
   ctName: string,
