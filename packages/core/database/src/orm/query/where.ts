@@ -17,7 +17,7 @@ import { createField } from '../../fields';
 import { toRecognisedBoolean } from '../../fields/boolean';
 import { InvalidBooleanError } from '../../errors';
 import { escapeQuery } from '../../query/helpers/search';
-import { relationKey } from '../relations';
+import { joinTargetKey, relationKey } from '../relations';
 
 import type { Meta, Metadata } from '../../metadata';
 import type { Attribute } from '../../types';
@@ -306,7 +306,8 @@ const relationFilter = (attribute: any, where: unknown, ctx: WhereContext): RqbF
 
   // owner -> join rows -> target
   if (attribute.joinTable) {
-    return { [relationKey(attribute.joinTable.inverseJoinColumn.name)]: filter };
+    const { tableName } = ctx.metadata.get(attribute.target);
+    return { [joinTargetKey(attribute.joinTable, tableName)]: filter };
   }
 
   return filter;

@@ -18,7 +18,7 @@ import { castArray, isPlainObject } from 'lodash';
 
 import * as types from '../../utils/types';
 import { fromRow } from '../../query/helpers/transform';
-import { relationKey } from '../relations';
+import { joinTargetKey, relationKey } from '../relations';
 import { toRqbSearch, toRqbWhere, type RqbFilter } from './where';
 
 import type { Meta, Metadata } from '../../metadata';
@@ -55,6 +55,9 @@ export interface FindParams {
   offset?: number;
   populate?: unknown;
 }
+
+const tableOf = (uid: string, ctx: { metadata: FindContext['metadata'] }) =>
+  ctx.metadata.get(uid).tableName;
 
 interface PopulateValue {
   select?: string | string[];
@@ -242,7 +245,7 @@ const toRqbOrderBy = (
     if (attribute.type === 'relation' && attribute.target && isRecord(value)) {
       if (attribute.joinTable?.inverseJoinColumn) {
         order[relationKey(key)] = {
-          [relationKey(attribute.joinTable.inverseJoinColumn.name)]: toRqbOrderBy(
+          [joinTargetKey(attribute.joinTable, tableOf(attribute.target, ctx))]: toRqbOrderBy(
             attribute.target,
             value,
             ctx,
@@ -312,7 +315,9 @@ const joinRowsOrder = (
   const explicit = value.orderBy ?? value.sort;
 
   if (hasSort(explicit) && target) {
-    return { [relationKey(joinTable.inverseJoinColumn.name)]: toRqbOrderBy(target, explicit, ctx) };
+    return {
+      [joinTargetKey(joinTable, tableOf(target, ctx))]: toRqbOrderBy(target, explicit, ctx),
+    };
   }
 
   if (joinTable.orderBy) {
@@ -332,18 +337,19 @@ const loadedRelation = (
   filters: ScopeFilters | undefined,
   ctx: FindContext,
   /** The join table column of the target, when the relation goes through join rows */
-  via?: { column: string; orderBy: Row; where?: RqbFilter }
+  via?: { column: string; key?: string; orderBy: Row; where?: RqbFilter }
 ): PopulatePlan => {
   const key = relationKey(name);
   const target: string = attribute.target;
   const single = isSingle(attribute);
+  const viaKey = via ? (via.key ?? relationKey(via.column)) : '';
 
   if (value.count === true) {
     const where = buildWhere(target, value.where, filters, ctx);
     const args = via
       ? {
           columns: { [via.column]: true },
-          ...(where ? { where: { [relationKey(via.column)]: where } } : {}),
+          ...(where ? { where: { [viaKey]: where } } : {}),
         }
       : { columns: { id: true }, ...(where ? { where } : {}) };
 
@@ -364,7 +370,7 @@ const loadedRelation = (
   if (via) {
     // limit / offset apply per owner, to its join rows
     const { where: targetWhere, limit, offset, ...targetArgs } = plan.args;
-    const joinWhere = targetWhere ? { [relationKey(via.column)]: targetWhere } : undefined;
+    const joinWhere = targetWhere ? { [viaKey]: targetWhere } : undefined;
     const viaWhere = [via.where, joinWhere].filter(Boolean) as RqbFilter[];
 
     return {
@@ -377,14 +383,14 @@ const loadedRelation = (
           ...(viaWhere.length
             ? { where: viaWhere.length === 1 ? viaWhere[0] : { AND: viaWhere } }
             : {}),
-          with: { [relationKey(via.column)]: targetArgs },
+          with: { [viaKey]: targetArgs },
         },
       },
       columns: [],
       async apply(rows, results) {
         const perOwner = rows.map((row) =>
           ((row[key] as Row[] | undefined) ?? [])
-            .map((joinRow) => joinRow[relationKey(via.column)] as Row | null)
+            .map((joinRow) => joinRow[viaKey] as Row | null)
             .filter((targetRow): targetRow is Row => targetRow != null)
         );
         const mapped = split(
@@ -549,6 +555,18 @@ const morphToOneRelation = (
   };
 };
 
+/** Whether a populate `select` leaves out `column` */
+const selectsWithout = (value: PopulateValue, column: string | undefined) => {
+  const select = typeof value.select === 'string' ? [value.select] : value.select;
+  return (
+    column !== undefined &&
+    Array.isArray(select) &&
+    select.length > 0 &&
+    !select.includes('*') &&
+    !select.includes(column)
+  );
+};
+
 const planPopulate = (
   meta: Meta,
   name: string,
@@ -575,6 +593,20 @@ const planPopulate = (
           orderBy: joinTable.orderBy ?? { id: 'asc' },
         });
       }
+      if (selectsWithout(value, morphAttribute?.morphColumn?.idColumn?.name)) {
+        // Knex parity: the Knex engine matches these rows to their owner by the morph id column,
+        // so a `select` without it populates nothing. Publish, discard draft and clone rely on
+        // that empty value to leave the links on the draft.
+        const empty = attribute.relation === 'morphOne' ? null : [];
+        return {
+          columns: [],
+          async apply(_rows, results) {
+            results.forEach((result) => {
+              result[name] = structuredClone(empty);
+            });
+          },
+        };
+      }
       return loadedRelation(attribute, name, { orderBy: { id: 'asc' }, ...value }, filters, ctx);
     }
     default: {
@@ -582,6 +614,7 @@ const planPopulate = (
         const { joinTable } = attribute;
         return loadedRelation(attribute, name, value, filters, ctx, {
           column: joinTable.inverseJoinColumn.name,
+          key: joinTargetKey(joinTable, tableOf(attribute.target, ctx)),
           orderBy: joinRowsOrder(joinTable, attribute.target, value, ctx),
         });
       }

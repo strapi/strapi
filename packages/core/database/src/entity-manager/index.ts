@@ -2106,7 +2106,9 @@ export const createEntityManager = (db: Database): EntityManager => {
       };
 
       const { id } = entity;
+      // the shortcut runs the Knex populate helpers; the Drizzle engine loads in one RQB query
       const canSkipEntrySelect =
+        !db.orm &&
         (typeof id === 'number' || (typeof id === 'string' && String(Number(id)) === id)) &&
         db.unstable_scopes.isEmpty() &&
         !db.lifecycles.hasSubscribers('beforeFindOne', uid) &&

@@ -21,6 +21,7 @@ const AUTHOR = 'api::author.author';
 const TAG = 'api::tag.tag';
 const SEO = 'default.seo';
 const CTA = 'default.cta';
+const REMARK = 'api::remark.remark';
 
 const base = (uid: string, tableName: string, attributes: Record<string, unknown>): Model =>
   ({
@@ -57,6 +58,16 @@ const models: Model[] = [
         inverseJoinColumn: { name: 'cmp_id', referencedColumn: 'id' },
       },
     },
+    cta: {
+      type: 'relation',
+      relation: 'oneToOne',
+      target: CTA,
+      joinTable: {
+        ...componentJoinTable('cta'),
+        inverseJoinColumn: { name: 'cmp_id', referencedColumn: 'id' },
+      },
+    },
+    remarks: { type: 'relation', relation: 'morphMany', target: REMARK, morphBy: 'subject' },
     blocks: {
       type: 'relation',
       relation: 'morphToMany',
@@ -77,6 +88,10 @@ const models: Model[] = [
   base(TAG, 'tags', {
     name: { type: 'string' },
     articles: { type: 'relation', relation: 'manyToMany', target: ARTICLE, mappedBy: 'tags' },
+  }),
+  base(REMARK, 'remarks', {
+    text: { type: 'string' },
+    subject: { type: 'relation', relation: 'morphToOne' },
   }),
   base(SEO, 'components_default_seos', { metaTitle: { type: 'string' } }),
   base(CTA, 'components_default_ctas', { label: { type: 'string' } }),
@@ -139,6 +154,11 @@ describe('Drizzle findMany matches the Knex engine', () => {
       { meta_title: 'SEO 1' },
       { meta_title: 'SEO 2' },
     ]);
+    await knex('remarks').insert([
+      { text: 'r1', target_id: 1, target_type: ARTICLE },
+      { text: 'r2', target_id: 1, target_type: ARTICLE },
+      { text: 'r3', target_id: 1, target_type: TAG },
+    ]);
     await knex('components_default_ctas').insert([{ label: 'Buy' }, { label: 'Read' }]);
     await knex('articles_cmps').insert([
       { entity_id: 1, cmp_id: 1, component_type: SEO, field: 'seo', order: 1 },
@@ -146,6 +166,7 @@ describe('Drizzle findMany matches the Knex engine', () => {
       { entity_id: 1, cmp_id: 2, component_type: CTA, field: 'blocks', order: 2 },
       { entity_id: 1, cmp_id: 2, component_type: SEO, field: 'blocks', order: 1 },
       { entity_id: 1, cmp_id: 1, component_type: CTA, field: 'blocks', order: 3 },
+      { entity_id: 2, cmp_id: 2, component_type: CTA, field: 'cta', order: 1 },
     ]);
 
     const tables = buildDrizzleTables(db.schema.schema, { dialect: 'sqlite' });
@@ -204,6 +225,18 @@ describe('Drizzle findMany matches the Knex engine', () => {
     ['populate count', ARTICLE, { populate: { tags: { count: true } }, orderBy: 'id' }],
     ['select with populate', ARTICLE, { select: ['title'], populate: ['author'], orderBy: 'id' }],
     ['component', ARTICLE, { populate: { seo: { select: ['metaTitle'] } }, orderBy: 'id' }],
+    ['two components in one join table', ARTICLE, { populate: ['seo', 'cta'], orderBy: 'id' }],
+    [
+      'filter on a component',
+      ARTICLE,
+      { where: { cta: { label: 'Read' } }, orderBy: { seo: { metaTitle: 'asc' } } },
+    ],
+    ['morphMany of a morphToOne', ARTICLE, { populate: { remarks: true }, orderBy: 'id' }],
+    [
+      'morphMany of a morphToOne, select without the morph column',
+      ARTICLE,
+      { populate: { remarks: { select: ['text'] } }, orderBy: 'id' },
+    ],
     ['dynamic zone', ARTICLE, { populate: { blocks: true }, orderBy: 'id' }],
     [
       'dynamic zone with on',

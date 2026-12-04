@@ -98,7 +98,12 @@ describe('buildDrizzleRelations', () => {
     const keys = (table: string) => Object.keys((relations as any)[table].relations).sort();
 
     expect(keys('articles')).toEqual(['@author', '@tags']);
-    expect(keys('articles_tags_lnk')).toEqual(['@article_id', '@tag_id']);
+    expect(keys('articles_tags_lnk')).toEqual([
+      '@article_id',
+      '@article_id:articles',
+      '@tag_id',
+      '@tag_id:tags',
+    ]);
   });
 
   test('populates a relation in the order of the join table', async () => {
@@ -108,12 +113,15 @@ describe('buildDrizzleRelations', () => {
         [relationKey('tags')]: {
           orderBy: { tag_ord: 'asc' },
           columns: {},
-          with: { [relationKey('tag_id')]: { columns: { name: true } } },
+          with: { [relationKey('tag_id:tags')]: { columns: { name: true } } },
         },
       },
     });
 
-    expect(article[relationKey('tags')].map((row: any) => row['@tag_id'].name)).toEqual(['y', 'x']);
+    expect(article[relationKey('tags')].map((row: any) => row['@tag_id:tags'].name)).toEqual([
+      'y',
+      'x',
+    ]);
   });
 
   test('populates the inverse side of a relation', async () => {
@@ -122,11 +130,13 @@ describe('buildDrizzleRelations', () => {
       with: {
         [relationKey('articles')]: {
           columns: {},
-          with: { [relationKey('article_id')]: { columns: { title: true } } },
+          with: { [relationKey('article_id:articles')]: { columns: { title: true } } },
         },
       },
     });
 
-    expect(author[relationKey('articles')]).toEqual([{ '@article_id': { title: 'Hello' } }]);
+    expect(author[relationKey('articles')]).toEqual([
+      { '@article_id:articles': { title: 'Hello' } },
+    ]);
   });
 });

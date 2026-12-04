@@ -29,6 +29,13 @@ type RelationBuilder = any;
 /** The RQB relation key for an attribute, or for a join table's foreign-key column */
 export const relationKey = (name: string) => `@${name}`;
 
+/**
+ * Key of the relation from a join row to its target. Component join tables (`<owner>_cmps`) use
+ * one `cmp_id` column for every component field, so the key names the target table too.
+ */
+export const joinTargetKey = (joinTable: { inverseJoinColumn: { name: string } }, table: string) =>
+  relationKey(`${joinTable.inverseJoinColumn.name}:${table}`);
+
 interface RelationSpec {
   table: string;
   key: string;
@@ -105,7 +112,7 @@ const collectRelations = (metadata: Metadata): RelationSpec[] => {
           const targetMeta = metadata.get(attr.target);
           add({
             table: joinTable.name,
-            key: joinTable.inverseJoinColumn.name,
+            key: `${joinTable.inverseJoinColumn.name}:${targetMeta.tableName}`,
             kind: 'one',
             from: joinTable.inverseJoinColumn.name,
             target: targetMeta.tableName,
