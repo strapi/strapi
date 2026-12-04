@@ -3,17 +3,11 @@
     "chromium": {
       "admin/guided-tour.spec.ts": 26,
       "admin/home.spec.ts": 33,
-      "content-manager/decimal-field-hint.spec.ts": 19,
-      "content-manager/edit-view/enumeration-fields.spec.ts": 21,
-      "content-manager/history.spec.ts": 1,
       "content-manager/preview.spec.ts": 1
     },
     "webkit": {
       "admin/guided-tour.spec.ts": 44,
       "admin/home.spec.ts": 85,
-      "content-manager/decimal-field-hint.spec.ts": 37,
-      "content-manager/edit-view/enumeration-fields.spec.ts": 46,
-      "content-manager/history.spec.ts": 1,
       "content-manager/preview.spec.ts": 1
     }
   },
@@ -21,9 +15,6 @@
     "chromium": {
       "admin/guided-tour.spec.ts": 1,
       "admin/home.spec.ts": 43,
-      "content-manager/decimal-field-hint.spec.ts": 24,
-      "content-manager/edit-view/enumeration-fields.spec.ts": 23,
-      "content-manager/history.spec.ts": 175,
       "content-manager/preview.spec.ts": 14,
       "content-releases/releases-page.spec.ts": 56,
       "review-workflows/content-manager.spec.ts": 33,
@@ -33,9 +24,6 @@
     "webkit": {
       "admin/guided-tour.spec.ts": 1,
       "admin/home.spec.ts": 56,
-      "content-manager/decimal-field-hint.spec.ts": 37,
-      "content-manager/edit-view/enumeration-fields.spec.ts": 38,
-      "content-manager/history.spec.ts": 286,
       "content-manager/preview.spec.ts": 21,
       "content-releases/releases-page.spec.ts": 64,
       "review-workflows/content-manager.spec.ts": 53,

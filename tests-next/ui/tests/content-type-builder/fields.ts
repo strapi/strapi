@@ -16,6 +16,8 @@ interface AdvancedSettings {
   private?: boolean;
   regexp?: string;
   default?: string;
+  minimum?: number;
+  maximum?: number;
 }
 
 interface ComponentOptions {
@@ -166,6 +168,14 @@ const fillField = async (page: Page, field: FieldSpec, context: FieldContext) =>
     }
     if (advanced.private !== undefined) {
       await dialog.checkbox('Private field').setChecked(advanced.private);
+    }
+    if (advanced.maximum !== undefined) {
+      await dialog.checkbox('Maximum value').setChecked(true);
+      await dialog.textbox('Maximum value').fill(String(advanced.maximum));
+    }
+    if (advanced.minimum !== undefined) {
+      await dialog.checkbox('Minimum value').setChecked(true);
+      await dialog.textbox('Minimum value').fill(String(advanced.minimum));
     }
   }
 };
