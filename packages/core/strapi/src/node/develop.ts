@@ -1,3 +1,4 @@
+import path from 'node:path';
 import cluster from 'node:cluster';
 
 import type chokidarType from 'chokidar';
@@ -9,6 +10,7 @@ import { getTimer, prettyTime } from './core/timer';
 import type { WebpackWatcher } from './webpack/watch';
 import type { ViteWatcher } from './vite/watch';
 import type { Logger } from '../cli/utils/logger';
+import { generateTypesSilently } from '../cli/utils/typescript-artifacts';
 
 // Lazy: worker-only deps; primary cluster process should not pay for them
 const lazy = <T>(spec: string): (() => T) => {
@@ -286,17 +288,28 @@ const develop = async ({
         timer.start('generatingTS');
         generatingTsSpinner.start();
 
-        await tsUtils().generators.generate({
-          strapi: strapiInstance,
-          pwd: cwd,
-          rootDir: undefined,
-          logger: { silent: true, debug: false },
-          artifacts: { contentTypes: true, components: true },
-        });
+        const { error: strictTypesError, warning: strictProgramWarning } =
+          await generateTypesSilently({
+            strapi: strapiInstance,
+            cwd,
+            tsUtils: tsUtils(),
+          });
 
         const generatingDuration = timer.end('generatingTS');
         generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
-        generatingTsSpinner.succeed();
+
+        // The generation runs silently, so its strict types failure and warning are printed here.
+        // The server still starts, without strict types.
+        if (strictTypesError === undefined) {
+          generatingTsSpinner.succeed();
+        } else {
+          generatingTsSpinner.fail();
+          logger.error(strictTypesError);
+        }
+
+        if (strictProgramWarning !== undefined) {
+          logger.warn(strictProgramWarning);
+        }
       }
 
       if (tsconfig?.config) {
@@ -427,6 +440,8 @@ function startWatcher(
         '**/exports/**',
         '**/dist/**',
         '**/*.d.ts',
+        // Type generation writes `.ts` artifacts here, regenerated before each strict compile
+        path.join(cwd, 'types', 'generated'),
         '**/.yalc/**',
         '**/yalc.lock',
         // TODO v6: watch only src folder by default, and flip this to watchIncludeFiles
