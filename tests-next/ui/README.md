@@ -96,6 +96,9 @@ test('blocks an end user', async ({ seed, unique }) => {
 - **Server**: the `server` fixture is the worker's Strapi server (`server.url`, `server.app`).
 - **Schema changes**: a test that saves in the Content-Type Builder declares it with
   `test.use({ changesSchema: true })`. See [Tests that change the schema](#tests-that-change-the-schema).
+- **Another app**: a file that needs a feature flag or a plugin the default app doesn't have asks
+  for an app variant, `test.use({ appVariant: 'strapi-cloud' })`. See
+  [Tests that need another app](#tests-that-need-another-app).
 
 There is no `sharedSetup`: the per-file reset and `seedPlan` give each file its own data, and
 `role` its login, with no module-level registry of setup ids that two files could share.
@@ -156,6 +159,49 @@ test('renames a field', async ({ page }) => {
   (`test` scope: the next test starts on the template) and `schema-restore-2` and `-3` (`file`
   scope: the next file does). Run them with `--workers=1` to be sure `-3` runs after `-2` in the
   same worker.
+
+## Tests that need another app
+
+Some screens only exist in an admin built differently: the legacy Media Library
+(`useLegacyMediaLibrary` in `config/features`) or the "Deploy" home widget (the strapi-cloud
+plugin). `strapi build` bakes the feature flags and the plugin list into the admin bundle, so an
+env var or a config change at server start isn't enough: these files run on another app, with its
+own admin build. A spec file asks for it at its top:
+
+```ts
+import { expect, test } from '../../fixtures';
+
+// The "Deploy" widget shows only when the admin was built with the strapi-cloud plugin.
+test.use({ appVariant: 'strapi-cloud' });
+```
+
+- **The variants** are in [`setup/app-variants.ts`](./setup/app-variants.ts) (`APP_VARIANTS`):
+  config files to scaffold and repo packages to add to the app's dependencies. Today:
+  `legacy-media-library` (`features.useLegacyMediaLibrary`) and `strapi-cloud`
+  (`@strapi/plugin-cloud`). Add one there rather than changing the default app for every file.
+- **How it works**: `appVariant` is a worker option. Playwright never runs files with different
+  worker options in the same worker: a file with a variant runs in a worker of its own (the files
+  of the same variant share it), and the next file without it in a new worker on the default app.
+  Nothing restores anything: each worker starts its server from its template, the ui app or the
+  variant's. The worker copies the variant's app (`ui-<variant>-<n>`), on the same port as the
+  default worker of its slot, with its own snapshot, role users and storage states.
+- **The variant's app**: the first worker that needs it copies the ui app (`ui-<variant>`),
+  scaffolds the variant and builds its admin, under a lock file so that two workers build it once.
+  A run without a variant file never builds it. It is kept between runs like the worker copies,
+  and built again when the ui app changes or the variant's definition does.
+- **Only at the top of a file**: Playwright refuses a worker option in a `describe`. A test that
+  needs a variant goes in a file of its own (`tests/admin/home-deploy-now.ui-test.ts`).
+- **What it costs**, measured locally, 3 runs each, Chromium and WebKit alike: building a variant's
+  admin about 10 s, once per run that uses it (and never again locally while nothing changes).
+  Then the variant's worker start, 2.5 to 3.4 s, plus the start of the next default worker in that
+  slot, 2.5 to 3.1 s. The other files don't pay anything: their worker starts on the default app
+  as before. Prefer the default app: a variant only for what the default app can't show.
+- **With `changesSchema`**: the restore puts the variant's own `src` and database back
+  (`appTemplate`), so a variant file can save in the Content-Type Builder
+  ([`tests/media-library/legacy/upload-and-attach.ui-test.ts`](./tests/media-library/legacy/upload-and-attach.ui-test.ts)).
+- **Self-tests**: [`tests/app/app-variant-1.ui-test.ts`](./tests/app/app-variant-1.ui-test.ts) runs
+  on the `legacy-media-library` variant (its admin has the flag) and `app-variant-2` checks that
+  the next file runs on the default app. Run them with `--workers=1`.
 
 ## Page Objects and interactions
 
@@ -389,7 +435,9 @@ No server runs on `test-apps/next/ui` itself: each worker copies it to `test-app
 (`cloneApp`, `n` the worker's `parallelIndex`), without its database and uploads, and runs the
 copy. A copy is kept between runs until the template changes (it is regenerated, its admin is
 rebuilt, or its `package.json`, `src` or `config` change), so a rerun doesn't rewrite its `.env`
-(see [VS Code](#vs-code)). `TESTS_REGENERATE=true` recopies them too.
+(see [VS Code](#vs-code)). `TESTS_REGENERATE=true` recopies them too. A file with an
+`appVariant` runs on a copy of the variant's app instead (see
+[Tests that need another app](#tests-that-need-another-app)).
 
 The app has the preview config of the legacy test app: preview on, with a URL
 (`https://strapi.io/preview/<uid>/<documentId>/<locale>/<status>`) for every content type but

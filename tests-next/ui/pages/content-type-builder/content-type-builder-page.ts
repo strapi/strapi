@@ -127,6 +127,20 @@ export class FieldDialog {
     return this.root.getByRole('checkbox', { name });
   }
 
+  /** A choice of the field's settings, by its title: `radio('Single media')`. */
+  radio(name: string): Locator {
+    return this.root.getByRole('radio', { name: new RegExp(`^${name}\\b`) });
+  }
+
+  /**
+   * Picks a choice of the field's settings (`Single media`). Its card is what takes the click:
+   * the radio inside has no size of its own.
+   */
+  async choose(name: string) {
+    await this.root.getByText(name, { exact: true }).click();
+    await expect(this.radio(name)).toBeChecked();
+  }
+
   /** Closes the dialog with the field as set, until the schema is saved. */
   async finish() {
     await this.root.getByRole('button', { name: 'Finish' }).click();
