@@ -105,7 +105,7 @@ The quirks that needed handling:
 
 ## Read path
 
-[`src/orm/query/find.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/query/find.ts) runs `findMany`, `findOne` and `count` on the relational query API (RQB v2). It takes the params of the Knex query builder and returns the same results. It is not wired into `db.query()` yet.
+[`src/orm/query/find.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/query/find.ts) runs `findMany`, `findOne` and `count` on the relational query API (RQB v2). It takes the params of the Knex query builder and returns the same results. The Drizzle query engine (below) runs it for `db.query()`.
 
 - `where` becomes an RQB filter ([`src/orm/query/where.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/query/where.ts)). Relation filters become RQB relation filters, which Drizzle runs as `EXISTS` subqueries. LIKE and case-insensitive operators are raw SQL, to keep the `LOWER(...)` and `ESCAPE` behaviour of the Knex engine.
 - `orderBy` on a relation uses RQB relation ordering. A field reached through a `many` relation is aggregated: `asc(min)` or `desc(max)`.
@@ -117,6 +117,32 @@ The quirks that needed handling:
 
 Not supported yet: ordering by `status`, and filters on polymorphic relations.
 
+## Query engine
+
+`settings.engine: 'drizzle'` in the database config, or the `STRAPI_DB_ENGINE=drizzle` environment variable, turns on the Drizzle engine. It is experimental. Knex stays the default.
+
+With the Drizzle engine, `Database.init()` builds the Drizzle tables and relations from the metadata and opens a Drizzle connection ([`src/orm/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/index.ts)). Then:
+
+- `db.query()`, `db.queryBuilder()` and the entity manager run on Drizzle. Strapi's `QueryBuilder` interface is implemented on the ORM ([`src/orm/query/query-builder.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/query/query-builder.ts)):
+  - Selects are relational queries, with populate in the same query.
+  - `count`, `max` and `min` are relational queries with an aggregate `extras`.
+  - Inserts use Drizzle's insert builder. Updates and deletes first select the ids that match the filters, then write by id.
+  - `getKnexQuery()` returns the relational query. Drizzle accepts it as a subquery value in another filter.
+  - The Knex-only parts of the interface (`raw`, `ref`, `join`, raw select expressions, `groupBy`) throw.
+- `db.transaction()` and `db.savepoint()` run on Drizzle transactions. [`src/orm/transaction.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/transaction.ts) gives a Drizzle transaction the methods the transaction context calls on a Knex transaction, so the context, its savepoints and its commit hooks are the same on both engines.
+- The entity manager's raw Knex statements (order renumbering with `ROW_NUMBER()`, the exclusion of rows of the same document, the highest order per target) are written with Drizzle's `sql` in [`src/orm/relations-sql.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/relations-sql.ts).
+- Query scopes and `filters` functions apply to every model a query reads: the root, relation filters, and populated relations.
+
+Knex keeps running schema sync and migrations. Migrations receive a Knex transaction, as their DDL is Knex code. `db.connection` stays a Knex instance, deprecated: code that still uses it must move to `db.query()`, `db.queryBuilder()` or the document service.
+
+[`src/orm/__tests__/engine.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/engine.test.ts) runs the same entity manager calls on both engines and compares the results: creates and updates with `connect`, `disconnect`, `set` and positions, `findPage`, `updateMany`, `deleteMany`, a rolled back transaction and a savepoint.
+
+### Known gaps
+
+- Code outside `@strapi/database` that uses `db.connection` (Knex) directly does not join Drizzle transactions. On SQLite, Knex and Drizzle hold separate connections to the file, so a Knex write waits for a Drizzle transaction to end. That code must be ported (content-manager custom order and homepage, admin users, review workflows, upload, data transfer, GraphQL, some core migrations).
+- A migration that calls `db.query()` runs that query outside the migration's Knex transaction.
+- Postgres and MySQL have only been tested at the connection and transaction level, not with the API test suites.
+
 ## Package layout
 
 ```
@@ -126,11 +152,15 @@ packages/core/database/src/
     tables.ts         # Schema -> Drizzle tables, per dialect
     sync.ts           # SchemaSync: drizzle-kit snapshot diff
     relations.ts      # metadata -> RQB relations (join rows, not `through`)
-    connection.ts     # Strapi-owned connections; sqlite proxy driver + lock
-    query/where.ts    # Strapi where -> RQB filter
+    connection.ts     # Strapi-owned connections, lifted transactions; sqlite proxy driver + lock
+    transaction.ts    # a Drizzle transaction as the transaction context expects it
+    relations-sql.ts  # entity manager join table statements in Drizzle `sql`
+    index.ts          # engine selection; tables, relations and connection of a Database
+    query/where.ts    # Strapi where and _q -> RQB filter
     query/find.ts     # findMany / findOne / count on RQB
-  transaction/        # lifted transactions bound to AsyncLocalStorage (planned)
-  entity-manager/     # writes via insert/update/delete().returning() (planned)
+    query/write.ts    # model table insert / update / delete
+    query/query-builder.ts  # Strapi's QueryBuilder interface on the ORM
+  entity-manager/     # relation logic, shared by both engines
   fields/             # toDB / fromDB, including vector
 ```
 
@@ -141,6 +171,6 @@ Only the files under `orm/` import `drizzle-orm` or `drizzle-kit`.
 - Schema drift. The sync trusts the stored schema and does not look at the database, so a column
   changed by hand is not repaired. The Knex diff did read the database. A drift check could run
   drizzle-kit's introspection, filtered to Strapi's tables, and warn.
-- `strapi.db.connection`. It is a Knex instance today, and some plugins and user code use it. The POC
-  will expose a deprecated compatibility shim or drop it. This needs a decision before a release.
+- `strapi.db.connection` stays a deprecated Knex instance on the Drizzle engine. When to remove it
+  is open.
 - Drizzle 1.0 is still a release candidate.

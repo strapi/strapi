@@ -37,8 +37,9 @@ const createColumn = (name: string, attribute: Attribute): Column => {
 const createTable = (meta: Meta): Table => {
   const table: Table = {
     name: meta.tableName,
-    indexes: meta.indexes || [],
-    foreignKeys: meta.foreignKeys || [],
+    // Copies: the loop below pushes into them, and the metadata must stay as it was
+    indexes: [...(meta.indexes || [])],
+    foreignKeys: [...(meta.foreignKeys || [])],
     columns: [],
   };
 
