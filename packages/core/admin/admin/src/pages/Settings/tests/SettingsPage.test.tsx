@@ -1,8 +1,8 @@
 import { render as baseRender, screen } from '@tests/utils';
 import { Route, Routes, useLocation } from 'react-router-dom';
 
-import { MainNav } from '../../../core/apis/MainNav';
 import { FormFields } from '../../../core/apis/FormFields';
+import { MainNav } from '../../../core/apis/MainNav';
 import { RBAC } from '../../../core/apis/rbac';
 import { Widgets } from '../../../core/apis/Widgets';
 import { StrapiAppContextValue, StrapiAppProvider } from '../../../features/StrapiApp';

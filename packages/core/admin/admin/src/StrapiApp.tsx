@@ -14,8 +14,8 @@ import { ADMIN_PERMISSIONS_EE, AUDIT_LOGS_DEFAULT_PAGE_SIZE } from '../../ee/adm
 import Logo from './assets/images/logo-strapi-2022.svg';
 import { ADMIN_PERMISSIONS_CE, HOOKS } from './constants';
 import { CustomFields } from './core/apis/CustomFields';
-import { MainNav, type MainNavMenuArgs, type MainNavTintArgs } from './core/apis/MainNav';
 import { FormFields } from './core/apis/FormFields';
+import { MainNav, type MainNavMenuArgs, type MainNavTintArgs } from './core/apis/MainNav';
 import { Plugin, PluginConfig } from './core/apis/Plugin';
 import { RBAC, RBACMiddleware } from './core/apis/rbac';
 import { Router, StrapiAppSetting, UnloadedSettingsLink } from './core/apis/router';
