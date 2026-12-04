@@ -826,6 +826,90 @@ const planPopulate = (
 /* find                                                                                          */
 /* -------------------------------------------------------------------------------------------- */
 
+/** Tables an RQB `with` joins, nested relations included */
+const countTables = (withArgs: unknown): number =>
+  isRecord(withArgs)
+    ? Object.values(withArgs).reduce<number>(
+        (total, value) => total + 1 + (isRecord(value) ? countTables(value.with) : 0),
+        0
+      )
+    : 0;
+
+/** Tables one RQB query may join on MySQL, which allows 61 per statement */
+const MYSQL_TABLE_BUDGET = 50;
+
+/**
+ * MySQL joins at most 61 tables in a statement, and RQB loads every populated relation of a
+ * level in one. Past a budget, the remaining relations are loaded by follow-up queries on the
+ * ids of the rows, in groups that fit the budget too.
+ */
+const splitForMysql = (
+  uid: string,
+  populated: Array<{ name: string; value: PopulateValue; plan: PopulatePlan }>,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+): Array<{ name: string; plan: PopulatePlan }> => {
+  if (ctx.dialect !== 'mysql') {
+    return populated;
+  }
+
+  const groups: Array<typeof populated> = [[]];
+  let used = 0;
+  for (const entry of populated) {
+    const tables = countTables(entry.plan.with);
+    if (used > 0 && used + tables > MYSQL_TABLE_BUDGET) {
+      groups.push([]);
+      used = 0;
+    }
+    groups[groups.length - 1].push(entry);
+    used += tables;
+  }
+
+  const [inline, ...deferred] = groups;
+  return [
+    ...inline,
+    ...deferred.map((group) => ({
+      name: group.map(({ name }) => name).join(','),
+      plan: deferredPopulate(uid, group, filters, ctx),
+    })),
+  ];
+};
+
+/** Loads some populated relations with a follow-up query on the ids of the rows */
+const deferredPopulate = (
+  uid: string,
+  group: Array<{ name: string; value: PopulateValue }>,
+  filters: ScopeFilters | undefined,
+  ctx: FindContext
+): PopulatePlan => ({
+  columns: ['id'],
+  async apply(rows, results) {
+    const ids = rows.map((row) => row.id).filter((id) => id != null);
+    if (ids.length === 0) {
+      return;
+    }
+
+    const loaded = await findMany(
+      uid,
+      {
+        select: ['id'],
+        where: { id: { $in: ids } },
+        populate: Object.fromEntries(group.map(({ name, value }) => [name, value])),
+        filters,
+      },
+      ctx
+    );
+    const byId = new Map(loaded.map((row) => [String(row.id), row]));
+
+    rows.forEach((row, i) => {
+      const source = byId.get(String(row.id));
+      for (const { name } of group) {
+        results[i][name] = source ? source[name] : undefined;
+      }
+    });
+  },
+});
+
 export const planFind = (
   uid: string,
   params: FindParams & PopulateValue,
@@ -834,10 +918,16 @@ export const planFind = (
   const meta = ctx.metadata.get(uid);
   const populate = normalizePopulate(meta, params.populate);
 
-  const populated = Object.entries(populate).map(([name, value]) => ({
-    name,
-    plan: planPopulate(meta, name, value, params.filters, ctx),
-  }));
+  const populated = splitForMysql(
+    uid,
+    Object.entries(populate).map(([name, value]) => ({
+      name,
+      value,
+      plan: planPopulate(meta, name, value, params.filters, ctx),
+    })),
+    params.filters,
+    ctx
+  );
 
   const required = Object.keys(populate).length && meta.attributes.id ? ['id'] : [];
   const columns = selectColumns(meta, params.select, [
