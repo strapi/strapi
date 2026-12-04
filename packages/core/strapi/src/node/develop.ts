@@ -320,7 +320,7 @@ const develop = async ({
         generatingTsSpinner.start();
 
         try {
-          await tsUtils().generators.generate({
+          const reports = await tsUtils().generators.generate({
             strapi: strapiInstance,
             pwd: cwd,
             rootDir: undefined,
@@ -331,6 +331,18 @@ const develop = async ({
           const generatingDuration = timer.end('generatingTS');
           generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
           generatingTsSpinner.succeed();
+
+          // The generators run silently, so their formatting warnings are summed up in one line.
+          // Each artifact is saved as `<artifact>.d.ts`.
+          const unformattedFiles = Object.keys(reports)
+            .filter((artifact) => reports[artifact].formatted === false)
+            .map((artifact) => `${artifact}.d.ts`);
+
+          if (unformattedFiles.length > 0) {
+            logger.warn(
+              `Prettier could not format ${unformattedFiles.join(', ')}, so the types were written unformatted. Run "strapi ts:generate-types" to see the error.`
+            );
+          }
         } catch (err: unknown) {
           // A type generation failure is reported, and develop goes on to the next step.
           // The type files can be stale, or partly updated when a save failed midway.

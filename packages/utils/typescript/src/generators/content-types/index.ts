@@ -3,7 +3,7 @@ import { sortBy } from 'lodash';
 
 import { models } from '../common';
 import { emitDefinitions, formatOrWarn, generateSharedExtensionDefinition } from '../utils';
-import type { GeneratorOptions } from '../utils';
+import type { GeneratorOptions, GeneratorReport } from '../utils';
 
 const { factory } = ts;
 
@@ -17,7 +17,7 @@ const NO_CONTENT_TYPE_PLACEHOLDER_COMMENT = `/*
  */
 export const generateContentTypesDefinitions = async (
   options: GeneratorOptions = {} as GeneratorOptions
-) => {
+): Promise<GeneratorReport> => {
   const { strapi } = options;
 
   const { contentTypes } = strapi;
@@ -33,7 +33,7 @@ export const generateContentTypesDefinitions = async (
   options.logger.debug(`Found ${contentTypesDefinitions.length} content-types.`);
 
   if (contentTypesDefinitions.length === 0) {
-    return { output: NO_CONTENT_TYPE_PLACEHOLDER_COMMENT, stats: {} };
+    return { output: NO_CONTENT_TYPE_PLACEHOLDER_COMMENT, stats: {}, formatted: true };
   }
 
   const formattedSchemasDefinitions = contentTypesDefinitions.reduce<any[]>((acc, def) => {
@@ -63,10 +63,10 @@ export const generateContentTypesDefinitions = async (
   ];
 
   const output = emitDefinitions(allDefinitions);
-  const formattedOutput = await formatOrWarn(output, {
+  const { output: formattedOutput, formatted } = await formatOrWarn(output, {
     logger: options.logger,
     filename: 'contentTypes.d.ts',
   });
 
-  return { output: formattedOutput, stats: {} };
+  return { output: formattedOutput, stats: {}, formatted };
 };

@@ -3,6 +3,7 @@ import chalk from 'chalk';
 
 import { TYPES_ROOT_DIR, GENERATED_OUT_DIR } from './constants';
 import { saveDefinitionToFileSystem, createLogger, getErrorMessage, timer } from './utils';
+import type { GeneratorReport } from './utils';
 import { generateContentTypesDefinitions } from './content-types';
 import { generateComponentsDefinitions } from './components';
 
@@ -37,7 +38,7 @@ export interface GenerateConfig {
  */
 export const generate = async (config: GenerateConfig = {} as GenerateConfig) => {
   const { pwd, rootDir = TYPES_ROOT_DIR, strapi, artifacts = {}, logger: loggerConfig } = config;
-  const reports: Record<string, any> = {};
+  const reports: Record<string, GeneratorReport> = {};
   const logger = createLogger(loggerConfig);
   const psTimer = timer().start();
 
