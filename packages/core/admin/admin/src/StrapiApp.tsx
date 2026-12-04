@@ -14,7 +14,7 @@ import { ADMIN_PERMISSIONS_EE, AUDIT_LOGS_DEFAULT_PAGE_SIZE } from '../../ee/adm
 import Logo from './assets/images/logo-strapi-2022.svg';
 import { ADMIN_PERMISSIONS_CE, HOOKS } from './constants';
 import { CustomFields } from './core/apis/CustomFields';
-import { MainNav, type MainNavMenuArgs } from './core/apis/MainNav';
+import { MainNav, type MainNavMenuArgs, type MainNavTintArgs } from './core/apis/MainNav';
 import { FormFields } from './core/apis/FormFields';
 import { Plugin, PluginConfig } from './core/apis/Plugin';
 import { RBAC, RBACMiddleware } from './core/apis/rbac';
@@ -227,6 +227,12 @@ class StrapiApp {
    * trigger and the menu, the plugin renders the items
    */
   unstable_addMainNavMenu = (menu: MainNavMenuArgs) => this.unstable_mainNav.addMenu(menu);
+
+  /**
+   * Tints the main navigation with the colour a component renders with `unstable_MainNavTint`, for
+   * example the colour of the space the user works in. The first tint with a colour wins
+   */
+  unstable_addMainNavTint = (tint: MainNavTintArgs) => this.unstable_mainNav.addTint(tint);
 
   /**
    * @deprecated use `addSettingsLink` instead, it internally supports

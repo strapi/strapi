@@ -16,13 +16,23 @@ interface MainNavMenuArgs {
   Component: React.ComponentType<MainNavMenuComponentProps>;
 }
 
+interface MainNavTintArgs {
+  id: string;
+  /**
+   * Renders `unstable_MainNavTint` with the colour to tint the main navigation with, or `null`.
+   * Rendered out of sight, inside the navigation
+   */
+  Component: React.ComponentType;
+}
+
 class MainNav {
   menus: MainNavMenuArgs[] = [];
+  tints: MainNavTintArgs[] = [];
   private isLocked = false;
 
   /**
-   * Called once the admin renders: the navigation reads the registry on every render, so menus
-   * added later would not show until something re-renders it
+   * Called once the admin renders: the navigation reads the registry when it renders, so a menu
+   * or a tint added later would not show
    */
   lock = () => {
     this.isLocked = true;
@@ -42,7 +52,22 @@ class MainNav {
 
     this.menus.push(menu);
   };
+
+  addTint = (tint: MainNavTintArgs) => {
+    invariant(
+      !this.isLocked,
+      'Main navigation tints must be added in register, before the admin renders'
+    );
+    invariant(tint.id, 'An id must be provided');
+    invariant(tint.Component, 'A Component must be provided');
+    invariant(
+      !this.tints.some(({ id }) => id === tint.id),
+      `A main navigation tint with the id "${tint.id}" has already been added`
+    );
+
+    this.tints.push(tint);
+  };
 }
 
 export { MainNav };
-export type { MainNavMenuArgs, MainNavMenuComponentProps };
+export type { MainNavMenuArgs, MainNavMenuComponentProps, MainNavTintArgs };

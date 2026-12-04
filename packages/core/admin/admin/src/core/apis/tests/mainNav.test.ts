@@ -37,4 +37,26 @@ describe('MainNav', () => {
       'Main navigation menus must be added in register'
     );
   });
+
+  test('keeps the tints in the order plugins add them, and refuses a wrong or late one', () => {
+    const mainNav = new MainNav();
+    const spaces = { id: 'spaces', Component: () => null };
+    const environments = { id: 'environments', Component: () => null };
+
+    mainNav.addTint(spaces);
+    mainNav.addTint(environments);
+
+    expect(mainNav.tints).toEqual([spaces, environments]);
+    expect(() => mainNav.addTint({ id: 'other', Component: undefined as never })).toThrow(
+      'A Component must be provided'
+    );
+    expect(() => mainNav.addTint(spaces)).toThrow(
+      'A main navigation tint with the id "spaces" has already been added'
+    );
+
+    mainNav.lock();
+    expect(() => mainNav.addTint({ id: 'late', Component: () => null })).toThrow(
+      'Main navigation tints must be added in register'
+    );
+  });
 });
