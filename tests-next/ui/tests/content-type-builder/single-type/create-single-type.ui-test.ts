@@ -192,7 +192,7 @@ test.describe('Create single type with all field types', () => {
 
   test(
     'Can create a single type with all field types: scalar fields',
-    { tag: ['@critical'] },
+    { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
       await createContentType(page, 'single', { ...options, attributes: scalarFields });
 
@@ -208,7 +208,7 @@ test.describe('Create single type with all field types', () => {
 
   test(
     'Can create a single type with all field types: relations',
-    { tag: ['@critical'] },
+    { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
       await createContentType(page, 'single', { ...options, attributes: relationFields });
     }
@@ -216,7 +216,7 @@ test.describe('Create single type with all field types', () => {
 
   test(
     'Can create a single type with all field types: components and dynamic zone',
-    { tag: ['@critical'] },
+    { tag: ['@critical', '@smoke'] },
     async ({ page }) => {
       await createContentType(page, 'single', { ...options, attributes: componentFields });
     }
