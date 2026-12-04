@@ -179,6 +179,17 @@ describe('createSchemaSync', () => {
     expect(statements.some((s) => s.includes('RENAME'))).toBe(false);
     expect(statements.some((s) => s.startsWith('CREATE TABLE "labels"'))).toBe(true);
   });
+  test('leaves foreign keys to the caller when it rebuilds a SQLite table', async () => {
+    // a type change rebuilds the table on SQLite
+    const changed = structuredClone(schema);
+    changed.tables[1].columns[1] = { name: 'title', type: 'integer', args: [] };
+
+    const sync = createSchemaSync({ dialect: 'sqlite', allowDataLoss: true });
+    const statements = await sync.plan(schema, changed);
+
+    expect(statements.some((s) => s.includes('__new_articles'))).toBe(true);
+    expect(statements.some((s) => /pragma\s+foreign_keys/i.test(s))).toBe(false);
+  });
 });
 
 describe('createSchemaSync protected tables', () => {

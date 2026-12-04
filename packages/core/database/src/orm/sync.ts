@@ -132,6 +132,16 @@ const isMissingHintsError = (error: unknown): error is { missingHints: MissingHi
   error !== null &&
   Array.isArray((error as { missingHints?: unknown }).missingHints);
 
+/**
+ * drizzle-kit wraps each SQLite table rebuild in `PRAGMA foreign_keys=OFF` / `ON`. Strapi turns
+ * foreign keys off for the whole schema update (`dialect.startSchemaUpdate()`), and the `ON`
+ * after a rebuild would turn them back on for the statements after it: dropping a table then
+ * checks the link tables that reference it, and fails when another table they reference was
+ * dropped before.
+ */
+const isForeignKeysPragma = (statement: string) =>
+  /^\s*pragma\s+foreign_keys\s*=\s*(on|off)\s*;?\s*$/i.test(statement);
+
 /** Bounded, so a hint drizzle-kit keeps asking for can't loop forever */
 const MAX_HINT_ROUNDS = 10;
 
@@ -164,7 +174,10 @@ export const createSchemaSync = (options: SchemaSyncOptions): SchemaSync => {
 
       for (let round = 0; round < MAX_HINT_ROUNDS; round += 1) {
         try {
-          return await kit.generateMigration(prev as never, cur as never, { hints });
+          const statements = await kit.generateMigration(prev as never, cur as never, { hints });
+          return dialect === 'sqlite'
+            ? statements.filter((s) => !isForeignKeysPragma(s))
+            : statements;
         } catch (error) {
           if (!isMissingHintsError(error)) {
             throw error;
