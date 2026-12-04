@@ -13,7 +13,7 @@
  * Object keys of the returned tables and of their columns are the database names, so Strapi
  * metadata (which already knows column names) can address them without another mapping.
  */
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import * as sqliteCore from 'drizzle-orm/sqlite-core';
 import * as pgCore from 'drizzle-orm/pg-core';
 import * as mysqlCore from 'drizzle-orm/mysql-core';
@@ -192,8 +192,30 @@ type AnyColumnBuilder = {
   primaryKey(...args: unknown[]): AnyColumnBuilder;
 };
 
-const rawType = <T extends (...args: any[]) => any>(customType: T, dataType: string) =>
-  customType({ dataType: () => dataType })();
+const rawType = <T extends (...args: any[]) => any>(
+  customType: T,
+  dataType: string,
+  options: Record<string, unknown> = {}
+) => customType({ dataType: () => dataType, ...options })();
+
+/**
+ * Some types are serialised differently in JSON, where RQB reads nested relations, than the
+ * driver returns them for a plain select: `bigint` becomes a JSON number that loses precision,
+ * and MySQL gives `time` six fraction digits. Those are selected as text inside JSON, which is
+ * what the drivers return for them (`bigNumberStrings` on MySQL).
+ */
+const castInJson = {
+  forJsonSelect: (identifier: SQL, tag: typeof sql) => tag`cast(${identifier} as char)`,
+};
+const jsonOptions = (type: string, dialect: OrmDialect) => {
+  if (dialect === 'mysql' && /^(time|bigint)\b/.test(type)) {
+    return castInJson;
+  }
+  if (dialect === 'postgres' && /^bigint\b/.test(type)) {
+    return { forJsonSelect: (identifier: SQL, tag: typeof sql) => tag`${identifier}::text` };
+  }
+  return {};
+};
 
 const createColumnBuilder = (column: Column, dialect: OrmDialect): AnyColumnBuilder => {
   const knexType = sqlType(column, dialect);
@@ -222,9 +244,13 @@ const createColumnBuilder = (column: Column, dialect: OrmDialect): AnyColumnBuil
   } else if (dialect === 'sqlite') {
     builder = rawType(sqliteCore.customType, type) as never;
   } else if (dialect === 'postgres') {
-    builder = rawType(pgCore.customType, type) as never;
+    builder = rawType(pgCore.customType, type, jsonOptions(type, dialect)) as never;
   } else {
-    builder = rawType(mysqlCore.customType, column.unsigned ? `${type} unsigned` : type) as never;
+    builder = rawType(
+      mysqlCore.customType,
+      column.unsigned ? `${type} unsigned` : type,
+      jsonOptions(type, dialect)
+    ) as never;
   }
 
   if (column.notNullable === true) {
