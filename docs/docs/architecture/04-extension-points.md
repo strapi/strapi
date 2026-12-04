@@ -85,6 +85,8 @@ Core defines three hooks. The `registries` provider creates them in its `registe
 
 The two sync hooks receive `{ oldContentTypes, contentTypes }`. Core uses them to migrate data when draft and publish or i18n is turned on or off for a content type. The i18n, content-releases and review-workflows plugins also add handlers. Add handlers in `register`, because the hooks run before module `bootstrap`.
 
+Core calls each of the three hooks once per boot, so a handler registered after that call is never called. In development, Strapi warns about a handler registered after a sync hook call started, or after the `strapi::app.afterBootstrap` call ended. See [Late registrations](./02-server-lifecycle.md#late-registrations).
+
 :::caution
 The local `Hook` type in `registries/hooks.ts` declares a `handlers` property. The objects from `@strapi/utils` expose `getHandlers()` instead.
 :::
