@@ -212,6 +212,32 @@ export const buildWhere = (
  * Strapi `orderBy` into an RQB order. RQB orders by fields of related rows itself; rows reached
  * through a `many` relation are aggregated (`asc(min)` / `desc(max)`), as SQL needs one value.
  */
+/**
+ * Adds a relation's order to an RQB order object. Several sorts through one relation
+ * (`[{ categories: { tags: { name } } }, { categories: { name } }]`) share its key, so they are
+ * merged, in the order they come. A column sorted twice keeps its first direction.
+ */
+const mergeOrder = (
+  order: Record<string, unknown>,
+  key: string,
+  value: Record<string, unknown>
+) => {
+  const existing = order[key];
+  if (!isRecord(existing)) {
+    if (existing === undefined) {
+      order[key] = value;
+    }
+    return;
+  }
+  for (const [nestedKey, nestedValue] of Object.entries(value)) {
+    if (isRecord(nestedValue)) {
+      mergeOrder(existing, nestedKey, nestedValue);
+    } else if (!(nestedKey in existing)) {
+      existing[nestedKey] = nestedValue;
+    }
+  }
+};
+
 const toRqbOrderBy = (
   uid: string,
   orderBy: unknown,
@@ -257,7 +283,8 @@ const toRqbOrderBy = (
     }
 
     if (types.isScalar(attribute.type)) {
-      order[columnName(meta, key)] = direction(value);
+      // a column sorted twice keeps its first direction, as in SQL
+      order[columnName(meta, key)] ??= direction(value);
       return;
     }
 
@@ -271,18 +298,18 @@ const toRqbOrderBy = (
       };
 
       if (attribute.joinTable?.inverseJoinColumn) {
-        order[relationKey(key)] = {
+        mergeOrder(order, relationKey(key), {
           [joinTargetKey(attribute.joinTable, tableOf(attribute.target, ctx))]: nested(
             attribute.target,
             true
           ),
-        };
+        });
         return;
       }
 
       if (attribute.joinColumn) {
         const many = !['oneToOne', 'manyToOne'].includes(attribute.relation);
-        order[relationKey(key)] = nested(attribute.target, aggregated || many);
+        mergeOrder(order, relationKey(key), nested(attribute.target, aggregated || many));
         return;
       }
     }

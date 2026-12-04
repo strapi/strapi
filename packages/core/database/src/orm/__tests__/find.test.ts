@@ -273,6 +273,19 @@ describe('Drizzle findMany matches the Knex engine', () => {
       ARTICLE,
       { where: { $not: { cover: { name: 'a.png' } } }, orderBy: 'id' },
     ],
+    [
+      'two orders through one relation',
+      TAG,
+      { orderBy: [{ articles: { views: 'desc' } }, { articles: { title: 'asc' } }, { id: 'asc' }] },
+    ],
+    [
+      'two orders through one relation, nested',
+      AUTHOR,
+      {
+        orderBy: [{ articles: { tags: { name: 'desc' } } }, { articles: { title: 'asc' } }, 'id'],
+      },
+    ],
+    ['a column sorted twice', ARTICLE, { orderBy: [{ flag: 'asc' }, { flag: 'desc' }, 'id'] }],
     ['empty $and', ARTICLE, { where: { $and: [] }, orderBy: 'id' }],
     ['empty $or', ARTICLE, { where: { $or: [] }, orderBy: 'id' }],
     ['$or with an empty filter', ARTICLE, { where: { $or: [{}, { views: 5 }] }, orderBy: 'id' }],

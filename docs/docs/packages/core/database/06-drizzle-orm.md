@@ -162,6 +162,7 @@ New code uses `db.query()`, `db.queryBuilder()` or the document service.
 - Knex quirks the Drizzle engine does not copy:
   - A populate `offset` applies per owner. The Knex engine applies it once, to the query that loads the relation for every owner of a level, so the two only agree for a single owner (like `loadPages`).
   - A `count` populate of a join column relation with an `on` function returns `{ count }`. The Knex engine returns an empty list there.
+- Sorts through relations are RQB relation orders. Several sorts through one relation are merged under its key, so a column sort placed between them (`[{ a: { x } }, 'title', { a: { y } }]`) runs after both. Through a `many` relation each key is aggregated on its own (`min` / `max`); the Knex engine takes all the keys from the same joined row (its first by the whole sort). They agree for a single key through a relation.
 
 ## Package layout
 
