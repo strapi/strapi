@@ -30,13 +30,16 @@ const operations = {
   // sift's `$exists` only checks whether the key is present, so `{ price: null }` matches
   // `$exists: true`. List queries map `$exists` to SQL `$notNull` instead, so treat null and
   // undefined as absent here too, to keep single-entity checks consistent with lists.
+  // sift also calls the tester for each element of an array value (numeric key, array owner);
+  // skip those so `[1, null]` is judged as one present value, not as a present and an absent one.
   $exists: (
     params: boolean,
     ownerQuery: unknown,
     options: Parameters<typeof sift.createEqualsOperation>[2]
   ) =>
     sift.createEqualsOperation(
-      (value: unknown) => (value != null) === Boolean(params),
+      (value: unknown, key: unknown, owner: unknown) =>
+        !(Array.isArray(owner) && typeof key === 'number') && (value != null) === Boolean(params),
       ownerQuery,
       options
     ),

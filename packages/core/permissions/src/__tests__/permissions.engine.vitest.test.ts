@@ -493,6 +493,27 @@ describe('Permissions Engine', () => {
       expect(existsFalse.can('read', subject('article', { items: [nullField] }))).toBe(true);
       expect(existsFalse.can('read', subject('article', { items: [missingField] }))).toBe(true);
     });
+
+    // An array is one value: a null element must not make the field count as absent.
+    it('judges an array value as a whole, not by its elements', async () => {
+      const existsTrue = await abilityForQuery({ tags: { $exists: true } });
+      const existsFalse = await abilityForQuery({ tags: { $exists: false } });
+
+      for (const tags of [[1, null], [null], []]) {
+        expect(existsTrue.can('read', subject('article', { tags }))).toBe(true);
+        expect(existsFalse.can('read', subject('article', { tags }))).toBe(false);
+      }
+    });
+
+    it('still resolves an explicit array index path', async () => {
+      const firstExists = await abilityForQuery({ 'tags.0': { $exists: true } });
+      const secondAbsent = await abilityForQuery({ 'tags.1': { $exists: false } });
+
+      expect(firstExists.can('read', subject('article', { tags: [1] }))).toBe(true);
+      expect(firstExists.can('read', subject('article', { tags: [] }))).toBe(false);
+      expect(secondAbsent.can('read', subject('article', { tags: [1, null] }))).toBe(true);
+      expect(secondAbsent.can('read', subject('article', { tags: [1, 2] }))).toBe(false);
+    });
   });
 
   it('skips an unregistered condition and denies access instead of throwing', async () => {
