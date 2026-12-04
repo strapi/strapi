@@ -81,8 +81,15 @@ export default defineConfig<AppOptions>({
       ]
     : [['list'], ...piwiReporter],
   // CI keeps no browser to replay a failure in: a trace of each failed test lands in the HTML
-  // report, which the workflow uploads.
-  use: { trace: 'retain-on-failure' },
+  // report, which the workflow uploads. PLAYWRIGHT_TRACE_SNAPSHOTS=false leaves the DOM and
+  // network snapshots out of it, as in the legacy suite: the Enterprise plugins job sets it, so its
+  // traces hold no network response.
+  use: {
+    trace: {
+      mode: 'retain-on-failure',
+      snapshots: process.env.PLAYWRIGHT_TRACE_SNAPSHOTS !== 'false',
+    },
+  },
   globalSetup: './setup/global-setup.ts',
   // One app and DB per worker (fixtures/app.ts). Files run in parallel, the tests of a file in
   // order in one worker (the `file` reset scope needs it), and `--shard` splits by file.

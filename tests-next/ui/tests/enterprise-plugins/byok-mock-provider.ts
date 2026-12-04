@@ -1,9 +1,6 @@
 import { createServer } from 'node:http';
 
-// Must match the byok config in tests/app-template/config/plugins.js.
-export const BYOK_MOCK_PROVIDER_PORT = 8900;
-export const BYOK_TRANSLATIONS_MODEL = 'e2e-translations-model';
-export const BYOK_CHAT_COMPLETIONS_PATH = '/v1/chat/completions';
+import { BYOK_CHAT_COMPLETIONS_PATH, BYOK_MOCK_PROVIDER_PORT } from './plugins-config';
 
 export interface ByokMockProviderRequest {
   path: string;
@@ -66,6 +63,9 @@ export const startByokMockProvider = async (replyContent: unknown): Promise<Byok
 
   return {
     receivedRequests,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
   };
 };
