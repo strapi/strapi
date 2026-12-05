@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
   databaseFromEnv,
+  editionFromEnv,
   generateApp,
   queryDb,
   resetDatabase,
@@ -18,6 +19,7 @@ import {
   type SeedResult,
   type Server,
 } from '@strapi/tests-shared';
+import { describeIfFeature } from '@strapi/tests-shared/vitest';
 
 import { adminLogin, port, request, worker } from '../helpers';
 
@@ -321,5 +323,74 @@ describe('seed, in the running server', () => {
     await expect(seed(server, { entries: [{ uid: 'api::nope.nope', data: {} }] })).rejects.toThrow(
       'Unknown content type "api::nope.nope"'
     );
+  });
+});
+
+type StagedEntry = { name?: string; title?: string; strapi_stage: { name: string } | null };
+
+describeIfFeature(
+  'review-workflows',
+  () => server,
+  'seed review workflows',
+  () => {
+    test('points the Default workflow to content types, at its first stage', async () => {
+      const { reviewWorkflows } = await seed(server, {
+        reviewWorkflows: [{ name: 'Default', contentTypes: [AUTHOR] }],
+      });
+      const [{ name, stages }] = reviewWorkflows;
+      expect(name).toBe('Default');
+      const firstStage = stages[0].name;
+
+      // Entries that exist move to the first stage, entries seeded after start there.
+      await seed(server, { entries: [{ uid: AUTHOR, data: { name: 'Staged' } }] });
+      const authors = await queryDb<StagedEntry[]>(server, AUTHOR, 'findMany', {
+        populate: ['strapi_stage'],
+      });
+      expect(authors.length).toBeGreaterThan(1);
+      expect(authors.map((author) => author.strapi_stage?.name)).toEqual(
+        authors.map(() => firstStage)
+      );
+    });
+
+    test('creates a workflow with its stages and the stage required to publish', async () => {
+      const { reviewWorkflows } = await seed(server, {
+        reviewWorkflows: [
+          {
+            name: 'Articles',
+            contentTypes: [ARTICLE],
+            stages: [{ name: 'Draft', color: '#4945FF' }, { name: 'Done' }],
+            stageRequiredToPublish: 'Done',
+          },
+        ],
+      });
+      expect(reviewWorkflows[0].stages.map((stage) => stage.name)).toEqual(['Draft', 'Done']);
+
+      const workflow = await queryDb<{
+        contentTypes: string[];
+        stageRequiredToPublish: { name: string };
+      }>(server, 'plugin::review-workflows.workflow', 'findOne', {
+        where: { id: reviewWorkflows[0].id },
+        populate: ['stageRequiredToPublish'],
+      });
+      expect(workflow.contentTypes).toEqual([ARTICLE]);
+      expect(workflow.stageRequiredToPublish.name).toBe('Done');
+    });
+
+    test('a workflow is either changed or created, never both', async () => {
+      await expect(
+        seed(server, { reviewWorkflows: [{ name: 'Default', stages: [{ name: 'One' }] }] })
+      ).rejects.toThrow('Workflow "Default" exists');
+      await expect(seed(server, { reviewWorkflows: [{ name: 'Nope' }] })).rejects.toThrow(
+        'Workflow "Nope" doesn\'t exist'
+      );
+    });
+  }
+);
+
+describe.skipIf(editionFromEnv() === 'ee')('seed review workflows, in CE', () => {
+  test('fails: CE has no review workflows', async () => {
+    await expect(
+      seed(server, { reviewWorkflows: [{ name: 'Default', contentTypes: [AUTHOR] }] })
+    ).rejects.toThrow('Review workflows need an EE instance');
   });
 });

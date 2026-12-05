@@ -41,6 +41,21 @@ export interface SeedPlan {
     ref?: string;
   }>;
   /**
+   * Review workflows (EE: the seed fails on an instance without review-workflows). A workflow the
+   * instance has, by name (`Default`, which an EE app creates on its first boot), gets the content
+   * types of the plan; its entries move to its first stage. Another name creates a workflow, with
+   * its stages. Seeded before entries: new entries start at the first stage.
+   */
+  reviewWorkflows?: Array<{
+    name: string;
+    /** Content type uids. Replaces the workflow's own: a content type has one workflow. */
+    contentTypes?: string[];
+    /** Only to create a workflow. `color` is a hex color (`#4945FF`). */
+    stages?: Array<{ name: string; color?: string }>;
+    /** Only to create a workflow: the name of the stage an entry must reach to be published. */
+    stageRequiredToPublish?: string;
+  }>;
+  /**
    * Documents, created through the Document Service. The content type must be scaffolded.
    * Relations and media fields take `{ $ref }`: `{ authors: [{ $ref: 'ted' }], profile: { $ref:
    * 'ted-photo' } }`.
@@ -94,6 +109,7 @@ export interface SeedResult {
   adminUsers: Array<{ id: number; email: string }>;
   users: Array<{ id: number; email: string }>;
   media: Array<{ id: number; name: string; url: string; ref?: string }>;
+  reviewWorkflows: Array<{ id: number; name: string; stages: Array<{ id: number; name: string }> }>;
   entries: Array<{ uid: string; id: number; documentId: string; locale?: string; ref?: string }>;
   apiTokens: Array<{ id: number; name: string; kind: 'content-api' | 'admin'; accessKey: string }>;
 }
