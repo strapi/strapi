@@ -213,6 +213,28 @@ await strapi.db
 
 A migration runs in `db.transaction()`, so a migration uses `db.drizzle()` without passing its first argument (the Knex transaction, deprecated).
 
+On the Knex engine, a Drizzle subquery (a `db.drizzle()` select or a `sql` value) is accepted as an `$in` / `$notIn` value of `db.query()` and the query builder. It is compiled with the Drizzle dialect of the client into a Knex raw query.
+
+#### Strapi's own code
+
+Strapi's packages no longer call Knex directly, except for the places listed below. The following code now uses the methods above:
+
+- **Core:** the document service relation utilities (bidirectional, self-referential, unidirectional and inverse morph relations, component join tables, relation cloning, component parents), the publication filter, the table checks at startup and the `draft-publish` migration helpers.
+  - The publication filter is exposed to plugins as `strapi.documents.utils.getPublicationFilterCondition()`. The GraphQL association resolver uses it.
+  - `buildPublicationFilterWhere` in `@strapi/utils` takes a Knex connection and is deprecated.
+- **Admin:** the permission field renames and the `dk` to `da` language migration.
+- **Content-Type Builder:** component uid renames.
+- **Content Manager:** custom order positions, homepage counts and the configuration field renames.
+- **Content Releases:** counts by status.
+- **Review Workflows:** stage link updates.
+- **Upload:** folder path updates, weekly metrics and the URL migration.
+- **Data transfer:** link restores and restore savepoints.
+
+Still on Knex:
+
+- The `5.0.0-discard-drafts` migration, a one-time v4 to v5 upgrade. It is dropped in v6.
+- Two subqueries are built with Strapi's query builder and passed back to it as `$in` / `$notIn` values with `getKnexQuery()`: in the upload file service and the Content Manager relations controller. They run on both engines, but `getKnexQuery()` returns a Knex query on the Knex engine, so v6 needs an engine-neutral subquery method on the query builder.
+
 [`src/orm/__tests__/drizzle-access.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/drizzle-access.test.ts) runs the same queries on both engines and the three dialects: selects with joins, updates with raw expressions, deletes, inserts in batches, a rolled back transaction, a lifted transaction and a savepoint.
 
 ### Known gaps
