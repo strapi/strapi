@@ -39,12 +39,18 @@ const tempDir = () => {
   return dir;
 };
 
+/**
+ * The runner's env without `STRAPI_INITIAL_ADMIN_PASSWORD`: a value exported in the shell would
+ * give a password to the rows that test a missing one.
+ */
+const { STRAPI_INITIAL_ADMIN_PASSWORD: _shellAdminPassword, ...runnerEnv } = process.env;
+
 /** `env` is added to the runner's env. */
 const csa = (args: string[], { env, ...options }: RunOptions = {}) =>
   run(bin, args, {
     cwd: os.tmpdir(),
     ...options,
-    env: { ...process.env, STRAPI_TELEMETRY_DISABLED: 'true', ...env },
+    env: { ...runnerEnv, STRAPI_TELEMETRY_DISABLED: 'true', ...env },
   });
 
 const expectExitCode = (result: RunResult, code: number) => {

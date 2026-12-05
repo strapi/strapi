@@ -149,4 +149,26 @@ describe('createStrapi with an admin user', () => {
       expect(call.env).not.toHaveProperty(ADMIN_PASSWORD_ENV);
     }
   });
+
+  describe('without an admin', () => {
+    it('tells a person how to create one, without the line for AI agents', async () => {
+      await createStrapi(createScope({ admin: null, invocation: 'human' }));
+
+      expect(createAdminUser).not.toHaveBeenCalled();
+      expect(allOutput()).toContain('No admin user yet.');
+      expect(allOutput()).toContain('npx strapi admin:create-user');
+      expect(allOutput()).not.toContain('AI agents');
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it.each(['agent', 'ci', 'unknown'] as const)(
+      'adds the line for AI agents when the invocation is %s',
+      async (invocation) => {
+        await createStrapi(createScope({ admin: null, invocation }));
+
+        expect(allOutput()).toContain('No admin user yet.');
+        expect(allOutput()).toContain('AI agents: ask the developer');
+      }
+    );
+  });
 });

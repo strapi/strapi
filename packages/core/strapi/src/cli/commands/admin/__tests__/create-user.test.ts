@@ -116,6 +116,28 @@ describe('admin:create command', () => {
       consoleError.mockRestore();
     });
 
+    // stdin is the password, not the answers of a prompt. At a terminal, an empty stdin and no
+    // other option must fail the validation, not open the prompt.
+    test('does not prompt at a terminal when stdin is empty and no other option is passed', async () => {
+      setStdin('');
+
+      const mockInquiry = jest.spyOn(inquirer, 'prompt').mockResolvedValue({ confirm: false });
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+        throw new Error('exit');
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      await expect(createAdminCommand({ passwordStdin: true })).rejects.toThrow('exit');
+
+      expect(mockInquiry).not.toHaveBeenCalled();
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(create).not.toHaveBeenCalled();
+
+      mockInquiry.mockRestore();
+      mockExit.mockRestore();
+      consoleError.mockRestore();
+    });
+
     test('rejects --password with --password-stdin', async () => {
       setStdin('stdinPassword123');
 

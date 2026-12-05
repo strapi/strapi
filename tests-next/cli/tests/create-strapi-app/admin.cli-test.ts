@@ -2,27 +2,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { appPaths, createStrapiAppBin, strapiBin } from '@strapi/tests-shared';
+import {
+  appEnv,
+  appPaths,
+  createStrapiAppBin,
+  databaseFromEnv,
+  editionFromEnv,
+  resetDatabase,
+} from '@strapi/tests-shared';
 import { afterAll, describe, expect, it } from 'vitest';
 
-import { parseTable, run, worker } from '../helpers';
+import { parseTable, run, runStrapi, strapiVersion, worker } from '../helpers';
 
 const csaDir = path.join(path.dirname(createStrapiAppBin()), '..');
 
 const app = appPaths(`csa-admin-${worker}`);
+const database = databaseFromEnv();
 const templateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-csa-admin-template-'));
-
-/**
- * The env of the runner without its `DATABASE_*` variables, so the app uses the SQLite database
- * of its `.env`, on every database the suite runs with.
- */
-const appEnv = (): NodeJS.ProcessEnv => ({
-  ...Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith('DATABASE_'))
-  ),
-  STRAPI_TELEMETRY_DISABLED: 'true',
-  NODE_ENV: 'development',
-});
 
 /**
  * The JavaScript template of create-strapi-app, with a `strapi` script that exits with 0 and does
@@ -39,12 +35,11 @@ const writeTemplateWithFakeStrapiScript = () => {
 
 /**
  * Runs `createStrapi` with an admin, as `--admin-email` does, but without the install: the app is
- * in `APPS_DIR`, so `@strapi/*` resolves from the repo root.
+ * in `APPS_DIR`, so `@strapi/*` resolves from the repo root. It runs with the env of the test
+ * apps, so `admin:create-user` writes to the database of the suite, which `runStrapi` reads.
  */
 const createProjectWithAdmin = (admin: { email: string; password: string; firstname: string }) => {
-  const version = JSON.parse(
-    fs.readFileSync(path.join(path.dirname(strapiBin()), '..', 'package.json'), 'utf8')
-  ).version;
+  const version = strapiVersion();
 
   const scope = {
     name: app.name,
@@ -69,7 +64,12 @@ const createProjectWithAdmin = (admin: { email: string; password: string; firstn
   };
 
   return run(path.join(__dirname, 'create-strapi.cjs'), [csaDir, JSON.stringify(scope)], {
-    env: appEnv(),
+    env: appEnv(app, {
+      database,
+      edition: editionFromEnv(),
+      testPlugin: false,
+      fakeAiProvider: false,
+    }),
   });
 };
 
@@ -83,6 +83,7 @@ describe('create-strapi-app admin user', () => {
   // must exist in the database of the project.
   it('creates the admin in the project database, whatever the strapi script of the template', async () => {
     fs.rmSync(app.dir, { recursive: true, force: true });
+    await resetDatabase(app, database);
     writeTemplateWithFakeStrapiScript();
 
     const result = await createProjectWithAdmin({
@@ -94,7 +95,7 @@ describe('create-strapi-app admin user', () => {
     expect(result.code, result.output).toBe(0);
     expect(result.output).toContain('Admin user created');
 
-    const list = await run(strapiBin(), ['admin:list-users'], { cwd: app.dir, env: appEnv() });
+    const list = await runStrapi(app, ['admin:list-users'], { database });
 
     expect(list.code, list.output).toBe(0);
     expect(parseTable(list.stdout)).toEqual([
