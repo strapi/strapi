@@ -1,6 +1,6 @@
 import { isEqual } from 'lodash';
 
-import type { Database, Migration } from '@strapi/database';
+import { drizzleOrm, type Database, type Migration } from '@strapi/database';
 import type { Struct } from '@strapi/types';
 
 import {
@@ -15,7 +15,7 @@ import type { SignCache } from '../services/extensions/utils';
 const BATCH_SIZE = 100;
 const LOG_PREFIX = '[unsign-richtext-and-blocks-urls]';
 
-type MigrationTrx = Parameters<Migration['up']>[0];
+const { sql } = drizzleOrm;
 
 type TargetAttribute = { name: string; type: 'richtext' | 'blocks' };
 
@@ -32,8 +32,30 @@ const unsignValue = async (value: unknown, type: TargetAttribute['type'], cache:
     : mapRichtextUrls(value, (url) => stripSignedUrl(url, cache));
 };
 
+/**
+ * Whether `tableName` has a column named `columnName`, compared as Knex's `hasColumn` did:
+ * case-insensitively on SQLite and MySQL, in the current schema on Postgres. Runs in the current
+ * transaction.
+ */
+const hasColumn = async (db: Database, tableName: string, columnName: string) => {
+  let query;
+  switch (db.dialect.client) {
+    case 'sqlite':
+      query = sql`select 1 as found from pragma_table_info(${tableName}) where lower(name) = lower(${columnName})`;
+      break;
+    case 'postgres':
+      query = sql`select 1 as found from information_schema.columns where table_schema = ${
+        db.getSchemaName() ?? sql`current_schema()`
+      } and table_name = ${tableName} and column_name = ${columnName}`;
+      break;
+    default:
+      query = sql`select 1 as found from information_schema.columns where table_schema = database() and table_name = ${tableName} and lower(column_name) = lower(${columnName})`;
+  }
+
+  return (await db.rows(query)).length > 0;
+};
+
 const migrateSchema = async (
-  trx: MigrationTrx,
   db: Database,
   schema: Struct.Schema,
   cache: SignCache
@@ -53,14 +75,11 @@ const migrateSchema = async (
 
   const meta = db.metadata.get(uid);
   const { tableName } = meta;
-  // The schema checks must run on the migration transaction: on SQLite the pool
+  // The schema checks run on the migration transaction (the current one): on SQLite the pool
   // has a single connection, so a root-connection query would wait on it forever.
-  // Each check takes a fresh builder: a knex SchemaBuilder queues its statements,
-  // so a reused one re-runs the earlier checks and resolves to an always-truthy array
-  const schemaConnection = () => db.getSchemaConnection(trx);
 
   // On a fresh project the migrations run before the tables exist
-  if (!(await schemaConnection().hasTable(tableName))) {
+  if (!(await db.hasTable(tableName))) {
     return progress;
   }
 
@@ -75,7 +94,7 @@ const migrateSchema = async (
         ? attributeMeta.columnName
         : attribute.name;
 
-    if (await schemaConnection().hasColumn(tableName, columnName)) {
+    if (await hasColumn(db, tableName, columnName)) {
       existing.push(attribute);
     }
   }
@@ -139,7 +158,7 @@ const migrateSchema = async (
   return progress;
 };
 
-const migrateUp = async (trx: MigrationTrx, db: Database) => {
+const migrateUp = async (db: Database) => {
   const { provider } = strapi.plugins.upload;
 
   // Nothing is signed on a public provider, so there is nothing to strip
@@ -157,7 +176,7 @@ const migrateUp = async (trx: MigrationTrx, db: Database) => {
   const total: Progress = { scanned: 0, updated: 0 };
 
   for (const schema of schemas) {
-    const progress = await migrateSchema(trx, db, schema, cache);
+    const progress = await migrateSchema(db, schema, cache);
 
     total.scanned += progress.scanned;
     total.updated += progress.updated;
@@ -183,8 +202,9 @@ const migrateUp = async (trx: MigrationTrx, db: Database) => {
  */
 export const unsignRichtextAndBlocksUrls: Migration = {
   name: 'upload::unsign-richtext-and-blocks-urls',
-  async up(trx, db) {
-    await migrateUp(trx, db);
+  async up(_trx, db) {
+    // The migration runs inside `db.transaction()`: the queries below use it
+    await migrateUp(db);
   },
   async down() {
     throw new Error('not implemented');

@@ -1,16 +1,13 @@
-/* eslint-disable import/no-extraneous-dependencies, node/no-extraneous-import */
-// knex and better-sqlite3 come with @strapi/database, which this package depends on
-import createKnex from 'knex';
-import type { Knex } from 'knex';
-/* eslint-enable import/no-extraneous-dependencies, node/no-extraneous-import */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-import type { Database } from '@strapi/database';
+import { Database } from '@strapi/database';
 import { unsignRichtextAndBlocksUrls } from '../unsign-richtext-and-blocks-urls';
 
 /**
- * Runs the column guard against a real knex on SQLite: the knex SchemaBuilder
- * is what decides whether a column exists, so a mock of it cannot catch a
- * misuse of the builder itself.
+ * Runs the table and column guards against a real SQLite database, on both query engines, in the
+ * migration transaction: a mock cannot tell whether the checks see the schema.
  */
 
 const uid = 'api::article.article';
@@ -25,71 +22,83 @@ const contentTypes = {
       content: { type: 'blocks' },
     },
   },
+  // Its table is not created yet
+  'api::page.page': {
+    uid: 'api::page.page',
+    attributes: { body: { type: 'richtext' } },
+  },
 };
 
+// The models as the database has them before the schema sync
+const models = [
+  {
+    uid,
+    tableName: 'articles',
+    singularName: 'article',
+    attributes: {
+      id: { type: 'increments' },
+      title: { type: 'string' },
+      body: { type: 'richtext' },
+    },
+  },
+  {
+    uid: 'api::page.page',
+    tableName: 'pages',
+    singularName: 'page',
+    attributes: { id: { type: 'increments' }, body: { type: 'richtext' } },
+  },
+];
+
 describe('Upload | migrations | unsign-richtext-and-blocks-urls | SQLite', () => {
-  let knex: Knex;
+  let dir: string;
 
-  beforeEach(async () => {
-    knex = createKnex({
-      client: 'better-sqlite3',
-      connection: { filename: ':memory:' },
-      useNullAsDefault: true,
-    });
-
-    await knex.schema.createTable('articles', (table) => {
-      table.increments('id');
-      table.string('title');
-      table.text('body');
-    });
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-upload-unsign-'));
   });
 
-  afterEach(async () => {
-    await knex.destroy();
+  afterAll(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test('a reused SchemaBuilder reports a missing column as present', async () => {
-    await knex.transaction(async (trx) => {
-      const schema = trx.schema;
+  test.each(['knex', 'drizzle'] as const)(
+    'only selects the columns that exist (%s engine)',
+    async (engine) => {
+      const db = new Database({
+        connection: {
+          client: 'sqlite',
+          connection: { filename: path.join(dir, `${engine}.db`) },
+          useNullAsDefault: true,
+        },
+        settings: { engine, forceMigration: true, migrations: { dir: path.join(dir, 'm') } },
+      } as any);
+      await db.init({ models: models as any });
 
-      expect(await schema.hasTable('articles')).toBe(true);
-      // The builder queued hasTable too, so this resolves to an array of both results
-      expect(await schema.hasColumn('articles', 'content')).toBeTruthy();
+      const findMany = jest.fn(async () => []);
 
-      expect(await trx.schema.hasColumn('articles', 'content')).toBe(false);
-    });
-  });
+      global.strapi = {
+        plugins: { upload: { provider: { isPrivate: jest.fn().mockResolvedValue(true) } } },
+        contentTypes,
+        components: {},
+        db: { query: jest.fn(() => ({ findMany })) },
+        log: { warn: jest.fn(), info: jest.fn() },
+      } as any;
 
-  test('only selects the columns that exist', async () => {
-    const findMany = jest.fn(async () => []);
+      try {
+        await db.connection.schema.dropTableIfExists('articles');
+        await db.connection.schema.dropTableIfExists('pages');
+        await db.connection.schema.createTable('articles', (table) => {
+          table.increments('id');
+          table.string('title');
+          table.text('body');
+        });
 
-    global.strapi = {
-      plugins: { upload: { provider: { isPrivate: jest.fn().mockResolvedValue(true) } } },
-      contentTypes,
-      components: {},
-      db: { query: jest.fn(() => ({ findMany })) },
-      log: { warn: jest.fn(), info: jest.fn() },
-    } as any;
+        await db.transaction(({ trx }) => unsignRichtextAndBlocksUrls.up(trx, db));
 
-    const db = {
-      metadata: {
-        has: (key: string) => key === uid,
-        get: () => ({
-          tableName: 'articles',
-          attributes: {
-            title: { columnName: 'title' },
-            body: { columnName: 'body' },
-            content: { columnName: 'content' },
-          },
-        }),
-      },
-      getSchemaConnection: (trx: Knex.Transaction) => trx.schema,
-    } as unknown as Database;
-
-    await knex.transaction(async (trx) => {
-      await unsignRichtextAndBlocksUrls.up(trx, db);
-    });
-
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ select: ['id', 'body'] }));
-  });
+        expect(findMany).toHaveBeenCalledTimes(1);
+        expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ select: ['id', 'body'] }));
+      } finally {
+        await db.destroy();
+      }
+    }
+  );
 });

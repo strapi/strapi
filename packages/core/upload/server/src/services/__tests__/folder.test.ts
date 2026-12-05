@@ -73,19 +73,21 @@ describe('folder', () => {
 
     let trx: { get: jest.Mock; commit: jest.Mock; rollback: jest.Mock };
     let queryBuilder: jest.Mock;
-    let connectionChains: Chain[];
+    let rows: jest.Mock;
+    let drizzle: jest.Mock;
 
     // `movedFolder` is what the locked lookup of the moved folder answers, `destinationFolder`
     // what the lookup of the new parent answers (`undefined`: the row is gone).
     const mockDatabase = ({
       movedFolder,
       destinationFolder,
+      client = 'postgres',
     }: {
       movedFolder: { pathId: number; path: string } | undefined;
       destinationFolder: { path: string } | undefined;
+      client?: string;
     }) => {
       trx = { get: jest.fn(), commit: jest.fn(), rollback: jest.fn() };
-      connectionChains = [];
 
       const createChain = (resolve: (calls: string[]) => unknown): Chain => {
         const chain = { calls: [] } as unknown as Chain;
@@ -95,7 +97,7 @@ describe('folder', () => {
           'orWhere',
           'transacting',
           'forUpdate',
-          'forShare',
+          'set',
           'first',
           'delete',
           'insert',
@@ -110,7 +112,7 @@ describe('folder', () => {
             return chain;
           };
         });
-        // The knex chain is awaited directly, without `execute()`.
+        // The Drizzle chain is awaited directly, without `execute()`.
         chain.then = (onFulfilled: unknown, onRejected: unknown) =>
           Promise.resolve(resolve(chain.calls)).then(
             onFulfilled as (value: unknown) => unknown,
@@ -132,12 +134,12 @@ describe('folder', () => {
           }),
           transaction: jest.fn(async () => trx),
           queryBuilder,
-          getConnection: jest.fn(() => {
-            const chain = createChain((calls) => (calls.includes('first') ? destinationFolder : 1));
-            connectionChains.push(chain);
-            return chain;
-          }),
-          connection: { raw: jest.fn() },
+          // the lookup of the destination folder
+          rows: (rows = jest.fn(async () => (destinationFolder ? [destinationFolder] : []))),
+          // the path rewrites
+          drizzle: (drizzle = jest.fn(() => createChain(() => 1))),
+          table: (name: string) => ({ name, id: 'id', path: 'path', folder_path: 'folder_path' }),
+          dialect: { client },
           metadata: {
             get: () => ({
               attributes: {
@@ -182,23 +184,52 @@ describe('folder', () => {
       expect(trx.rollback).toHaveBeenCalled();
       expect(trx.commit).not.toHaveBeenCalled();
       expect(queryBuilder).not.toHaveBeenCalledWith(joinTableName);
-      expect(connectionChains).toHaveLength(0);
+      expect(rows).not.toHaveBeenCalled();
+      expect(drizzle).not.toHaveBeenCalled();
     });
 
-    test('takes a share lock on the destination folder, not an exclusive one', async () => {
-      mockDatabase({ movedFolder: { pathId: 2, path: '/2' }, destinationFolder: { path: '/1' } });
+    /** The SQL text of the destination lookup, without its parameters */
+    const lookupText = () => {
+      const text = (query: any): string =>
+        query.queryChunks
+          .map((chunk: any) => {
+            if (chunk?.queryChunks) {
+              return text(chunk);
+            }
+            // a parameter is the value itself, a piece of SQL text has a `value`
+            return typeof chunk === 'object' ? [chunk.value].flat().join('') : '';
+          })
+          .join('');
+      return text(rows.mock.calls[0][0]);
+    };
 
-      await folderService.update(2, { name: 'moved', parent: 1 }, { user: { id: 1 } });
+    test.each([
+      ['postgres', ' for share'],
+      ['mysql', ' lock in share mode'],
+      ['sqlite', ''],
+    ])(
+      'takes a share lock on the destination folder, not an exclusive one (%s)',
+      async (client, lock) => {
+        mockDatabase({
+          movedFolder: { pathId: 2, path: '/2' },
+          destinationFolder: { path: '/1' },
+          client,
+        });
 
-      expect(trx.commit).toHaveBeenCalled();
-      // A share lock keeps the destination from being deleted or moved until the move commits,
-      // and still lets other requests create subfolders or upload files into it.
-      const destinationLookup = connectionChains.find((chain) => chain.calls.includes('first'));
-      expect(destinationLookup?.calls).toEqual(
-        expect.arrayContaining(['transacting', 'forShare', 'first'])
-      );
-      expect(destinationLookup?.calls).not.toContain('forUpdate');
-    });
+        await folderService.update(2, { name: 'moved', parent: 1 }, { user: { id: 1 } });
+
+        expect(trx.commit).toHaveBeenCalled();
+        // A share lock keeps the destination from being deleted or moved until the move commits,
+        // and still lets other requests create subfolders or upload files into it. SQLite has
+        // no such clause.
+        expect(rows).toHaveBeenCalledWith(expect.anything(), trx);
+        expect(lookupText()).toMatch(new RegExp(` limit 1${lock}$`));
+        expect(lookupText()).not.toContain('for update');
+        // the path rewrites run in the move transaction too
+        expect(drizzle).toHaveBeenCalledTimes(2);
+        drizzle.mock.calls.forEach((call) => expect(call).toEqual([trx]));
+      }
+    );
   });
 
   describe('getStructure', () => {

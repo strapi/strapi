@@ -323,8 +323,9 @@ const signFileUrls = async (file: File) => {
 
 /**
  * Ids of the files referenced by at least one entry or component, whatever its status or
- * locale. It is a knex subquery, to be used as an `$in` / `$notIn` filter value, so the usage
- * is resolved by the database without loading the relations.
+ * locale. It is a subquery of the query builder (`getKnexQuery()`, a Knex query on the Knex engine
+ * and Drizzle SQL on the Drizzle engine), to be used as an `$in` / `$notIn` filter value, so the
+ * usage is resolved by the database without loading the relations.
  *
  * A component row left behind by a deleted entry still counts as a usage, because its
  * references stay in the join table.
@@ -340,7 +341,11 @@ const getUsedFileIdsSubquery = () => {
   const fileIdColumn = joinTable.joinColumn.name;
 
   // `NOT IN` matches nothing when the subquery returns a NULL, so they are excluded.
-  return strapi.db.getConnection(joinTable.name).select(fileIdColumn).whereNotNull(fileIdColumn);
+  return strapi.db
+    .queryBuilder(joinTable.name)
+    .select(fileIdColumn)
+    .where({ [fileIdColumn]: { $notNull: true } })
+    .getKnexQuery();
 };
 
 export type { UrlFetchedFile, FetchUrlResult, UrlFetchProgress };

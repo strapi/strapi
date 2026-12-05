@@ -1,11 +1,14 @@
 import { map, sortBy } from 'lodash';
 import { errors, strings, setCreatorFields } from '@strapi/utils';
+import { drizzleOrm } from '@strapi/database';
 import { FOLDER_MODEL_UID, FILE_MODEL_UID } from '../constants';
 import { getService } from '../utils';
 import { isIntegerId } from '../utils/integer-id';
 import { AUDITED_EVENTS } from '../audit-logs';
 
 import type { File, Folder } from '../types';
+
+const { eq, like, or, sql } = drizzleOrm;
 
 /**
  * A node of the folder tree: `Folder.children` holds ids, a node's children hold nodes.
@@ -192,8 +195,12 @@ const update = async (
         return undefined;
       }
 
-      const folderTable = strapi.getModel(FOLDER_MODEL_UID).collectionName;
-      const fileTable = strapi.getModel(FILE_MODEL_UID).collectionName;
+      const folders = strapi.db.table(
+        strapi.getModel(FOLDER_MODEL_UID).collectionName as string
+      ) as any;
+      const files = strapi.db.table(
+        strapi.getModel(FILE_MODEL_UID).collectionName as string
+      ) as any;
       const folderPathColumnName =
         // @ts-expect-error - no dynamic types
         strapi.db.metadata.get(FILE_MODEL_UID).attributes.folderPath.columnName;
@@ -205,14 +212,21 @@ const update = async (
       if (parent !== null) {
         // A share lock keeps the destination from being deleted or moved until the move commits,
         // and still lets other requests create subfolders or upload files into it (their foreign
-        // key checks take a compatible lock). SQLite ignores the clause: it serializes writers.
-        const destinationFolder: Record<string, string> | undefined = await strapi.db
-          .getConnection(folderTable)
-          .transacting(trx.get())
-          .select(pathColumnName)
-          .where('id', parent)
-          .forShare()
-          .first();
+        // key checks take a compatible lock). SQLite has no such clause: it serializes writers.
+        let shareLock = sql``;
+        switch (strapi.db.dialect.client) {
+          case 'postgres':
+            shareLock = sql` for share`;
+            break;
+          case 'mysql':
+            shareLock = sql` lock in share mode`;
+            break;
+          default:
+        }
+        const [destinationFolder] = await strapi.db.rows<Record<string, string>>(
+          sql`select ${folders[pathColumnName]} from ${folders} where ${folders.id} = ${parent} limit 1${shareLock}`,
+          trx
+        );
 
         // Request validation checks the parent exists, but it can be deleted (e.g. by another admin)
         // before this lookup runs. Answer like the validation does, before linking to it; the catch
@@ -243,34 +257,34 @@ const update = async (
           .execute();
       }
 
+      const newPath = strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`);
+
       // update folders below
       await strapi.db
-        .getConnection(folderTable)
-        .transacting(trx.get())
-        .where(pathColumnName, existingFolder.path)
-        .orWhere(pathColumnName, 'like', `${existingFolder.path}/%`)
-        .update(
-          pathColumnName,
-          strapi.db.connection.raw('REPLACE(??, ?, ?)', [
-            pathColumnName,
-            existingFolder.path,
-            strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
-          ])
+        .drizzle(trx)
+        .update(folders)
+        .set({
+          [pathColumnName]: sql`REPLACE(${folders[pathColumnName]}, ${existingFolder.path}, ${newPath})`,
+        })
+        .where(
+          or(
+            eq(folders[pathColumnName], existingFolder.path),
+            like(folders[pathColumnName], `${existingFolder.path}/%`)
+          )
         );
 
       // update files below
       await strapi.db
-        .getConnection(fileTable)
-        .transacting(trx.get())
-        .where(folderPathColumnName, existingFolder.path)
-        .orWhere(folderPathColumnName, 'like', `${existingFolder.path}/%`)
-        .update(
-          folderPathColumnName,
-          strapi.db.connection.raw('REPLACE(??, ?, ?)', [
-            folderPathColumnName,
-            existingFolder.path,
-            strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
-          ])
+        .drizzle(trx)
+        .update(files)
+        .set({
+          [folderPathColumnName]: sql`REPLACE(${files[folderPathColumnName]}, ${existingFolder.path}, ${newPath})`,
+        })
+        .where(
+          or(
+            eq(files[folderPathColumnName], existingFolder.path),
+            like(files[folderPathColumnName], `${existingFolder.path}/%`)
+          )
         );
 
       await trx.commit();
