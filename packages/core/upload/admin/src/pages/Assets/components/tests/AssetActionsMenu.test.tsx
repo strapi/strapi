@@ -140,6 +140,15 @@ describe('AssetActionsMenu', () => {
     expect(screen.getByRole('separator')).toBeInTheDocument();
   });
 
+  it('offers only the actions that change nothing on a read-only asset', async () => {
+    const { user } = setup({ asset: { ...asset, readOnly: true } });
+
+    await openMenu(user);
+
+    const items = screen.getAllByRole('menuitem');
+    expect(items.map((item) => item.textContent)).toEqual(['Copy link to media', 'Download media']);
+  });
+
   // The design system caps Menu.Content at 15rem and hides the scrollbar. This
   // menu is taller than the space under a last-row trigger, so with the default
   // the popper clamped it and cut Delete off with nothing on screen to say so.

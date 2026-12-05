@@ -1,8 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 
 /**
- * The main navigation of the admin panel and the Settings menu. Page Objects open their page
- * through it, so a change to the menus is fixed here only.
+ * The main navigation of the admin panel, the Content Manager menu and the Settings menu. Page
+ * Objects open their page through it, so a change to the menus is fixed here only.
  */
 export class Navigation {
   private readonly page: Page;
@@ -27,6 +27,35 @@ export class Navigation {
       .getByRole('listitem')
       .filter({ has: this.page.getByText(section, { exact: true }) })
       .getByRole('link', { name, exact: true });
+  }
+
+  /** A link of the Content Manager menu, by display name: `contentManagerLink('Products')`. */
+  contentManagerLink(name: string) {
+    return this.page
+      .getByRole('navigation', { name: 'Content Manager' })
+      .getByRole('link', { name, exact: true });
+  }
+
+  /**
+   * The button of the logged-in user, at the bottom of the main navigation, by the user's full
+   * name (`Admin Tests`). Its accessible name starts with the user's initials.
+   */
+  userButton(fullName: string) {
+    return this.page.getByRole('navigation').getByRole('button', { name: fullName });
+  }
+
+  /** Opens the user menu and picks one of its items: `Profile settings`, `Log out`. */
+  async openUserMenuItem(fullName: string, item: string) {
+    await this.userButton(fullName).click();
+    await this.page.getByRole('menuitem', { name: item, exact: true }).click();
+  }
+
+  /** Opens a content type in the Content Manager from the menus, the way a user does. */
+  async openContentManager(displayName: string) {
+    await this.mainLink('Content Manager').click();
+    const link = this.contentManagerLink(displayName);
+    await expect(link).toBeVisible();
+    await link.click();
   }
 
   /** Opens a Settings page from the menus, the way a user does. */

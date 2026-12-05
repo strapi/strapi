@@ -109,16 +109,19 @@ export default {
 
     const version = await findDocument(permissionQuery, model, { locale, status });
 
-    // allow user with create permission to know a single type is not created
     if (!version) {
-      if (permissionChecker.cannot.create()) {
-        return ctx.forbidden();
-      }
       // Check if document exists
       const document = await strapi.db.query(model).findOne({});
 
+      // Nobody created it yet: a user who can read it may know, so the admin can say so
       if (!document) {
         return ctx.notFound();
+      }
+
+      // An entry exists, but none the user can read in this locale and status: only a user who
+      // can create it learns that, to create it
+      if (permissionChecker.cannot.create()) {
+        return ctx.forbidden();
       }
 
       // If the requested locale doesn't exist, return an empty response
@@ -273,7 +276,8 @@ export default {
     const sanitizedQuery = await permissionChecker.sanitizedQuery.unpublish(query);
     const { locale } = await getDocumentLocaleAndStatus(body, model);
 
-    const document = await findDocument(sanitizedQuery, model, { locale });
+    // Can not unpublish a document that is not published
+    const document = await findDocument(sanitizedQuery, model, { locale, status: 'published' });
 
     if (!document) {
       return ctx.notFound();
