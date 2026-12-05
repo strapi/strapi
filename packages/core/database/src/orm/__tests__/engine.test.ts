@@ -171,6 +171,24 @@ const scenario = async (db: Database) => {
     .execute({ mapResults: false })) as Array<{ id: number; tag: number }>;
   seen.push(_.sortBy(rows, ['id', 'tag']));
 
+  // a grouped count with a raw select, as content releases count them by status
+  const grouped = db.queryBuilder(ARTICLE);
+  const counts = (await grouped
+    .select(['views', grouped.raw('count(*) AS count')])
+    .groupBy('views')
+    .execute({ mapResults: false })) as Array<{ views: number; count: number | string }>;
+  seen.push(_.sortBy(counts, 'views').map(({ views, count }) => [views, Number(count)]));
+
+  // `ref()` compares two columns of the same row
+  const refQb = db.queryBuilder(ARTICLE);
+  seen.push(
+    await refQb
+      .select('id')
+      .where({ views: { $gte: refQb.ref('id') } })
+      .orderBy('id')
+      .execute({ mapResults: false })
+  );
+
   seen.push(await q(ARTICLE).delete({ where: { id: second.id }, populate }));
   seen.push(await q(TAG).deleteMany({ where: { name: { $in: ['c'] } } }));
   seen.push(await q(ARTICLE).findMany({ populate, orderBy: 'id' }));

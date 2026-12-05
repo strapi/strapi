@@ -12,12 +12,11 @@
  * - `getKnexQuery()` returns the relational query itself, a Drizzle `SQLWrapper`, so it can be
  *   used as a subquery value in another `where`.
  *
- * - `join()` switches the builder to the Knex query builder: the calls made on this builder are
- *   replayed on a Knex one, which builds the query. As a subquery value, the Knex query is
- *   compiled into Drizzle SQL by the `where` (see `knexToSql`); a select runs on Knex.
- *
- * Other Knex-only parts of the interface (`raw`, `ref`, raw select expressions, `groupBy`) throw:
- * callers that need them still have to be ported.
+ * - The Knex-only parts of the interface switch the builder to the Knex query builder: `join()`,
+ *   `groupBy()`, `ref()` and a raw select expression (`qb.raw`, Knex's own raw builder). The
+ *   calls made on this builder are replayed on a Knex one, which builds the query. As a subquery
+ *   value, the Knex query is compiled into Drizzle SQL by the `where` (see `knexToSql`); a select
+ *   runs on Knex. `runSubQuery()` still throws.
  */
 import { Readable } from 'node:stream';
 import { inArray, sql } from 'drizzle-orm';
@@ -36,7 +35,7 @@ type StateType = 'select' | 'insert' | 'update' | 'delete' | 'count' | 'max' | '
 
 const ID_BATCH = 500;
 
-/** The builder methods a Knex query builder replays, for a query that uses `join()` */
+/** The builder methods a Knex query builder replays, for a query that uses a Knex-only part */
 const REPLAYED_METHODS = [
   'getAlias',
   'select',
@@ -44,6 +43,7 @@ const REPLAYED_METHODS = [
   'where',
   'join',
   'orderBy',
+  'groupBy',
   'limit',
   'offset',
   'first',
@@ -92,8 +92,9 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     search: null as string | null,
     /** `forUpdate()`: lock the selected rows until the transaction ends */
     lock: false,
-    /** The builder calls, replayed on a Knex query builder once `join()` is called */
+    /** The builder calls, replayed on a Knex query builder once a Knex-only part is used */
     calls: [] as Array<[string, unknown[]]>,
+    /** Whether the query uses a Knex-only part (`join()`, `groupBy()`, `ref()`, a raw select) */
     joined: false,
     /** Like the Knex query builder, whose own alias is `t0` */
     aliasCounter: 1,
@@ -300,12 +301,16 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
       // `*` selects every column, even next to other columns (`['*', 'id']`), as on Knex
       state.select = _.castArray(args).includes('*') ? [] : [...new Set(_.castArray(args))];
       if (_.castArray(args).some((arg) => typeof arg !== 'string')) {
-        throw unsupported('A raw select expression');
+        // a raw expression: the Knex query builder selects it
+        state.joined = true;
       }
       return this;
     },
 
     addSelect(args: string | string[]) {
+      if (_.castArray(args).some((arg) => typeof arg !== 'string')) {
+        state.joined = true;
+      }
       if (_.castArray(args).includes('*')) {
         state.select = [];
       } else if (state.select.length) {
@@ -340,8 +345,10 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
       return this;
     },
 
-    ref() {
-      throw unsupported('qb.ref()');
+    /** A Knex column reference: only the Knex query builder reads it */
+    ref(name: string) {
+      state.joined = true;
+      return db.connection.ref(toColumnName(meta, name));
     },
 
     update(data: Row) {
@@ -405,7 +412,7 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
 
     groupBy(groupBy: unknown) {
       if (!_.isEmpty(groupBy)) {
-        throw unsupported('qb.groupBy()');
+        state.joined = true;
       }
       return this;
     },
@@ -462,8 +469,9 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
 
     mustUseAlias: () => false,
     aliasColumn: (key: unknown) => key,
-    get raw(): never {
-      throw unsupported('qb.raw');
+    /** Knex's raw builder: a raw select expression switches the query to the Knex query builder */
+    get raw() {
+      return db.connection.raw.bind(db.connection);
     },
     shouldUseSubQuery: () => false,
     runSubQuery() {
@@ -494,7 +502,7 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     async execute<T>({ mapResults = true } = {}): Promise<T> {
       if (state.joined) {
         if (state.type !== 'select') {
-          throw unsupported(`qb.join() in a ${state.type} query`);
+          throw unsupported(`A Knex-only query builder method in a ${state.type} query`);
         }
         return knexBuilder().execute<T>({ mapResults });
       }
@@ -574,7 +582,7 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
     },
   };
 
-  /** The Knex query builder of a query that uses `join()`, with the same calls */
+  /** The Knex query builder of a query that uses a Knex-only part, with the same calls */
   const knexBuilder = () => {
     const knexQb = createKnexQueryBuilder(uid, db) as unknown as Record<
       string,
