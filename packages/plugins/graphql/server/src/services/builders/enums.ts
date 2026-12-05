@@ -17,7 +17,7 @@ const buildEnumTypeDefinition = (definition: Definition, name: string) => {
   return enumType({
     name,
     members: definition.enum.reduce(
-      (acc, value) => set(acc, strings.toRegressedEnumValue(value), value),
+      (acc, value) => set(acc, strings.toGraphQLEnumName(value), value),
       {}
     ),
   });
