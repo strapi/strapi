@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 
 import path from 'node:path';
 
+import type { SQLWrapper } from 'drizzle-orm';
 import { Dialect, getDialect } from './dialects';
 import { createSchemaProvider, SchemaProvider } from './schema';
 import { createMetadata, Metadata } from './metadata';
@@ -22,7 +23,6 @@ import { createOrm, getEngine, type DatabaseEngine, type Orm } from './orm';
 import { toTransactor } from './orm/transaction';
 import { openKnexTransaction, shareSqliteConnection } from './orm/knex-bridge';
 import { createDrizzleAccess, type DrizzleAccess } from './orm/drizzle-access';
-import type { SQLWrapper } from 'drizzle-orm';
 import type { DrizzleDatabase } from './orm/connection';
 import type { DrizzleTable } from './orm/tables';
 
