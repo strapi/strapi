@@ -284,7 +284,8 @@ fixtures) rebuilds the entries of the legacy `with-admin` data that the specs re
 - the 9 media files, from [`fixtures/media`](./fixtures/media) (`ted_lasso_profile.jpeg`…);
 - 3 authors with their profile pictures, 4 articles (2 `en`, 2 `fr`, each its own document as in
   `with-admin`) with their authors, 3 products (the first with its image, SEO and variations),
-  the `en` shop with its dynamic zone, and the upcoming match. Every entry is a draft.
+  the `en` shop with its dynamic zone (also `BASE_SHOP`, for a plan that seeds it with other
+  data), and the upcoming match. Every entry is a draft.
 
 A file opts in with its `seedPlan`; the others start from an empty database. It costs about 2 s
 per seed (9 uploads), so once per file with `file` scope, once per test with `test` scope:
