@@ -1,6 +1,4 @@
-import { randomUUID } from 'crypto';
 import { Writable } from 'stream';
-import type { Knex } from 'knex';
 import type { Core } from '@strapi/types';
 import { ProviderTransferError } from '../../../../../errors/providers';
 import { ILink, Transaction } from '../../../../../types';
@@ -33,21 +31,6 @@ const isAbortedTransactionError = (e: Error) => {
 };
 
 const isPostgresDialect = (strapi: Core.Strapi) => strapi.db?.dialect?.client === 'postgres';
-
-const withSavepoint = async <T>(trx: Knex.Transaction, fn: () => Promise<T>) => {
-  const savepoint = `sp_${randomUUID().replace(/-/g, '')}`;
-
-  await trx.raw(`SAVEPOINT ${savepoint}`);
-
-  try {
-    const result = await fn();
-    await trx.raw(`RELEASE SAVEPOINT ${savepoint}`);
-    return result;
-  } catch (error) {
-    await trx.raw(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-    throw error;
-  }
-};
 
 export const formatSkippedLinksRestoreSummary = (unmapped: number, foreignKey: number) => {
   const total = unmapped + foreignKey;
@@ -121,7 +104,9 @@ export const createLinksWriteStream = (
 
         try {
           if (trx && useSavepoints) {
-            await withSavepoint(trx, () => query().insert(link));
+            // The attached callback runs in the transaction's context, so this savepoint is
+            // one of `trx`: a failed insert only rolls back its own writes.
+            await strapi.db.savepoint(() => query().insert(link));
           } else {
             await query().insert(link);
           }

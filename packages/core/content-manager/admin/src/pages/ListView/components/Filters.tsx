@@ -37,6 +37,7 @@ const NOT_ALLOWED_FILTERS = new Set([
   'dynamiczone',
   'password',
   'blocks',
+  'vector',
 ]);
 const DEFAULT_ALLOWED_FILTERS = ['createdAt', 'updatedAt'];
 const USER_FILTER_ATTRIBUTES = new Set([...CREATOR_FIELDS, 'strapi_assignee']);

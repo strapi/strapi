@@ -61,42 +61,73 @@ const owns = (entityId: number, componentUid: string, componentId: number): Row 
   component_type: componentUid,
 });
 
+type Column = { table: string; column: string };
+type Condition = (row: Row) => boolean;
+
+// Drizzle's operators, as conditions the in-memory stand-in below evaluates
+vi.mock('@strapi/database', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@strapi/database')>();
+  return {
+    ...original,
+    drizzleOrm: {
+      ...original.drizzleOrm,
+      and:
+        (...conditions: Condition[]): Condition =>
+        (row) =>
+          conditions.every((condition) => condition(row)),
+      eq:
+        ({ column }: Column, value: unknown): Condition =>
+        (row) =>
+          row[column] === value,
+      inArray:
+        ({ column }: Column, values: unknown[]): Condition =>
+        (row) =>
+          values.includes(row[column]),
+    },
+  };
+});
+
 /**
- * Minimal in-memory stand-in for the knex query builder, over a fixed set of `_cmps` tables.
- * Records every table queried, and fails queries on the tables listed in `failingTables`.
+ * Minimal in-memory stand-in for `db.table()` and `db.drizzle()`, over a fixed set of `_cmps`
+ * tables. Records every table queried and the transaction of each query, and fails queries on
+ * the tables listed in `failingTables`.
  */
 const createConnection = (tables: Record<string, Row[]>, failingTables: string[] = []) => {
   const queriedTables: string[] = [];
+  const transactions: unknown[] = [];
 
-  const getConnection = vi.fn((table: string) => {
-    queriedTables.push(table);
-    let rows = tables[table] ?? [];
+  const table = vi.fn(
+    (name: string) =>
+      new Proxy({}, { get: (_target, column) => ({ table: name, column: String(column) }) })
+  );
 
-    const result = () =>
-      failingTables.includes(table)
-        ? Promise.reject(new Error(`no such table: ${table}`))
-        : Promise.resolve(rows);
+  const drizzle = vi.fn((transaction?: unknown) => ({
+    select: (fields: Record<string, Column>) => ({
+      from: () => ({
+        where(condition: Condition) {
+          const name = Object.values(fields)[0].table;
+          queriedTables.push(name);
+          transactions.push(transaction);
 
-    const qb: any = {
-      select: () => qb,
-      transacting: () => qb,
-      where(column: string | Row, value?: unknown) {
-        const conditions = typeof column === 'string' ? { [column]: value } : column;
-        rows = rows.filter((row) => Object.entries(conditions).every(([k, v]) => row[k] === v));
-        return qb;
-      },
-      whereIn(column: string, values: unknown[]) {
-        rows = rows.filter((row) => values.includes(row[column]));
-        return qb;
-      },
-      first: () => result().then((found) => found[0]),
-      then: (resolve: any, reject: any) => result().then(resolve, reject),
-    };
+          if (failingTables.includes(name)) {
+            return Promise.reject(new Error(`no such table: ${name}`));
+          }
 
-    return qb;
-  });
+          return Promise.resolve(
+            (tables[name] ?? [])
+              .filter(condition)
+              .map((row) =>
+                Object.fromEntries(
+                  Object.entries(fields).map(([key, { column }]) => [key, row[column]])
+                )
+              )
+          );
+        },
+      }),
+    }),
+  }));
 
-  return { getConnection, queriedTables };
+  return { table, drizzle, queriedTables, transactions };
 };
 
 const setupStrapi = ({
@@ -108,8 +139,8 @@ const setupStrapi = ({
   failingTables?: string[];
   registeredTables?: string[];
 } = {}) => {
-  const { getConnection, queriedTables } = createConnection(tables, failingTables);
-  const getSchemaConnection = vi.fn();
+  const { table, drizzle, queriedTables, transactions } = createConnection(tables, failingTables);
+  const hasTable = vi.fn();
 
   global.strapi = {
     contentTypes,
@@ -119,12 +150,13 @@ const setupStrapi = ({
         identifiers,
         has: (uid: string) => registeredTables.includes(uid),
       },
-      getConnection,
-      getSchemaConnection,
+      table,
+      drizzle,
+      hasTable,
     },
   } as any;
 
-  return { queriedTables, getSchemaConnection };
+  return { queriedTables, transactions, hasTable };
 };
 
 const linkSchema = components[LINK_UID] as any;
@@ -177,7 +209,7 @@ describe('findComponentParent', () => {
   });
 
   it('skips parents whose join table is not registered, without querying it or the schema', async () => {
-    const { queriedTables, getSchemaConnection } = setupStrapi({
+    const { queriedTables, hasTable } = setupStrapi({
       tables: { plain_hosts_cmps: [owns(20, LINK_UID, 1)] },
       registeredTables: ['plain_hosts_cmps', 'components_default_cards_cmps'],
     });
@@ -190,7 +222,7 @@ describe('findComponentParent', () => {
 
     expect(parent).toEqual({ uid: PLAIN_HOST_UID, table: 'plain_hosts', parentId: 20 });
     expect(queriedTables).not.toContain('dp_hosts_cmps');
-    expect(getSchemaConnection).not.toHaveBeenCalled();
+    expect(hasTable).not.toHaveBeenCalled();
   });
 
   it('skips a parent whose lookup fails and keeps looking', async () => {
@@ -251,7 +283,7 @@ describe('createComponentRelationFilter', () => {
 
   it('queries each candidate parent once per nesting level, however many relations there are', async () => {
     const linkIds = Array.from({ length: 50 }, (_, i) => i + 1);
-    const { queriedTables, getSchemaConnection } = setupStrapi({
+    const { queriedTables, hasTable } = setupStrapi({
       tables: {
         plain_hosts_cmps: [owns(20, CARD_UID, 100)],
         components_default_cards_cmps: linkIds.map((id) => owns(100, LINK_UID, id)),
@@ -270,7 +302,7 @@ describe('createComponentRelationFilter', () => {
       'dp_hosts_cmps',
       'plain_hosts_cmps',
     ]);
-    expect(getSchemaConnection).not.toHaveBeenCalled();
+    expect(hasTable).not.toHaveBeenCalled();
   });
 
   it('stops checking candidate parents once every instance has been found', async () => {
@@ -304,6 +336,18 @@ describe('createComponentRelationFilter', () => {
 
     expect(kept).toBe(relations);
     expect(queriedTables).toEqual([]);
+  });
+
+  it('runs the lookups in the transaction it is given', async () => {
+    const { transactions } = setupStrapi({
+      tables: { components_default_cards_cmps: [owns(100, LINK_UID, 1)] },
+    });
+    const trx = { name: 'trx' };
+
+    await filterRelationsToPropagate(linkRelations([1]), linkSchema, trx);
+
+    expect(transactions.length).toBeGreaterThan(0);
+    expect(transactions.every((transaction) => transaction === trx)).toBe(true);
   });
 
   it('keeps querying later parents for ids past the first batch', async () => {

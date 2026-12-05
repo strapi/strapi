@@ -69,7 +69,8 @@ export interface ScalarAttribute extends Attribute {
     | 'uid'
     | 'password'
     | 'email'
-    | 'media';
+    | 'media'
+    | 'vector';
 }
 
 export type AnyAttribute =

@@ -8,7 +8,9 @@ const checkIfAttributeIsDisplayable = (attribute: SchemaUtils.Attribute.AnyAttri
     return !attribute.relation.toLowerCase().includes('morph');
   }
 
-  return !['json', 'dynamiczone', 'richtext', 'password', 'blocks'].includes(type) && !!type;
+  return (
+    !['json', 'dynamiczone', 'richtext', 'password', 'blocks', 'vector'].includes(type) && !!type
+  );
 };
 
 interface MainField {

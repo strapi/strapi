@@ -1,3 +1,5 @@
+import type { PublicationFilterMode } from '@strapi/utils';
+
 import type { UID } from '../..';
 import type * as Middleware from './middleware';
 import type { ServiceInstance } from './service-instance';
@@ -14,6 +16,15 @@ export type ID = string;
 
 type ServiceUtils = {
   transformData: (data: any, opts: any) => Promise<AnyDocument>;
+  /**
+   * The `where` condition of a `publicationFilter` mode for the rows of `uid` in `status`
+   * (`{ id: { $in: subquery } }`), or null when `uid` has no draft & publish.
+   */
+  getPublicationFilterCondition: (
+    uid: UID.Schema,
+    mode: PublicationFilterMode,
+    status: 'draft' | 'published'
+  ) => Record<string, unknown> | null;
 };
 
 export type Service = {

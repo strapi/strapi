@@ -30,6 +30,7 @@ export const DEFAULT_TYPES = [
   'datetime',
   'timestamp',
   'boolean',
+  'vector',
 
   'relation',
 ] as const;

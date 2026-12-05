@@ -146,6 +146,19 @@ const getTypeShape = (attribute: Schema.Attribute.AnyAttribute, { attributes }: 
         required: validators.required,
       };
     }
+    case 'vector': {
+      return {
+        required: validators.required,
+        dimensions: yup.number().integer().min(1).max(16000).required(),
+        vectorIndex: yup
+          .object({
+            method: yup.string().oneOf(['hnsw', 'ivfflat']),
+            metric: yup.string().oneOf(['cosine', 'l2', 'innerProduct', 'l1']),
+          })
+          .default(undefined)
+          .notRequired(),
+      };
+    }
     case 'json': {
       return {
         default: yup.mixed().test(isValidDefaultJSON),

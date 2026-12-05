@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-namespace */
 import { map, isEmpty } from 'lodash';
+import { sql } from 'drizzle-orm';
 import type { Knex } from 'knex';
 
 import {
@@ -12,6 +13,7 @@ import {
 } from '../metadata';
 import { createQueryBuilder } from '../query';
 import { addSchema } from '../utils/knex';
+import * as relationsSql from '../orm/relations-sql';
 import type { Database } from '..';
 import type { ID, Relation, Model } from '../types';
 
@@ -78,6 +80,17 @@ const deletePreviousOneToAnyRelations = async ({
   const { joinTable } = attribute;
   const { joinColumn, inverseJoinColumn } = joinTable;
 
+  if (db.orm) {
+    const { col, inList, onConditions } = relationsSql.conditions;
+    await relationsSql.deleteJoinRows(db, trx, joinTable.name, [
+      sql`${col(joinColumn.name)} NOT IN (${relationsSql.documentSiblingIds(db, joinColumn.referencedTable!, id)})`,
+      inList(inverseJoinColumn.name, relIdsToadd),
+      ...onConditions(joinTable.on),
+    ]);
+    await cleanOrderColumns({ attribute, db, inverseRelIds: relIdsToadd, transaction: trx });
+    return;
+  }
+
   const con = db.getConnection();
 
   await con
@@ -115,6 +128,31 @@ const deletePreviousAnyToOneRelations = async ({
 
   if (!isAnyToOne(attribute)) {
     throw new Error('deletePreviousAnyToOneRelations can only be called for anyToOne relations');
+  }
+
+  if (db.orm) {
+    const { col, onConditions } = relationsSql.conditions;
+    const where = [
+      sql`${col(joinColumn.name)} = ${id}`,
+      sql`${col(inverseJoinColumn.name)} NOT IN (${relationsSql.documentSiblingIds(db, inverseJoinColumn.referencedTable!, relIdToadd)})`,
+      ...onConditions(joinTable.on),
+    ];
+
+    if (isManyToAny(attribute)) {
+      const rows = await relationsSql.selectJoinColumn(
+        db,
+        trx,
+        joinTable.name,
+        inverseJoinColumn.name,
+        where
+      );
+      const relIdsToDelete = map(rows, inverseJoinColumn.name) as ID[];
+      await relationsSql.deleteJoinRows(db, trx, joinTable.name, where);
+      await cleanOrderColumns({ attribute, db, inverseRelIds: relIdsToDelete, transaction: trx });
+    } else {
+      await relationsSql.deleteJoinRows(db, trx, joinTable.name, where);
+    }
+    return;
   }
   // handling manyToOne
   if (isManyToAny(attribute)) {
@@ -265,6 +303,27 @@ const cleanOrderColumns = async ({
 
   const { joinTable } = attribute;
   const { joinColumn, inverseJoinColumn, orderColumnName, inverseOrderColumnName } = joinTable;
+
+  if (db.orm) {
+    const { col, inList } = relationsSql.conditions;
+    if (hasOrderColumn(attribute) && id) {
+      await relationsSql.renumber(db, trx, {
+        joinTable: joinTable.name,
+        orderColumn: orderColumnName,
+        partitionColumn: joinColumn.name,
+        where: sql`${col(joinColumn.name)} = ${id}`,
+      });
+    }
+    if (hasInverseOrderColumn(attribute) && !isEmpty(inverseRelIds)) {
+      await relationsSql.renumber(db, trx, {
+        joinTable: joinTable.name,
+        orderColumn: inverseOrderColumnName,
+        partitionColumn: inverseJoinColumn.name,
+        where: inList(inverseJoinColumn.name, inverseRelIds),
+      });
+    }
+    return;
+  }
 
   /**
   UPDATE :joinTable: as a,

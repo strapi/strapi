@@ -37,8 +37,9 @@ const createColumn = (name: string, attribute: Attribute): Column => {
 const createTable = (meta: Meta): Table => {
   const table: Table = {
     name: meta.tableName,
-    indexes: meta.indexes || [],
-    foreignKeys: meta.foreignKeys || [],
+    // Copies: the loop below pushes into them, and the metadata must stay as it was
+    indexes: [...(meta.indexes || [])],
+    foreignKeys: [...(meta.foreignKeys || [])],
     columns: [],
   };
 
@@ -109,6 +110,20 @@ const createTable = (meta: Meta): Table => {
       const columnName = identifiers.getName(attribute.columnName || key);
 
       const column = createColumn(columnName, attribute);
+
+      if (attribute.type === 'vector') {
+        assertVectorDimensions(meta, key, attribute);
+        if (attribute.vectorIndex) {
+          const { metric = 'cosine', method = 'hnsw' } = attribute.vectorIndex;
+          // Approximate nearest neighbour index, created on Postgres only (pgvector). A change of
+          // metric or method renames it, so sync replaces the old one.
+          table.indexes.push({
+            name: identifiers.getIndexName([table.name, column.name, method, metric]),
+            columns: [columnName],
+            vector: { metric, method },
+          });
+        }
+      }
 
       if (column.unique) {
         table.indexes.push({
@@ -213,9 +228,23 @@ const getColumnType = (attribute: Attribute) => {
     case 'boolean': {
       return { type: 'boolean' };
     }
+    case 'vector': {
+      return { type: 'vector', args: [attribute.dimensions] };
+    }
     default: {
       throw new Error(`Unknown type ${attribute.type}`);
     }
+  }
+};
+
+const assertVectorDimensions = (meta: Meta, key: string, attribute: Attribute) => {
+  const { dimensions } = attribute as { dimensions?: unknown };
+  if (typeof dimensions !== 'number' || !Number.isInteger(dimensions) || dimensions < 1) {
+    throw new Error(
+      `The vector attribute "${key}" of "${meta.uid}" needs a positive integer "dimensions", got ${JSON.stringify(
+        dimensions
+      )}`
+    );
   }
 };
 

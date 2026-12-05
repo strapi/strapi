@@ -267,6 +267,7 @@ const basePropertiesSchema = z.object({
     'media',
     'relation',
     'dynamiczone',
+    'vector',
   ]),
   configurable: z.boolean().nullish(),
   private: z.boolean().nullish(),
@@ -410,6 +411,19 @@ const richTextSchema = basePropertiesSchema.extend({
 const blocksSchema = basePropertiesSchema.extend({
   type: z.literal('blocks'),
   required: requiredSchema,
+});
+
+const vectorSchema = basePropertiesSchema.extend({
+  type: z.literal('vector'),
+  required: requiredSchema,
+  // pgvector indexes support up to 2000 dimensions, its vector type up to 16000
+  dimensions: z.number().int().min(1).max(16000),
+  vectorIndex: z
+    .object({
+      method: z.enum(['hnsw', 'ivfflat']).optional(),
+      metric: z.enum(['cosine', 'l2', 'innerProduct', 'l1']).optional(),
+    })
+    .optional(),
 });
 
 const jsonSchema = basePropertiesSchema.extend({
@@ -622,6 +636,7 @@ const attributePropertiesSchema = (meta: SchemaMeta) => {
     richTextSchema,
     blocksSchema,
     jsonSchema,
+    vectorSchema,
     enumerationSchema,
     passwordSchema,
     emailSchema,

@@ -12,6 +12,7 @@ const databaseInputErrors = [
   databaseErrors.InvalidDateError,
   databaseErrors.InvalidRelationError,
   databaseErrors.InvalidBooleanError,
+  databaseErrors.InvalidVectorError,
 ];
 
 const isDatabaseInputError = (

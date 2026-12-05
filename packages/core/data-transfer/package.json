@@ -54,6 +54,7 @@
     "watch": "run -T rollup -c -w"
   },
   "dependencies": {
+    "@strapi/database": "5.65.0",
     "@strapi/logger": "5.65.0",
     "@strapi/types": "5.65.0",
     "@strapi/utils": "5.65.0",
@@ -73,7 +74,6 @@
     "ws": "8.21.2"
   },
   "devDependencies": {
-    "@strapi/database": "5.65.0",
     "@types/fs-extra": "11.0.4",
     "@types/jest": "29.5.2",
     "@types/koa": "2.15.2",

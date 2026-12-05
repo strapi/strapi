@@ -6,10 +6,18 @@ const { getNonVisibleAttributes, getWritableAttributes } = contentTypesUtils;
 const { PUBLISHED_AT_ATTRIBUTE, CREATED_BY_ATTRIBUTE, UPDATED_BY_ATTRIBUTE } =
   contentTypesUtils.constants;
 
-const NON_SORTABLES = new Set(['component', 'json', 'media', 'richtext', 'dynamiczone', 'blocks']);
+const NON_SORTABLES = new Set([
+  'component',
+  'json',
+  'media',
+  'richtext',
+  'dynamiczone',
+  'blocks',
+  'vector',
+]);
 const SORTABLE_RELATIONS = new Set(['oneToOne', 'manyToOne']);
 
-const NON_LISTABLES = new Set(['json', 'password', 'richtext', 'dynamiczone', 'blocks']);
+const NON_LISTABLES = new Set(['json', 'password', 'richtext', 'dynamiczone', 'blocks', 'vector']);
 const LISTABLE_RELATIONS = new Set(['oneToOne', 'oneToMany', 'manyToOne', 'manyToMany']);
 
 // hidden fields are fields that are configured to be hidden from list, and edit views

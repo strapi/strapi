@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 
 import path from 'node:path';
 
+import type { SQLWrapper } from 'drizzle-orm';
 import { Dialect, getDialect } from './dialects';
 import { createSchemaProvider, SchemaProvider } from './schema';
 import { createMetadata, Metadata } from './metadata';
@@ -18,6 +19,16 @@ import { createRepairManager, type RepairManager } from './repairs';
 import { installPoolDiagnostics, type PoolDiagnostics } from './pool-diagnostics';
 import { withStrapiKnexLog } from './utils/knex-log';
 import { createScopeRegistry, type ScopeRegistry } from './query/scopes';
+import { createOrm, getEngine, type DatabaseEngine, type Orm } from './orm';
+import { toTransactor } from './orm/transaction';
+import { openKnexTransaction, shareSqliteConnection } from './orm/knex-bridge';
+import { createDrizzleAccess, type DrizzleAccess } from './orm/drizzle-access';
+import type { DrizzleDatabase } from './orm/connection';
+import type { DrizzleTable } from './orm/tables';
+
+export { KNEX_ENGINE_DEPRECATION } from './orm';
+/** Drizzle's operators and `sql`, to build queries for `db.drizzle()` */
+export * as drizzleOrm from 'drizzle-orm';
 
 /**
  * Commit and rollback hooks run after the transaction has already settled.
@@ -72,6 +83,13 @@ export type {
 } from './pool-diagnostics';
 
 interface Settings {
+  /**
+   * `drizzle` runs queries, query builders and transactions on Drizzle ORM.
+   * Defaults to `knex`, or to the STRAPI_DB_ENGINE environment variable.
+   *
+   * The `knex` engine is deprecated and will be removed in Strapi v6.
+   */
+  engine?: DatabaseEngine;
   forceMigration?: boolean;
   runMigrations?: boolean;
   /**
@@ -190,6 +208,14 @@ class Database {
 
   entityManager: EntityManager;
 
+  /** The query engine, see `settings.engine` */
+  engine: DatabaseEngine;
+
+  /** The Drizzle engine, set by `init()` when `engine` is `drizzle` */
+  orm?: Orm;
+
+  private drizzleAccess: DrizzleAccess;
+
   repair: RepairManager;
 
   logger: Logger;
@@ -217,6 +243,7 @@ class Database {
     assertValidQueryTimeout(this.config.settings.queryTimeout);
 
     this.dialect = getDialect(this);
+    this.engine = getEngine(this.config.settings);
 
     let knexConfig: Knex.Config = this.config.connection;
 
@@ -269,6 +296,7 @@ class Database {
     this.entityManager = createEntityManager(this);
 
     this.repair = createRepairManager(this);
+    this.drizzleAccess = createDrizzleAccess(this);
   }
 
   async init({ models }: { models: Model[] }) {
@@ -296,6 +324,17 @@ class Database {
     }
 
     this.metadata.loadModels(models);
+
+    if (this.engine === 'drizzle') {
+      await this.orm?.connection.close();
+      this.orm = await createOrm(this);
+
+      const { sqlite } = this.orm.connection;
+      if (sqlite) {
+        await shareSqliteConnection(this.connection, sqlite.raw, sqlite.lock);
+      }
+    }
+    await this.drizzleAccess.init();
     this.isInitialized = true;
     await validateDatabase(this);
     return this;
@@ -428,6 +467,20 @@ class Database {
    */
   private async startTransaction(): Promise<Knex.Transaction> {
     try {
+      if (this.orm) {
+        const ormTrx = await this.orm.connection.begin();
+        try {
+          const knexTrx = await openKnexTransaction(
+            this.connection,
+            this.orm.dialect,
+            ormTrx.connection
+          );
+          return toTransactor(ormTrx, knexTrx);
+        } catch (error) {
+          await ormTrx.rollback();
+          throw error;
+        }
+      }
       return await this.connection.transaction();
     } catch (error) {
       appendCallerStack(error);
@@ -480,6 +533,42 @@ class Database {
     return schema ? trx.schema.withSchema(schema) : trx.schema;
   }
 
+  /**
+   * A Drizzle database for SQL the entity manager does not cover, on either query engine. Its
+   * queries run in the current transaction, or in `transaction` when given (a transaction from
+   * `db.transaction()`, or its object). Build them with Drizzle's query builders and `sql`, on
+   * tables from `db.table()`. Replaces direct Knex access (`db.connection`), which is deprecated.
+   *
+   * Available once the database is initialized.
+   */
+  drizzle(transaction?: unknown): DrizzleDatabase {
+    return this.drizzleAccess.drizzle(transaction);
+  }
+
+  /** The Drizzle table of a table Strapi manages: a model's table, a link or component table */
+  table(name: string): DrizzleTable {
+    return this.drizzleAccess.table(name);
+  }
+
+  /** Runs a Drizzle SQL query (`drizzleOrm.sql`) and returns its rows, on every dialect */
+  rows<T = Record<string, unknown>>(query: SQLWrapper, transaction?: unknown): Promise<T[]> {
+    return this.drizzleAccess.rows<T>(query, transaction);
+  }
+
+  /** Whether a table exists, read in the current transaction */
+  hasTable(tableName: string, transaction?: unknown): Promise<boolean> {
+    return this.drizzleAccess.hasTable(tableName, transaction);
+  }
+
+  /** Inserts rows into a table Strapi manages, in batches the dialect accepts */
+  insertInBatches(
+    tableName: string,
+    rows: Record<string, unknown>[],
+    transaction?: unknown
+  ): Promise<void> {
+    return this.drizzleAccess.insertInBatches(tableName, rows, transaction);
+  }
+
   queryBuilder(uid: string) {
     return this.entityManager.createQueryBuilder(uid);
   }
@@ -521,6 +610,7 @@ class Database {
       if (!drained) {
         this.logger.warn('Closing the database connection with transaction hooks still running');
       }
+      await this.orm?.connection.close();
       await this.connection.destroy();
       explainQueriesAfterDestroy(this.connection.client);
     } catch (error) {

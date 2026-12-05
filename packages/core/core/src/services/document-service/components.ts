@@ -1,13 +1,15 @@
 import _, { assign, curry, has, isEmpty, isEqual, isNil, isPlainObject, omit } from 'lodash';
 import type { Utils, UID, Schema, Data, Modules } from '@strapi/types';
 import { contentTypes as contentTypesUtils, async, errors } from '@strapi/utils';
-import { createField } from '@strapi/database';
+import { createField, drizzleOrm } from '@strapi/database';
 import {
   getComponentJoinTableName,
   getComponentJoinColumnEntityName,
   getComponentJoinColumnInverseName,
   getComponentTypeColumn,
 } from '../../utils/transform-content-types-to-models';
+
+const { and, eq, inArray } = drizzleOrm;
 
 // type aliases for readability
 type Input<T extends UID.Schema> = Modules.Documents.Params.Data.Input<T>;
@@ -1147,8 +1149,6 @@ const findComponentParents = async (
   const parents = new Map<string, ComponentParent>();
   if (!componentSchema?.uid) return parents;
 
-  const withTrx = (qb: any) => (opts?.trx ? qb.transacting(opts.trx) : qb);
-
   // Use the exact same functions that create the columns
   const identifiers = strapi.db.metadata.identifiers;
   const entityIdColumn = getComponentJoinColumnEntityName(identifiers);
@@ -1174,10 +1174,20 @@ const findComponentParents = async (
 
     for (const batch of _.chunk(pendingIds, PARENT_LOOKUP_BATCH_SIZE)) {
       try {
-        const parentRows = await withTrx(strapi.db.getConnection(joinTableName))
-          .select(entityIdColumn, componentIdColumn)
-          .where(componentTypeColumn, componentSchema.uid)
-          .whereIn(componentIdColumn, batch);
+        const joinTable = strapi.db.table(joinTableName) as any;
+        const parentRows: Record<string, any>[] = await strapi.db
+          .drizzle(opts?.trx)
+          .select({
+            [entityIdColumn]: joinTable[entityIdColumn],
+            [componentIdColumn]: joinTable[componentIdColumn],
+          })
+          .from(joinTable)
+          .where(
+            and(
+              eq(joinTable[componentTypeColumn], componentSchema.uid),
+              inArray(joinTable[componentIdColumn], batch)
+            )
+          );
 
         for (const parentRow of parentRows) {
           const componentId = String(parentRow[componentIdColumn]);

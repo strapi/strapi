@@ -9754,6 +9754,7 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@strapi/admin-test-utils": "npm:5.65.0"
     "@strapi/data-transfer": "npm:5.65.0"
+    "@strapi/database": "npm:5.65.0"
     "@strapi/design-system": "npm:2.3.1"
     "@strapi/icons": "npm:2.3.1"
     "@strapi/permissions": "npm:5.65.0"
@@ -10025,6 +10026,7 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@sindresorhus/slugify": "npm:1.1.0"
     "@strapi/admin": "npm:5.65.0"
+    "@strapi/database": "npm:5.65.0"
     "@strapi/design-system": "npm:2.3.1"
     "@strapi/generators": "npm:5.65.0"
     "@strapi/icons": "npm:2.3.1"
@@ -10213,12 +10215,16 @@ __metadata:
     "@paralleldrive/cuid2": "npm:2.2.2"
     "@strapi/typescript-utils": "npm:5.65.0"
     "@strapi/utils": "npm:5.65.0"
+    "@types/better-sqlite3": "npm:7.6.13"
     "@types/fs-extra": "npm:11.0.4"
     "@types/jest": "npm:29.5.2"
     "@types/node": "npm:22.20.0"
+    "@types/pg": "npm:8.20.0"
     ajv: "npm:8.20.0"
     date-fns: "npm:2.30.0"
     debug: "npm:4.3.4"
+    drizzle-kit: "npm:1.0.0-rc.5"
+    drizzle-orm: "npm:1.0.0-rc.5"
     eslint-config-custom: "npm:5.65.0"
     fs-extra: "npm:11.3.4"
     jest: "npm:29.6.0"
@@ -10228,6 +10234,17 @@ __metadata:
     tsconfig: "npm:5.65.0"
     vitest: "catalog:"
     vitest-config: "npm:5.65.0"
+  peerDependencies:
+    better-sqlite3: ">=11"
+    mysql2: ">=3"
+    pg: ">=8"
+  peerDependenciesMeta:
+    better-sqlite3:
+      optional: true
+    mysql2:
+      optional: true
+    pg:
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10846,6 +10863,7 @@ __metadata:
     "@reduxjs/toolkit": "npm:1.9.7"
     "@strapi/admin": "npm:5.65.0"
     "@strapi/content-manager": "npm:5.65.0"
+    "@strapi/database": "npm:5.65.0"
     "@strapi/design-system": "npm:2.3.1"
     "@strapi/icons": "npm:2.3.1"
     "@strapi/types": "npm:5.65.0"
@@ -12040,6 +12058,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/better-sqlite3@npm:7.6.13":
+  version: 7.6.13
+  resolution: "@types/better-sqlite3@npm:7.6.13"
+  dependencies:
+    "@types/node": "npm:*"
+  checksum: 10c0/c4336e7b92343eb0e988ded007c53fa9887b98a38d61175226e86124a1a2c28b1a4e3892873c5041e350b7bfa2901f85c82db1542c4f0eed1d3a899682c92106
+  languageName: node
+  linkType: hard
+
 "@types/body-parser@npm:*":
   version: 1.19.2
   resolution: "@types/body-parser@npm:1.19.2"
@@ -12765,6 +12792,17 @@ __metadata:
   dependencies:
     "@types/express": "npm:*"
   checksum: 10c0/119d5c3530b05b566e03341e06775919985065d75c9872c174e284896b92c208ea7a617823477c8c672bf04311b184eb107eeefe0c5d290bc569378274482d19
+  languageName: node
+  linkType: hard
+
+"@types/pg@npm:8.20.0":
+  version: 8.20.0
+  resolution: "@types/pg@npm:8.20.0"
+  dependencies:
+    "@types/node": "npm:*"
+    pg-protocol: "npm:*"
+    pg-types: "npm:^2.2.0"
+  checksum: 10c0/c8b5aa794ea074aa20d0c1ef6c721ce0fe16f2c084d0ccc32b7f12909a08ec969e6b01a094ce8e7019cc425381c4b59f261bd0133daf0c6d4aca5c6c492e8312
   languageName: node
   linkType: hard
 
@@ -17478,6 +17516,179 @@ __metadata:
     typescript: "npm:5.9.3"
   languageName: unknown
   linkType: soft
+
+"drizzle-kit@npm:1.0.0-rc.5":
+  version: 1.0.0-rc.5
+  resolution: "drizzle-kit@npm:1.0.0-rc.5"
+  peerDependencies:
+    drizzle-orm: ">=1.0.0-rc.5"
+  peerDependenciesMeta:
+    drizzle-orm:
+      optional: true
+  bin:
+    drizzle-kit: bin.cjs
+  checksum: 10c0/cc7187d7f1def963a6f0515c2e42137cf6030779b0149a20c9b24981aa100632d96ed902ea2731039e403ff1655b9f30485f5d4cc8a1be23b523d7e79f50bb2c
+  languageName: node
+  linkType: hard
+
+"drizzle-orm@npm:1.0.0-rc.5":
+  version: 1.0.0-rc.5
+  resolution: "drizzle-orm@npm:1.0.0-rc.5"
+  peerDependencies:
+    "@aws-sdk/client-rds-data": ">=3"
+    "@aws/aurora-dsql-node-postgres-connector": ">=0.1.9"
+    "@aws/aurora-dsql-postgresjs-connector": ">=0.3.0"
+    "@cloudflare/workers-types": ">=4"
+    "@drizzle-team/minipg": ">=0.4.2"
+    "@effect/sql-d1": ">=4.0.0"
+    "@effect/sql-libsql": ">=4.0.0"
+    "@effect/sql-mysql2": ">=4.0.0"
+    "@effect/sql-pg": ">=4.0.0"
+    "@effect/sql-pglite": ">=4.0.0"
+    "@effect/sql-sqlite-bun": ">=4.0.0"
+    "@effect/sql-sqlite-do": ">=4.0.0"
+    "@effect/sql-sqlite-node": ">=4.0.0"
+    "@effect/sql-sqlite-wasm": ">=4.0.0"
+    "@electric-sql/pglite": ">=0.2.0"
+    "@libsql/client": ">=0.10.0"
+    "@libsql/client-wasm": ">=0.10.0"
+    "@neondatabase/serverless": ">=0.10.0"
+    "@op-engineering/op-sqlite": ">=17"
+    "@opentelemetry/api": ^1.4.1
+    "@planetscale/database": ">=1.13"
+    "@sinclair/typebox": ">=0.34.8"
+    "@sqlitecloud/drivers": ">=1.0.653"
+    "@tidbcloud/serverless": "*"
+    "@tursodatabase/database": ">=0.7.1"
+    "@tursodatabase/database-common": ">=0.7.1"
+    "@tursodatabase/database-wasm": ">=0.7.1"
+    "@tursodatabase/serverless": ">=1.4.0"
+    "@tursodatabase/sync": ">=0.7.1"
+    "@types/better-sqlite3": "*"
+    "@types/mssql": ^9.1.4
+    "@types/pg": "*"
+    "@types/sql.js": "*"
+    "@upstash/redis": ">=1.34.7"
+    "@vercel/postgres": ">=0.8.0"
+    "@xata.io/client": "*"
+    arktype: ">=2.0.0"
+    better-sqlite3: ">=9.3.0"
+    bun-types: "*"
+    effect: ">=4.0.0"
+    expo-sqlite: ">=14.0.0"
+    mssql: ^11.0.1
+    mysql2: ">=2"
+    pg: ">=8"
+    postgres: ">=3"
+    sql.js: ">=1"
+    sqlite3: ">=5"
+    typebox: ">=1.2.0"
+    valibot: ">=1.0.0-beta.7"
+    zod: ^3.25.0 || ^4.0.0
+  peerDependenciesMeta:
+    "@aws-sdk/client-rds-data":
+      optional: true
+    "@aws/aurora-dsql-node-postgres-connector":
+      optional: true
+    "@aws/aurora-dsql-postgresjs-connector":
+      optional: true
+    "@cloudflare/workers-types":
+      optional: true
+    "@drizzle-team/minipg":
+      optional: true
+    "@effect/sql-d1":
+      optional: true
+    "@effect/sql-libsql":
+      optional: true
+    "@effect/sql-mysql2":
+      optional: true
+    "@effect/sql-pg":
+      optional: true
+    "@effect/sql-pglite":
+      optional: true
+    "@effect/sql-sqlite-bun":
+      optional: true
+    "@effect/sql-sqlite-do":
+      optional: true
+    "@effect/sql-sqlite-node":
+      optional: true
+    "@effect/sql-sqlite-wasm":
+      optional: true
+    "@electric-sql/pglite":
+      optional: true
+    "@libsql/client":
+      optional: true
+    "@libsql/client-wasm":
+      optional: true
+    "@neondatabase/serverless":
+      optional: true
+    "@op-engineering/op-sqlite":
+      optional: true
+    "@opentelemetry/api":
+      optional: true
+    "@planetscale/database":
+      optional: true
+    "@sinclair/typebox":
+      optional: true
+    "@sqlitecloud/drivers":
+      optional: true
+    "@tidbcloud/serverless":
+      optional: true
+    "@tursodatabase/database":
+      optional: true
+    "@tursodatabase/database-common":
+      optional: true
+    "@tursodatabase/database-wasm":
+      optional: true
+    "@tursodatabase/serverless":
+      optional: true
+    "@tursodatabase/sync":
+      optional: true
+    "@types/better-sqlite3":
+      optional: true
+    "@types/mssql":
+      optional: true
+    "@types/pg":
+      optional: true
+    "@types/sql.js":
+      optional: true
+    "@upstash/redis":
+      optional: true
+    "@vercel/postgres":
+      optional: true
+    "@xata.io/client":
+      optional: true
+    arktype:
+      optional: true
+    better-sqlite3:
+      optional: true
+    bun-types:
+      optional: true
+    effect:
+      optional: true
+    expo-sqlite:
+      optional: true
+    mssql:
+      optional: true
+    mysql2:
+      optional: true
+    pg:
+      optional: true
+    postgres:
+      optional: true
+    sql.js:
+      optional: true
+    sqlite3:
+      optional: true
+    typebox:
+      optional: true
+    valibot:
+      optional: true
+    zod:
+      optional: true
+  checksum: 10c0/2b1694cad67b2b6c3f0f265581b04e2ee750984003a5b71c01e1ea47a3c74a13a336945667c956acce95ff0ff6347cf948dd152732c0ce234346d9d7ca914f3d
+  languageName: node
+  linkType: hard
 
 "dset@npm:^3.1.2":
   version: 3.1.4
@@ -26409,6 +26620,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"pg-protocol@npm:*":
+  version: 1.16.1
+  resolution: "pg-protocol@npm:1.16.1"
+  checksum: 10c0/84e8bf05c3548c8ffcad29247c075f8f1cf477600c92a7eb0ab27c6c4cbdbe1280433582bfba91f629b1f68bcaf4ae26436a898f430e884d7887543931e8ade6
+  languageName: node
+  linkType: hard
+
 "pg-protocol@npm:^1.13.0":
   version: 1.13.0
   resolution: "pg-protocol@npm:1.13.0"
@@ -26416,7 +26634,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pg-types@npm:2.2.0":
+"pg-types@npm:2.2.0, pg-types@npm:^2.2.0":
   version: 2.2.0
   resolution: "pg-types@npm:2.2.0"
   dependencies:

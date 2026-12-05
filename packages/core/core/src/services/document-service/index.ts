@@ -3,6 +3,7 @@ import type { Core, Modules, UID } from '@strapi/types';
 import { createMiddlewareManager, databaseErrorsMiddleware } from './middlewares';
 import { createContentTypeRepository } from './repository';
 import { transformData } from './transform/data';
+import { getPublicationFilterCondition } from './publication-filter';
 
 import entityValidator from '../entity-validator';
 
@@ -56,6 +57,7 @@ export const createDocumentService = (
   return Object.assign(factory, {
     utils: {
       transformData,
+      getPublicationFilterCondition,
     },
     use: middlewares.use.bind(middlewares),
   });

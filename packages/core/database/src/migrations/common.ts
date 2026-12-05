@@ -49,5 +49,7 @@ export type Migration = {
 };
 
 export const wrapTransaction = (db: Database) => (fn: MigrationFn) => () => {
+  // On the Drizzle engine `trx` is a Knex transaction bridged onto the Drizzle one, so the
+  // migration's Knex DDL and the `db.query()` calls it makes (rename handlers) share it
   return db.transaction(({ trx }) => Promise.resolve(fn(trx, db)));
 };

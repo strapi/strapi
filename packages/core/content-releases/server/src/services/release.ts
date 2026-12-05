@@ -1,4 +1,5 @@
 import { setCreatorFields, errors, emitAudit, quoteForLog } from '@strapi/utils';
+import { drizzleOrm } from '@strapi/database';
 
 import type { Core, Struct, Data } from '@strapi/types';
 
@@ -383,13 +384,17 @@ const createReleaseService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     // One grouped query: a status no release has counts 0
     async countByStatus(): Promise<Record<ReleaseStatus, number>> {
-      const qb = strapi.db.queryBuilder(RELEASE_MODEL_UID);
-      const rows = await qb
-        .select(['status', qb.raw('count(*) AS count')])
-        .groupBy('status')
-        .execute<{ status: ReleaseStatus; count: number | string }[]>({ mapResults: false });
+      const { tableName, attributes } = strapi.db.metadata.get(RELEASE_MODEL_UID);
+      const releases = strapi.db.table(tableName) as any;
+      const statusColumn = releases[(attributes.status as { columnName: string }).columnName];
 
-      // Postgres returns counts as strings
+      const rows: { status: ReleaseStatus; count: number | string }[] = await strapi.db
+        .drizzle()
+        .select({ status: statusColumn, count: drizzleOrm.count() })
+        .from(releases)
+        .groupBy(statusColumn);
+
+      // Postgres and MySQL drivers can return counts as strings
       const counts = new Map(rows.map(({ status, count }) => [status, Number(count)]));
 
       return Object.fromEntries(

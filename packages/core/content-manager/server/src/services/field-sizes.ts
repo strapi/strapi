@@ -27,6 +27,7 @@ const fieldSizes: Record<string, FieldSize> = {
   json: needsFullSize,
   richtext: needsFullSize,
   blocks: needsFullSize,
+  vector: needsFullSize,
   // Small and resizable
   checkbox: smallSize,
   boolean: smallSize,

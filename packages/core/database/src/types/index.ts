@@ -36,6 +36,13 @@ export interface BaseAttribute {
   };
   searchable?: boolean;
   enum?: string[];
+  /** Vector attributes: the number of dimensions */
+  dimensions?: number;
+  /** Vector attributes: an approximate nearest neighbour index (postgres only) */
+  vectorIndex?: {
+    metric?: 'cosine' | 'l2' | 'innerProduct' | 'l1';
+    method?: 'hnsw' | 'ivfflat';
+  };
 }
 
 export interface ScalarAttribute extends BaseAttribute {
@@ -58,7 +65,8 @@ export interface ScalarAttribute extends BaseAttribute {
     | 'time'
     | 'datetime'
     | 'timestamp'
-    | 'blocks';
+    | 'blocks'
+    | 'vector';
 }
 
 export interface JoinColumn {
