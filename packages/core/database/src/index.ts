@@ -22,6 +22,8 @@ import { createOrm, getEngine, type DatabaseEngine, type Orm } from './orm';
 import { toTransactor } from './orm/transaction';
 import { openKnexTransaction, shareSqliteConnection } from './orm/knex-bridge';
 
+export { KNEX_ENGINE_DEPRECATION } from './orm';
+
 /**
  * Commit and rollback hooks run after the transaction has already settled.
  * Log a useful message for Error instances and for thrown non-errors.
@@ -76,8 +78,10 @@ export type {
 
 interface Settings {
   /**
-   * Experimental: `drizzle` runs queries, query builders and transactions on Drizzle ORM.
+   * `drizzle` runs queries, query builders and transactions on Drizzle ORM.
    * Defaults to `knex`, or to the STRAPI_DB_ENGINE environment variable.
+   *
+   * The `knex` engine is deprecated and will be removed in Strapi v6.
    */
   engine?: DatabaseEngine;
   forceMigration?: boolean;

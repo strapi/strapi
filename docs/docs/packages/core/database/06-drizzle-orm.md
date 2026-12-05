@@ -143,7 +143,9 @@ Not supported yet: filters on polymorphic relations.
 
 ## Query engine
 
-`settings.engine: 'drizzle'` in the database config, or the `STRAPI_DB_ENGINE=drizzle` environment variable, turns on the Drizzle engine. It is experimental. Knex stays the default.
+`settings.engine: 'drizzle'` in the database config, or the `STRAPI_DB_ENGINE=drizzle` environment variable, turns on the Drizzle engine. Knex stays the default for now.
+
+The Knex engine is deprecated in favour of Drizzle and will be removed in Strapi v6, together with direct Knex access (`strapi.db.connection`). On the Knex engine, Strapi logs `KNEX_ENGINE_DEPRECATION` (exported by `@strapi/database`) at startup, when it creates the database.
 
 With the Drizzle engine, `Database.init()` builds the Drizzle tables and relations from the metadata and opens a Drizzle connection ([`src/orm/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/index.ts)). Then:
 

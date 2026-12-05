@@ -20,6 +20,12 @@ export interface Orm {
 export type DatabaseEngine = 'knex' | 'drizzle';
 
 /** `settings.engine`, or the STRAPI_DB_ENGINE environment variable */
+/** Logged at startup on the Knex engine */
+export const KNEX_ENGINE_DEPRECATION =
+  'The Knex database engine is deprecated in favour of Drizzle ORM and will be removed in Strapi v6. ' +
+  "Switch with `settings: { engine: 'drizzle' }` in config/database or STRAPI_DB_ENGINE=drizzle. " +
+  'Direct Knex access (`strapi.db.connection`) will be removed too: use `strapi.db.query()` or the document service.';
+
 export const getEngine = (settings: { engine?: DatabaseEngine }): DatabaseEngine => {
   const engine = settings.engine ?? process.env.STRAPI_DB_ENGINE ?? 'knex';
 
