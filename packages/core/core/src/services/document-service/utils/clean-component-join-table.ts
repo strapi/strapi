@@ -1,6 +1,8 @@
-import type { Database } from '@strapi/database';
+import { drizzleOrm, type Database } from '@strapi/database';
 import type { Schema } from '@strapi/types';
 import { findComponentParent, getParentSchemasForComponent } from '../components';
+
+const { and, eq, inArray, isNotNull } = drizzleOrm;
 
 /**
  * Cleans ghost relations with publication state mismatches from a join table
@@ -52,7 +54,8 @@ export const cleanComponentJoinTable = async (
     }
 
     // Remove ghost entries
-    await db.connection(joinTableName).whereIn('id', ghostEntries).del();
+    const joinTable = db.table(joinTableName) as any;
+    await db.drizzle().delete(joinTable).where(inArray(joinTable.id, ghostEntries));
     db.logger.debug(
       `Removed ${ghostEntries.length} ghost relations with publication state mismatches from ${joinTableName}`
     );
@@ -114,21 +117,19 @@ const findPublicationStateMismatches = async (
     const targetColumn = relation.joinTable.inverseJoinColumn.name;
 
     // Get all join entries with their target entities
-    const query = db
-      .connection(joinTableName)
-      .select(
-        `${joinTableName}.id as join_id`,
-        `${joinTableName}.${sourceColumn} as source_id`,
-        `${joinTableName}.${targetColumn} as target_id`,
-        `${targetModel.tableName}.published_at as target_published_at`
-      )
-      .leftJoin(
-        targetModel.tableName,
-        `${joinTableName}.${targetColumn}`,
-        `${targetModel.tableName}.id`
-      );
+    const joinTable = db.table(joinTableName) as any;
+    const targetTable = db.table(targetModel.tableName) as any;
 
-    const joinEntries = await query;
+    const joinEntries: any[] = await db
+      .drizzle()
+      .select({
+        join_id: joinTable.id,
+        source_id: joinTable[sourceColumn],
+        target_id: joinTable[targetColumn],
+        target_published_at: targetTable.published_at,
+      })
+      .from(joinTable)
+      .leftJoin(targetTable, eq(joinTable[targetColumn], targetTable.id));
 
     // Group by source_id to find duplicates pointing to draft/published versions of same entity
     const entriesBySource: { [key: string]: any[] } = {};
@@ -189,19 +190,25 @@ const findPublicationStateMismatches = async (
       for (const entry of entries) {
         if (entry.target_published_at === null) {
           // This is a draft target - find its published version
-          const draftTarget = await db
-            .connection(targetModel.tableName)
-            .select('document_id')
-            .where('id', entry.target_id)
-            .first();
+          const [draftTarget] = await db
+            .drizzle()
+            .select({ document_id: targetTable.document_id })
+            .from(targetTable)
+            .where(eq(targetTable.id, entry.target_id))
+            .limit(1);
 
           if (draftTarget) {
-            const publishedVersion = await db
-              .connection(targetModel.tableName)
-              .select('id', 'document_id')
-              .where('document_id', draftTarget.document_id)
-              .whereNotNull('published_at')
-              .first();
+            const [publishedVersion] = await db
+              .drizzle()
+              .select({ id: targetTable.id, document_id: targetTable.document_id })
+              .from(targetTable)
+              .where(
+                and(
+                  eq(targetTable.document_id, draftTarget.document_id),
+                  isNotNull(targetTable.published_at)
+                )
+              )
+              .limit(1);
 
             if (publishedVersion) {
               // Check if we also have a relation to the published version

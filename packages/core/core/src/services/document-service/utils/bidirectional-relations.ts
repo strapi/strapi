@@ -1,6 +1,11 @@
 import { keyBy, omit } from 'lodash';
 import type { UID, Schema } from '@strapi/types';
-import type { JoinTable } from '@strapi/database';
+import { drizzleOrm, type JoinTable } from '@strapi/database';
+
+const { and, eq, inArray, isNotNull, sql } = drizzleOrm;
+
+/** A column of a table Strapi manages, by its name */
+const column = (tableName: string, name: string) => (strapi.db.table(tableName) as any)[name];
 
 interface LoadContext {
   oldVersions: { id: string; locale: string }[];
@@ -17,33 +22,38 @@ interface RelationEntry {
 }
 
 /** Draft id → published id for rows that already have a published counterpart (same document_id + locale). */
-const draftToPublishedMap = async (trx: any, tableName: string, rowIds: unknown[]) => {
+const draftToPublishedMap = async (tableName: string, rowIds: unknown[]) => {
   const uniqueIds = [...new Set(rowIds)];
   if (uniqueIds.length === 0) {
     return new Map<string, string>();
   }
 
+  const table = strapi.db.table(tableName) as any;
+  const entryColumns = { id: table.id, document_id: table.document_id, locale: table.locale };
+
   const draftEntries = await strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereIn('id', uniqueIds as any)
-    .transacting(trx);
+    .drizzle()
+    .select(entryColumns)
+    .from(table)
+    .where(inArray(table.id, uniqueIds));
 
   if (draftEntries.length === 0) {
     return new Map<string, string>();
   }
 
   const pubEntries = await strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereNotNull('published_at')
-    .whereIn(
-      'document_id',
-      draftEntries.map((e: any) => e.document_id)
-    )
-    .transacting(trx);
+    .drizzle()
+    .select(entryColumns)
+    .from(table)
+    .where(
+      and(
+        isNotNull(table.published_at),
+        inArray(
+          table.document_id,
+          draftEntries.map((e: any) => e.document_id)
+        )
+      )
+    );
 
   const pubByDocLocale = new Map(
     pubEntries.map((e: any) => [`${e.document_id}_${e.locale}`, e.id])
@@ -70,32 +80,29 @@ const remapRelatedIds = (rows: any[], relatedCol: string, idMap: Map<string, str
  * batches for `sync()`. When the FK in `relatedCol` points at a D&P type, maps known draft ids to
  * published ids; otherwise keeps draft ids so sync can still run after both sides exist.
  */
-const captureJoinBatches = async (
-  trx: any,
-  opts: {
-    joinTable: any;
-    /** Column holding ids of the document being published (the `uid` passed to load). */
-    publishedCol: string;
-    /** The other FK; may be remapped via draftToPublishedMap. */
-    relatedCol: string;
-    /** Content type behind `relatedCol` (used for D&P + table name). */
-    relatedUid: UID.ContentType;
-    relatedHasDraftAndPublish: boolean;
-    /** Model that owns this attribute; draft capture is skipped for components. */
-    schemaUid: UID.ContentType;
-    /**
-     * True when the attribute being captured is the owning side of the relation and the entity
-     * being published owns it (e.g. publishing an Article for `Article.categories`). In that case
-     * the owning-side order is rebuilt from the draft by `entries.publish`, so capturing the old
-     * published rows would only let `sync()` overwrite the freshly published order with a stale
-     * one — silently reverting a reorder made in the draft. The inverse-side order still needs the
-     * old-published capture to be restored, so this only suppresses the owning-side capture.
-     */
-    isOwningSide: boolean;
-    oldVersions: LoadContext['oldVersions'];
-    newVersions: LoadContext['newVersions'];
-  }
-): Promise<RelationEntry[]> => {
+const captureJoinBatches = async (opts: {
+  joinTable: any;
+  /** Column holding ids of the document being published (the `uid` passed to load). */
+  publishedCol: string;
+  /** The other FK; may be remapped via draftToPublishedMap. */
+  relatedCol: string;
+  /** Content type behind `relatedCol` (used for D&P + table name). */
+  relatedUid: UID.ContentType;
+  relatedHasDraftAndPublish: boolean;
+  /** Model that owns this attribute; draft capture is skipped for components. */
+  schemaUid: UID.ContentType;
+  /**
+   * True when the attribute being captured is the owning side of the relation and the entity
+   * being published owns it (e.g. publishing an Article for `Article.categories`). In that case
+   * the owning-side order is rebuilt from the draft by `entries.publish`, so capturing the old
+   * published rows would only let `sync()` overwrite the freshly published order with a stale
+   * one — silently reverting a reorder made in the draft. The inverse-side order still needs the
+   * old-published capture to be restored, so this only suppresses the owning-side capture.
+   */
+  isOwningSide: boolean;
+  oldVersions: LoadContext['oldVersions'];
+  newVersions: LoadContext['newVersions'];
+}): Promise<RelationEntry[]> => {
   const {
     joinTable,
     publishedCol,
@@ -118,11 +125,10 @@ const captureJoinBatches = async (
   const oldIds = isOwningSide ? [] : oldVersions.map((e) => e.id);
   if (oldIds.length > 0) {
     const existing = await strapi.db
-      .getConnection()
-      .select('*')
-      .from(table)
-      .whereIn(publishedCol, oldIds)
-      .transacting(trx);
+      .drizzle()
+      .select()
+      .from(strapi.db.table(table))
+      .where(inArray(column(table, publishedCol), oldIds));
     if (existing.length > 0) {
       batches.push({
         joinTable,
@@ -145,11 +151,10 @@ const captureJoinBatches = async (
 
   const draftIds = draftsOnly.map((e) => e.id);
   const draftRows = await strapi.db
-    .getConnection()
-    .select('*')
-    .from(table)
-    .whereIn(publishedCol, draftIds)
-    .transacting(trx);
+    .drizzle()
+    .select()
+    .from(strapi.db.table(table))
+    .where(inArray(column(table, publishedCol), draftIds));
 
   if (draftRows.length === 0) {
     return batches;
@@ -159,7 +164,7 @@ const captureJoinBatches = async (
   if (relatedHasDraftAndPublish) {
     const meta = strapi.db.metadata.get(relatedUid);
     const relatedIds = draftRows.map((r: any) => r[relatedCol]);
-    const map = await draftToPublishedMap(trx, meta.tableName, relatedIds);
+    const map = await draftToPublishedMap(meta.tableName, relatedIds);
     relations = remapRelatedIds(draftRows, relatedCol, map);
   }
 
@@ -215,7 +220,7 @@ const captureJoinBatches = async (
 const load = async (uid: UID.ContentType, { oldVersions, newVersions }: LoadContext) => {
   const relationsToUpdate: RelationEntry[] = [];
 
-  await strapi.db.transaction(async ({ trx }) => {
+  await strapi.db.transaction(async () => {
     const models = [
       ...(Object.values(strapi.contentTypes) as Schema.ContentType[]),
       ...Object.values(strapi.components),
@@ -259,7 +264,7 @@ const load = async (uid: UID.ContentType, { oldVersions, newVersions }: LoadCont
 
         const relatedUid = (isOwningSide ? attribute.target : model.uid) as UID.ContentType;
 
-        const batches = await captureJoinBatches(trx, {
+        const batches = await captureJoinBatches({
           joinTable,
           publishedCol,
           relatedCol,
@@ -328,7 +333,7 @@ const sync = async (
   const republishedEntryIds = new Set(newEntries.map((e) => String(e.id)));
   const isRepublishedEntry = (id: string | number) => republishedEntryIds.has(String(id));
 
-  await strapi.db.transaction(async ({ trx }) => {
+  await strapi.db.transaction(async () => {
     for (const {
       joinTable,
       relations,
@@ -356,29 +361,29 @@ const sync = async (
 
       const newSourceIds = mappedRelations.map((r) => r.newSourceId);
 
-      // Batch UPDATE: set each row's order in a single statement using CASE
-      const caseFragments = mappedRelations.map(() => `WHEN ?? = ? AND ?? = ? THEN ?`);
-      const caseBindings = mappedRelations.flatMap(({ newSourceId, targetId, originalOrder }) => [
-        sourceColumn,
-        newSourceId,
-        targetColumn,
-        targetId,
-        originalOrder,
-      ]);
+      const table = strapi.db.table(joinTable.name);
+      const source = column(joinTable.name, sourceColumn);
+      const target = column(joinTable.name, targetColumn);
+      const order = column(joinTable.name, orderColumn);
 
-      await trx(joinTable.name)
-        .whereIn(sourceColumn, newSourceIds)
-        .update({
-          [orderColumn]: trx.raw(`CASE ${caseFragments.join(' ')} ELSE ?? END`, [
-            ...caseBindings,
-            orderColumn,
-          ]),
-        });
+      // Batch UPDATE: set each row's order in a single statement using CASE
+      const cases = mappedRelations.map(
+        ({ newSourceId, targetId, originalOrder }) =>
+          sql`WHEN ${source} = ${newSourceId} AND ${target} = ${targetId} THEN ${originalOrder}`
+      );
+
+      await strapi.db
+        .drizzle()
+        .update(table)
+        .set({ [orderColumn]: sql`CASE ${sql.join(cases, sql` `)} ELSE ${order} END` })
+        .where(inArray(source, newSourceIds));
 
       // Batch SELECT: find which rows exist so we know what to insert
-      const existingRows = await trx(joinTable.name)
-        .whereIn(sourceColumn, newSourceIds)
-        .select(sourceColumn, targetColumn);
+      const existingRows = await strapi.db
+        .drizzle()
+        .select({ [sourceColumn]: source, [targetColumn]: target })
+        .from(table)
+        .where(inArray(source, newSourceIds));
 
       const existingSet = new Set(
         existingRows.map((r: Record<string, unknown>) => `${r[sourceColumn]}:${r[targetColumn]}`)
@@ -397,8 +402,7 @@ const sync = async (
         }));
 
       if (toInsert.length) {
-        const batchSize = strapi.db.dialect.getBatchInsertSize();
-        await trx.batchInsert(joinTable.name, toInsert, batchSize);
+        await strapi.db.insertInBatches(joinTable.name, toInsert);
       }
     }
   });

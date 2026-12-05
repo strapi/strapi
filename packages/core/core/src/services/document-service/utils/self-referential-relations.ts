@@ -1,6 +1,8 @@
 import { keyBy, omit } from 'lodash';
 import type { Data, UID } from '@strapi/types';
-import type { Database, JoinTable } from '@strapi/database';
+import { drizzleOrm, type JoinTable } from '@strapi/database';
+
+const { and, eq, inArray, isNotNull, isNull, notInArray } = drizzleOrm;
 
 interface VersionEntry {
   id: Data.ID;
@@ -17,14 +19,11 @@ interface RelationData {
 }
 
 type TargetStatus = 'draft' | 'published';
-type DatabaseQueryBuilder = ReturnType<Database['getConnection']>;
-type DatabaseTransaction = Parameters<DatabaseQueryBuilder['transacting']>[0];
 
 const entryKey = (entry: { document_id: unknown; locale: unknown }) =>
   `${String(entry.document_id)}:${String(entry.locale)}`;
 
 const getCounterparts = async (
-  trx: DatabaseTransaction,
   tableName: string,
   idsToResolve: unknown[],
   status: TargetStatus
@@ -35,12 +34,14 @@ const getCounterparts = async (
     return {};
   }
 
+  const table = strapi.db.table(tableName) as any;
+  const entryColumns = { id: table.id, document_id: table.document_id, locale: table.locale };
+
   const drafts = await strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereIn('id', ids)
-    .transacting(trx);
+    .drizzle()
+    .select(entryColumns)
+    .from(table)
+    .where(inArray(table.id, ids));
 
   if (drafts.length === 0) {
     return {};
@@ -50,17 +51,16 @@ const getCounterparts = async (
     ...new Set(drafts.map((entry: { document_id: Data.ID }) => entry.document_id)),
   ];
 
-  const counterpartsQuery = strapi.db
-    .getConnection()
-    .select('id', 'document_id', 'locale')
-    .from(tableName)
-    .whereIn('document_id', documentIds)
-    .transacting(trx);
-
-  const counterparts =
-    status === 'published'
-      ? await counterpartsQuery.whereNotNull('published_at')
-      : await counterpartsQuery.whereNull('published_at');
+  const counterparts = await strapi.db
+    .drizzle()
+    .select(entryColumns)
+    .from(table)
+    .where(
+      and(
+        inArray(table.document_id, documentIds),
+        status === 'published' ? isNotNull(table.published_at) : isNull(table.published_at)
+      )
+    );
 
   const counterpartByDocument = keyBy(counterparts, entryKey);
 
@@ -109,7 +109,7 @@ const load = async (
   const updates: RelationData[] = [];
   const dbModel = strapi.db.metadata.get(uid);
 
-  await strapi.db.transaction(async ({ trx }) => {
+  await strapi.db.transaction(async () => {
     for (const attribute of Object.values(dbModel.attributes) as any) {
       if (attribute.type !== 'relation' || attribute.target !== uid) {
         continue;
@@ -131,16 +131,18 @@ const load = async (
 
       const sourceIds = sourceEntries.map((entry) => String(entry.id));
 
+      const table = strapi.db.table(joinTable.name) as any;
+      const sourceColumn = table[sourceColumnName];
+      const targetColumn = table[targetColumnName];
+
       // Load relations where both source and target are among the entries being processed.
       // These are the self-referential relations that would be lost during the
       // delete-and-recreate cycle.
       const selfRelations = await strapi.db
-        .getConnection()
-        .select('*')
-        .from(joinTable.name)
-        .whereIn(sourceColumnName, sourceIds)
-        .whereIn(targetColumnName, sourceIds)
-        .transacting(trx);
+        .drizzle()
+        .select()
+        .from(table)
+        .where(and(inArray(sourceColumn, sourceIds), inArray(targetColumn, sourceIds)));
 
       if (selfRelations.length > 0) {
         updates.push({
@@ -156,29 +158,23 @@ const load = async (
       // restoring stale old rows that were removed from the copied state.
       // One transaction is one connection. Overlapping selects on it make
       // node-postgres warn, and pg 9 rejects the second query.
-      const sourceDraftRelations = await strapi.db
-        .getConnection()
-        .select('*')
-        .from(joinTable.name)
-        .whereIn(sourceColumnName, sourceIds)
-        .whereNotIn(targetColumnName, sourceIds)
-        .transacting(trx);
-      const targetDraftRelations = await strapi.db
-        .getConnection()
-        .select('*')
-        .from(joinTable.name)
-        .whereIn(targetColumnName, sourceIds)
-        .whereNotIn(sourceColumnName, sourceIds)
-        .transacting(trx);
+      const sourceDraftRelations: Record<string, unknown>[] = await strapi.db
+        .drizzle()
+        .select()
+        .from(table)
+        .where(and(inArray(sourceColumn, sourceIds), notInArray(targetColumn, sourceIds)));
+      const targetDraftRelations: Record<string, unknown>[] = await strapi.db
+        .drizzle()
+        .select()
+        .from(table)
+        .where(and(inArray(targetColumn, sourceIds), notInArray(sourceColumn, sourceIds)));
 
       const targetCounterparts = await getCounterparts(
-        trx,
         dbModel.tableName,
         sourceDraftRelations.map((relation) => relation[targetColumnName]),
         targetStatus
       );
       const sourceCounterparts = await getCounterparts(
-        trx,
         dbModel.tableName,
         targetDraftRelations.map((relation) => relation[sourceColumnName]),
         targetStatus
@@ -261,12 +257,11 @@ const sync = async (
     {} as Record<string, Data.ID>
   );
 
-  const batchSize = strapi.db.dialect.getBatchInsertSize();
-
-  await strapi.db.transaction(async ({ trx }) => {
+  await strapi.db.transaction(async () => {
     for (const { joinTable, relations, remap = { source: true, target: true } } of relationData) {
       const sourceColumn = joinTable.joinColumn.name;
       const targetColumn = joinTable.inverseJoinColumn.name;
+      const table = strapi.db.table(joinTable.name) as any;
 
       const newRelations = relations
         .map((relation) => {
@@ -301,9 +296,11 @@ const sync = async (
       // Relation writes may have already recreated the remapped pair. In that case restore
       // the saved join-row metadata (notably order columns) instead of inserting a duplicate.
       const newSourceIds = [...new Set(deduped.map((r) => String(r[sourceColumn])))];
-      const existingRows = await trx(joinTable.name)
-        .whereIn(sourceColumn, newSourceIds)
-        .select(sourceColumn, targetColumn);
+      const existingRows = await strapi.db
+        .drizzle()
+        .select({ [sourceColumn]: table[sourceColumn], [targetColumn]: table[targetColumn] })
+        .from(table)
+        .where(inArray(table[sourceColumn], newSourceIds));
 
       const existingSet = new Set(existingRows.map((r: Record<string, unknown>) => pairKey(r)));
       const toUpdate = deduped.filter((r) => existingSet.has(pairKey(r)));
@@ -323,13 +320,15 @@ const sync = async (
           continue;
         }
 
-        await trx(joinTable.name)
-          .where({ [sourceColumn]: sourceId, [targetColumn]: targetId })
-          .update(dataToRestore);
+        await strapi.db
+          .drizzle()
+          .update(table)
+          .set(dataToRestore)
+          .where(and(eq(table[sourceColumn], sourceId), eq(table[targetColumn], targetId)));
       }
 
       if (toInsert.length > 0) {
-        await trx.batchInsert(joinTable.name, toInsert as any[], batchSize);
+        await strapi.db.insertInBatches(joinTable.name, toInsert);
       }
     }
   });

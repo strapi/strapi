@@ -1,10 +1,17 @@
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import type { Core } from '@strapi/types';
+import { Database } from '@strapi/database';
 
+import { transformContentTypesToModels } from '../../../../utils/transform-content-types-to-models';
 import {
   applyDeferredCloneRelationCopies,
   applyPostCloneRelationUpdates,
+  copyCloneRelationRows,
   prepareCloneData,
   type PostCloneRelationUpdate,
 } from '../clone-relations';
@@ -140,7 +147,8 @@ const createStrapi = (attributesByUid: Record<string, Record<string, unknown>>) 
       },
       dialect: { getBatchInsertSize: () => 100 },
       transaction: vi.fn(async (run: (ctx: { trx: object }) => Promise<void>) => run({ trx: {} })),
-      getConnection: vi.fn(),
+      drizzle: vi.fn(),
+      table: vi.fn(),
       query: vi.fn(() => ({ findOne, update })),
     },
   };
@@ -845,6 +853,181 @@ describe('clone relations', () => {
       expect(update).toHaveBeenCalledWith({
         where: { id: 2 },
         data: { tag: null },
+      });
+    });
+  });
+
+  describe('copies relation rows on a SQLite database', () => {
+    const POST = 'api::post.post';
+    const LABEL = 'api::label.label';
+    const SECTION = 'shared.section';
+
+    const schemas: Record<string, any> = {
+      [POST]: {
+        uid: POST,
+        modelType: 'contentType',
+        modelName: 'post',
+        collectionName: 'clone_posts',
+        attributes: {
+          title: { type: 'string' },
+          labels: { type: 'relation', relation: 'manyToMany', target: LABEL },
+          owner: { type: 'relation', relation: 'oneToOne', target: LABEL, useJoinTable: false },
+          cover: { type: 'relation', relation: 'morphToOne' },
+          sections: { type: 'component', component: SECTION, repeatable: true },
+          hero: { type: 'component', component: SECTION, repeatable: false },
+        },
+      },
+      [LABEL]: {
+        uid: LABEL,
+        modelType: 'contentType',
+        modelName: 'label',
+        collectionName: 'clone_labels',
+        attributes: { name: { type: 'string' } },
+      },
+      [SECTION]: {
+        uid: SECTION,
+        modelType: 'component',
+        modelName: 'section',
+        collectionName: 'components_clone_sections',
+        attributes: { text: { type: 'string' } },
+      },
+    };
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-clone-relations-'));
+    let dbCount = 0;
+    const databases: Database[] = [];
+
+    afterAll(async () => {
+      await Promise.all(databases.map((db) => db.destroy()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const setup = async (engine: 'knex' | 'drizzle') => {
+      dbCount += 1;
+      const db = new Database({
+        connection: {
+          client: 'sqlite',
+          connection: { filename: path.join(tmpDir, `clone-${dbCount}.db`) },
+          useNullAsDefault: true,
+        },
+        settings: { engine, runMigrations: false, migrations: { dir: path.join(tmpDir, 'm') } },
+      } as any);
+      databases.push(db);
+
+      await db.init({
+        models: transformContentTypesToModels(Object.values(schemas), db.metadata.identifiers),
+      });
+      await db.schema.create();
+
+      const strapiStub = { db, getModel: (uid: string) => schemas[uid] } as unknown as Core.Strapi;
+      (global as unknown as { strapi: Core.Strapi }).strapi = strapiStub;
+
+      const labels = [];
+      for (const name of ['a', 'b', 'c']) {
+        labels.push(await db.query(LABEL).create({ data: { name } }));
+      }
+      const source = await db.query(POST).create({
+        data: {
+          title: 'source',
+          labels: labels.map((label) => label.id),
+          owner: labels[1].id,
+          cover: { id: labels[2].id, __type: LABEL },
+        },
+      });
+      const other = await db.query(POST).create({
+        data: { title: 'other', labels: [labels[0].id] },
+      });
+      const target = await db.query(POST).create({ data: { title: 'target' } });
+
+      return { db, strapi: strapiStub, labels, source, other, target };
+    };
+
+    describe.each(['knex', 'drizzle'] as const)('on the %s engine', (engine) => {
+      it('copies the join table rows of the source to the target', async () => {
+        const { db, strapi, labels, source, target } = await setup(engine);
+
+        await copyCloneRelationRows(strapi, POST as never, 'labels', source.id, target.id);
+
+        const loaded = await db.query(POST).findOne({
+          where: { id: target.id },
+          populate: { labels: { orderBy: { id: 'asc' } } },
+        });
+        expect(loaded.labels.map((label: { id: number }) => label.id)).toEqual(
+          labels.map((label) => label.id)
+        );
+
+        // the source keeps its rows
+        const sourceLoaded = await db.query(POST).findOne({
+          where: { id: source.id },
+          populate: ['labels'],
+        });
+        expect(sourceLoaded.labels).toHaveLength(3);
+      });
+
+      it('copies only the component rows of the attribute (join table `on`)', async () => {
+        const { db, strapi, source, target } = await setup(engine);
+
+        const sectionA = await db.query(SECTION).create({ data: { text: 'one' } });
+        const sectionB = await db.query(SECTION).create({ data: { text: 'two' } });
+        const hero = await db.query(SECTION).create({ data: { text: 'hero' } });
+        await db.query(POST).update({
+          where: { id: source.id },
+          data: {
+            sections: [
+              { id: sectionA.id, __pivot: { field: 'sections', component_type: SECTION } },
+              { id: sectionB.id, __pivot: { field: 'sections', component_type: SECTION } },
+            ],
+            hero: { id: hero.id, __pivot: { field: 'hero', component_type: SECTION } },
+          },
+        });
+
+        await copyCloneRelationRows(strapi, POST as never, 'sections', source.id, target.id);
+
+        const loaded = await db.query(POST).findOne({
+          where: { id: target.id },
+          populate: ['sections', 'hero'],
+        });
+        expect(loaded.sections.map((section: { text: string }) => section.text)).toEqual([
+          'one',
+          'two',
+        ]);
+        expect(loaded.hero).toBeNull();
+      });
+
+      it('copies foreign key and morphToOne relations', async () => {
+        const { db, strapi, labels, source, other } = await setup(engine);
+
+        await applyDeferredCloneRelationCopies(strapi, POST as never, source.id, other.id, {}, {}, [
+          { schemaUid: POST as never, attributeName: 'owner', kind: 'fkColumn', ownerPath: null },
+          { schemaUid: POST as never, attributeName: 'cover', kind: 'morphToOne', ownerPath: null },
+        ]);
+
+        const loaded = await db.query(POST).findOne({
+          where: { id: other.id },
+          populate: ['owner', 'cover', 'labels'],
+        });
+        expect(loaded.owner).toMatchObject({ id: labels[1].id });
+        expect(loaded.cover).toMatchObject({ id: labels[2].id, __type: LABEL });
+        // the join table rows of the target are left alone
+        expect(loaded.labels.map((label: { id: number }) => label.id)).toEqual([labels[0].id]);
+      });
+
+      it('copies nothing from a missing source row', async () => {
+        const { db, strapi, other } = await setup(engine);
+
+        await applyDeferredCloneRelationCopies(strapi, POST as never, 9999, other.id, {}, {}, [
+          { schemaUid: POST as never, attributeName: 'owner', kind: 'fkColumn', ownerPath: null },
+          { schemaUid: POST as never, attributeName: 'cover', kind: 'morphToOne', ownerPath: null },
+          { schemaUid: POST as never, attributeName: 'labels', kind: 'joinTable', ownerPath: null },
+        ]);
+
+        const loaded = await db.query(POST).findOne({
+          where: { id: other.id },
+          populate: ['owner', 'cover', 'labels'],
+        });
+        expect(loaded.owner).toBeNull();
+        expect(loaded.cover).toBeNull();
+        expect(loaded.labels).toHaveLength(1);
       });
     });
   });
