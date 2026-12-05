@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import execa from 'execa';
 
@@ -122,7 +122,8 @@ export const readAdminOptions = (
  * gets the arguments as they are, with no shell, on every platform.
  */
 export const resolveStrapiBin = (rootPath: string) => {
-  const requireFromProject = createRequire(join(rootPath, 'package.json'));
+  // createRequire needs an absolute path. A program can call createStrapi with a relative one.
+  const requireFromProject = createRequire(join(resolve(rootPath), 'package.json'));
   const packageJsonPath = requireFromProject.resolve('@strapi/strapi/package.json');
   const { bin } = requireFromProject(packageJsonPath) as {
     bin?: string | Record<string, string>;

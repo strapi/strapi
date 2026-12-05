@@ -227,6 +227,14 @@ describe('resolveStrapiBin', () => {
     }
   );
 
+  it('accepts a root path relative to the current folder', () => {
+    const { rootPath, strapiDir } = createProject('./bin/strapi.js');
+
+    expect(resolveStrapiBin(path.relative(process.cwd(), rootPath))).toBe(
+      path.join(strapiDir, 'bin', 'strapi.js')
+    );
+  });
+
   it('throws when @strapi/strapi is not installed', () => {
     const rootPath = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'csa-strapi-bin-')));
     tempDirs.push(rootPath);
