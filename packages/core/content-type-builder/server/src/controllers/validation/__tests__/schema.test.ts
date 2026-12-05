@@ -657,4 +657,39 @@ describe('Schema', () => {
       );
     });
   });
+  describe('status attribute with draftAndPublish', () => {
+    const createContentTypePayload = (draftAndPublish: boolean) => ({
+      data: {
+        contentTypes: [
+          {
+            action: 'create',
+            uid: 'api::blog.blog',
+            displayName: 'Blog',
+            singularName: 'blog',
+            pluralName: 'blogs',
+            kind: 'collectionType',
+            draftAndPublish,
+            attributes: [
+              {
+                action: 'create',
+                name: 'status',
+                properties: {
+                  type: 'enumeration',
+                  enum: ['draft', 'published'],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    test('allows creating a status attribute when draftAndPublish is false', () => {
+      expect(() => validateUpdateSchema(createContentTypePayload(false))).not.toThrow();
+    });
+
+    test('rejects creating a status attribute when draftAndPublish is true', () => {
+      expect(() => validateUpdateSchema(createContentTypePayload(true))).toThrow(/status/);
+    });
+  });
 });

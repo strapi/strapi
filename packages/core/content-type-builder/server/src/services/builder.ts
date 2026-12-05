@@ -11,9 +11,16 @@ export const reservedAttributes = contentTypes.getReservedAttributeNames();
 export const reservedModels = contentTypes.getReservedModelNames();
 
 export const getReservedNames = () => {
+  const attributesWithoutDraftAndPublish = contentTypes.getReservedAttributeNames({
+    draftAndPublish: false,
+  });
+
   return {
     models: reservedModels,
     attributes: reservedAttributes,
+    draftAndPublishAttributes: reservedAttributes.filter(
+      (name) => !attributesWithoutDraftAndPublish.includes(name)
+    ),
   };
 };
 
