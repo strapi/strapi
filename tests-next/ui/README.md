@@ -178,6 +178,12 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
 - **Content types and data**: tests use the content types of the [schema](#the-schema-and-the-base-seed),
   and start from an empty database unless they opt in to the base seed.
 
+## Generated specs (no-code E2E, PoC)
+
+`tests/generated/` holds specs generated from the Markdown scenarios of [`scenarios/`](./scenarios/README.md)
+by the `No-code E2E` workflows: don't edit them by hand, change their scenario. See
+[`no-code-e2e/README.md`](./no-code-e2e/README.md).
+
 ## Migrating a domain
 
 The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first), a large domain in

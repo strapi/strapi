@@ -988,4 +988,21 @@ export const CONTENT_TYPES: ContentTypeDefinition[] = [
       },
     },
   },
+  {
+    singularName: 'priced-product',
+    displayName: 'Priced product',
+    description: 'A product with a required name and a required price, for validation E2E tests',
+    // No draft & publish: "Save" is then the only action and enforces the required fields.
+    draftAndPublish: false,
+    attributes: {
+      name: {
+        type: 'string',
+        required: true,
+      },
+      price: {
+        type: 'decimal',
+        required: true,
+      },
+    },
+  },
 ];

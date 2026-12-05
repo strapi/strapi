@@ -4,6 +4,7 @@ export { BulkLocaleDialog } from './content-manager/bulk-locale-dialog';
 export { ComponentField } from './content-manager/component-field';
 export { CopyComponentDialog } from './content-manager/copy-component-dialog';
 export { BulkPublishModal } from './content-manager/bulk-publish-modal';
+export { ContentTypeBuilderPage } from './content-type-builder/content-type-builder-page';
 export { DraftRelationsDialog } from './content-manager/draft-relations-dialog';
 export { DynamicZone } from './content-manager/dynamic-zone';
 export { EditViewPage } from './content-manager/edit-view-page';
