@@ -173,9 +173,47 @@ Writes serialise plain objects and arrays bound for JSON attributes. The entity 
 - On SQLite, Knex's pool uses the Drizzle connection, and Knex queries outside a transaction wait for the connection lock.
 - A Knex query passed as a filter value (`{ id: { $in: knex('t').select('id') } }`) is compiled with `toSQL()` into Drizzle SQL.
 
-New code uses `db.query()`, `db.queryBuilder()` or the document service.
+New code uses `db.query()`, `db.queryBuilder()`, the document service, or `db.drizzle()` (below).
 
 [`src/orm/__tests__/engine.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/engine.test.ts) runs the same entity manager calls on both engines and compares the results: creates and updates with `connect`, `disconnect`, `set` and positions, `findPage`, `updateMany`, `deleteMany`, a rolled back transaction and a savepoint.
+
+### Moving code off Knex
+
+Knex is removed in Strapi v6, with `db.connection`, `db.getConnection()` and `db.getSchemaConnection()`. Code that needs SQL the entity manager does not cover uses these instead. They run on both engines, so the same code works on the Knex default during v5 and after a switch to Drizzle ([`src/orm/drizzle-access.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/drizzle-access.ts)):
+
+| Method                                         | What it gives                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `db.drizzle(transaction?)`                     | A Drizzle database. Its queries run in the current transaction, or in `transaction`.                                     |
+| `db.table(name)`                               | The Drizzle table of a table Strapi manages: a model, link or component table. Columns are keyed by their database name. |
+| `db.rows(query, transaction?)`                 | The rows of a raw `sql` query, on every dialect.                                                                         |
+| `db.hasTable(name, transaction?)`              | Whether a table exists, read in the transaction.                                                                         |
+| `db.insertInBatches(name, rows, transaction?)` | Inserts in batches the dialect accepts.                                                                                  |
+
+`drizzleOrm` (exported by `@strapi/database`) holds Drizzle's operators and `sql`, so plugins need no `drizzle-orm` dependency of their own.
+
+On the Drizzle engine, `db.drizzle()` is the engine's own database, or the current transaction's. On the Knex engine it is a Drizzle proxy database (`sqlite-proxy`, `pg-proxy`, `mysql-proxy`): Drizzle builds the SQL, and it runs on the driver connection of the current Knex transaction, or on one from Knex's pool. Values come back as the driver returns them on both engines: the proxy uses the date parsers of Drizzle's own drivers, so Postgres dates are strings, where a raw Knex read returned `Date` objects.
+
+```ts
+import { drizzleOrm } from '@strapi/database';
+
+const { eq, inArray, sql } = drizzleOrm;
+
+// before: strapi.db.getConnection('files_folder_lnk').whereIn('file_id', ids).del().transacting(trx)
+const link = strapi.db.table('files_folder_lnk') as any;
+await strapi.db.drizzle().delete(link).where(inArray(link.file_id, ids));
+
+// before: knex(table).update({ path: knex.raw('REPLACE(??, ?, ?)', ['path', from, to]) })
+const folders = strapi.db.table('upload_folders') as any;
+await strapi.db
+  .drizzle()
+  .update(folders)
+  .set({ path: sql`REPLACE(${folders.path}, ${from}, ${to})` })
+  .where(eq(folders.id, id));
+```
+
+A migration runs in `db.transaction()`, so a migration uses `db.drizzle()` without passing its first argument (the Knex transaction, deprecated).
+
+[`src/orm/__tests__/drizzle-access.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/drizzle-access.test.ts) runs the same queries on both engines and the three dialects: selects with joins, updates with raw expressions, deletes, inserts in batches, a rolled back transaction, a lifted transaction and a savepoint.
 
 ### Known gaps
 
