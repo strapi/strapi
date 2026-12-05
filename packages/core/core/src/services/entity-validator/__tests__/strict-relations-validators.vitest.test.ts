@@ -407,7 +407,7 @@ describe('Entity validator - strictRelations', () => {
     // Behaviour 2 (to-many half): a disconnect-only update on a TO-MANY relation can't be
     // resolved without a DB read (other entries may remain), so at write time it passes.
     // The authoritative empty-check happens at publish for D&P types (see the integration
-    // test `strict-relations-publish.test.api.js`), which validates the populated draft.
+    // test `strict-relations-publish.api-test.ts`), which validates the populated draft.
     test('strict + non-draft + to-many { disconnect: [id] } → passes (needs DB read)', async () => {
       global.strapi.getModel = () => requiredManyRelationModel;
 
