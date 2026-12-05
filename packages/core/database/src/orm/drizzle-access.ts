@@ -86,10 +86,12 @@ const loadProxyDriver = async (dialect: OrmDialect): Promise<ProxyDrivers> => {
 const createKnexProxy = (
   dialect: OrmDialect,
   { drizzle, pgTypes }: ProxyDrivers,
-  knex: () => KnexLike
+  knex: () => KnexLike,
+  root: () => KnexLike
 ): DrizzleDatabase => {
+  // announced on the root connection, where listeners of `db.connection.on('query')` are
   const log = (sql: string, bindings: unknown[]) =>
-    knex().emit?.('query', { sql, bindings, engine: 'drizzle' });
+    root().emit?.('query', { sql, bindings, engine: 'drizzle' });
 
   switch (dialect) {
     case 'sqlite': {
@@ -168,6 +170,7 @@ export const createDrizzleAccess = (db: Database): DrizzleAccess => {
   let tables: DrizzleTables | null = null;
   let driver: ProxyDrivers | null = null;
   let rootProxy: DrizzleDatabase | null = null;
+  const rootConnection = () => db.connection as unknown as KnexLike;
 
   return {
     async init() {
@@ -191,14 +194,14 @@ export const createDrizzleAccess = (db: Database): DrizzleAccess => {
       }
 
       if (explicit) {
-        return createKnexProxy(dialect, driver, () => explicit as KnexLike);
+        return createKnexProxy(dialect, driver, () => explicit as KnexLike, rootConnection);
       }
       // the current transaction, or Knex's pool
       rootProxy ??= createKnexProxy(
         dialect,
         driver,
-        () =>
-          (transactionCtx.get() as unknown as KnexLike) ?? (db.connection as unknown as KnexLike)
+        () => (transactionCtx.get() as unknown as KnexLike) ?? rootConnection(),
+        rootConnection
       );
       return rootProxy;
     },

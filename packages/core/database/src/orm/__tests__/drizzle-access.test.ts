@@ -177,6 +177,16 @@ const scenario = async (db: Database) => {
   });
   seen.push(await db.query(BOOK).findMany({ select: ['title'], orderBy: 'id' }));
 
+  // queries in a transaction are announced on the root connection
+  const announced: string[] = [];
+  const onQuery = (query: { sql: string }) => announced.push(query.sql);
+  db.connection.on('query', onQuery);
+  await db.transaction(async () => {
+    await db.drizzle().select({ id: books.id }).from(books).where(eq(books.title, 'Kept'));
+  });
+  db.connection.removeListener('query', onQuery);
+  seen.push(announced.some((statement) => /select .*"?`?id`?"? from/i.test(statement)));
+
   return seen;
 };
 
@@ -238,7 +248,8 @@ describe('db.drizzle()', () => {
         { title: 'Emma', pages: 200, published: false, releasedOn: '2020-01-02' },
         { title: 'Ulysses', pages: 300, published: true, releasedOn: '2020-01-03' },
       ]);
-      expect(expected.at(-1)).toEqual([{ title: 'Kept' }, { title: 'Emma' }, { title: 'Ulysses' }]);
+      expect(expected.at(-2)).toEqual([{ title: 'Kept' }, { title: 'Emma' }, { title: 'Ulysses' }]);
+      expect(expected.at(-1)).toBe(true);
     });
   });
 });
