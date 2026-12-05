@@ -160,18 +160,12 @@ const liftTransaction = (
     });
   });
 
-const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmConnection> => {
-  const { default: Database } = await import('better-sqlite3');
-  const { drizzle } = await import('drizzle-orm/sqlite-proxy');
-
-  const filename = String(config.connection.filename ?? ':memory:');
-  const raw = new Database(filename);
-  raw.pragma('foreign_keys = ON');
-  // nearest-neighbour search on vector attributes (`orm/query/vector.ts`)
-  registerVectorFunctions(raw);
-
-  const lock = createConnectionLock();
-
+/**
+ * The client of Drizzle's `sqlite-proxy` driver over a better-sqlite3 connection. `guard` decides
+ * whether a query waits for a lock. Used by the Drizzle engine, and by `db.drizzle()` on the Knex
+ * engine (over the connection Knex holds).
+ */
+export const createSqliteClient = (raw: any, guard: <T>(fn: () => T) => Promise<T>) => {
   const prepare = (query: string, rowMode?: 'array' | 'object') => {
     const statement = raw.prepare(query);
     if (statement.reader) {
@@ -191,8 +185,7 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
       return value;
     });
 
-  /** The proxy client; `guard` decides whether a query waits for the lock */
-  const createClient = (guard: <T>(fn: () => T) => Promise<T>) => ({
+  return {
     all: (query: string, params: unknown[], rowMode: 'array' | 'object') =>
       guard(() => {
         const statement = prepare(query, rowMode);
@@ -213,7 +206,21 @@ const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmC
         }
         return statement.run(...bind(params));
       }),
-  });
+  };
+};
+
+const createSqliteConnection = async (config: OrmConnectionConfig): Promise<OrmConnection> => {
+  const { default: Database } = await import('better-sqlite3');
+  const { drizzle } = await import('drizzle-orm/sqlite-proxy');
+
+  const filename = String(config.connection.filename ?? ':memory:');
+  const raw = new Database(filename);
+  raw.pragma('foreign_keys = ON');
+  // nearest-neighbour search on vector attributes (`orm/query/vector.ts`)
+  registerVectorFunctions(raw);
+
+  const lock = createConnectionLock();
+  const createClient = (guard: <T>(fn: () => T) => Promise<T>) => createSqliteClient(raw, guard);
 
   const relations = config.relations as never;
   const logger = toLogger(config);

@@ -21,8 +21,13 @@ import { createScopeRegistry, type ScopeRegistry } from './query/scopes';
 import { createOrm, getEngine, type DatabaseEngine, type Orm } from './orm';
 import { toTransactor } from './orm/transaction';
 import { openKnexTransaction, shareSqliteConnection } from './orm/knex-bridge';
+import { createDrizzleAccess, type DrizzleAccess } from './orm/drizzle-access';
+import type { DrizzleDatabase } from './orm/connection';
+import type { DrizzleTable } from './orm/tables';
 
 export { KNEX_ENGINE_DEPRECATION } from './orm';
+/** Drizzle's operators and `sql`, to build queries for `db.drizzle()` */
+export * as drizzleOrm from 'drizzle-orm';
 
 /**
  * Commit and rollback hooks run after the transaction has already settled.
@@ -208,6 +213,8 @@ class Database {
   /** The Drizzle engine, set by `init()` when `engine` is `drizzle` */
   orm?: Orm;
 
+  private drizzleAccess: DrizzleAccess;
+
   repair: RepairManager;
 
   logger: Logger;
@@ -288,6 +295,7 @@ class Database {
     this.entityManager = createEntityManager(this);
 
     this.repair = createRepairManager(this);
+    this.drizzleAccess = createDrizzleAccess(this);
   }
 
   async init({ models }: { models: Model[] }) {
@@ -325,6 +333,7 @@ class Database {
         await shareSqliteConnection(this.connection, sqlite.raw, sqlite.lock);
       }
     }
+    await this.drizzleAccess.init();
     this.isInitialized = true;
     await validateDatabase(this);
     return this;
@@ -521,6 +530,23 @@ class Database {
   getSchemaConnection(trx = this.connection) {
     const schema = this.getSchemaName();
     return schema ? trx.schema.withSchema(schema) : trx.schema;
+  }
+
+  /**
+   * A Drizzle database for SQL the entity manager does not cover, on either query engine. Its
+   * queries run in the current transaction, or in `transaction` when given (a transaction from
+   * `db.transaction()`, or its object). Build them with Drizzle's query builders and `sql`, on
+   * tables from `db.table()`. Replaces direct Knex access (`db.connection`), which is deprecated.
+   *
+   * Available once the database is initialized.
+   */
+  drizzle(transaction?: unknown): DrizzleDatabase {
+    return this.drizzleAccess.drizzle(transaction);
+  }
+
+  /** The Drizzle table of a table Strapi manages: a model's table, a link or component table */
+  table(name: string): DrizzleTable {
+    return this.drizzleAccess.table(name);
   }
 
   queryBuilder(uid: string) {
