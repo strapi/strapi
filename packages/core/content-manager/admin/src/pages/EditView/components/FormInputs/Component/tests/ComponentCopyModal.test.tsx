@@ -1,6 +1,10 @@
 import { Form, useForm } from '@strapi/admin/strapi-admin';
 import { fireEvent, render as renderRTL, screen, waitFor } from '@tests/utils';
+import { ReactIntlErrorCode, IntlProvider } from 'react-intl';
 
+import adminJa from '../../../../../../../../../admin/admin/src/translations/ja.json';
+import ja from '../../../../../../translations/ja.json';
+import { prefixPluginTranslations } from '../../../../../../utils/translations';
 import { ComponentCopyModal, type ComponentCopyModalProps } from '../ComponentCopyModal';
 
 const components = {
@@ -184,7 +188,7 @@ describe('ComponentCopyModal', () => {
     mockIsFetchingDocument = false;
   });
 
-  const render = (props: Partial<ComponentCopyModalProps> = {}) =>
+  const render = (props: Partial<ComponentCopyModalProps> = {}, locale = 'en') =>
     renderRTL(
       <ComponentCopyModal
         componentUid="shared.opening-time"
@@ -205,7 +209,19 @@ describe('ComponentCopyModal', () => {
               onSubmit={jest.fn()}
             >
               <EditButton />
-              {children}
+              {locale === 'ja' ? (
+                <IntlProvider
+                  locale="ja"
+                  messages={{ ...adminJa, ...prefixPluginTranslations(ja, 'content-manager') }}
+                  onError={(error) => {
+                    if (error.code !== ReactIntlErrorCode.MISSING_TRANSLATION) throw error;
+                  }}
+                >
+                  {children}
+                </IntlProvider>
+              ) : (
+                children
+              )}
             </Form>
           ),
         },
@@ -220,6 +236,16 @@ describe('ComponentCopyModal', () => {
       sourceFieldName: 'seo',
       ...props,
     });
+
+  it('shows the copy choices and formats quantities in Japanese', async () => {
+    const { user } = render({}, 'ja');
+
+    expect(screen.getByPlaceholderText('すべてのエントリーを検索')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Le Petit Bistro/ }));
+    await user.click(await screen.findByRole('checkbox', { name: 'すべて選択' }));
+
+    expect(screen.getByRole('button', { name: '2件のコンテンツを使う' })).toBeEnabled();
+  });
 
   describe('repeatable component', () => {
     it('lists the saved version of the current entry first, then the recently updated entries', () => {

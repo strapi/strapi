@@ -1,6 +1,9 @@
 import byteSize from 'byte-size';
 
+import { getTranslationKey } from './translations';
+
 import type { File } from '../../../shared/contracts/files';
+import type { MessageDescriptor } from 'react-intl';
 
 const MAX_URLS = 20;
 
@@ -110,34 +113,59 @@ export function getFilenameFromUrl(url: string): string {
   return filename || 'file';
 }
 
+interface UrlValidationError {
+  message: MessageDescriptor;
+  values?: Record<string, string | number>;
+}
+
 /**
  * Validates a newline-separated string of URLs.
  *
  * @param urlsString - A string containing URLs separated by newlines
- * @returns An object with validated URLs array and optional error message
+ * @returns The validated URLs and any error to display
  *
  * @example
  * ```ts
  * const { urls, error } = validateUrls('https://example.com/a.jpg\nhttps://example.com/b.jpg');
  * if (error) {
- *   console.error(error);
+ *   console.error(formatMessage(error.message, error.values));
  * } else {
  *   console.log(urls); // ['https://example.com/a.jpg', 'https://example.com/b.jpg']
  * }
  * ```
  */
-export function validateUrls(urlsString: string): { urls: string[]; error: string | null } {
+export function validateUrls(urlsString: string): {
+  urls: string[];
+  error: UrlValidationError | null;
+} {
   const urls = urlsString
     .split(/\r?\n/)
     .map((url) => url.trim())
     .filter(Boolean);
 
   if (urls.length === 0) {
-    return { urls: [], error: 'Please provide at least one URL' };
+    return {
+      urls: [],
+      error: {
+        message: {
+          id: getTranslationKey('modal.url.validation.required'),
+          defaultMessage: 'Please provide at least one URL',
+        },
+      },
+    };
   }
 
   if (urls.length > MAX_URLS) {
-    return { urls: [], error: `Maximum ${MAX_URLS} URLs allowed` };
+    return {
+      urls: [],
+      error: {
+        message: {
+          id: getTranslationKey('modal.url.validation.maximum'),
+          defaultMessage: 'Maximum {max} URLs allowed',
+        },
+        values: { max: MAX_URLS },
+      },
+    };
   }
 
   const invalidUrls: string[] = [];
@@ -149,12 +177,30 @@ export function validateUrls(urlsString: string): { urls: string[]; error: strin
     }
   }
 
-  if (invalidUrls.length > 0) {
-    const message =
-      invalidUrls.length === 1
-        ? `Invalid URL: ${invalidUrls[0]}`
-        : `${invalidUrls.length} invalid URLs found`;
-    return { urls: [], error: message };
+  if (invalidUrls.length === 1) {
+    return {
+      urls: [],
+      error: {
+        message: {
+          id: getTranslationKey('modal.url.validation.invalid'),
+          defaultMessage: 'Invalid URL: {url}',
+        },
+        values: { url: invalidUrls[0] },
+      },
+    };
+  }
+
+  if (invalidUrls.length > 1) {
+    return {
+      urls: [],
+      error: {
+        message: {
+          id: getTranslationKey('modal.url.validation.invalid-count'),
+          defaultMessage: '{count} invalid URLs found',
+        },
+        values: { count: invalidUrls.length },
+      },
+    };
   }
 
   return { urls, error: null };
