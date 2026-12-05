@@ -31,6 +31,14 @@ function getFiles(ctx: Koa.Context) {
   return ctx?.request?.files?.files;
 }
 
+function sortFilesAsSent(ctx: Koa.Context, sentOrder: Map<unknown, number>) {
+  Object.values(ctx.request.files ?? {}).forEach((files) => {
+    if (Array.isArray(files)) {
+      files.sort((a, b) => (sentOrder.get(a) ?? 0) - (sentOrder.get(b) ?? 0));
+    }
+  });
+}
+
 const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
   const bodyConfig: Config = defaultsDeep({}, config, defaults);
 
@@ -46,7 +54,20 @@ const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
       await next();
     } else {
       try {
-        await koaBody(bodyConfig)(ctx, async () => {});
+        const sentOrder = new Map<unknown, number>();
+
+        await koaBody({
+          ...bodyConfig,
+          formidable: {
+            ...bodyConfig.formidable,
+            onFileBegin(name, file) {
+              sentOrder.set(file, sentOrder.size);
+              bodyConfig.formidable?.onFileBegin?.(name, file);
+            },
+          },
+        })(ctx, async () => {});
+
+        sortFilesAsSent(ctx, sentOrder);
 
         const files = getFiles(ctx);
 
