@@ -40,6 +40,7 @@ const ComponentInput = ({
   attribute,
   disabled,
   labelAction,
+  hint,
   ...props
 }: ComponentInputProps) => {
   const { formatMessage } = useIntl();
@@ -85,7 +86,7 @@ const ComponentInput = ({
   };
 
   return (
-    <Field.Root error={field.error} required={required}>
+    <Field.Root error={field.error} required={required} hint={hint}>
       <Flex justifyContent="space-between" alignItems="center" gap={2}>
         <Flex gap={2}>
           <Field.Label action={labelAction}>
@@ -139,6 +140,7 @@ const ComponentInput = ({
           </Flex>
         )}
       </Flex>
+      {hint && <Field.Hint />}
       {/**
        * if the field isn't repeatable then we display a button to start the field
        * TODO: should this just live in the `NonRepeatableComponent`?
