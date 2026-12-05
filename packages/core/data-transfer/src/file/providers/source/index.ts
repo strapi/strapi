@@ -1,12 +1,12 @@
-import type { Stats } from 'node:fs';
-import type { Duplex, Readable } from 'stream';
+import type { Duplex } from 'stream';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 
 import zip from 'zlib';
 import path from 'path';
-import { pipeline, PassThrough } from 'stream';
+import { PassThrough, Readable } from 'stream';
 import { finished } from 'stream/promises';
 import fs from 'fs-extra';
-import { Parser, type ReadEntry } from 'tar';
+import { entries, type ReadEntry } from 'tar';
 import { isEmpty, keyBy } from 'lodash';
 import type { Struct } from '@strapi/types';
 
@@ -100,29 +100,6 @@ class LocalFileSourceProvider implements ISourceProvider {
   }
 
   /**
-   * tar `Parser` invokes the pipeline completion callback when the archive ends, but it does not
-   * reliably await async `onReadEntry` — defer `end` until outstanding async entry work is done.
-   */
-  #endPassThroughWhenTarIdle(
-    outStream: PassThrough,
-    activeAsyncEntries: () => number,
-    err?: Error | null
-  ) {
-    if (err) {
-      outStream.destroy(err);
-      return;
-    }
-    const tick = () => {
-      if (activeAsyncEntries() === 0) {
-        outStream.end();
-      } else {
-        setImmediate(tick);
-      }
-    };
-    tick();
-  }
-
-  /**
    * Pre flight checks regarding the provided options, making sure that the file can be opened (decrypted, decompressed), etc.
    */
   async bootstrap(diagnostics: IDiagnosticReporter) {
@@ -137,7 +114,22 @@ class LocalFileSourceProvider implements ISourceProvider {
       // Read the metadata to ensure the file can be parsed
       await this.#loadMetadata();
       // TODO: we might also need to read the schema.jsonl files & implements a custom stream-check
-    } catch {
+    } catch (error) {
+      const cause = errorFromUnknown(error);
+
+      // Report the real cause (tar parse error, missing entry, wrong key, ...) to the
+      // diagnostic log. The user-facing error below intentionally stays generic.
+      this.#diagnostics?.report({
+        kind: 'error',
+        details: {
+          createdAt: new Date(),
+          name: cause.name,
+          severity: 'fatal',
+          message: `Failed to read the Strapi data file '${filePath}': ${cause.message}`,
+          error: cause,
+        },
+      });
+
       if (this.options?.encryption?.enabled) {
         throw new ProviderInitializationError(
           `Key is incorrect or the file '${filePath}' is not a valid Strapi data file.`
@@ -200,75 +192,41 @@ class LocalFileSourceProvider implements ISourceProvider {
     const sidecars = new Map<string, Buffer>();
     const inStream = await this.#getBackupStream();
 
-    await new Promise<void>((resolve, reject) => {
-      let activeEntries = 0;
-      let archiveFinished = false;
-      let validationError: Error | undefined;
-
-      const finishWhenIdle = () => {
-        if (!archiveFinished || activeEntries > 0) {
-          return;
+    const archiveEntries = entries(inStream, {
+      filter(entryPath: string, entry: ReadEntry) {
+        if (entry.type !== 'File') {
+          return false;
         }
-        if (validationError) {
-          reject(validationError);
-          return;
-        }
-        resolve();
-      };
-
-      pipeline(
-        [
-          inStream,
-          new Parser({
-            filter(filePath: string, entry: Stats | ReadEntry) {
-              if (!('type' in entry) || entry.type !== 'File') {
-                return false;
-              }
-              return (
-                isFilePathInDirname('assets/uploads', filePath) ||
-                isFilePathInDirname('assets/metadata', filePath)
-              );
-            },
-            async onReadEntry(entry: ReadEntry) {
-              activeEntries += 1;
-              const normalizedPath = unknownPathToPosix(entry.path);
-              const filename = path.basename(normalizedPath);
-
-              try {
-                if (isFilePathInDirname('assets/uploads', normalizedPath)) {
-                  uploads.add(filename);
-                  entry.resume();
-                  await finished(entry as unknown as Readable);
-                } else {
-                  const chunks: Buffer[] = [];
-                  for await (const chunk of entry) {
-                    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-                  }
-                  if (filename.endsWith('.json')) {
-                    const assetFilename = filename.slice(0, -'.json'.length);
-                    sidecars.set(assetFilename, Buffer.concat(chunks));
-                  }
-                }
-              } catch (error) {
-                const reason = errorMessageFromUnknown(error);
-                validationError = new ProviderValidationError(
-                  `Asset metadata preflight failed for "${filename}": ${reason}`,
-                  { error }
-                );
-              } finally {
-                activeEntries -= 1;
-                finishWhenIdle();
-              }
-            },
-          }),
-        ],
-        (error) => {
-          archiveFinished = true;
-          validationError ||= error ?? undefined;
-          finishWhenIdle();
-        }
-      );
+        return (
+          isFilePathInDirname('assets/uploads', entryPath) ||
+          isFilePathInDirname('assets/metadata', entryPath)
+        );
+      },
     });
+
+    for await (const entry of archiveEntries) {
+      const normalizedPath = unknownPathToPosix(entry.path);
+      const filename = path.basename(normalizedPath);
+
+      try {
+        if (isFilePathInDirname('assets/uploads', normalizedPath)) {
+          uploads.add(filename);
+          await entry.bytes();
+        } else {
+          const content = Buffer.from(await entry.bytes());
+          if (filename.endsWith('.json')) {
+            const assetFilename = filename.slice(0, -'.json'.length);
+            sidecars.set(assetFilename, content);
+          }
+        }
+      } catch (error) {
+        const reason = errorMessageFromUnknown(error);
+        throw new ProviderValidationError(
+          `Asset metadata preflight failed for "${filename}": ${reason}`,
+          { error }
+        );
+      }
+    }
 
     const missingSidecars = [...uploads].filter((filename) => !sidecars.has(filename)).sort();
     if (missingSidecars.length > 0) {
@@ -335,51 +293,47 @@ class LocalFileSourceProvider implements ISourceProvider {
     const loadAssetMetadata = this.#loadAssetMetadata.bind(this);
     const assetMetadata = this.#assetMetadata;
 
-    let activeAsyncEntries = 0;
-    const runReadEntry = async (fn: () => Promise<void>) => {
-      activeAsyncEntries += 1;
-      try {
-        await fn();
-      } finally {
-        activeAsyncEntries -= 1;
-      }
-    };
+    const archiveEntries = entries(inStream, {
+      // find only files in the assets/uploads folder
+      filter(entryPath: string, entry: ReadEntry) {
+        return entry.type === 'File' && isFilePathInDirname('assets/uploads', entryPath);
+      },
+    });
 
-    pipeline(
-      [
-        inStream,
-        new Parser({
-          // find only files in the assets/uploads folder
-          filter(filePath: string, entry: Stats | ReadEntry) {
-            if (!('type' in entry) || entry.type !== 'File') {
-              return false;
-            }
-            return isFilePathInDirname('assets/uploads', filePath);
-          },
-          async onReadEntry(entry: ReadEntry) {
-            await runReadEntry(async () => {
-              const { path: filePath, size = 0 } = entry;
-              const normalizedPath = unknownPathToPosix(filePath);
-              const file = path.basename(normalizedPath);
-              const metadata =
-                assetMetadata?.get(file) ??
-                (await loadAssetMetadata(`assets/metadata/${file}.json`).catch(() => {
-                  throw new Error(`Failed to read metadata for ${file}`);
-                }));
-              const asset: IAsset = {
-                metadata,
-                filename: file,
-                filepath: normalizedPath,
-                stats: { size },
-                stream: entry as unknown as Readable,
-              };
-              await write(outStream, asset);
-            });
-          },
-        }),
-      ],
-      (err) => this.#endPassThroughWhenTarIdle(outStream, () => activeAsyncEntries, err)
-    );
+    for await (const entry of archiveEntries) {
+      const { path: filePath, size = 0 } = entry;
+      const normalizedPath = unknownPathToPosix(filePath);
+      const file = path.basename(normalizedPath);
+      const metadata =
+        assetMetadata?.get(file) ??
+        (await loadAssetMetadata(`assets/metadata/${file}.json`).catch(() => {
+          throw new Error(`Failed to read metadata for ${file}`);
+        }));
+
+      const bodyStream = Readable.fromWeb(entry.body as WebReadableStream);
+      const asset: IAsset = {
+        metadata,
+        filename: file,
+        filepath: normalizedPath,
+        stats: { size },
+        stream: bodyStream,
+      };
+
+      // The body of an entry must be fully consumed before reading the next one: tar skips
+      // whatever is left of it when the iterator moves on.
+      const bodyFinished = finished(bodyStream);
+
+      try {
+        await write(outStream, asset);
+        await bodyFinished;
+      } catch (error) {
+        bodyStream.destroy();
+        await bodyFinished.catch(() => {});
+        throw error;
+      }
+    }
+
+    outStream.end();
   }
 
   async #getBackupStream() {
@@ -420,111 +374,71 @@ class LocalFileSourceProvider implements ISourceProvider {
     const { chain, parser } = await loadStreamDeps();
     const inStream = await this.#getBackupStream();
 
-    let activeAsyncEntries = 0;
-    const runReadEntry = async (fn: () => Promise<void>) => {
-      activeAsyncEntries += 1;
+    const archiveEntries = entries(inStream, {
+      filter(entryPath: string, entry: ReadEntry) {
+        return entry.type === 'File' && isFilePathInDirname(directory, entryPath);
+      },
+    });
+
+    for await (const entry of archiveEntries) {
+      const transforms = [
+        // JSONL parser to read the data chunks one by one (line by line)
+        parser(),
+        // The JSONL parser returns each line as key/value
+        (line: { key: string; value: object }) => line.value,
+      ];
+
+      const stream = chain(transforms);
+      const bodyStream = Readable.fromWeb(entry.body as WebReadableStream);
+      bodyStream.on('error', (error) => stream.destroy(error));
+      bodyStream.pipe(stream);
+
       try {
-        await fn();
-      } finally {
-        activeAsyncEntries -= 1;
+        for await (const chunk of stream) {
+          await write(outStream, chunk);
+        }
+      } catch (e: unknown) {
+        bodyStream.destroy();
+        stream.destroy();
+
+        throw new ProviderTransferError(
+          `Error parsing backup files from backup file ${entry.path}: ${errorMessageFromUnknown(e)}`,
+          {
+            details: {
+              error: e,
+            },
+          }
+        );
       }
-    };
+    }
 
-    pipeline(
-      [
-        inStream,
-        new Parser({
-          filter(filePath: string, entry: Stats | ReadEntry) {
-            if (!('type' in entry) || entry.type !== 'File') {
-              return false;
-            }
-
-            return isFilePathInDirname(directory, filePath);
-          },
-
-          async onReadEntry(entry: ReadEntry) {
-            await runReadEntry(async () => {
-              const transforms = [
-                // JSONL parser to read the data chunks one by one (line by line)
-                parser(),
-                // The JSONL parser returns each line as key/value
-                (line: { key: string; value: object }) => line.value,
-              ];
-
-              const stream = chain(transforms);
-              entry.pipe(stream);
-
-              try {
-                for await (const chunk of stream) {
-                  await write(outStream, chunk);
-                }
-              } catch (e: unknown) {
-                outStream.destroy(
-                  new ProviderTransferError(
-                    `Error parsing backup files from backup file ${entry.path}: ${errorMessageFromUnknown(e)}`,
-                    {
-                      details: {
-                        error: e,
-                      },
-                    }
-                  )
-                );
-              }
-            });
-          },
-        }),
-      ],
-      (err) => this.#endPassThroughWhenTarIdle(outStream, () => activeAsyncEntries, err)
-    );
+    outStream.end();
   }
 
   // For collecting an entire JSON file then parsing it, not for streaming JSONL
   async #parseJSONFile<T extends object>(fileStream: Readable, filePath: string): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      pipeline(
-        [
-          fileStream,
-          // Custom backup archive parsing
-          new Parser({
-            /**
-             * Filter the parsed entries to only keep the one that matches the given filepath
-             */
-            filter(entryPath: string, entry: Stats | ReadEntry) {
-              if (!('type' in entry) || entry.type !== 'File') {
-                return false;
-              }
-
-              return isPathEquivalent(entryPath, filePath);
-            },
-
-            async onReadEntry(entry: ReadEntry) {
-              // Collect all the content of the entry stream (ReadEntry has no .collect() in tar v7)
-              const chunks: Buffer[] = [];
-              for await (const chunk of entry) {
-                chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-              }
-
-              try {
-                // Parse from buffer array to string to JSON
-                const parsedContent = JSON.parse(Buffer.concat(chunks).toString());
-
-                // Resolve the Promise with the parsed content
-                resolve(parsedContent);
-              } catch (e) {
-                reject(e);
-              } finally {
-                // Cleanup (close the stream associated to the entry)
-                entry.destroy();
-              }
-            },
-          }),
-        ],
-        () => {
-          // If the promise hasn't been resolved and we've parsed all
-          // the archive entries, then the file doesn't exist
-          reject(new Error(`File "${filePath}" not found`));
-        }
-      );
+    const archiveEntries = entries(fileStream, {
+      /**
+       * Filter the parsed entries to only keep the one that matches the given filepath
+       */
+      filter(entryPath: string, entry: ReadEntry) {
+        return entry.type === 'File' && isPathEquivalent(entryPath, filePath);
+      },
     });
+
+    const entry = await archiveEntries.next();
+
+    // If there is no matching entry, then the file doesn't exist
+    if (entry.done) {
+      throw new Error(`File "${filePath}" not found`);
+    }
+
+    try {
+      // Read the whole body, then parse it as JSON
+      return JSON.parse(await entry.value.text());
+    } finally {
+      // Stop reading the archive once the file has been found
+      await archiveEntries.return?.();
+    }
   }
 }

@@ -1,8 +1,5 @@
 import path from 'node:path';
 import url from 'node:url';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import * as tar from 'tar';
 import retry from 'async-retry';
 
@@ -158,20 +155,18 @@ async function downloadGithubRepo(rootPath: string, { owner, repo, branch, subPa
     throw new Error(`Failed to download ${url}`);
   }
 
-  await pipeline(
-    Readable.fromWeb(res.body as WebReadableStream),
-    tar.x({
-      cwd: rootPath,
-      strip: filePath ? filePath.split('/').length + 1 : 1,
-      filter(path) {
-        if (filePath) {
-          return path.split('/').slice(1).join('/').startsWith(filePath);
-        }
+  await tar.x({
+    input: res.body,
+    cwd: rootPath,
+    strip: filePath ? filePath.split('/').length + 1 : 1,
+    filter(entryPath) {
+      if (filePath) {
+        return entryPath.split('/').slice(1).join('/').startsWith(filePath);
+      }
 
-        return true;
-      },
-    })
-  );
+      return true;
+    },
+  });
 }
 
 function isLocalTemplate(template: string) {
