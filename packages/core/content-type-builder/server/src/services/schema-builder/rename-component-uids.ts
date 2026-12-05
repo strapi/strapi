@@ -1,4 +1,7 @@
 import type { Core } from '@strapi/types';
+import { drizzleOrm } from '@strapi/database';
+
+const { eq } = drizzleOrm;
 
 /**
  * The pivot column of every `*_cmps` join table that stores a component uid
@@ -7,8 +10,7 @@ import type { Core } from '@strapi/types';
 const COMPONENT_TYPE_COLUMN = 'component_type';
 
 /**
- * The database shapes this module reads, derived from `Core.Strapi` so the
- * Content-Type Builder does not depend on `@strapi/database` directly.
+ * The database shapes this module reads, derived from `Core.Strapi`.
  */
 type Database = Core.Strapi['db'];
 type ModelMeta = NonNullable<ReturnType<Database['metadata']['get']>>;
@@ -117,14 +119,17 @@ export const renameComponentUIDs = async (
 
   const columns = getComponentUIDColumns(db);
 
-  await db.transaction(async ({ trx }) => {
+  await db.transaction(async () => {
     for (const { tableName, column } of columns) {
+      const table = db.table(tableName) as any;
+
       for (const { oldUID, newUID } of renames) {
+        // Runs in the transaction of the callback
         await db
-          .getConnection(tableName)
-          .where(column, oldUID)
-          .update({ [column]: newUID })
-          .transacting(trx);
+          .drizzle()
+          .update(table)
+          .set({ [column]: newUID })
+          .where(eq(table[column], oldUID));
       }
     }
 

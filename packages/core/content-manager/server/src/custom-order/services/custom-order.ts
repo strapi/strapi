@@ -1,10 +1,13 @@
 import type { Core, UID } from '@strapi/types';
+import { drizzleOrm } from '@strapi/database';
 import { errors } from '@strapi/utils';
 
 import storeUtils from '../../services/utils/store';
 import { ENABLED_CACHE_TTL_MS, POSITION_ATTRIBUTE } from '../constants';
 import { createDocumentMiddleware } from './document-middleware';
 import { computeMove, type Placement } from './utils';
+
+const { isNull, sql } = drizzleOrm;
 
 interface StoredConfiguration {
   uid?: string;
@@ -196,78 +199,70 @@ const createCustomOrderService = ({ strapi }: { strapi: Core.Strapi }) => {
     }
 
     const { tableName, positionColumn, documentIdColumn } = getTable(uid);
-    const knex = strapi.db.connection;
+    const table = strapi.db.table(tableName) as any;
+    const position = table[positionColumn];
+    const documentId = table[documentIdColumn];
 
-    await strapi.db.transaction(async ({ trx }) => {
+    await strapi.db.transaction(async () => {
       await lockOrder(uid);
 
-      const table = () => strapi.db.getConnection(tableName).transacting(trx);
+      // Queries of `strapi.db.drizzle()` run in the transaction opened above
+      const db = strapi.db.drizzle();
 
       // Another writer may have given the positions in the meantime
-      const rowWithoutPosition = await table().whereNull(positionColumn).first('id');
+      const [rowWithoutPosition] = await db
+        .select({ id: table.id })
+        .from(table)
+        .where(isNull(position))
+        .limit(1);
 
       if (!rowWithoutPosition) {
         return;
       }
 
-      // The updated table can't be read directly in a sub query of its own update on MySQL,
-      // the aggregated derived tables below are what make these statements portable.
-      const documentIdOfUpdatedRow = knex.ref(`${tableName}.${documentIdColumn}`);
-
-      const topRow: { min: number | string | null } | undefined = await table()
-        .min({ min: positionColumn })
-        .first();
+      const [topRow]: Array<{ min: number | string | null }> = await db
+        .select({ min: sql<number | string | null>`min(${position})` })
+        .from(table)
+        .limit(1);
       const top = toPosition(topRow?.min);
 
+      // The updated table can't be read directly in a sub query of its own update on MySQL,
+      // the aggregated derived tables below are what make these statements portable.
+      // Columns are qualified with the table name: inside a derived table they refer to the
+      // table it reads, in the `where` of the sub query (`x.d = ...`) to the updated row.
+
       if (top !== undefined) {
-        const knownPositions = strapi.db
-          .getConnection(tableName)
-          .select({ d: documentIdColumn })
-          .max({ p: positionColumn })
-          .whereNotNull(positionColumn)
-          .groupBy(documentIdColumn)
-          .as('x');
+        const knownPositions = sql`select ${documentId} as d, max(${position}) as p from ${table}
+          where ${position} is not null group by ${documentId}`;
+        const positionOfDocument = sql`(select x.p from (${knownPositions}) as x
+          where x.d = ${documentId})`;
 
-        const positionOfDocument = knex
-          .queryBuilder()
-          .select('x.p')
-          .from(knownPositions)
-          .where('x.d', documentIdOfUpdatedRow);
-
-        await table()
-          .whereNull(positionColumn)
-          .update({ [positionColumn]: knex.raw('(?)', [positionOfDocument]) });
+        await db
+          .update(table)
+          .set({ [positionColumn]: positionOfDocument })
+          .where(isNull(position));
       }
 
-      const firstRowIds = strapi.db
-        .getConnection(tableName)
-        .select({ d: documentIdColumn })
-        .min({ m: 'id' })
-        .groupBy(documentIdColumn)
-        .as('x');
-
-      const firstRowIdOfDocument = knex
-        .queryBuilder()
-        .select('x.m')
-        .from(firstRowIds)
-        .where('x.d', documentIdOfUpdatedRow);
+      const firstRowIds = sql`select ${documentId} as d, min(${table.id}) as m from ${table}
+        group by ${documentId}`;
+      const firstRowIdOfDocument = sql`(select x.m from (${firstRowIds}) as x
+        where x.d = ${documentId})`;
 
       // `id` is unsigned on MySQL. Subtracting it from the current top (often
       // already negative) overflows unless the id is signed first.
       let positionFromCreation;
       if (top === undefined) {
-        positionFromCreation = knex.raw('(?)', [firstRowIdOfDocument]);
+        positionFromCreation = firstRowIdOfDocument;
       } else if (strapi.db.dialect.client === 'mysql') {
-        positionFromCreation = knex.raw('? - CAST(? AS SIGNED)', [top, firstRowIdOfDocument]);
+        positionFromCreation = sql`${top} - CAST(${firstRowIdOfDocument} AS SIGNED)`;
       } else {
-        positionFromCreation = knex.raw('? - (?)', [top, firstRowIdOfDocument]);
+        positionFromCreation = sql`${top} - ${firstRowIdOfDocument}`;
       }
 
-      await table()
-        .whereNull(positionColumn)
-        .update({
-          [positionColumn]: positionFromCreation,
-        });
+      await db
+        .update(table)
+        .set({ [positionColumn]: positionFromCreation })
+        .where(isNull(position));
     });
   };
 

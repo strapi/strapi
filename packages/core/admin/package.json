@@ -89,6 +89,7 @@
     "@radix-ui/react-context": "1.0.1",
     "@radix-ui/react-toolbar": "1.1.19",
     "@reduxjs/toolkit": "1.9.7",
+    "@strapi/database": "5.65.0",
     "@strapi/design-system": "2.3.1",
     "@strapi/icons": "2.3.1",
     "@strapi/permissions": "5.65.0",

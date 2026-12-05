@@ -4,6 +4,11 @@ import fse from 'fs-extra';
 
 import createBuilder from '../index';
 
+// `eq(column, value)` as a plain object, so the mocked component uid update can read it
+vi.mock('@strapi/database', () => ({
+  drizzleOrm: { eq: (column: unknown, value: unknown) => ({ column, value }) },
+}));
+
 vi.mock('fs-extra', () => ({
   default: {
     ensureFile: vi.fn(() => Promise.resolve()),
@@ -277,12 +282,20 @@ describe('createBuilder', () => {
         transaction: vi.fn(async (run: (args: { trx: unknown }) => Promise<unknown>) =>
           run({ trx: {} })
         ),
-        getConnection: vi.fn((table: string) => ({
-          where: (column: string, oldUID: string) => ({
-            update: (values: Record<string, string>) => ({
-              async transacting() {
-                expect(column).toBe('component_type');
-                updates.push({ table, oldUID, newUID: values[column] });
+        // A Drizzle table whose columns are their names
+        table: vi.fn((table: string) => new Proxy({}, { get: (_, column) => ({ table, column }) })),
+        drizzle: vi.fn(() => ({
+          update: () => ({
+            set: (values: Record<string, string>) => ({
+              async where({
+                column,
+                value,
+              }: {
+                column: { table: string; column: string };
+                value: string;
+              }) {
+                expect(column.column).toBe('component_type');
+                updates.push({ table: column.table, oldUID: value, newUID: values[column.column] });
                 return 1;
               },
             }),

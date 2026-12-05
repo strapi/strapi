@@ -2,6 +2,11 @@ import { describe, it, expect, vi } from 'vitest';
 
 import { renameComponentUIDs } from '../rename-component-uids';
 
+// `eq(column, value)` as a plain object, so the mocked update can read the condition
+vi.mock('@strapi/database', () => ({
+  drizzleOrm: { eq: (column: unknown, value: unknown) => ({ column, value }) },
+}));
+
 type RecordedUpdate = { table: string; column: string; oldUID: string; newUID: string };
 
 // A `*_cmps` join table attribute, as `@strapi/core` builds it for `component`
@@ -30,35 +35,52 @@ const createDb = (
   metadata: Record<string, { tableName?: string; attributes: Record<string, unknown> }>
 ) => {
   const updates: RecordedUpdate[] = [];
-  const trx = { id: 'trx' };
+  let inTransaction = false;
 
   // Mirrors `db.transaction`: commit on a fulfilled callback, roll back on a rejected one.
   const events: string[] = [];
 
   const db = {
     metadata: new Map(Object.entries(metadata)),
-    transaction: vi.fn(async (run: (args: { trx: unknown }) => Promise<unknown>) => {
+    transaction: vi.fn(async (run: () => Promise<unknown>) => {
+      inTransaction = true;
       try {
-        const result = await run({ trx });
+        const result = await run();
         events.push('commit');
         return result;
       } catch (error) {
         events.push('rollback');
         throw error;
+      } finally {
+        inTransaction = false;
       }
     }),
-    getConnection: vi.fn((table: string) => ({
-      where: (column: string, oldUID: string) => ({
-        update: (values: Record<string, string>) => ({
-          transacting: vi.fn(async (usedTrx: unknown) => {
-            expect(usedTrx).toBe(trx);
-            updates.push({ table, column, oldUID, newUID: values[column] });
-            events.push(`update ${table}`);
-            return 1;
+    // A Drizzle table whose columns are their names
+    table: vi.fn((table: string) => new Proxy({}, { get: (_, column) => ({ table, column }) })),
+    drizzle: vi.fn(() => {
+      // `db.drizzle()` runs in the transaction of the callback
+      expect(inTransaction).toBe(true);
+
+      return {
+        update: (table: Record<string, unknown>) => ({
+          set: (values: Record<string, string>) => ({
+            async where(condition: { column: { table: string; column: string }; value: string }) {
+              const { table: tableName, column } = condition.column;
+              // the condition is on the updated table
+              expect((table[column] as { table: string }).table).toBe(tableName);
+              updates.push({
+                table: tableName,
+                column,
+                oldUID: condition.value,
+                newUID: values[column],
+              });
+              events.push(`update ${tableName}`);
+              return 1;
+            },
           }),
         }),
-      }),
-    })),
+      };
+    }),
   };
 
   return { db: db as any, updates, events };

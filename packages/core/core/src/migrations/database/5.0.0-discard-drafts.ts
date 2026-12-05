@@ -40,7 +40,6 @@ import {
 } from '../../utils/transform-content-types-to-models';
 import { serializeJsonColumns } from './serialize-json-columns';
 
-type DocumentVersion = { documentId: string; locale: string };
 type Knex = Parameters<Migration['up']>[0];
 
 type MetadataWithOptionalPrimaryKey = {
@@ -3739,47 +3738,8 @@ const migrateUp = async (trx: Knex, db: Database) => {
   strapi.log.info('[discard-drafts] Migration completed successfully');
 };
 
-/**
- * Load a batch of versions to discard.
- *
- * Versions with only a draft version will be ignored.
- * Only versions with a published version (which always have a draft version) will be discarded.
- */
-export async function* getBatchToDiscard({
-  db,
-  trx,
-  uid,
-  defaultBatchSize = 1000,
-}: {
-  db: Database;
-  trx: Knex;
-  uid: string;
-  defaultBatchSize?: number;
-}) {
-  const batchSize = Math.min(defaultBatchSize, db.dialect.getBatchInsertSize());
-  let offset = 0;
-  let hasMore = true;
-
-  while (hasMore) {
-    // Look for the published entries to discard
-    const batch: DocumentVersion[] = await db
-      .queryBuilder(uid)
-      .select(['id', 'documentId', 'locale'])
-      .where({ publishedAt: { $ne: null } })
-      .limit(batchSize)
-      .offset(offset)
-      .orderBy('id')
-      .transacting(trx)
-      .execute();
-
-    if (batch.length < batchSize) {
-      hasMore = false;
-    }
-
-    offset += batchSize;
-    yield batch;
-  }
-}
+// Kept here for backward compatibility: it is used at runtime by `../draft-publish`
+export { getBatchToDiscard } from '../draft-publish';
 
 export const discardDocumentDrafts: Migration = {
   name: 'core::5.0.0-discard-drafts',

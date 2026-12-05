@@ -105,7 +105,7 @@ export const createPermissionFieldRenamer = ({
 
     // Fresh database: the table is created by schema sync after the migrations.
     const { tableName } = strapi.db.metadata.get(PERMISSION_UID);
-    if (!(await strapi.db.getSchemaConnection(trx).hasTable(tableName))) {
+    if (!(await strapi.db.hasTable(tableName, trx))) {
       return;
     }
 
