@@ -70,7 +70,7 @@
     "stream-chain": "4.2.6",
     "tar": "7.5.22",
     "tar-stream": "2.2.0",
-    "ws": "8.21.2"
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "@strapi/database": "5.65.0",
