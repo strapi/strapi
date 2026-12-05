@@ -213,7 +213,7 @@ export const mapAttributeToInputSchema = (
     case 'biginteger':
       return attributes.bigIntegerToInputSchema(attribute);
     case 'blocks':
-      return attributes.blocksToInputSchema();
+      return attributes.blocksToInputSchema(attribute);
     case 'boolean':
       return attributes.booleanToInputSchema(attribute);
     case 'component':
@@ -237,9 +237,9 @@ export const mapAttributeToInputSchema = (
     case 'json':
       return attributes.jsonToInputSchema(attribute);
     case 'media':
-      return attributes.mediaToInputSchema(attribute);
+      return attributes.mediaToInputSchema();
     case 'relation':
-      return attributes.relationToInputSchema(attribute);
+      return attributes.relationToInputSchema();
     case 'password':
     case 'text':
     case 'richtext':

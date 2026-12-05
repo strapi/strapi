@@ -219,6 +219,14 @@ Validation runs first, so a client gets a clear 400 for bad input. Sanitization 
 
 The Zod schemas in `route.request` and `route.response` are not a request validator. `createCoreRouter` builds them with `CoreContentTypeRouteValidator` from the content type schema. At runtime, Strapi only uses them to validate or sanitize the extra params added with `addQueryParams` and `addInputParams`, and to accept those keys in strict mode. `@strapi/openapi` uses them to generate the OpenAPI document.
 
+The request schemas check the shape of the query and the body. They leave attribute names to `validateQuery` and values to the entity validator. `fields`, `populate`, `sort` and `filters` accept `null`, which a bare `?populate` parses to. `fields`, `populate` and `sort` accept a string, a comma-separated list, an array, or an object for `populate` and `sort`. Sort directions are case-insensitive. `filters` accepts an object with any key, including relations, `id`, `documentId` and logical operators, or an array of such objects.
+
+In bodies, booleans accept JSON booleans, numbers accept numeric strings of up to 100 characters in decimal or exponent notation (`1e3`, `1.0`), checked against `min` and `max` like JSON numbers, and big integers accept integer strings or integers, without `min` or `max` checks, as the entity validator applies none. A required attribute with a default can be omitted. An attribute with a `conditions.visible` rule is optional and nullable, because the entity validator skips every check while the rule hides it. A non-required attribute accepts `null`, which clears the field, except a repeatable component or a dynamic zone: the entity validator rejects `null` for those. Their `min` applies only when the attribute is required or the list is not empty, so an empty list clears a non-required one. Relations and media accept IDs, objects with `documentId` or `id`, a list of those, and `connect`, `disconnect` and `set`. They are always optional, because the entity validator checks required relations and media only with `api.documents.strictRelations`.
+
+Input schemas carry no default values, so parsing a body adds no value. Parsing still drops keys: `body` and `data` are plain Zod objects, so unknown keys and attributes that are not writable are removed from the result.
+
+The body schemas do not follow every runtime rule. When the entity validator validates a draft version, it skips the `required`, `min` and `minLength` checks. The body schemas still apply them, except that a required boolean accepts `null`.
+
 The Document Service runs the entity validator on every write. See [Document write path](./05-document-write-path.md#validation).
 
 Admin controllers do not use `strapi.contentAPI`. The content-manager controllers build a permission checker from `ctx.state.userAbility` and use it to sanitize the query and the output.
