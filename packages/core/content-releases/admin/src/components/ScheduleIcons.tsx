@@ -5,8 +5,8 @@ import * as React from 'react';
  * unless a caller overrides `aria-hidden`.
  *
  * `calendar-blank` and `paper-plane-tilt` (Phosphor regular) are not yet in
- * `@strapi/icons`. Replace with imports from `@strapi/icons/regular` once a dev
- * task adds them there following EE-274 (https://linear.app/strapi/issue/EE-274).
+ * `@strapi/icons`. Replace with imports from `@strapi/icons/regular` once they are
+ * added there.
  * `clock-countdown` already ships as `ClockCountdownIcon` in `@strapi/icons/regular`.
  */
 

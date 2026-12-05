@@ -12,7 +12,7 @@ import type { MessageDescriptor } from 'react-intl';
  *
  * `circle-dashed`, `thumbs-up`, `thumbs-down`, `hand-palm` (Phosphor regular) and `check-circle`
  * (Phosphor fill) are not yet in `@strapi/icons`. Replace with imports from `@strapi/icons/regular`
- * (and the filled set for `done`) once a dev adds them, following EE-274. `circle-half` already
+ * (and the filled set for `done`) once they are added there. `circle-half` already
  * ships as `CircleHalfIcon` in `@strapi/icons/regular`.
  */
 type IconProps = React.SVGProps<SVGSVGElement>;

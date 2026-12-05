@@ -89,7 +89,7 @@ describe('Data transfer push security (api)', () => {
     const suffix = randomUUID();
     const token = await strapi.service('admin::transfer').token.create({
       name: `cms-1198-push-${suffix}`,
-      description: 'CMS-1198 isolated reproduction token',
+      description: 'Transfer token push isolated reproduction token',
       permissions: ['push'],
     });
     const address = strapi.server.httpServer.address();
@@ -233,7 +233,7 @@ describe('Data transfer push security (api)', () => {
     const suffix = randomUUID();
     const token = await strapi.service('admin::transfer').token.create({
       name: `cms-1198-link-${suffix}`,
-      description: 'CMS-1198 protected link regression token',
+      description: 'Transfer token push protected link regression token',
       permissions: ['push'],
     });
     const address = strapi.server.httpServer.address();
@@ -344,7 +344,7 @@ describe('Data transfer push security (api)', () => {
     });
     const token = await strapi.service('admin::transfer').token.create({
       name: `cms-1198-owner-${suffix}`,
-      description: 'CMS-1198 raw owner relation regression token',
+      description: 'Transfer token push raw owner relation regression token',
       permissions: ['push'],
     });
     const folderModel = strapi.db.metadata.get('plugin::upload.folder') as {
