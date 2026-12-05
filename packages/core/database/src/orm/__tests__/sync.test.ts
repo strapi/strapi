@@ -204,6 +204,36 @@ describe('createSchemaSync', () => {
     expect(statements.filter((s) => /DROP (CONSTRAINT|INDEX) (?!IF EXISTS)/.test(s))).toEqual([]);
   });
 
+  test.each<OrmDialect>(['sqlite', 'postgres', 'mysql'])(
+    'keeps ON DELETE of a table added next to the one it references (%s)',
+    async (dialect) => {
+      const tags = schema.tables[0];
+      const link: Schema['tables'][number] = {
+        name: 'tags_lnk',
+        columns: [
+          { name: 'id', type: 'increments', args: [{ primary: true, primaryKey: true }] },
+          { name: 'tag_id', type: 'integer', args: [], unsigned: true },
+        ],
+        indexes: [],
+        foreignKeys: [
+          {
+            name: 'tags_lnk_fk',
+            columns: ['tag_id'],
+            referencedTable: 'tags',
+            referencedColumns: ['id'],
+            onDelete: 'CASCADE',
+          },
+        ],
+      };
+
+      const sync = createSchemaSync({ dialect, allowDataLoss: false });
+      const statements = await sync.plan({ tables: [tags] }, { tables: [tags, link] });
+      const foreignKey = statements.join('\n').match(/CONSTRAINT .tags_lnk_fk. FOREIGN KEY[^\n;]*/);
+
+      expect(foreignKey?.[0]).toMatch(/ON DELETE CASCADE/);
+    }
+  );
+
   test('leaves foreign keys to the caller when it rebuilds a SQLite table', async () => {
     // a type change rebuilds the table on SQLite
     const changed = structuredClone(schema);

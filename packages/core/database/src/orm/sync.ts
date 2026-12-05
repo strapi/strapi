@@ -156,12 +156,40 @@ const dropIfExists = (statement: string) =>
       (_m, drop, concurrently = '') => `${drop}${concurrently}IF EXISTS `
     );
 
-const adjustStatements = (dialect: OrmDialect, statements: string[]): string[] => {
+/**
+ * drizzle-kit writes the foreign keys of a MySQL table it creates next to an existing table
+ * inline, in the CREATE TABLE, and leaves out their ON DELETE / ON UPDATE (its ALTER TABLE form
+ * keeps them). A link table would then lose its ON DELETE CASCADE, and deleting an entry would
+ * fail on its links. The actions are taken from the schema and added back.
+ */
+const withInlineForeignKeyActions = (statement: string, schema: Schema): string => {
+  if (!/^CREATE TABLE/i.test(statement)) {
+    return statement;
+  }
+
+  const actions = new Map(
+    schema.tables.flatMap((table) => table.foreignKeys).map((fk) => [fk.name, fk])
+  );
+
+  return statement.replace(
+    /(CONSTRAINT `([^`]+)` FOREIGN KEY \([^)]*\) REFERENCES `[^`]+`\([^)]*\))(?! ON )/g,
+    (constraint: string, _whole: string, name: string) => {
+      const fk = actions.get(name);
+      const onDelete = fk?.onDelete ? ` ON DELETE ${fk.onDelete.toUpperCase()}` : '';
+      const onUpdate = fk?.onUpdate ? ` ON UPDATE ${fk.onUpdate.toUpperCase()}` : '';
+      return `${constraint}${onDelete}${onUpdate}`;
+    }
+  );
+};
+
+const adjustStatements = (dialect: OrmDialect, statements: string[], target: Schema): string[] => {
   switch (dialect) {
     case 'sqlite':
       return statements.filter((statement) => !isForeignKeysPragma(statement));
     case 'postgres':
       return statements.map(dropIfExists);
+    case 'mysql':
+      return statements.map((statement) => withInlineForeignKeyActions(statement, target));
     default:
       return statements;
   }
@@ -200,7 +228,7 @@ export const createSchemaSync = (options: SchemaSyncOptions): SchemaSync => {
       for (let round = 0; round < MAX_HINT_ROUNDS; round += 1) {
         try {
           const statements = await kit.generateMigration(prev as never, cur as never, { hints });
-          return adjustStatements(dialect, statements);
+          return adjustStatements(dialect, statements, target);
         } catch (error) {
           if (!isMissingHintsError(error)) {
             throw error;
