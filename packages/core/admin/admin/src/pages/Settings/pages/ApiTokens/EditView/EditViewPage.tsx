@@ -57,7 +57,7 @@ export const EditView = () => {
   const hideTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const { trackUsage } = useTracking();
   const {
-    allowedActions: { canCreate, canUpdate, canRegenerate },
+    allowedActions: { canCreate, canRead, canUpdate, canRegenerate },
   } = useRBAC(permissions.settings?.['api-tokens']);
   const [state, dispatch] = React.useReducer(reducer, initialState);
   const match = useMatch('/settings/api-tokens/:id');
@@ -390,6 +390,7 @@ export const EditView = () => {
                   toggleToken={toggleToken}
                   showToken={showToken}
                   canEditInputs={canEditInputs}
+                  canRead={canRead}
                   canRegenerate={canRegenerate}
                   canShowToken={canShowToken}
                   isSubmitting={isSubmitting}
