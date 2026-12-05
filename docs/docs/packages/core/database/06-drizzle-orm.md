@@ -85,6 +85,23 @@ because Strapi renames through migrations only. Without `settings.forceMigration
 columns, indexes and foreign keys stay in the target schema, so they are not dropped. This is the
 current behaviour.
 
+The stored schema can be behind the database: a rename migration (Content-Type Builder) renames
+tables and columns between two syncs. Before planning, `syncSchema()` reconciles the stored schema
+with the database ([`src/schema/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/schema/index.ts)):
+tables, columns, indexes and foreign keys that no longer exist are taken out, and those that exist
+under a name of the new schema are added with their definition from the new schema. The database
+only says what exists: the schema inspector does not read back every detail of a definition (the
+Postgres inspector loses auto-increment primary keys, for one).
+
+`SchemaSync.plan()` adjusts drizzle-kit's output per dialect ([`src/orm/sync.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/sync.ts)):
+
+| Dialect  | drizzle-kit output                                                                                                                 | Adjustment                                                                                                                                                                                                             |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQLite   | Each table rebuild ends with `PRAGMA foreign_keys=ON`, which turns foreign keys back on for the rest of the update.                | The pragmas are removed. Strapi turns foreign keys off for the whole update (`dialect.startSchemaUpdate()`).                                                                                                           |
+| Postgres | A column is dropped before a constraint on it, which Postgres dropped with the column.                                             | Constraint and index drops use `IF EXISTS`.                                                                                                                                                                            |
+| MySQL    | The foreign keys of a table created next to an existing table are inline in its `CREATE TABLE`, without `ON DELETE` / `ON UPDATE`. | The actions are added back from the schema.                                                                                                                                                                            |
+| MySQL    | Foreign keys and indexes are matched by name only: a retargeted relation's link table keeps them unchanged.                        | Changed ones, and those on a dropped column, are dropped first and created again. A drop of an index MySQL may not have created (the implicit index of a foreign key) is optional: the sync skips it if it is missing. |
+
 ### Compatibility with databases created by Knex
 
 The Drizzle tables declare the exact SQL types Knex created, so a database created by an earlier
@@ -114,6 +131,7 @@ The quirks that needed handling:
 - MySQL joins at most 61 tables in a statement. Past a budget of 50 tables, the remaining populated relations of a level are loaded by follow-up queries on the ids of the rows.
 - Dynamic zones, morphToOne and morphToMany targets live in a table named by a type column. They are loaded after the main query, with one query per type for all the rows of a level.
 - A join column whose `on` is a function of the loaded rows (`on({ results })`, like the `localizations` of i18n, which leaves out the rows already loaded) is loaded after the main query too, in one query for all the rows of a level.
+- The Knex engine filters a relation through a LEFT JOIN, so an owner without a related row gets a row of NULLs, and a filter that holds on it (`{ parent: { documentId: { $null: true } } }`) keeps the owner. An `EXISTS` never does. The filter is read in SQL's three-valued logic against a row of NULLs; when it holds, the relation filter also keeps the rows without a related row (`EXISTS (...) OR NOT EXISTS (...)`).
 - An empty `$and`, `$or` or `$not` is no filter, and empty filters inside a group are left out, as Knex drops empty where groups.
 - SQLite and MySQL need a `LIMIT` with an `OFFSET`: an offset without a limit gets the largest safe integer as its limit, as Knex does.
 - Ordering by `status` ranks each row like the Knex engine: 0 for a draft without a published version, 1 for a draft newer than its published version, 2 otherwise, with correlated subqueries on the same table (and the same locale when localized). RQB's order object only takes columns and relations, so a status sort, like a vector distance, uses RQB's callback form, and cannot be combined with a sort on a relation.
@@ -141,7 +159,9 @@ With the Drizzle engine, `Database.init()` builds the Drizzle tables and relatio
 - The entity manager's raw Knex statements (order renumbering with `ROW_NUMBER()`, the exclusion of rows of the same document, the highest order per target) are written with Drizzle's `sql` in [`src/orm/relations-sql.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/relations-sql.ts).
 - Query scopes and `filters` functions apply to every model a query reads: the root, relation filters, and populated relations.
 
-Knex keeps running schema sync and migrations. Migrations receive a Knex transaction, as their DDL is Knex code.
+Migrations run in `db.transaction()` on both engines. Their DDL is Knex code: on the Drizzle engine, the transaction they get is the Knex transaction bridged onto the Drizzle one (see below), so the `db.query()` calls of a migration (the attribute rename handlers of admin and content-manager) run in it too.
+
+Writes serialise plain objects and arrays bound for JSON attributes. The entity manager applies an attribute default (`default: {}`) without `field.toDB`; Knex wrote such a value as JSON, while mysql2's prepared statements write `[object Object]`.
 
 ### Knex on the Drizzle engine (deprecated)
 
@@ -159,8 +179,8 @@ New code uses `db.query()`, `db.queryBuilder()` or the document service.
 
 - Code that uses `db.connection` (Knex) outside a transaction runs on Knex's own pool on Postgres and MySQL. It works, but does not see the writes of a Drizzle transaction that has not committed yet, as with the Knex engine.
 - On SQLite, a Knex transaction opened with `db.connection.transaction()` (migrations) does not hold the connection lock as a whole. Migrations run during startup, before requests.
-- A migration that calls `db.query()` runs that query outside the migration's Knex transaction.
-- The document service, content-manager and core strapi API suites pass on SQLite, Postgres and MySQL. Tests gated on `ORM_TEST_POSTGRES` / `ORM_TEST_MYSQL` (JSON connection configs) compare the engines on those servers: every scalar type ([`scalar-types.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/scalar-types.test.ts)), row locks (`lock.test.ts`) and populating more relations than MySQL can join (`many-relations.test.ts`). Other packages' API suites (plugins, admin) have not been run on the Drizzle engine.
+- Every API test directory (`tests/api/core/*`, `tests/api/plugins/*`) passes on SQLite, Postgres and MySQL, each directory in its own Jest process on a new database. Some admin and content-manager suites fail when a whole directory runs, depending on the order of the suites, because of data that earlier suites leave behind. They pass on their own, and in a fixed order (an alphabetical `--testSequencer`) the Knex engine fails the same tests. The whole API suite in one Jest process runs out of memory on both engines (about 60 MB of heap per suite).
+- Tests gated on `ORM_TEST_POSTGRES` / `ORM_TEST_MYSQL` (JSON connection configs) compare the engines on those servers: every scalar type ([`scalar-types.test.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/database/src/orm/__tests__/scalar-types.test.ts)), row locks (`lock.test.ts`), populating more relations than MySQL can join (`many-relations.test.ts`), and schema sync after a rename migration and a retargeted relation (`renamed-between-syncs.test.ts`, `retarget-relation.test.ts`). They share tables, so run them with `--runInBand`.
 - Every Drizzle query is re-emitted as a Knex `query` event on `db.connection`, so code that listens to it (the API tests' database reset, for example) keeps working. The event has `engine: 'drizzle'`.
 - Knex parity quirk: populating a `morphOne` / `morphMany` whose target is a `morphToOne` with a `select` that leaves out the morph id column returns an empty value on the Knex engine, because it matches the rows to their owner by that column. Publish, discard draft and clone rely on that empty value, so the Drizzle engine returns it too. Fixing it means changing those document service flows first.
 - Knex quirks the Drizzle engine does not copy:
