@@ -14,6 +14,7 @@ const mockDiscard = jest.fn();
 const mockFetchDraftDocument = jest.fn();
 const mockNavigate = jest.fn();
 const mockParams: { id?: string } = {};
+const mockDocumentParams = {};
 let mockIsRelationModalContext = true;
 let mockIsAnyRelationModalOpen = false;
 let parentInitialFormValues: Record<string, unknown> | undefined;
@@ -93,7 +94,7 @@ jest.mock('../../../../hooks/useDocumentContext', () => ({
       documentId: undefined,
       model: 'api::child.child',
       collectionType: 'collection-types',
-      params: {},
+      params: mockDocumentParams,
     },
   }),
 }));
@@ -728,6 +729,65 @@ describe('draft relations count fetching', () => {
     render(<ActionHarness Action={PublishAction} label="Publish child" />);
 
     expect(mockCountDraftRelations).not.toHaveBeenCalled();
+  });
+});
+
+describe('PublishAction draft relations warning', () => {
+  const PublishHarness = () => {
+    const action = PublishAction({
+      activeTab: 'draft',
+      documentId: 'child',
+      model: 'api::child.child',
+      collectionType: 'collection-types',
+      meta: { availableStatus: [], availableLocales: [] },
+      document: { documentId: 'child', id: 1, status: 'draft' },
+    });
+
+    return action ? <DocumentActions actions={[{ id: 'publish', ...action }]} /> : null;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsRelationModalContext = false;
+  });
+
+  afterEach(() => {
+    mockIsRelationModalContext = true;
+  });
+
+  it.each([1, 2])('explains how to include %i unpublished relations later', async (count) => {
+    mockCountDraftRelations.mockResolvedValue({
+      data: { unpublishedRelations: count, draftM2mLinks: 0 },
+    });
+
+    const { user } = render(<PublishHarness />);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'After publishing the related entries, republish this entry to include those relations.'
+    );
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      count === 1 ? '1 draft entry.' : '2 draft entries.'
+    );
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
+
+  it('keeps the automatic visibility explanation for many-to-many draft links', async () => {
+    mockCountDraftRelations.mockResolvedValue({
+      data: { unpublishedRelations: 0, draftM2mLinks: 1 },
+    });
+
+    const { user } = render(<PublishHarness />);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'It will appear on the live site once that entry is published.'
+    );
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent('republish this entry');
   });
 });
 
