@@ -1,5 +1,6 @@
 import { Form } from '@strapi/admin/strapi-admin';
 import { render as renderRTL, screen } from '@tests/utils';
+import { IntlProvider } from 'react-intl';
 import { Route, Routes } from 'react-router-dom';
 
 import { ComponentProvider } from '../../ComponentContext';
@@ -114,7 +115,8 @@ describe('RepeatableComponent', () => {
 
   const render = (
     initialFormValues: Record<string, unknown>,
-    props: Partial<RepeatableComponentProps> = {}
+    props: Partial<RepeatableComponentProps> = {},
+    messages: Record<string, string> = {}
   ) =>
     renderRTL(
       <ComponentProvider level={0} type="component">
@@ -128,7 +130,9 @@ describe('RepeatableComponent', () => {
                 path="/content-manager/:collectionType/:slug/:id"
                 element={
                   <Form initialValues={initialFormValues} method="POST" onSubmit={jest.fn()}>
-                    <CopiedComponentsProvider>{children}</CopiedComponentsProvider>
+                    <IntlProvider locale="en" textComponent="span" messages={messages}>
+                      <CopiedComponentsProvider>{children}</CopiedComponentsProvider>
+                    </IntlProvider>
                   </Form>
                 }
               />
@@ -298,5 +302,25 @@ describe('RepeatableComponent', () => {
         await screen.findByText('You have already reached the maximum number of fields')
       ).toBeInTheDocument();
     });
+  });
+
+  it('translates an enumeration entry title using the value as the message id', () => {
+    render(
+      { [FIELD_NAME]: [{ __temp_key__: '0', name: 'md' }] },
+      { mainField: { name: 'name', type: 'enumeration' } },
+      { md: 'Medium' }
+    );
+
+    expect(screen.getByRole('button', { name: 'Medium' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'md' })).not.toBeInTheDocument();
+  });
+
+  it('falls back to the raw enumeration value when no translation is registered', () => {
+    render(
+      { [FIELD_NAME]: [{ __temp_key__: '0', name: 'md' }] },
+      { mainField: { name: 'name', type: 'enumeration' } }
+    );
+
+    expect(screen.getByRole('button', { name: 'md' })).toBeInTheDocument();
   });
 });
