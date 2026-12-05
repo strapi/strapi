@@ -117,6 +117,15 @@ const scenario = async (db: Database) => {
     .from(books);
   seen.push(row);
 
+  // rows of a raw query, table existence, inserts in batches
+  seen.push(await db.rows(sql`select ${books.title} as title from ${books} order by ${books.id}`));
+  seen.push([await db.hasTable('da_books'), await db.hasTable('da_missing')]);
+  await db.insertInBatches(
+    'da_shelves',
+    Array.from({ length: 1200 }, (_, index) => ({ name: `bulk ${index}` }))
+  );
+  seen.push(await db.query(SHELF).count());
+
   // writes made with db.drizzle() roll back with the transaction
   await expect(
     db.transaction(async () => {

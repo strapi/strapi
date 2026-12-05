@@ -22,6 +22,7 @@ import { createOrm, getEngine, type DatabaseEngine, type Orm } from './orm';
 import { toTransactor } from './orm/transaction';
 import { openKnexTransaction, shareSqliteConnection } from './orm/knex-bridge';
 import { createDrizzleAccess, type DrizzleAccess } from './orm/drizzle-access';
+import type { SQLWrapper } from 'drizzle-orm';
 import type { DrizzleDatabase } from './orm/connection';
 import type { DrizzleTable } from './orm/tables';
 
@@ -547,6 +548,25 @@ class Database {
   /** The Drizzle table of a table Strapi manages: a model's table, a link or component table */
   table(name: string): DrizzleTable {
     return this.drizzleAccess.table(name);
+  }
+
+  /** Runs a Drizzle SQL query (`drizzleOrm.sql`) and returns its rows, on every dialect */
+  rows<T = Record<string, unknown>>(query: SQLWrapper, transaction?: unknown): Promise<T[]> {
+    return this.drizzleAccess.rows<T>(query, transaction);
+  }
+
+  /** Whether a table exists, read in the current transaction */
+  hasTable(tableName: string, transaction?: unknown): Promise<boolean> {
+    return this.drizzleAccess.hasTable(tableName, transaction);
+  }
+
+  /** Inserts rows into a table Strapi manages, in batches the dialect accepts */
+  insertInBatches(
+    tableName: string,
+    rows: Record<string, unknown>[],
+    transaction?: unknown
+  ): Promise<void> {
+    return this.drizzleAccess.insertInBatches(tableName, rows, transaction);
   }
 
   queryBuilder(uid: string) {

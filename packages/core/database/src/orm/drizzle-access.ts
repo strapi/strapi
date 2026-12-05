@@ -12,6 +12,8 @@
  * `db.table(name)` returns the Drizzle table of a table Strapi manages (a model's table, a link
  * table, a component join table), built from the same schema as schema sync.
  */
+import { sql, type SQLWrapper } from 'drizzle-orm';
+
 import { metadataToSchema } from '../schema/schema';
 import { transactionCtx } from '../transaction-context';
 import { buildDrizzleTables, type DrizzleTables, type OrmDialect } from './tables';
@@ -147,6 +149,13 @@ export interface DrizzleAccess {
   init(): Promise<void>;
   drizzle(transaction?: unknown): DrizzleDatabase;
   table(name: string): DrizzleTables[string];
+  rows<T = Record<string, unknown>>(query: SQLWrapper, transaction?: unknown): Promise<T[]>;
+  hasTable(name: string, transaction?: unknown): Promise<boolean>;
+  insertInBatches(
+    name: string,
+    rows: Record<string, unknown>[],
+    transaction?: unknown
+  ): Promise<void>;
 }
 
 /** A transaction as callers pass it: a Knex or engine transaction, or `db.transaction()`'s object */
@@ -208,6 +217,47 @@ export const createDrizzleAccess = (db: Database): DrizzleAccess => {
         throw new Error(`Unknown table ${name}`);
       }
       return table;
+    },
+    async rows(query, transaction) {
+      const database = this.drizzle(transaction);
+      switch (toOrmDialect(db.dialect.client)) {
+        case 'sqlite':
+          return database.all(query);
+        case 'postgres':
+          return (await database.execute(query)).rows;
+        case 'mysql':
+          return (await database.execute(query))[0];
+        default:
+          throw new Error(`Unsupported database client ${db.dialect.client}`);
+      }
+    },
+
+    async hasTable(name, transaction) {
+      const schemaName = db.getSchemaName();
+      let query: SQLWrapper;
+      switch (toOrmDialect(db.dialect.client)) {
+        case 'sqlite':
+          query = sql`select 1 as found from sqlite_master where type = 'table' and name = ${name}`;
+          break;
+        case 'postgres':
+          query = sql`select 1 as found from information_schema.tables where table_schema = ${
+            schemaName ?? sql`current_schema()`
+          } and table_name = ${name}`;
+          break;
+        default:
+          query = sql`select 1 as found from information_schema.tables where table_schema = database() and table_name = ${name}`;
+      }
+      return (await this.rows(query, transaction)).length > 0;
+    },
+
+    async insertInBatches(name, rows, transaction) {
+      const table = this.table(name);
+      const size = db.dialect.getBatchInsertSize();
+      for (let start = 0; start < rows.length; start += size) {
+        await this.drizzle(transaction)
+          .insert(table)
+          .values(rows.slice(start, start + size));
+      }
     },
   };
 };
