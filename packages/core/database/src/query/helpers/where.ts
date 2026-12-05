@@ -11,7 +11,7 @@ import { KNEX_VECTOR_SEARCH } from '../../errors/invalid-vector';
 import { createJoin } from './join';
 import { toColumnName } from './transform';
 import { escapeQuery } from './search';
-import { isKnexQuery } from '../../utils/knex';
+import { drizzleToKnexRaw, isDrizzleSql, isKnexQuery } from '../../utils/knex';
 
 import type { Ctx } from '../types';
 import type { Attribute } from '../../types';
@@ -25,7 +25,7 @@ const castValue = (value: unknown, attribute: Attribute | null) => {
     return value;
   }
 
-  if (types.isScalar(attribute.type) && !isKnexQuery(value)) {
+  if (types.isScalar(attribute.type) && !isKnexQuery(value) && !isDrizzleSql(value)) {
     const field = createField(attribute);
 
     return value === null ? null : field.toFilterValue(value);
@@ -281,6 +281,19 @@ type Operator =
   | '$endsWithi'
   | '$jsonSupersetOf';
 
+/** The value of `$in` / `$notIn`: a list, or a Knex or Drizzle subquery */
+const toInValue = (qb: Knex.QueryBuilder, value: unknown) => {
+  if (isKnexQuery(value)) {
+    return value;
+  }
+  if (isDrizzleSql(value)) {
+    const raw = drizzleToKnexRaw((qb as unknown as { client: Knex.Client }).client, value);
+    // Knex wraps a builder in parentheses, not a raw
+    return (qb as unknown as { client: Knex.Client }).client.raw('(?)', [raw]);
+  }
+  return [...castArray(value)];
+};
+
 // TODO: add type casting per operator at some point
 const applyOperator = (
   qb: Knex.QueryBuilder,
@@ -307,14 +320,14 @@ const applyOperator = (
     case '$in': {
       // @ts-ignore
       // TODO: fix in v5
-      qb.whereIn(column, isKnexQuery(value) ? value : [...castArray(value)]);
+      qb.whereIn(column, toInValue(qb, value));
       break;
     }
 
     case '$notIn': {
       // @ts-ignore
       // TODO: fix in v5
-      qb.whereNotIn(column, isKnexQuery(value) ? value : [...castArray(value)]);
+      qb.whereNotIn(column, toInValue(qb, value));
       break;
     }
 

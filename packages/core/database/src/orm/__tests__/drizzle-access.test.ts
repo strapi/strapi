@@ -117,6 +117,29 @@ const scenario = async (db: Database) => {
     .from(books);
   seen.push(row);
 
+  // a Drizzle subquery as a filter value of the query builder
+  const longBooks = db
+    .drizzle()
+    .select({ id: books.id })
+    .from(books)
+    .where(sql`${books.pages} > ${150}`);
+  seen.push(
+    await db.query(BOOK).findMany({
+      select: ['title'],
+      where: { id: { $in: longBooks } },
+      orderBy: 'id',
+    })
+  );
+  seen.push(
+    await db.query(BOOK).findMany({
+      select: ['title'],
+      where: {
+        id: { $notIn: sql`select ${books.id} from ${books} where ${books.title} = ${'Dune'}` },
+      },
+      orderBy: 'id',
+    })
+  );
+
   // rows of a raw query, table existence, inserts in batches
   seen.push(await db.rows(sql`select ${books.title} as title from ${books} order by ${books.id}`));
   seen.push([await db.hasTable('da_books'), await db.hasTable('da_missing')]);
