@@ -5,7 +5,12 @@ import createSchemaDiff from './diff';
 import createSchemaStorage from './storage';
 import { metadataToSchema } from './schema';
 import { createRenameHelpers } from './rename-helpers';
-import { createSchemaSync, type ProtectedTable, type SchemaSync } from '../orm/sync';
+import {
+  createSchemaSync,
+  isOptionalStatement,
+  type ProtectedTable,
+  type SchemaSync,
+} from '../orm/sync';
 import type { OrmDialect } from '../orm/tables';
 
 import type { Schema, SchemaDiff } from './types';
@@ -77,7 +82,15 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
       } else {
         for (const statement of statements) {
           debug(statement);
-          await db.connection.raw(statement);
+          try {
+            await db.connection.raw(statement);
+          } catch (error) {
+            // MySQL: "Can't DROP ...; check that column/key exists"
+            const missing = (error as { errno?: number }).errno === 1091;
+            if (!isOptionalStatement(statement) || !missing) {
+              throw error;
+            }
+          }
         }
       }
     } finally {

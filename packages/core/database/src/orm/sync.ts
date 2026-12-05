@@ -9,7 +9,7 @@
  * Nothing outside this file knows drizzle-kit exists: callers get the `SchemaSync` interface,
  * which takes and returns Strapi types only.
  */
-import type { Schema } from '../schema/types';
+import type { ForeignKey, Index, Schema } from '../schema/types';
 import { buildDrizzleTables, type OrmDialect } from './tables';
 
 export interface SchemaSyncOptions {
@@ -195,6 +195,93 @@ const adjustStatements = (dialect: OrmDialect, statements: string[], target: Sch
   }
 };
 
+/**
+ * Marks a statement whose failure because its object does not exist is expected: the database
+ * may or may not have created that object. See `isOptionalStatement`.
+ */
+export const OPTIONAL_STATEMENT = '/* strapi:optional */ ';
+
+export const isOptionalStatement = (statement: string) => statement.startsWith(OPTIONAL_STATEMENT);
+
+const sameForeignKey = (a: ForeignKey, b: ForeignKey) =>
+  a.referencedTable === b.referencedTable &&
+  a.columns.join() === b.columns.join() &&
+  a.referencedColumns.join() === b.referencedColumns.join() &&
+  (a.onDelete ?? '').toUpperCase() === (b.onDelete ?? '').toUpperCase() &&
+  (a.onUpdate ?? '').toUpperCase() === (b.onUpdate ?? '').toUpperCase();
+
+const sameIndex = (a: Index, b: Index) =>
+  a.columns.join() === b.columns.join() && (a.type ?? '') === (b.type ?? '');
+
+/**
+ * drizzle-kit's MySQL diff matches foreign keys and indexes by name only: one that keeps its
+ * name but changes (a link table column retargeted to another type) is left as it was, and one
+ * on a column that is dropped blocks the drop ("needed in a foreign key constraint"). On MySQL,
+ * these are dropped first, foreign keys before indexes, and taken out of the previous schema so
+ * that drizzle-kit creates them again as the target defines them.
+ */
+const detachChangedConstraints = (
+  previous: Schema,
+  target: Schema
+): { previous: Schema; statements: string[] } => {
+  const statements: string[] = [];
+  const indexDrops: string[] = [];
+  const targets = new Map(target.tables.map((table) => [table.name, table]));
+
+  const tables = previous.tables.map((table) => {
+    const next = targets.get(table.name);
+    if (!next) {
+      return table;
+    }
+
+    const kept = new Set(next.columns.map((column) => column.name));
+    const touchesDropped = (columns: string[]) => columns.some((column) => !kept.has(column));
+    const foreignKeyNames = new Set(table.foreignKeys.map((fk) => fk.name));
+
+    // the implicit index of a foreign key is MySQL's own: it goes with the foreign key
+    const changedIndexes = table.indexes.filter((index) => {
+      if (foreignKeyNames.has(index.name)) {
+        return false;
+      }
+      const wanted = next.indexes.find((other) => other.name === index.name);
+      return wanted ? !sameIndex(index, wanted) : touchesDropped(index.columns);
+    });
+
+    const changedForeignKeys = table.foreignKeys.filter((fk) => {
+      // MySQL may back any foreign key with an index that is dropped: they all go first then
+      if (changedIndexes.length > 0) {
+        return true;
+      }
+      const wanted = next.foreignKeys.find((other) => other.name === fk.name);
+      return wanted ? !sameForeignKey(fk, wanted) : touchesDropped(fk.columns);
+    });
+
+    for (const fk of changedForeignKeys) {
+      statements.push(`ALTER TABLE \`${table.name}\` DROP FOREIGN KEY \`${fk.name}\`;`);
+    }
+    // MySQL created an index named after the foreign key unless another index could serve it.
+    // Left in place, it would clash with the index of the foreign key created again.
+    for (const fk of changedForeignKeys) {
+      statements.push(
+        `${OPTIONAL_STATEMENT}ALTER TABLE \`${table.name}\` DROP INDEX \`${fk.name}\`;`
+      );
+    }
+    for (const index of changedIndexes) {
+      indexDrops.push(`ALTER TABLE \`${table.name}\` DROP INDEX \`${index.name}\`;`);
+    }
+
+    const detached = new Set([...changedForeignKeys, ...changedIndexes].map((item) => item.name));
+    return {
+      ...table,
+      foreignKeys: table.foreignKeys.filter((fk) => !detached.has(fk.name)),
+      // a detached foreign key's implicit index stays MySQL's: drizzle-kit must not drop it
+      indexes: table.indexes.filter((index) => !detached.has(index.name)),
+    };
+  });
+
+  return { previous: { tables }, statements: [...statements, ...indexDrops] };
+};
+
 /** Bounded, so a hint drizzle-kit keeps asking for can't loop forever */
 const MAX_HINT_ROUNDS = 10;
 
@@ -216,7 +303,11 @@ export const createSchemaSync = (options: SchemaSyncOptions): SchemaSync => {
       const target = allowDataLoss
         ? retainProtectedTables(previous, to, planOptions.protectedTables ?? [])
         : retainRemovedEntities(previous, to);
-      const prev = await snapshot(kit, previous);
+      const detached =
+        dialect === 'mysql'
+          ? detachChangedConstraints(previous, target)
+          : { previous, statements: [] };
+      const prev = await snapshot(kit, detached.previous);
       const cur = await snapshot(kit, target);
 
       // drizzle-kit asks before it renames anything or changes a type in a lossy way. Strapi never
@@ -228,7 +319,7 @@ export const createSchemaSync = (options: SchemaSyncOptions): SchemaSync => {
       for (let round = 0; round < MAX_HINT_ROUNDS; round += 1) {
         try {
           const statements = await kit.generateMigration(prev as never, cur as never, { hints });
-          return adjustStatements(dialect, statements, target);
+          return [...detached.statements, ...adjustStatements(dialect, statements, target)];
         } catch (error) {
           if (!isMissingHintsError(error)) {
             throw error;

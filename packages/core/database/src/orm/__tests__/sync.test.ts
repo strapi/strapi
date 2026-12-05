@@ -234,6 +234,52 @@ describe('createSchemaSync', () => {
     }
   );
 
+  test('recreates the MySQL foreign key and index of a retargeted link column first', async () => {
+    const table = (name: string): Schema['tables'][number] => ({
+      name,
+      columns: [{ name: 'id', type: 'increments', args: [{ primary: true, primaryKey: true }] }],
+      indexes: [],
+      foreignKeys: [],
+    });
+    const link = (column: string, target: string): Schema['tables'][number] => ({
+      name: 'lnk',
+      columns: [
+        { name: 'id', type: 'increments', args: [{ primary: true, primaryKey: true }] },
+        { name: 'book_id', type: 'integer', args: [], unsigned: true },
+        { name: column, type: 'integer', args: [], unsigned: true },
+      ],
+      indexes: [
+        { name: 'lnk_ifk', columns: [column] },
+        { name: 'lnk_uq', columns: ['book_id', column], type: 'unique' },
+      ],
+      foreignKeys: [
+        {
+          name: 'lnk_ifk',
+          columns: [column],
+          referencedTable: target,
+          referencedColumns: ['id'],
+          onDelete: 'CASCADE',
+        },
+      ],
+    });
+    const tables = [table('books'), table('shelves'), table('cases')];
+
+    const sync = createSchemaSync({ dialect: 'mysql', allowDataLoss: true });
+    const statements = await sync.plan(
+      { tables: [...tables, link('shelf_id', 'shelves')] },
+      { tables: [...tables, link('case_id', 'cases')] }
+    );
+    const at = (pattern: RegExp) => statements.findIndex((s) => pattern.test(s));
+
+    const dropColumn = at(/DROP COLUMN `shelf_id`/);
+    expect(at(/DROP FOREIGN KEY `lnk_ifk`/)).toBeGreaterThanOrEqual(0);
+    expect(at(/DROP FOREIGN KEY `lnk_ifk`/)).toBeLessThan(dropColumn);
+    expect(
+      at(/ADD CONSTRAINT `lnk_ifk` FOREIGN KEY \(`case_id`\) REFERENCES `cases`/)
+    ).toBeGreaterThanOrEqual(0);
+    expect(at(/UNIQUE INDEX `lnk_uq` ON `lnk` \(`book_id`,`case_id`\)/)).toBeGreaterThanOrEqual(0);
+  });
+
   test('leaves foreign keys to the caller when it rebuilds a SQLite table', async () => {
     // a type change rebuilds the table on SQLite
     const changed = structuredClone(schema);
