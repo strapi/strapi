@@ -75,33 +75,45 @@ const isHealthy = async (url: string) => {
   }
 };
 
-/** The develop worker can outlive the group leader for a moment. */
-const waitForPortFree = async (port: number) => {
-  for (let i = 0; i < 100 && !(await isPortFree(port)); i += 1) {
-    await sleep(50);
-  }
-};
-
 const hasExited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
-const exited = (child: ChildProcess) =>
-  new Promise<void>((resolve) => {
-    if (hasExited(child)) {
-      resolve();
-    } else {
-      child.once('exit', () => resolve());
-    }
-  });
-
-/** Signal the whole process group: `strapi develop` runs a primary and a worker process. */
-const signalGroup = (child: ChildProcess, signal: NodeJS.Signals) => {
+/**
+ * Signal the whole process group: `strapi develop` runs a primary and a worker process. Signal 0
+ * only checks that a process of the group is left.
+ */
+const signalGroup = (child: ChildProcess, signal: NodeJS.Signals | 0) => {
   if (child.pid === undefined) {
-    return;
+    return false;
   }
   try {
     process.kill(-child.pid, signal);
+    return true;
   } catch {
     // already gone
+    return false;
+  }
+};
+
+const waitForGroupExit = async (child: ChildProcess, timeout: number) => {
+  const deadline = Date.now() + timeout;
+  while (signalGroup(child, 0)) {
+    if (Date.now() > deadline) {
+      return false;
+    }
+    await sleep(10);
+  }
+  return true;
+};
+
+/**
+ * The leader exits with the develop primary, which also holds the port, before the worker is done
+ * shutting Strapi down in the app directory.
+ */
+const stopGroup = async (child: ChildProcess) => {
+  signalGroup(child, 'SIGINT');
+  if (!(await waitForGroupExit(child, 10_000))) {
+    signalGroup(child, 'SIGKILL');
+    await waitForGroupExit(child, 5_000);
   }
 };
 
@@ -110,10 +122,10 @@ const signalGroup = (child: ChildProcess, signal: NodeJS.Signals) => {
  * detached, so a Ctrl-C in the terminal doesn't reach them: they are killed when the runner
  * process exits or is interrupted, even if a test or hook timed out before it could stop them.
  */
-const liveServers = new Map<ChildProcess, number>();
+const liveServers = new Set<ChildProcess>();
 
 const killAllServers = () => {
-  for (const child of liveServers.keys()) {
+  for (const child of liveServers) {
     signalGroup(child, 'SIGKILL');
   }
   liveServers.clear();
@@ -140,15 +152,7 @@ const installCleanup = () => {
 
 /** Stop every server this runner started. Use it in a final hook, after a possible timeout. */
 export const stopAllServers = async () => {
-  await Promise.all(
-    [...liveServers].map(async ([child, port]) => {
-      signalGroup(child, 'SIGINT');
-      const timer = setTimeout(() => signalGroup(child, 'SIGKILL'), 10_000);
-      await exited(child);
-      clearTimeout(timer);
-      await waitForPortFree(port);
-    })
-  );
+  await Promise.all([...liveServers].map(stopGroup));
 };
 
 /**
@@ -207,7 +211,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     spawnError = error;
   });
   if (child.pid !== undefined) {
-    liveServers.set(child, port);
+    liveServers.add(child);
   }
   child.once('exit', () => liveServers.delete(child));
 
@@ -231,12 +235,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     if (child.pid === undefined || hasExited(child)) {
       return;
     }
-    signalGroup(child, 'SIGINT');
-    const timer = setTimeout(() => signalGroup(child, 'SIGKILL'), 10_000);
-    await exited(child);
-    clearTimeout(timer);
-
-    await waitForPortFree(port);
+    await stopGroup(child);
   };
 
   const start = Date.now();

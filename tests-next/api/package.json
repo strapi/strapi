@@ -15,11 +15,17 @@
     "@strapi/tests-shared": "workspace:*",
     "@strapi/types": "workspace:*",
     "@strapi/utils": "workspace:*",
+    "@types/bcryptjs": "2.4.3",
+    "@types/jsonwebtoken": "9.0.3",
     "@types/node": "22.20.0",
+    "@types/ws": "^8.18.1",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
+    "bcryptjs": "2.4.3",
     "eslint-config-custom": "workspace:*",
+    "jsonwebtoken": "9.0.3",
     "tsconfig": "workspace:*",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "ws": "8.21.2"
   }
 }
