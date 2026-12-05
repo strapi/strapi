@@ -9,12 +9,13 @@
  * accept the same `where`, `filters` and `_q` as reads, then write by id.
  */
 import { inArray } from 'drizzle-orm';
-import { chunk } from 'lodash';
+import { chunk, isPlainObject } from 'lodash';
 
 import { toRow } from '../../query/helpers/transform';
 import { buildWhere, type FindContext, type FindParams } from './find';
 
 import type { DrizzleTables } from '../tables';
+import type { Meta } from '../../metadata';
 
 type Row = Record<string, unknown>;
 type Id = number | string;
@@ -37,6 +38,22 @@ const tableOf = (uid: string, ctx: WriteContext) => {
   return { meta, table };
 };
 
+/**
+ * `toRow`, with JSON values serialised. `field.toDB` serialises the values it is given, but an
+ * attribute default (`default: {}`) reaches the database as is: Knex wrote objects as JSON, while
+ * a driver given an object writes `[object Object]` (MySQL rejects it) or a record.
+ */
+export const toWriteRow = (meta: Meta, data: Row): Row => {
+  const encoded: Row = { ...data };
+  for (const [key, value] of Object.entries(encoded)) {
+    const attribute = meta.attributes[key];
+    if (attribute?.type === 'json' && (isPlainObject(value) || Array.isArray(value))) {
+      encoded[key] = JSON.stringify(value);
+    }
+  }
+  return toRow(meta, encoded) as Row;
+};
+
 /** Inserts rows and returns their ids, in order */
 export const insertRows = async (uid: string, rows: Row[], ctx: WriteContext): Promise<Id[]> => {
   if (rows.length === 0) {
@@ -44,7 +61,7 @@ export const insertRows = async (uid: string, rows: Row[], ctx: WriteContext): P
   }
 
   const { meta, table } = tableOf(uid, ctx);
-  const values = rows.map((row) => toRow(meta, { ...row }));
+  const values = rows.map((row) => toWriteRow(meta, row));
 
   if (ctx.dialect === 'mysql') {
     const inserted: Array<{ id: Id }> = await ctx.db.insert(table).values(values).$returningId();
@@ -83,7 +100,7 @@ export const updateRows = async (
   ctx: WriteContext
 ): Promise<number> => {
   const { meta, table } = tableOf(uid, ctx);
-  const values = toRow(meta, { ...data });
+  const values = toWriteRow(meta, data);
 
   if (ids.length === 0 || Object.keys(values ?? {}).length === 0) {
     return 0;

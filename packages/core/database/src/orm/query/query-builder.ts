@@ -24,7 +24,8 @@ import { inArray, sql } from 'drizzle-orm';
 import _ from 'lodash';
 
 import { transactionCtx } from '../../transaction-context';
-import { toRow, toColumnName } from '../../query/helpers/transform';
+import { toColumnName } from '../../query/helpers/transform';
+import { toWriteRow } from './write';
 import { buildWhere, planFind, type FindContext, type QueryType } from './find';
 
 import type { Database } from '../..';
@@ -206,7 +207,7 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
   };
 
   const runInsert = async (ctx: FindContext) => {
-    const rows = _.castArray(state.data ?? {}).map((row) => toRow(meta, { ...(row ?? {}) }) as Row);
+    const rows = _.castArray(state.data ?? {}).map((row) => toWriteRow(meta, (row ?? {}) as Row));
     let query = ctx.db.insert(table()).values(rows);
     const target = state.onConflict?.map((column) => table()[column]);
 
@@ -246,7 +247,7 @@ export const createDrizzleQueryBuilder = (uid: string, db: Database): QueryBuild
 
   const runUpdate = async (ctx: FindContext) => {
     const ids = await targetIds(ctx, 'update');
-    const values: Row = { ...(toRow(meta, { ...((state.data as Row) ?? {}) }) as Row) };
+    const values: Row = toWriteRow(meta, (state.data as Row) ?? {});
 
     for (const { column, amount } of state.increments) {
       const col = table()[toColumnName(meta, column)];

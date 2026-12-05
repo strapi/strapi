@@ -33,6 +33,8 @@ const models: Model[] = [
     when: { type: 'datetime' },
     stamp: { type: 'timestamp' },
     meta: { type: 'json' },
+    // left out of the data: written from the attribute default
+    options: { type: 'json', default: { a: 1 } },
   }),
   base(OWNER, 'scalar_owners', {
     name: { type: 'string' },
@@ -89,6 +91,7 @@ describe.each([
     const actual = await read(client, connection, 'drizzle');
 
     expect(actual).toEqual(expected);
+    expect(actual.items[0]).toMatchObject({ options: { a: 1 } });
     // a populated relation reads the same values as a plain select
     expect(actual.owners[0].items[0]).toEqual(actual.items[0]);
   });
