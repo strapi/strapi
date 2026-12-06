@@ -77,25 +77,35 @@ describe('admin:create command', () => {
       delete process.env.STRAPI_INITIAL_ADMIN_PASSWORD;
     });
 
-    test('reads the password from stdin without the final line break, and does not prompt', async () => {
-      setStdin('stdinPassword123\n');
+    test.each([
+      ['\n', 'stdinPassword123\n'],
+      ['\r\n', 'stdinPassword123\r\n'],
+    ])(
+      'reads the password from stdin without a final %j, and does not prompt',
+      async (_, input) => {
+        setStdin(input);
 
-      const mockInquiry = jest.spyOn(inquirer, 'prompt');
-      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
-      const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
+        const mockInquiry = jest.spyOn(inquirer, 'prompt');
+        const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+        const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
 
-      await createAdminCommand({ ...user, passwordStdin: true });
+        await createAdminCommand({ ...user, passwordStdin: true });
 
-      expect(mockInquiry).not.toHaveBeenCalled();
-      expect(create).toHaveBeenCalledWith(
-        expect.objectContaining({ ...user, password: 'stdinPassword123', registrationToken: null })
-      );
-      expect(mockExit).toHaveBeenCalledWith(0);
+        expect(mockInquiry).not.toHaveBeenCalled();
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            ...user,
+            password: 'stdinPassword123',
+            registrationToken: null,
+          })
+        );
+        expect(mockExit).toHaveBeenCalledWith(0);
 
-      mockInquiry.mockRestore();
-      mockExit.mockRestore();
-      consoleLog.mockRestore();
-    });
+        mockInquiry.mockRestore();
+        mockExit.mockRestore();
+        consoleLog.mockRestore();
+      }
+    );
 
     test('rejects an empty stdin', async () => {
       setStdin('');
