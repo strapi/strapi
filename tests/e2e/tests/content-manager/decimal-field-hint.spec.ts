@@ -1,4 +1,6 @@
-import { test, expect } from '@playwright/test';
+// Stays in the legacy suite: it saves a field in the Content-Type Builder, which restarts the
+// server. The Content-Type Builder migration will move it.
+import { test, expect } from '../../../fixtures';
 import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
 import { loginWithApi } from '../../../utils/login';
 import { navToHeader, clickAndWait } from '../../../utils/shared';

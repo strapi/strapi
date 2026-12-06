@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import Strapi from '../Strapi';
+import * as utils from '../utils';
 
 describe('Strapi.destroy', () => {
   afterEach(() => {
@@ -105,5 +106,60 @@ describe('Strapi.destroy', () => {
     expect(db.destroy).toHaveBeenCalledTimes(2);
     expect(instance.release).not.toHaveBeenCalled();
     expect(instance.add).not.toHaveBeenCalled();
+  });
+});
+
+describe('Strapi.bootstrap', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const createInstance = () => {
+    const instance = Object.create(Strapi.prototype) as Strapi;
+    const db = {
+      init: vi.fn().mockRejectedValue(new Error('stop after db.init')),
+      metadata: { identifiers: {} },
+    };
+
+    Object.defineProperties(instance, {
+      components: { value: {} },
+      contentTypes: { value: {} },
+    });
+    const services = { db, models: { get: vi.fn(() => []) } };
+
+    Object.assign(instance, {
+      configureGlobalProxy: vi.fn(),
+      get: vi.fn((name: keyof typeof services) => services[name]),
+    });
+
+    return { instance, db };
+  };
+
+  it('validates dynamic zone components before transforming schemas to models', async () => {
+    const { instance, db } = createInstance();
+    const validate = vi.spyOn(utils, 'validateDynamicZoneComponents');
+    const transform = vi.spyOn(utils, 'transformContentTypesToModels').mockReturnValue([]);
+
+    await expect(instance.bootstrap()).rejects.toThrow('stop after db.init');
+
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(transform).toHaveBeenCalledTimes(1);
+    expect(validate.mock.invocationCallOrder[0]).toBeLessThan(
+      transform.mock.invocationCallOrder[0]
+    );
+    expect(db.init).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops before transforming schemas to models when validation fails', async () => {
+    const { instance, db } = createInstance();
+    vi.spyOn(utils, 'validateDynamicZoneComponents').mockImplementation(() => {
+      throw new Error('unknown component');
+    });
+    const transform = vi.spyOn(utils, 'transformContentTypesToModels');
+
+    await expect(instance.bootstrap()).rejects.toThrow('unknown component');
+
+    expect(transform).not.toHaveBeenCalled();
+    expect(db.init).not.toHaveBeenCalled();
   });
 });
