@@ -343,6 +343,22 @@ describe('FolderTree', () => {
     expect(onSelectFolder).not.toHaveBeenCalled();
   });
 
+  it('shows the lock of a read-only folder outside its row button', () => {
+    const reason = 'Central folders are managed in the Control center.';
+    mockUseGetFolderStructureQuery.mockReturnValue({
+      data: [{ id: 5, name: 'Top B', children: [], readOnly: true, readOnlyReason: reason }],
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTree();
+
+    // The button keeps the folder's name; the lock carries the reason on its own
+    expect(screen.getByRole('button', { name: 'Top B' })).toBeInTheDocument();
+    const lock = screen.getByRole('img', { name: reason });
+    expect(lock.closest('button')).toBeNull();
+  });
+
   describe('showActiveFolder', () => {
     it('removes aria-current from every row when false', () => {
       renderTree({ currentFolderId: 3, showActiveFolder: false });
