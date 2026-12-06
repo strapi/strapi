@@ -35,17 +35,37 @@ Team reviews PR → leaves feedback → manually adds "waiting on author" label
 [GitHub Action] Syncs Linear ticket → "Waiting on Author"
                 Posts a comment on the PR with the timeline
         │
+        ├── (the author pushes, comments, replies to the review or re-requests a review)
+        │       ▼
+        │   [GitHub Action] Removes "waiting on author" / "stale"
+        │                   Syncs Linear ticket → "Ready to Review"
+        │                   Posts a notice that mentions who added "waiting on author"
+        │
         │  (daily cron, no author activity for 14 days)
         ▼
 [GitHub Action] Removes "waiting on author", adds "stale"
                 Posts a stale warning comment
         │
-        │  (daily cron, still no activity after 30 more days)
+        │  (daily cron, still no author activity after 30 more days)
         ▼
 [GitHub Action] Closes the PR
                 Posts a closing comment
                 Syncs Linear ticket → "Canceled"
 ```
+
+### What counts as author activity
+
+The author's turn starts when `waiting on author` is last added. Anything the PR author does after that sends the PR back to review, also once it is `stale`:
+
+- a commit pushed to the branch, or a force-push (merge commits, such as merging the base branch or "Update branch", don't count, and neither do commit dates in the future)
+- a comment on the PR, a review or a reply in a review thread
+- a review request
+
+Activity by anyone else, bots included, doesn't stop the timer.
+
+The `author-activity` job hands the PR back to review as soon as the author pushes, comments or re-requests a review. Replies in review threads trigger no event the job can act on from a fork, so the daily run picks them up, and anything else the job missed, within a day. Both read the PR timeline, and only the run that removes a label posts the notice, so a PR gets one notice per author turn.
+
+To give the PR back to the author after a new review, add `waiting on author` again: the timer starts over.
 
 ## Thresholds
 
@@ -64,6 +84,7 @@ State IDs are stored in `.github/scripts/.env` (committed, not secrets — these
 | ------------------------------------- | ------------------------------ |
 | `LINEAR_CMS_STATUS_WAITING_ON_AUTHOR` | CMS team → "Waiting on Author" |
 | `LINEAR_CMS_STATUS_CANCELED`          | CMS team → "Canceled"          |
+| `LINEAR_CMS_STATUS_READY_TO_REVIEW`   | CMS team → "Ready to Review"   |
 
 > Only CMS team tickets are synced. By the time "waiting on author" is added, the ticket has been picked up from the CPR team into CMS.
 
@@ -78,7 +99,7 @@ These already exist in the repo from the community PR triage workflow:
 
 ## Manual dry run
 
-Trigger the workflow manually from the GitHub Actions tab. The `dry_run` input defaults to `true` — it logs which PRs would be promoted or closed without making any changes.
+Trigger the workflow manually from the GitHub Actions tab. The `dry_run` input defaults to `true` — it logs which PRs would go back to review, be promoted or closed without making any changes.
 
 ## Community PR CLA follow-up
 

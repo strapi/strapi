@@ -1,12 +1,15 @@
 # SECURITY (read before editing):
 # Both jobs checkout the BASE branch only — PR head code is never executed.
 # run: steps only use env vars — no ${{ }} interpolation of user-controlled data.
+# Job conditions only compare event fields; nothing from the event is ever executed.
 
 name: Community PR Lifecycle
 
 on:
   pull_request_target:
-    types: [labeled]
+    types: [labeled, synchronize, review_requested]
+  issue_comment:
+    types: [created]
   schedule:
     - cron: '0 10 * * *' # Daily at 10am UTC
   workflow_dispatch:
@@ -67,7 +70,61 @@ jobs:
             await syncWaitingOnAuthor({ github, context, core })
 
   # ──────────────────────────────────────────────────────────────────────────
-  # Job 2: daily cron — advance waiting → stale → closed
+  # Job 2: the author pushed, commented or re-requested a review on a PR that is
+  #        "waiting on author" or "stale" → back in review (labels removed,
+  #        Linear "Ready to Review", reviewer notified)
+  # ──────────────────────────────────────────────────────────────────────────
+  author-activity:
+    name: Hand back to review on author activity
+    runs-on: ubuntu-latest
+    if: |
+      (
+        github.event_name == 'pull_request_target' &&
+        (github.event.action == 'synchronize' || github.event.action == 'review_requested') &&
+        github.event.sender.login == github.event.pull_request.user.login &&
+        contains(github.event.pull_request.labels.*.name, 'community') &&
+        (contains(github.event.pull_request.labels.*.name, 'waiting on author') ||
+         contains(github.event.pull_request.labels.*.name, 'stale'))
+      ) || (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        github.event.sender.login == github.event.issue.user.login &&
+        contains(github.event.issue.labels.*.name, 'community') &&
+        (contains(github.event.issue.labels.*.name, 'waiting on author') ||
+         contains(github.event.issue.labels.*.name, 'stale'))
+      )
+    concurrency:
+      group: community-pr-lifecycle-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load Linear config
+        run: grep -v '^#' .github/scripts/.env | grep -v '^$' >> "$GITHUB_ENV"
+
+      - name: Install and build scripts
+        run: cd .github/scripts && npm install && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
+
+      - name: Hand back to review
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          LINEAR_CMS_TEAM_ID: ${{ secrets.LINEAR_CMS_TEAM_ID }}
+        with:
+          script: |
+            const { onAuthorActivity } = require('./.github/scripts/dist/community-pr-lifecycle.cjs')
+            await onAuthorActivity({ github, context, core })
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Job 3: daily cron — author active → back in review; waiting → stale → closed
   # ──────────────────────────────────────────────────────────────────────────
   lifecycle-check:
     name: Advance stale / close lifecycle
