@@ -633,4 +633,144 @@ describe('Form extensions service', () => {
       expect(step).toHaveBeenCalledWith(expect.objectContaining({ ability, user }));
     }
   });
+
+  describe('read-only reasons', () => {
+    const user = { id: 1 } as never;
+    const ability = new Ability([]);
+    const context = { user, ability };
+
+    test('marks the entities a plugin gives a reason for, and leaves the others as they are', async () => {
+      const formExtensions = createService();
+      const seen: unknown[] = [];
+      formExtensions.unstable_addReadOnlyReasons('role', {
+        spaces(args) {
+          seen.push(args);
+          return args.entityId === 2 ? 'Shared roles are edited in the Control center.' : null;
+        },
+      });
+
+      const roles = [
+        { id: 1, name: 'Editor' },
+        { id: 2, name: 'Shared' },
+      ];
+      const marked = await formExtensions.internal_markReadOnly('role', roles, context);
+
+      expect(marked[0]).toBe(roles[0]);
+      expect(marked[1]).toEqual({
+        id: 2,
+        name: 'Shared',
+        readOnly: true,
+        readOnlyReason: 'Shared roles are edited in the Control center.',
+      });
+      expect(seen).toEqual([
+        { user, ability, entityId: 1 },
+        { user, ability, entityId: 2 },
+      ]);
+    });
+
+    test('takes the first reason in the order plugins added them', async () => {
+      const formExtensions = createService();
+      formExtensions.unstable_addReadOnlyReasons('role', {
+        spaces: () => undefined,
+        teams: () => 'Team roles are edited by the team owner.',
+        labels: () => 'Labelled roles are locked.',
+      });
+
+      const [role] = await formExtensions.internal_markReadOnly('role', [{ id: 1 }], context);
+
+      expect(role).toEqual({
+        id: 1,
+        readOnly: true,
+        readOnlyReason: 'Team roles are edited by the team owner.',
+      });
+    });
+
+    test('refuses a change to a read-only entity with the reason', async () => {
+      const formExtensions = createService();
+      formExtensions.unstable_addReadOnlyReasons('role', {
+        spaces: ({ entityId }) => (entityId === 2 ? 'Shared roles are edited elsewhere.' : null),
+      });
+
+      await expect(
+        formExtensions.internal_assertNotReadOnly('role', [{ id: 1 }], context)
+      ).resolves.toBeUndefined();
+
+      const error = await formExtensions
+        .internal_assertNotReadOnly('role', [{ id: 1 }, { id: 2 }], context)
+        .catch((e) => e);
+
+      expect(error).toBeInstanceOf(errors.ApplicationError);
+      expect(error.message).toBe('Shared roles are edited elsewhere.');
+      expect(error.details).toEqual({ readOnly: true });
+    });
+
+    test('treats an empty or blank reason as no reason, and trims the others', async () => {
+      const formExtensions = createService();
+      formExtensions.unstable_addReadOnlyReasons('role', {
+        spaces: ({ entityId }) =>
+          ({ 1: '', 2: '   ', 3: '  Shared roles are locked. ' })[entityId as 1],
+      });
+
+      const roles = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      const marked = await formExtensions.internal_markReadOnly('role', roles, context);
+
+      expect(marked[0]).toBe(roles[0]);
+      expect(marked[1]).toBe(roles[1]);
+      expect(marked[2]).toEqual({
+        id: 3,
+        readOnly: true,
+        readOnlyReason: 'Shared roles are locked.',
+      });
+    });
+
+    test('adds no reason of a call when one of its reasons is invalid', async () => {
+      const formExtensions = createService();
+
+      expect(() =>
+        formExtensions.unstable_addReadOnlyReasons('role', {
+          spaces: () => 'Shared roles are locked.',
+          // @ts-expect-error - not a function
+          teams: 'Team roles are locked.',
+        })
+      ).toThrow('unstable_addReadOnlyReasons: the reason of "teams" must be a function');
+
+      await expect(
+        formExtensions.internal_markReadOnly('role', [{ id: 1 }], context)
+      ).resolves.toEqual([{ id: 1 }]);
+    });
+
+    test('changes nothing when no plugin added a reason', async () => {
+      const formExtensions = createService();
+      const roles = [{ id: 1 }];
+
+      await expect(formExtensions.internal_markReadOnly('role', roles, context)).resolves.toEqual([
+        roles[0],
+      ]);
+      await expect(
+        formExtensions.internal_assertNotReadOnly('role', roles, context)
+      ).resolves.toBeUndefined();
+    });
+
+    test('refuses other forms, a reason added twice, and a reason that is not a string', async () => {
+      const formExtensions = createService();
+
+      expect(() =>
+        formExtensions.unstable_addReadOnlyReasons('user', { spaces: () => null })
+      ).toThrow('"user" entities cannot be read-only');
+      expect(() =>
+        // @ts-expect-error - not a function
+        formExtensions.unstable_addReadOnlyReasons('role', { spaces: 'Shared' })
+      ).toThrow('the reason of "spaces" must be a function');
+
+      // @ts-expect-error - a plugin that returns true instead of a reason
+      formExtensions.unstable_addReadOnlyReasons('role', { spaces: () => true });
+
+      expect(() =>
+        formExtensions.unstable_addReadOnlyReasons('role', { spaces: () => null })
+      ).toThrow('a reason of "spaces" has already been added to the role form');
+      await expect(
+        formExtensions.internal_markReadOnly('role', [{ id: 1 }], context)
+      ).rejects.toThrow('the read-only reason of "spaces" must be a string');
+    });
+  });
 });

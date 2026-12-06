@@ -151,6 +151,17 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   prefix of another (`Editor` / `Super Editor`, `Settings` / `Profile settings`). No positional index (`nth()`, `.last()`), XPath, `'..'` or CSS selectors: a legacy one
   that uses them is rewritten from the page's accessibility tree, not ported. `.first()` only
   picks between copies of one control (`Add new role` shows above and below the list).
+  Exception, the edit view's nested fields: a component, media or Blocks field's label and
+  controls share no role or accessible name (its design-system `Field.Root` is a plain `div`),
+  and a component's fields are named after their attribute (`title` and `seo.title` are both
+  `title`).
+  [`editViewField`](./pages/content-manager/media-field.ts) takes the innermost `div` that
+  holds the label and a control (`.last()`), and
+  [`EditViewPage.textFieldAt`](./pages/content-manager/edit-view-page.ts) a textbox by its `name`
+  attribute. [`EditViewPage.addRepeatableEntry`](./pages/content-manager/edit-view-page.ts)
+  finds the empty-entry button of a repeatable field the same way. The other exception is the
+  i18n lock icon ([`EditViewPage.sharedFieldLock`](./pages/content-manager/edit-view-page.ts)),
+  which is `aria-hidden`. Page objects build on these; specs don't.
   [`RolesPage.row`](./pages/settings/roles-page.ts) replaces a substring row match,
   [`Navigation.settingsLink`](./components/navigation.ts) replaces the XPath of `navToHeader`.
 - **Waits**: no `networkidle`, no `clickAndWait`, no `waitForTimeout`. After a click, wait for
@@ -321,6 +332,12 @@ copy. A copy is kept between runs until the template changes (it is regenerated,
 rebuilt, or its `package.json`, `src` or `config` change), so a rerun doesn't rewrite its `.env`
 (see [VS Code](#vs-code)). `TESTS_REGENERATE=true` recopies them too.
 
+The app has the preview config of the legacy test app: preview on, with a URL
+(`https://strapi.io/preview/<uid>/<documentId>/<locale>/<status>`) for every content type but
+`product`. Config scaffolded with `scaffoldConfig` is JSON and can't hold the handler function, so
+global setup copies the server script [`setup/server/preview.js`](./setup/server/preview.js),
+which sets `admin.preview` in the register phase.
+
 ## VS Code
 
 Install the Playwright Test extension (`ms-playwright.playwright`) and open the repo root. The
@@ -343,10 +360,10 @@ other configs. Set env vars such as `TESTS_WEBKIT` with the `playwright.env` set
 
 ## Projects
 
-| Project    | Browser        | Server mode | Runs                                     |
-| ---------- | -------------- | ----------- | ---------------------------------------- |
-| `chromium` | Desktop Chrome | `develop`   | always                                   |
-| `webkit`   | Desktop Safari | `develop`   | in CI (`CI` set), or `TESTS_WEBKIT=true` |
+| Project    | Browser                        | Server mode | Runs                                     |
+| ---------- | ------------------------------ | ----------- | ---------------------------------------- |
+| `chromium` | Desktop Chrome                 | `develop`   | always                                   |
+| `webkit`   | Desktop Safari, scale factor 1 | `develop`   | in CI (`CI` set), or `TESTS_WEBKIT=true` |
 
 ```bash
 TESTS_WEBKIT=true yarn test                       # both projects
@@ -376,9 +393,11 @@ yarn test --workers=4
 yarn test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
 ```
 
-In CI, each browser and edition runs in 2 shards. Chromium jobs use the default worker count, and
-WebKit jobs run one worker: on a CI runner, two WebKit workers and their servers slow each other
-down until long tests run out of time.
+In CI, CE WebKit runs in 6 shards and every other browser and edition in 2. Chromium jobs use the
+default worker count, and WebKit jobs run one worker: on a CI runner, two WebKit workers and their
+servers slow each other down until long tests run out of time. One worker makes WebKit slower,
+hence its extra shards. Playwright splits by test count, not duration, so a shard with the long
+relation specs takes longer than the others.
 
 `--shard` splits by file: `1/2` and `2/2` together run every file once. Since a file can land in
 any worker, after any other file, a spec never relies on what another file did.

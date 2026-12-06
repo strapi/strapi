@@ -18,6 +18,8 @@ export interface ListQueryKeyInput {
   sort: string | null;
   /** Serialized list filters (`?filters=`), or null when none are set. */
   filter: string | null;
+  /** Toolbar filter values. Left out of the key when no filter has a value. */
+  plugins?: Record<string, Record<string, string>>;
 }
 
 /**
@@ -32,4 +34,6 @@ export const getListQueryKey = ({
   searchAll,
   sort,
   filter,
-}: ListQueryKeyInput): string => JSON.stringify({ folderId, search, searchAll, sort, filter });
+  plugins,
+}: ListQueryKeyInput): string =>
+  JSON.stringify({ folderId, search, searchAll, sort, filter, plugins });
