@@ -3,8 +3,9 @@
  *
  * The upload plugin `require`s the configured provider module, calls its `init` with the
  * `providerOptions` of the upload config, and checks the result: it throws without `delete`, or
- * without both `upload` and `uploadStream`. It then wraps each member of the result in an async
- * function, so `strapi.plugin('upload').provider` is not the object `init` returns.
+ * without both `upload` and `uploadStream`. It then wraps each member of the result that is a
+ * function in an async function and ignores the other members, so
+ * `strapi.plugin('upload').provider` is not the object `init` returns.
  *
  * The members use method syntax, so their parameters are checked bivariantly: a provider can
  * declare its own, narrower file and options types, as the published providers do.
@@ -91,8 +92,8 @@ type UploadMethods =
  * one of `upload` and `uploadStream`; the other members are optional, and members outside this
  * contract are allowed. Each method may answer synchronously or with a promise.
  *
- * Omit the members you do not implement: never set one to `undefined`. The upload plugin wraps every
- * own key of this object, so an `undefined` member becomes a function that throws when called.
+ * Omit the members you do not implement: never set one to `undefined`. The upload plugin wraps only
+ * the members that are functions and ignores the others, so an `undefined` member is treated as missing.
  */
 export type Provider = UploadMethods & {
   /**

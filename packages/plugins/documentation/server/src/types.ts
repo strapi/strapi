@@ -16,9 +16,17 @@ export type PluginConfig = OpenAPIV3.Document & {
   };
 };
 
+/**
+ * The routes of the router of a content type, and the prefix the router declares
+ */
+export type RouteInfo = {
+  prefix?: string;
+  routes: Core.Route[];
+};
+
 export interface ApiInfo {
   uid: string;
-  routeInfo: Core.Router;
+  routeInfo: RouteInfo;
   attributes: Struct.SchemaAttributes;
   uniqueName: string;
   contentTypeInfo: any;

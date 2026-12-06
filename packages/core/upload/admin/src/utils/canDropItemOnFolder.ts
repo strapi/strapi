@@ -9,35 +9,41 @@ export interface CanDropItemOnFolderParams {
   folderStructure: FolderNode[];
 }
 
-const findNode = (nodes: FolderNode[], id: number): FolderNode | null => {
-  for (const node of nodes) {
-    if (node.id === id) {
-      return node;
-    }
+interface IndexedFolder {
+  node: FolderNode;
+  parentId: number | null;
+}
 
-    const found = findNode(node.children, id);
-    if (found) {
-      return found;
-    }
+/**
+ * `computeValidDropTargets` runs the rule once per folder at the start of every drag, so the tree
+ * is indexed once per structure instead of walked on each call. The structure is the folder
+ * structure query's data, which is replaced, not changed in place, when it refetches.
+ */
+const indexes = new WeakMap<FolderNode[], Map<number, IndexedFolder>>();
+
+const getIndex = (folderStructure: FolderNode[]): Map<number, IndexedFolder> => {
+  const cached = indexes.get(folderStructure);
+
+  if (cached) {
+    return cached;
   }
 
-  return null;
-};
+  const index = new Map<number, IndexedFolder>();
 
-const collectDescendantIds = (node: FolderNode): Set<number> => {
-  const ids = new Set<number>();
-
-  const walk = (current: FolderNode) => {
-    for (const child of current.children) {
-      if (child.id != null) {
-        ids.add(child.id);
+  const walk = (nodes: FolderNode[], parentId: number | null) => {
+    for (const node of nodes) {
+      if (node.id != null) {
+        index.set(node.id, { node, parentId });
       }
-      walk(child);
+
+      walk(node.children ?? [], node.id ?? null);
     }
   };
 
-  walk(node);
-  return ids;
+  walk(folderStructure, null);
+  indexes.set(folderStructure, index);
+
+  return index;
 };
 
 export const isFolderDescendantOf = (
@@ -49,28 +55,43 @@ export const isFolderDescendantOf = (
     return true;
   }
 
-  const ancestorNode = findNode(folderStructure, ancestorId);
-  if (!ancestorNode) {
-    return false;
+  const index = getIndex(folderStructure);
+  let parentId = index.get(candidateId)?.parentId ?? null;
+
+  while (parentId !== null) {
+    if (parentId === ancestorId) {
+      return true;
+    }
+
+    parentId = index.get(parentId)?.parentId ?? null;
   }
 
-  return collectDescendantIds(ancestorNode).has(candidateId);
+  return false;
 };
 
 const isItemAtRoot = (item: DragItemData): boolean =>
   item.kind === 'file' ? item.folderId == null : item.parentId == null;
 
-export const canDropItemOnFolder = ({
+/**
+ * Why a drop is refused, or `null` when it is allowed. `invalid` covers the moves that make no
+ * sense (into itself, below itself, where the items already are), which stay silent; `read-only`
+ * is a folder the server sent as read-only, which the drop handler explains with its reason.
+ */
+export type DropRefusal = { kind: 'invalid' } | { kind: 'read-only'; reason?: string };
+
+const INVALID: DropRefusal = { kind: 'invalid' };
+
+export const getDropRefusal = ({
   items,
   targetFolderId,
   folderStructure,
-}: CanDropItemOnFolderParams): boolean => {
+}: CanDropItemOnFolderParams): DropRefusal | null => {
   if (items.length === 0) {
-    return false;
+    return INVALID;
   }
 
   if (targetFolderId === null) {
-    return items.some((item) => !isItemAtRoot(item));
+    return items.some((item) => !isItemAtRoot(item)) ? null : INVALID;
   }
 
   const draggedFolderIds = new Set(
@@ -80,24 +101,41 @@ export const canDropItemOnFolder = ({
   );
 
   if (draggedFolderIds.has(targetFolderId)) {
-    return false;
+    return INVALID;
   }
 
   for (const folderId of draggedFolderIds) {
     if (isFolderDescendantOf(folderStructure, folderId, targetFolderId)) {
-      return false;
+      return INVALID;
     }
   }
 
   for (const item of items) {
     if (item.kind === 'file' && item.folderId === targetFolderId) {
-      return false;
+      return INVALID;
     }
 
     if (item.kind === 'folder' && item.parentId === targetFolderId) {
-      return false;
+      return INVALID;
     }
   }
 
-  return true;
+  const target = getIndex(folderStructure).get(targetFolderId)?.node;
+
+  // A folder the structure does not list yet (still loading, or its request failed) has no known
+  // flag. The drop highlight already refuses it, so the drop does too, silently.
+  if (!target) {
+    return INVALID;
+  }
+
+  // Last, so a drop where the items already are stays silent even in a read-only folder
+  if (target.readOnly) {
+    return { kind: 'read-only', reason: target.readOnlyReason };
+  }
+
+  return null;
 };
+
+/** The one rule for drops, the drop highlight and the move dialog's destinations */
+export const canDropItemOnFolder = (params: CanDropItemOnFolderParams): boolean =>
+  getDropRefusal(params) === null;

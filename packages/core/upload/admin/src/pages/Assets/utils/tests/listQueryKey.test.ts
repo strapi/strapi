@@ -3,6 +3,7 @@ import { getListQueryKey } from '../listQueryKey';
 const baseInput = {
   folderId: 1,
   search: '',
+  searchAll: false,
   sort: null,
   filter: null,
 };
@@ -39,6 +40,13 @@ describe('getListQueryKey', () => {
     expect(keyA).not.toBe(keyB);
   });
 
+  it('returns different keys when the search widens to all media', () => {
+    const keyA = getListQueryKey({ ...baseInput, search: 'logo' });
+    const keyB = getListQueryKey({ ...baseInput, search: 'logo', searchAll: true });
+
+    expect(keyA).not.toBe(keyB);
+  });
+
   it('returns different keys for different sort', () => {
     const keyA = getListQueryKey(baseInput);
     const keyB = getListQueryKey({ ...baseInput, sort: 'name:asc' });
@@ -51,5 +59,13 @@ describe('getListQueryKey', () => {
     const keyB = getListQueryKey({ ...baseInput, filter: 'image' });
 
     expect(keyA).not.toBe(keyB);
+  });
+
+  it('returns different keys for different toolbar filter values', () => {
+    const keyA = getListQueryKey({ ...baseInput, plugins: { spaces: { space: 'france' } } });
+    const keyB = getListQueryKey({ ...baseInput, plugins: { spaces: { space: 'spain' } } });
+
+    expect(keyA).not.toBe(keyB);
+    expect(getListQueryKey({ ...baseInput, plugins: undefined })).toBe(getListQueryKey(baseInput));
   });
 });

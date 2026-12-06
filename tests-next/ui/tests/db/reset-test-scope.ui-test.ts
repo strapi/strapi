@@ -1,14 +1,13 @@
 import { writeProbe } from '@strapi/tests-shared';
 
-import { expect, test } from '../../fixtures/app';
+import { expect, test } from '../../fixtures';
 
 test.use({ resetScope: 'test' });
 
-// Before this file, the database holds the previous file's data, or the worker's probe (written
-// after the snapshot) when this file is the first one the worker runs (single file, --grep,
-// shard). Both have the probe: in the default order the previous file is reset-file-scope-3,
-// whose `beforeAll` writes it. `beforeAll` writes it again, so each test, even alone, only gets
-// an empty probe when a restore ran right before it.
+// Before this file, the database holds what the previous file of the worker left, or the
+// worker's probe when this file is the first one the worker runs (see reset-file-scope-2 for
+// when the `beforeAll` check proves the file reset). `beforeAll` writes the probe, so each test,
+// even alone, only gets an empty probe when a restore ran right before it.
 
 test.beforeAll(async ({ server }) => {
   // The file reset ran before it. The nested describe below checks the test-scope reset before a
