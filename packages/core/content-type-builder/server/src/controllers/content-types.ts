@@ -64,11 +64,13 @@ export default {
   getContentType(ctx: Context) {
     const { uid } = ctx.params;
 
-    const contentType = strapi.contentTypes[uid];
-
-    if (!contentType) {
+    // Own-property check: a key such as `constructor` resolves on Object.prototype.
+    // Not `_.has`, which reads a dotted uid such as `admin::user.uid` as a path.
+    if (Object.hasOwn(strapi.contentTypes, uid) === false) {
       return ctx.send({ error: 'contentType.notFound' }, 404);
     }
+
+    const contentType = strapi.contentTypes[uid];
 
     if (!isContentTypeVisible(contentType)) {
       return ctx.send({ error: 'contentType.notFound' }, 404);

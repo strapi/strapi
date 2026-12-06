@@ -22,17 +22,22 @@ interface UseInfiniteAssetsOptions {
   folder?: number | null;
   sort?: string;
   search?: string;
+  /** Folder path a search is limited to (the folder and its subfolders). */
+  searchFolderPath?: string;
   /** Extra `filters[$and]` entries for the files query. */
   filters?: Record<string, unknown>[];
   /** Structural switch: an `is [folder]`-only type badge means no file can match. */
   enabled?: boolean;
+  plugins?: Record<string, Record<string, string>>;
 }
 
 interface QueryArgs {
   folder: number | null;
   sort?: string;
   search?: string;
+  searchFolderPath?: string;
   filters?: Record<string, unknown>[];
+  plugins?: Record<string, Record<string, string>>;
 }
 
 /**
@@ -133,12 +138,14 @@ const useInfiniteAssets = ({
   folder = null,
   sort,
   search,
+  searchFolderPath,
   filters,
   enabled = true,
+  plugins,
 }: UseInfiniteAssetsOptions = {}) => {
   // Derived from the request args themselves, so a new filter can't reach the
   // API without also invalidating what was accumulated under the old one.
-  const queryArgs: QueryArgs = { folder, sort, search, filters };
+  const queryArgs: QueryArgs = { folder, sort, search, searchFolderPath, filters, plugins };
   const queryKey = JSON.stringify(queryArgs);
   // Identifies the list being viewed, ignoring the search term. Folder, sort
   // and filter changes are single committed actions, so one clean reset per
@@ -146,7 +153,10 @@ const useInfiniteAssets = ({
   // and blanking the list on each one would strobe as the user types.
   // The cost: through the search window the previous rows stay rendered and
   // `hasNextPage` is false, so the list reads as complete until page 1 lands.
-  const listKey = JSON.stringify({ folder, sort, filters });
+  // Widening a folder search to all media is a single committed action too, so
+  // it resets like a folder change rather than riding the keystroke path.
+  const searchesAll = Boolean(search) && folder !== null && !searchFolderPath;
+  const listKey = JSON.stringify({ folder, sort, filters, searchesAll, plugins });
 
   const [pageState, setPageState] = useState<PageState>({ queryKey, page: 1 });
   const [accumulated, setAccumulated] = useState<Accumulated>({ queryKey, listKey, pages: {} });
@@ -343,8 +353,9 @@ const useInfiniteAssets = ({
   // Only an unfiltered, unsearched list can place an upload locally: deciding
   // whether an asset satisfies a filter means reimplementing the server's
   // filter semantics client-side. Filtered views still refresh on the
-  // end-of-batch invalidation, as they did before.
-  const canPlaceUploads = !search && (filters?.length ?? 0) === 0;
+  // end-of-batch invalidation, as they did before. A plugin's toolbar filter
+  // is applied on the server too, so it counts as a filter here.
+  const canPlaceUploads = !search && (filters?.length ?? 0) === 0 && !plugins;
 
   // When the loaded data came back from a request that started after a given
   // upload — i.e. the server had already stored it when asked. Past that point

@@ -34,11 +34,13 @@ export default {
   async getComponent(ctx: Context) {
     const { uid } = ctx.params;
 
-    const component = strapi.components[uid];
-
-    if (!component) {
+    // Own-property check: a key such as `constructor` resolves on Object.prototype.
+    // Not `_.has`, which reads a dotted uid such as `default.closingperiod.uid` as a path.
+    if (Object.hasOwn(strapi.components, uid) === false) {
       return ctx.send({ error: 'component.notFound' }, 404);
     }
+
+    const component = strapi.components[uid];
 
     const componentService = getService('components');
 
