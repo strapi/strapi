@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { AsyncLocalStorage } from 'async_hooks';
 import type { Readable } from 'stream';
 
 import { AUDIT_LOG_EXPORT_EVENT } from '../../../../../../shared/utils/audit-log-export';
@@ -51,6 +52,26 @@ describe('Audit logs export stream', () => {
     configGet.mockImplementation((key: string, defaultValue?: unknown) =>
       key === 'admin.auth.secret' ? SECRET : defaultValue
     );
+  });
+
+  it('reads the rows in the request context, after the request handler returned', async () => {
+    const requestStore = new AsyncLocalStorage<{ scope: string }>();
+    const scopes: Array<string | undefined> = [];
+    findMany.mockImplementation(async () => {
+      scopes.push(requestStore.getStore()?.scope);
+      return scopes.length === 1 ? [] : [makeRow(1)];
+    });
+
+    const service = createAuditLogsService(strapiMock);
+    // Like a plugin middleware: the store only lives while the controller runs
+    const { stream } = await requestStore.run({ scope: 'france' }, () =>
+      service.createExportStream({ cursor: 0, until: 50, token: continuationToken(50) })
+    );
+
+    expect(requestStore.getStore()).toBeUndefined();
+    await streamToString(stream);
+
+    expect(scopes).toEqual(['france', 'france']);
   });
 
   it('echoes the original token on continuations instead of re-signing it', async () => {
@@ -395,6 +416,33 @@ describe('Audit logs export stream', () => {
       });
 
       expect(line).toBe('2,audit-log.export,2026-08-25T10:00:00.000Z,,,,,\r\n');
+    });
+
+    it('leaves the payload cell empty for a payload JSON cannot represent', () => {
+      const payload: Record<string, unknown> = { origin: 'admin' };
+      payload.self = payload;
+
+      const line = toCsvLine({
+        id: 3,
+        action: 'entry.update',
+        date: '2026-08-25T10:00:00.000Z',
+        payload,
+        user: null,
+      });
+
+      expect(line).toBe('3,entry.update,2026-08-25T10:00:00.000Z,,,,admin,\r\n');
+    });
+
+    it('leaves the date cell empty for an invalid date', () => {
+      const line = toCsvLine({
+        id: 4,
+        action: 'entry.update',
+        date: new Date('not-a-date'),
+        payload: null,
+        user: null,
+      });
+
+      expect(line).toBe('4,entry.update,,,,,,\r\n');
     });
   });
 });

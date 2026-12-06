@@ -8,9 +8,12 @@
  * instead of being skipped here.
  */
 
-/** Every Media Library spec is gated on `E2E_MEDIA_LIBRARY`, which only the dedicated jobs set. */
+/**
+ * The only Media Library specs left here test the legacy Media Library. They are gated on
+ * `E2E_MEDIA_LIBRARY=legacy`, which only the dedicated job sets.
+ */
 const MEDIA_LIBRARY_DOMAIN = 'media-library';
-const MEDIA_LIBRARY_SUITES = ['current', 'legacy'];
+const MEDIA_LIBRARY_SUITE = 'legacy';
 
 /** Enterprise-only features: every spec is `describeOnCondition(edition === 'EE')`. */
 const EE_ONLY_DOMAINS = ['content-releases', 'review-workflows'];
@@ -23,8 +26,8 @@ const EE_ONLY_DOMAINS = ['content-releases', 'review-workflows'];
 const selectRunnableDomains = (domains, { isCE, mediaLibrarySuite }) => {
   const reasons = new Map();
 
-  if (!MEDIA_LIBRARY_SUITES.includes(mediaLibrarySuite)) {
-    reasons.set(MEDIA_LIBRARY_DOMAIN, 'its specs only run when E2E_MEDIA_LIBRARY is set');
+  if (mediaLibrarySuite !== MEDIA_LIBRARY_SUITE) {
+    reasons.set(MEDIA_LIBRARY_DOMAIN, 'its specs only run when E2E_MEDIA_LIBRARY=legacy');
   }
 
   if (isCE) {

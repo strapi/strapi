@@ -76,7 +76,12 @@ export default [
     path: '/deleteDoc/:version',
     handler: 'documentation.deleteDoc',
     config: {
-      policies: [],
+      policies: [
+        {
+          name: 'admin::hasPermissions',
+          config: { actions: ['plugin::documentation.settings.update'] },
+        },
+      ],
     },
   },
 ];
