@@ -1,6 +1,29 @@
 import _ from 'lodash';
+import { routesOf } from '@strapi/utils';
+import type { Core } from '@strapi/types';
 
-import type { Api, ApiInfo } from '../../../types';
+import type { Api, ApiInfo, RouteInfo } from '../../../types';
+
+/**
+ * The router that holds the routes of a content type: the content API router of a plugin, or the
+ * router named after the content type in an api.
+ */
+const getRouter = (api: Api, contentTypeName: string): Core.Router | undefined => {
+  if (api.getter === 'plugin') {
+    const pluginRoutes = strapi.plugin(api.name).routes;
+
+    // A plugin that declares its routes as one array of routes has no content API router
+    return Array.isArray(pluginRoutes) ? undefined : pluginRoutes['content-api'];
+  }
+
+  const router: Core.Router | Core.Route[] | undefined = strapi.api(api.name).routes[
+    contentTypeName
+  ];
+
+  // Strapi serves an API router exported as an array of routes on the root router, without the
+  // REST prefix and not as content API routes: it has no paths to document
+  return Array.isArray(router) ? undefined : router;
+};
 
 /**
  * @description A reusable loop for building api endpoint paths and component schemas
@@ -13,17 +36,16 @@ const loopContentTypeNames = (api: Api, callback: (info: ApiInfo) => any) => {
 
     const { attributes, info: contentTypeInfo, kind } = strapi.contentType(uid as any);
 
-    // Get the routes for the current api
-    const routeInfo =
-      api.getter === 'plugin'
-        ? // @ts-expect-error – TODO: fix this
-          strapi.plugin(api.name).routes['content-api']
-        : strapi.api(api.name).routes[contentTypeName];
+    // Get the router of the current api
+    const router = getRouter(api, contentTypeName);
 
-    // Continue to next iteration if routeInfo is undefined
-    if (!routeInfo) {
+    // Continue to next iteration if the api has no router for this content type
+    if (router === undefined) {
       continue;
     }
+
+    // A router file may export an object without routes, e.g. `export default {}`
+    const routeInfo: RouteInfo = { prefix: router.prefix, routes: routesOf(router) };
 
     // Uppercase the first letter of the api name
     const apiName = _.upperFirst(api.name);

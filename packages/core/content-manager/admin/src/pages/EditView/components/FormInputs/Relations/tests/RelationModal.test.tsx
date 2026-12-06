@@ -4,6 +4,10 @@ import { DocumentRBAC } from '../../../../../../features/DocumentRBAC';
 import { DocumentMeta } from '../../../../../../hooks/useDocumentContext';
 import {
   reducer,
+  generateCreateUrl,
+  getFullPageUrl,
+  getGoToEntryUrl,
+  isSameDocument,
   prefillParentRelation,
   RelationModalFormBody,
   type State,
@@ -483,6 +487,143 @@ describe('Document Modal Reducer', () => {
 
       expect(result).toBe(stateWithHistory);
     });
+  });
+});
+
+describe('relation edit view URLs', () => {
+  const article = (locale: string | null): DocumentMeta => ({
+    documentId: 'abc',
+    model: 'api::article.article',
+    collectionType: 'collection-types',
+    params: { locale, space: 'fr' },
+  });
+
+  it('keep the plugin params of the page, with the related document own locale', () => {
+    const plugins = { i18n: { locale: 'en' }, spaces: { space: 'fr' }, teams: { team: 'a&b%' } };
+
+    expect(getFullPageUrl(article('fr'), plugins)).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+    );
+    expect(generateCreateUrl(article('fr'), plugins)).toBe(
+      '/content-manager/collection-types/api::article.article/create?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+    );
+  });
+
+  it('keep only the plugin params on a page without i18n, and add no query when there are none', () => {
+    expect(getFullPageUrl(article(null), { spaces: { space: 'fr' } })).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[spaces][space]=fr'
+    );
+    expect(generateCreateUrl(article(null), undefined)).toBe(
+      '/content-manager/collection-types/api::article.article/create'
+    );
+  });
+
+  it('ignore a plugins value that is not an object', () => {
+    expect(getFullPageUrl(article('en'), 'foo' as unknown as Record<string, unknown>)).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en'
+    );
+  });
+
+  it('stay as before without plugin params', () => {
+    expect(getFullPageUrl(article('en'), { i18n: { locale: 'en' } })).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en'
+    );
+  });
+});
+
+describe('isSameDocument', () => {
+  const root: DocumentMeta = {
+    documentId: 'abc',
+    model: 'api::article.article',
+    collectionType: 'collection-types',
+    params: { locale: 'en', space: 'fr' },
+  };
+
+  it('matches the same document and locale, whatever the other params', () => {
+    expect(isSameDocument({ ...root, params: { locale: 'en' } }, root)).toBe(true);
+  });
+
+  it('matches a page without i18n (no locale) and a document with a null locale', () => {
+    expect(isSameDocument({ ...root, params: {} }, { ...root, params: { locale: null } })).toBe(
+      true
+    );
+  });
+
+  it('treats no status as the draft, the version the modal shows', () => {
+    const withoutStatus = { ...root, params: { locale: 'en' } };
+
+    expect(
+      isSameDocument(withoutStatus, { ...root, params: { locale: 'en', status: 'draft' } })
+    ).toBe(true);
+    expect(
+      isSameDocument(withoutStatus, { ...root, params: { locale: 'en', status: 'published' } })
+    ).toBe(false);
+  });
+
+  it('does not match another locale, document or model', () => {
+    expect(isSameDocument({ ...root, params: { locale: 'fr' } }, root)).toBe(false);
+    expect(isSameDocument({ ...root, documentId: 'def' }, root)).toBe(false);
+    expect(isSameDocument({ ...root, model: 'api::author.author' }, root)).toBe(false);
+  });
+});
+
+describe('getGoToEntryUrl', () => {
+  const root: DocumentMeta = {
+    documentId: 'abc',
+    model: 'api::article.article',
+    collectionType: 'collection-types',
+    params: { locale: 'en' },
+  };
+  const plugins = { i18n: { locale: 'en' }, spaces: { space: 'fr' } };
+
+  it('is null for the document the page already shows, so the modal only closes', () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: root,
+        rootDocumentMeta: root,
+        isCreating: false,
+        plugins,
+      })
+    ).toBeNull();
+  });
+
+  it("leads to the draft from the page's Published tab, as the modal shows the draft", () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: root,
+        rootDocumentMeta: { ...root, params: { locale: 'en', status: 'published' } },
+        isCreating: false,
+        plugins,
+      })
+    ).toBe(
+      '/content-manager/collection-types/api::article.article/abc?plugins[i18n][locale]=en&plugins[spaces][space]=fr'
+    );
+  });
+
+  it('leads to another document, even one whose id starts like the page one', () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: { ...root, documentId: 'abcd' },
+        rootDocumentMeta: root,
+        isCreating: false,
+        plugins,
+      })
+    ).toBe(
+      '/content-manager/collection-types/api::article.article/abcd?plugins[i18n][locale]=en&plugins[spaces][space]=fr'
+    );
+  });
+
+  it("leads to the create page for a new document of the page's own model", () => {
+    expect(
+      getGoToEntryUrl({
+        currentDocumentMeta: { ...root, documentId: '' },
+        rootDocumentMeta: root,
+        isCreating: true,
+        plugins,
+      })
+    ).toBe(
+      '/content-manager/collection-types/api::article.article/create?plugins[i18n][locale]=en&plugins[spaces][space]=fr'
+    );
   });
 });
 

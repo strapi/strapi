@@ -14,6 +14,7 @@ import { ADMIN_PERMISSIONS_EE, AUDIT_LOGS_DEFAULT_PAGE_SIZE } from '../../ee/adm
 import Logo from './assets/images/logo-strapi-2022.svg';
 import { ADMIN_PERMISSIONS_CE, HOOKS } from './constants';
 import { CustomFields } from './core/apis/CustomFields';
+import { FormFields } from './core/apis/FormFields';
 import { Plugin, PluginConfig } from './core/apis/Plugin';
 import { RBAC, RBACMiddleware } from './core/apis/rbac';
 import { Router, StrapiAppSetting, UnloadedSettingsLink } from './core/apis/router';
@@ -30,7 +31,9 @@ import {
 import { getInitialRoutes } from './router';
 import { languageNativeNames } from './translations/languageNativeNames';
 import { normalizeAdminLocale } from './translations/normalizeAdminLocale';
+import { unstable_addRequestHeaders as addRequestHeaders } from './utils/getFetchClient';
 
+import type { RequestHeadersProvider } from './utils/getFetchClient';
 import type { ReducersMapObject, Middleware } from '@reduxjs/toolkit';
 import type { DefaultTheme } from 'styled-components';
 
@@ -43,8 +46,12 @@ const ADMIN_LOCALE_LEGACY_ALIASES: Record<string, string> = {
 };
 
 const {
+  INJECT_COLUMN_IN_SETTINGS_TABLE,
   INJECT_COLUMN_IN_TABLE,
   INJECT_LIST_VIEW_FILTERS,
+  INJECT_SETTINGS_LIST_FILTERS,
+  INJECT_COLUMN_IN_BULK_PUBLISH_TABLE,
+  MUTATE_SELECTION_LABEL,
   MUTATE_COLLECTION_TYPES_LINKS,
   MUTATE_EDIT_VIEW_LAYOUT,
   MUTATE_SINGLE_TYPES_LINKS,
@@ -134,6 +141,7 @@ class StrapiApp {
   store: Store | null = null;
   customFields = new CustomFields();
   widgets = new Widgets();
+  formFields = new FormFields();
 
   constructor({ config, appPlugins }: StrapiAppConstructorArgs = {}) {
     this.appPlugins = appPlugins || {};
@@ -142,6 +150,10 @@ class StrapiApp {
 
     this.createHook(INJECT_COLUMN_IN_TABLE);
     this.createHook(INJECT_LIST_VIEW_FILTERS);
+    this.createHook(INJECT_COLUMN_IN_SETTINGS_TABLE);
+    this.createHook(INJECT_SETTINGS_LIST_FILTERS);
+    this.createHook(INJECT_COLUMN_IN_BULK_PUBLISH_TABLE);
+    this.createHook(MUTATE_SELECTION_LABEL);
     this.createHook(MUTATE_COLLECTION_TYPES_LINKS);
     this.createHook(MUTATE_SINGLE_TYPES_LINKS);
     this.createHook(MUTATE_EDIT_VIEW_LAYOUT);
@@ -239,6 +251,21 @@ class StrapiApp {
   ): void => {
     this.router.addSettingsLink(sectionId, link);
   };
+
+  /**
+   * Adds headers to every request the admin sends to the Strapi server through its
+   * fetch client and Media Library uploads, e.g. the space a browser tab works in.
+   * The provider is called when a request starts, so it returns the current value;
+   * a retry after a 401 reuses it. A provider cannot replace `Authorization`,
+   * `Content-Type` or `Accept`. If a provider throws or returns an invalid header
+   * name or value, the request fails with a `RequestHeadersError` instead of being
+   * sent without the header. Auth and pre-login paths do not read the providers.
+   * Unstable: the API can change in a minor release.
+   *
+   * @returns A function that removes the provider.
+   */
+  unstable_addRequestHeaders = (provider: RequestHeadersProvider): (() => void) =>
+    addRequestHeaders(provider);
 
   async bootstrap(customBootstrap?: unknown) {
     Object.keys(this.appPlugins).forEach((plugin) => {
