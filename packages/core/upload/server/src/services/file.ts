@@ -13,6 +13,7 @@ import { FOLDER_MODEL_UID, FILE_MODEL_UID } from '../constants';
 import { getService } from '../utils';
 
 import { Config, type File } from '../types';
+import type { UploadTooLargeDetails } from '../../../shared/contracts/files';
 
 const { ApplicationError, ValidationError } = errors;
 const { bytesToHumanReadable } = fileUtils;
@@ -160,17 +161,18 @@ const fetchUrlToInputFile = async (
     );
   }
 
-  const tooLargeError = () =>
-    new ApplicationError(
-      `File too large: maximum allowed size is ${bytesToHumanReadable(sizeLimit ?? 0)}`
-    );
+  const tooLargeError = (limit: number) =>
+    new ApplicationError(`File too large: maximum allowed size is ${bytesToHumanReadable(limit)}`, {
+      code: 'SizeLimitExceeded',
+      limit,
+    } satisfies UploadTooLargeDetails);
 
   const parsedContentLength = parseInt(response.headers.get('content-length') ?? '', 10);
   const totalBytes = Number.isFinite(parsedContentLength) ? parsedContentLength : null;
 
   // Check Content-Length header for early rejection of large files
   if (sizeLimit && totalBytes !== null && totalBytes > sizeLimit) {
-    throw tooLargeError();
+    throw tooLargeError(sizeLimit);
   }
 
   // Progress reporting is a side-channel for UI: a consumer that throws should not fail the import
@@ -218,7 +220,7 @@ const fetchUrlToInputFile = async (
           bytesWritten += chunk.length;
 
           if (sizeLimit && bytesWritten > sizeLimit) {
-            callback(tooLargeError());
+            callback(tooLargeError(sizeLimit));
             return;
           }
 
@@ -319,5 +321,33 @@ const signFileUrls = async (file: File) => {
   return signedFile;
 };
 
+/**
+ * Ids of the files referenced by at least one entry or component, whatever its status or
+ * locale. It is a knex subquery, to be used as an `$in` / `$notIn` filter value, so the usage
+ * is resolved by the database without loading the relations.
+ *
+ * A component row left behind by a deleted entry still counts as a usage, because its
+ * references stay in the join table.
+ */
+const getUsedFileIdsSubquery = () => {
+  const { related } = strapi.db.metadata.get(FILE_MODEL_UID).attributes;
+
+  if (!('joinTable' in related) || !related.joinTable) {
+    throw new ApplicationError('The related attribute of the file model has no join table');
+  }
+
+  const { joinTable } = related;
+  const fileIdColumn = joinTable.joinColumn.name;
+
+  // `NOT IN` matches nothing when the subquery returns a NULL, so they are excluded.
+  return strapi.db.getConnection(joinTable.name).select(fileIdColumn).whereNotNull(fileIdColumn);
+};
+
 export type { UrlFetchedFile, FetchUrlResult, UrlFetchProgress };
-export default { getFolderPath, deleteByIds, signFileUrls, fetchUrlToInputFile };
+export default {
+  getFolderPath,
+  deleteByIds,
+  signFileUrls,
+  fetchUrlToInputFile,
+  getUsedFileIdsSubquery,
+};
