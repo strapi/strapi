@@ -5,10 +5,17 @@ import { render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { useQuery, useQueryClient } from 'react-query';
 
+import { useTypedDispatch } from '../../core/store/hooks';
 import { useAuth } from '../../features/Auth';
-import { useInformationQuery, useInitQuery, useProjectSettingsQuery } from '../../services/admin';
+import {
+  resetAdminApiState,
+  useInformationQuery,
+  useInitQuery,
+  useProjectSettingsQuery,
+} from '../../services/admin';
 import { unstable_addRequestHeaders } from '../../utils/getFetchClient';
 import { useClearAdminCache } from '../useClearAdminCache';
+import { useMenu } from '../useMenu';
 
 /** Counts the requests per path and keeps their headers, until `afterEach` stops it */
 let stopRecording: () => void = () => {};
@@ -66,10 +73,17 @@ afterEach(() => {
   removeSpaceHeader();
 });
 
-/** What the admin layout waits on before it shows a page, recorded on every render */
+/** What `AuthenticatedLayout` waits on before it shows a page, recorded on every render */
 const layoutLoading: boolean[] = [];
 
-const Page = ({ showLateReader = false }: { showLateReader?: boolean }) => {
+const Page = ({
+  showLateReader = false,
+  calls = 1,
+}: {
+  showLateReader?: boolean;
+  /** How many times the switch calls the function in a row, as two listeners would */
+  calls?: number;
+}) => {
   const clearAdminCache = useClearAdminCache();
   const queryClient = useQueryClient();
   const isLoadingAuth = useAuth('Page', (state) => state.isLoading);
@@ -79,8 +93,10 @@ const Page = ({ showLateReader = false }: { showLateReader?: boolean }) => {
   const information = useInformationQuery();
   const projectSettings = useProjectSettingsQuery();
   const reactQuery = useQuery(['demo'], () => `react-query of ${space}`);
+  const menu = useMenu('none');
 
-  const isLayoutLoading = isLoadingAuth || init.isLoading || information.isLoading;
+  const isLayoutLoading =
+    isLoadingAuth || init.isLoading || information.isLoading || menu.isLoading;
   layoutLoading.push(isLayoutLoading);
 
   if (isLayoutLoading || !user) {
@@ -93,7 +109,9 @@ const Page = ({ showLateReader = false }: { showLateReader?: boolean }) => {
         type="button"
         onClick={() => {
           space = 'new';
-          clearAdminCache();
+          for (let call = 0; call < calls; call++) {
+            clearAdminCache();
+          }
         }}
       >
         Switch space
@@ -168,6 +186,61 @@ describe('useClearAdminCache', () => {
     expect(['/admin/init', '/admin/information', '/admin/users/me'].map(requests.count)).toEqual(
       before.map((count) => count + 1)
     );
+  });
+
+  it('keeps the values and refetches once when it is called twice in a row', async () => {
+    const requests = recordRequests();
+    const { user } = await renderPage({ calls: 2 });
+    const loadedAt = layoutLoading.length;
+    const paths = ['/admin/init', '/admin/information', '/admin/users/me'];
+    const before = paths.map(requests.count);
+    const permissionsBefore = requests.count('/admin/users/me/permissions');
+
+    await user.click(screen.getByRole('button', { name: 'Switch space' }));
+
+    expect(await screen.findByText('Permissions: read in new')).toBeInTheDocument();
+    expect(await screen.findByText('User: user of new')).toBeInTheDocument();
+    expect(layoutLoading.slice(loadedAt)).not.toContain(true);
+    // The first call's refetches are skipped while the second call's restore is pending
+    expect(paths.map(requests.count)).toEqual(before.map((count) => count + 1));
+    expect(requests.count('/admin/users/me/permissions')).toBe(permissionsBefore + 1);
+  });
+
+  it('does not restore the previous user after a user change between two calls', async () => {
+    const UserChange = () => {
+      const clearAdminCache = useClearAdminCache();
+      const dispatch = useTypedDispatch();
+      const user = useAuth('UserChange', (state) => state.user);
+      const isLoadingAuth = useAuth('UserChange', (state) => state.isLoading);
+      layoutLoading.push(isLoadingAuth);
+
+      if (!user) {
+        return <p>No user</p>;
+      }
+
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            clearAdminCache();
+            // Logout or login of another admin, before the first restore has landed
+            resetAdminApiState(dispatch);
+            clearAdminCache();
+          }}
+        >
+          Change user
+        </button>
+      );
+    };
+    layoutLoading.length = 0;
+    const { user } = render(<UserChange />);
+    const button = await screen.findByRole('button', { name: 'Change user' });
+    const loadedAt = layoutLoading.length;
+
+    await user.click(button);
+
+    // The user is loaded again, as after any user change
+    await waitFor(() => expect(layoutLoading.slice(loadedAt)).toContain(true));
   });
 
   it('gives the kept values to a component that mounts while they refetch', async () => {

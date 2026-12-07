@@ -75,11 +75,13 @@ Limits:
 - If one of the kept queries fails to refetch (for example a 403 in the new context), it keeps its previous value and gets the error: the plugin handles that case.
 - The reset also drops the state of mutations in flight, so a Save button can turn active again before its request ends. Call the function when no save is pending.
 - The Content Manager shows its own loading screen until it has the content types of the new context, and then mounts its page again. Its side menu never shows the old links (`adminApi.util.resetApiState()` also resets them).
+- The Content Manager list view keeps its filters, sort and page size per model in `localStorage` (keys that start with `STRAPI_LIST_VIEW_SETTINGS:<model>`), and the function does not clear them. A relation filter chosen in the previous context can point to entries that do not exist in the new one.
 - Data that a plugin keeps outside these two caches, in its own state or store, is the plugin's to clear.
+- Calling it again before the previous call has restored its values (two listeners, or a fast switch through several contexts) is safe: the values kept by the first call are restored, and each query refetches once.
 
 ### A new tab keeps the tab's context
 
-A plugin can keep the context of a tab in `sessionStorage`, which each tab has its own copy of. The browser copies it only to a tab opened with an opener. The Content Manager opens these admin links in a new tab with an opener: "Open in new tab" in the list view, a relation opened in a new tab, and Edit in the bulk publish dialog. They always point to admin pages of the same origin. In Chrome, only a plain click copies it: a tab opened with a Ctrl or Cmd click or a middle click, even on these links, or from the address bar, starts without a copy. So the plugin needs a fallback, for example the last context chosen in any tab.
+A plugin can keep the context of a tab in `sessionStorage`, which each tab has its own copy of. The browser copies it only to a tab opened with an opener. The Content Manager opens these admin links in a new tab with an opener: "Open in new tab" in the list view, a relation opened in a new tab, and Edit in the bulk publish dialog. They always point to admin pages of the same origin, and the admin drops `window.opener` when it starts, so the new tab keeps its copy but no handle on the tab that opened it. In Chrome, a tab opened from the relation link or the bulk publish Edit link with a Ctrl or Cmd click or a middle click, or from the address bar, starts without a copy. "Open in new tab" in the list view is a menu item that always copies it. So the plugin needs a fallback, for example the last context chosen in any tab.
 
 ## When a provider fails
 

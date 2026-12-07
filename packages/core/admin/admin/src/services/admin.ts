@@ -144,6 +144,21 @@ const admin = adminApi
 type AdminApiState = Parameters<ReturnType<typeof admin.endpoints.init.select>>[0];
 type AdminThunkDispatch = ThunkDispatch<AdminApiState, unknown, AnyAction>;
 
+interface KeptQueries {
+  init?: Init.Response['data'];
+  information?: Information.Response['data'];
+  user?: ReturnType<ReturnType<typeof authService.endpoints.getMe.select>>['data'];
+  permissions?: ReturnType<
+    ReturnType<typeof authService.endpoints.getMyPermissions.select>
+  >['data'];
+}
+
+/**
+ * The values the last call restores, until its restore has landed. A second call in that time
+ * finds the queries reset and empty, so it keeps these instead.
+ */
+let pendingRestore: { kept: KeptQueries } | null = null;
+
 /**
  * Clear data cached for the previous admin while retaining `/admin/init`.
  *
@@ -155,6 +170,8 @@ const resetAdminApiState = (dispatch: Dispatch): void => {
   (dispatch as AdminThunkDispatch)((thunkDispatch, getState) => {
     const init = admin.endpoints.init.select()(getState()).data;
 
+    // The values `clearAdminApiCache` is restoring belong to the previous user
+    pendingRestore = null;
     thunkDispatch(adminApi.util.resetApiState());
 
     if (init) {
@@ -180,10 +197,16 @@ const clearAdminApiCache = (dispatch: Dispatch): void => {
 
   const adminState = adminDispatch((_, getState) => getState());
   const authState = authDispatch((_, getState) => getState());
-  const init = admin.endpoints.init.select()(adminState).data;
-  const information = admin.endpoints.information.select()(adminState).data;
-  const user = authService.endpoints.getMe.select()(authState).data;
-  const permissions = authService.endpoints.getMyPermissions.select()(authState).data;
+  const pending = pendingRestore?.kept;
+  const kept: KeptQueries = {
+    init: admin.endpoints.init.select()(adminState).data ?? pending?.init,
+    information: admin.endpoints.information.select()(adminState).data ?? pending?.information,
+    user: authService.endpoints.getMe.select()(authState).data ?? pending?.user,
+    permissions:
+      authService.endpoints.getMyPermissions.select()(authState).data ?? pending?.permissions,
+  };
+  const restore = { kept };
+  pendingRestore = restore;
 
   dispatch(adminApi.util.resetApiState());
 
@@ -193,29 +216,47 @@ const clearAdminApiCache = (dispatch: Dispatch): void => {
    * would be dropped. Until the restore lands (a few microtasks), mounted hooks keep their last
    * value. If a refetch fails, the query keeps the restored value and gets the error.
    */
-  if (init) {
-    void adminDispatch(admin.util.upsertQueryData('init', undefined, init)).then(() =>
-      adminDispatch(admin.endpoints.init.initiate(undefined, REFETCH))
+  const upserts: Array<PromiseLike<unknown>> = [];
+  const restoreThenRefetch = (upsert: PromiseLike<unknown>, refetch: () => unknown) => {
+    upserts.push(upsert);
+    void upsert.then(refetch);
+  };
+
+  if (kept.init) {
+    restoreThenRefetch(
+      adminDispatch(admin.util.upsertQueryData('init', undefined, kept.init)),
+      () => adminDispatch(admin.endpoints.init.initiate(undefined, REFETCH))
     );
   }
 
-  if (information) {
-    void adminDispatch(admin.util.upsertQueryData('information', undefined, information)).then(() =>
-      adminDispatch(admin.endpoints.information.initiate(undefined, REFETCH))
+  if (kept.information) {
+    restoreThenRefetch(
+      adminDispatch(admin.util.upsertQueryData('information', undefined, kept.information)),
+      () => adminDispatch(admin.endpoints.information.initiate(undefined, REFETCH))
     );
   }
 
-  if (user) {
-    void authDispatch(authService.util.upsertQueryData('getMe', undefined, user)).then(() =>
-      authDispatch(authService.endpoints.getMe.initiate(undefined, REFETCH))
+  if (kept.user) {
+    restoreThenRefetch(
+      authDispatch(authService.util.upsertQueryData('getMe', undefined, kept.user)),
+      () => authDispatch(authService.endpoints.getMe.initiate(undefined, REFETCH))
     );
   }
 
-  if (permissions) {
-    void authDispatch(
-      authService.util.upsertQueryData('getMyPermissions', undefined, permissions)
-    ).then(() => authDispatch(authService.endpoints.getMyPermissions.initiate(undefined, REFETCH)));
+  if (kept.permissions) {
+    restoreThenRefetch(
+      authDispatch(
+        authService.util.upsertQueryData('getMyPermissions', undefined, kept.permissions)
+      ),
+      () => authDispatch(authService.endpoints.getMyPermissions.initiate(undefined, REFETCH))
+    );
   }
+
+  void Promise.all(upserts).then(() => {
+    if (pendingRestore === restore) {
+      pendingRestore = null;
+    }
+  });
 };
 
 const {
