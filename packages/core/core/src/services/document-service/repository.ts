@@ -88,7 +88,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
   const filtersValidations = ['nonAttributesOperators', 'dynamicZones', 'morphRelations'];
   const populateValidations = {
     sort: sortValidations,
-    field: fieldValidations,
+    fields: fieldValidations,
     filters: filtersValidations,
     populate: ['nonAttributesOperators'],
   };
@@ -417,7 +417,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     )(params);
 
     if (hasDraftAndPublish && params.status === 'draft') {
-      throw new Error('Cannot delete a draft document');
+      throw new errors.ValidationError('Cannot delete only the draft of a document.');
     }
 
     const entriesToDelete = await strapi.db.query(uid).findMany(lookupQuery);

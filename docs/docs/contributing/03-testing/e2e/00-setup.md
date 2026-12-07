@@ -91,7 +91,7 @@ yarn test:e2e --domains admin -- login.spec.ts --debug
 
 The runner uses `min(number of selected domains, concurrency)` **test apps** (`test-apps/e2e/test-app-*`), each bound to port `E2E_PORT_BASE + index`. `E2E_PORT_BASE` defaults to `8000`; set another base (for example `E2E_PORT_BASE=8300`) to run two e2e runs on one machine, such as from two worktrees. **`concurrency` defaults** to the number of domain folders under `tests/e2e/tests/` (not the count after `--domains`). The test apps run **in parallel**: each one takes the next domain as soon as it is free, heaviest domains first. A failing domain doesn't stop the others; the run fails at the end. CI runs two test apps per job (`--concurrency=2` in `.github/actions/run-e2e-tests/script.sh`). Spec files **inside** a domain are **serial** (`workers: 1`, `fullyParallel: false` in `playwright.base.config.js`).
 
-The runner skips a domain whose specs are all gated off for the run, so it doesn't start Strapi just to skip every test: `media-library` unless `E2E_MEDIA_LIBRARY=legacy` is set (only the dedicated legacy Media Library job sets it), and `content-releases` and `review-workflows` in the Community Edition. The list lives in `tests/utils/runners/e2e-domains.js`, and `tests/utils/__tests__/e2e-domains.test.ts` fails if a spec in those domains isn't gated the same way.
+The runner skips a domain whose specs are all gated off for the run, so it doesn't start Strapi just to skip every test: `content-releases` and `review-workflows` in the Community Edition. The list lives in `tests/utils/runners/e2e-domains.js`, and `tests/utils/__tests__/e2e-domains.test.ts` fails if a spec in those domains isn't gated the same way.
 
 ```shell
 # run at most one domain at a time (simplest logs; fully serial domains)
@@ -152,11 +152,10 @@ Optional: **`STRAPI_DISABLE_LICENSE_PING=true`** in the same file can match CI E
 3. **`STRAPI_E2E_EDITION`** set to **`ce`** or **`ee`** (after `tests/e2e/.env` is loaded, plus CI `script.sh` or your shell) — use that edition (`ee` without a license falls back to CE with a warning unless you used `test:e2e:ee`, which fails instead).
 4. Else **auto**: EE if `STRAPI_LICENSE` is non-empty, else CE.
 
-**CI:** `.github/workflows/tests.yml` defines three e2e jobs, 21 with the matrix:
+**CI:** `.github/workflows/tests.yml` defines two e2e jobs, 20 with the matrix:
 
 - **`e2e_ce`**: no `STRAPI_LICENSE` secret. The composite action runs with `runEE: false`, so `script.sh` sets `STRAPI_E2E_EDITION=ce`. Matrix: 4 Chromium shards and 6 WebKit shards.
 - **`e2e_ee`**: `env STRAPI_LICENSE: ${{ secrets.strapiLicense }}` and `runEE: true`, so `script.sh` sets `STRAPI_E2E_EDITION=ee` and `STRAPI_DISABLE_LICENSE_PING=true`. Same matrix as `e2e_ce`.
-- **`e2e_media_library_legacy`**: CE, Chromium only, `media-library` domain only. It runs the legacy Media Library specs (`mediaLibrarySuite: legacy`, `useLegacyMediaLibrary: true`). The tests-next ui suite tests the current Media Library.
 
 CI runs **`script.sh`**, which exports **`STRAPI_E2E_EDITION`** (`ce` vs `ee`) before `yarn test:e2e`. **`e2e-edition.ts`** reads that (and **`STRAPI_LICENSE`**, **`STRAPI_DISABLE_LICENSE_PING`**, etc.) so the runner matches the job. Locally, the same applies: if you **`export STRAPI_E2E_EDITION=ce`** (or `ee`), that explicit value is respected when you run `yarn test:e2e`. If you want **pure auto** (license only: EE when `STRAPI_LICENSE` is set, else CE), **`unset STRAPI_E2E_EDITION`** so it is not set in your shell.
 
