@@ -29,6 +29,7 @@ import * as inverseMorphRelations from './utils/inverse-morph-relations';
 import entityValidator from '../entity-validator';
 import { addFirstPublishedAtToDraft, filterDataFirstPublishedAt } from './first-published-at';
 import { runParallelWithOrderedErrors } from './utils/ordered-parallel';
+import { createStrapiUnavailableError, isStrapiUnavailableError } from './middlewares/errors';
 import {
   applyDeferredCloneRelationCopies,
   applyPostCloneRelationUpdates,
@@ -57,11 +58,28 @@ const assertDocumentIdProvided = (documentId: unknown, action: string) => {
   }
 };
 
+/**
+ * Reads the content type from `global.strapi`. A repository is created on the first
+ * `strapi.documents(uid)` call for a uid, before any document middleware runs, so this call
+ * explains a missing Strapi itself.
+ */
+const getContentType = (uid: UID.ContentType) => {
+  try {
+    return strapi.contentType(uid);
+  } catch (error) {
+    if (isStrapiUnavailableError(error) === true) {
+      throw createStrapiUnavailableError(`strapi.documents('${uid}')`, error);
+    }
+
+    throw error;
+  }
+};
+
 export const createContentTypeRepository: RepositoryFactoryMethod = (
   uid,
   validator = entityValidator
 ) => {
-  const contentType = strapi.contentType(uid);
+  const contentType = getContentType(uid);
   const hasDraftAndPublish = contentTypesUtils.hasDraftAndPublish(contentType);
 
   // Define the validations that should be performed
@@ -70,7 +88,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
   const filtersValidations = ['nonAttributesOperators', 'dynamicZones', 'morphRelations'];
   const populateValidations = {
     sort: sortValidations,
-    field: fieldValidations,
+    fields: fieldValidations,
     filters: filtersValidations,
     populate: ['nonAttributesOperators'],
   };
@@ -399,7 +417,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     )(params);
 
     if (hasDraftAndPublish && params.status === 'draft') {
-      throw new Error('Cannot delete a draft document');
+      throw new errors.ValidationError('Cannot delete only the draft of a document.');
     }
 
     const entriesToDelete = await strapi.db.query(uid).findMany(lookupQuery);
@@ -824,7 +842,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       // Populate relations, media, compos and dz
       populate: getDeepPopulate(uid, { relationalFields: ['documentId', 'locale'] }),
     });
-    const oldDrafts = await strapi.db.query(uid).findMany({
+    const drafts = await strapi.db.query(uid).findMany({
       where: {
         ...queryParams?.lookup,
         documentId,
@@ -832,6 +850,26 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       },
       select: ['id', 'locale'],
     });
+
+    // A draft without a published version has nothing to be restored from. Discarding it would
+    // delete the document (or the locale) instead of resetting it, so refuse when no requested
+    // locale has a published version, and keep the draft-only locales of a multi-locale call.
+    const isLocalized = strapi.localization.isLocalizedContentType(contentType);
+
+    if (versionsToDraft.length === 0 && drafts.length > 0) {
+      const message = 'Cannot discard the draft: the document has no published version to restore';
+
+      if (isLocalized === false) {
+        throw new errors.ValidationError(message);
+      }
+
+      const locales: string[] = [...new Set<string>(drafts.map((draft) => draft.locale))].sort();
+      throw new errors.ValidationError(`${message} in ${locales.join(', ')}`, { locales });
+    }
+
+    const publishedLocales = new Set(versionsToDraft.map((entry) => entry.locale));
+    const oldDrafts =
+      isLocalized === true ? drafts.filter((draft) => publishedLocales.has(draft.locale)) : drafts;
 
     // Load any unidirectional relation targeting the old drafts
     const relationsToSync = await unidirectionalRelations.load(

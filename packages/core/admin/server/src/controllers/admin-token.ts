@@ -148,6 +148,10 @@ export default {
     }
 
     const apiToken = await apiTokenService.revoke(id);
+    if (!apiToken) {
+      return ctx.notFound('API Token not found');
+    }
+
     ctx.deleted({ data: apiToken } satisfies Revoke.Response);
   },
 
