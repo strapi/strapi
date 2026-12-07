@@ -126,6 +126,11 @@ export interface GenerateConfig {
    * for a caller that reports it with its own logger (`strapi develop`).
    */
   onFailure?: (reason: string) => void;
+  /**
+   * Called with each warning the generation logs, also when the logger is silent, for a caller that
+   * reports them with its own logger (`strapi develop`).
+   */
+  onWarning?: (message: string) => void;
 }
 
 /**
@@ -155,9 +160,10 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
     artifacts = {},
     logger: loggerConfig,
     onFailure,
+    onWarning,
   } = config;
   const reports: Record<string, any> = {};
-  const logger = createLogger(loggerConfig);
+  const logger = createLogger({ ...loggerConfig, onWarning });
   const psTimer = timer().start();
 
   const registryPwd = path.join(pwd, rootDir, GENERATED_OUT_DIR);
@@ -300,30 +306,4 @@ export const generate = async (config: GenerateConfig = {} as GenerateConfig) =>
   }
 
   return returnWithMessage();
-};
-
-/**
- * The warning `generate` prints when `typescript.strictTypes` is on and the application program
- * leaves out the strict artifacts, for a caller that runs `generate` silently and prints it with its
- * own logger (`strapi develop`). Takes the `generate` config. `undefined` with strict types off,
- * and when the program includes the strict artifacts.
- */
-export const getStrictProgramWarning = ({
-  pwd,
-  rootDir = TYPES_ROOT_DIR,
-  artifacts = {},
-}: Pick<GenerateConfig, 'pwd' | 'rootDir' | 'artifacts'>) => {
-  if (artifacts.strict !== true) {
-    return undefined;
-  }
-
-  const enabledArtifacts = Object.entries(artifacts)
-    .filter(([, enabled]) => enabled === true)
-    .map(([artifact]) => artifact);
-
-  return findStrictProgramWarning(
-    pwd,
-    path.join(pwd, rootDir, GENERATED_OUT_DIR),
-    enabledArtifacts
-  );
 };

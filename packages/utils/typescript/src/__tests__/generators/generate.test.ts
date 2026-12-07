@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
-import { generate, getStrictProgramWarning } from '../../generators';
+import { generate } from '../../generators';
 import { format, pathExists } from '../../generators/utils';
 
 // prettier is loaded through a dynamic import that jest cannot run; the formatting is not under test
@@ -345,49 +345,84 @@ describe('generate', () => {
     });
 
     // For callers that run `generate` silently, such as `strapi develop`
-    describe('getStrictProgramWarning', () => {
-      test('returns the warning that generate prints', async () => {
-        const { root, warnings } = await generateWithTsconfig(excluding, true);
-
-        const warning = getStrictProgramWarning({ pwd: root, artifacts: strictArtifacts(true) });
-
-        expect(warning).toBeDefined();
-        expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toContain(warning);
-      });
-
-      test('reads the generated files under `rootDir`', async () => {
-        const { root } = await generateWithTsconfig(
-          { ...excluding, exclude: ['types/generated/**', 'other/generated/**'] },
-          true
-        );
-        await fs.cp(path.join(root, 'types', 'generated'), path.join(root, 'other', 'generated'), {
-          recursive: true,
+    describe('onWarning', () => {
+      // Booted with a license whose features `typescript.licensedFeatures` does not list
+      const withLicenseMismatch = (strapi: Awaited<ReturnType<typeof createApp>>['strapi']) =>
+        Object.assign(strapi, {
+          ee: { isEE: true, features: { list: () => [{ name: 'sso' }] } },
         });
 
-        expect(
-          getStrictProgramWarning({
+      const generateSilently = async (tsconfig: Record<string, unknown>, strict: boolean) => {
+        const { root, strapi } = await createApp();
+        await outputFile(path.join(root, 'src', 'index.ts'), 'export default {};\n');
+        await outputFile(path.join(root, 'tsconfig.json'), JSON.stringify(tsconfig));
+        const onWarning = jest.fn();
+
+        await generate({
+          strapi: withLicenseMismatch(strapi),
+          pwd: root,
+          artifacts: strictArtifacts(strict),
+          logger: { silent: true },
+          onWarning,
+        });
+
+        return onWarning.mock.calls.map(([message]) => message);
+      };
+
+      test('receives every warning of the generation, also when the logger is silent', async () => {
+        const warnings = await generateSilently(excluding, true);
+
+        expect(warnings).toEqual([
+          expect.stringMatching(
+            /^The license Strapi booted with includes license features that config\.typescript\.licensedFeatures does not list: licensed, sso\./
+          ),
+          expect.stringMatching(
+            /^typescript\.strictTypes is on, but tsconfig\.json leaves out types\/generated\/plugins\.d\.ts/
+          ),
+        ]);
+      });
+
+      test('receives the warnings that a visible logger prints', async () => {
+        const { root, strapi } = await createApp();
+        await outputFile(path.join(root, 'src', 'index.ts'), 'export default {};\n');
+        await outputFile(path.join(root, 'tsconfig.json'), JSON.stringify(excluding));
+        const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const consoleInfo = jest.spyOn(console, 'info').mockImplementation(() => {});
+        const onWarning = jest.fn();
+
+        try {
+          await generate({
+            strapi: withLicenseMismatch(strapi),
             pwd: root,
-            rootDir: 'other',
             artifacts: strictArtifacts(true),
-          })
-        ).toContain('leaves out other/generated/plugins.d.ts');
+            logger: { silent: false },
+            onWarning,
+          });
+
+          // The console line is the `[WARN]` prefix, then the message
+          expect(consoleWarn.mock.calls.map(([, ...message]) => message.join(' '))).toEqual(
+            onWarning.mock.calls.map(([message]) => message)
+          );
+          expect(onWarning).toHaveBeenCalledTimes(2);
+        } finally {
+          consoleWarn.mockRestore();
+          consoleInfo.mockRestore();
+        }
       });
 
-      test('returns undefined with strict types off', async () => {
-        const { root } = await generateWithTsconfig(excluding, false);
+      test('is not called when nothing warns', async () => {
+        const { root, strapi } = await createApp();
+        const onWarning = jest.fn();
 
-        expect(
-          getStrictProgramWarning({ pwd: root, artifacts: strictArtifacts(false) })
-        ).toBeUndefined();
-      });
+        await generate({
+          strapi,
+          pwd: root,
+          artifacts: strictArtifacts(true),
+          logger: { silent: true },
+          onWarning,
+        });
 
-      test('returns undefined when the tsconfig includes the generated files', async () => {
-        const { root } = await generateWithTsconfig({ include: ['./', './**/*.ts'] }, true);
-
-        expect(
-          getStrictProgramWarning({ pwd: root, artifacts: strictArtifacts(true) })
-        ).toBeUndefined();
+        expect(onWarning).not.toHaveBeenCalled();
       });
     });
   });
@@ -533,12 +568,13 @@ describe('generate', () => {
     });
 
     // The tsconfig excludes types/generated, but the strict files were never written
-    test('getStrictProgramWarning does not list the strict files it did not write', async () => {
+    test('does not warn about the strict files it did not write', async () => {
       const { root, strapi } = await createFailingApp();
+      const onWarning = jest.fn();
 
-      await generate({ strapi, pwd: root, artifacts, logger: { silent: true } });
+      await generate({ strapi, pwd: root, artifacts, logger: { silent: true }, onWarning });
 
-      expect(getStrictProgramWarning({ pwd: root, artifacts })).toBeUndefined();
+      expect(onWarning).not.toHaveBeenCalled();
     });
   });
 
