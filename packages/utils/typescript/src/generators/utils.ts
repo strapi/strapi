@@ -1,5 +1,6 @@
 import path from 'node:path';
 import assert from 'node:assert';
+import { inspect } from 'node:util';
 import * as ts from 'typescript';
 import fs from 'node:fs/promises';
 import fse from 'fs-extra';
@@ -171,10 +172,14 @@ const generateGlobalRegistryExtension = (
 interface CreateLoggerOptions {
   silent?: boolean;
   debug?: boolean;
+  /**
+   * Called with each warning, as the console would print it, also when the logger is silent
+   */
+  onWarning?: (message: string) => void;
 }
 
 export const createLogger = (options: CreateLoggerOptions = {}) => {
-  const { silent = false, debug = false } = options;
+  const { silent = false, debug = false, onWarning } = options;
 
   const state = { errors: 0, warning: 0 };
 
@@ -205,6 +210,8 @@ export const createLogger = (options: CreateLoggerOptions = {}) => {
 
     warn(...args: any[]) {
       state.warning += 1;
+      // As the console prints the arguments after the `[WARN]` prefix
+      onWarning?.(args.map((arg) => (typeof arg === 'string' ? arg : inspect(arg))).join(' '));
 
       if (silent) {
         return;

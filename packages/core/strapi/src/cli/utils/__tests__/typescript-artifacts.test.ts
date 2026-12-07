@@ -50,21 +50,33 @@ describe('typescript.strictTypes', () => {
 });
 
 describe('generateTypesSilently', () => {
-  const createTsUtils = (warning: string | undefined, failure?: string) => ({
+  type GenerateConfig = {
+    onFailure?: (reason: string) => void;
+    onWarning?: (message: string) => void;
+  };
+
+  const createTsUtils = ({
+    warnings = [],
+    failure,
+  }: { warnings?: string[]; failure?: string } = {}) => ({
     generators: {
-      generate: jest.fn(async ({ onFailure }: { onFailure?: (reason: string) => void }) => {
+      generate: jest.fn(async ({ onFailure, onWarning }: GenerateConfig) => {
+        warnings.forEach((message) => onWarning?.(message));
         if (failure !== undefined) {
           onFailure?.(failure);
         }
         return {};
       }),
-      getStrictProgramWarning: jest.fn(() => warning),
     },
   });
 
-  test('generates silently and returns the strict program warning for the caller to log', async () => {
+  const licenseWarning =
+    'The license Strapi booted with includes license features that config.typescript.licensedFeatures does not list: sso. ...';
+  const programWarning = 'typescript.strictTypes is on, but tsconfig.json leaves out ...';
+
+  test('generates silently and returns every warning for the caller to log', async () => {
     const strapi = strapiWithConfig(true);
-    const tsUtils = createTsUtils('typescript.strictTypes is on, but tsconfig.json leaves out ...');
+    const tsUtils = createTsUtils({ warnings: [licenseWarning, programWarning] });
 
     const result = await generateTypesSilently({ strapi, cwd: '/app', tsUtils });
 
@@ -75,33 +87,26 @@ describe('generateTypesSilently', () => {
       logger: { silent: true, debug: false },
       artifacts: getTypeArtifacts(strapi),
       onFailure: expect.any(Function),
+      onWarning: expect.any(Function),
     });
-    expect(tsUtils.generators.getStrictProgramWarning).toHaveBeenCalledWith({
-      pwd: '/app',
-      rootDir: undefined,
-      artifacts: getTypeArtifacts(strapi),
-    });
-    expect(result).toEqual({
-      error: undefined,
-      warning: 'typescript.strictTypes is on, but tsconfig.json leaves out ...',
-    });
+    expect(result).toEqual({ error: undefined, warnings: [licenseWarning, programWarning] });
   });
 
   test('returns neither when there is nothing to report', async () => {
     const result = await generateTypesSilently({
-      strapi: strapiWithConfig(undefined),
+      strapi: strapiWithConfig(true),
       cwd: '/app',
-      tsUtils: createTsUtils(undefined),
+      tsUtils: createTsUtils(),
     });
 
-    expect(result).toEqual({ error: undefined, warning: undefined });
+    expect(result).toEqual({ error: undefined, warnings: [] });
   });
 
   test('returns the reason a strict type generation failed, and that strict types are not active', async () => {
     const result = await generateTypesSilently({
       strapi: strapiWithConfig(true),
       cwd: '/app',
-      tsUtils: createTsUtils(undefined, 'Failed to generate types for services: boom'),
+      tsUtils: createTsUtils({ failure: 'Failed to generate types for services: boom' }),
     });
 
     expect(result.error).toBe(
@@ -111,34 +116,17 @@ describe('generateTypesSilently', () => {
     );
   });
 
-  // Strict types off keeps the behaviour of a generation without them: a failure is not reported
-  test('does not report a failure with strict types off', async () => {
+  // Strict types off keeps the behaviour of a generation without them: nothing is reported
+  test('reports neither a failure nor a warning with strict types off', async () => {
     const result = await generateTypesSilently({
       strapi: strapiWithConfig(undefined),
       cwd: '/app',
-      tsUtils: createTsUtils(undefined, 'Failed to generate types for contentTypes: boom'),
+      tsUtils: createTsUtils({
+        warnings: ['Several source files resolve to api::a.a, ignoring a.js'],
+        failure: 'Failed to generate types for contentTypes: boom',
+      }),
     });
 
-    expect(result.error).toBeUndefined();
-  });
-
-  test('checks the program only after the generation', async () => {
-    const calls: string[] = [];
-    const tsUtils = {
-      generators: {
-        generate: jest.fn(async () => {
-          calls.push('generate');
-          return {};
-        }),
-        getStrictProgramWarning: jest.fn(() => {
-          calls.push('getStrictProgramWarning');
-          return undefined;
-        }),
-      },
-    };
-
-    await generateTypesSilently({ strapi: strapiWithConfig(true), cwd: '/app', tsUtils });
-
-    expect(calls).toEqual(['generate', 'getStrictProgramWarning']);
+    expect(result).toEqual({ error: undefined, warnings: [] });
   });
 });

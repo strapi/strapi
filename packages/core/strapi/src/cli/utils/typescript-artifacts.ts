@@ -44,10 +44,7 @@ export const getTypeArtifacts = (strapi: Core.Strapi) => {
   };
 };
 
-type TypeGenerators = Pick<
-  (typeof import('@strapi/typescript-utils'))['generators'],
-  'generate' | 'getStrictProgramWarning'
->;
+type TypeGenerators = Pick<(typeof import('@strapi/typescript-utils'))['generators'], 'generate'>;
 
 export type SilentTypeGenerationResult = {
   /**
@@ -55,10 +52,11 @@ export type SilentTypeGenerationResult = {
    */
   error: string | undefined;
   /**
-   * With `typescript.strictTypes` on, the strict files that exist and that the application program
-   * leaves out
+   * With `typescript.strictTypes` on, every warning of the generation, in the order it logged them:
+   * a license that `typescript.licensedFeatures` disagrees with, the strict files that the
+   * application program leaves out, and the other warnings `strapi ts:generate-types` prints
    */
-  warning: string | undefined;
+  warnings: string[];
 };
 
 const formatStrictGenerationError = (reason: string) =>
@@ -69,10 +67,10 @@ const formatStrictGenerationError = (reason: string) =>
 /**
  * Generates the application types without the generator's own output, as `strapi develop` does
  * behind its spinner, and returns, for the caller to print with its own logger, what the generator
- * would have reported with `typescript.strictTypes` on: the failure of the generation, and the
- * warning when the application program leaves the strict files out. Neither throws.
+ * would have reported with `typescript.strictTypes` on: the failure of the generation, and its
+ * warnings. Neither throws.
  *
- * With `typescript.strictTypes` off, a failure is not returned, as before strict types.
+ * With `typescript.strictTypes` off, nothing is returned, as before strict types.
  */
 export const generateTypesSilently = async ({
   strapi,
@@ -85,6 +83,7 @@ export const generateTypesSilently = async ({
 }): Promise<SilentTypeGenerationResult> => {
   const artifacts = getTypeArtifacts(strapi);
   let failure: string | undefined;
+  const warnings: string[] = [];
 
   await tsUtils.generators.generate({
     strapi,
@@ -95,17 +94,17 @@ export const generateTypesSilently = async ({
     onFailure(reason) {
       failure = reason;
     },
+    onWarning(message) {
+      warnings.push(message);
+    },
   });
 
+  if (artifacts.strict === false) {
+    return { error: undefined, warnings: [] };
+  }
+
   return {
-    error:
-      artifacts.strict === true && failure !== undefined
-        ? formatStrictGenerationError(failure)
-        : undefined,
-    warning: tsUtils.generators.getStrictProgramWarning({
-      pwd: cwd,
-      rootDir: undefined,
-      artifacts,
-    }),
+    error: failure === undefined ? undefined : formatStrictGenerationError(failure),
+    warnings,
   };
 };

@@ -16,7 +16,6 @@ jest.mock('@strapi/typescript-utils', () => ({
   compile: (...args: unknown[]) => mockCompile(...args),
   generators: {
     generate: jest.fn().mockResolvedValue(undefined),
-    getStrictProgramWarning: jest.fn(() => undefined),
   },
 }));
 

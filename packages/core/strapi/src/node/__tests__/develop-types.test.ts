@@ -1,7 +1,6 @@
 import type { DevelopOptions } from '../develop';
 
 const mockGenerate = jest.fn();
-const mockGetStrictProgramWarning = jest.fn();
 
 jest.mock('node:cluster', () => ({
   __esModule: true,
@@ -16,7 +15,6 @@ jest.mock('@strapi/typescript-utils', () => ({
   compile: jest.fn().mockResolvedValue(undefined),
   generators: {
     generate: (...args: unknown[]) => mockGenerate(...args),
-    getStrictProgramWarning: (...args: unknown[]) => mockGetStrictProgramWarning(...args),
   },
 }));
 
@@ -98,7 +96,6 @@ describe('develop type generation', () => {
 
   beforeEach(() => {
     mockGenerate.mockReset();
-    mockGetStrictProgramWarning.mockReset();
     messageListenersBefore = process.listeners('message');
   });
 
@@ -119,7 +116,6 @@ describe('develop type generation', () => {
   test('reports a failed strict type generation at error level', async () => {
     strapiInstance = createStrapiInstance(true);
     failGeneration('Failed to generate types for services: boom');
-    mockGetStrictProgramWarning.mockReturnValue(undefined);
 
     const logger = await runDevelop();
 
@@ -135,25 +131,47 @@ describe('develop type generation', () => {
     expect(strapiInstance.start).toHaveBeenCalledTimes(1);
   });
 
-  test('still prints the strict program warning for files the tsconfig leaves out', async () => {
+  const warnDuringGeneration = (...messages: string[]) => {
+    mockGenerate.mockImplementation(
+      async ({ onWarning }: { onWarning: (message: string) => void }) => {
+        messages.forEach((message) => onWarning(message));
+        return {};
+      }
+    );
+  };
+
+  const licenseWarning =
+    'The license Strapi booted with includes license features that config.typescript.licensedFeatures does not list: sso. ...';
+
+  test('prints each warning of the strict type generation once, at warn level', async () => {
     strapiInstance = createStrapiInstance(true);
-    mockGenerate.mockResolvedValue({});
-    mockGetStrictProgramWarning.mockReturnValue('typescript.strictTypes is on, but ...');
+    warnDuringGeneration(licenseWarning, 'typescript.strictTypes is on, but ...');
 
     const logger = await runDevelop();
 
     expect(logger.error).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledWith('typescript.strictTypes is on, but ...');
+    expect(logger.warn.mock.calls).toEqual([
+      [licenseWarning],
+      ['typescript.strictTypes is on, but ...'],
+    ]);
   });
 
   test('does not report a failed generation with strict types off', async () => {
     strapiInstance = createStrapiInstance(false);
     failGeneration('Failed to generate types for contentTypes: boom');
-    mockGetStrictProgramWarning.mockReturnValue(undefined);
 
     const logger = await runDevelop();
 
     expect(logger.error).not.toHaveBeenCalled();
     expect(logger.spinner().fail).not.toHaveBeenCalled();
+  });
+
+  test('does not print generation warnings with strict types off', async () => {
+    strapiInstance = createStrapiInstance(false);
+    warnDuringGeneration('Several source files resolve to api::a.a, ignoring a.js');
+
+    const logger = await runDevelop();
+
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 });

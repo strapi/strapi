@@ -78,7 +78,8 @@ list, every license-gated contract is `undefined`. Code that guards a gated look
 [License-gated contracts](#license-gated-contracts).
 
 Type generation follows `licensedFeatures`, never the license it boots with. When the two
-disagree, it logs a warning and generates the same files:
+disagree, it logs a warning (in `strapi ts:generate-types` and in `strapi develop`) and generates
+the same files:
 
 - The boot license includes a feature that the list lacks: its contracts are typed `undefined`.
   Add the feature to `licensedFeatures`.
