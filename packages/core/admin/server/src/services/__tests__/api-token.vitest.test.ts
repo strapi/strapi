@@ -1421,6 +1421,16 @@ describe('API Token', () => {
       expect(res).not.toBeNull();
       expect(res?.kind).toBe('content-api');
     });
+
+    test('regenerate should regenerate legacy null-kind tokens', async () => {
+      const service = createTokenService('content-api');
+      const update = vi.fn().mockResolvedValue({ id: 3, name: 'legacy', kind: null });
+      setupStrapiMock({ db: { query: () => ({ update }) } });
+
+      const res = await service.regenerate(3);
+
+      expect(res).toMatchObject({ id: 3, kind: 'content-api' });
+    });
   });
 
   // No match in the database stands for a token of the other kind:
@@ -1449,6 +1459,17 @@ describe('API Token', () => {
       expect(await service.revoke(42)).toBeNull();
       expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where }));
       expect(deleteToken).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    });
+
+    test('update finds only tokens of its kind', async () => {
+      await expect(service.update(42, { name: 'renamed' })).rejects.toThrow(errors.NotFoundError);
+      expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    test('regenerate updates only tokens of its kind', async () => {
+      await expect(service.regenerate(42)).rejects.toThrow(errors.NotFoundError);
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ where }));
     });
   });
 
