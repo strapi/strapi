@@ -247,29 +247,37 @@ export const createCheckingDispatcher = (checker: DestinationChecker): Dispatche
   const lookup: net.LookupFunction = (hostname, options, callback) => {
     const family = options.family ? Number(options.family) : 0;
 
-    checker.lookup(hostname, { family, hints: options.hints }).then(
-      (addresses) => {
-        const blocked = checker.findBlocked(
+    checker
+      .lookup(hostname, { family, hints: options.hints })
+      // Checked in its own step, so that a throw here reaches the callback below rather than
+      // leaving the connection waiting for the timeout
+      .then((addresses) => ({
+        addresses,
+        blocked: checker.findBlocked(
           hostname,
           addresses.map(({ address }) => address)
-        );
-
-        if (blocked) {
-          callback(new DestinationBlockedError(blocked), '', 0);
-        } else if (addresses.length === 0) {
-          callback(
-            Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' }),
-            '',
-            0
-          );
-        } else if (options.all) {
-          callback(null, addresses);
-        } else {
-          callback(null, addresses[0].address, addresses[0].family);
-        }
-      },
-      (error) => callback(error, '', 0)
-    );
+        ),
+      }))
+      .then(
+        ({ addresses, blocked }) => {
+          if (blocked) {
+            callback(new DestinationBlockedError(blocked), '', 0);
+          } else if (addresses.length === 0) {
+            callback(
+              Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
+                code: 'ENOTFOUND',
+              }),
+              '',
+              0
+            );
+          } else if (options.all) {
+            callback(null, addresses);
+          } else {
+            callback(null, addresses[0].address, addresses[0].family);
+          }
+        },
+        (error) => callback(error, '', 0)
+      );
   };
 
   const connector = buildConnector({ lookup });

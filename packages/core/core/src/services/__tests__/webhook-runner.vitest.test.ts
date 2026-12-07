@@ -856,6 +856,18 @@ describe('Destination checks', () => {
       expect(received).toEqual([]);
     });
 
+    test('fails the send at once when checking the resolved addresses throws', async () => {
+      const { run } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true });
+
+      // Not a list of addresses, so the check throws. The send used to wait for its timeout.
+      lookup.mockResolvedValueOnce(null as any);
+
+      const startedAt = Date.now();
+      await expect(run('/hook', `hook.test:${port}`)).resolves.toMatchObject({ statusCode: 500 });
+      expect(Date.now() - startedAt).toBeLessThan(2000);
+      expect(received).toEqual([]);
+    });
+
     test('passes the lookup options Node gives, when it asks for a single address', async () => {
       const { run } = setupRunner({ blockPrivateNetworks: true, checkOnSend: true });
       const autoSelectFamily = net.getDefaultAutoSelectFamily();
