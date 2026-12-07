@@ -466,7 +466,13 @@ declare global {
   of the plugin's server declaration, or of a declaration of the plugin it imports, does not
   resolve: the warning names the plugin, each declaration and its missing imports. The contracts
   those modules declare are missing, so their lookups read as `unknown` in the application.
-  `@strapi/sdk-plugin` 6.0.1 emits only the entry declaration; 6.1.1 emits them all.
+- Build a plugin that publishes contracts with `@strapi/sdk-plugin` 6.1.0 or later. 6.0.1 emits
+  only the entry declaration (`dist/server/src/index.d.ts`), not the modules it imports, such as
+  the one that declares the contracts. Consumers then read `unknown` from strict lookups, or `any`
+  with `skipLibCheck: true`, and get TS2307 with `skipLibCheck: false`. The SDK `build` and
+  `strapi-plugin verify` still pass: `verify` checks that export targets exist, not that
+  declarations resolve. To check, pack the plugin and type-check a consumer with
+  `skipLibCheck: false`, or check that `dist` has a `.d.ts` for each module the entry imports.
 - Check implementations against their contracts with a type annotation or `satisfies`.
 - Check the names of the runtime maps (`services`, `controllers`) against the registered names,
   given by `keyof Core.RegisteredFor<Strapi.Registries.PackageServices, 'plugin::x'>`. A plain
