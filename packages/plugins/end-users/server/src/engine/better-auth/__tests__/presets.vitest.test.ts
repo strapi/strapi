@@ -35,6 +35,22 @@ describe('resolvePreset', () => {
     expect(config).not.toHaveProperty('strapiPreset');
   });
 
+  it('keeps every key set beside the preset, which the preset answers as undefined', () => {
+    const config = resolvePreset({
+      pkce: true,
+      strapiPreset: {
+        name: 'okta',
+        options: { clientId: 'id', clientSecret: 's', issuer: 'https://x.okta.com' },
+      },
+      redirectURI: 'https://api.example.com/api/connect/okta/callback',
+      overrideUserInfo: false,
+      providerId: 'okta',
+    }) as Record<string, unknown>;
+
+    expect(config.redirectURI).toBe('https://api.example.com/api/connect/okta/callback');
+    expect(config.pkce).toBe(true);
+  });
+
   it('gives scopes replace the preset defaults', () => {
     expect(
       resolvePreset({

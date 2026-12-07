@@ -31,8 +31,9 @@ const PRESETS: Record<string, (options: never) => object> = {
 
 /**
  * `config` as it is when it names no preset. With one, the preset's config replaces it, except
- * that what `config` sets besides `strapiPreset` (`pkce`, `overrideUserInfo`, `providerId`) stays
- * and wins; the preset's own `providerId` is dropped, the definition's id stands for it.
+ * that every key `config` sets besides `strapiPreset` (`pkce`, `redirectURI`, `overrideUserInfo`,
+ * `providerId`) stays and wins: a preset answers the options it was not given as `undefined`, which
+ * must not wipe them. The preset's own `providerId` is dropped, the definition's id stands for it.
  */
 export const resolvePreset = (config: unknown): unknown => {
   if (typeof config !== 'object' || config === null || !('strapiPreset' in config)) {
@@ -54,8 +55,8 @@ export const resolvePreset = (config: unknown): unknown => {
     unknown
   >;
 
-  return { ...rest, ...preset, ...pick(rest, ['overrideUserInfo', 'providerId']) };
+  return { ...preset, ...definedOnly(rest) };
 };
 
-const pick = (from: Record<string, unknown>, keys: string[]) =>
-  Object.fromEntries(keys.filter((key) => key in from).map((key) => [key, from[key]]));
+const definedOnly = (from: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(from).filter(([, value]) => value !== undefined));
