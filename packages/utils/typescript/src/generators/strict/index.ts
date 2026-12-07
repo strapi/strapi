@@ -1,3 +1,6 @@
+import path from 'node:path';
+
+import { formatGeneratedFile } from '../common/format';
 import type { GeneratorOptions } from '../utils';
 
 const STRICT_OPT_IN = `/*
@@ -122,18 +125,28 @@ declare global {
  * through `@strapi/strapi` keeps the application free of direct dependencies on the plugins, which
  * it cannot resolve under a strict package manager layout.
  *
+ * The file is formatted with the project's Prettier config, as the other strict files are.
+ *
  * The file also declares the application's license scope. Only type generation writes it: a
  * published entry point, `@strapi/strapi/strict-types` included, would apply it to every program
  * that loads it, plugins included. The scope follows the config; a license that disagrees only logs
  * warnings.
  */
 export const generateStrictDefinitions = async (
-  options: Pick<GeneratorOptions, 'strapi' | 'logger'>
+  options: Pick<GeneratorOptions, 'strapi' | 'logger' | 'pwd' | 'appDir'>
 ) => {
   const licensedFeatures = readLicensedFeatures(options.strapi);
   warnOnLicenseMismatch(options.strapi, options.logger, licensedFeatures);
 
+  const appDir = options.appDir ?? process.cwd();
   const output = `${STRICT_OPT_IN}${licenseScope(licensedFeatures)}`;
 
-  return { output, stats: {} };
+  return {
+    output: await formatGeneratedFile(output, {
+      filePath: path.join(options.pwd ?? appDir, 'strict.d.ts'),
+      appDir,
+      logger: options.logger,
+    }),
+    stats: {},
+  };
 };

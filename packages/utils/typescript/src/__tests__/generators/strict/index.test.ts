@@ -1,7 +1,36 @@
+import { execFileSync } from 'node:child_process';
 import * as ts from 'typescript';
 
 import { generateStrictDefinitions } from '../../../generators/strict';
-import { createLogger } from '../../../generators/utils';
+import { createLogger, format } from '../../../generators/utils';
+
+// prettier is ESM-only, and jest cannot run the dynamic import `format` loads it with. The tests
+// below that need the real formatter run it in a child process (`prettierFormat`).
+jest.mock('../../../generators/utils', () => ({
+  ...jest.requireActual('../../../generators/utils'),
+  format: jest.fn(async (content: string) => content),
+}));
+
+const mockFormat = jest.mocked(format);
+
+/**
+ * Formats `content` with the Prettier the generators use, in a child process, with the default
+ * config of `format` (no Prettier config in the project)
+ */
+const prettierFormat = (content: string) =>
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { format } from 'prettier';
+process.stdout.write(
+  await format(process.argv[1], { parser: 'typescript', singleQuote: true, useTabs: false, tabWidth: 2 })
+);`,
+      content,
+    ],
+    { cwd: __dirname, encoding: 'utf8' }
+  );
 
 /**
  * The license that verified at boot, as `strapi.ee` exposes it: `undefined` boots without a license
@@ -36,6 +65,11 @@ const generate = (strapi: ReturnType<typeof strapiWith>) =>
   generateStrictDefinitions({ strapi, logger: silentLogger() });
 
 describe('generateStrictDefinitions', () => {
+  beforeEach(() => {
+    mockFormat.mockReset();
+    mockFormat.mockImplementation(async (content: string) => content);
+  });
+
   test('emits the type-only opt-in to strict server contracts through @strapi/strapi', async () => {
     const { output } = await generate(strapiWith());
 
@@ -169,6 +203,67 @@ describe('generateStrictDefinitions', () => {
       const withLicense = await warningsOf(['sso'], ['audit-logs', 'review-workflows']);
 
       expect(withLicense.output).toBe(fromConfig.output);
+    });
+  });
+
+  describe('formats the file with the project Prettier config, as the other generators do', () => {
+    test('returns the formatted file', async () => {
+      const strapi = strapiWith({ licensedFeatures: ['sso'] });
+      const { output: unformatted } = await generate(strapi);
+      mockFormat.mockImplementation(async (content: string) => `// formatted\n${content}`);
+
+      const { output } = await generate(strapi);
+
+      expect(mockFormat).toHaveBeenLastCalledWith(unformatted);
+      expect(output).toBe(`// formatted\n${unformatted}`);
+    });
+
+    test('writes the file unformatted, with one warning, when formatting throws', async () => {
+      mockFormat.mockRejectedValue(new Error('plugin failed'));
+      const logger = silentLogger();
+      const warn = jest.spyOn(logger, 'warn');
+
+      const { output } = await generateStrictDefinitions({
+        strapi: strapiWith({ licensedFeatures: ['sso'] }, ['sso']),
+        logger,
+        appDir: '/app',
+        pwd: '/app/types/generated',
+      });
+
+      expect(output).toContain("import type {} from '@strapi/strapi/strict-types';");
+      expect(output).toContain('"sso": true;');
+      expect(warn.mock.calls.map((args) => args.join(' '))).toEqual([
+        "Could not format types/generated/strict.d.ts, it is written unformatted: plugin failed. Check the plugins of the project's Prettier config.",
+      ]);
+    });
+
+    // The output Prettier receives, formatted by the real Prettier with the default config
+    const formattedWith = async (licensedFeatures: string[] | undefined) => {
+      const { output } = await generate(
+        strapiWith(licensedFeatures === undefined ? {} : { licensedFeatures })
+      );
+
+      return { output, formatted: prettierFormat(output) };
+    };
+
+    test('formats licensed features as the default config prints them', async () => {
+      const { formatted } = await formattedWith(['sso', 'review-workflows']);
+
+      expect(formatted).toContain(
+        [
+          '      interface LicensedFeatures {',
+          '        sso: true;',
+          "        'review-workflows': true;",
+          '      }',
+        ].join('\n')
+      );
+    });
+
+    // A generation without licensed features was already formatted for the default config
+    test('leaves the file unchanged without licensed features and the default config', async () => {
+      const { output, formatted } = await formattedWith(undefined);
+
+      expect(formatted).toBe(output);
     });
   });
 });
