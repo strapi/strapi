@@ -29,6 +29,7 @@ import { GuidedTourContext } from '../src/components/GuidedTour/Context';
 import { LanguageProvider } from '../src/components/LanguageProvider';
 import { Theme } from '../src/components/Theme';
 import { FormFields } from '../src/core/apis/FormFields';
+import { MainNav } from '../src/core/apis/MainNav';
 import { RBAC } from '../src/core/apis/rbac';
 import { AppInfoProvider } from '../src/features/AppInfo';
 import { AuthProvider, type Permission } from '../src/features/Auth';
@@ -71,6 +72,7 @@ interface ProvidersProps {
   permissions?: Permission[] | ((defaultPermissions: Permission[]) => Permission[] | undefined);
   /** Defaults to returning the initial value, as if no plugin registered a handler */
   runHookWaterfall?: (name: string, initialValue: unknown) => unknown;
+  mainNav?: MainNav;
   formFields?: FormFields;
 }
 
@@ -111,6 +113,7 @@ const Providers = ({
   storeConfig,
   permissions = EMPTY_PERMISSIONS,
   runHookWaterfall = passthroughHookWaterfall,
+  mainNav,
   formFields,
 }: ProvidersProps) => {
   /**
@@ -120,6 +123,11 @@ const Providers = ({
   const queryClientRef = React.useRef<QueryClient | null>(null);
   const storeRef = React.useRef<ReturnType<typeof configureStore> | null>(null);
   const routerRef = React.useRef<ReturnType<typeof createMemoryRouter> | null>(null);
+  const mainNavRef = React.useRef<MainNav | null>(null);
+
+  if (mainNavRef.current === null) {
+    mainNavRef.current = mainNav ?? new MainNav();
+  }
 
   if (queryClientRef.current === null) {
     queryClientRef.current = new QueryClient({
@@ -166,6 +174,7 @@ const Providers = ({
                   register: jest.fn(),
                 } as unknown as React.ComponentProps<typeof StrapiAppProvider>['widgets']
               }
+              unstable_mainNav={mainNavRef.current}
               formFields={formFields ?? new FormFields()}
               customFields={{
                 customFields: {},
@@ -272,7 +281,7 @@ export interface RenderOptions {
   initialEntries?: MemoryRouterProps['initialEntries'];
   providerOptions?: Pick<
     ProvidersProps,
-    'storeConfig' | 'permissions' | 'runHookWaterfall' | 'formFields'
+    'storeConfig' | 'permissions' | 'runHookWaterfall' | 'mainNav' | 'formFields'
   >;
 }
 

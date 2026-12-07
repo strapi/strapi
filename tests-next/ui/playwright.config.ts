@@ -30,7 +30,13 @@ const projects: Project<AppOptions>[] = [
     ? [
         {
           name: 'webkit',
-          use: { ...devices['Desktop Safari'], serverMode: 'develop' as const },
+          // Desktop Safari renders at a device scale factor of 2. CI has no GPU, so WebKit draws
+          // four times the pixels on the CPU: 1 makes the tests about a quarter faster there.
+          use: {
+            ...devices['Desktop Safari'],
+            deviceScaleFactor: 1,
+            serverMode: 'develop' as const,
+          },
         },
       ]
     : []),

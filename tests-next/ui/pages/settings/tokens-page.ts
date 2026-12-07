@@ -61,6 +61,11 @@ export class TokensPage {
       .filter({ has: this.page.getByRole('gridcell', { name, exact: true }) });
   }
 
+  /** The `Edit <name>` link of a token's row, which opens its edit form. */
+  editLink(name: string) {
+    return this.page.getByRole('link', { name: `Edit ${name}`, exact: true });
+  }
+
   /** The cell of a token's name, which opens its edit form when clicked. */
   nameCell(name: string) {
     return this.page.getByRole('gridcell', { name, exact: true });
@@ -112,6 +117,14 @@ export class TokenPage {
 
   async save() {
     await this.page.getByRole('button', { name: 'Save', exact: true }).click();
+  }
+
+  /** Regenerates the token, from the header's `Regenerate` and the confirmation's. */
+  async regenerate() {
+    await this.regenerateButton.click();
+    const dialog = this.page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: 'Regenerate', exact: true }).click();
+    await expect(dialog).toBeHidden();
   }
 
   /** The notice of a new Transfer token: `Make sure to copy this token…`. */

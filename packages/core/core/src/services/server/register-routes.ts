@@ -50,6 +50,26 @@ const registerAdminRoutes = (strapi: Core.Strapi) => {
 };
 
 /**
+ * A plugin router file may export an array of routes: wrap it, so that it is served as an admin
+ * router under the plugin prefix rather than on the root router. Its routes carry their info, as
+ * registration sets it, so that the wrapped router is a router from the start.
+ */
+export const toPluginRouter = (
+  router: Core.Router | Core.RouteInput[],
+  pluginName: string
+): Core.Router => {
+  if (Array.isArray(router) === false) {
+    return router;
+  }
+
+  return {
+    type: 'admin',
+    // Same route objects, mutated in place, in a new array
+    routes: router.map((route) => Object.assign(route, { info: { pluginName } })),
+  };
+};
+
+/**
  * Register plugin routes
  * @param {import('../../').Strapi} strapi
  */
@@ -75,12 +95,8 @@ const registerPluginRoutes = (strapi: Core.Strapi) => {
     } else {
       // Instantiate function-like routers
       // Mutate plugin.routes in-place and make sure router factories are instantiated correctly
-      const routers = _.mapValues(
-        instantiateRouterInputs(plugin.routes, strapi),
-        // A router file may export an array of routes: wrap it, so that it is served as an admin
-        // router under the plugin prefix rather than on the root router
-        (router: Core.Router | Core.Route[]): Core.Router =>
-          Array.isArray(router) ? { type: 'admin', routes: router } : router
+      const routers = _.mapValues(instantiateRouterInputs(plugin.routes, strapi), (router) =>
+        toPluginRouter(router, pluginName)
       );
       plugin.routes = routers;
 

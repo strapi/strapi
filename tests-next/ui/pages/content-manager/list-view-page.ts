@@ -178,4 +178,43 @@ export class ListViewPage {
     await expect(this.selectAll).toBeChecked();
     await twoFrames(this.page);
   }
+
+  /** The row actions menu button of an entry's row. */
+  rowActionsButton(cellText: string): Locator {
+    return this.row(cellText).getByRole('button', { name: 'Row actions' });
+  }
+
+  /** Duplicates an entry from its row actions menu (`Duplicate`). */
+  async duplicate(cellText: string) {
+    await this.rowActionsButton(cellText).click();
+    await this.page.getByRole('menuitem', { name: 'Duplicate' }).click();
+  }
+
+  /**
+   * The dialog `Duplicate` shows when an entry can't be duplicated directly (a unique field): it
+   * lists the fields to change, and its `Create` link opens a pre-filled create view.
+   */
+  get duplicateDialog(): Locator {
+    return this.page.getByRole('dialog', { name: 'Duplicate' });
+  }
+
+  /** A text of the `Duplicate` dialog: its message, or a field to change (`slug`). */
+  duplicateDialogText(text: string | RegExp): Locator {
+    return this.duplicateDialog.getByText(text);
+  }
+
+  /** The `Duplicate` dialog's heading. */
+  get duplicateDialogHeading(): Locator {
+    return this.duplicateDialog.getByRole('heading', { name: 'Duplicate' });
+  }
+
+  /** The `Duplicate` dialog's `Cancel` button. */
+  get duplicateDialogCancel(): Locator {
+    return this.duplicateDialog.getByRole('button', { name: 'Cancel' });
+  }
+
+  /** The `Duplicate` dialog's `Create` link, to the pre-filled create view. */
+  get duplicateDialogCreate(): Locator {
+    return this.duplicateDialog.getByRole('link', { name: 'Create', exact: true });
+  }
 }

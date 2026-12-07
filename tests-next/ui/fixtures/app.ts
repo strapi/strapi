@@ -10,16 +10,19 @@ import {
   getInstanceFeatures,
   requireFeatures,
   resetDatabase,
+  restoreApp,
   restoreDatabase,
   snapshotDatabase,
   startServer,
   writeProbe,
+  type App,
   type InstanceFeatures,
   type Requirements,
   type Server,
   type ServerMode,
 } from '@strapi/tests-shared';
 
+import { prepareAppVariant, variantAppName, type AppVariant } from '../setup/app-variants';
 import { ROLES, loginRoles, storageStatePath, type Role } from './auth';
 
 /**
@@ -46,7 +49,8 @@ export const UI_APP_NAME = 'ui';
  * snapshot and uploads. Named after `parallelIndex`, which stays in [0, workers): a worker
  * restarted after a failure reuses its slot's copy and port.
  */
-export const workerAppName = (parallelIndex: number) => `${UI_APP_NAME}-${parallelIndex}`;
+export const workerAppName = (parallelIndex: number, variant?: AppVariant | null) =>
+  `${variant ? variantAppName(UI_APP_NAME, variant) : UI_APP_NAME}-${parallelIndex}`;
 
 /**
  * When the database goes back to the worker's snapshot (RFC D4):
@@ -65,6 +69,13 @@ export type ResetScope = 'file' | 'test';
 export interface AppOptions {
   /** How the Strapi server runs. Set per Playwright project. */
   serverMode: ServerMode;
+  /**
+   * Run the spec file on another app than the default one (`setup/app-variants.ts`), for example
+   * `test.use({ appVariant: 'legacy-media-library' })`, at the top of the file. A worker option:
+   * Playwright runs the file in a worker of its own, which copies the variant's app, and the
+   * next file without it in a worker on the default app. Default `null`.
+   */
+  appVariant: AppVariant | null;
 }
 
 export interface ResetOptions {
@@ -77,6 +88,15 @@ export interface ResetOptions {
    * others as "did not run". Tag EE-only tests `@ee` so CE runs leave them out.
    */
   requires: Requirements;
+  /**
+   * The tests change the schema: they save in the Content-Type Builder, which writes files under
+   * the app's `src` and restarts the server. `test.use({ changesSchema: true })`, in the file or
+   * a `describe`. At the next reset (`resetScope`) after them, the worker's app goes back to the
+   * template: its `src`, its database file from the snapshot, and its server, started again on
+   * the same port (`restoreApp`). Default `false`: the restart costs about 1.5 s, and only the
+   * tests that ask for it pay it.
+   */
+  changesSchema: boolean;
 }
 
 export interface AuthOptions {
@@ -89,13 +109,16 @@ export interface AuthOptions {
 }
 
 export interface AppWorkerFixtures {
+  /** The app the worker's app is a copy of: the ui app, or the one of `appVariant`. */
+  appTemplate: App;
   /** The Strapi server of this worker, started once per worker. */
   server: Server;
   /**
    * The spec file whose data is in the database, so file scope knows when to reset, and how many
    * restores ran in this worker, so the seeding fixtures know when what they seeded is gone.
+   * `schemaChanged`: a test or hook with `changesSchema` ran since the app was last restored.
    */
-  databaseOwner: { file?: string; restores: number };
+  databaseOwner: { file?: string; restores: number; schemaChanged?: boolean };
   /** Edition, EE features and future flags of the worker's instance. */
   features: InstanceFeatures;
   /** The storage state file of each role, saved by `server` (see fixtures/auth.ts). */
@@ -103,6 +126,8 @@ export interface AppWorkerFixtures {
 }
 
 export interface ResetFixtures {
+  /** Restores the app after a test or hook that changed the schema (`changesSchema`). Automatic. */
+  schemaRestore: void;
   /** Restores the snapshot before a test or hook, following `resetScope`. Automatic. */
   databaseReset: void;
   /** Fails the test, and its hooks, when the instance lacks one of `requires`. Automatic. */
@@ -122,12 +147,23 @@ export const test = base.extend<
   AppOptions & AppWorkerFixtures
 >({
   serverMode: ['develop', { scope: 'worker', option: true }],
+  appVariant: [null, { scope: 'worker', option: true }],
   resetScope: ['file', { option: true }],
   requires: [{}, { option: true }],
+  changesSchema: [false, { option: true }],
   role: ['admin', { option: true }],
 
+  appTemplate: [
+    async ({ appVariant }, use) => {
+      const template = appPaths(UI_APP_NAME);
+      await use(appVariant ? await prepareAppVariant(template, appVariant) : template);
+    },
+    // A variant's first worker builds its admin panel (once per run at most, kept between runs).
+    { scope: 'worker', timeout: 180_000 },
+  ],
+
   server: [
-    async ({ serverMode }, use, workerInfo) => {
+    async ({ serverMode, appVariant, appTemplate }, use, workerInfo) => {
       // playwright.config.ts caps the default; this catches a larger --workers.
       if (workerInfo.config.workers > SUITE_PORT_RANGE) {
         throw new Error(
@@ -136,7 +172,7 @@ export const test = base.extend<
       }
 
       // One app per worker: a server on its own SQLite file, snapshot and uploads.
-      const app = cloneApp(appPaths(UI_APP_NAME), workerAppName(workerInfo.parallelIndex));
+      const app = cloneApp(appTemplate, workerAppName(workerInfo.parallelIndex, appVariant));
       // A worker restarted after a failure must not start on the previous worker's data.
       await resetDatabase(app, SQLITE);
       const server = await startServer(app, {
@@ -210,8 +246,37 @@ export const test = base.extend<
     { auto: 'all-hooks-included' as unknown as true },
   ],
 
+  schemaRestore: [
+    async ({ server, appTemplate, resetScope, changesSchema, databaseOwner }, use, testInfo) => {
+      // At the reset points of databaseReset, which runs after this fixture (it depends on it).
+      const newFile = databaseOwner.file !== testInfo.file;
+      const reset = newFile || (resetScope === 'test' && currentHookType(testInfo) !== 'afterAll');
+      if (databaseOwner.schemaChanged && reset) {
+        await restoreApp(server, appTemplate);
+        databaseOwner.schemaChanged = false;
+      }
+      if (changesSchema && resetScope === 'test' && currentHookType(testInfo) === 'beforeAll') {
+        throw new Error(
+          "changesSchema with resetScope 'test': the schema a beforeAll changes is restored before the first test. Change it in beforeEach or the test, or use the 'file' scope."
+        );
+      }
+      // Before the test or hook runs: one that fails halfway may have changed the schema already.
+      if (changesSchema) {
+        databaseOwner.schemaChanged = true;
+      }
+
+      await use();
+    },
+    // Like databaseReset, also before hooks: a `beforeAll` can change the schema. The restore
+    // stops and boots the server: it gets its own time, out of the next test's timeout.
+    { auto: 'all-hooks-included' as unknown as true, timeout: 60_000 },
+  ],
+
   databaseReset: [
-    async ({ server, resetScope, databaseOwner }, use, testInfo) => {
+    // `schemaRestore` runs first: after a schema change, the restore below needs the template's
+    // tables back. Playwright reads the parameter names, so it can't be renamed to `_`.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    async ({ server, resetScope, databaseOwner, schemaRestore }, use, testInfo) => {
       // Each `--repeat-each` run of a file also starts here as a new file: Playwright runs each
       // repeat index in its own worker, so `databaseOwner` starts empty. Two repeats can't share a
       // worker (the worker loads the tests of one repeat index only). `reset-repeat.ui-test.ts`

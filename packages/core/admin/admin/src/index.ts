@@ -30,6 +30,14 @@ export * from './components/ContentBox';
 export * from './components/SubNav';
 export * from './components/GradientBadge';
 export { SettingsListToolbarSelect as unstable_SettingsListToolbarSelect } from './components/SettingsListToolbarFilters';
+export {
+  MainNavMenu as unstable_MainNavMenu,
+  type MainNavMenuProps as unstable_MainNavMenuProps,
+} from './components/MainNav/NavMenus';
+export {
+  MainNavTint as unstable_MainNavTint,
+  type MainNavTintProps as unstable_MainNavTintProps,
+} from './components/MainNav/MainNav';
 /** @internal */
 export { SettingsListToolbarFilters } from './components/SettingsListToolbarFilters';
 
@@ -121,6 +129,11 @@ export type {
 } from '../../shared/contracts/shared';
 export type { RBACContext, RBACMiddleware } from './core/apis/rbac';
 export type { WidgetWithUID as WidgetType, WidgetArgs } from './core/apis/Widgets';
+export type {
+  MainNavMenuArgs as unstable_MainNavMenuArgs,
+  MainNavMenuComponentProps as unstable_MainNavMenuComponentProps,
+  MainNavTintArgs as unstable_MainNavTintArgs,
+} from './core/apis/MainNav';
 export type {
   FormFieldsArgs as unstable_FormFieldsArgs,
   FormFieldsForm as unstable_FormFieldsForm,

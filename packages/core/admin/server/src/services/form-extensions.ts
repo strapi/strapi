@@ -52,6 +52,20 @@ interface FormInputParam<TSchema extends z.ZodType = z.ZodType> {
 type ResolvedInputParam = Omit<FormInputParam, 'schema'> & { schema?: z.ZodType };
 
 /**
+ * Why a plugin keeps an entity from being changed, or nothing to let core change it. The reason
+ * is shown to the admin user, so write it for them.
+ */
+type ReadOnlyReason = (
+  args: ReadOnlyContext & { entityId: Data.ID }
+) => string | null | undefined | Promise<string | null | undefined>;
+
+/** What core passes for the read-only checks: the form context, per entity instead of one id */
+type ReadOnlyContext = Omit<FormContext, 'entityId'>;
+
+/** The forms whose entities a plugin can make read-only */
+const READ_ONLY_FORMS: ExtensibleForm[] = ['role'];
+
+/**
  * `undo` (create only) removes the entity core just created when an `afterSave` fails, so the
  * request can be sent again: a kept entity would make it fail as a duplicate name or email.
  */
@@ -320,11 +334,119 @@ const formExtensionsService = ({ strapi }: { strapi: Core.Strapi }) => {
     return { data: nextData as TData, save };
   };
 
-  return { unstable_addInputParams: addInputParams, internal_prepare: prepare };
+  const readOnlyReasons = Object.fromEntries(FORMS.map((form) => [form, new Map()])) as Record<
+    ExtensibleForm,
+    Map<string, ReadOnlyReason>
+  >;
+
+  /**
+   * Lets plugins make some entities of a core admin form read-only, with a reason. Keys are plugin
+   * ids. Core shows the reason and refuses changes to those entities.
+   */
+  const addReadOnlyReasons = (form: ExtensibleForm, options: Record<string, ReadOnlyReason>) => {
+    if (!READ_ONLY_FORMS.includes(form)) {
+      throw new Error(
+        `unstable_addReadOnlyReasons: "${form}" entities cannot be read-only. Use one of: ${READ_ONLY_FORMS.join(', ')}`
+      );
+    }
+
+    const entries = Object.entries(options);
+
+    // Checks every reason before adding any, so a bad one leaves nothing half registered
+    for (const [pluginId, getReason] of entries) {
+      if (typeof getReason !== 'function') {
+        throw new Error(
+          `unstable_addReadOnlyReasons: the reason of "${pluginId}" must be a function`
+        );
+      }
+
+      if (readOnlyReasons[form].has(pluginId)) {
+        throw new Error(
+          `unstable_addReadOnlyReasons: a reason of "${pluginId}" has already been added to the ${form} form`
+        );
+      }
+    }
+
+    for (const [pluginId, getReason] of entries) {
+      readOnlyReasons[form].set(pluginId, getReason);
+    }
+  };
+
+  /** The first reason a plugin gives, in the order they were added, or null */
+  const getReadOnlyReason = async (
+    form: ExtensibleForm,
+    entity: { id: Data.ID },
+    { user, ability }: ReadOnlyContext
+  ) => {
+    for (const [pluginId, getReason] of readOnlyReasons[form]) {
+      const reason = await getReason({ user, ability, entityId: entity.id });
+
+      if (reason !== null && reason !== undefined && typeof reason !== 'string') {
+        throw new Error(
+          `unstable_addReadOnlyReasons: the read-only reason of "${pluginId}" must be a string, null or undefined`
+        );
+      }
+
+      // An empty or blank reason gives the user nothing to read: it counts as no reason
+      const trimmedReason = reason?.trim();
+
+      if (trimmedReason) {
+        return trimmedReason;
+      }
+    }
+
+    return null;
+  };
+
+  /**
+   * For core's controllers, not plugins. Adds `readOnly` and `readOnlyReason` to the entities a
+   * plugin makes read-only, and leaves the others as they are.
+   */
+  const markReadOnly = async <TEntity extends { id: Data.ID }>(
+    form: ExtensibleForm,
+    entities: TEntity[],
+    context: ReadOnlyContext
+  ) =>
+    Promise.all(
+      entities.map(async (entity) => {
+        const readOnlyReason = await getReadOnlyReason(form, entity, context);
+
+        return readOnlyReason ? { ...entity, readOnly: true, readOnlyReason } : entity;
+      })
+    );
+
+  /**
+   * For core's controllers, not plugins. Refuses a change to entities a plugin makes read-only,
+   * like core refuses to change the Super Admin role.
+   */
+  const assertNotReadOnly = async (
+    form: ExtensibleForm,
+    entities: Array<{ id: Data.ID }>,
+    context: ReadOnlyContext
+  ) => {
+    for (const entity of entities) {
+      const readOnlyReason = await getReadOnlyReason(form, entity, context);
+
+      if (readOnlyReason) {
+        throw new errors.ApplicationError(readOnlyReason, { readOnly: true });
+      }
+    }
+  };
+
+  return {
+    unstable_addInputParams: addInputParams,
+    unstable_addReadOnlyReasons: addReadOnlyReasons,
+    internal_prepare: prepare,
+    internal_markReadOnly: markReadOnly,
+    internal_assertNotReadOnly: assertNotReadOnly,
+  };
 };
 
-// What plugins use: `internal_prepare` is for core's controllers only
-type FormExtensionsService = Omit<ReturnType<typeof formExtensionsService>, 'internal_prepare'>;
+// What plugins use: the `internal_` methods are for core's controllers only
+type FormExtensionsService = Omit<
+  ReturnType<typeof formExtensionsService>,
+  'internal_prepare' | 'internal_markReadOnly' | 'internal_assertNotReadOnly'
+>;
 
 export default formExtensionsService;
-export type { ExtensibleForm, FormContext, FormExtensionsService, FormInputParam };
+export type { ExtensibleForm, FormContext, FormExtensionsService, FormInputParam, ReadOnlyReason };

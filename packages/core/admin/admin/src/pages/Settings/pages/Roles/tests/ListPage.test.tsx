@@ -1,4 +1,6 @@
+import { within } from '@testing-library/react';
 import { render, screen } from '@tests/utils';
+import { useLocation } from 'react-router-dom';
 
 import {
   DATE_FILTER,
@@ -28,11 +30,94 @@ jest.mock('../../../../../hooks/useAdminRoles', () => ({
   })),
 }));
 
+const defaultUseAdminRoles = jest.mocked(useAdminRoles).getMockImplementation()!;
+
+const LocationProbe = () => <span data-testid="location">{useLocation().pathname}</span>;
+
 describe('<ListPage />', () => {
+  afterEach(() => {
+    jest.mocked(useAdminRoles).mockImplementation(defaultUseAdminRoles);
+  });
+
   it('should show a list of roles', async () => {
     const { findByText } = render(<ListPage />);
 
     expect(await findByText('Super Admin')).toBeInTheDocument();
+  });
+
+  it('offers to view a role a plugin made read-only, and not to edit or delete it', async () => {
+    jest.mocked(useAdminRoles).mockReturnValue({
+      roles: [
+        { id: 2, code: 'editor', name: 'Editor', description: '', usersCount: 0 },
+        {
+          id: 3,
+          code: 'shared',
+          name: 'Shared reviewer',
+          description: '',
+          usersCount: 0,
+          readOnly: true,
+          readOnlyReason: 'Shared roles are edited in the Control center.',
+        },
+      ],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useAdminRoles>);
+
+    render(<ListPage />);
+
+    const editorRow = await screen.findByRole('row', { name: /Editor/ });
+    const sharedRow = screen.getByRole('row', { name: /Shared reviewer/ });
+
+    expect(within(editorRow).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(within(editorRow).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+
+    expect(within(sharedRow).getByRole('button', { name: 'View' })).toBeInTheDocument();
+    expect(within(sharedRow).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(within(sharedRow).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(within(sharedRow).getByRole('button', { name: 'Duplicate' })).toBeInTheDocument();
+  });
+
+  it('opens a role on row click for a user who can update roles but not create them', async () => {
+    jest.mocked(useAdminRoles).mockReturnValue({
+      roles: [
+        { id: 2, code: 'editor', name: 'Editor', description: '', usersCount: 0 },
+        {
+          id: 3,
+          code: 'shared',
+          name: 'Shared reviewer',
+          description: '',
+          usersCount: 0,
+          readOnly: true,
+          readOnlyReason: 'Shared roles are edited in the Control center.',
+        },
+      ],
+      isLoading: false,
+    } as unknown as ReturnType<typeof useAdminRoles>);
+
+    const { user } = render(
+      <>
+        <ListPage />
+        <LocationProbe />
+      </>,
+      {
+        providerOptions: {
+          permissions: (defaults) =>
+            defaults.filter((permission) => permission.action !== 'admin::roles.create'),
+        },
+      }
+    );
+
+    // Each row offers only the actions the user can take: View alone on the read-only role
+    const sharedRow = await screen.findByRole('row', { name: /Shared reviewer/ });
+    expect(within(sharedRow).getByRole('button', { name: 'View' })).toBeInTheDocument();
+
+    await user.click(screen.getByText('Editor'));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/2');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('Shared reviewer'));
+
+    expect(screen.getByTestId('location')).toHaveTextContent('/3');
   });
 });
 
@@ -63,10 +148,16 @@ describe('<ListPage /> | plugin columns and filters', () => {
     });
 
     const cell = await screen.findByText('places of Super Admin');
-    const cells = Array.from(cell.closest('tr')!.querySelectorAll('td'));
-    const headers = Array.from(document.querySelectorAll('thead th'), (th) => th.textContent);
+    const row = screen
+      .getAllByRole('row')
+      .find((tr) => within(tr).queryByText('places of Super Admin'));
+    const cells = within(row!).getAllByRole('gridcell');
+    // The design system's table gives header cells the gridcell role too
+    const headers = within(screen.getAllByRole('row')[0])
+      .getAllByRole('gridcell')
+      .map((th) => th.textContent);
 
-    expect(cells.indexOf(cell.closest('td')!)).toBe(2);
+    expect(cells.findIndex((td) => td.contains(cell))).toBe(2);
     expect(headers.slice(0, 4)).toEqual(['Name', 'Description', 'Available in', 'Users']);
   });
 
