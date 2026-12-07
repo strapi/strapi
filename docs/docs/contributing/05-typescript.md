@@ -274,14 +274,40 @@ object may have no routes, e.g. when an API router file exports `{}`: `routesOf`
 it. Read [The HTTP request path](../architecture/06-http-request-path.md) for when the routes are
 registered.
 
+### The server router
+
+With strict types, `strapi.server` resolves to `Modules.Server.StrictServer`: `router`,
+`listRoutes()`, and the `listRoutes`, `use` and `mount` methods of `server.api(name)` use the
+`@koa/router` 12 types written in `packages/core/types/src/modules/server.ts`
+(`Modules.Server.Router`, `RouterLayer`, `RouterMiddleware`). Router code that does not fit them is
+a type error, such as a value that is not a middleware, or a middleware passed to `use`, `register`
+or `param` that requires a context the router does not provide. A route method (`get`, `post`, ...)
+infers the extra context of its handler, as `@types/koa__router` does, so the same handler compiles
+there. In a middleware of `strapi.server.router` or of `strapi.server.api(name).use`, `ctx.params`
+is `Record<string, string>`. `Modules.Server.Router` and the other `Modules.Server.Router*` types are
+public: `Modules.Server.Router` is the `@koa/router` instance that `strapi.server` serves requests
+with, not `Core.Router`, which is a route configuration that Strapi registers on it. Without strict
+types, `strapi.server` is `Modules.Server.Server`, which keeps the `@types/koa__router` types: an
+application that does not install them gets a router that accepts any value with
+`skipLibCheck: true` (the template default).
+
+With `skipLibCheck: false`, an application that enables TypeScript's `strict` option (or
+`noImplicitAny`) and does not install `@types/koa__router` gets TS7016 ("Could not find a
+declaration file for module '@koa/router'"), with strict types on or off: `modules/server.ts`
+imports `@koa/router` for `Server` and `API`. Read
+[Strapi server](../api/strapi-server.mdx#strapiserverrouter).
+
 ### Request input is not covered by strict types
 
 Strict types check the contracts that code calls, not the request data that it passes. The Koa
 context keeps its types in both modes:
 
-- `ctx.request.body`, `ctx.params` and `ctx.state.user` are `any`. Request data passes every strict
-  contract unchecked: `service.create({ data: ctx.request.body.data })` compiles, while a wrong
-  literal, such as `{ data: { title: 1 } }`, is a type error.
+- `ctx.request.body`, `ctx.params` and `ctx.state.user` are `any`, except `ctx.params` in a
+  middleware of `strapi.server.router` or of `strapi.server.api(name).use` with strict types, which
+  is `Record<string, string>` (read
+  [The server router](#the-server-router)). Request data passes every strict contract unchecked:
+  `service.create({ data: ctx.request.body.data })` compiles, while a wrong literal, such as
+  `{ data: { title: 1 } }`, is a type error.
 - `ctx.query` is the index signature of the `qs` parse result. Passed as is, as in
   `findMany(ctx.query)` or `service.find(await this.sanitizeQuery(ctx))`, it gives the open result
   (see [Document results](#document-results)). A spread, as in
@@ -381,8 +407,8 @@ published declaration is reported as `<error>`.
 
 The check resolves types from the repository's `node_modules`, so it cannot see an `any` that only
 an application gets, from a type package that the repository installs as a development dependency.
-Today that is `strapi.server.router`: an application does not install `@types/koa__router`, so the
-router's type is unresolved and accepts any value.
+With strict types, `strapi.server` no longer reads one: its router types are written in
+`@strapi/types` (read [The server router](#the-server-router)).
 
 It fails with one line per difference:
 
@@ -1014,8 +1040,8 @@ declare global {
 - `@strapi/types` registers the names `@strapi/core` adds, and `ai.admin` and
   `audit-logs-lifecycle`, which `@strapi/admin` adds and other packages read
   (`packages/core/types/src/core/container.ts`). A name a `strapi.*` getter reads has the getter's
-  type, the strict view included: `eventHub`, `coreStore`, `hooks`, `db` and `admin`. The core
-  registries, such as `content-types`, `services` and `modules`, are registered as `@internal`:
+  type, the strict view included: `server`, `eventHub`, `coreStore`, `hooks`, `db` and `admin`. The
+  core registries, such as `content-types`, `services` and `modules`, are registered as `@internal`:
   read them through their getters. `@strapi/admin` registers its EE `audit-logs` service in its own types.
 - A name added only under a license or a config, such as `audit-logs-lifecycle`, is registered with
   its value, not `| undefined`: `get` throws when the name was not added. Check `strapi.has(name)`

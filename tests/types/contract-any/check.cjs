@@ -21,10 +21,10 @@
  * `Core.IsStrict` gate prints as its strict-off side, `any`. Only a scan of `dist` sees it.
  *
  * The program resolves third-party types from the repository's `node_modules`. A type package that
- * the repository installs as a development dependency resolves here, but not in an application.
- * Today that is the router's type package (`@types/koa__router`): in an application,
- * `strapi.server.router` (and the `listRoutes` and `use` members of the server API) is an
- * unresolved type that accepts any value. This check cannot see it.
+ * the repository installs as a development dependency resolves here, but not in an application,
+ * so this check cannot see the `any` an application gets from it. With strict types,
+ * `strapi.server` no longer reads one: its router types are written in `@strapi/types`
+ * (`Modules.Server.StrictServer`), not taken from `@types/koa__router`.
  *
  * usage: node tests/types/contract-any/check.cjs [--update] [--print] [--list <file>]
  *   default   compare with the list, exit 1 on a difference
