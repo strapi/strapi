@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import type { DevelopOptions } from '../develop';
 
 const mockCompile = jest.fn();
@@ -300,5 +304,57 @@ describe('develop worker', () => {
     expect(strapiInstance.start).toHaveBeenCalledTimes(1);
     expect(mockWatch).toHaveBeenCalledTimes(1);
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  test('cleans the dist dir before it compiles', async () => {
+    // What the cleanup keeps and removes is tested in core/__tests__/clean-dist.test.ts
+    const distDir = await fs.mkdtemp(path.join(os.tmpdir(), 'strapi-develop-dist-'));
+
+    try {
+      await fs.mkdir(path.join(distDir, 'build'));
+      await fs.writeFile(path.join(distDir, 'stale.js'), '');
+
+      let distContentAtCompile: string[] = [];
+      mockCompile.mockImplementation(async () => {
+        distContentAtCompile = await fs.readdir(distDir);
+      });
+
+      // One spinner per call, to read the cleanup line on its own
+      const spinners: Array<{ initialText: string; text: string; succeed: jest.Mock }> = [];
+      const logger = {
+        ...createLogger(),
+        spinner(initialText: string) {
+          const spinner = {
+            initialText,
+            text: initialText,
+            isSpinning: false,
+            start: () => spinner,
+            succeed: jest.fn(),
+            fail: jest.fn(),
+          };
+          spinners.push(spinner);
+          return spinner;
+        },
+      };
+
+      await develop({
+        cwd: '/app',
+        logger,
+        tsconfig: { config: { options: { outDir: distDir } }, path: '/app' },
+        watchAdmin: false,
+        buildAdmin: false,
+      } as unknown as DevelopOptions);
+
+      expect(mockCompile).toHaveBeenCalledTimes(1);
+      expect(distContentAtCompile).toEqual(['build']);
+
+      const cleanupSpinner = spinners.find(
+        (spinner) => spinner.initialText === `Cleaning dist dir ${distDir}`
+      );
+      expect(cleanupSpinner?.text).toMatch(/^Cleaning dist dir \(\d+ms\)$/);
+      expect(cleanupSpinner?.succeed).toHaveBeenCalledTimes(1);
+    } finally {
+      await fs.rm(distDir, { recursive: true, force: true });
+    }
   });
 });

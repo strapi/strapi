@@ -156,13 +156,21 @@ test.describe('Media Library - Journey 2: Organize my library', () => {
       // count the files — names with an extension — not every row.
       const fileRows = (names: string[]) => names.filter((name) => name.includes('.'));
 
+      // Scrolls the way a user does — again, until the list grows. One wheel event is not
+      // enough on CI WebKit: it scrolls smoothly, and the sticky header compacting under
+      // the scroll cuts that animation short, a few pixels before the load-more sentinel.
+      const scrollUntilMoreThan = (rowCount: number) =>
+        expect
+          .poll(async () => {
+            await page.mouse.wheel(0, 20_000);
+            return (await assets.tableRowNames()).length;
+          })
+          .toBeGreaterThan(rowCount);
+
       const initialRows = await assets.tableRowNames();
       expect(fileRows(initialRows).length).toBeLessThanOrEqual(20);
 
-      await page.mouse.wheel(0, 20_000);
-      await expect
-        .poll(async () => (await assets.tableRowNames()).length)
-        .toBeGreaterThan(initialRows.length);
+      await scrollUntilMoreThan(initialRows.length);
 
       // A tall enough viewport auto-loads the next page with no manual scroll at
       // all — the load-more sentinel is already on-screen when the list renders.
@@ -193,8 +201,7 @@ test.describe('Media Library - Journey 2: Organize my library', () => {
         .poll(async () => fileRows(await assets.tableRowNames()).length)
         .toBeLessThanOrEqual(20);
       // ...and scrolling still loads the next one.
-      await page.mouse.wheel(0, 20_000);
-      await expect.poll(async () => (await assets.tableRowNames()).length).toBeGreaterThan(20);
+      await scrollUntilMoreThan(20);
     });
 
     await test.step('I delete a folder', async () => {
