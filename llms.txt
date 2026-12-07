@@ -59,6 +59,7 @@ This file contains links to documentation sections following the llmstxt.org sta
 - [usePersistentState](https://contributor.strapi.io/packages/core/admin/hooks/use-persistent-state): API reference for the usePersistentState hook in Strapi
 - [@strapi/admin](https://contributor.strapi.io/packages/core/admin): React admin panel and its server part: admin users, roles, RBAC, tokens, admin authentication and admin routes.
 - [List columns and filters](https://contributor.strapi.io/packages/core/admin/list-extensions): The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, and to the Media Library.
+- [Main navigation extensions](https://contributor.strapi.io/packages/core/admin/main-nav): How a plugin adds a menu at the bottom of the main navigation and tints it.
 - [Introduction](https://contributor.strapi.io/packages/core/admin/permissions/intro): Introduction to admin panel permission system and access control.
 - [How Permissions Work](https://contributor.strapi.io/packages/core/admin/permissions/how-they-work): Explanation of how permissions are evaluated and enforced in admin.
 - [Fetching Permissions](https://contributor.strapi.io/packages/core/admin/permissions/frontend/fetching-permissions): Guide to fetching and retrieving user permissions in frontend.
