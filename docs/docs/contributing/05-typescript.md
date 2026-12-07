@@ -293,6 +293,19 @@ Parse or validate request input before passing it on, and sanitize it: with stri
 request input will come through opt-in helpers in a later release. Strict contracts are beta, and a
 minor release can tighten them.
 
+### Database queries are not covered by strict types
+
+Known gap: `strapi.db.query(uid)` keeps its types in both modes. It takes any `string` as `uid`, and
+its inputs (`where`, `filters`, `select`, `populate`, `orderBy`, `data`) and results (`findOne`,
+`findMany`, `findWithCount`, `create`, …) are `any`. A wrong attribute name or a misspelled uid
+compiles, and the rows it returns pass every strict contract unchecked.
+
+Read and write content with the Document Service (`strapi.documents(uid)`), which strict types
+check (see [Document results](#document-results) and
+[Document write inputs](#document-write-inputs)). Code that must use `strapi.db.query` types its
+results itself, as package contracts do (see [Service contracts](#service-contracts)). Typing the
+query engine is a design of its own, out of the scope of strict types.
+
 ## Strict mode in the monorepo
 
 Strapi's server packages type-check in strict mode. The shared `tsconfig/server.json` preset
@@ -441,6 +454,13 @@ declare global {
   returns through `this`, annotate the method's return type. The factories type `this` from a type
   parameter that TypeScript does not infer (`TThis`, see
   `Core.CoreAPI.Controller.FactoryConfig`). Do not pass it.
+- Known gap: a service's `ServiceContract` export and `satisfies Core.ServiceFactory<uid>` check
+  the factory's result, but they do not type `this`. In a strict `createCoreService` method whose
+  returned value reads `this`, a value that another custom method returns through `this` stays
+  `unknown`, even when the service exports its contract. The error shows where the value is used,
+  not where it comes from: `const cart = await this.openCartOf(userId)` compiles, and
+  `cart.documentId` fails with `'cart' is of type 'unknown'` (TS18046). Annotate the return type of
+  the method that makes the call, e.g. `addItem(id: number): Promise<Cart>`.
 - In an application, type generation registers the `ServiceContract` or `ControllerContract` type
   that a service or controller module exports. Check the module's factory against its own UID only
   with that export: without it, the registered type is inferred from the factory itself, so type
