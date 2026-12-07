@@ -187,6 +187,11 @@ const EditPage = () => {
 
   const isFormDisabled = !isRoleLoading && role.code === SUPER_ADMIN_CODE;
 
+  // Without the role, the form and its plugin fields would act as if they created one
+  if (!isRoleLoading && !roles[0]) {
+    return <Page.Error />;
+  }
+
   if (isLoadingPermissionsLayout || isRoleLoading || isLoadingPermissions || !permissionsLayout) {
     return <Page.Loading />;
   }

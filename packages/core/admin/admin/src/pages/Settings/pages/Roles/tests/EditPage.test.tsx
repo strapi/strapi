@@ -72,6 +72,27 @@ describe('Roles | EditPage', () => {
     await waitFor(() => expect(getEmailSettingsCheckbox()).toBeEnabled());
   });
 
+  it('shows an error page instead of the form when the role cannot be loaded', async () => {
+    server.use(
+      http.get('/admin/roles/1', () =>
+        HttpResponse.json(
+          { data: null, error: { status: 404, name: 'NotFoundError', message: 'role.notFound' } },
+          { status: 404 }
+        )
+      )
+    );
+
+    teamsFieldMounted.mockClear();
+    renderEditPage('strapi-editor', createTeamsFormFields('role'));
+
+    expect(
+      await screen.findByText('Whoops! Something went wrong. Please, try again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+    // A plugin field never mounts without the role it edits
+    expect(teamsFieldMounted).not.toHaveBeenCalled();
+  });
+
   describe('saving', () => {
     const CEILING_ERROR_MESSAGE =
       "Some permissions could not be saved because you don't have them yourself.";
