@@ -430,7 +430,12 @@ export const createSingleUnpublishHandler =
     const sanitizedQuery = await permissionChecker.sanitizedQuery.unpublish({ locale });
     const { locale: resolvedLocale } = await getDocumentLocaleAndStatus({ locale }, uid);
 
-    const unpublishFindQuery: McpDocumentQuery = { ...sanitizedQuery, locale: resolvedLocale };
+    // Can not unpublish a document that is not published
+    const unpublishFindQuery: McpDocumentQuery = {
+      ...sanitizedQuery,
+      locale: resolvedLocale,
+      status: 'published',
+    };
     const document = await getService('document-manager')
       .findMany(unpublishFindQuery as McpFindManyParams, typedUid)
       .then((docs: any[]) => docs[0]);

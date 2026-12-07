@@ -2689,6 +2689,23 @@ describe('single-type handler: unpublish', () => {
     expect(mockDocumentManager.findMany).toHaveBeenCalledTimes(1);
     expect(result.isError).toBeUndefined();
   });
+
+  it('looks up the published version, so a never published single type is not found', async () => {
+    mockDocumentManager.findMany.mockResolvedValueOnce([]);
+    const strapi = makeStrapiWithDb();
+    const handler = unpublishTool.createHandler(strapi, context);
+
+    await expect(
+      handler({ args: { discardDraft: true, locale: 'en' }, extra: mockExtra })
+    ).rejects.toThrow('Document not found');
+
+    expect(mockDocumentManager.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ locale: 'en', status: 'published' }),
+      uid
+    );
+    expect(mockDocumentManager.discardDraft).not.toHaveBeenCalled();
+    expect(mockDocumentManager.unpublish).not.toHaveBeenCalled();
+  });
 });
 
 describe('single-type handler: discard_draft', () => {

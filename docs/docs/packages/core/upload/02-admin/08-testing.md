@@ -1,13 +1,10 @@
 ---
 title: Testing
-description: 'Unit and end-to-end tests of the Media Library admin: helpers, msw handlers, the two e2e suites, and what jsdom cannot catch.'
+description: 'Unit and end-to-end tests of the Media Library admin: helpers, msw handlers, the e2e tests of both libraries, and what jsdom cannot catch.'
 tags:
   - frontend
   - testing
   - e2e
-status: draft
-review_notes:
-  - The local e2e commands in "Run the suites locally" were checked against the runner source but not run. Run them, then remove this note and the status.
 ---
 
 # Testing
@@ -47,49 +44,47 @@ Check positional changes in a real browser, and cover them with an e2e test.
 
 ## End-to-end tests
 
-The specs are in [`tests/e2e/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests/e2e/tests/media-library). The specs of the legacy Media Library are in its `legacy/` folder.
+The e2e tests of both libraries are in the ui suite, which runs them on Chromium and WebKit:
 
-Each spec gates its suite on the `E2E_MEDIA_LIBRARY` variable:
+| Library               | Where                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Current Media Library | [`tests-next/ui/tests/media-library/`](https://github.com/strapi/strapi/tree/develop/tests-next/ui/tests/media-library)               |
+| Legacy Media Library  | [`tests-next/ui/tests/media-library/legacy/`](https://github.com/strapi/strapi/tree/develop/tests-next/ui/tests/media-library/legacy) |
 
-```ts
-describeOnCondition(process.env.E2E_MEDIA_LIBRARY === 'current')('Asset details', () => {
-  // ...
-});
-```
+### The current Media Library (ui suite)
 
-Legacy specs check for `'legacy'` instead. Two checks enforce the gate:
-
-- Without `E2E_MEDIA_LIBRARY`, the runner does not start the `media-library` domain at all, and prints why. This keeps both suites out of the shared e2e matrix.
-- `tests/utils/__tests__/e2e-domains.test.ts` fails when a spec of the domain lacks the gate, or has a `test(` or `test.describe(` block at the top level.
-
-CI runs the suites in two jobs of [`.github/workflows/tests.yml`](https://github.com/strapi/strapi/blob/develop/.github/workflows/tests.yml). Both set `runEE: false` (Community Edition), `domains: media-library` and `jestOptions: '--project=chromium'`.
-
-| Job                        | Other inputs                                                 | Runs                                          |
-| -------------------------- | ------------------------------------------------------------ | --------------------------------------------- |
-| `e2e_media_library`        | `useLegacyMediaLibrary: false`, `mediaLibrarySuite: current` | The current Media Library specs               |
-| `e2e_media_library_legacy` | `useLegacyMediaLibrary: true`, `mediaLibrarySuite: legacy`   | The legacy specs, on the legacy Media Library |
-
-`useLegacyMediaLibrary` becomes the `USE_LEGACY_MEDIA_LIBRARY` variable, which `tests/app-template/config/features.js` reads. The admin UI gets the flag when it is built, not when the server starts. `yarn test:e2e` rebuilds the admin on every run, so the variable takes effect. If you run Playwright again against an existing test app, it keeps the UI of the last build.
-
-Both jobs run on Chromium only. The comment on the jobs in `tests.yml` gives the reason: the upload helper `uploadFilesWithDragAndDrop` in `AssetsPage.ts` builds a `DataTransfer` to drop files, which the suite cannot use on WebKit. The helpers that move items by drag and drop use `page.mouse` and do not need it.
-
-### Run the suites locally
-
-See the [e2e setup](../../../../contributing/03-testing/e2e/00-setup.md) for the runner. Use `yarn test:e2e:ce` to match CI: plain `yarn test:e2e` switches to the Enterprise Edition when `STRAPI_LICENSE` is set. Local runs use Chromium unless you pass `--project`.
+The new Media Library is the default UI, so the specs need no flag. They follow the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md): most start from the base seed (`test.use({ seedPlan: BASE_SEED, resetScope: 'test' })`), whose nine media files include `ted_lasso_profile.jpeg` (5616 × 3744, used by the crop tests). `empty-state.ui-test.ts` uses no seed: the empty database is an empty library. The files the tests upload are in `tests-next/ui/fixtures/uploads/` (`UPLOADS` from the fixtures). The `test-image*.jpg` files are 1 × 1 PNGs with a `.jpg` name.
 
 ```bash
-# Current Media Library
-E2E_MEDIA_LIBRARY=current yarn test:e2e:ce --domains=media-library -- asset-details.spec.ts
-
-# Legacy Media Library
-USE_LEGACY_MEDIA_LIBRARY=true E2E_MEDIA_LIBRARY=legacy yarn test:e2e:ce --domains=media-library
+cd tests-next/ui
+npx playwright test tests/media-library
+TESTS_WEBKIT=true npx playwright test tests/media-library --project=webkit
 ```
 
-Remove any `test.only` before you push.
+The page objects are in `tests-next/ui/pages/`:
 
-### Page objects
+- `media-library/assets-page.ts` (`AssetsPage`): the Media Library page. `item(name)` is a card in grid view or a row in table view, by its exact name. `createFolder` waits until the list shows the folder.
+- `media-library/asset-details-drawer.ts` (`AssetDetailsDrawer`): the drawer and its crop editor. The drawer is named after its asset once loaded, so `root` is the dialog that holds the "File info" heading. The header close button and the dismiss button of the drawer's own alert are both named "Close", so `close()` presses Escape. The "File info" details have no role: `detail(label)` reads them from the drawer's text.
+- `media-library/upload-progress-dialog.ts` (`UploadProgressDialog`): uploads report there, not in a notification.
+- `content-manager/media-field.ts` (`MediaField`, `BlocksField`): a media or Blocks field of the edit view. No role groups a field's label with its controls, so these find the field root structurally (`editViewField`).
 
-- [`page-objects/AssetsPage.ts`](https://github.com/strapi/strapi/blob/develop/tests/e2e/tests/media-library/page-objects/AssetsPage.ts) covers the Media Library page. `page-objects/MediaField.ts` covers the `media` field. Add helpers there instead of writing selectors in specs.
-- `assetsPage.assetDetailsDrawer` is the dialog that contains the "File info" heading. Start drawer queries from it.
-- The close button in the drawer header and the close button of an in-drawer alert both have the accessible name "Close". Once an alert is visible, `getByRole('button', { name: 'Close' })` matches two elements and fails in strict mode, even inside the drawer locator. Use `closeAssetDetailsDrawer()`: it keeps only the button that has a `data-state` attribute, which the close button of the alert does not have.
-- Start waiting for the file chooser before the click that opens it. `replaceAssetFromDrawer` calls `page.waitForEvent('filechooser')` first, then clicks, then awaits the promise. If you wait after the click, the event can fire before the listener exists.
+Drag-and-drop uploads (`uploadWithDragAndDrop`, `MediaField.dropFiles`) dispatch drag events with a `DataTransfer` built in the page. This works in Chromium and in Playwright's WebKit. Start waiting for the file chooser before the click that opens it (`page.waitForEvent('filechooser')`, then the click): the event can fire before a later listener exists.
+
+Copy-link steps need clipboard access: the files that use it grant it with `test.use({ permissions })`.
+
+### The legacy Media Library
+
+The legacy specs are in the ui suite too, in `tests-next/ui/tests/media-library/legacy/`. The admin reads `useLegacyMediaLibrary` when it is built, so these files ask for an app whose admin was built with the flag, the `legacy-media-library` app variant:
+
+```ts
+test.use({ appVariant: 'legacy-media-library' });
+```
+
+Playwright runs them in workers of their own, on a copy of that app. See "Tests that need another app" in the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md). Their page objects are in `tests-next/ui/pages/media-library/legacy-media-library.ts` (`LegacyAssetsPage`, `LegacyUploadDialog`, `LegacyMediaField`).
+
+```bash
+cd tests-next/ui
+npx playwright test tests/media-library/legacy
+```
+
+`tests/e2e/tests/admin/page-objects/AssetsPage.ts` stays only for `tests/e2e/tests/admin/home.spec.ts`, which uploads a file through it.
