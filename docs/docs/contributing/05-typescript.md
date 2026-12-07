@@ -436,6 +436,11 @@ declare global {
   turns strict types on for every application that loads it. Only applications with strict types
   on are warned
   ([typescript-utils](../packages/utils/typescript/index.md)).
+- Publish every declaration the server entry imports. Type generation warns when a relative import
+  of the plugin's server declaration, or of a declaration of the plugin it imports, does not
+  resolve: the warning names the plugin, each declaration and its missing imports. The contracts
+  those modules declare are missing, so their lookups read as `unknown` in the application.
+  `@strapi/sdk-plugin` 6.0.1 emits only the entry declaration; 6.1.1 emits them all.
 - Check implementations against their contracts with a type annotation or `satisfies`.
 - Check the names of the runtime maps (`services`, `controllers`) against the registered names,
   given by `keyof Core.RegisteredFor<Strapi.Registries.PackageServices, 'plugin::x'>`. A plain
