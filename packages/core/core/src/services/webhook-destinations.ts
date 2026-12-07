@@ -74,7 +74,11 @@ export const parseDestinationChecks = (config: unknown = {}): DestinationChecks 
     throw new Error(`Unknown option ${CONFIG_KEY}.${unknownKey}`);
   }
 
-  const checks = { ...DEFAULT_DESTINATION_CHECKS, ...config };
+  // An option set to undefined, such as env.bool() of an unset variable, keeps its default
+  const setOptions = Object.fromEntries(
+    Object.entries(config).filter(([, value]) => value !== undefined)
+  );
+  const checks = { ...DEFAULT_DESTINATION_CHECKS, ...setOptions };
 
   [...Object.values(BLOCK_OPTIONS), 'checkOnSend' as const].forEach((key) => {
     if (typeof checks[key] !== 'boolean') {

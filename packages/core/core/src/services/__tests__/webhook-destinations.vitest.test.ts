@@ -56,6 +56,16 @@ describe('parseDestinationChecks', () => {
     });
   });
 
+  test('keeps the default of an option set to undefined, as env.bool() gives when unset', () => {
+    expect(
+      parseDestinationChecks({
+        blockLoopback: undefined,
+        checkOnSend: undefined,
+        redirects: undefined,
+      })
+    ).toEqual(DEFAULT_DESTINATION_CHECKS);
+  });
+
   test('rejects unknown options, so that a typo does not leave a check off', () => {
     expect(() => parseDestinationChecks({ privateNetwork: true })).toThrow(
       'Unknown option server.webhooks.destinationChecks.privateNetwork'
