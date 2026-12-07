@@ -72,6 +72,8 @@ Only PRs that went through this pipeline are auto-closed. Activity-based stale P
 
 ## Workflows
 
+`community-label.yml` and the label job of `community-pr-lifecycle.yml` run on `workflow_run`, not `pull_request_target`. `pr-event.yml` records each PR event as an artifact, and `.github/actions/read-pr-event` checks it against the PR before a job acts on it.
+
 **`community-label.yml`** — has two jobs:
 
 - `label`: fires when a PR is **opened** targeting the default branch. Automatically adds the `community` label if the author is not an org member/owner/contributor (bots are skipped).

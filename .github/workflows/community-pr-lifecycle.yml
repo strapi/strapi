@@ -1,12 +1,15 @@
 # SECURITY (read before editing):
 # Both jobs checkout the BASE branch only — PR head code is never executed.
 # run: steps only use env vars — no ${{ }} interpolation of user-controlled data.
+# The label job runs on `workflow_run` after pr-event.yml records the event. Read the PR number
+# only from .github/actions/read-pr-event, never from the `workflow_run` payload or the artifact.
 
 name: Community PR Lifecycle
 
 on:
-  pull_request_target:
-    types: [labeled]
+  workflow_run:
+    workflows: ['PR event']
+    types: [completed]
   schedule:
     - cron: '0 10 * * *' # Daily at 10am UTC
   workflow_dispatch:
@@ -29,38 +32,46 @@ jobs:
   waiting-on-author:
     name: Sync "waiting on author" to Linear
     runs-on: ubuntu-latest
-    if: |
-      github.event_name == 'pull_request_target' &&
-      github.event.label.name == 'waiting on author'
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && startsWith(github.event.workflow_run.display_title, 'labeled/waiting on author (')
     permissions:
+      actions: read
       contents: read
       pull-requests: write
 
     steps:
-      - name: Verify run context
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" != "pull_request_target" ]; then
-            echo "::error::Expected pull_request_target, got $EVENT_NAME"
-            exit 1
-          fi
-          echo "Running from base branch; PR head code is never executed."
-
       - name: Checkout base branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Read the PR event
+        id: event
+        uses: ./.github/actions/read-pr-event
+        with:
+          actions: labeled
+          label: waiting on author
 
       - name: Load Linear config
+        if: steps.event.outputs.ok == 'true'
         run: grep -v '^#' .github/scripts/.env | grep -v '^$' >> "$GITHUB_ENV"
 
       - name: Install and build scripts
+        if: steps.event.outputs.ok == 'true'
         run: cd .github/scripts && npm install && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
 
       - name: Sync to Linear and comment
+        if: steps.event.outputs.ok == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           LINEAR_CMS_TEAM_ID: ${{ secrets.LINEAR_CMS_TEAM_ID }}
+          PR_NUMBER: ${{ steps.event.outputs.pr-number }}
+          PR_AUTHOR: ${{ steps.event.outputs.author-login }}
+          PR_LABELS: ${{ steps.event.outputs.labels }}
         with:
           script: |
             const { syncWaitingOnAuthor } = require('./.github/scripts/dist/community-pr-lifecycle.cjs')

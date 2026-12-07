@@ -1,28 +1,46 @@
 name: Needs QA Checklist
 
 # Generates a PR-specific QA checklist when the needs-qa label is added.
+# It runs on `workflow_run` after pr-event.yml records the event. Read the PR number only from
+# .github/actions/read-pr-event, never from the `workflow_run` payload or the artifact.
 on:
-  pull_request_target:
-    types: [labeled]
+  workflow_run:
+    workflows: ['PR event']
+    types: [completed]
+
+permissions: {}
 
 jobs:
   generate-checklist:
-    if: ${{ github.event.label.name == 'needs-qa' }}
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && startsWith(github.event.workflow_run.display_title, 'labeled/needs-qa (')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       pull-requests: write
 
     steps:
-      - name: Checkout repository
+      - name: Checkout base branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # SECURITY: always checkout the base branch, never the PR head.
+          ref: ${{ github.event.repository.default_branch }}
           # The checklist reads the PR through `gh`, so the latest commit is enough. Full history
           # fetches every branch and tag, which has taken up to 7.6 of the job's 10 minutes.
           fetch-depth: 1
 
+      - name: Read the PR event
+        id: event
+        uses: ./.github/actions/read-pr-event
+        with:
+          actions: labeled
+          label: needs-qa
+
       - name: Generate QA checklist
+        if: steps.event.outputs.ok == 'true'
         uses: anthropics/claude-code-action@fa2b2666b747000bf42767d1f332065b375e3c8f # v1.0.214
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,7 +49,7 @@ jobs:
           anthropic_api_key: ${{ secrets.PR_QA_ANTHROPIC_API_KEY }}
           prompt: |
             REPO: ${{ github.repository }}
-            PR NUMBER: ${{ github.event.pull_request.number }}
+            PR NUMBER: ${{ steps.event.outputs.pr-number }}
 
             Generate a focused QA checklist for this pull request.
 

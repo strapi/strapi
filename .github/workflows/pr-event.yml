@@ -1,0 +1,49 @@
+# SECURITY (read before editing):
+# This workflow runs on `pull_request`, so for a fork PR it runs the fork's copy of this file,
+# without secrets and with a read-only token. It only records the event as an artifact.
+# The workflows that act on the event run on `workflow_run` from the default branch, and they
+# trust nothing in the artifact: .github/actions/read-pr-event checks it against the PR itself.
+#
+# It replaces `pull_request_target`. Workflows that use it:
+#   - invalidate-qa-done.yml      synchronize (only when the PR has `qa-done`)
+#   - needs-qa-checklist.yml      labeled `needs-qa`
+#   - community-label.yml         opened, labeled `community`
+#   - community-pr-lifecycle.yml  labeled `waiting on author`
+# When you add a workflow that uses this one, add its event to the `if` below.
+
+name: PR event
+
+# The handlers read the run name to skip events they do not handle without starting a runner.
+# Keep the format `<action>/<label> (PR #<number>)`.
+run-name: '${{ github.event.action }}/${{ github.event.label.name }} (PR #${{ github.event.number }})'
+
+on:
+  pull_request:
+    types: [opened, labeled, synchronize]
+
+permissions: {}
+
+jobs:
+  record:
+    if: >-
+      github.event.action == 'opened'
+      || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'qa-done'))
+      || (github.event.action == 'labeled' && contains(fromJSON('["needs-qa", "community", "waiting on author"]'), github.event.label.name))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write the event
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+        run: |
+          jq -n --argjson number "$PR_NUMBER" --arg action "$ACTION" --arg label "$LABEL" \
+            '{number: $number, action: $action, label: $label}' > event.json
+          cat event.json
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pr-event
+          path: event.json
+          retention-days: 3

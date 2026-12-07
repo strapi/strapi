@@ -1,0 +1,145 @@
+name: Read PR event
+description: >-
+  Reads the event that .github/workflows/pr-event.yml recorded, from a `workflow_run` run, and
+  checks it against the PR. A fork PR can write anything in the artifact, so this action uses only
+  the PR number from it, and only after it makes sure that the PR comes from the branch of the
+  recorded run. Every other output comes from the GitHub API.
+  The job needs `actions: read` and `pull-requests: read`.
+
+inputs:
+  actions:
+    description: Space-separated event actions that the caller handles, such as `opened labeled`.
+    required: true
+  label:
+    description: For a `labeled` event, the label that the caller handles.
+    required: false
+    default: ''
+
+outputs:
+  ok:
+    description: '`true` when the event is valid and the caller handles it. Otherwise `false`, and the other outputs are empty.'
+    value: ${{ steps.read.outputs.ok }}
+  action:
+    description: The event action, one of `inputs.actions`.
+    value: ${{ steps.read.outputs.action }}
+  pr-number:
+    description: The PR number.
+    value: ${{ steps.read.outputs.pr-number }}
+  base-ref:
+    description: The branch that the PR targets now.
+    value: ${{ steps.read.outputs.base-ref }}
+  author-login:
+    description: The login of the PR author.
+    value: ${{ steps.read.outputs.author-login }}
+  author-association:
+    description: The association of the PR author with the repository, such as `MEMBER`.
+    value: ${{ steps.read.outputs.author-association }}
+  labels:
+    description: The labels that the PR has now, as a JSON array of names.
+    value: ${{ steps.read.outputs.labels }}
+
+runs:
+  using: composite
+  steps:
+    - name: Read and check the event
+      id: read
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        ALLOWED_ACTIONS: ${{ inputs.actions }}
+        WANTED_LABEL: ${{ inputs.label }}
+      with:
+        script: |
+          const fs = require('fs');
+          const path = require('path');
+
+          core.setOutput('ok', 'false');
+          const skip = (reason) => core.notice(`Skipped: ${reason}`);
+
+          const run = context.payload.workflow_run;
+          if (context.eventName !== 'workflow_run' || !run) {
+            throw new Error(`Expected a workflow_run event, got ${context.eventName}`);
+          }
+          if (run.event !== 'pull_request' || run.conclusion !== 'success') {
+            return skip(`run ${run.id} is a ${run.event} run with conclusion ${run.conclusion}`);
+          }
+
+          const { owner, repo } = context.repo;
+          const { data: { artifacts } } = await github.rest.actions.listWorkflowRunArtifacts({
+            owner,
+            repo,
+            run_id: run.id,
+            name: 'pr-event',
+          });
+          if (artifacts.length !== 1) {
+            return skip(`run ${run.id} recorded no event`);
+          }
+          if (artifacts[0].size_in_bytes > 10_000) {
+            return skip(`the event artifact of run ${run.id} is too large`);
+          }
+
+          const dir = path.join(process.env.RUNNER_TEMP, 'pr-event');
+          fs.mkdirSync(dir, { recursive: true });
+          const { data: zip } = await github.rest.actions.downloadArtifact({
+            owner,
+            repo,
+            artifact_id: artifacts[0].id,
+            archive_format: 'zip',
+          });
+          const zipPath = path.join(dir, 'event.zip');
+          fs.writeFileSync(zipPath, Buffer.from(zip));
+          await exec.exec('unzip', ['-o', '-q', zipPath, 'event.json', '-d', dir]);
+
+          let event;
+          try {
+            event = JSON.parse(fs.readFileSync(path.join(dir, 'event.json'), 'utf8'));
+          } catch (error) {
+            return skip(`the event of run ${run.id} is not valid JSON`);
+          }
+
+          const allowedActions = process.env.ALLOWED_ACTIONS.split(/\s+/).filter(Boolean);
+          const wantedLabel = process.env.WANTED_LABEL;
+          if (!Number.isSafeInteger(event.number) || event.number <= 0) {
+            return skip('the event has no valid PR number');
+          }
+          if (!allowedActions.includes(event.action)) {
+            return skip(`this workflow does not handle "${event.action}"`);
+          }
+          if (event.action === 'labeled' && event.label !== wantedLabel) {
+            return skip(`this workflow does not handle the label "${event.label}"`);
+          }
+
+          let pr;
+          try {
+            ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: event.number }));
+          } catch (error) {
+            if (error.status === 404) return skip(`PR #${event.number} does not exist`);
+            throw error;
+          }
+
+          // The artifact comes from the run of one branch. It may only act on the PR of that branch.
+          if (
+            pr.head.repo?.full_name !== run.head_repository?.full_name ||
+            pr.head.ref !== run.head_branch
+          ) {
+            core.warning(
+              `Run ${run.id} (${run.head_repository?.full_name}:${run.head_branch}) recorded PR #${pr.number}, which comes from another branch`
+            );
+            return skip('the event names a PR of another branch');
+          }
+          if (pr.state !== 'open') {
+            return skip(`PR #${pr.number} is ${pr.state}`);
+          }
+
+          const labels = pr.labels.map((label) => label.name);
+          if (event.action === 'labeled' && !labels.includes(wantedLabel)) {
+            return skip(`PR #${pr.number} no longer has the label "${wantedLabel}"`);
+          }
+
+          core.info(`PR #${pr.number}: ${event.action} ${event.action === 'labeled' ? wantedLabel : ''}`);
+          core.setOutput('ok', 'true');
+          core.setOutput('action', event.action);
+          core.setOutput('pr-number', String(pr.number));
+          core.setOutput('base-ref', pr.base.ref);
+          core.setOutput('author-login', pr.user.login);
+          core.setOutput('author-association', pr.author_association);
+          core.setOutput('labels', JSON.stringify(labels));

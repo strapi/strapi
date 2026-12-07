@@ -116,17 +116,19 @@ async function getLabelAddedAt(
 /**
  * Triggered when "waiting on author" label is added to a PR.
  * Syncs the Linear ticket to "Waiting on Author" and posts a comment.
+ *
+ * Reads the PR from PR_NUMBER, PR_AUTHOR and PR_LABELS (a JSON array of names), which
+ * .github/actions/read-pr-event checks against the PR.
  */
 export async function syncWaitingOnAuthor({ github, context, core }: ScriptArgs): Promise<void> {
-  const pr = context.payload.pull_request as {
-    number: number;
-    labels: Array<{ name: string }>;
-    user: { login: string };
-  };
-  const prNumber = pr.number;
-  const labels = pr.labels.map((l) => l.name);
-  const login = pr.user.login;
+  const prNumber = Number(process.env.PR_NUMBER);
+  const login = process.env.PR_AUTHOR ?? '';
+  const labels = JSON.parse(process.env.PR_LABELS ?? '[]') as string[];
   const { owner, repo } = context.repo;
+
+  if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !login) {
+    throw new Error('PR_NUMBER and PR_AUTHOR must be set');
+  }
 
   const apiKey = process.env.LINEAR_API_KEY;
   const teamId = process.env.LINEAR_CMS_TEAM_ID;
