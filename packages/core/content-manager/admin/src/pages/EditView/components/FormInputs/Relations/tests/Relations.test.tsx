@@ -228,6 +228,93 @@ describe('Relations', () => {
     expect(screen.queryByText('internal-null-key')).not.toBeInTheDocument();
   });
 
+  describe('freshly connected relation', () => {
+    const connectedItem = {
+      id: 7,
+      documentId: 'category-doc',
+      locale: null,
+      name: 'Category label',
+      label: 'Category label',
+      status: 'published',
+      __temp_key__: 'a0',
+      href: '../collection-types/api::category.category/category-doc?',
+      apiData: { id: 7, documentId: 'category-doc', isTemporary: true },
+    };
+
+    /**
+     * Registered first so it wins over the shared fixture's document handler. The init override
+     * can't: `beforeEach` re-registers the fixture handlers afterwards, and the target schema is
+     * already in the fixture, so the hidden case is asserted here instead.
+     */
+    const mockTargetDocument = (hidden: boolean) => {
+      let fetchedWhileHidden = false;
+
+      server.use(
+        http.get('/content-manager/init', () =>
+          HttpResponse.json({
+            data: {
+              components: mockData.contentManager.components,
+              contentTypes: [
+                ...mockData.contentManager.contentTypes,
+                {
+                  uid: 'api::category.category',
+                  isDisplayed: !hidden,
+                  apiID: 'category',
+                  kind: 'collectionType',
+                  info: { displayName: 'Category' },
+                  options: {},
+                  attributes: {},
+                },
+              ],
+            },
+          })
+        ),
+        http.get('/content-manager/collection-types/:model/:id', ({ params }) => {
+          if (hidden && params.model === 'api::category.category') {
+            fetchedWhileHidden = true;
+          }
+
+          return HttpResponse.json({
+            data: { id: 7, documentId: 'category-doc', name: 'Fetched label', status: 'published' },
+            meta: { availableLocales: [], availableStatus: [] },
+          });
+        })
+      );
+
+      return () => fetchedWhileHidden;
+    };
+
+    it('refetches the target document to refresh its label', async () => {
+      mockTargetDocument(false);
+
+      render({
+        initialValues: { relations: { connect: [connectedItem], disconnect: [] } },
+      });
+
+      expect(await screen.findByRole('button', { name: 'Fetched label' })).toBeInTheDocument();
+    });
+
+    it('renders the label of a hidden relation target as plain text', async () => {
+      const wasFetchedWhileHidden = mockTargetDocument(true);
+
+      render({
+        initialValues: { relations: { connect: [connectedItem], disconnect: [] } },
+      });
+
+      // the schema resolves after the first render, so wait for the label to settle as plain text
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Category label' })).not.toBeInTheDocument()
+      );
+
+      const label = screen.getByText('Category label');
+      // no button, link or menu: nothing to open, since the target has no edit view
+      expect(label.closest('button, a')).toBeNull();
+      // the label stays the one the relation carries; the target document is not fetched
+      expect(screen.queryByText('Fetched label')).not.toBeInTheDocument();
+      expect(wasFetchedWhileHidden()).toBe(false);
+    });
+  });
+
   it('should be disabled when the prop is passed', async () => {
     render({ disabled: true });
 
