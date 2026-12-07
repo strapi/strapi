@@ -5,6 +5,8 @@ import { action } from '../ts/generate-types';
 const mockGenerate = jest.fn();
 
 jest.mock('@strapi/typescript-utils', () => ({
+  // No dist dir: the dist dir cleanup is skipped (it is tested in generate-types-clean-dist.test.ts)
+  resolveOutDir: jest.fn().mockResolvedValue(undefined),
   generators: { generate: (...args: unknown[]) => mockGenerate(...args) },
 }));
 
