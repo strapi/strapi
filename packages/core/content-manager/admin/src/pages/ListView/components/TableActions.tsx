@@ -160,7 +160,9 @@ const OpenInNewTabAction: DocumentActionComponent = ({ documentId }) => {
     }),
     position: 'table-row',
     onClick: () => {
-      window.open(href, '_blank', 'noopener,noreferrer');
+      // Without `noopener`, the new tab gets a copy of this tab's `sessionStorage`, where plugins
+      // keep the tab's own state. `href` is always an admin page of this origin.
+      window.open(href, '_blank');
     },
   };
 };

@@ -12,6 +12,7 @@ import {
 import { prefixFileUrlWithBackendUrl } from '../utils/urls';
 
 import { adminApi } from './api';
+import { authService } from './auth';
 
 import type { Dispatch } from '../core/store/configure';
 import type { AnyAction, ThunkDispatch } from '@reduxjs/toolkit';
@@ -140,6 +141,9 @@ const admin = adminApi
     overrideExisting: false,
   });
 
+type AdminApiState = Parameters<ReturnType<typeof admin.endpoints.init.select>>[0];
+type AdminThunkDispatch = ThunkDispatch<AdminApiState, unknown, AnyAction>;
+
 /**
  * Clear data cached for the previous admin while retaining `/admin/init`.
  *
@@ -148,9 +152,6 @@ const admin = adminApi
  * redirect away before the registration flow reaches `/usecase`.
  */
 const resetAdminApiState = (dispatch: Dispatch): void => {
-  type InitState = Parameters<ReturnType<typeof admin.endpoints.init.select>>[0];
-  type AdminThunkDispatch = ThunkDispatch<InitState, unknown, AnyAction>;
-
   (dispatch as AdminThunkDispatch)((thunkDispatch, getState) => {
     const init = admin.endpoints.init.select()(getState()).data;
 
@@ -160,6 +161,61 @@ const resetAdminApiState = (dispatch: Dispatch): void => {
       thunkDispatch(admin.util.upsertQueryData('init', undefined, init));
     }
   });
+};
+
+type AuthApiState = Parameters<ReturnType<typeof authService.endpoints.getMe.select>>[0];
+type AuthThunkDispatch = ThunkDispatch<AuthApiState, unknown, AnyAction>;
+
+const REFETCH = { subscribe: false, forceRefetch: true } as const;
+
+/**
+ * Clear the data cached for the admin's current context, such as a plugin's space, without the
+ * loading screen. The queries the admin layout waits on (init, information, the current user and
+ * their permissions) keep their last value while they refetch; every other query starts again.
+ * The user stays the same: when it changes, use `resetAdminApiState`.
+ */
+const clearAdminApiCache = (dispatch: Dispatch): void => {
+  const adminDispatch = dispatch as AdminThunkDispatch;
+  const authDispatch = dispatch as AuthThunkDispatch;
+
+  const adminState = adminDispatch((_, getState) => getState());
+  const authState = authDispatch((_, getState) => getState());
+  const init = admin.endpoints.init.select()(adminState).data;
+  const information = admin.endpoints.information.select()(adminState).data;
+  const user = authService.endpoints.getMe.select()(authState).data;
+  const permissions = authService.endpoints.getMyPermissions.select()(authState).data;
+
+  dispatch(adminApi.util.resetApiState());
+
+  /**
+   * Restore each value, then refetch it once the restore has landed. The restore creates the
+   * cache entry: an unsubscribed refetch started before it would have no entry, and its answer
+   * would be dropped. Until the restore lands (a few microtasks), mounted hooks keep their last
+   * value. If a refetch fails, the query keeps the restored value and gets the error.
+   */
+  if (init) {
+    void adminDispatch(admin.util.upsertQueryData('init', undefined, init)).then(() =>
+      adminDispatch(admin.endpoints.init.initiate(undefined, REFETCH))
+    );
+  }
+
+  if (information) {
+    void adminDispatch(admin.util.upsertQueryData('information', undefined, information)).then(() =>
+      adminDispatch(admin.endpoints.information.initiate(undefined, REFETCH))
+    );
+  }
+
+  if (user) {
+    void authDispatch(authService.util.upsertQueryData('getMe', undefined, user)).then(() =>
+      authDispatch(authService.endpoints.getMe.initiate(undefined, REFETCH))
+    );
+  }
+
+  if (permissions) {
+    void authDispatch(
+      authService.util.upsertQueryData('getMyPermissions', undefined, permissions)
+    ).then(() => authDispatch(authService.endpoints.getMyPermissions.initiate(undefined, REFETCH)));
+  }
 };
 
 const {
@@ -187,6 +243,7 @@ export {
   useGetGuidedTourMetaQuery,
   useLazyGetDebugDumpQuery,
   resetAdminApiState,
+  clearAdminApiCache,
 };
 
 export type { ConfigurationLogo };

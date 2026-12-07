@@ -1,6 +1,6 @@
 ---
 title: Request headers
-description: 'How a plugin adds headers to the requests the admin sends to the Strapi server, and what happens when a provider fails.'
+description: 'How a plugin adds headers to the requests the admin sends to the Strapi server, what happens when a provider fails, and how to clear the cached data when the context changes.'
 tags:
   - frontend
   - public-api
@@ -49,6 +49,37 @@ A value that is `undefined` or `null` only skips the entry of that provider. If 
 A call reads the providers once, when it starts. The retry after a 401 sends the same values as the first attempt. Without this, a write sent while the tab worked in one space could be replayed in another space if the tab switched while the token refreshed. `uploadFileViaXHR` also reads the providers once and reuses them for its retry.
 
 A new Media Library drop reads the providers once, when the user drops the files. All files of the drop and all retries of these files send the same values, also when the tab switches space while the drop uploads. If the read fails, every file of the drop shows an upload error and no file is sent. A retry then reads the providers again, once for the whole drop, and all later retries of the drop send these values. In a media field, when the failed row is no longer in the upload store, Retry starts a new drop with the same file, so it reads the providers again. `uploadFileViaXHR` reads the providers itself only when its caller does not give it the headers. The legacy Media Library (`useLegacyMediaLibrary`) does not give them, so it reads the providers once per file.
+
+## When the context changes
+
+When the tab switches to another context, for example another space, the data that the admin cached for the old one must go, without a page reload. Call the function that `unstable_useClearAdminCache()` returns, from `@strapi/admin/strapi-admin`, right after the provider starts returning the new value. Code: [`admin/src/hooks/useClearAdminCache.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useClearAdminCache.ts) and `clearAdminApiCache` in [`admin/src/services/admin.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/services/admin.ts).
+
+```tsx
+const clearAdminCache = unstable_useClearAdminCache();
+
+const onSpaceChange = (space: string) => {
+  sessionStorage.setItem('my-plugin:space', space);
+  clearAdminCache();
+};
+```
+
+The function:
+
+- Resets the RTK Query `adminApi` cache, as `adminApi.util.resetApiState()` does, so every query starts again and an answer to a request sent before the call is dropped.
+- Keeps the last value of `init`, `information`, the current user and their permissions while they refetch, so the admin does not show its loading screen and the page stays mounted. `adminApi.util.resetApiState()` alone drops them, and the admin layout unmounts the page until they come back.
+- Resets the react-query cache, which the legacy Media Library, the Users & Permissions plugin and the Email plugin use: its queries on screen refetch and the others lose their data.
+
+Limits:
+
+- The user stays the same. Until the new permissions come back, the admin checks the previous ones; the server still checks each request. When the user changes, the admin resets everything itself and shows its loading screen.
+- If one of the kept queries fails to refetch (for example a 403 in the new context), it keeps its previous value and gets the error: the plugin handles that case.
+- The reset also drops the state of mutations in flight, so a Save button can turn active again before its request ends. Call the function when no save is pending.
+- The Content Manager shows its own loading screen until it has the content types of the new context, and then mounts its page again. Its side menu never shows the old links (`adminApi.util.resetApiState()` also resets them).
+- Data that a plugin keeps outside these two caches, in its own state or store, is the plugin's to clear.
+
+### A new tab keeps the tab's context
+
+A plugin can keep the context of a tab in `sessionStorage`, which each tab has its own copy of. The browser copies it only to a tab opened with an opener. The Content Manager opens these admin links in a new tab with an opener: "Open in new tab" in the list view, a relation opened in a new tab, and Edit in the bulk publish dialog. They always point to admin pages of the same origin. In Chrome, only a plain click copies it: a tab opened with a Ctrl or Cmd click or a middle click, even on these links, or from the address bar, starts without a copy. So the plugin needs a fallback, for example the last context chosen in any tab.
 
 ## When a provider fails
 

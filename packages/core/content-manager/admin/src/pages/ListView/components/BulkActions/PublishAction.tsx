@@ -355,6 +355,8 @@ const SelectedEntriesTableContent = ({
                     defaultMessage: 'Edit',
                   })}
                   target="_blank"
+                  // The new tab gets a copy of this tab's `sessionStorage`, as from the list view
+                  rel="opener"
                   marginLeft="auto"
                   variant="ghost"
                 >

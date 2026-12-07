@@ -290,4 +290,14 @@ describe('Bulk publish modal | INJECT_COLUMN_IN_BULK_PUBLISH_TABLE', () => {
     expect(selected).toHaveLength(1);
     expect(selected[0]).toBe(LIST_ROWS[0]);
   });
+
+  it('opens an entry to edit in a new tab that gets a copy of this tab sessionStorage', async () => {
+    setup();
+
+    await screen.findByText('Article A');
+
+    const editLink = within(getRow('Article A')).getByRole('link', { name: 'Edit' });
+    expect(editLink).toHaveAttribute('target', '_blank');
+    expect(editLink).toHaveAttribute('rel', 'opener');
+  });
 });

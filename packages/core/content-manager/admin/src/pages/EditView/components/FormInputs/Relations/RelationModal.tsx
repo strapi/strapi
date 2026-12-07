@@ -860,7 +860,8 @@ const RelationModalTrigger = ({
 
   if (relationOpenMode === 'newTab') {
     return (
-      <StyledRelationLink to={fullPageUrl} target="_blank" rel="noopener noreferrer">
+      // `opener`: the new tab gets a copy of this tab's `sessionStorage`, as from the list view
+      <StyledRelationLink to={fullPageUrl} target="_blank" rel="opener">
         {children}
       </StyledRelationLink>
     );
