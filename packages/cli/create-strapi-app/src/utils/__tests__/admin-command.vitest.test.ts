@@ -160,16 +160,17 @@ describe('parseAdminOptions', () => {
     expect(result.ok === false && result.error).toContain('at least 8 characters');
   });
 
-  // Only one line break is removed, here and in the child. `Secret1\n` is the 8-character value
-  // that both check and that the child stores. Removing a line break here and another in the
-  // child would check `Secret1\n` here, then fail on `Secret1` after the install.
-  it.each(['Secret1\n\n', 'Secret1\r\n\r\n'])(
-    'removes only one final line break from %j',
+  // Only one line break is removed, here and in the child. What is left must not hold a line
+  // break or another control character: the login form cannot send one, so the admin could not
+  // log in. `Secret12\r` is what `$(cat file)` keeps from a file with CRLF line endings.
+  it.each(['Secret1\n\n', 'Secret1\r\n\r\n', 'Secret12\r', 'Secret\t12'])(
+    'rejects the password %j, which keeps a control character',
     (adminPassword) => {
-      expect(parseAdminOptions({ adminEmail: 'dev@example.com', adminPassword }, noEnv)).toEqual({
-        ok: true,
-        admin: { email: 'dev@example.com', password: adminPassword, firstname: 'Admin' },
-      });
+      const result = parseAdminOptions({ adminEmail: 'dev@example.com', adminPassword }, noEnv);
+
+      expect(result.ok === false && result.error).toBe(
+        'The admin password must not contain line breaks or other control characters'
+      );
     }
   );
 });

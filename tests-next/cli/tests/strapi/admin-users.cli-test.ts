@@ -95,13 +95,19 @@ describe('admin user commands', () => {
         expect(await findAdminUser(email)).toMatchObject({ Active: 'true' });
       });
 
-      // Only one line break is removed: create-strapi-app checks `Secret1\n` (8 characters) and
-      // sends the password as given, so this command must accept the same value.
-      it('removes only one final line break', async () => {
-        const result = await createFromStdin('stdin.twolf@strapi.io', 'Secret1\n\n');
+      // Only one line break is removed. A second one, or the `\r` that a CRLF file keeps without
+      // its `\n`, stays in the password, and the login form cannot send it: both must fail.
+      it.each([
+        ['Secret1\n\n', 'stdin.twolf@strapi.io'],
+        ['Secret12\r', 'stdin.cr@strapi.io'],
+      ])('rejects %j, which keeps a control character', async (input, email) => {
+        const result = await createFromStdin(email, input);
 
-        expect(result.code, result.output).toBe(0);
-        expect(await findAdminUser('stdin.twolf@strapi.io')).toMatchObject({ Active: 'true' });
+        expect(result.code, result.output).toBe(1);
+        expect(result.output).toContain(
+          'Password must not contain line breaks or other control characters'
+        );
+        expect(await findAdminUser(email)).toBeUndefined();
       });
 
       it('fails on an empty stdin', async () => {

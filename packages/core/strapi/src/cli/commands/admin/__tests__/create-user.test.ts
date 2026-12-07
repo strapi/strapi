@@ -107,6 +107,31 @@ describe('admin:create command', () => {
       }
     );
 
+    // One line break is removed. A second one, or a `\r` without its `\n`, stays in the password,
+    // and the login form cannot send it.
+    test.each(['stdinPassword123\n\n', 'stdinPassword123\r'])(
+      'rejects %j, which keeps a control character',
+      async (input) => {
+        setStdin(input);
+
+        const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+          throw new Error('exit');
+        });
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await expect(createAdminCommand({ ...user, passwordStdin: true })).rejects.toThrow('exit');
+
+        expect(consoleError).toHaveBeenCalledWith(
+          'Password must not contain line breaks or other control characters'
+        );
+        expect(mockExit).toHaveBeenCalledWith(1);
+        expect(create).not.toHaveBeenCalled();
+
+        mockExit.mockRestore();
+        consoleError.mockRestore();
+      }
+    );
+
     test('rejects an empty stdin', async () => {
       setStdin('');
 

@@ -30,6 +30,12 @@ const getPasswordError = (password: string) => {
   if (!/[a-z]/.test(password)) return 'must contain at least one lowercase character';
   if (!/[A-Z]/.test(password)) return 'must contain at least one uppercase character';
   if (!/\d/.test(password)) return 'must contain at least one number';
+  // The login form cannot send a line break or another control character, so an admin created
+  // with one could not log in. `Secret1\r` from a CRLF file and a second line break end up here.
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(password)) {
+    return 'must not contain line breaks or other control characters';
+  }
   return null;
 };
 

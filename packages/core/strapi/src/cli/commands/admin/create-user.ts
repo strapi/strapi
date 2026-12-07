@@ -32,7 +32,18 @@ const passwordValidator = yup
   .test('number', 'Password must contain at least one number', (value) => {
     if (!value) return true;
     return /\d/.test(value);
-  });
+  })
+  // The login form cannot send a line break or another control character, so an admin created
+  // with one could not log in, for example with `Secret12\r` read from a CRLF file on stdin.
+  .test(
+    'control-characters',
+    'Password must not contain line breaks or other control characters',
+    (value) => {
+      if (!value) return true;
+      // eslint-disable-next-line no-control-regex
+      return !/[\u0000-\u001f\u007f]/.test(value);
+    }
+  );
 
 const adminCreateSchema = yup.object().shape({
   email: emailValidator,
