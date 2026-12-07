@@ -278,6 +278,23 @@ describe('Auth controller - sessions', () => {
       expect(originApi.invalidateRefreshToken).not.toHaveBeenCalled();
     });
 
+    test('Clears the provider sign-in session', async () => {
+      const ctx = createLogoutContext({
+        session: {
+          grant: {
+            provider: 'github',
+            issuedAt: Date.now(),
+            response: { access_token: 'provider-token' },
+          },
+        },
+      });
+
+      await controller.logout(ctx);
+
+      expect(ctx.session.grant).toEqual({});
+      expect(ctx.send).toHaveBeenCalledWith({ ok: true });
+    });
+
     test('Resolves the current session from the refresh token when needed', async () => {
       originApi.validateRefreshToken.mockResolvedValue({
         isValid: true,
