@@ -23,11 +23,7 @@ const renderAdmin = async (
     throw new Error('[@strapi/admin]: Could not find the root element to mount the admin app');
   }
 
-  /**
-   * The Content Manager opens some admin pages in a new tab with an opener, so the new tab gets a
-   * copy of this tab's `sessionStorage`. The copy is made when the tab opens: drop the handle on the
-   * tab that opened it, so a page this tab later navigates to cannot change that tab's location.
-   */
+  // A tab opened with an opener keeps its sessionStorage copy but needs no handle on that tab
   window.opener = null;
 
   const browserStrapi = await createBrowserStrapi(features);

@@ -39,8 +39,7 @@ describe('OpenInNewTabAction', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open in new tab' }));
 
-    // No `noopener` (or `noreferrer`, which implies it): the browser only copies sessionStorage
-    // to a tab opened with an opener
+    // `noreferrer` would imply `noopener` too
     expect(open).toHaveBeenCalledWith(expect.stringContaining('doc-a'), '_blank');
     open.mockRestore();
   });

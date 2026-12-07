@@ -153,10 +153,7 @@ interface KeptQueries {
   >['data'];
 }
 
-/**
- * The values the last call restores, until its restore has landed. A second call in that time
- * finds the queries reset and empty, so it keeps these instead.
- */
+// A second call before the first restore lands finds the queries empty: it reuses these
 let pendingRestore: { kept: KeptQueries } | null = null;
 
 /**
@@ -170,7 +167,7 @@ const resetAdminApiState = (dispatch: Dispatch): void => {
   (dispatch as AdminThunkDispatch)((thunkDispatch, getState) => {
     const init = admin.endpoints.init.select()(getState()).data;
 
-    // The values `clearAdminApiCache` is restoring belong to the previous user
+    // Pending restores belong to the previous user
     pendingRestore = null;
     thunkDispatch(adminApi.util.resetApiState());
 
@@ -185,12 +182,7 @@ type AuthThunkDispatch = ThunkDispatch<AuthApiState, unknown, AnyAction>;
 
 const REFETCH = { subscribe: false, forceRefetch: true } as const;
 
-/**
- * Clear the data cached for the admin's current context, such as a plugin's space, without the
- * loading screen. The queries the admin layout waits on (init, information, the current user and
- * their permissions) keep their last value while they refetch; every other query starts again.
- * The user stays the same: when it changes, use `resetAdminApiState`.
- */
+// For the same user only: on a user change, use `resetAdminApiState`
 const clearAdminApiCache = (dispatch: Dispatch): void => {
   const adminDispatch = dispatch as AdminThunkDispatch;
   const authDispatch = dispatch as AuthThunkDispatch;
@@ -210,12 +202,7 @@ const clearAdminApiCache = (dispatch: Dispatch): void => {
 
   dispatch(adminApi.util.resetApiState());
 
-  /**
-   * Restore each value, then refetch it once the restore has landed. The restore creates the
-   * cache entry: an unsubscribed refetch started before it would have no entry, and its answer
-   * would be dropped. Until the restore lands (a few microtasks), mounted hooks keep their last
-   * value. If a refetch fails, the query keeps the restored value and gets the error.
-   */
+  // Refetch only once the upsert has created the entry, or RTK drops the unsubscribed answer
   const upserts: Array<PromiseLike<unknown>> = [];
   const restoreThenRefetch = (upsert: PromiseLike<unknown>, refetch: () => unknown) => {
     upserts.push(upsert);

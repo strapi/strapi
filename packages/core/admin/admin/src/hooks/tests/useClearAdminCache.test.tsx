@@ -17,7 +17,6 @@ import { unstable_addRequestHeaders } from '../../utils/getFetchClient';
 import { useClearAdminCache } from '../useClearAdminCache';
 import { useMenu } from '../useMenu';
 
-/** Counts the requests per path and keeps their headers, until `afterEach` stops it */
 let stopRecording: () => void = () => {};
 const recordRequests = () => {
   const requests: Array<{ path: string; headers: Headers }> = [];
@@ -33,7 +32,6 @@ const recordRequests = () => {
   };
 };
 
-/** Each answer of the project settings names the space it was asked for */
 let space = 'old';
 let removeSpaceHeader: () => void;
 
@@ -47,7 +45,6 @@ beforeEach(() => {
     http.get('/admin/project-settings', ({ request }) =>
       HttpResponse.json({ menuLogo: { name: `logo of ${request.headers.get('x-space')}` } })
     ),
-    // The kept queries answer per space too, to check that their new values land
     http.get('/admin/users/me', ({ request }) =>
       HttpResponse.json({
         data: { id: 1, firstname: `user of ${request.headers.get('x-space')}`, roles: [] },
@@ -73,7 +70,6 @@ afterEach(() => {
   removeSpaceHeader();
 });
 
-/** What `AuthenticatedLayout` waits on before it shows a page, recorded on every render */
 const layoutLoading: boolean[] = [];
 
 const Page = ({
@@ -81,7 +77,6 @@ const Page = ({
   calls = 1,
 }: {
   showLateReader?: boolean;
-  /** How many times the switch calls the function in a row, as two listeners would */
   calls?: number;
 }) => {
   const clearAdminCache = useClearAdminCache();
@@ -127,7 +122,6 @@ const Page = ({
   );
 };
 
-/** A component that mounts while the kept queries refetch */
 const LateReader = () => {
   const information = useInformationQuery();
 
@@ -152,7 +146,6 @@ describe('useClearAdminCache', () => {
 
     expect(await screen.findByText('logo of new')).toBeInTheDocument();
     expect(await screen.findByText('react-query of new')).toBeInTheDocument();
-    // Also through the refetch of the kept queries
     expect(await screen.findByText('Permissions: read in new')).toBeInTheDocument();
     expect(layoutLoading.slice(loadedAt)).not.toContain(true);
     expect(screen.queryByText('Layout loading')).not.toBeInTheDocument();
@@ -239,7 +232,6 @@ describe('useClearAdminCache', () => {
 
     await user.click(button);
 
-    // The user is loaded again, as after any user change
     await waitFor(() => expect(layoutLoading.slice(loadedAt)).toContain(true));
   });
 
