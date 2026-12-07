@@ -274,6 +274,7 @@
   "containers.edit.tabs.published": "발행됨",
   "containers.edit.panels.default.title": "항목",
   "containers.edit.panels.default.more-actions": "더 많은 문서 작업",
+  "containers.edit.single-type.not-created": "이 항목은 아직 생성되지 않았습니다.",
   "containers.edit.title.new": "항목 생성",
   "containers.edit.header.more-actions": "추가 작업",
   "containers.edit.information.last-published.label": "발행됨",

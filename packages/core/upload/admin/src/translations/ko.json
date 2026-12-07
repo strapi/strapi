@@ -466,5 +466,9 @@
   "settings.section.csv.label": "CSV",
   "settings.section.xls.label": "XLS",
   "settings.section.zip.label": "ZIP",
-  "form.input.placeholder.file-alt": "대체 텍스트를 입력하세요"
+  "form.input.placeholder.file-alt": "대체 텍스트를 입력하세요",
+  "list.read-only": "읽기 전용",
+  "list.read-only-folder.upload": "이 폴더는 읽기 전용이므로 업로드할 수 없습니다.",
+  "asset-details.read-only": "이 파일은 읽기 전용입니다.",
+  "dnd.read-only-target": "이 폴더는 읽기 전용이므로 항목을 이 폴더로 이동할 수 없습니다."
 }
