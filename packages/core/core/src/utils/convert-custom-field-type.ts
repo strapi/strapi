@@ -3,7 +3,8 @@ import type { Core } from '@strapi/types';
 /**
  * The Strapi apps whose custom field attributes are converted: at the end of the register phase,
  * `convertCustomFieldType` replaced each `type: 'customField'` with the type of its registered
- * custom field. From then on, a newly registered custom field is not used for this start.
+ * custom field. From then on, a newly registered custom field is not applied to the attributes that
+ * were already converted.
  *
  * `strapi.isLoaded` cannot tell: it stays `false` until the end of the bootstrap phase.
  */
@@ -41,6 +42,6 @@ export const convertCustomFieldType = (strapi: Core.Strapi) => {
     }
   }
 
-  // Custom fields registered from now on are not used for this start
+  // Custom fields registered from now on are not applied to the attributes converted above
   appsWithConvertedCustomFieldTypes.add(strapi);
 };
