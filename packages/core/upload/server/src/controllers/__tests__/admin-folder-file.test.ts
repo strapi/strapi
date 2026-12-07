@@ -46,7 +46,7 @@ const joinTable = (name: string) => ({
 describe('Admin Folder File Controller - moveMany', () => {
   const moves = [{ kind: 'file', id: 1, name: 'a.png', from: null, to: null }];
   let trx: { get: jest.Mock; commit: jest.Mock; rollback: jest.Mock };
-  let getConnection: jest.Mock;
+  let drizzle: jest.Mock;
   let ctx: any;
 
   beforeEach(() => {
@@ -57,7 +57,7 @@ describe('Admin Folder File Controller - moveMany', () => {
     jest.mocked(emitMediaMoves).mockResolvedValue(undefined);
 
     trx = { get: jest.fn(() => 'knex-trx'), commit: jest.fn(), rollback: jest.fn() };
-    getConnection = jest.fn(() => chain(0));
+    drizzle = jest.fn(() => chain([]));
 
     global.strapi = {
       admin: {
@@ -72,7 +72,8 @@ describe('Admin Folder File Controller - moveMany', () => {
         queryBuilder: jest.fn((uid: string) =>
           chain(uid === 'plugin::upload.file' ? [{ id: 1, name: 'a.png' }] : [])
         ),
-        getConnection,
+        drizzle,
+        table: jest.fn((name: string) => ({ name, id: 'id', join_id: 'join_id' })),
         query: () => ({ findMany: async () => [] }),
         metadata: {
           get: (uid: string) => ({
@@ -85,7 +86,6 @@ describe('Admin Folder File Controller - moveMany', () => {
           }),
         },
         dialect: { client: 'sqlite' },
-        connection: { raw: jest.fn() },
       },
       getModel: (uid: string) => ({ collectionName: `${uid}-table` }),
       log: { error: jest.fn() },
@@ -116,11 +116,16 @@ describe('Admin Folder File Controller - moveMany', () => {
 
     // The reader runs its queries in the move transaction.
     const read = jest.mocked(readMediaMoves).mock.calls[0][0];
-    const transacting = jest.fn();
-    getConnection.mockReturnValueOnce({ transacting });
-    read('some_table');
-    expect(getConnection).toHaveBeenLastCalledWith('some_table');
-    expect(transacting).toHaveBeenCalledWith('knex-trx');
+    const where = jest.fn();
+    const from = jest.fn(() => ({ where }));
+    const select = jest.fn(() => ({ from }));
+    drizzle.mockReturnValueOnce({ select });
+    read('some_table').select('id', 'join_id').whereIn('join_id', [1]);
+    expect(drizzle).toHaveBeenLastCalledWith(trx);
+    expect(global.strapi.db.table).toHaveBeenLastCalledWith('some_table');
+    expect(select).toHaveBeenCalledWith({ id: 'id', join_id: 'join_id' });
+    expect(from).toHaveBeenCalledWith({ name: 'some_table', id: 'id', join_id: 'join_id' });
+    expect(where).toHaveBeenCalled();
   });
 
   test('responds without waiting for the audit rows', async () => {
@@ -143,7 +148,7 @@ describe('Admin Folder File Controller - moveMany', () => {
   });
 
   test('emits nothing when the move is rolled back', async () => {
-    getConnection.mockImplementation(() => {
+    drizzle.mockImplementation(() => {
       throw new Error('write failed');
     });
 

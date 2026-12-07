@@ -1,4 +1,5 @@
 import { errors, strings } from '@strapi/utils';
+import { drizzleOrm } from '@strapi/database';
 
 import type { Context } from 'koa';
 
@@ -12,6 +13,22 @@ import {
 import { emitMediaMoves, readMediaMoves, type MediaMoveEvent } from '../audit-logs';
 
 import type { File, Folder } from '../types';
+
+const { eq, inArray, like, or, sql } = drizzleOrm;
+
+/**
+ * The number of rows of `table` that `where` matches, in the move transaction: the number of rows
+ * an update with the same condition changes.
+ */
+const countRows = async (trx: unknown, table: any, where: ReturnType<typeof or>) => {
+  const [row] = await strapi.db
+    .drizzle(trx)
+    .select({ count: sql<number>`count(*)`.mapWith(Number) })
+    .from(table)
+    .where(where);
+
+  return row?.count ?? 0;
+};
 
 export default {
   async deleteMany(ctx: Context) {
@@ -174,7 +191,21 @@ export default {
       const fileFolderAttribute = strapi.db.metadata.get(FILE_MODEL_UID).attributes.folder;
       const folderParentAttribute = strapi.db.metadata.get(FOLDER_MODEL_UID).attributes.parent;
       moves = await readMediaMoves(
-        (table) => strapi.db.getConnection(table).transacting(trx.get()),
+        (tableName) => ({
+          select: (...columns) => ({
+            whereIn(column, values) {
+              if (tableName === undefined) {
+                throw new Error('Cannot read the media moves of a model without a table');
+              }
+              const table = strapi.db.table(tableName) as any;
+              return strapi.db
+                .drizzle(trx)
+                .select(Object.fromEntries(columns.map((name) => [name, table[name]])))
+                .from(table)
+                .where(inArray(table[column], values));
+            },
+          }),
+        }),
         {
           files: existingFiles,
           folders: existingFolders,
@@ -211,48 +242,51 @@ export default {
             .execute();
         }
 
+        const folders = strapi.db.table(folderTable as string) as any;
+        const files = strapi.db.table(fileTable as string) as any;
+
         for (const existingFolder of existingFolders) {
-          let replaceQuery;
-          switch (strapi.db.dialect.client) {
-            case 'sqlite':
-              replaceQuery = '? || SUBSTRING(??, ?)';
-              break;
-            case 'postgres':
-              replaceQuery = 'CONCAT(?::TEXT, SUBSTRING(??, ?::INTEGER))';
-              break;
-            default:
-              replaceQuery = 'CONCAT(?, SUBSTRING(??, ?))';
-          }
+          const newPath = strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`);
+          const start = existingFolder.path.length + 1;
+
+          // Replaces the moved folder's path at the start of `column` with its new path
+          const replacePath = (column: unknown) => {
+            switch (strapi.db.dialect.client) {
+              case 'sqlite':
+                return sql`${newPath} || SUBSTRING(${column}, ${start})`;
+              case 'postgres':
+                return sql`CONCAT(${newPath}::TEXT, SUBSTRING(${column}, ${start}::INTEGER))`;
+              default:
+                return sql`CONCAT(${newPath}, SUBSTRING(${column}, ${start}))`;
+            }
+          };
+
+          // The folder itself and the folders below
+          const folderRows = or(
+            eq(folders[pathColName], existingFolder.path),
+            like(folders[pathColName], `${existingFolder.path}/%`)
+          );
+          // The files below
+          const fileRows = or(
+            eq(files[folderPathColName], existingFolder.path),
+            like(files[folderPathColName], `${existingFolder.path}/%`)
+          );
 
           // update path for folders themselves & folders below
-          totalFolderNumber = await strapi.db
-            .getConnection(folderTable)
-            .transacting(trx.get())
-            .where(pathColName, existingFolder.path)
-            .orWhere(pathColName, 'like', `${existingFolder.path}/%`)
-            .update(
-              pathColName,
-              strapi.db.connection.raw(replaceQuery, [
-                strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
-                pathColName,
-                existingFolder.path.length + 1,
-              ])
-            );
+          totalFolderNumber = await countRows(trx, folders, folderRows);
+          await strapi.db
+            .drizzle(trx)
+            .update(folders)
+            .set({ [pathColName]: replacePath(folders[pathColName]) })
+            .where(folderRows);
 
           // update path of files below
-          totalFileNumber = await strapi.db
-            .getConnection(fileTable)
-            .transacting(trx.get())
-            .where(folderPathColName, existingFolder.path)
-            .orWhere(folderPathColName, 'like', `${existingFolder.path}/%`)
-            .update(
-              folderPathColName,
-              strapi.db.connection.raw(replaceQuery, [
-                strings.joinBy('/', destinationFolderPath, `${existingFolder.pathId}`),
-                folderPathColName,
-                existingFolder.path.length + 1,
-              ])
-            );
+          totalFileNumber = await countRows(trx, files, fileRows);
+          await strapi.db
+            .drizzle(trx)
+            .update(files)
+            .set({ [folderPathColName]: replacePath(files[folderPathColName]) })
+            .where(fileRows);
         }
       }
 
@@ -281,11 +315,12 @@ export default {
         }
 
         // update files main fields (path + updatedBy)
+        const files = strapi.db.table(fileTable as string) as any;
         await strapi.db
-          .getConnection(fileTable)
-          .transacting(trx.get())
-          .whereIn('id', fileIds)
-          .update(folderPathColName, destinationFolderPath);
+          .drizzle(trx)
+          .update(files)
+          .set({ [folderPathColName]: destinationFolderPath })
+          .where(inArray(files.id, fileIds));
       }
 
       await trx.commit();

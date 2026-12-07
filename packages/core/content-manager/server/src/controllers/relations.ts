@@ -396,14 +396,16 @@ export default {
         where[`${alias}.id`].$notIn = idsToInclude;
       }
 
-      const knexSubQuery = subQuery
+      // `getKnexQuery()` returns the subquery in the form the query engine in use takes as a
+      // filter value: it is only ever handed back to Strapi's query layer below.
+      const relatedIdsSubQuery = subQuery
         .where(where)
         .join({ alias, targetField })
         .select(`${alias}.id`)
         .getKnexQuery();
 
       addFiltersClause(queryParams, {
-        id: { $notIn: knexSubQuery },
+        id: { $notIn: relatedIdsSubQuery },
       });
     }
 

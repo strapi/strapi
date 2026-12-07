@@ -79,9 +79,7 @@ const schemas: Record<string, unknown> = {
 // `createTransaction` drives an attach() loop until `end()` is emitted; this
 // stub just runs that loop synchronously against a throwaway trx.
 const transaction = jest.fn(async (cb) => {
-  const trx = {
-    raw: jest.fn().mockResolvedValue({ rows: [] }),
-  };
+  const trx = {};
   const rollback = jest.fn();
   // eslint-disable-next-line node/no-callback-literal
   await cb({ trx, rollback });
@@ -93,6 +91,7 @@ const buildStrapi = () =>
     db: {
       dialect: { client: 'postgres' },
       transaction,
+      savepoint: jest.fn(async (fn: () => unknown) => fn()),
       lifecycles: { enable: jest.fn(), disable: jest.fn() },
     },
     destroy: jest.fn(),

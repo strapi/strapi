@@ -6,6 +6,7 @@ import InvalidDateTimeError from './invalid-datetime';
 import InvalidRelationError from './invalid-relation';
 import SavepointError from './savepoint';
 import InvalidBooleanError from './invalid-boolean';
+import InvalidVectorError from './invalid-vector';
 
 export {
   DatabaseError,
@@ -16,4 +17,5 @@ export {
   InvalidRelationError,
   SavepointError,
   InvalidBooleanError,
+  InvalidVectorError,
 };

@@ -1,11 +1,5 @@
 import { merge, property } from 'lodash';
-import {
-  async,
-  contentTypes,
-  errors,
-  buildPublicationFilterWhere,
-  parsePublicationFilter,
-} from '@strapi/utils';
+import { async, contentTypes, errors, parsePublicationFilter } from '@strapi/utils';
 import type { Internal } from '@strapi/types';
 
 import type { Context } from '../../types';
@@ -136,15 +130,8 @@ export default ({ strapi }: Context) => {
             mode = undefined;
           }
           if (mode !== undefined) {
-            const meta = strapi.db.metadata.get(targetUID);
             const st = statusToApply === 'published' ? 'published' : 'draft';
-            const cond = buildPublicationFilterWhere(
-              strapi.db.connection,
-              meta,
-              targetContentType,
-              mode,
-              st
-            );
+            const cond = strapi.documents.utils.getPublicationFilterCondition(targetUID, mode, st);
             if (cond && Object.keys(cond).length > 0) {
               publicationFilterWhere = { where: cond };
             }

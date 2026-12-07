@@ -79,55 +79,60 @@ const createQueryBuilder = () => {
 };
 
 /**
- * Mocks the knex connection: chains record their calls and resolve with the next queued
+ * Mocks `strapi.db.drizzle()`: chains record their calls and resolve with the next queued
  * result when awaited.
  */
-const createKnex = () => {
+const createDrizzle = () => {
   const results: unknown[] = [];
   const calls: unknown[][] = [];
 
-  const createChain = (label: string) => {
-    const chain: Record<string, unknown> = {};
+  const chain: Record<string, unknown> = {};
 
-    [
-      'transacting',
-      'whereNull',
-      'whereNotNull',
-      'first',
-      'min',
-      'max',
-      'select',
-      'groupBy',
-      'as',
-      'update',
-      'from',
-      'where',
-    ].forEach((method) => {
-      chain[method] = jest.fn((...args: unknown[]) => {
-        calls.push([label, method, ...args]);
-        return chain;
-      });
+  ['select', 'from', 'where', 'limit', 'update', 'set'].forEach((method) => {
+    chain[method] = jest.fn((...args: unknown[]) => {
+      calls.push([method, ...args]);
+      return chain;
     });
+  });
 
-    chain.then = (resolve: (value: unknown) => void, reject: (error: unknown) => void) =>
-      Promise.resolve(results.shift()).then(resolve, reject);
+  chain.then = (resolve: (value: unknown) => void, reject: (error: unknown) => void) =>
+    Promise.resolve(results.shift()).then(resolve, reject);
 
-    return chain;
-  };
+  // Columns of the table are named after their DB column, the table after its DB name
+  const table = new Proxy({} as Record<string, string>, {
+    get: (_, name) => (name === 'then' ? undefined : `articles.${String(name)}`),
+  });
 
-  const table = createChain('table');
-  const knex = {
-    ref: jest.fn((name: string) => `ref(${name})`),
-    raw: jest.fn((sql: string, bindings: unknown[]) => ({ sql, bindings })),
-    queryBuilder: jest.fn(() => createChain('sub')),
-  };
-
-  return { knex, table, results, calls };
+  return { drizzle: jest.fn(() => chain), table, results, calls };
 };
+
+/** The text of a Drizzle `sql` value, with `?` for its parameters, to inspect it */
+const sqlText = (value: unknown): string => {
+  const chunks = (value as { queryChunks?: unknown })?.queryChunks;
+  if (!Array.isArray(chunks)) {
+    return '?';
+  }
+
+  return chunks
+    .map((chunk) => {
+      const text = (chunk as { constructor?: { name?: string }; value?: unknown })?.value;
+      if (chunk?.constructor?.name === 'StringChunk') {
+        return ([] as unknown[]).concat(text).join('');
+      }
+      return sqlText(chunk);
+    })
+    .join('');
+};
+
+/** The SQL each `update` writes to the position column */
+const positionUpdates = (calls: unknown[][]) =>
+  calls
+    .filter(([method]) => method === 'set')
+    .map(([, values]) => sqlText((values as Record<string, unknown>)[POSITION_ATTRIBUTE]));
 
 const createStrapi = ({ client = 'mysql' }: { client?: string } = {}) => {
   const { queryBuilder, execute, builders } = createQueryBuilder();
-  const { knex, table, results: knexResults, calls: knexCalls } = createKnex();
+  const { drizzle, table, results: drizzleResults, calls: drizzleCalls } = createDrizzle();
 
   const models: Record<string, boolean> = {
     [ARTICLE_UID]: true,
@@ -143,9 +148,9 @@ const createStrapi = ({ client = 'mysql' }: { client?: string } = {}) => {
     ),
     db: {
       queryBuilder,
-      connection: knex,
       dialect: { client },
-      getConnection: jest.fn(() => table),
+      drizzle,
+      table: jest.fn(() => table),
       transaction: jest.fn(async (fn: (ctx: { trx: string }) => Promise<unknown>) =>
         fn({ trx: 'trx' })
       ),
@@ -163,7 +168,7 @@ const createStrapi = ({ client = 'mysql' }: { client?: string } = {}) => {
     log: { warn: jest.fn() },
   };
 
-  return { strapi: strapi as any, execute, builders, knex, knexResults, knexCalls };
+  return { strapi: strapi as any, execute, builders, drizzleResults, drizzleCalls };
 };
 
 describe('Custom order service', () => {
@@ -267,20 +272,20 @@ describe('Custom order service', () => {
       getAllConfigurations.mockResolvedValue([
         { uid: ARTICLE_UID, settings: { customOrder: true } },
       ]);
-      const { strapi, execute, builders, knexResults, knexCalls } = createStrapi();
+      const { strapi, execute, builders, drizzleResults, drizzleCalls } = createStrapi();
       const service = createCustomOrderService({ strapi });
       await service.refresh();
 
       // A row without position, e.g. just imported
       now.mockReturnValue(1_000 + ENABLED_CACHE_TTL_MS);
       execute.mockResolvedValueOnce({ id: 9 }).mockResolvedValueOnce(undefined);
-      knexResults.push({ id: 9 }, { min: 4 }, 1, 2);
+      drizzleResults.push([{ id: 9 }], [{ min: 4 }], 1, 2);
       service.isEnabled(ARTICLE_UID);
       await flushPromises();
 
       expect(builders.map(({ uid }) => uid)).toEqual([ARTICLE_UID, CORE_STORE_UID]);
       expect(strapi.db.transaction).toHaveBeenCalledTimes(1);
-      expect(knexCalls.filter(([, method]) => method === 'update')).toHaveLength(2);
+      expect(drizzleCalls.filter(([method]) => method === 'update')).toHaveLength(2);
     });
 
     test('Logs a failed background refresh and tries again next time', async () => {
@@ -395,7 +400,7 @@ describe('Custom order service', () => {
 
   describe('assignMissingPositions', () => {
     test('Does nothing, without taking the lock, when every row has a position', async () => {
-      const { strapi, execute, builders, knex, knexCalls } = createStrapi();
+      const { strapi, execute, builders, drizzleCalls } = createStrapi();
       execute.mockResolvedValueOnce(undefined);
       const service = createCustomOrderService({ strapi });
 
@@ -405,14 +410,14 @@ describe('Custom order service', () => {
       expect(builders).toHaveLength(1);
       expect(builders[0].uid).toBe(ARTICLE_UID);
       expect(builders[0].calls).toEqual(MISSING_CHECK_CALLS);
-      expect(knexCalls).toEqual([]);
-      expect(knex.raw).not.toHaveBeenCalled();
+      expect(strapi.db.drizzle).not.toHaveBeenCalled();
+      expect(drizzleCalls).toEqual([]);
     });
 
     test('Checks again under the lock, another writer may have given the positions', async () => {
-      const { strapi, execute, builders, knex, knexResults, knexCalls } = createStrapi();
+      const { strapi, execute, builders, drizzleResults, drizzleCalls } = createStrapi();
       execute.mockResolvedValueOnce({ id: 1 }).mockResolvedValueOnce(undefined);
-      knexResults.push(undefined);
+      drizzleResults.push([]);
       const service = createCustomOrderService({ strapi });
 
       await service.assignMissingPositions(ARTICLE_UID);
@@ -420,54 +425,54 @@ describe('Custom order service', () => {
       expect(strapi.db.transaction).toHaveBeenCalledTimes(1);
       expect(builders[1].uid).toBe(CORE_STORE_UID);
       expect(builders[1].calls).toEqual(LOCK_CALLS);
-      expect(knexCalls).toEqual([
-        ['table', 'transacting', 'trx'],
-        ['table', 'whereNull', POSITION_ATTRIBUTE],
-        ['table', 'first', 'id'],
-      ]);
-      expect(knex.raw).not.toHaveBeenCalled();
+      expect(strapi.db.table).toHaveBeenCalledWith('articles');
+      expect(drizzleCalls.map(([method]) => method)).toEqual(['select', 'from', 'where', 'limit']);
+      expect(drizzleCalls[0][1]).toEqual({ id: 'articles.id' });
     });
 
     test('Orders the documents by creation when nothing is ordered yet', async () => {
-      const { strapi, execute, knex, knexResults, knexCalls } = createStrapi();
+      const { strapi, execute, drizzleResults, drizzleCalls } = createStrapi();
       execute.mockResolvedValueOnce({ id: 1 }).mockResolvedValueOnce(undefined);
-      knexResults.push({ id: 1 }, { min: null }, 1);
+      drizzleResults.push([{ id: 1 }], [{ min: null }], 1);
       const service = createCustomOrderService({ strapi });
 
       await service.assignMissingPositions(ARTICLE_UID);
 
-      const updates = knexCalls.filter(([, method]) => method === 'update');
+      const updates = positionUpdates(drizzleCalls);
       expect(updates).toHaveLength(1);
-      expect(knex.ref).toHaveBeenCalledWith('articles.document_id');
-      expect(knex.raw).toHaveBeenCalledTimes(1);
-      expect(knex.raw).toHaveBeenCalledWith('(?)', [expect.anything()]);
+      // The id of the first row of the document
+      expect(updates[0]).toMatch(
+        /^\(select x\.m from \(select \? as d, min\(\?\) as m from \?\s+group by \?\) as x\s+where x\.d = \?\)$/
+      );
     });
 
     test('Puts the documents created while custom order was off on top, most recent first', async () => {
-      const { strapi, execute, knex, knexResults, knexCalls } = createStrapi();
+      const { strapi, execute, drizzleResults, drizzleCalls } = createStrapi();
       execute.mockResolvedValueOnce({ id: 7 }).mockResolvedValueOnce(undefined);
-      knexResults.push({ id: 7 }, { min: 4 }, 1, 2);
+      drizzleResults.push([{ id: 7 }], [{ min: 4 }], 1, 2);
       const service = createCustomOrderService({ strapi });
 
       await service.assignMissingPositions(ARTICLE_UID);
 
-      const updates = knexCalls.filter(([, method]) => method === 'update');
+      const updates = positionUpdates(drizzleCalls);
       expect(updates).toHaveLength(2);
       // Rows of documents that already have a position take it
-      expect(knex.raw).toHaveBeenNthCalledWith(1, '(?)', [expect.anything()]);
+      expect(updates[0]).toMatch(/^\(select x\.p from \(select \? as d, max\(\?\) as p from \?/);
       // The others go above the current top
-      expect(knex.raw).toHaveBeenNthCalledWith(2, '? - CAST(? AS SIGNED)', [4, expect.anything()]);
+      expect(updates[1]).toMatch(/^\? - CAST\(\(select x\.m from .*\) AS SIGNED\)$/s);
     });
 
     test('Subtracts the id directly on Postgres and SQLite', async () => {
-      const { strapi, execute, knex, knexResults } = createStrapi({ client: 'postgres' });
+      const { strapi, execute, drizzleResults, drizzleCalls } = createStrapi({
+        client: 'postgres',
+      });
       execute.mockResolvedValueOnce({ id: 7 }).mockResolvedValueOnce(undefined);
-      knexResults.push({ id: 7 }, { min: 4 }, 1, 2);
+      drizzleResults.push([{ id: 7 }], [{ min: 4 }], 1, 2);
       const service = createCustomOrderService({ strapi });
 
       await service.assignMissingPositions(ARTICLE_UID);
 
-      expect(knex.raw).toHaveBeenNthCalledWith(2, '? - (?)', [4, expect.anything()]);
+      expect(positionUpdates(drizzleCalls)[1]).toMatch(/^\? - \(select x\.m from .*\)$/s);
     });
   });
 
@@ -584,13 +589,13 @@ describe('Custom order service', () => {
         { uid: ARTICLE_UID, settings: { customOrder: true } },
         { uid: PAGE_UID, settings: { customOrder: true } },
       ]);
-      const { strapi, execute, builders, knexResults } = createStrapi();
+      const { strapi, execute, builders, drizzleResults } = createStrapi();
       // Only the articles have rows without position
       execute
         .mockResolvedValueOnce({ id: 1 })
         .mockResolvedValueOnce(undefined)
         .mockResolvedValueOnce(undefined);
-      knexResults.push({ id: 1 }, { min: null }, 1);
+      drizzleResults.push([{ id: 1 }], [{ min: null }], 1);
       const service = createCustomOrderService({ strapi });
 
       await service.bootstrap();
@@ -610,9 +615,9 @@ describe('Custom order service', () => {
       getAllConfigurations.mockResolvedValue([
         { uid: ARTICLE_UID, settings: { customOrder: true } },
       ]);
-      const { strapi, execute, knexResults } = createStrapi();
+      const { strapi, execute, drizzleResults } = createStrapi();
       execute.mockResolvedValueOnce({ id: 1 }).mockResolvedValueOnce(undefined);
-      knexResults.push({ id: 1 }, { min: null }, 1);
+      drizzleResults.push([{ id: 1 }], [{ min: null }], 1);
       const service = createCustomOrderService({ strapi });
 
       await service.applySettings(ARTICLE_UID, { customOrder: true });

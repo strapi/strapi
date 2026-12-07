@@ -1861,20 +1861,27 @@ describe('Release service', () => {
 
   describe('countByStatus', () => {
     it('counts every status in one query, as numbers, 0 for a status no release has', async () => {
-      // Postgres returns counts as strings
-      const execute = jest.fn().mockResolvedValue([
+      // Postgres can return counts as strings
+      const groupBy = jest.fn().mockResolvedValue([
         { status: 'ready', count: '2' },
         { status: 'done', count: 5 },
       ]);
-      const queryBuilder = {
-        raw: jest.fn((sql: string) => sql),
-        select: jest.fn().mockReturnThis(),
-        groupBy: jest.fn().mockReturnThis(),
-        execute,
-      };
+      const from = jest.fn(() => ({ groupBy }));
+      const select = jest.fn(() => ({ from }));
+      const releasesTable = { status: { name: 'status' } };
       const strapiMock = {
         ...baseStrapiMock,
-        db: { ...baseStrapiMock.db, queryBuilder: jest.fn(() => queryBuilder) },
+        db: {
+          ...baseStrapiMock.db,
+          metadata: {
+            get: jest.fn(() => ({
+              tableName: 'strapi_releases',
+              attributes: { status: { columnName: 'status' } },
+            })),
+          },
+          table: jest.fn(() => releasesTable),
+          drizzle: jest.fn(() => ({ select })),
+        },
       };
 
       // @ts-expect-error Ignore missing properties
@@ -1888,7 +1895,15 @@ describe('Release service', () => {
         partial: 0,
         empty: 0,
       });
-      expect(execute).toHaveBeenCalledTimes(1);
+      // One grouped query on the releases table
+      expect(strapiMock.db.table).toHaveBeenCalledWith('strapi_releases');
+      expect(select).toHaveBeenCalledTimes(1);
+      expect(select).toHaveBeenCalledWith({
+        status: releasesTable.status,
+        count: expect.anything(),
+      });
+      expect(from).toHaveBeenCalledWith(releasesTable);
+      expect(groupBy).toHaveBeenCalledWith(releasesTable.status);
     });
   });
 

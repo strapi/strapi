@@ -1,11 +1,14 @@
 import { defaultTo } from 'lodash';
 import { add } from 'date-fns';
 
+import { drizzleOrm } from '@strapi/database';
 import type { Core } from '@strapi/types';
 
 import { getWeeklyCronScheduleAt } from '../utils/cron';
 import { FOLDER_MODEL_UID, FILE_MODEL_UID } from '../constants';
 import { getService } from '../utils';
+
+const { sql } = drizzleOrm;
 
 type MetricStoreValue = {
   lastWeeklyUpdate?: number;
@@ -26,13 +29,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
     // Folder metrics
     // @ts-expect-error - no dynamic types for the metadata
     const pathColName = strapi.db.metadata.get(FOLDER_MODEL_UID).attributes.path.columnName;
-    const folderTable = strapi.getModel(FOLDER_MODEL_UID).collectionName;
+    const folders = strapi.db.table(
+      strapi.getModel(FOLDER_MODEL_UID).collectionName as string
+    ) as any;
 
-    let keepOnlySlashesSQLString = '??';
-    const queryParams = [pathColName];
+    let keepOnlySlashes = sql`${folders[pathColName]}`;
     for (let i = 0; i < 10; i += 1) {
-      keepOnlySlashesSQLString = `REPLACE(${keepOnlySlashesSQLString}, ?, ?)`;
-      queryParams.push(String(i), '');
+      keepOnlySlashes = sql`REPLACE(${keepOnlySlashes}, ${String(i)}, ${''})`;
     }
 
     /*
@@ -54,15 +57,14 @@ export default ({ strapi }: { strapi: Core.Strapi }) => ({
         - we group them by their depth and use COUNT(*)
     */
 
-    const res = (await strapi.db
-      .getConnection(folderTable)
-      .select(
-        strapi.db.connection.raw(
-          `LENGTH(${keepOnlySlashesSQLString}) AS depth, COUNT(*) AS occurence`,
-          queryParams
-        )
-      )
-      .groupBy('depth')) as Array<{ depth: string; occurence: string }>;
+    const res: Array<{ depth: unknown; occurence: unknown }> = await strapi.db
+      .drizzle()
+      .select({
+        depth: sql`LENGTH(${keepOnlySlashes})`.as('depth'),
+        occurence: sql`COUNT(*)`.as('occurence'),
+      })
+      .from(folders)
+      .groupBy(sql.identifier('depth'));
 
     const folderLevelsArray = res.map((map) => ({
       depth: Number(map.depth),

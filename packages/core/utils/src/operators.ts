@@ -23,6 +23,8 @@ const WHERE_OPERATORS = [
   '$notContains',
   '$containsi',
   '$notContainsi',
+  // Vector attributes: { $near: { vector, distance, metric? } }
+  '$near',
   // Experimental, only for internal use
   '$jsonSupersetOf',
 ];

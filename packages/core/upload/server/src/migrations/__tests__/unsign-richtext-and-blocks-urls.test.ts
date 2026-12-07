@@ -7,8 +7,8 @@ jest.mock('../../utils');
 const BUCKET_URL = 'https://my-bucket.s3.eu-west-1.amazonaws.com';
 const FRESH_SIGNATURE = 'X-Amz-Signature=fresh&X-Amz-Expires=900';
 
-/** The transaction the migration runner hands to `up` */
-const trx = { schema: {} } as any;
+/** The transaction the migration runner hands to `up`; the migration uses the current one */
+const trx = {} as any;
 
 /**
  * Mimics the real `signFileUrls`: `isUrlSigned` is set for every file of the
@@ -127,13 +127,19 @@ const createFakeDb = (
   const uidByTable = Object.fromEntries(Object.entries(tableNames).map(([uid, t]) => [t, uid]));
   const schemas: Record<string, any> = { ...contentTypes, ...components };
 
-  const getSchemaConnection = jest.fn(() => ({
-    hasTable: async (tableName: string) => Object.values(tableNames).includes(tableName),
-    hasColumn: async (tableName: string, column: string) =>
-      !missingColumns.includes(`${uidByTable[tableName]}.${column}`),
-  }));
+  const hasTable = jest.fn(async (tableName: string) =>
+    Object.values(tableNames).includes(tableName)
+  );
+  // The column check is a raw query whose parameters are the table and the column names
+  const rows = jest.fn(async (sqlQuery: { queryChunks: unknown[] }) => {
+    const [tableName, column] = sqlQuery.queryChunks.filter((chunk) => typeof chunk === 'string');
+    return missingColumns.includes(`${uidByTable[tableName as string]}.${column}`)
+      ? []
+      : [{ found: 1 }];
+  });
 
   const db = {
+    dialect: { client: 'sqlite' },
     metadata: {
       has: (uid: string) => uid in tableNames,
       get: (uid: string) => ({
@@ -143,10 +149,11 @@ const createFakeDb = (
         ),
       }),
     },
-    getSchemaConnection,
+    hasTable,
+    rows,
   } as unknown as Database;
 
-  return { db, query, update, findMany, getSchemaConnection };
+  return { db, query, update, findMany, hasTable, rows };
 };
 
 const setupStrapi = ({ isPrivate = true, query }: { isPrivate?: boolean; query: jest.Mock }) => {
@@ -410,22 +417,24 @@ describe('Upload | migrations | unsign-richtext-and-blocks-urls', () => {
     expect(global.strapi.log.warn).not.toHaveBeenCalled();
   });
 
-  test('runs the schema checks on the migration transaction', async () => {
+  test('runs the schema checks in the migration transaction', async () => {
     const rows = {
       'api::article.article': [
         { id: 1, body: `![alt](${BUCKET_URL}/photo_abc123.png?X-Amz-Signature=expired)` },
       ],
     };
-    const { db, query, getSchemaConnection } = createFakeDb(rows);
+    const { db, query, hasTable, rows: rawRows } = createFakeDb(rows);
     setupStrapi({ query });
 
     await unsignRichtextAndBlocksUrls.up(trx, db);
 
-    // A call with no argument falls back to the root connection, which on SQLite
-    // waits on the single pooled connection the transaction already holds
-    expect(getSchemaConnection).toHaveBeenCalled();
-    expect(getSchemaConnection).not.toHaveBeenCalledWith();
-    getSchemaConnection.mock.calls.forEach((call) => expect(call).toEqual([trx]));
+    // The migration runs inside `db.transaction()`: the checks pass no other transaction, so
+    // they run in it. On SQLite, a check on another connection would wait on the single pooled
+    // connection the transaction already holds.
+    expect(hasTable).toHaveBeenCalled();
+    expect(rawRows).toHaveBeenCalled();
+    hasTable.mock.calls.forEach((call) => expect(call).toHaveLength(1));
+    rawRows.mock.calls.forEach((call) => expect(call).toHaveLength(1));
   });
 
   test('skips a schema when none of its columns exist yet', async () => {

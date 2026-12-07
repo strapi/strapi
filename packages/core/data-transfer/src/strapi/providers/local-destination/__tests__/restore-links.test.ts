@@ -16,6 +16,7 @@ jest.mock('../../../queries/link', () => ({
 
 afterEach(() => {
   jest.clearAllMocks();
+  savepoint.mockImplementation(async (cb: () => unknown) => cb());
   insert.mockReset();
   insert.mockResolvedValue(undefined);
 });
@@ -24,10 +25,14 @@ beforeEach(() => {
   insert.mockResolvedValue(undefined);
 });
 
+// `strapi.db.savepoint()`: runs the callback, as the database does in a transaction
+const savepoint = jest.fn(async (cb: () => unknown) => cb());
+
 const createStrapi = (client = 'postgres') =>
   ({
     db: {
       dialect: { client },
+      savepoint,
       metadata: {
         get: () => ({ attributes: {} }),
       },
@@ -39,6 +44,7 @@ const strapi = createStrapi('postgres');
 const strapiWithLocalizationsJoinColumn = {
   db: {
     dialect: { client: 'postgres' },
+    savepoint,
     metadata: {
       get: () => ({
         attributes: {
@@ -55,9 +61,7 @@ const strapiWithLocalizationsJoinColumn = {
   },
 } as unknown as Core.Strapi;
 
-const createTrx = () => ({
-  raw: jest.fn().mockResolvedValue({ rows: [] }),
-});
+const createTrx = () => ({});
 
 const transaction = {
   attach: jest.fn(async (callback: (trx?: unknown) => unknown) => {
@@ -182,29 +186,24 @@ describe('createLinksWriteStream', () => {
 
   test('Should continue inserting links after a foreign key failure in the same transaction on postgres', async () => {
     let aborted = false;
-    const trx = {
-      raw: jest.fn(async (sql: string) => {
-        if (aborted && !sql.startsWith('ROLLBACK TO SAVEPOINT')) {
-          const error = Object.assign(
-            new Error(
-              'current transaction is aborted, commands ignored until end of transaction block'
-            ),
-            { code: '25P02' }
-          );
-          throw error;
-        }
+    // A failed insert aborts the Postgres transaction until its savepoint is rolled back to
+    savepoint.mockImplementation(async (cb: () => unknown) => {
+      if (aborted) {
+        throw Object.assign(
+          new Error(
+            'current transaction is aborted, commands ignored until end of transaction block'
+          ),
+          { code: '25P02' }
+        );
+      }
 
-        if (sql.startsWith('ROLLBACK TO SAVEPOINT')) {
-          aborted = false;
-        }
-
-        return { rows: [] };
-      }),
-    };
-
-    transaction.attach.mockImplementationOnce(async (callback: (t?: unknown) => unknown) =>
-      callback(trx)
-    );
+      try {
+        return await Promise.resolve(cb());
+      } catch (error) {
+        aborted = false;
+        throw error;
+      }
+    });
 
     const mappings: Record<string, Record<number, number>> = {
       'api::chapter.chapter': { 226: 1226, 227: 1227 },
@@ -245,19 +244,11 @@ describe('createLinksWriteStream', () => {
     expect(insert).toHaveBeenCalledTimes(2);
     expect(onWarning).toHaveBeenCalledTimes(1);
     expect(onWarning).toHaveBeenCalledWith(expect.stringContaining('foreign key constraint'));
-    expect(trx.raw).toHaveBeenCalledWith(expect.stringMatching(/^SAVEPOINT /));
-    expect(trx.raw).toHaveBeenCalledWith(expect.stringMatching(/^ROLLBACK TO SAVEPOINT /));
+    expect(savepoint).toHaveBeenCalledTimes(2);
+    expect(aborted).toBe(false);
   });
 
   test('Should not use savepoints on mysql', async () => {
-    const trx = {
-      raw: jest.fn().mockResolvedValue({ rows: [] }),
-    };
-
-    transaction.attach.mockImplementationOnce(async (callback: (t?: unknown) => unknown) =>
-      callback(trx)
-    );
-
     const mappings: Record<string, Record<number, number>> = {
       'test.component': { 1: 11 },
       'api::foo.foo': { 100: 200 },
@@ -269,18 +260,10 @@ describe('createLinksWriteStream', () => {
     await writeLink(stream, createLink());
 
     expect(insert).toHaveBeenCalledTimes(1);
-    expect(trx.raw).not.toHaveBeenCalled();
+    expect(savepoint).not.toHaveBeenCalled();
   });
 
   test('Should not use savepoints on sqlite', async () => {
-    const trx = {
-      raw: jest.fn().mockResolvedValue({ rows: [] }),
-    };
-
-    transaction.attach.mockImplementationOnce(async (callback: (t?: unknown) => unknown) =>
-      callback(trx)
-    );
-
     const mappings: Record<string, Record<number, number>> = {
       'test.component': { 1: 11 },
       'api::foo.foo': { 100: 200 },
@@ -292,7 +275,7 @@ describe('createLinksWriteStream', () => {
     await writeLink(stream, createLink());
 
     expect(insert).toHaveBeenCalledTimes(1);
-    expect(trx.raw).not.toHaveBeenCalled();
+    expect(savepoint).not.toHaveBeenCalled();
   });
 
   test('Should skip with a warning when the insert hits an aborted transaction error', async () => {

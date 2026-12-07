@@ -8,6 +8,7 @@ import TimeField from './time';
 import DatetimeField from './datetime';
 import TimestampField from './timestamp';
 import BooleanField from './boolean';
+import VectorField from './vector';
 
 import type { Attribute } from '../types';
 
@@ -31,6 +32,7 @@ const typeToFieldMap: Record<string, typeof Field> = {
   timestamp: TimestampField,
   boolean: BooleanField,
   blocks: JSONField,
+  vector: VectorField,
 };
 
 /**

@@ -84,6 +84,10 @@ const emptyIdSelection = (knex: any, table: string, idCol: string) =>
 /**
  * Extra `id IN (subquery)` filter for publicationFilter, scoped to (documentId, locale) when i18n is enabled.
  * Document-scoped modes use `documentId` only. Returns null when the model does not use draft & publish.
+ *
+ * @deprecated Builds the subquery with Knex, which will be removed in v6. Use
+ * `strapi.documents.utils.getPublicationFilterCondition(uid, mode, status)`, which builds the
+ * same subquery with Drizzle and works on both query engines.
  */
 export const buildPublicationFilterWhere = (
   knex: any,

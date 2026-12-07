@@ -1,5 +1,7 @@
-import { errors } from '@strapi/database';
+import { drizzleOrm, errors } from '@strapi/database';
 import type { Data, UID } from '@strapi/types';
+
+const { and, eq, inArray, isNull } = drizzleOrm;
 
 /**
  * Target rows that link to an entry through the morph columns of a `morphToOne`.
@@ -29,7 +31,7 @@ const load = async (uid: UID.ContentType, ids: Data.ID[]): Promise<InverseMorphL
   const links: InverseMorphLinks[] = [];
   const { attributes } = strapi.db.metadata.get(uid);
 
-  await strapi.db.transaction(async ({ trx }) => {
+  await strapi.db.transaction(async () => {
     for (const [attributeName, attribute] of Object.entries(attributes) as [string, any][]) {
       if (
         attribute.type !== 'relation' ||
@@ -47,13 +49,12 @@ const load = async (uid: UID.ContentType, ids: Data.ID[]): Promise<InverseMorphL
 
       const { idColumn, typeColumn } = targetAttribute.morphColumn;
 
+      const table = strapi.db.table(targetMetadata.tableName) as any;
       const rows = await strapi.db
-        .getConnection()
-        .select('id', idColumn.name)
-        .from(targetMetadata.tableName)
-        .whereIn(idColumn.name, ids)
-        .where(typeColumn.name, uid)
-        .transacting(trx);
+        .drizzle()
+        .select({ id: table.id, [idColumn.name]: table[idColumn.name] })
+        .from(table)
+        .where(and(inArray(table[idColumn.name], ids), eq(table[typeColumn.name], uid)));
 
       if (rows.length > 0) {
         links.push({
@@ -111,8 +112,10 @@ const sync = async (
     }
   }
 
-  await strapi.db.transaction(async ({ trx }) => {
+  await strapi.db.transaction(async () => {
     for (const { attributeName, tableName, idColumnName, typeColumnName, rows } of links) {
+      const table = strapi.db.table(tableName) as any;
+
       const rowIdsByNewId = new Map<Data.ID, Data.ID[]>();
 
       for (const row of rows) {
@@ -130,14 +133,17 @@ const sync = async (
 
       for (const [newId, rowIds] of rowIdsByNewId) {
         await strapi.db
-          .getConnection()
-          .from(tableName)
-          .update({ [idColumnName]: newId, [typeColumnName]: uid })
-          .whereIn('id', rowIds)
-          // Deleting the old version cleared these rows. Another write may have re-owned one
-          // since `load`: leave it to its new owner.
-          .where(idColumnName, null)
-          .transacting(trx);
+          .drizzle()
+          .update(table)
+          .set({ [idColumnName]: newId, [typeColumnName]: uid })
+          .where(
+            and(
+              inArray(table.id, rowIds),
+              // Deleting the old version cleared these rows. Another write may have re-owned one
+              // since `load`: leave it to its new owner.
+              isNull(table[idColumnName])
+            )
+          );
       }
     }
   });

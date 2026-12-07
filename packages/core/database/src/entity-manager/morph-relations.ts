@@ -1,7 +1,10 @@
 import { curry, groupBy, mapValues, map, isEmpty } from 'lodash';
 import type { Knex } from 'knex';
 
+import { sql } from 'drizzle-orm';
+
 import { createQueryBuilder } from '../query';
+import * as relationsSql from '../orm/relations-sql';
 import { addSchema } from '../utils/knex';
 import type { Database } from '..';
 import type { ID, MorphJoinTable, Relation } from '../types';
@@ -105,6 +108,16 @@ export const cleanMorphToManyOrderColumn = async ({
   transaction?: Knex.Transaction;
 }) => {
   const { joinColumn } = joinTable;
+
+  if (db.orm) {
+    await relationsSql.renumber(db, trx, {
+      joinTable: joinTable.name,
+      orderColumn: 'order',
+      partitionColumn: joinColumn.name,
+      where: sql`${relationsSql.conditions.col(joinColumn.name)} = ${id}`,
+    });
+    return;
+  }
 
   const selectRowsToOrder = (joinTableName: string) =>
     db

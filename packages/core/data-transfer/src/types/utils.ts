@@ -1,6 +1,5 @@
 /* eslint-disable @typescript-eslint/ban-types */
 import type { Duplex, Readable, Transform, Writable } from 'stream';
-import type { Knex } from 'knex';
 import type { Struct } from '@strapi/types';
 import type { IAsset, IEntity, ILink } from './common-entities';
 import type { IDestinationProvider, ISourceProvider } from './providers';
@@ -105,7 +104,15 @@ export type IProviderTransferResults = {};
 export type ISourceProviderTransferResults = {};
 export type IDestinationProviderTransferResults = {};
 
-export type TransactionCallback = (trx?: Knex.Transaction) => Promise<void>;
+/**
+ * A callback run in the transfer's database transaction. `trx` is the transaction: pass it to
+ * `strapi.db.drizzle(trx)` or to Strapi's query builder `.transacting(trx)`. Its type is not
+ * public; declared with method syntax so callbacks that annotate it (e.g. as `Knex.Transaction`)
+ * stay assignable.
+ */
+export type TransactionCallback = {
+  bivarianceHack(trx?: unknown): Promise<void>;
+}['bivarianceHack'];
 export type Transaction = {
   attach<T = undefined>(callback: TransactionCallback): Promise<T | undefined>;
   end(): boolean;

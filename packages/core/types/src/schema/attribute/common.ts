@@ -32,7 +32,8 @@ export type AnyAttribute =
   | Attribute.Text
   | Attribute.Time
   | Attribute.Timestamp
-  | Attribute.UID;
+  | Attribute.UID
+  | Attribute.Vector;
 
 /**
  * Represents only populatable attributes.

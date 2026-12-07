@@ -2,7 +2,7 @@ import { bootstrap as bootstrapGlobalAgent } from 'global-agent';
 import path from 'path';
 import _ from 'lodash';
 import { Logger, createLogger } from '@strapi/logger';
-import { Database } from '@strapi/database';
+import { Database, KNEX_ENGINE_DEPRECATION } from '@strapi/database';
 
 import type { Core, Modules, UID, Schema } from '@strapi/types';
 
@@ -326,7 +326,7 @@ class Strapi extends Container implements Core.Strapi {
         const tsDir = useTSM ? tsUtils().resolveOutDirSync(this.dirs.app.root) : null;
         const tsMigrationsEnabled = useTSM && tsDir;
         const projectDir = tsMigrationsEnabled ? tsDir : this.dirs.app.root;
-        return new Database(
+        const db = new Database(
           _.merge(this.config.get('database'), {
             logger,
             getPhase: () => (this.isLoaded ? 'runtime' : 'boot'),
@@ -337,6 +337,10 @@ class Strapi extends Container implements Core.Strapi {
             },
           })
         );
+        if (db.engine === 'knex') {
+          logger.warn(KNEX_ENGINE_DEPRECATION);
+        }
+        return db;
       })
       .add('reload', () => createReloader(this))
       .add('content-source-maps', () => createContentSourceMapsService(this));
@@ -488,7 +492,7 @@ class Strapi extends Container implements Core.Strapi {
     await this.db.init({ models });
 
     let oldContentTypes;
-    if (await this.db.getSchemaConnection().hasTable(coreStoreModel.tableName)) {
+    if (await this.db.hasTable(coreStoreModel.tableName)) {
       oldContentTypes = await this.store.get({
         type: 'strapi',
         name: 'content_types',

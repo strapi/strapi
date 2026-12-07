@@ -1,4 +1,5 @@
 import type { Core, Modules, Schema } from '@strapi/types';
+import { drizzleOrm } from '@strapi/database';
 import { contentTypes } from '@strapi/utils';
 
 import type {
@@ -13,6 +14,8 @@ import {
   resolveReadableMainField,
   resolveTitleField,
 } from './homepage-query-utils';
+
+const { sql } = drizzleOrm;
 
 const createHomepageService = ({ strapi }: { strapi: Core.Strapi }) => {
   const MAX_DOCUMENTS = 4;
@@ -328,14 +331,16 @@ const createHomepageService = ({ strapi }: { strapi: Core.Strapi }) => {
 
       await Promise.all(
         contentTypesMeta.map(async (meta) => {
-          const strapiDBConnection = strapi.db.connection;
           const tableName = strapi.contentType(meta.uid).collectionName;
           if (!tableName) return;
 
+          const table = strapi.db.table(tableName) as any;
+
           if (!meta.hasDraftAndPublish) {
-            const publishedDocuments = await strapiDBConnection(tableName)
-              .countDistinct('document_id as count')
-              .first();
+            const [publishedDocuments] = await strapi.db
+              .drizzle()
+              .select({ count: sql<number | string>`count(distinct ${table.document_id})` })
+              .from(table);
             countDocuments.published += Number(publishedDocuments?.count) || 0;
             return;
           }
@@ -343,32 +348,29 @@ const createHomepageService = ({ strapi }: { strapi: Core.Strapi }) => {
           // Classify each document_id into a single bucket (draft / published / modified)
           // in one pass. Replaces three separate self-join queries that scaled poorly on
           // large tables — see https://github.com/strapi/strapi/issues/25200.
-          const classified = strapiDBConnection(tableName)
-            .select('document_id')
-            .select(
-              strapiDBConnection.raw(
-                `CASE
-                  WHEN MAX(CASE WHEN published_at IS NOT NULL THEN 1 ELSE 0 END) = 0
-                    THEN 'draft'
-                  WHEN MAX(CASE WHEN published_at IS NULL THEN updated_at END) =
-                       MAX(CASE WHEN published_at IS NOT NULL THEN updated_at END)
-                    THEN 'published'
-                  ELSE 'modified'
-                END AS bucket`
-              )
-            )
-            .groupBy('document_id');
+          const classified = sql`select ${table.document_id},
+            CASE
+              WHEN MAX(CASE WHEN ${table.published_at} IS NOT NULL THEN 1 ELSE 0 END) = 0
+                THEN 'draft'
+              WHEN MAX(CASE WHEN ${table.published_at} IS NULL THEN ${table.updated_at} END) =
+                   MAX(CASE WHEN ${table.published_at} IS NOT NULL THEN ${table.updated_at} END)
+                THEN 'published'
+              ELSE 'modified'
+            END AS bucket
+            from ${table}
+            group by ${table.document_id}`;
 
-          const counts = await strapiDBConnection
-            .from(classified.as('classified'))
-            .select(
-              strapiDBConnection.raw(
-                `COUNT(CASE WHEN bucket = 'draft' THEN 1 END) AS draft,
-                 COUNT(CASE WHEN bucket = 'published' THEN 1 END) AS published,
-                 COUNT(CASE WHEN bucket = 'modified' THEN 1 END) AS modified`
-              )
-            )
-            .first();
+          const [counts] = await strapi.db.rows<{
+            draft: number | string | null;
+            published: number | string | null;
+            modified: number | string | null;
+          }>(
+            sql`select
+              COUNT(CASE WHEN bucket = 'draft' THEN 1 END) AS draft,
+              COUNT(CASE WHEN bucket = 'published' THEN 1 END) AS published,
+              COUNT(CASE WHEN bucket = 'modified' THEN 1 END) AS modified
+            from (${classified}) as classified`
+          );
 
           countDocuments.draft += Number(counts?.draft) || 0;
           countDocuments.published += Number(counts?.published) || 0;

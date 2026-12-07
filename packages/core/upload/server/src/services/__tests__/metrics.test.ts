@@ -25,7 +25,10 @@ describe('metrics', () => {
       ],
     ])('folders: %s, assets: %s => %s', async (folderLevels, assetsNumber, expectedResults) => {
       const count = jest.fn(() => Promise.resolve(assetsNumber));
-      const raw = jest.fn(() => '');
+      const select = jest.fn();
+      const groupBy = jest.fn(async () =>
+        folderLevels.map((info) => ({ depth: info[0], occurence: info[1] }))
+      );
       const strapi = {
         getModel() {
           return {
@@ -39,13 +42,12 @@ describe('metrics', () => {
           metadata: {
             get: () => ({ attributes: { path: { columnName: 'path' } } }),
           },
-          getConnection() {
+          table: () => ({ path: 'path-column' }),
+          drizzle() {
             return {
-              select() {
-                return {
-                  groupBy: () =>
-                    folderLevels.map((info) => ({ depth: info[0], occurence: info[1] })),
-                };
+              select(fields: unknown) {
+                select(fields);
+                return { from: () => ({ groupBy }) };
               },
             };
           },
@@ -60,7 +62,6 @@ describe('metrics', () => {
           };
         },
       } as any;
-      strapi.db.connection = { raw };
 
       const { computeMetrics } = metricsService({ strapi });
 
@@ -68,32 +69,40 @@ describe('metrics', () => {
       const [assetNumber, maxDepth, averageDepth, folderNumber, averageDeviationDepth] =
         expectedResults;
 
-      expect(raw).toHaveBeenCalledWith(
-        'LENGTH(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(??, ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?), ?, ?)) AS depth, COUNT(*) AS occurence',
-        [
-          'path',
-          '0',
-          '',
-          '1',
-          '',
-          '2',
-          '',
-          '3',
-          '',
-          '4',
-          '',
-          '5',
-          '',
-          '6',
-          '',
-          '7',
-          '',
-          '8',
-          '',
-          '9',
-          '',
-        ]
-      );
+      // LENGTH of the path without its digits (REPLACE of each digit by '') is the depth
+      const { depth } = select.mock.calls[0][0];
+      const parameters = (query: any): unknown[] =>
+        query.queryChunks.flatMap((chunk: any) => {
+          if (chunk?.queryChunks) {
+            return parameters(chunk);
+          }
+          return typeof chunk === 'object' ? [] : [chunk];
+        });
+      expect(parameters(depth.sql)).toEqual([
+        'path-column',
+        '0',
+        '',
+        '1',
+        '',
+        '2',
+        '',
+        '3',
+        '',
+        '4',
+        '',
+        '5',
+        '',
+        '6',
+        '',
+        '7',
+        '',
+        '8',
+        '',
+        '9',
+        '',
+      ]);
+      expect(groupBy).toHaveBeenCalledTimes(1);
+
       expect(results).toMatchObject({
         assetNumber,
         folderNumber,

@@ -29,8 +29,13 @@ const { ID_ATTRIBUTE, DOC_ID_ATTRIBUTE, PUBLISHED_AT_ATTRIBUTE } = constants;
 
 type SortOrder = 'asc' | 'desc';
 
+/** Orders rows by their distance to a vector, closest first (vector attributes only) */
+export interface NearestSort {
+  $nearest: unknown;
+}
+
 export interface SortMap {
-  [key: string]: SortOrder | SortMap;
+  [key: string]: SortOrder | SortMap | NearestSort;
 }
 
 type FieldsParams = string | string[];
@@ -86,6 +91,10 @@ function isEmptySortMap(sortMap: SortMap): boolean {
 
   return keys.every((key) => {
     const value = sortMap[key];
+
+    if (key === '$nearest') {
+      return value === undefined || value === null;
+    }
 
     if (typeof value === 'string') {
       return value.trim().length === 0;
@@ -371,8 +380,12 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
     for (const field of Object.keys(sortQuery)) {
       const order = sortQuery[field];
 
+      // a nearest-neighbour sort on a vector attribute, checked by the database layer
+      if (isPlainObject(order) && Object.prototype.hasOwnProperty.call(order, '$nearest')) {
+        transformedSort[field] = { $nearest: (order as Record<string, unknown>).$nearest };
+      }
       // this is a deep sort
-      if (isPlainObject(order)) {
+      else if (isPlainObject(order)) {
         const nested = convertNestedSortQueryParam(order as SortParamsObject);
 
         if (!isEmptySortMap(nested)) {
@@ -871,6 +884,25 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
         else if (attribute.type === 'password') {
           // Always remove password attributes from filters object
           removeOperator(key);
+        }
+
+        // Vector attributes: `{ $near: { vector, distance, metric } }` and the null operators.
+        // The database layer validates the operand.
+        else if (attribute.type === 'vector') {
+          if (isPlainObject(value)) {
+            const {
+              $near: near,
+              $null: isNull,
+              $notNull: notNull,
+            } = value as Record<string, unknown>;
+            const vectorFilters: Record<string, unknown> = {};
+            if (near !== undefined) vectorFilters.$near = near;
+            if (isNull !== undefined) vectorFilters.$null = parseNullOperand(isNull);
+            if (notNull !== undefined) vectorFilters.$notNull = parseNullOperand(notNull);
+            filters[key] = vectorFilters;
+          } else {
+            removeOperator(key);
+          }
         }
 
         // Scalar attributes

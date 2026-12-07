@@ -1,11 +1,57 @@
 import { contentTypes as contentTypesUtils, async } from '@strapi/utils';
-import type { Schema } from '@strapi/types';
-
-import { getBatchToDiscard } from './database/5.0.0-discard-drafts';
+import type { Schema, UID } from '@strapi/types';
+import type { Database } from '@strapi/database';
 
 export interface Input {
   oldContentTypes: Record<string, Schema.ContentType>;
   contentTypes: Record<string, Schema.ContentType>;
+}
+
+type DocumentVersion = { documentId: string; locale: string };
+
+/**
+ * Load a batch of versions to discard.
+ *
+ * Versions with only a draft version will be ignored.
+ * Only versions with a published version (which always have a draft version) will be discarded.
+ *
+ * `trx` is passed to Strapi's query builder `.transacting()`, which accepts the transaction of
+ * either query engine.
+ */
+export async function* getBatchToDiscard({
+  db,
+  trx,
+  uid,
+  defaultBatchSize = 1000,
+}: {
+  db: Database;
+  trx: unknown;
+  uid: UID.ContentType;
+  defaultBatchSize?: number;
+}) {
+  const batchSize = Math.min(defaultBatchSize, db.dialect.getBatchInsertSize());
+  let offset = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    // Look for the published entries to discard
+    const batch: DocumentVersion[] = await db
+      .queryBuilder(uid)
+      .select(['id', 'documentId', 'locale'])
+      .where({ publishedAt: { $ne: null } })
+      .limit(batchSize)
+      .offset(offset)
+      .orderBy('id')
+      .transacting(trx)
+      .execute();
+
+    if (batch.length < batchSize) {
+      hasMore = false;
+    }
+
+    offset += batchSize;
+    yield batch;
+  }
 }
 
 /**
@@ -46,7 +92,11 @@ const enableDraftAndPublish = async ({ oldContentTypes, contentTypes }: Input) =
          * Load a batch of entries (batched to prevent loading millions of rows at once ),
          * and discard them using the document service.
          */
-        for await (const batch of getBatchToDiscard({ db: strapi.db, trx, uid })) {
+        for await (const batch of getBatchToDiscard({
+          db: strapi.db,
+          trx,
+          uid: uid as UID.ContentType,
+        })) {
           await async.map(batch, discardDraft, { concurrency: 10 });
         }
       }
