@@ -123,6 +123,7 @@ interface FormHeadProps<TToken extends Token | null> {
   title: MessageDescriptor;
   token: TToken;
   canEditInputs: boolean;
+  canRead?: boolean;
   canRegenerate: boolean;
   canShowToken?: boolean;
   setToken: (token: TToken) => void;
@@ -140,11 +141,18 @@ export const FormHead = <TToken extends Token | null>({
   showToken,
   canShowToken,
   canEditInputs,
+  canRead = false,
   canRegenerate,
   isSubmitting,
   regenerateUrl,
 }: FormHeadProps<TToken>) => {
   const { formatMessage } = useIntl();
+
+  /**
+   * Reading a token is enough to reveal it: `GET /admin/api-tokens/:id` only
+   * requires `admin::api-tokens.read` and returns the plaintext key.
+   */
+  const canViewToken = canShowToken === true && (canEditInputs || canRead);
   const handleRegenerate = (newKey: string) => {
     setToken({
       ...token,
@@ -157,7 +165,7 @@ export const FormHead = <TToken extends Token | null>({
     <Layouts.Header
       title={token?.name || formatMessage(title)}
       primaryAction={
-        canEditInputs ? (
+        canEditInputs || canViewToken ? (
           <Flex width="100%" gap={2} wrap={{ initial: 'wrap', medium: 'nowrap' }}>
             {canRegenerate && token?.id && (
               <Regenerate
@@ -166,7 +174,7 @@ export const FormHead = <TToken extends Token | null>({
               />
             )}
             <Flex width="100%" gap={2}>
-              {token?.id && toggleToken && canShowToken === true && (
+              {token?.id && toggleToken && canViewToken && (
                 <tours.apiTokens.ViewAPIToken>
                   <Tooltip
                     label={
@@ -194,19 +202,21 @@ export const FormHead = <TToken extends Token | null>({
                   </Tooltip>
                 </tours.apiTokens.ViewAPIToken>
               )}
-              <ActionButton
-                disabled={isSubmitting}
-                loading={isSubmitting}
-                startIcon={<Check />}
-                type="submit"
-                size="S"
-                fullWidth
-              >
-                {formatMessage({
-                  id: 'global.save',
-                  defaultMessage: 'Save',
-                })}
-              </ActionButton>
+              {canEditInputs && (
+                <ActionButton
+                  disabled={isSubmitting}
+                  loading={isSubmitting}
+                  startIcon={<Check />}
+                  type="submit"
+                  size="S"
+                  fullWidth
+                >
+                  {formatMessage({
+                    id: 'global.save',
+                    defaultMessage: 'Save',
+                  })}
+                </ActionButton>
+              )}
             </Flex>
           </Flex>
         ) : (

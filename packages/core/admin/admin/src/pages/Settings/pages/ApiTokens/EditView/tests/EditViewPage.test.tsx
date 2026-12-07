@@ -148,4 +148,70 @@ describe('ADMIN | Pages | API TOKENS | EditView', () => {
       expect(screen.getAllByText(/Pick a team/)).toHaveLength(1);
     });
   });
+
+  describe('permissions on an existing content-api token', () => {
+    /**
+     * The API returns the plaintext key to anyone holding `admin::api-tokens.read`,
+     * so the panel has to offer the same action to those users.
+     */
+    const mockTokenWithKey = () =>
+      server.use(
+        http.get('/admin/api-tokens/1', () =>
+          HttpResponse.json({
+            data: {
+              id: '1',
+              name: 'My super token',
+              description: 'This describe my super token',
+              kind: 'content-api',
+              type: 'read-only',
+              lifespan: null,
+              createdAt: '2021-11-15T00:00:00.000Z',
+              permissions: [],
+              accessKey: 'my-token-key',
+            },
+          })
+        )
+      );
+
+    /**
+     * A role that can only read content API tokens: `access` and `read` stay, every
+     * action that writes to a token is removed so `canCreate`, `canUpdate` and
+     * `canRegenerate` are all false.
+     */
+    const readOnlyPermissions = (permissions: { action: string }[]) =>
+      permissions.filter(
+        ({ action }) =>
+          action !== 'admin::api-tokens.create' &&
+          action !== 'admin::api-tokens.update' &&
+          action !== 'admin::api-tokens.regenerate' &&
+          action !== 'admin::api-tokens.delete'
+      );
+
+    it('shows the "View token" action to an admin who can only read API tokens', async () => {
+      mockTokenWithKey();
+
+      const { findByText, queryByRole, user } = render(<EditView />, {
+        initialEntries: ['/settings/api-tokens/1'],
+        providerOptions: { permissions: readOnlyPermissions },
+      });
+
+      await findByText('My super token');
+
+      // Read-only roles cannot write to the token, so neither action is offered…
+      expect(queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+      expect(queryByRole('button', { name: 'Regenerate' })).not.toBeInTheDocument();
+      // …but reading it is exactly what the read permission grants.
+      await user.click(await findByText('View token'));
+      expect(await findByText('my-token-key')).toBeInTheDocument();
+    });
+
+    it('keeps the "View token" action for an admin who can update API tokens', async () => {
+      mockTokenWithKey();
+
+      const { findByText } = render(<EditView />, { initialEntries: ['/settings/api-tokens/1'] });
+
+      await findByText('My super token');
+      expect(await findByText('View token')).toBeInTheDocument();
+    });
+  });
 });
