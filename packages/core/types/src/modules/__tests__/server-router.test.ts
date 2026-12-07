@@ -103,6 +103,24 @@ export const adminPaths = strapi.server
   .listRoutes()
   .map((layer) => layer.path);
 
+// `use` returns the API or server it is called on, as `routes` and `mount` do, so a chained call
+// keeps a narrower type.
+interface ExtendedAPI extends Modules.Server.StrictAPI {
+  extra(): void;
+}
+interface ExtendedServer extends Modules.Server.StrictServer {
+  extra(): void;
+}
+declare const extendedAPI: ExtendedAPI;
+declare const extendedServer: ExtendedServer;
+extendedAPI.use(koaMiddleware).extra();
+extendedServer.use(koaMiddleware).extra();
+declare const chainChecks: [
+  Expect<Equal<ReturnType<ExtendedAPI['use']>, ExtendedAPI>>,
+  Expect<Equal<ReturnType<ExtendedAPI['routes']>, ExtendedAPI>>,
+];
+chainChecks satisfies unknown;
+
 // Less common router members
 strapi.server.router.prefix('/v2');
 strapi.server.router.param('id', (id, ctx, next) => {

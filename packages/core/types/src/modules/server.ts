@@ -216,7 +216,7 @@ export interface Router<StateT = Koa.DefaultState, ContextT = Koa.DefaultContext
  */
 export interface StrictAPI {
   listRoutes(): RouterLayer[];
-  use(fn: RouterMiddleware): StrictAPI;
+  use(fn: RouterMiddleware): this;
   routes(routes: Core.Router | Omit<Core.Route, 'info'>[]): this;
   mount(router: Router): this;
 }
