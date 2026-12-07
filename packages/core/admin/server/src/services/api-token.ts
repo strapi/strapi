@@ -764,9 +764,10 @@ type GetByOptions = {
   includeDecryptedKey?: boolean;
 };
 
-type RevokeOptions = {
-  kind?: AnyApiToken['kind'];
-};
+/**
+ * `where` fragment that limits a token query to one kind. Empty means any kind.
+ */
+type KindWhere = Record<string, unknown>;
 
 /**
  *  Get a token.
@@ -1171,37 +1172,15 @@ const list = async <K extends AnyApiToken['kind']>(
  */
 const revoke = async (
   id: string | number,
-  options: RevokeOptions = {}
+  kindWhere: KindWhere = {}
 ): Promise<AnyApiToken | null> => {
-  const { kind } = options;
-
-  // Legacy rows without a persisted kind are content-api tokens.
-  let kindWhere: Record<string, unknown> = {};
-
-  if (kind === 'content-api') {
-    kindWhere = { $or: [{ kind: 'content-api' }, { kind: { $null: true } }] };
-  } else if (kind === 'admin') {
-    kindWhere = { kind: 'admin' };
-  }
-
   const where = { id, ...kindWhere };
 
   const token = await strapi.db.query('admin::api-token').findOne({
     where,
-    select: ['id', 'kind'],
+    select: ['id'],
     populate: ['adminPermissions'],
   });
-
-  // Defense in depth: a kind-scoped revoke must never delete a token of another kind,
-  // even if the lookup above were to return one anyway.
-  if (
-    token !== null &&
-    token !== undefined &&
-    kind !== undefined &&
-    (token.kind ?? 'content-api') !== kind
-  ) {
-    return null;
-  }
 
   if (token !== null && token !== undefined) {
     const permissionIds = ((token.adminPermissions as Array<{ id: Data.ID }>) ?? [])
@@ -1218,7 +1197,7 @@ const revoke = async (
     .delete({ select: SELECT_FIELDS, populate: POPULATE_FIELDS, where });
 
   if (deletedToken === null || deletedToken === undefined) {
-    return deletedToken;
+    return null;
   }
 
   const ownerId =
@@ -1613,6 +1592,13 @@ function createTokenService(
     reconcileParameterizedTokenPermissions,
   };
 
+  // Limits revoke to tokens of this kind.
+  // Legacy rows without a persisted kind are content-api tokens.
+  const kindWhere: KindWhere =
+    kind === 'content-api'
+      ? { $or: [{ kind: 'content-api' }, { kind: { $null: true } }] }
+      : { kind: 'admin' };
+
   if (kind === 'content-api') {
     const svc: ContentApiTokenService = {
       ...shared,
@@ -1636,8 +1622,7 @@ function createTokenService(
         ) as Promise<ContentApiApiToken | null>,
       update: (id: string | number, attributes: Partial<ContentApiApiTokenBody>) =>
         update(id, attributes) as Promise<ContentApiApiToken>,
-      revoke: (id: string | number) =>
-        revoke(id, { kind: 'content-api' }) as Promise<ContentApiApiToken | null>,
+      revoke: (id: string | number) => revoke(id, kindWhere) as Promise<ContentApiApiToken | null>,
       regenerate: (id: string | number) => regenerate(id) as Promise<ContentApiApiToken>,
       exists,
       count,
@@ -1669,7 +1654,7 @@ function createTokenService(
       attributes: Partial<AdminTokenBody>,
       callingTokenPermissions?: CeilingPermission[]
     ) => update(id, attributes, callingTokenPermissions) as Promise<AdminApiToken>,
-    revoke: (id: string | number) => revoke(id, { kind: 'admin' }) as Promise<AdminApiToken | null>,
+    revoke: (id: string | number) => revoke(id, kindWhere) as Promise<AdminApiToken | null>,
     regenerate: (id: string | number) => regenerate(id) as Promise<AdminApiToken>,
     exists,
     count,
