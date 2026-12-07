@@ -17,6 +17,7 @@
   "EditPage.form.roles": "Detalles del rol",
   "Email.template.data.loaded": "Se han cargado las plantillas de correo electrónico",
   "Email.template.email_confirmation": "Confirmación de dirección de correo electrónico",
+  "Email.template.reset_password": "Restablecer contraseña",
   "Email.template.form.edit.label": "Editar una plantilla",
   "Email.template.table.action.label": "acción",
   "Email.template.table.icon.label": "icono",
@@ -57,6 +58,7 @@
   "Providers.status": "Estado",
   "Roles.empty": "Aún no tienes ningún rol.",
   "Roles.empty.search": "Ningún rol coincide con la búsqueda.",
+  "Settings.roles.created": "Rol creado",
   "Settings.roles.deleted": "Rol eliminado",
   "Settings.roles.edited": "Rol editado",
   "Settings.section-label": "Plugin de Usuarios y Permisos",
@@ -78,5 +80,8 @@
   "popUpWarning.button.cancel": "Cancelar",
   "popUpWarning.button.confirm": "Confirmar",
   "popUpWarning.title": "Por favor confirme",
-  "popUpWarning.warning.cancel": "¿Está seguro de que desea cancelar sus modificaciones?"
+  "popUpWarning.warning.cancel": "¿Está seguro de que desea cancelar sus modificaciones?",
+  "notification.error": "Ocurrió un error",
+  "notification.success.saved": "Guardado",
+  "List.button.roles": "Agregar nuevo rol"
 }
