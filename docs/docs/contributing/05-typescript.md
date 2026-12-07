@@ -346,9 +346,9 @@ applications without strict mode see them, instead of freezing strict-mode resul
 contracts, strict lookups). Package sources must therefore compile in both modes:
 
 - Root lookups (`strapi.service()`, `strapi.controller()`, `strapi.middleware()`,
-  `strapi.policy()`) take a type argument only in strict mode. Cast the result instead:
-  `strapi.service(uid) as MyService`. Plugin-scoped lookups (`strapi.plugin(name).service<T>()`)
-  are generic in both modes.
+  `strapi.policy()`) take a type argument only in strict mode. Cast the result to the contract
+  instead, with a comment that says why: `strapi.service(uid) as MyService` (read [Casts](#casts)).
+  Plugin-scoped lookups (`strapi.plugin(name).service<T>()`) are generic in both modes.
 - Packages whose `registries.ts` imports `@strapi/strapi/strict-types` (plugins) exclude it from
   `tsconfig.build.json`, since it turns strict mode on.
 - `yarn test:ts` keeps checking the sources in strict mode, and the strict-off parity helper
@@ -388,6 +388,32 @@ contracts through `@strapi/strapi/strict-types` or generated types.
 
 [Decision: global type registries](./05-typescript-registries-decision.md) explains why contracts
 use the global `Strapi.Registries` interfaces and `registries.ts` files, and lists the alternatives.
+
+### Casts
+
+A cast that silences a strict error hides a disagreement between the code and its contract. Find
+which side is wrong from runtime evidence, such as a test or a recorded run that reads the real
+value, then fix the contract or the code, or leave the member untied (read
+[Checking an implementation against its contract](#checking-an-implementation-against-its-contract)).
+Do not use `as unknown as`, `@ts-expect-error` or a non-null assertion (`!`) to make a strict error
+go away.
+
+These casts are accepted. Write a comment that says why next to each new one:
+
+- A lookup whose type differs between the two programs. A root lookup in package code,
+  `strapi.service(uid) as Contract`, takes a type argument only with strict types, and the
+  declaration build runs without them. For the same reason, admin's `bootstrap.ts` casts
+  `getService('permission')` to `Core.ServiceFor<'admin::permission'>`.
+- A value from outside the type system: a request body, a database row (a morph `type` column,
+  lifecycle `event.model.uid`), stored JSON, a callback typed as `string` in a package that
+  `@strapi/types` depends on, or a value from a third-party type that is wrong for the installed
+  version (name the version in the comment).
+- A license-gated contract in code that runs only under the license, through a `NonNullable<…>`
+  getter, as review workflows' `getService` does (read [Package authors](#package-authors)).
+
+A cast that develop already has stays as it is. When you tie that code to its contract, write
+`satisfies` before the cast, as in `content-manager/server/src/history/controllers/index.ts`:
+`} satisfies HistoryControllers as unknown as Plugin.LoadedPlugin['controllers'];`.
 
 ### Registered contracts without new `any`
 
