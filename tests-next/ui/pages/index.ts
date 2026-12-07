@@ -42,3 +42,8 @@ export {
   ContentTypeBuilderPage,
   FieldDialog,
 } from './content-type-builder/content-type-builder-page';
+export { AddToReleaseDialog } from './content-releases/add-to-release-dialog';
+export { ReleaseDetailsPage } from './content-releases/release-details-page';
+export { ReleasesPage, type ReleaseSchedule } from './content-releases/releases-page';
+export { SkippedEntriesDrawer } from './content-releases/skipped-entries-drawer';
+export { ReleasesColumn } from './content-releases/releases-column';

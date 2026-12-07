@@ -1,18 +1,23 @@
-import { type Page, type Locator } from '@playwright/test';
-import { expect } from '../../../../fixtures';
-import { findAndClose } from '../../../../utils/shared';
+import { expect, type Locator, type Page } from '@playwright/test';
+
+import { Notifications } from '../../components';
 
 /**
- * Page Object Model for the side panel that creates a release from the entries a released release
- * skipped. Opened from the release details page.
+ * The side panel that creates a release from the entries a released release skipped. Opened from
+ * the release details page (`ReleaseDetailsPage.openSkippedEntriesDrawer`).
  */
 export class SkippedEntriesDrawer {
-  readonly page: Page;
   readonly root: Locator;
+
   readonly entries: Locator;
+
   readonly nameInput: Locator;
+
   readonly noScheduleCheckbox: Locator;
+
   readonly createButton: Locator;
+
+  private readonly page: Page;
 
   constructor(page: Page) {
     this.page = page;
@@ -25,9 +30,7 @@ export class SkippedEntriesDrawer {
     this.createButton = this.root.getByRole('button', { name: 'Create release' });
   }
 
-  /**
-   * The "N entries carried over" heading. ICU plural copy, so whitespace is matched loosely.
-   */
+  /** The "N entries carried over" heading. ICU plural copy, so whitespace is matched loosely. */
   carriedOverHeading(count: number): Locator {
     return this.root.getByRole('heading', {
       name: new RegExp(`^${count}\\s+entr(y|ies)\\s+carried over$`),
@@ -47,12 +50,10 @@ export class SkippedEntriesDrawer {
     return this.root.getByRole('radio', { name: label });
   }
 
-  /**
-   * Submit, then wait for the success toast and the panel to close.
-   */
+  /** Submits, then waits for the success notification and the panel to close. */
   async createRelease() {
     await this.createButton.click();
-    await findAndClose(this.page, 'Release created');
+    await new Notifications(this.page).dismiss('Release created');
     await expect(this.root).toBeHidden();
   }
 }
