@@ -94,9 +94,68 @@ test('blocks an end user', async ({ seed, unique }) => {
   when the instance lacks it; read the instance with the `features` fixture. See
   [Edition](../README.md#edition).
 - **Server**: the `server` fixture is the worker's Strapi server (`server.url`, `server.app`).
+- **Schema changes**: a test that saves in the Content-Type Builder declares it with
+  `test.use({ changesSchema: true })`. See [Tests that change the schema](#tests-that-change-the-schema).
 
 There is no `sharedSetup`: the per-file reset and `seedPlan` give each file its own data, and
 `role` its login, with no module-level registry of setup ids that two files could share.
+
+## Tests that change the schema
+
+Saving in the Content-Type Builder writes the schema into the worker's app (`src`, and
+`database/migrations` for a renamed field whose data is kept) and restarts its server, which
+changes the database tables. The snapshot restore (about 20 ms) can't undo that: it copies rows
+into the live tables. A test or hook that saves a schema declares it, in its file or `describe`:
+
+```ts
+import { expect, test } from '../../fixtures';
+import { ContentTypeBuilderPage, EditViewPage } from '../../pages';
+
+test.use({ changesSchema: true });
+
+test('renames a field', async ({ page }) => {
+  const builder = new ContentTypeBuilderPage(page);
+  await page.goto('/admin');
+  await builder.open('Dog');
+  await builder.editField('personality');
+  await builder.fieldDialog.name.fill('temperament');
+  await builder.fieldDialog.finish();
+  await builder.save({ renames: 'preserve' }); // returns once the restarted admin is usable
+  // ...
+});
+```
+
+- **What it restores**: at the next reset after a test or hook that has the option (the next
+  file with `file` scope, the next test with `test` scope), the `schemaRestore` fixture of
+  [`fixtures/app.ts`](./fixtures/app.ts) stops the worker's server, puts its `src` and
+  `database/migrations` back as the template's, copies the snapshot file over its database, and
+  starts it again on the same port (`restoreApp` in `@strapi/tests-shared`). The database reset
+  then runs as usual. The same `server` object stays valid. A file can change the schema in its
+  `beforeAll` and use it in all its tests ([`tests/i18n/editview.ui-test.ts`](./tests/i18n/editview.ui-test.ts)):
+  with `file` scope, nothing is restored before the file ends.
+- **Waiting for the restart**: `ContentTypeBuilderPage.save()` waits as the admin does. After the
+  save, the admin shows the `Waiting for restart` overlay and polls
+  `GET /content-type-builder/update-schema-status` every 200 ms. The server being replaced
+  answers `isUpdating: true` until it stops, so `isUpdating: false` comes from the restarted
+  server only. The page object waits for that answer, then for the overlay to close (the admin
+  has fetched the new schema and permissions). No sleep and no health polling in the test.
+  `strapi develop --no-watch-admin --no-build-admin` (the workers' mode) restarts like a plain
+  `strapi develop`: the builder is enabled (`autoReload`), and the primary process replaces its
+  worker on the same port.
+- **What it costs**: measured locally, 3 runs each, the save and its restart take 1.1 to 1.6 s on
+  Chromium and 1.2 to 3 s on WebKit, and the restore before the next file 1.4 to 1.9 s on
+  Chromium and 1.4 to 2.2 s on WebKit (one server boot, the same for both browsers). It runs in
+  its own fixture time (60 s), not in the next test's timeout.
+- **Why it is opt-in**: the restore is one server boot, about 70 times a snapshot restore. Files
+  that don't declare `changesSchema` never pay it. Without the option, a schema change leaks
+  into the next file of the worker, and its database reset fails on the changed tables.
+- **Interrupted runs**: a run stopped in the middle of such a test leaves the worker's app
+  changed. The next run puts it back when the worker starts (`cloneApp` restores `src` and
+  `database/migrations` of a kept copy, about 7 ms when nothing changed).
+- **Self-tests**: [`tests/db/schema-restore-1.ui-test.ts`](./tests/db/schema-restore-1.ui-test.ts)
+  (`test` scope: the next test starts on the template) and `schema-restore-2` and `-3` (`file`
+  scope: the next file does). Run them with `--workers=1` to be sure `-3` runs after `-2` in the
+  same worker.
 
 ## Page Objects and interactions
 

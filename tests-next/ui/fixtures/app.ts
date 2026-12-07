@@ -10,6 +10,7 @@ import {
   getInstanceFeatures,
   requireFeatures,
   resetDatabase,
+  restoreApp,
   restoreDatabase,
   snapshotDatabase,
   startServer,
@@ -77,6 +78,15 @@ export interface ResetOptions {
    * others as "did not run". Tag EE-only tests `@ee` so CE runs leave them out.
    */
   requires: Requirements;
+  /**
+   * The tests change the schema: they save in the Content-Type Builder, which writes files under
+   * the app's `src` and restarts the server. `test.use({ changesSchema: true })`, in the file or
+   * a `describe`. At the next reset (`resetScope`) after them, the worker's app goes back to the
+   * template: its `src`, its database file from the snapshot, and its server, started again on
+   * the same port (`restoreApp`). Default `false`: the restart costs about 1.5 s, and only the
+   * tests that ask for it pay it.
+   */
+  changesSchema: boolean;
 }
 
 export interface AuthOptions {
@@ -94,8 +104,9 @@ export interface AppWorkerFixtures {
   /**
    * The spec file whose data is in the database, so file scope knows when to reset, and how many
    * restores ran in this worker, so the seeding fixtures know when what they seeded is gone.
+   * `schemaChanged`: a test or hook with `changesSchema` ran since the app was last restored.
    */
-  databaseOwner: { file?: string; restores: number };
+  databaseOwner: { file?: string; restores: number; schemaChanged?: boolean };
   /** Edition, EE features and future flags of the worker's instance. */
   features: InstanceFeatures;
   /** The storage state file of each role, saved by `server` (see fixtures/auth.ts). */
@@ -103,6 +114,8 @@ export interface AppWorkerFixtures {
 }
 
 export interface ResetFixtures {
+  /** Restores the app after a test or hook that changed the schema (`changesSchema`). Automatic. */
+  schemaRestore: void;
   /** Restores the snapshot before a test or hook, following `resetScope`. Automatic. */
   databaseReset: void;
   /** Fails the test, and its hooks, when the instance lacks one of `requires`. Automatic. */
@@ -124,6 +137,7 @@ export const test = base.extend<
   serverMode: ['develop', { scope: 'worker', option: true }],
   resetScope: ['file', { option: true }],
   requires: [{}, { option: true }],
+  changesSchema: [false, { option: true }],
   role: ['admin', { option: true }],
 
   server: [
@@ -210,8 +224,37 @@ export const test = base.extend<
     { auto: 'all-hooks-included' as unknown as true },
   ],
 
+  schemaRestore: [
+    async ({ server, resetScope, changesSchema, databaseOwner }, use, testInfo) => {
+      // At the reset points of databaseReset, which runs after this fixture (it depends on it).
+      const newFile = databaseOwner.file !== testInfo.file;
+      const reset = newFile || (resetScope === 'test' && currentHookType(testInfo) !== 'afterAll');
+      if (databaseOwner.schemaChanged && reset) {
+        await restoreApp(server, appPaths(UI_APP_NAME));
+        databaseOwner.schemaChanged = false;
+      }
+      if (changesSchema && resetScope === 'test' && currentHookType(testInfo) === 'beforeAll') {
+        throw new Error(
+          "changesSchema with resetScope 'test': the schema a beforeAll changes is restored before the first test. Change it in beforeEach or the test, or use the 'file' scope."
+        );
+      }
+      // Before the test or hook runs: one that fails halfway may have changed the schema already.
+      if (changesSchema) {
+        databaseOwner.schemaChanged = true;
+      }
+
+      await use();
+    },
+    // Like databaseReset, also before hooks: a `beforeAll` can change the schema. The restore
+    // stops and boots the server: it gets its own time, out of the next test's timeout.
+    { auto: 'all-hooks-included' as unknown as true, timeout: 60_000 },
+  ],
+
   databaseReset: [
-    async ({ server, resetScope, databaseOwner }, use, testInfo) => {
+    // `schemaRestore` runs first: after a schema change, the restore below needs the template's
+    // tables back. Playwright reads the parameter names, so it can't be renamed to `_`.
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    async ({ server, resetScope, databaseOwner, schemaRestore }, use, testInfo) => {
       // Each `--repeat-each` run of a file also starts here as a new file: Playwright runs each
       // repeat index in its own worker, so `databaseOwner` starts empty. Two repeats can't share a
       // worker (the worker loads the tests of one repeat index only). `reset-repeat.ui-test.ts`

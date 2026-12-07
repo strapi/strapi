@@ -45,10 +45,23 @@ export interface Server {
   edition: Edition;
   port: number;
   url: string;
-  pid: number;
+  /** The process group leader. A restart() changes it. */
+  readonly pid: number;
   /** Everything the server printed so far. */
   logs: () => string;
   stop: () => Promise<void>;
+  /**
+   * Stop the server, run `beforeStart` while it is down, then start it again on the same port
+   * with the same options, and wait for the same readiness as startServer(). The `Server` object
+   * stays the same (its `pid` changes), so whoever holds it keeps using it, and `logs()` goes on
+   * after the restart. See restoreApp() for the restore the ui suite runs after a schema change.
+   */
+  restart: (options?: RestartOptions) => Promise<void>;
+}
+
+export interface RestartOptions {
+  /** Runs once the server is down, before it starts again: restore files, the database file. */
+  beforeStart?: () => void | Promise<void>;
 }
 
 const MAX_LOG_LENGTH = 200_000;
@@ -190,44 +203,15 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
   installCleanup();
 
   const args = mode === 'develop' ? ['develop', '--no-watch-admin', '--no-build-admin'] : [];
-  // serve.cjs leads the group and kills it when this runner goes away (see the file).
-  const child = spawn(process.execPath, [path.join(__dirname, 'serve.cjs'), strapiBin(), ...args], {
-    cwd: app.dir,
-    env: {
-      ...appEnv(app, { database, edition, testPlugin, fakeAiProvider, env }),
-      PORT: String(port),
-    },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    // Own process group, so stop() reaches the develop primary and worker too.
-    detached: true,
-  });
+  const url = `http://${HOST}:${port}`;
 
-  let spawnError: Error | undefined;
-  child.once('error', (error) => {
-    spawnError = error;
-  });
-  if (child.pid !== undefined) {
-    liveServers.set(child, port);
-  }
-  child.once('exit', () => liveServers.delete(child));
-
-  // The runner must be able to exit while the server runs (for example after a hook timeout):
-  // the exit handler above, or serve.cjs on disconnect, kills the group then.
-  child.unref();
-  child.channel?.unref();
-
+  // One log for the server's whole life: a restart appends to it.
   let output = '';
   const append = (chunk: Buffer) => {
     output = (output + chunk.toString()).slice(-MAX_LOG_LENGTH);
   };
-  for (const stream of [child.stdout, child.stderr]) {
-    stream!.on('data', append);
-    (stream as unknown as net.Socket).unref();
-  }
 
-  const url = `http://${HOST}:${port}`;
-
-  const stop = async () => {
+  const stopProcess = async (child: ChildProcess) => {
     if (child.pid === undefined || hasExited(child)) {
       return;
     }
@@ -239,25 +223,81 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     await waitForPortFree(port);
   };
 
-  const start = Date.now();
+  /** Spawn the server and wait until it is ready, or fail with the cause and its output. */
+  const launch = async (server: Server) => {
+    // serve.cjs leads the group and kills it when this runner goes away (see the file).
+    const child = spawn(
+      process.execPath,
+      [path.join(__dirname, 'serve.cjs'), strapiBin(), ...args],
+      {
+        cwd: app.dir,
+        env: {
+          ...appEnv(app, { database, edition, testPlugin, fakeAiProvider, env }),
+          PORT: String(port),
+        },
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        // Own process group, so stop() reaches the develop primary and worker too.
+        detached: true,
+      }
+    );
 
-  while (!(await isHealthy(url))) {
-    if (spawnError) {
-      throw new Error(`Could not start Strapi (${app.name}): ${spawnError.message}`, {
-        cause: spawnError,
-      });
+    let spawnError: Error | undefined;
+    child.once('error', (error) => {
+      spawnError = error;
+    });
+    if (child.pid !== undefined) {
+      liveServers.set(child, port);
     }
-    if (hasExited(child)) {
-      throw new Error(`Strapi (${app.name}) exited before it was ready:\n${output.slice(-4000)}`);
+    child.once('exit', () => liveServers.delete(child));
+
+    // The runner must be able to exit while the server runs (for example after a hook timeout):
+    // the exit handler above, or serve.cjs on disconnect, kills the group then.
+    child.unref();
+    child.channel?.unref();
+
+    for (const stream of [child.stdout, child.stderr]) {
+      stream!.on('data', append);
+      (stream as unknown as net.Socket).unref();
     }
-    if (Date.now() - start > timeout) {
-      await stop();
-      throw new Error(
-        `Strapi (${app.name}) was not ready after ${timeout} ms:\n${output.slice(-4000)}`
-      );
+
+    const start = Date.now();
+
+    while (!(await isHealthy(url))) {
+      if (spawnError) {
+        throw new Error(`Could not start Strapi (${app.name}): ${spawnError.message}`, {
+          cause: spawnError,
+        });
+      }
+      if (hasExited(child)) {
+        throw new Error(`Strapi (${app.name}) exited before it was ready:\n${output.slice(-4000)}`);
+      }
+      if (Date.now() - start > timeout) {
+        await stopProcess(child);
+        throw new Error(
+          `Strapi (${app.name}) was not ready after ${timeout} ms:\n${output.slice(-4000)}`
+        );
+      }
+      await sleep(50);
     }
-    await sleep(50);
-  }
+
+    // Strapi boots as CE, with a warning, when it rejects the license: fail the run instead.
+    if (testPlugin) {
+      try {
+        assertEdition(await getInstanceFeatures(server), edition);
+      } catch (error) {
+        await stopProcess(child);
+        // Strapi says why it switched to CE early in the boot: the output tail can miss it.
+        const reasons = output.split('\n').filter((line) => line.includes('Switching to CE.'));
+        throw new Error([(error as Error).message, ...reasons, output.slice(-4000)].join('\n'), {
+          cause: error,
+        });
+      }
+    }
+
+    return child;
+  };
+
+  let current: ChildProcess | undefined;
 
   const server: Server = {
     app,
@@ -265,24 +305,23 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     edition,
     port,
     url,
-    pid: child.pid!,
+    get pid() {
+      return current!.pid!;
+    },
     logs: () => output,
-    stop,
+    async stop() {
+      if (current) {
+        await stopProcess(current);
+      }
+    },
+    async restart({ beforeStart } = {}) {
+      await server.stop();
+      await beforeStart?.();
+      current = await launch(server);
+    },
   };
 
-  // Strapi boots as CE, with a warning, when it rejects the license: fail the run instead.
-  if (testPlugin) {
-    try {
-      assertEdition(await getInstanceFeatures(server), edition);
-    } catch (error) {
-      await stop();
-      // Strapi says why it switched to CE early in the boot: the output tail can miss it.
-      const reasons = output.split('\n').filter((line) => line.includes('Switching to CE.'));
-      throw new Error([(error as Error).message, ...reasons, output.slice(-4000)].join('\n'), {
-        cause: error,
-      });
-    }
-  }
+  current = await launch(server);
 
   return server;
 };
