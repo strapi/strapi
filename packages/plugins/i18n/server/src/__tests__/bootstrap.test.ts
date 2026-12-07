@@ -121,6 +121,58 @@ describe('i18n bootstrap document middleware', () => {
     });
   });
 
+  it('syncs only the non-localized fields that changed', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const updated = { rating: 6, blocks: [] };
+    findOne.mockResolvedValueOnce({ rating: 5, blocks: [] }).mockResolvedValueOnce(updated);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(updated, schema, ['rating']);
+  });
+
+  it('does not sync when no non-localized field changed', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce({ rating: 5, blocks: [] })
+      .mockResolvedValueOnce({ rating: 5, blocks: [] });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).not.toHaveBeenCalled();
+  });
+
+  it('syncs every non-localized field when there is no original row', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const created = { rating: 5, blocks: [] };
+    findOne.mockResolvedValueOnce(null).mockResolvedValueOnce(created);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(created, schema, ['rating', 'blocks']);
+  });
+
   it('skips the original lookup when the document id is missing', async () => {
     const next = jest.fn(async () => ({ id: 9 }));
     findOne.mockClear();

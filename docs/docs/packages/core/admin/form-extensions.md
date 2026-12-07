@@ -1,0 +1,135 @@
+---
+title: Admin form extensions
+description: 'How a plugin adds fields to the role, user and API token forms, checks and saves their values, and makes some roles read-only.'
+status: draft
+review_notes:
+  - New experimental API, written with the code; needs a maintainer review.
+tags:
+  - backend
+  - frontend
+  - public-api
+---
+
+Plugins can add their own fields to three admin forms: roles (create, edit, duplicate), users (invite, edit) and content API tokens (create, edit). The admin sends their values under `plugins.<pluginId>` in the request body. Core hands them to the plugin and stores none of them. A plugin uses both parts:
+
+- the admin part renders the fields: [`admin/src/core/apis/FormFields.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/core/apis/FormFields.ts);
+- the server part checks and saves the values: [`server/src/services/form-extensions.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/server/src/services/form-extensions.ts).
+
+Both APIs are experimental, hence the `unstable_` prefix: they can change in a minor release.
+
+## Adding fields
+
+Like `app.widgets.register`, a plugin adds fields in its admin `register`, with a list or a reducer of the form's fields:
+
+```tsx
+app.formFields.unstable_register('role', [
+  {
+    pluginId: 'my-plugin',
+    Component: ({ value, onChange, disabled, entityId, error }) => (
+      <TeamsSelect value={value} onChange={onChange} disabled={disabled} />
+    ),
+  },
+]);
+```
+
+- Forms: `role`, `user`, `content-api-token` (content API tokens only). Adding the same plugin id twice to a form throws.
+- `Component` renders on a row of its own, at the end of the role details, the user roles and the token details. It gets:
+  - `value` and `onChange`: the plugin's value, sent as `plugins.<pluginId>`. It is `undefined` until the component changes it, also on edit: core answers never contain plugin values, so the component loads them from `entityId`. After a successful save on an edit form, the form sets it back to `undefined` and remounts the field, so the component loads its saved values again when it mounts. Role and token create open the edit page with fresh fields; the user invite keeps its fields, disabled, until the modal closes. Load them in the component, not through `onChange`, which would mark the form as changed. `onChange` stays the same function while the field is on screen, so an effect can list it in its dependencies.
+  - `disabled`: true when the form cannot be edited, for example without the update permission.
+  - `entityId`: the edited entity, `undefined` when the form creates one. On role duplicate it is `undefined` too: plugin values start empty.
+  - `error`: the server error at `plugins.<pluginId>`, a string or an object of errors by path. Render it: on the role and token pages, a refused save shows its validation errors on the fields only, without a notification.
+  - `replacedFields`: the core fields the plugin replaces, see below. It is empty for a plugin that replaces none.
+- `replaces` (optional, user forms only; registering it on another form throws): `['roles']` hides the core roles field. Only one plugin can replace a field: registering a second one throws. The component shows it instead, and sets it with `replacedFields.roles.onChange`. The admin then sends the roles as the component sets them, even none: the server checks the roles that `beforeSave` returns, and its error comes back as `replacedFields.roles.error`.
+
+On role edit, the page saves the permissions before the name, the description and the plugin values. When the server refuses the plugin values, the new permissions stay saved, as they do today when it refuses the name. A plugin that must block a permission change guards `PUT /admin/roles/:id/permissions` itself, because the form extension steps do not run there. The page then stops when that request fails, before the role update, so nothing is saved.
+
+Types: `unstable_FormFieldsArgs`, `unstable_FormFieldsForm` and `unstable_FormFieldsProps` from `@strapi/admin/strapi-admin`.
+
+## Adding params
+
+Like `contentAPI.addInputParams` (read [HTTP request path](../../../architecture/06-http-request-path.md)), keys are param names, here the plugin ids under `plugins`:
+
+```ts
+import { errors, z } from '@strapi/utils';
+import type { unstable_FormExtensionsService } from '@strapi/admin/strapi-server';
+
+const formExtensions = strapi.service('admin::form-extensions') as unstable_FormExtensionsService;
+
+formExtensions.unstable_addInputParams('role', {
+  'my-plugin': {
+    schema: z.object({ teams: z.array(z.string()).min(1) }),
+    validate: async ({ values, entityId, ability }) => {
+      // throw new errors.ValidationError('...') to refuse the save, for example when
+      // ability.can('plugin::my-plugin.teams.assign') is false
+    },
+    beforeSave: async ({ values, data, entityId, user }) => data,
+    afterSave: async ({ values, entityId, user }) => {
+      // store the values in the plugin's own tables
+    },
+  },
+});
+```
+
+- Forms: `role`, `user`, `content-api-token` (content API tokens only). A plugin calls it in `register` or `bootstrap`. Adding the same plugin id twice to a form throws.
+- Types: `strapi.service()` returns an untyped service, so cast it as above. `unstable_FormInputParam`, `unstable_FormContext` and `unstable_ExtensibleForm` are exported too.
+- `schema` (optional): a Zod schema, or a synchronous factory that gets Strapi's Zod and returns one; core calls it once, when the param is added. Anything else, such as `null` or a factory that returns nothing, throws when the param is added. It checks the values when the body has them, and can be async (an async `refine` or `transform`). Errors answer 400 with a path under `plugins.<pluginId>`, also a `ValidationError` that an async `refine` throws. Without a schema, the plugin takes no values: a body with values for it answers 400 at `plugins.<pluginId>`, so core never hands unchecked JSON to the other steps. The steps below get the values with the type the schema returns when `schema` is a schema (`z` from `@strapi/utils`) or a factory with a typed parameter. Values are `undefined` when the body has none.
+- `validate` (optional): checks that need more than the shape, such as the database. It runs before core checks, also when the body has no values for the plugin, so a plugin can refuse a save it does not allow. Throw a `ValidationError` to answer 400: returning a value, such as `false`, refuses nothing, so core treats it as a plugin bug and answers 500. Its errors go under `plugins.<pluginId>`, like the schema's: without field errors in its details, core adds one at `plugins.<pluginId>`; field errors keep their message, and their path is put under `plugins.<pluginId>`, so `['teams']` answers `plugins.<pluginId>.teams`. Paths are relative to the plugin: a plugin cannot set an error on a core field. The admin shows them on the plugin's field. Core keeps the other details, such as a `code`. The same goes for `beforeSave`. Other Strapi errors answer as they do in any controller, not under `plugins.<pluginId>`, so the admin does not show them on the plugin's field: a `PolicyError` answers 403 with its message, a `NotFoundError` 404 with its message, a `ForbiddenError` 403 with the message `Forbidden` only, an `ApplicationError` 400 with its message, and any other error 500.
+- `beforeSave` (optional): returns the core values that core then checks and saves. Returning anything but an object is a plugin bug and answers 500. With several plugins, each one gets what the previous one returned. For example, a plugin that manages user roles per space merges the roles of the current space with the roles the user holds elsewhere: the form can send no role for the space, and core still requires one role at least once merged. On user update, `data` can hold the new `password` in plain text: never log or store it.
+- `afterSave` (optional): runs once core has saved the entity, with its id. It does not run when core saved nothing. Any error it throws, a `ValidationError` included, answers 500: every check passed before the save. On create, core then deletes the new entity, so the client can send the request again; on update, the entity stays saved. Every plugin's `afterSave` runs even when another one fails. The client gets a generic 500; the server log has a line for each plugin that failed, with its error and stack.
+- `validate` and `beforeSave` must not write anything. Core checks after them can still refuse the request (validation, unique names and emails, the EE seat limit, the last Super Admin), and the plugin is not told. Store values in `afterSave`, which runs only once core has saved.
+- `ability` is what the request may do: the admin user's permissions or, with an admin token, the token's own permissions, which can be narrower than its owner's. Authorise with it (`ability.can(action)`), not with `user.roles`.
+- `user` is the admin user who sends the form. With an admin token, it is the token's owner. `user` and `ability` are always set: every route that runs the plugin steps requires an authenticated admin.
+- `entityId`: on update, the id of the entity core matched, a number, in every step; on create, it is missing in `validate` and `beforeSave`, and `afterSave` gets the saved id.
+
+## What core does on a save
+
+1. On update, reads the route id: anything but plain digits, such as `7e0` or `0x0A`, answers 404, and so does an id larger than an integer column holds (2147483647), which fails the query on Postgres. It then checks that the entity exists (404) and, for roles, that it is not the Super Admin role (400). Plugin steps run only after these checks, with that id.
+2. Takes `plugins` out of the body, so core's own validation never sees it. A body that is not an object, such as an array, skips the plugin steps and goes to core's validation as sent, which refuses it.
+3. Before any plugin code runs, refuses a `plugins` value that is not an object (400, path `plugins`), a key that no plugin added to the form (400, path `plugins.<key>`), and values for a plugin that added no schema (400, path `plugins.<pluginId>`). `plugins: {}` and `plugins: null` mean no values. A plugin value of `null`, as in `plugins: { myPlugin: null }`, is a value: it goes to the schema, which accepts it only with `.nullable()`, and a plugin without a schema answers 400.
+4. For each plugin of the form, in the order they were added: `schema`, then `validate`.
+5. Runs every `beforeSave`.
+6. Runs its own checks on the values `beforeSave` returned, as without plugins: validation, trimming on API tokens, lowercasing of user emails, unique names and emails, and on EE user update the seat limit when the user is activated, read from the user as it is after the plugin steps. On EE user create, the seat limit is checked first, before the plugin steps, and again here. Plugin steps get the values before this step, so with the email or token name as sent. On API token create, plugins get the body as sent, and core keeps only its own fields afterwards.
+7. Saves, then runs every `afterSave`. On create, when one fails, deletes the new entity.
+
+A plugin's `validate` runs on every request of its form that passes steps 1 to 3, also without values, and can refuse it. Requests that core refuses before, such as a body that is not an object, a refused `plugins` value or, on EE user create, a full seat limit, never reach it.
+
+These rules hold with or without a plugin, and `admin-form-extensions-no-plugin.test.api.ts` checks the six routes when no plugin added params: a route id that is not plain digits, or is above 2147483647, answers 404; a missing entity answers 404 whatever the body; the Super Admin role answers its own error before the body is checked; `plugins: {}` and `plugins: null` are accepted; any other `plugins` value answers 400 with a path under `plugins`, on API token create too.
+
+The save and the `afterSave` steps are not one transaction: if an `afterSave` throws on update, the entity stays saved and the request answers 500. On create, core deletes the new entity with its usual delete, as `DELETE` on its route would; if that delete fails too, the server log says so and the entity stays. Listeners and audit logs therefore see a create followed by a delete for a request that answered 500. The delete emits `role.delete`, `admin-user.delete` or `token.delete` on the event hub, which a plugin can listen to for clean-up. Users also emit `user.delete`, which is deprecated. Values an `afterSave` stored before the failure stay, the failing plugin's included: a plugin that stores rows per entity removes them when the entity is deleted. Keep the checks in `schema` and `validate` so that `afterSave` rarely fails. Inside a transaction, core could no longer retry a deadlock on its own, for example between two admins changing the roles of users who share one.
+
+Plugin errors come first: a body with both plugin and core errors answers with the plugin ones.
+
+The steps run in the controllers of the CE and EE role, user and content API token routes. Core answers never contain plugin values: on edit, a plugin loads its own values from the entity id.
+
+Form extensions are not an access-control hook: only the role, user and content API token create and update routes run them. Everything else skips the plugin steps. For example, and this list is not complete:
+
+- users created or changed elsewhere: the first admin registration, accepting an invite, forgot and reset password, the `admin:create-user` CLI command, SSO auto-registration in EE, and EE seat enforcement, which deactivates users;
+- roles created at bootstrap;
+- `PUT /admin/users/me` (the user's own profile);
+- `PUT /admin/roles/:id/permissions` (role permissions);
+- API token regenerate, and admin tokens;
+- deletes of roles, users and tokens.
+
+A plugin that needs values for every user handles the users created elsewhere itself, for example with a default.
+
+## Read-only roles
+
+A plugin can make some roles read-only, with a reason the admin shows:
+
+```ts
+formExtensions.unstable_addReadOnlyReasons('role', {
+  'my-plugin': async ({ entityId, user }) =>
+    (await isShared(entityId)) ? 'Shared roles are edited in the Control center.' : null,
+});
+```
+
+- Only the `role` form takes reasons for now; other forms throw. Adding the same plugin id twice throws.
+- The function gets the role's `entityId` (its id, a number), and the admin `user` and `ability` of the request, as the other plugin steps do. It returns the reason, a string written for the admin user, or `null` or `undefined` to leave the role editable. Core trims the reason, and an empty or blank one counts as no reason. Anything else, or an error, is a plugin bug and answers 500, and since it runs for every role of `GET /admin/roles`, every screen that lists roles fails with it. With several plugins, the first reason, in the order they were added, wins. Core calls it once per role on each request, all at once. A plugin that queries the database for each role should load what it needs once per request and reuse it, for example cached on the request context (`strapi.requestContext.get()`); the function has no list of ids to batch with.
+- `GET /admin/roles` and `GET /admin/roles/:id` add `readOnly: true` and `readOnlyReason` to the roles that have a reason. Other roles, and every role when no plugin adds a reason, are answered as before.
+- Core refuses `PUT /admin/roles/:id`, `PUT /admin/roles/:id/permissions`, `DELETE /admin/roles/:id` and `POST /admin/roles/batch-delete` for a read-only role with a 400 whose message is the reason. It runs after core's checks on the role itself, so a missing role, the Super Admin role and, for deletes, a role still assigned to users answer as before, and before the plugin steps, so `validate` and `beforeSave` never run for a read-only role. A batch with one read-only role deletes nothing.
+- The admin shows a read-only role with "View" instead of "Edit" in the list, without "Delete", and opens it as "View a role": the form is disabled, as for the Super Admin role, and the reason shows above it. Duplicating it is still possible. Opening it needs `roles.update`, as for any role: a user with only `roles.read` sees it in the list but cannot open it. This is on purpose, to keep one rule for every role.
+- Like the rest of this page, it is not an access-control hook: it covers these routes only. Code that changes roles through the role service, the database, or another route does not ask for reasons, for example the stage permissions of review workflows, which add role permissions through the role service.
+
+## Related
+
+- [`@strapi/admin`](./index.md): the server part and its services.

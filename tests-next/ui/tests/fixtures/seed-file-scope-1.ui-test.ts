@@ -3,7 +3,8 @@ import { expect, test, type Seeded } from '../../fixtures';
 import { endUser, findUsers } from './users';
 
 // Default `file` scope: what a file's `beforeAll` seeds stays for every test of that file, and
-// is gone in the next one (seed-file-scope-2 runs right after this file on the single worker).
+// is gone in the next file of the worker. seed-file-scope-2 checks its own reset with the probe,
+// whichever file ran before it.
 
 const FILE_1_EMAIL = 'seeded-in-file-1@example.com';
 
