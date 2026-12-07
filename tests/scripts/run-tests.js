@@ -57,7 +57,6 @@ const buildForwardedRunnerArgs = (testYargs) => {
  */
 const DOMAIN_WEIGHTS = {
   'content-manager': 102,
-  'content-type-builder': 71,
   admin: 32,
   'content-releases': 13,
   'review-workflows': 12,

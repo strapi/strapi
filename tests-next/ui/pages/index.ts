@@ -41,6 +41,8 @@ export { UploadProgressDialog } from './media-library/upload-progress-dialog';
 export {
   ContentTypeBuilderPage,
   FieldDialog,
+  TypeDialog,
+  type RelationKind,
 } from './content-type-builder/content-type-builder-page';
 export { AddToReleaseDialog } from './content-releases/add-to-release-dialog';
 export { ReleaseDetailsPage } from './content-releases/release-details-page';

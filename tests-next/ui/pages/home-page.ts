@@ -81,6 +81,9 @@ export class HomePage {
     return {
       heading: this.page.getByRole('heading', { name: 'Discover your application!' }),
       task: (name: string) => this.page.getByRole('listitem', { name, exact: true }),
+      /** The `Start` link of a task, which opens its tour: `start('Create your schema')`. */
+      start: (name: string) =>
+        this.page.getByRole('listitem', { name, exact: true }).getByRole('link', { name: 'Start' }),
     };
   }
 
