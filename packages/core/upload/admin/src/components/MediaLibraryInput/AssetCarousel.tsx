@@ -98,15 +98,16 @@ const getRowLayout = ({
 interface AssetCarouselProps {
   /** One card per asset or upload, in field order. */
   children: ReactNode;
-  /** Always shown: after the cards, or below them on a narrow field. */
-  renderDropZone: (variant: Exclude<ZoneVariant, 'bar'>) => ReactNode;
+  /** Always shown: after the cards, below them on a narrow field, or alone when there are none. */
+  renderDropZone: (variant: ZoneVariant) => ReactNode;
   /** The field's width in the edit layout, out of 12, when the host knows it. */
   layoutSize?: number;
 }
 
 /**
  * A single row of cards followed by the drop tile. When the field holds more
- * than fit, arrows page through the cards and the tile stays put.
+ * than fit, arrows page through the cards and the tile stays put. With no cards,
+ * the drop zone alone.
  */
 export const AssetCarousel = ({ children, renderDropZone, layoutSize }: AssetCarouselProps) => {
   const { formatMessage } = useIntl();
@@ -123,6 +124,7 @@ export const AssetCarousel = ({ children, renderDropZone, layoutSize }: AssetCar
   const firstVisible = Math.min(start, maxStart);
   // Fewer cards than fit leave the tile right after them, not at the far end.
   const visibleCount = Math.min(cards.length, cardsPerRow);
+  const hasCards = cards.length > 0;
 
   useLayoutEffect(() => {
     const track = trackRef.current;
@@ -135,9 +137,12 @@ export const AssetCarousel = ({ children, renderDropZone, layoutSize }: AssetCar
     observer.observe(track);
 
     return () => observer.disconnect();
-  }, []);
+    // The track only renders with the first card.
+  }, [hasCards]);
 
-  // A card added at the end (a new upload) is scrolled into view.
+  // A card added at the end (a new upload) is scrolled into view. The carousel stays
+  // mounted while the field is empty, so the first cards of a drop count as added:
+  // remounting would start them at the first card, not the newest.
   const previousCount = useRef(cards.length);
   useEffect(() => {
     if (cards.length > previousCount.current) {
@@ -145,6 +150,10 @@ export const AssetCarousel = ({ children, renderDropZone, layoutSize }: AssetCar
     }
     previousCount.current = cards.length;
   }, [cards.length, maxStart]);
+
+  if (!hasCards) {
+    return <>{renderDropZone('bar')}</>;
+  }
 
   return (
     <Container padding={4}>

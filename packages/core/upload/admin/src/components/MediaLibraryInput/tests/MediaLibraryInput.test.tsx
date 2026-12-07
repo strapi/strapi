@@ -509,6 +509,39 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.getByRole('button', { name: 'More actions for one.png' })).toBeInTheDocument();
     });
 
+    it('shows the newest card after a drop on an empty field, even when every upload lands at once', async () => {
+      let settingsServed = false;
+      server.use(
+        http.get('/upload/settings', () => {
+          settingsServed = true;
+          return HttpResponse.json({ data: { concurrentUploadRequests: 3 } });
+        })
+      );
+      const { user } = renderInput(multiple);
+      await waitFor(() => expect(settingsServed).toBe(true));
+
+      dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+      await waitFor(() => expect(requests).toHaveLength(3));
+      // All at once: the field goes from its upload cards to its assets in one render.
+      await act(async () => {
+        ['first.png', 'second.png', 'third.png'].forEach((name) =>
+          request(name).resolve(asset(nextId(), name))
+        );
+      });
+
+      // The row ends on the last file of the drop; the first one is a page back.
+      expect(
+        screen.getByRole('button', { name: 'More actions for third.png' })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'More actions for first.png' })
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Previous slide' }));
+      expect(
+        screen.getByRole('button', { name: 'More actions for first.png' })
+      ).toBeInTheDocument();
+    });
+
     it('keeps both batches when a second drop lands while the first is still uploading', async () => {
       renderInput(multiple);
 
