@@ -25,24 +25,81 @@ const allowedOperations = [
   '$elemMatch',
 ] as const;
 
+type SiftOptions = Parameters<typeof sift.createEqualsOperation>[2];
+type SiftKey = Parameters<sift.EqualsOperation<unknown>['next']>[1];
+
+/**
+ * Read a `$exists` flag the way list queries read `$notNull` (`toNullOperand` in
+ * @strapi/database `query/helpers/where.ts`, which this package cannot import), and throw on
+ * the values it throws on, so single-entity checks and lists agree on what the flag means.
+ */
+const toExistsFlag = (value: unknown): boolean => {
+  if (typeof value === 'boolean') return value;
+  if (value === null || value === undefined) return false;
+  if (value === 1) return true;
+  if (value === 0) return false;
+
+  if (typeof value === 'string') {
+    const lowerCased = value.toLowerCase();
+
+    if (['true', 't', '1'].includes(lowerCased)) return true;
+    if (['false', 'f', '0'].includes(lowerCased)) return false;
+  }
+
+  throw new Error(`RBAC condition uses an invalid $exists value: ${JSON.stringify(value)}`);
+};
+
+/**
+ * `$exists` as list queries judge it: they map it to SQL `$notNull` (see the admin's
+ * permissions-manager query builders), while sift's own `$exists` only checks whether the key
+ * is present. So:
+ * - null and undefined count as absent: `{ price: null }` does not match `$exists: true`;
+ * - a field's array value is judged as a whole: `[1, null]` and `[]` are present (sift would
+ *   otherwise also test each element), except inside `$elemMatch`, which judges each element;
+ * - a nested path through an empty collection (`items.price` with `items: []`) counts as absent,
+ *   like the NULL row the SQL LEFT JOIN gives;
+ * - the flag is read like `$notNull` reads it (`'false'` is false), and invalid values throw.
+ */
+class ExistsOperation extends sift.EqualsOperation<unknown> {
+  // Set in the constructor, not in `init()`: `init()` runs inside the base constructor, before
+  // this class's field definitions, which would reset it.
+  private readonly flag: boolean;
+
+  constructor(params: unknown, ownerQuery: unknown, options: SiftOptions) {
+    super(params, ownerQuery, options);
+    this.flag = toExistsFlag(params);
+  }
+
+  next(value: unknown, key: SiftKey, owner: unknown, root?: boolean) {
+    let judged = value;
+
+    if (Array.isArray(owner)) {
+      // One element of a field's array value: the whole array is judged in a later call.
+      // `$elemMatch` also calls with a numeric key, but with root = true: judge those elements.
+      if (typeof key === 'number' && !root) return;
+
+      // `items.price` read off the collection itself, after its elements were walked.
+      const readOffCollection = typeof key === 'string' && Number.isNaN(Number(key));
+
+      if (readOffCollection && owner.length > 0) return;
+
+      // Empty collection: the nested field is absent, like the NULL row of the SQL LEFT JOIN.
+      if (readOffCollection) judged = undefined;
+
+      // A numeric-string key (`tags.0`) is a real index lookup and falls through.
+    }
+
+    if ((judged != null) === this.flag) {
+      this.done = true;
+      this.keep = true;
+    }
+  }
+}
+
 const operations = {
   ...pick(sift, allowedOperations),
-  // sift's `$exists` only checks whether the key is present, so `{ price: null }` matches
-  // `$exists: true`. List queries map `$exists` to SQL `$notNull` instead, so treat null and
-  // undefined as absent here too, to keep single-entity checks consistent with lists.
-  // sift also calls the tester for each element of an array value (numeric key, array owner);
-  // skip those so `[1, null]` is judged as one present value, not as a present and an absent one.
-  $exists: (
-    params: boolean,
-    ownerQuery: unknown,
-    options: Parameters<typeof sift.createEqualsOperation>[2]
-  ) =>
-    sift.createEqualsOperation(
-      (value: unknown, key: unknown, owner: unknown) =>
-        !(Array.isArray(owner) && typeof key === 'number') && (value != null) === Boolean(params),
-      ownerQuery,
-      options
-    ),
+  $exists: (params: unknown, ownerQuery: unknown, options: SiftOptions) =>
+    new ExistsOperation(params, ownerQuery, options),
 };
 
 /**

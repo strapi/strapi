@@ -514,6 +514,76 @@ describe('Permissions Engine', () => {
       expect(secondAbsent.can('read', subject('article', { tags: [1, null] }))).toBe(true);
       expect(secondAbsent.can('read', subject('article', { tags: [1, 2] }))).toBe(false);
     });
+
+    // Lists LEFT JOIN the collection, so a nested path through it matches "any element", and an
+    // empty collection gives one row where the nested field is NULL.
+    describe('a nested path through a collection', () => {
+      const can = async (exists: boolean, entity: object) => {
+        const ability = await abilityForQuery({ 'items.price': { $exists: exists } });
+
+        return ability.can('read', subject('article', entity));
+      };
+
+      it('counts the field as absent in an empty collection', async () => {
+        expect(await can(false, { items: [] })).toBe(true);
+        expect(await can(true, { items: [] })).toBe(false);
+      });
+
+      it('counts the field as present when every element has it', async () => {
+        const entity = { items: [{ price: 1 }, { price: 2 }] };
+
+        expect(await can(false, entity)).toBe(false);
+        expect(await can(true, entity)).toBe(true);
+      });
+
+      it('matches when any element lacks the field', async () => {
+        expect(await can(false, { items: [{ price: 1 }, { price: null }] })).toBe(true);
+        expect(await can(true, { items: [{ price: null }] })).toBe(false);
+      });
+
+      it('counts the field as absent under a null relation', async () => {
+        const ability = await abilityForQuery({ 'author.name': { $exists: false } });
+
+        expect(ability.can('read', subject('article', { author: null }))).toBe(true);
+      });
+    });
+
+    it('judges each element of a scalar array inside $elemMatch', async () => {
+      const ability = await abilityForQuery({ tags: { $elemMatch: { $exists: true } } });
+
+      expect(ability.can('read', subject('article', { tags: [1, 2] }))).toBe(true);
+    });
+
+    // Lists read the flag through `toNullOperand` (@strapi/database), so `'false'` is false.
+    describe('reads the flag the way list queries do', () => {
+      const can = async (flag: unknown, entity: object) => {
+        const ability = await abilityForQuery({ price: { $exists: flag } });
+
+        return ability.can('read', subject('article', entity));
+      };
+
+      it.each([false, 'false', 'FALSE', 'f', '0', 0, null, undefined])(
+        'reads %j as false',
+        async (flag) => {
+          expect(await can(flag, present)).toBe(false);
+          expect(await can(flag, nullField)).toBe(true);
+        }
+      );
+
+      it.each([true, 'true', 'TRUE', 't', '1', 1])('reads %j as true', async (flag) => {
+        expect(await can(flag, present)).toBe(true);
+        expect(await can(flag, nullField)).toBe(false);
+      });
+
+      // Rows wrapped in arrays so `[]` is passed as the flag, not read as an empty row.
+      it.each([['maybe'], [2], [{}], [[]]])('throws on %j', async (flag) => {
+        const ability = await abilityForQuery({ price: { $exists: flag } });
+
+        expect(() => ability.can('read', subject('article', present))).toThrow(
+          /invalid \$exists value/
+        );
+      });
+    });
   });
 
   it('skips an unregistered condition and denies access instead of throwing', async () => {
