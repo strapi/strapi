@@ -58,7 +58,7 @@ describe('getLabelAction (history)', () => {
     renderRTL(action);
 
     expect(
-      screen.getByText(/If you restore this version and save the changes/i)
+      screen.getByText(/updates this value across locales.*changes apply to drafts/i)
     ).toBeInTheDocument();
   });
 

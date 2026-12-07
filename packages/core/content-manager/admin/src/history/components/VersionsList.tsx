@@ -377,7 +377,7 @@ const VersionsListItems = () => {
           <li
             key={version.id}
             aria-label={formatMessage({
-              id: 'content-manager.history.sidebar.title.version-card.aria-label',
+              id: 'content-manager.history.sidebar.version-card.aria-label',
               defaultMessage: 'Version card',
             })}
           >

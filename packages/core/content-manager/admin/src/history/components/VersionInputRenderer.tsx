@@ -300,7 +300,7 @@ const getLabelAction = (labelAction: VersionInputRendererProps['labelAction']) =
     return React.cloneElement(labelAction, {
       ...labelAction.props,
       title: {
-        id: 'history.content.localized',
+        id: 'content-manager.history.content.localized',
         defaultMessage:
           'This value is specific to this locale. If you restore this version, the content will not be replaced for other locales.',
       },
@@ -311,9 +311,9 @@ const getLabelAction = (labelAction: VersionInputRendererProps['labelAction']) =
     return React.cloneElement(labelAction, {
       ...labelAction.props,
       title: {
-        id: 'history.content.not-localized',
+        id: 'content-manager.history.content.not-localized',
         defaultMessage:
-          'This value is common to all locales. If you restore this version and save the changes, the content will be replaced for all locales.',
+          'This field is shared by all locales. Restoring this version updates this value across locales. If Draft & Publish is enabled, changes apply to drafts.',
       },
     });
   }

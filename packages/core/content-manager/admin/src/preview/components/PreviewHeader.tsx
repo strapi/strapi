@@ -125,7 +125,7 @@ const PreviewTabs = () => {
     <Tabs.Root variant="simple" value={query.status || 'draft'} onValueChange={handleTabChange}>
       <Tabs.List
         aria-label={formatMessage({
-          id: 'preview.tabs.label',
+          id: 'content-manager.preview.tabs.label',
           defaultMessage: 'Document status',
         })}
       >
@@ -218,7 +218,7 @@ const PreviewHeader = () => {
         <Flex gap={2}>
           <IconButton
             label={formatMessage({
-              id: 'preview.copy.label',
+              id: 'content-manager.preview.copy.label',
               defaultMessage: 'Copy preview link',
             })}
             onClick={handleCopyLink}

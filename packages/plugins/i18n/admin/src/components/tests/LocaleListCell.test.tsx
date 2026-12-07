@@ -1,5 +1,8 @@
 import { render, screen } from '@tests/utils';
+import { IntlProvider } from 'react-intl';
 
+import ja from '../../translations/ja.json';
+import { prefixPluginTranslations } from '../../utils/prefixPluginTranslations';
 import { LocaleListCell } from '../LocaleListCell';
 
 /**
@@ -21,6 +24,16 @@ jest.mock('@strapi/content-manager/strapi-admin', () => ({
 }));
 
 describe('LocaleListCell', () => {
+  it('labels the default locale in the admin interface language', async () => {
+    render(
+      <IntlProvider locale="ja" messages={prefixPluginTranslations(ja, 'i18n')}>
+        <LocaleListCell localizations={[]} locale="en" documentId="123" />
+      </IntlProvider>
+    );
+
+    expect(await screen.findByText('English（デフォルト）')).toBeInTheDocument();
+  });
+
   it('renders a button with all the names of the locales that are available for the document when there are 2 or fewer locales', async () => {
     render(
       <LocaleListCell
