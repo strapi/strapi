@@ -1,11 +1,11 @@
 ---
 name: package-server-contracts
-description: Use when adding or changing a service, controller, policy, middleware, or config contract or a permission action ID of a Strapi monorepo package, when a server package looks up another package, when a strict lookup resolves to `unknown`, when editing `server/src/types/` registry declarations or a `server/src/registries.ts` file, or when changing `types` or `paths` in a server tsconfig.
+description: Use when adding or changing a service, controller, policy, middleware, or config contract or a permission action ID of a Strapi monorepo package, when a server package looks up another package, when a strict lookup resolves to `unknown`, when editing `server/src/types/` registry declarations or a `server/src/registries.ts` file, when changing `types` or `paths` in a server tsconfig, when changing an exported type of `@strapi/types` or `@strapi/strapi`, when gating a type with `IsStrict` or tying an implementation with `Core.Implements`, or when `test:types:strict-off` or `test:types:contract-any` fails.
 ---
 
 # Package server contracts
 
-Source of truth: [TypeScript guide](../../../docs/docs/contributing/05-typescript.md). Server packages type-check in strict mode: `packages/utils/tsconfig/server.json` loads only the switch, `@strapi/types/strict`.
+Source of truth: [TypeScript guide](../../../docs/docs/contributing/05-typescript.md). Server packages type-check in strict mode: `packages/utils/tsconfig/server.json` loads only the switch, `@strapi/types/strict`. Their declarations build without it: how the two programs differ is in the `strict-types-programs` skill.
 
 ## Declaring a package's contracts
 
@@ -50,10 +50,20 @@ import type {} from '@strapi/admin/strapi-server';
 - Keep `registries.ts` a `.ts` file. A `.d.ts` file hides TS2307 under `skipLibCheck`, and the registry becomes silently empty.
 - Never add `@strapi/strapi/strict-types` to a shared tsconfig preset, and never map a package's own `strapi-server` with `paths`. Both make a package read its own `dist/` (TS5055) or depend on packages Nx does not build first.
 
+## Rules
+
+- Types only: no runtime change. A correct type that needs a JavaScript change waits for its own fix PR.
+- Type from runtime evidence (a test or a recorded run), not from a `@types/*` package or a guess.
+- No `as unknown as`, `@ts-expect-error` or `!` to silence a strict error. Accepted casts, each with a comment: guide, "Casts".
+- Without strict types, nothing published narrows; `@strapi/strapi` and `@strapi/types` print as on develop.
+
 ## Verify
 
 ```bash
 node_modules/.bin/tsc -p <package>/server/tsconfig.json --noEmit
 node_modules/.bin/oxlint --format json --config packages/utils/oxlint-config/oxlint.config.ts <package>/server/src/registries.ts
-yarn test:types:registries   # after building the changed packages
+yarn build                                # the type gates below read dist/
+yarn test:types:registries
+yarn test:types:contract-any              # NEW / GONE / NO REASON
+yarn test:types:strict-off --build-base   # fails on any strict-off difference; read the providers report too
 ```
