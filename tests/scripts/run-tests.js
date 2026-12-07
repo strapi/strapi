@@ -57,10 +57,7 @@ const buildForwardedRunnerArgs = (testYargs) => {
  */
 const DOMAIN_WEIGHTS = {
   'content-manager': 102,
-  'content-type-builder': 71,
   admin: 32,
-  i18n: 31,
-  'media-library': 16,
   'content-releases': 13,
   'review-workflows': 12,
 };
@@ -260,7 +257,6 @@ yargs
           selectedDomains,
           {
             isCE: process.env.STRAPI_DISABLE_EE === 'true',
-            mediaLibrarySuite: process.env.E2E_MEDIA_LIBRARY,
           }
         );
         for (const { domain, reason } of skippedDomains) {

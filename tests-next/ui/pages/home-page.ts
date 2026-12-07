@@ -38,6 +38,16 @@ export class HomePage {
     return this.page.getByRole('region', { name: title, exact: true });
   }
 
+  /** The rows of a widget's table, in order: assert their order with `toContainText([...])`. */
+  widgetRows(title: string) {
+    return this.widget(title).getByRole('row');
+  }
+
+  /** A cell of a widget's table, in the row with this text: `widgetCell(title, 'Q1', /ready/)`. */
+  widgetCell(title: string, rowText: string, name: string | RegExp) {
+    return this.widgetRows(title).filter({ hasText: rowText }).getByRole('gridcell', { name });
+  }
+
   /** The link in a widget's header: `widgetLink('Profile', 'Profile settings')`. */
   widgetLink(title: string, name: string) {
     return this.widget(title).getByRole('link', { name, exact: true });
@@ -71,6 +81,9 @@ export class HomePage {
     return {
       heading: this.page.getByRole('heading', { name: 'Discover your application!' }),
       task: (name: string) => this.page.getByRole('listitem', { name, exact: true }),
+      /** The `Start` link of a task, which opens its tour: `start('Create your schema')`. */
+      start: (name: string) =>
+        this.page.getByRole('listitem', { name, exact: true }).getByRole('link', { name: 'Start' }),
     };
   }
 

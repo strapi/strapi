@@ -31,5 +31,21 @@ export { twoFrames } from './frames';
 export { BlocksField, MediaField } from './content-manager/media-field';
 export { AssetDetailsDrawer } from './media-library/asset-details-drawer';
 export { AssetsPage } from './media-library/assets-page';
+export {
+  LegacyAssetsPage,
+  LegacyMediaField,
+  LegacyUploadDialog,
+} from './media-library/legacy-media-library';
 export { dispatchDrag, filesDataTransfer } from './media-library/drop-files';
 export { UploadProgressDialog } from './media-library/upload-progress-dialog';
+export {
+  ContentTypeBuilderPage,
+  FieldDialog,
+  TypeDialog,
+  type RelationKind,
+} from './content-type-builder/content-type-builder-page';
+export { AddToReleaseDialog } from './content-releases/add-to-release-dialog';
+export { ReleaseDetailsPage } from './content-releases/release-details-page';
+export { ReleasesPage, type ReleaseSchedule } from './content-releases/releases-page';
+export { SkippedEntriesDrawer } from './content-releases/skipped-entries-drawer';
+export { ReleasesColumn } from './content-releases/releases-column';
