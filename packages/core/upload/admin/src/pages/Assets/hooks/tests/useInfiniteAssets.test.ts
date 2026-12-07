@@ -229,7 +229,7 @@ describe('useInfiniteAssets', () => {
     expect(result.current.assets[PAGE_SIZE * 2].id).toBe(PAGE_SIZE * 2 + 1);
   });
 
-  it('refetches every loaded page on mount when asked to', () => {
+  it('refetches only the current page on mount when asked to', () => {
     const pages = [createMockPage(1, 3, 50), createMockPage(2, 3, 50)];
     mockUseGetAssetsQuery.mockImplementation(({ page: p }: { page: number }) => pages[p - 1]);
 
@@ -248,12 +248,16 @@ describe('useInfiniteAssets', () => {
       hookResult.fetchNextPage();
     });
 
-    for (const page of [1, 2]) {
-      expect(mockUseGetAssetsQuery).toHaveBeenCalledWith(
-        expect.objectContaining({ page }),
-        expect.objectContaining({ refetchOnMountOrArgChange: true })
-      );
-    }
+    expect(mockUseGetAssetsQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 2 }),
+      expect.objectContaining({ refetchOnMountOrArgChange: true })
+    );
+    // Page 1 just loaded, so its subscriber must not download it again.
+    expect(mockUseGetAssetsQuery).toHaveBeenCalledWith(expect.objectContaining({ page: 1 }));
+    expect(mockUseGetAssetsQuery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1 }),
+      expect.objectContaining({ refetchOnMountOrArgChange: true })
+    );
   });
 
   it('hasNextPage is false when on last page', () => {

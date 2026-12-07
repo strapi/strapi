@@ -30,9 +30,10 @@ interface UseInfiniteAssetsOptions {
   enabled?: boolean;
   plugins?: Record<string, Record<string, string>>;
   /**
-   * Re-requests the cached pages whenever the list mounts. For lists whose
-   * results depend on changes no `Asset` tag hears about, such as entries saved
-   * in the Content Manager changing which assets are used.
+   * Re-requests the cached page when the list mounts. For lists whose results
+   * depend on changes no `Asset` tag hears about, such as entries saved in the
+   * Content Manager changing which assets are used. Earlier pages don't take it:
+   * their subscribers mount while scrolling, right after the page loaded.
    */
   refetchOnMount?: boolean;
 }
@@ -108,18 +109,13 @@ const deepestPage = (pages: Record<number, File[]>): number =>
 const PageSubscriber = ({
   queryArgs,
   page,
-  refetchOnMount,
   onRefreshed,
 }: {
   queryArgs: QueryArgs;
   page: number;
-  refetchOnMount: boolean;
   onRefreshed: PageRefreshedHandler;
 }) => {
-  const { currentData } = useGetAssetsQuery(
-    { ...queryArgs, page, pageSize: PAGE_SIZE },
-    { refetchOnMountOrArgChange: refetchOnMount }
-  );
+  const { currentData } = useGetAssetsQuery({ ...queryArgs, page, pageSize: PAGE_SIZE });
   const results = currentData?.results;
 
   useEffect(() => {
@@ -266,7 +262,6 @@ const useInfiniteAssets = ({
         key: `${queryKey}:${earlierPage}`,
         queryArgs,
         page: earlierPage,
-        refetchOnMount,
         onRefreshed: handlePageRefreshed,
       })
     )
