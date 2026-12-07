@@ -73,4 +73,26 @@ describe('Webhooks | EditPage', () => {
     ).toHaveLength(1);
     expect(screen.queryByText(/destinationChecks/)).not.toBeInTheDocument();
   });
+
+  it('shows a validation error that has no field details', async () => {
+    server.use(
+      http.put('/admin/webhooks/:id', () =>
+        HttpResponse.json(
+          {
+            data: null,
+            error: { status: 400, name: 'ValidationError', message: 'Rejected by a lifecycle' },
+          },
+          { status: 400 }
+        )
+      )
+    );
+
+    const { user } = render(<EditPage />, { initialEntries: ['/settings/webhooks/1'] });
+
+    const url = await screen.findByRole('textbox', { name: /url/i });
+    await user.type(url, '/hook');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Rejected by a lifecycle')).toBeInTheDocument();
+  });
 });

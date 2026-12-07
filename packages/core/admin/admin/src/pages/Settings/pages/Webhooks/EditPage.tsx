@@ -152,8 +152,15 @@ const EditPage = () => {
         const res = await createWebhook(cleanData(data));
 
         if ('error' in res) {
-          if (isBaseQueryError(res.error) && res.error.name === 'ValidationError') {
-            helpers.setErrors(formatValidationErrors(res.error));
+          const fieldErrors =
+            isBaseQueryError(res.error) && res.error.name === 'ValidationError'
+              ? formatValidationErrors(res.error)
+              : {};
+
+          // A ValidationError without field details, such as one thrown in a lifecycle, has
+          // nothing to show next to the fields, so it is shown as a notification
+          if (Object.keys(fieldErrors).length > 0) {
+            helpers.setErrors(fieldErrors);
           } else {
             toggleNotification({
               type: 'danger',
@@ -174,8 +181,15 @@ const EditPage = () => {
         const res = await updateWebhook({ id: id!, ...cleanData(data) });
 
         if ('error' in res) {
-          if (isBaseQueryError(res.error) && res.error.name === 'ValidationError') {
-            helpers.setErrors(formatValidationErrors(res.error));
+          const fieldErrors =
+            isBaseQueryError(res.error) && res.error.name === 'ValidationError'
+              ? formatValidationErrors(res.error)
+              : {};
+
+          // A ValidationError without field details, such as one thrown in a lifecycle, has
+          // nothing to show next to the fields, so it is shown as a notification
+          if (Object.keys(fieldErrors).length > 0) {
+            helpers.setErrors(fieldErrors);
           } else {
             toggleNotification({
               type: 'danger',
