@@ -158,7 +158,7 @@ This file contains links to documentation sections following the llmstxt.org sta
 - [Media field and picker](https://contributor.strapi.io/packages/core/upload/admin/media-field-and-picker): How the Content Manager media field stores, uploads and edits assets, and how the asset picker serves the field and the rich text editors.
 - [Drag and drop](https://contributor.strapi.io/packages/core/upload/admin/drag-and-drop): How the Media Library page moves assets and folders by drag and drop, the drop rules, and the keyboard path through the move dialog.
 - [Data fetching](https://contributor.strapi.io/packages/core/upload/admin/data-fetching): RTK Query in the Media Library admin: the shared API slice, cache tags, global endpoint names and file uploads.
-- [Testing](https://contributor.strapi.io/packages/core/upload/admin/testing): Unit and end-to-end tests of the Media Library admin: helpers, msw handlers, the two e2e suites, and what jsdom cannot catch.
+- [Testing](https://contributor.strapi.io/packages/core/upload/admin/testing): Unit and end-to-end tests of the Media Library admin: helpers, msw handlers, the e2e tests of both libraries, and what jsdom cannot catch.
 - [@strapi/upload](https://contributor.strapi.io/packages/core/upload): Upload plugin: the Media Library, file and folder storage, image processing, and upload providers.
 - [Async utils functions](https://contributor.strapi.io/packages/core/utils/async): Utility functions for handling asynchronous operations.
 - [@strapi/utils](https://contributor.strapi.io/packages/core/utils): Shared server helpers for Strapi packages: hooks, providers, errors, schema traversal, sanitize and validate.
