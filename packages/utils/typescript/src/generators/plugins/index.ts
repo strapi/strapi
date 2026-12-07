@@ -50,14 +50,14 @@ const readCompilerOptions = (appDir: string): ts.CompilerOptions => {
   return parsed.options;
 };
 
-const resolveDeclaration = (
+const resolveModule = (
   specifier: string,
   containingFile: string,
-  compilerOptions: ts.CompilerOptions,
-  pluginDirectory: string
-): string | undefined => {
+  compilerOptions: ts.CompilerOptions
+): ts.ResolvedModuleFull | undefined => {
   const mode = ts.getImpliedNodeFormatForFile(containingFile, undefined, ts.sys, compilerOptions);
-  const resolved = ts.resolveModuleName(
+
+  return ts.resolveModuleName(
     specifier,
     containingFile,
     compilerOptions,
@@ -66,6 +66,15 @@ const resolveDeclaration = (
     undefined,
     mode
   ).resolvedModule;
+};
+
+const resolveDeclaration = (
+  specifier: string,
+  containingFile: string,
+  compilerOptions: ts.CompilerOptions,
+  pluginDirectory: string
+): string | undefined => {
+  const resolved = resolveModule(specifier, containingFile, compilerOptions);
 
   if (resolved === undefined || declarationExtensions.has(resolved.extension) === false) {
     return undefined;
@@ -149,19 +158,45 @@ const readFileStrictOptIn = (
   return augmentsSettings(source) === true ? 'augments Strapi.Registries.Settings' : undefined;
 };
 
+type UnresolvedImports = {
+  /** Declaration file, as the application resolves it */
+  declaration: string;
+  /** Its relative imports that the application cannot resolve, in source order */
+  specifiers: string[];
+};
+
+type DeclarationInspection = {
+  /** Why the declaration opts its consumers in to strict types, if it does */
+  strictOptIn: string | undefined;
+  /**
+   * The declarations whose relative imports do not resolve: the contracts those modules declare
+   * are missing, and their lookups read as `unknown`. A plugin built with
+   * `@strapi/sdk-plugin` 6.0.1 publishes only its entry declaration, for example.
+   */
+  unresolved: UnresolvedImports[];
+};
+
+const isRelative = (specifier: string) =>
+  specifier.startsWith('./') === true || specifier.startsWith('../') === true;
+
 /**
- * Why a plugin's server declaration opts its consumers in to strict types, if it does: the entry
- * file, and the declarations inside the plugin that it imports or re-exports by a relative path,
- * such as `export * from './types'`. Declarations of other packages are not read. Plugin type
- * generation runs only with strict types on, so a strict-off application is never warned.
+ * Reads a plugin's server declaration: the entry file, and the declarations inside the plugin that
+ * it imports or re-exports by a relative path, such as `export * from './types'`. Declarations of
+ * other packages are not read. Plugin type generation runs only with strict types on, so a
+ * strict-off application is never warned.
+ *
+ * Returns why the declaration opts its consumers in to strict types, if it does, and the relative
+ * imports the application cannot resolve.
  */
-const readStrictOptIn = (
+const inspectDeclaration = (
   entry: string,
   compilerOptions: ts.CompilerOptions,
   pluginDirectory: string
-): string | undefined => {
+): DeclarationInspection => {
   const pending = [entry];
   const visited = new Set<string>();
+  let strictOptIn: string | undefined;
+  const unresolved: UnresolvedImports[] = [];
 
   for (let declaration = pending.pop(); declaration !== undefined; declaration = pending.pop()) {
     const identity = realpath(declaration);
@@ -180,16 +215,15 @@ const readStrictOptIn = (
       ...importedFiles,
       ...typeReferenceDirectives,
     ]);
-    if (reason !== undefined) {
-      if (declaration === entry) {
-        return reason;
-      }
+    if (reason !== undefined && strictOptIn === undefined) {
       const relative = path.relative(pluginDirectory, declaration).split(path.sep).join('/');
-      return `${reason} (in ${relative})`;
+      strictOptIn = declaration === entry ? reason : `${reason} (in ${relative})`;
     }
 
-    for (const { fileName } of importedFiles) {
-      if (fileName.startsWith('./') === false && fileName.startsWith('../') === false) {
+    const missing: string[] = [];
+    for (const { fileName } of importedFiles.filter((file) => isRelative(file.fileName))) {
+      if (resolveModule(fileName, declaration, compilerOptions) === undefined) {
+        missing.push(fileName);
         continue;
       }
       const imported = resolveDeclaration(fileName, declaration, compilerOptions, pluginDirectory);
@@ -197,9 +231,12 @@ const readStrictOptIn = (
         pending.push(imported);
       }
     }
+    if (missing.length > 0) {
+      unresolved.push({ declaration, specifiers: [...new Set(missing)] });
+    }
   }
 
-  return undefined;
+  return { strictOptIn, unresolved };
 };
 
 const relativeImport = (filename: string, containingFile: string) => {
@@ -337,6 +374,17 @@ const importPlugin = (
   return resolvePluginImport(plugin, path.resolve(plugin.pathToPlugin), context);
 };
 
+/** `<declaration> imports <specifiers>` for each declaration, the paths relative to the app. */
+const formatUnresolvedImports = (unresolved: UnresolvedImports[], appDir: string) =>
+  unresolved
+    .map(({ declaration, specifiers }) => ({
+      declaration: path.relative(appDir, declaration).split(path.sep).join('/'),
+      specifiers,
+    }))
+    .sort((a, b) => compareCodeUnits(a.declaration, b.declaration))
+    .map(({ declaration, specifiers }) => `${declaration} imports ${specifiers.join(', ')}`)
+    .join('; ');
+
 /** Imports the server declarations of enabled, loaded plugins without enabling strict typing. */
 export const generatePluginDefinitions = async (options: GeneratorOptions) => {
   const { strapi } = options;
@@ -372,13 +420,18 @@ export const generatePluginDefinitions = async (options: GeneratorOptions) => {
     }
 
     const { declaration, specifier } = pluginImport;
-    const strictOptIn =
+    const { strictOptIn, unresolved } =
       plugin.pathToPlugin === undefined
-        ? undefined
-        : readStrictOptIn(declaration, compilerOptions, path.resolve(plugin.pathToPlugin));
+        ? { strictOptIn: undefined, unresolved: [] }
+        : inspectDeclaration(declaration, compilerOptions, path.resolve(plugin.pathToPlugin));
     if (strictOptIn !== undefined) {
       options.logger.warn(
         `The server declaration of ${name} ${strictOptIn}, which turns strict types on for every application that installs it. Report it to the plugin author.`
+      );
+    }
+    if (unresolved.length > 0) {
+      options.logger.warn(
+        `The server declaration of ${name} imports modules that do not resolve, so the contracts they declare are missing and their lookups read as \`unknown\`: ${formatUnresolvedImports(unresolved, appDir)}. Report it to the plugin author.`
       );
     }
 

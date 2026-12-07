@@ -429,6 +429,85 @@ describe('Plugin declaration generation', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  describe('warns when a plugin declaration has relative imports that do not resolve', () => {
+    // A plugin build that emits only the entry declaration, such as `@strapi/sdk-plugin` 6.0.1
+    const installPartialBuild = () => {
+      install('greeter', '@vendor/greeter');
+      write(
+        'node_modules/@vendor/greeter/dist/server/index.d.ts',
+        "export * from './bootstrap';\nexport * from './config';\nexport type * from './types';\n"
+      );
+      write(
+        'node_modules/@vendor/greeter/dist/server/types.d.ts',
+        "export type * from './services';\nexport {};\n"
+      );
+    };
+
+    const warningsOf = async () => {
+      const logger = createLogger({ silent: true });
+      const warn = jest.spyOn(logger, 'warn');
+
+      const { output } = await generatePluginDefinitions({
+        strapi: strapi(),
+        appDir,
+        pwd: path.join(appDir, 'types/generated'),
+        logger,
+      });
+
+      return { output, warnings: warn.mock.calls.map((args) => args.join(' ')) };
+    };
+
+    it.each(modes)(
+      'warns once, naming the plugin, each declaration and its missing imports, with $name resolution',
+      async (mode) => {
+        configure(mode);
+        installPartialBuild();
+
+        const { output, warnings } = await warningsOf();
+
+        // The import is generated as before
+        expect(output).toBe("import type {} from '@vendor/greeter/strapi-server';\n");
+        expect(warnings).toEqual([
+          'The server declaration of greeter imports modules that do not resolve, so the contracts ' +
+            'they declare are missing and their lookups read as `unknown`: ' +
+            'node_modules/@vendor/greeter/dist/server/index.d.ts imports ./bootstrap, ./config; ' +
+            'node_modules/@vendor/greeter/dist/server/types.d.ts imports ./services. ' +
+            'Report it to the plugin author.',
+        ]);
+      }
+    );
+
+    it('warns about the missing imports and the strict opt-in of the same plugin', async () => {
+      installPartialBuild();
+      write(
+        'node_modules/@vendor/greeter/dist/server/types.d.ts',
+        "import type {} from '@strapi/strapi/strict-types';\nexport {};\n"
+      );
+
+      const { warnings } = await warningsOf();
+
+      expect(warnings).toEqual([
+        expect.stringContaining(
+          'greeter imports @strapi/strapi/strict-types (in dist/server/types.d.ts)'
+        ),
+        expect.stringContaining(
+          'node_modules/@vendor/greeter/dist/server/index.d.ts imports ./bootstrap, ./config. '
+        ),
+      ]);
+    });
+
+    it('does not warn when every relative import of the declarations resolves', async () => {
+      installPartialBuild();
+      write('node_modules/@vendor/greeter/dist/server/bootstrap.d.ts', 'export {};\n');
+      write('node_modules/@vendor/greeter/dist/server/config/index.d.ts', 'export {};\n');
+      write('node_modules/@vendor/greeter/dist/server/services.d.ts', 'export {};\n');
+
+      const { warnings } = await warningsOf();
+
+      expect(warnings).toEqual([]);
+    });
+  });
+
   it('regenerates an empty module after the last typed plugin is removed', async () => {
     const plugin = install('removed', '@vendor/removed');
     const config = {
