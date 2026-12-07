@@ -12,7 +12,7 @@ const createMockStrapi = () =>
       info: vi.fn(),
       debug: vi.fn(),
     },
-  } as any);
+  }) as any;
 
 describe('createSafeCapabilityRegistration', () => {
   describe('when all handlers succeed', () => {
