@@ -8,6 +8,7 @@ import {
   createAdminUser,
   getCreateAdminArgs,
   getCreateAdminCommandTemplate,
+  getCreateAdminPromptCommand,
   getFailureReason,
   parseAdminOptions,
   readAdminOptions,
@@ -161,18 +162,28 @@ describe('parseAdminOptions', () => {
   });
 
   // Only one line break is removed, here and in the child. What is left must not hold a line
-  // break or another control character: the login form cannot send one, so the admin could not
-  // log in. `Secret12\r` is what `$(cat file)` keeps from a file with CRLF line endings.
-  it.each(['Secret1\n\n', 'Secret1\r\n\r\n', 'Secret12\r', 'Secret\t12'])(
-    'rejects the password %j, which keeps a control character',
+  // break: the login form cannot send one, so the admin could not log in. `Secret12\r` is what
+  // `$(cat file)` keeps from a file with CRLF line endings.
+  it.each(['Secret1\n\n', 'Secret1\r\n\r\n', 'Secret12\r'])(
+    'rejects the password %j, which keeps a line break',
     (adminPassword) => {
       const result = parseAdminOptions({ adminEmail: 'dev@example.com', adminPassword }, noEnv);
 
       expect(result.ok === false && result.error).toBe(
-        'The admin password must not contain line breaks or other control characters'
+        'The admin password must not contain line breaks'
       );
     }
   );
+
+  // Same rule as `strapi admin:create-user`, which accepts a tab.
+  it('accepts a tab in the password', () => {
+    const result = parseAdminOptions(
+      { adminEmail: 'dev@example.com', adminPassword: 'Secret\t12' },
+      noEnv
+    );
+
+    expect(result.ok && result.admin?.password).toBe('Secret\t12');
+  });
 });
 
 describe('readAdminOptions', () => {
@@ -271,11 +282,12 @@ describe('getCreateAdminArgs', () => {
 });
 
 describe('getCreateAdminCommandTemplate', () => {
-  // Single quotes: bash and zsh expand `$` and `!` inside double quotes, so a password typed
-  // between double quotes would not be the password that is stored.
-  it('shows every value as a single-quoted placeholder', () => {
+  // The password goes on stdin, so it is not an argument of the command, and yarn and pnpm do not
+  // print it when they show the command line of the `strapi` script. Single quotes: bash and zsh
+  // expand `$` and `!` inside double quotes.
+  it('pipes the password to --password-stdin, with every value as a single-quoted placeholder', () => {
     expect(getCreateAdminCommandTemplate('npm', undefined, 'linux')).toBe(
-      "npx strapi admin:create-user --firstname='<first name>' --email='<email>' --password='<password>'"
+      "printf '%s' '<password>' | npx --no strapi admin:create-user --firstname='<first name>' --email='<email>' --password-stdin"
     );
   });
 
@@ -287,20 +299,60 @@ describe('getCreateAdminCommandTemplate', () => {
         'darwin'
       )
     ).toBe(
-      `yarn strapi admin:create-user --firstname='Kai Lee' --email='o'\\''neil@example.com' --password='<password>'`
+      `printf '%s' '<password>' | yarn strapi admin:create-user --firstname='Kai Lee' --email='o'\\''neil@example.com' --password-stdin`
     );
   });
 
-  // PowerShell expands `$` in double quotes, and cmd.exe keeps single quotes in the value. The
-  // command with no options asks for each value instead.
-  it.each([undefined, { email: 'dev@example.com', firstname: 'Kai' }])(
-    'shows the command with no options on Windows (%o)',
-    (admin) => {
-      expect(getCreateAdminCommandTemplate('npm', admin, 'win32')).toBe(
-        'npx strapi admin:create-user'
+  // Without `--no`, npx installs and runs the `strapi` package of the registry when the project
+  // has no `strapi` binary, for example before its dependencies are installed.
+  it.each(['linux', 'win32'] as const)(
+    'runs only the strapi binary of the project with npx (%s)',
+    (platform) => {
+      expect(getCreateAdminCommandTemplate('npm', undefined, platform)).toContain(
+        'npx --no strapi admin:create-user'
       );
     }
   );
+
+  // PowerShell keeps every character between single quotes, and a `'` is written twice. The
+  // command takes the email and first name, so it works without a terminal.
+  it.each([
+    [
+      undefined,
+      "'<password>' | npx --no strapi admin:create-user --firstname '<first name>' --email '<email>' --password-stdin",
+    ],
+    [
+      { email: "o'neil@example.com", firstname: 'Kai' },
+      "'<password>' | npx --no strapi admin:create-user --firstname 'Kai' --email 'o''neil@example.com' --password-stdin",
+    ],
+  ])('quotes the values for PowerShell on Windows (%o)', (admin, expected) => {
+    expect(getCreateAdminCommandTemplate('npm', admin, 'win32')).toBe(expected);
+  });
+
+  it.each([
+    ['npm', 'linux'],
+    ['yarn', 'darwin'],
+    ['pnpm', 'win32'],
+  ] as const)('never passes the password as an argument (%s, %s)', (packageManager, platform) => {
+    const command = getCreateAdminCommandTemplate(
+      packageManager,
+      { email: 'dev@example.com', firstname: 'Kai' },
+      platform
+    );
+
+    expect(command).not.toContain('--password=');
+    expect(command).toMatch(/--password-stdin$/);
+  });
+});
+
+describe('getCreateAdminPromptCommand', () => {
+  it.each([
+    ['npm', 'npx --no strapi admin:create-user'],
+    ['yarn', 'yarn strapi admin:create-user'],
+    ['pnpm', 'pnpm strapi admin:create-user'],
+  ] as const)('is the command with no options for %s', (packageManager, expected) => {
+    expect(getCreateAdminPromptCommand(packageManager)).toBe(expected);
+  });
 });
 
 describe('getFailureReason', () => {

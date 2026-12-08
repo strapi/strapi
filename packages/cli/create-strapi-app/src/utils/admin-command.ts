@@ -8,8 +8,11 @@ import type { AdminUser, Options, PackageManager } from '../types';
 
 // The command shown to the developer. create-strapi-app itself runs the installed binary with Node
 // (see `resolveStrapiBin`), so a `strapi` script of the template cannot replace the command.
+// `npx --no` runs only the `strapi` binary of the project: without `--no`, npx installs and runs
+// the `strapi` package of the registry when the project has no such binary, for example before
+// its dependencies are installed.
 const STRAPI_BIN: Record<PackageManager, [string, ...string[]]> = {
-  npm: ['npx', 'strapi'],
+  npm: ['npx', '--no', 'strapi'],
   yarn: ['yarn', 'strapi'],
   pnpm: ['pnpm', 'strapi'],
 };
@@ -30,12 +33,9 @@ const getPasswordError = (password: string) => {
   if (!/[a-z]/.test(password)) return 'must contain at least one lowercase character';
   if (!/[A-Z]/.test(password)) return 'must contain at least one uppercase character';
   if (!/\d/.test(password)) return 'must contain at least one number';
-  // The login form cannot send a line break or another control character, so an admin created
-  // with one could not log in. `Secret1\r` from a CRLF file and a second line break end up here.
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(password)) {
-    return 'must not contain line breaks or other control characters';
-  }
+  // The login form removes line breaks, so an admin created with one could not log in.
+  // `Secret1\r` from a CRLF file and a second line break end up here.
+  if (/[\r\n]/.test(password)) return 'must not contain line breaks';
   return null;
 };
 
@@ -170,30 +170,56 @@ export const getCreateAdminArgs = (strapiBin: string, admin: AdminUser) => {
 export const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 /**
- * The command to show when the project has no admin. Every value is quoted, so the shell does not
- * read `<` as a redirect, or expand `$` in a password typed between the quotes. After a failed
+ * Quotes a value so PowerShell passes it as typed. Single quotes keep every character, and a `'`
+ * inside the value is written twice.
+ */
+export const powerShellQuote = (value: string) => `'${value.replace(/'/g, `''`)}'`;
+
+/**
+ * The command with no options. On a terminal, it asks for each value and hides the password, so
+ * the password is not in the shell history.
+ */
+export const getCreateAdminPromptCommand = (packageManager: PackageManager) =>
+  [...STRAPI_BIN[packageManager], 'admin:create-user'].join(' ');
+
+/**
+ * The command to show when the project has no admin, or to run again after a failed attempt.
+ * The password goes on stdin with `--password-stdin`, so it is not an argument of the command:
+ * yarn and pnpm print the command line of the `strapi` script, and an argument would be printed
+ * with it. The command takes every value, so it also works without a terminal. After a failed
  * attempt, the email and first name are filled in, and the password stays a placeholder.
  *
- * Windows gets the command with no options, which asks for each value and hides the password. No
- * quoting is safe in both of its shells: PowerShell expands `$` in double quotes, and cmd.exe
- * keeps single quotes as part of the value.
+ * Every value is quoted, so the shell does not read `<` as a redirect, or expand `$` in a
+ * password typed between the quotes. Windows gets the PowerShell form: cmd.exe keeps single
+ * quotes as part of the value, and PowerShell expands `$` in double quotes.
  */
 export const getCreateAdminCommandTemplate = (
   packageManager: PackageManager,
   admin?: Pick<AdminUser, 'email' | 'firstname'>,
   platform: NodeJS.Platform = process.platform
-) =>
-  [
-    ...STRAPI_BIN[packageManager],
-    'admin:create-user',
-    ...(platform === 'win32'
-      ? []
-      : [
-          `--firstname=${shellQuote(admin?.firstname ?? '<first name>')}`,
-          `--email=${shellQuote(admin?.email ?? '<email>')}`,
-          `--password=${shellQuote('<password>')}`,
-        ]),
+) => {
+  const command = getCreateAdminPromptCommand(packageManager);
+  const firstname = admin?.firstname ?? '<first name>';
+  const email = admin?.email ?? '<email>';
+
+  if (platform === 'win32') {
+    return [
+      `${powerShellQuote('<password>')} |`,
+      command,
+      `--firstname ${powerShellQuote(firstname)}`,
+      `--email ${powerShellQuote(email)}`,
+      '--password-stdin',
+    ].join(' ');
+  }
+
+  return [
+    `printf '%s' ${shellQuote('<password>')} |`,
+    command,
+    `--firstname=${shellQuote(firstname)}`,
+    `--email=${shellQuote(email)}`,
+    '--password-stdin',
   ].join(' ');
+};
 
 const STACK_FRAME = /^\s*at\s/;
 const ERROR_LINE = /error|already exists|required|invalid|must/i;
