@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import { test as playwrightTest, type TestInfo } from '@playwright/test';
 import { extendPiwiFixtures } from '@piwitests/reporter';
 
@@ -132,6 +134,8 @@ export interface ResetFixtures {
   databaseReset: void;
   /** Fails the test, and its hooks, when the instance lacks one of `requires`. Automatic. */
   requirementsCheck: void;
+  /** Attaches what the server printed during a failed test as `server.log`. Automatic. */
+  serverLogOnFailure: void;
 }
 
 /**
@@ -244,6 +248,24 @@ export const test = base.extend<
     // Also before `beforeAll` and `afterAll` hooks, like `databaseReset`: a `beforeAll` that
     // writes data for a feature must not run on an instance without it.
     { auto: 'all-hooks-included' as unknown as true },
+  ],
+
+  serverLogOnFailure: [
+    async ({ server }, use, testInfo) => {
+      const mark = server.logMark();
+      await use();
+      if (testInfo.status !== testInfo.expectedStatus) {
+        await testInfo.attach('server.log', {
+          // Without the color codes of the terminal: the report shows them as text.
+          body:
+            stripVTControlCharacters(server.logs(mark)) ||
+            '(the server printed nothing during this test)',
+          contentType: 'text/plain',
+        });
+      }
+    },
+    // Set up for the test and its beforeEach/afterEach: the lines from the start of the first.
+    { auto: true },
   ],
 
   schemaRestore: [

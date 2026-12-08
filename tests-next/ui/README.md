@@ -32,6 +32,11 @@ npx playwright test --ui                    # UI mode
   that window reuses it. After a `yarn build`, reopen the UI or rerun global setup from its
   Settings panel. Each run starts the Strapi server again, and the Stop button stops it.
 - **VS Code**: see [VS Code](#vs-code).
+- **A failed test**: its report entry has a `server.log` attachment, what the worker's Strapi
+  server printed from the start of the test (its `beforeEach` included) to its end
+  (`serverLogOnFailure` in [`fixtures/app.ts`](./fixtures/app.ts)). Passing tests get none. The
+  server keeps its last 200 KB of output, so a very verbose test loses its first lines. In CI it
+  is in the uploaded HTML report, next to the trace.
 
 Run `npx playwright` from `tests-next/ui`, or pass `--config tests-next/ui/playwright.config.ts`:
 from another folder, it doesn't use this config.
