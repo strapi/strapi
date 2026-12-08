@@ -55,6 +55,10 @@ The `image-manipulation` service uses `sharp`. It checks that a file is a valid 
 
 A provider can return `true` from `isPrivate()` and implement `getSignedUrl(file)`. In that case, `signFileUrlsOnDocumentService` adds a document service middleware. The middleware signs the file URLs in the results and removes signatures from the data that callers write.
 
+### Blocks image nodes
+
+Blocks image nodes store a snapshot of the media file, including its formats and dimensions. The [`refreshBlocksImagesOnDocumentService` middleware](https://github.com/strapi/strapi/blob/develop/packages/core/upload/server/src/services/extensions/index.ts) refreshes that snapshot from the current file row on document service results. It looks up files by hash, removes nodes for deleted or non-image files, and leaves nodes without a hash unchanged. It preserves the stored URL when the provider is unchanged, and uses the current file URL when the provider changes.
+
 ### Asset usage
 
 An asset is used when at least one row of the join table of the file `related` relation (`files_related_mph` by default) references it. This covers media fields of content types, and media fields inside components and dynamic zones, because each component has its own row. Drafts, published versions and every locale count, and the permissions of the viewer are ignored. `getUsedFileIdsSubquery` in `server/src/services/file.ts` holds this definition. With the `unstableMediaLibraryAssetUsage` [future flag](../../../architecture/10-future-flags.md), the admin files list accepts an `isUsed` filter that uses it.
