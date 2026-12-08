@@ -225,30 +225,58 @@ describe('MCP prompt discovery', () => {
       await close();
     }
   });
-  test('a rejected argsSchema is logged once, not on every request', async () => {
-    const strapi = createStrapi();
-    const prompts = new McpCapabilityDefinitionRegistry<'prompt', Modules.MCP.McpPromptDefinition>(
-      'prompt'
-    );
-    definePrompt(prompts, 'unconvertible', z.object({ due: z.date() }));
-    definePrompt(prompts, 'healthy', z.object({ topic: z.string() }));
+  test.each([
+    [
+      'an unconvertible schema',
+      () => z.object({ due: z.date() }),
+      'argsSchema cannot be converted to JSON Schema: Date cannot be represented in JSON Schema',
+    ],
+    // Not schemas at all: registerPrompt throws for them, so the probe rejects them up front.
+    [
+      'a plain object',
+      () => ({ due: 'date' }),
+      'argsSchema must be a Standard Schema or a raw Zod shape',
+    ],
+    [
+      'zod 3 fields',
+      () => ({ due: { _def: { typeName: 'ZodString' } } }),
+      'argsSchema must be a Standard Schema or a raw Zod shape',
+    ],
+    ['null', () => null, 'argsSchema must be a Standard Schema or a raw Zod shape'],
+  ])(
+    'a prompt with %s as argsSchema is logged once, not on every request',
+    async (_label, argsSchema, reason) => {
+      const strapi = createStrapi();
+      const prompts = new McpCapabilityDefinitionRegistry<
+        'prompt',
+        Modules.MCP.McpPromptDefinition
+      >('prompt');
+      definePrompt(prompts, 'rejected', argsSchema() as unknown as z.ZodTypeAny);
+      definePrompt(prompts, 'healthy', z.object({ topic: z.string() }));
 
-    // A new MCP server, and so a new registration, is built for every request.
-    for (let request = 0; request < 3; request += 1) {
-      const { client, registries, close } = await connectClient(strapi, prompts);
+      // A new MCP server, and so a new registration, is built for every request.
+      for (let request = 0; request < 3; request += 1) {
+        const { client, registries, close } = await connectClient(strapi, prompts);
 
-      try {
-        const { prompts: advertisedPrompts } = await client.listPrompts();
+        try {
+          const { prompts: advertisedPrompts } = await client.listPrompts();
 
-        expect(advertisedPrompts.map((prompt) => prompt.name)).toEqual(['healthy']);
-        expect(registries.prompts.status('unconvertible')).toBe('disabled');
-      } finally {
-        await close();
+          expect(advertisedPrompts.map((prompt) => prompt.name)).toEqual(['healthy']);
+          expect(registries.prompts.status('rejected')).toBe('disabled');
+          await expect(client.getPrompt({ name: 'rejected', arguments: {} })).rejects.toThrow(
+            /Prompt rejected not found/
+          );
+        } finally {
+          await close();
+        }
       }
-    }
 
-    expect(strapi.log.error).toHaveBeenCalledTimes(1);
-  });
+      expect(strapi.log.error).toHaveBeenCalledTimes(1);
+      expect(strapi.log.error).toHaveBeenCalledWith(
+        `[MCP] Failed to register prompt "rejected" with MCP server: ${reason}. ${ARGS_SCHEMA_HINT}`
+      );
+    }
+  );
 
   test('a rejected prompt does not advertise completions', async () => {
     const strapi = createStrapi();

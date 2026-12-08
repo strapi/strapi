@@ -202,9 +202,13 @@ const runArgsSchemaProbe = (argsSchema: unknown): ArgsSchemaProbe => {
   // Wrap it here so the probe converts the same schema and the SDK receives it as is.
   const schema = isRawZodShape(argsSchema) ? z.object(argsSchema) : argsSchema;
 
-  // Anything else that is not a Standard Schema is rejected by registerPrompt itself.
+  // registerPrompt throws for anything else (a plain object, zod 3 fields, null…). Reject it here
+  // so the verdict is cached and the prompt is logged once, not on every request.
   if (!isStandardSchema(schema)) {
-    return { ok: true, schema };
+    return {
+      ok: false,
+      message: `argsSchema must be a Standard Schema or a raw Zod shape. ${ARGS_SCHEMA_HINT}`,
+    };
   }
 
   try {
