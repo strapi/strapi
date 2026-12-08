@@ -120,14 +120,14 @@ const waitForGroupExit = async (child: ChildProcess, timeout: number) => {
 
 /**
  * The leader exits with the develop primary, which also holds the port, before the worker is done
- * shutting Strapi down in the app directory.
+ * shutting Strapi down in the app directory: check the group, not the leader.
  */
 const stopGroup = async (child: ChildProcess) => {
-  signalGroup(child, 'SIGINT');
-  if (!(await waitForGroupExit(child, 10_000))) {
+  if (signalGroup(child, 'SIGINT') && !(await waitForGroupExit(child, 10_000))) {
     signalGroup(child, 'SIGKILL');
     await waitForGroupExit(child, 5_000);
   }
+  liveServers.delete(child);
 };
 
 /**
@@ -215,13 +215,6 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     output = (output + chunk.toString()).slice(-MAX_LOG_LENGTH);
   };
 
-  const stopProcess = async (child: ChildProcess) => {
-    if (child.pid === undefined || hasExited(child)) {
-      return;
-    }
-    await stopGroup(child);
-  };
-
   /** Spawn the server and wait until it is ready, or fail with the cause and its output. */
   const launch = async (server: Server) => {
     // serve.cjs leads the group and kills it when this runner goes away (see the file).
@@ -247,7 +240,11 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     if (child.pid !== undefined) {
       liveServers.add(child);
     }
-    child.once('exit', () => liveServers.delete(child));
+    child.once('exit', () => {
+      if (!signalGroup(child, 0)) {
+        liveServers.delete(child);
+      }
+    });
 
     // The runner must be able to exit while the server runs (for example after a hook timeout):
     // the exit handler above, or serve.cjs on disconnect, kills the group then.
@@ -271,7 +268,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
         throw new Error(`Strapi (${app.name}) exited before it was ready:\n${output.slice(-4000)}`);
       }
       if (Date.now() - start > timeout) {
-        await stopProcess(child);
+        await stopGroup(child);
         throw new Error(
           `Strapi (${app.name}) was not ready after ${timeout} ms:\n${output.slice(-4000)}`
         );
@@ -284,7 +281,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
       try {
         assertEdition(await getInstanceFeatures(server), edition);
       } catch (error) {
-        await stopProcess(child);
+        await stopGroup(child);
         // Strapi says why it switched to CE early in the boot: the output tail can miss it.
         const reasons = output.split('\n').filter((line) => line.includes('Switching to CE.'));
         throw new Error([(error as Error).message, ...reasons, output.slice(-4000)].join('\n'), {
@@ -310,7 +307,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     logs: () => output,
     async stop() {
       if (current) {
-        await stopProcess(current);
+        await stopGroup(current);
       }
     },
     async restart({ beforeStart } = {}) {

@@ -119,6 +119,7 @@ describe('Upload plugin — concurrentUploadSize (API)', () => {
 
     // Skipped: the multipart parser lists the files in the order their temporary copies finish
     // writing, not in the order they were sent, so the order changes from one run to the next.
+    // The fix is https://github.com/strapi/strapi/pull/28966.
     test.skip('response file order matches the multipart file order', async () => {
       await setConcurrentUploadSize(2);
 
