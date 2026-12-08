@@ -767,6 +767,73 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       });
     });
 
+    describe('on a full-width field narrower than two cards, measured after the first render', () => {
+      const { ResizeObserver: OriginalResizeObserver } = window;
+
+      beforeAll(() => {
+        // A full-width field inside a component: the layout allows two cards, the
+        // measured row only one. The browser reports the size after the commit.
+        window.ResizeObserver = class {
+          callback: ResizeObserverCallback;
+
+          constructor(callback: ResizeObserverCallback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            setTimeout(() =>
+              this.callback(
+                [{ contentRect: { width: 400 } } as ResizeObserverEntry],
+                this as unknown as ResizeObserver
+              )
+            );
+          }
+
+          unobserve() {}
+
+          disconnect() {}
+        };
+      });
+
+      afterAll(() => {
+        window.ResizeObserver = OriginalResizeObserver;
+      });
+
+      it('shows the newest file of a drop on an empty field while it uploads', async () => {
+        renderInput({ ...multiple, layoutSize: 12 });
+
+        dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+        await waitFor(() => expect(requests).toHaveLength(1));
+
+        // Once measured, the row holds one card: the newest.
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('button', { name: 'Cancel upload of second.png' })
+          ).not.toBeInTheDocument()
+        );
+        expect(
+          screen.getByRole('button', { name: 'Cancel upload of third.png' })
+        ).toBeInTheDocument();
+        expect(requests).toHaveLength(1);
+      });
+
+      it('opens an entry on its first asset', async () => {
+        renderInput(
+          { ...multiple, layoutSize: 12 },
+          { cover: [asset(1, 'one.png'), asset(2, 'two.png')] }
+        );
+
+        // Measured: one card per row, so the second asset is a page away.
+        expect(await screen.findByRole('button', { name: 'Next slide' })).toBeInTheDocument();
+        expect(
+          screen.getByRole('button', { name: 'More actions for one.png' })
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByRole('button', { name: 'More actions for two.png' })
+        ).not.toBeInTheDocument();
+      });
+    });
+
     it('uploads the files chosen from the hidden picker', async () => {
       renderInput(multiple);
 

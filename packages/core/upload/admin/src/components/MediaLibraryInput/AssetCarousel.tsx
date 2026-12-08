@@ -143,13 +143,28 @@ export const AssetCarousel = ({ children, renderDropZone, layoutSize }: AssetCar
   // A card added at the end (a new upload) is scrolled into view. The carousel stays
   // mounted while the field is empty, so the first cards of a drop count as added:
   // remounting would start them at the first card, not the newest.
+  //
+  // The row then stays pinned to the end until the user pages: the end moves when
+  // the width is measured after the first cards (a row that fits fewer cards than
+  // the layout allows). An entry that opens with assets is not pinned, so it shows
+  // its first card.
   const previousCount = useRef(cards.length);
+  const isPinnedToEnd = useRef(false);
   useEffect(() => {
     if (cards.length > previousCount.current) {
-      setStart(maxStart);
+      isPinnedToEnd.current = true;
     }
     previousCount.current = cards.length;
+
+    if (isPinnedToEnd.current) {
+      setStart(maxStart);
+    }
   }, [cards.length, maxStart]);
+
+  const pageTo = (nextStart: number) => {
+    isPinnedToEnd.current = false;
+    setStart(nextStart);
+  };
 
   if (!hasCards) {
     return <>{renderDropZone('bar')}</>;
@@ -164,7 +179,7 @@ export const AssetCarousel = ({ children, renderDropZone, layoutSize }: AssetCar
           {firstVisible > 0 && (
             <Arrow $side="start">
               <IconButton
-                onClick={() => setStart(firstVisible - 1)}
+                onClick={() => pageTo(firstVisible - 1)}
                 label={formatMessage({
                   id: getTranslationKey('mediaLibraryInput.actions.previousSlide'),
                   defaultMessage: 'Previous slide',
@@ -178,7 +193,7 @@ export const AssetCarousel = ({ children, renderDropZone, layoutSize }: AssetCar
           {firstVisible < maxStart && (
             <Arrow $side="end">
               <IconButton
-                onClick={() => setStart(firstVisible + 1)}
+                onClick={() => pageTo(firstVisible + 1)}
                 label={formatMessage({
                   id: getTranslationKey('mediaLibraryInput.actions.nextSlide'),
                   defaultMessage: 'Next slide',
