@@ -1,99 +1,116 @@
-import type { Data, UID } from '@strapi/types';
+import { setTimeout } from 'node:timers/promises';
 
-import { createTestBuilder } from 'api-tests/builder';
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
-import modelsUtils from 'api-tests/models';
+import type { Data, UID } from '@strapi/types';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import {
+  documents,
+  scaffoldComponent,
+  scaffoldContentType,
+  stopAllServers,
+} from '@strapi/tests-shared';
+
+import {
+  createAdminClient,
+  setupApp,
+  SUPER_ADMIN,
+  type Client,
+  type TestApp,
+} from '../../../helpers';
 
 const PAGE_UID: UID.ContentType = 'api::page.page';
 const CM_URL = `/content-manager/collection-types/${PAGE_UID}`;
 
-const builder = createTestBuilder();
-let strapi: any;
-let rq: any;
+interface PageLink {
+  label: string | null;
+  page: { id: Data.ID; documentId: Data.DocumentID; locale: string } | null;
+}
 
-const pageLink = (withRelations = false) => ({
-  displayName: 'page-link',
-  category: 'default',
-  attributes: {
-    label: { type: 'string' },
-    ...(withRelations
-      ? { page: { type: 'relation', relation: 'oneToOne', target: PAGE_UID } }
-      : {}),
-  },
-});
+interface Page {
+  id: Data.ID;
+  documentId: Data.DocumentID;
+  title: string;
+  sharedText: string | null;
+  updatedAt: string;
+  shared: PageLink;
+}
 
-const page = {
-  displayName: 'page',
-  singularName: 'page',
-  pluralName: 'pages',
-  kind: 'collectionType',
-  draftAndPublish: true,
-  pluginOptions: { i18n: { localized: true } },
-  attributes: {
-    title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
-    sharedText: { type: 'string', pluginOptions: { i18n: { localized: false } } },
-    shared: {
-      type: 'component',
-      repeatable: false,
-      component: 'default.page-link',
-      pluginOptions: { i18n: { localized: false } },
-    },
-  },
-};
+let ctx: TestApp;
+let rq: Client;
 
 // Separates the updatedAt values the Content Manager status compares
-const waitForNextSecond = () => new Promise((resolve) => setTimeout(resolve, 1100));
+const waitForNextSecond = () => setTimeout(1100);
 
 const updateLocale = async (
   documentId: Data.DocumentID,
   locale: string,
   body: Record<string, unknown>
 ) => {
-  const res = await rq({ method: 'PUT', url: `${CM_URL}/${documentId}`, qs: { locale }, body });
+  const res = await rq.put(`${CM_URL}/${documentId}`, { query: { locale }, body });
 
-  expect(res.statusCode).toBe(200);
+  expect(res.status).toBe(200);
 };
 
 describe('i18n - Self-relation in a non-localized component with Draft & Publish', () => {
   beforeAll(async () => {
-    await builder
-      .addComponent(pageLink(false))
-      .addContentType(page)
-      .addFixtures('plugin::i18n.locale', [{ name: 'French', code: 'fr' }])
-      .build();
-
-    // The component targets the content type that uses it, so add its relation once both exist
-    await modelsUtils.modifyComponent(pageLink(true));
-
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
+    ctx = await setupApp({
+      name: 'i18n-non-localized-self-relations',
+      scaffold(app) {
+        scaffoldComponent(app, {
+          uid: 'default.page-link',
+          displayName: 'page-link',
+          attributes: {
+            label: { type: 'string' },
+            page: { type: 'relation', relation: 'oneToOne', target: PAGE_UID },
+          },
+        });
+        scaffoldContentType(app, {
+          displayName: 'page',
+          singularName: 'page',
+          pluralName: 'pages',
+          draftAndPublish: true,
+          pluginOptions: { i18n: { localized: true } },
+          attributes: {
+            title: { type: 'string', pluginOptions: { i18n: { localized: true } } },
+            sharedText: { type: 'string', pluginOptions: { i18n: { localized: false } } },
+            shared: {
+              type: 'component',
+              repeatable: false,
+              component: 'default.page-link',
+              pluginOptions: { i18n: { localized: false } },
+            },
+          },
+        });
+      },
+      seed: {
+        adminUsers: [SUPER_ADMIN],
+        locales: [{ name: 'French', code: 'fr' }],
+      },
+    });
+    rq = await createAdminClient(ctx.server, SUPER_ADMIN);
   });
 
-  afterAll(async () => {
-    await strapi.db.query('plugin::i18n.locale').deleteMany({ where: { code: { $ne: 'en' } } });
+  afterAll(stopAllServers);
 
-    await strapi.destroy();
-    await builder.cleanup();
-  });
+  const publish = (documentId: Data.DocumentID, locale: string) =>
+    documents(ctx.server, PAGE_UID, 'publish', { documentId, locale });
+
+  const createPage = async (title: string): Promise<Data.DocumentID> => {
+    const created = await rq.post(CM_URL, { query: { locale: 'en' }, body: { title } });
+    expect(created.status).toBe(201);
+
+    return created.body.data.documentId;
+  };
 
   // en and fr exist, the shared component links en to itself, and `locale` is published
   const createLinkedDocument = async (locale = '*'): Promise<Data.DocumentID> => {
-    const created = await rq({
-      method: 'POST',
-      url: CM_URL,
-      qs: { locale: 'en' },
-      body: { title: 'en' },
-    });
-    expect(created.statusCode).toBe(201);
-    const documentId: Data.DocumentID = created.body.data.documentId;
+    const documentId = await createPage('en');
 
     await updateLocale(documentId, 'fr', { title: 'fr' });
     await updateLocale(documentId, 'en', {
       title: 'en',
       shared: { label: 'Self', page: { connect: [{ documentId, locale: 'en' }] } },
     });
-    await strapi.documents(PAGE_UID).publish({ documentId, locale });
+    await publish(documentId, locale);
 
     return documentId;
   };
@@ -103,7 +120,7 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     locale: string,
     status: 'draft' | 'published'
   ) =>
-    strapi.documents(PAGE_UID).findOne({
+    documents<Page>(ctx.server, PAGE_UID, 'findOne', {
       documentId,
       locale,
       status,
@@ -111,7 +128,7 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     });
 
   const getStatus = async (documentId: Data.DocumentID, locale: string) => {
-    const res = await rq({ method: 'GET', url: `${CM_URL}/${documentId}`, qs: { locale } });
+    const res = await rq.get(`${CM_URL}/${documentId}`, { query: { locale } });
 
     return res.body.data.status;
   };
@@ -133,14 +150,13 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     await updateLocale(documentId, 'fr', { title: 'fr edited' });
     await waitForNextSecond();
 
-    const published = await rq({
-      method: 'POST',
-      url: `${CM_URL}/${documentId}/actions/publish`,
-      qs: { locale: 'en' },
+    const published = await rq.post(`${CM_URL}/${documentId}/actions/publish`, {
+      query: { locale: 'en' },
+      body: {},
     });
-    expect(published.statusCode).toBe(200);
+    expect(published.status).toBe(200);
 
-    const fr = await rq({ method: 'GET', url: `${CM_URL}/${documentId}`, qs: { locale: 'fr' } });
+    const fr = await rq.get(`${CM_URL}/${documentId}`, { query: { locale: 'fr' } });
     expect(fr.body.data.title).toBe('fr edited');
     expect(fr.body.data.status).toBe('modified');
 
@@ -161,12 +177,11 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
 
     const frDraftBefore = await getShared(documentId, 'fr', 'draft');
 
-    const discarded = await rq({
-      method: 'POST',
-      url: `${CM_URL}/${documentId}/actions/discard`,
-      qs: { locale: 'en' },
+    const discarded = await rq.post(`${CM_URL}/${documentId}/actions/discard`, {
+      query: { locale: 'en' },
+      body: {},
     });
-    expect(discarded.statusCode).toBe(200);
+    expect(discarded.status).toBe(200);
 
     expect(await getStatus(documentId, 'en')).toBe('published');
     expect(await getStatus(documentId, 'fr')).toBe('modified');
@@ -185,12 +200,11 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     const enPublished = await getShared(documentId, 'en', 'published');
     expect(enPublished.shared.page?.id).toBe(enPublished.id);
 
-    const published = await rq({
-      method: 'POST',
-      url: `${CM_URL}/${documentId}/actions/publish`,
-      qs: { locale: 'fr' },
+    const published = await rq.post(`${CM_URL}/${documentId}/actions/publish`, {
+      query: { locale: 'fr' },
+      body: {},
     });
-    expect(published.statusCode).toBe(200);
+    expect(published.status).toBe(200);
 
     for (const locale of ['en', 'fr']) {
       const localePublished = await getShared(documentId, locale, 'published');
@@ -200,20 +214,16 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
   });
 
   test('Publishing through update syncs a pending shared change to the other published locales', async () => {
-    const target = (
-      await rq({ method: 'POST', url: CM_URL, qs: { locale: 'en' }, body: { title: 'target' } })
-    ).body.data.documentId;
+    const target = await createPage('target');
     await updateLocale(target, 'fr', { title: 'target fr' });
-    await strapi.documents(PAGE_UID).publish({ documentId: target, locale: '*' });
+    await publish(target, '*');
 
-    const documentId = (
-      await rq({ method: 'POST', url: CM_URL, qs: { locale: 'en' }, body: { title: 'en' } })
-    ).body.data.documentId;
+    const documentId = await createPage('en');
     await updateLocale(documentId, 'fr', { title: 'fr' });
 
     const shared = { label: 'a', page: { connect: [{ documentId: target, locale: 'en' }] } };
     await updateLocale(documentId, 'en', { title: 'en', sharedText: 'a', shared });
-    await strapi.documents(PAGE_UID).publish({ documentId, locale: '*' });
+    await publish(documentId, '*');
 
     // Shared change saved in the en draft only
     await updateLocale(documentId, 'en', {
@@ -223,7 +233,7 @@ describe('i18n - Self-relation in a non-localized component with Draft & Publish
     });
 
     // Publish en through update without changing the shared fields, as REST PUT does
-    await strapi.documents(PAGE_UID).update({
+    await documents(ctx.server, PAGE_UID, 'update', {
       documentId,
       locale: 'en',
       status: 'published',

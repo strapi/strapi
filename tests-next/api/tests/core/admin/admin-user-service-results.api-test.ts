@@ -3,15 +3,31 @@
  * `any`, against `AdminUser` (`packages/core/admin/shared/contracts/shared.ts`). The contract of
  * `admin::user` in `packages/core/admin/server/src/types/index.ts` relies on what these tests
  * record. CE and EE implement `updateById`, `deleteById` and `deleteByIds` separately: the suite
- * runs in both editions.
+ * runs in both editions. The service is what this file tests, so it calls it through a server
+ * script.
  */
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createUtils } from 'api-tests/utils';
-import type { Core } from '@strapi/types';
+import path from 'node:path';
 
-const edition = process.env.STRAPI_DISABLE_EE === 'true' ? 'CE' : 'EE';
+import type { Data } from '@strapi/types';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import {
+  editionFromEnv,
+  queryDb,
+  runInServer,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
 
-const MISSING_ID = 999999;
+import { setupApp, type TestApp } from '../../helpers';
+
+const edition = editionFromEnv() === 'ee' ? 'EE' : 'CE';
+
+const MISSING_ID: Data.ID = 999999;
+
+interface CreatedUser {
+  id: Data.ID;
+  email: string;
+}
 
 /** An `admin::user` row: every `AdminUser` key but `roles`, plus the document keys */
 const userRow = () => ({
@@ -51,75 +67,75 @@ const roleRow = (code: string) => ({
 const adminUser = (roleCode: string) => ({ ...userRow(), roles: [roleRow(roleCode)] });
 
 describe(`Admin user service results (api, ${edition})`, () => {
-  let strapi: Core.Strapi;
-  let utils: ReturnType<typeof createUtils>;
-  let editorRoleId: number;
+  let ctx: TestApp;
+  let editorRoleId: Data.ID;
   let editorCode: string;
   let sequence = 0;
 
-  const service = () => strapi.service('admin::user');
+  const run = <T = unknown>(action: string, args?: Record<string, unknown>) =>
+    runInServer<T>(ctx.server, 'admin-user-service-results', action, args);
+
+  // Resolves to what the service resolved to
+  const service = async (method: string, ...args: unknown[]) => {
+    const result = await run<{ value?: unknown }>('call', { method, args });
+    return result.value;
+  };
 
   /** A user with only the editor role, so that deleting it never removes the last super admin */
   const createEditor = async () => {
     sequence += 1;
-    return utils.createUser({
-      email: `admin-user-results-${sequence}@test.com`,
-      firstname: 'Results',
-      lastname: `User ${sequence}`,
-      password: 'Password123',
-      roles: [editorRoleId],
+    return run<CreatedUser>('createUser', {
+      user: {
+        email: `admin-user-results-${sequence}@test.com`,
+        firstname: 'Results',
+        lastname: `User ${sequence}`,
+        password: 'Password123',
+        roles: [editorRoleId],
+      },
     });
   };
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    utils = createUtils(strapi);
-
-    const superAdminRole = await utils.getSuperAdminRole();
-    // A super admin of its own, so that the editors are never the last super admin
-    await utils.createUser({
-      email: 'admin-user-results-keeper@test.com',
-      firstname: 'Results',
-      lastname: 'Keeper',
-      password: 'Password123',
-      roles: [superAdminRole.id],
+    // The default seed plan has a super admin of its own, so the editors are never the last one
+    ctx = await setupApp({
+      name: 'admin-user-service-results',
+      scaffold(app) {
+        scaffoldServerScript(app, path.join(__dirname, 'server/admin-user-service-results.js'));
+      },
     });
-    const editorRole = await strapi.db
-      .query('admin::role')
-      .findOne({ where: { code: 'strapi-editor' } });
+
+    const editorRole = await queryDb<{ id: Data.ID; code: string }>(
+      ctx.server,
+      'admin::role',
+      'findOne',
+      { where: { code: 'strapi-editor' } }
+    );
     editorRoleId = editorRole.id;
     editorCode = editorRole.code;
   });
 
-  afterAll(async () => {
-    await strapi.db.query('admin::user').deleteMany({
-      where: { email: { $startsWith: 'admin-user-results-' } },
-    });
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   // `getCurrentActiveUserCount` only exists in the EE service
-  test(`runs the ${edition} service`, () => {
-    expect(typeof service().getCurrentActiveUserCount).toBe(
-      edition === 'EE' ? 'function' : 'undefined'
-    );
+  test(`runs the ${edition} service`, async () => {
+    expect(await run('isEEUserService')).toBe(edition === 'EE');
   });
 
   describe('findOne', () => {
     test('with the default populate resolves an AdminUser with its roles', async () => {
       const user = await createEditor();
 
-      expect(await service().findOne(user.id)).toStrictEqual(adminUser(editorCode));
+      expect(await service('findOne', user.id)).toStrictEqual(adminUser(editorCode));
     });
 
     test('with populate [] resolves the row without roles', async () => {
       const user = await createEditor();
 
-      expect(await service().findOne(user.id, [])).toStrictEqual(userRow());
+      expect(await service('findOne', user.id, [])).toStrictEqual(userRow());
     });
 
     test('resolves null for a missing user', async () => {
-      expect(await service().findOne(MISSING_ID)).toBeNull();
+      expect(await service('findOne', MISSING_ID)).toBeNull();
     });
   });
 
@@ -127,11 +143,11 @@ describe(`Admin user service results (api, ${edition})`, () => {
     test('without populate resolves the row without roles', async () => {
       const user = await createEditor();
 
-      expect(await service().findOneByEmail(user.email)).toStrictEqual(userRow());
+      expect(await service('findOneByEmail', user.email)).toStrictEqual(userRow());
     });
 
     test('resolves null for a missing email', async () => {
-      expect(await service().findOneByEmail('admin-user-results-missing@test.com')).toBeNull();
+      expect(await service('findOneByEmail', 'admin-user-results-missing@test.com')).toBeNull();
     });
   });
 
@@ -139,7 +155,7 @@ describe(`Admin user service results (api, ${edition})`, () => {
     test('resolves the updated AdminUser with its roles', async () => {
       const user = await createEditor();
 
-      expect(await service().updateById(user.id, { firstname: 'Updated' })).toStrictEqual({
+      expect(await service('updateById', user.id, { firstname: 'Updated' })).toStrictEqual({
         ...adminUser(editorCode),
         id: user.id,
         firstname: 'Updated',
@@ -149,14 +165,14 @@ describe(`Admin user service results (api, ${edition})`, () => {
     test('with a new password resolves the updated AdminUser with its roles', async () => {
       const user = await createEditor();
 
-      expect(await service().updateById(user.id, { password: 'NewPassword123' })).toStrictEqual({
+      expect(await service('updateById', user.id, { password: 'NewPassword123' })).toStrictEqual({
         ...adminUser(editorCode),
         id: user.id,
       });
     });
 
     test('resolves null for a missing user', async () => {
-      expect(await service().updateById(MISSING_ID, { firstname: 'Missing' })).toBeNull();
+      expect(await service('updateById', MISSING_ID, { firstname: 'Missing' })).toBeNull();
     });
   });
 
@@ -164,14 +180,14 @@ describe(`Admin user service results (api, ${edition})`, () => {
     test('resolves the deleted AdminUser with its roles', async () => {
       const user = await createEditor();
 
-      expect(await service().deleteById(user.id)).toStrictEqual({
+      expect(await service('deleteById', user.id)).toStrictEqual({
         ...adminUser(editorCode),
         id: user.id,
       });
     });
 
     test('resolves null for a missing user', async () => {
-      expect(await service().deleteById(MISSING_ID)).toBeNull();
+      expect(await service('deleteById', MISSING_ID)).toBeNull();
     });
   });
 
@@ -180,7 +196,7 @@ describe(`Admin user service results (api, ${edition})`, () => {
       const first = await createEditor();
       const second = await createEditor();
 
-      expect(await service().deleteByIds([second.id, first.id])).toStrictEqual([
+      expect(await service('deleteByIds', [second.id, first.id])).toStrictEqual([
         { ...adminUser(editorCode), id: second.id },
         { ...adminUser(editorCode), id: first.id },
       ]);
@@ -190,7 +206,7 @@ describe(`Admin user service results (api, ${edition})`, () => {
     test('skips a missing user', async () => {
       const user = await createEditor();
 
-      expect(await service().deleteByIds([MISSING_ID, user.id])).toStrictEqual([
+      expect(await service('deleteByIds', [MISSING_ID, user.id])).toStrictEqual([
         { ...adminUser(editorCode), id: user.id },
       ]);
     });
