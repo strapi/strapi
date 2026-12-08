@@ -32,7 +32,7 @@ const schema = {
       conditions: { visible: { '==': [{ var: 'target' }, 'external'] } },
     },
   },
-} as unknown as UseDocument['schema'];
+} as unknown as ReturnType<UseDocument>['schema'];
 
 const image = { id: 1, name: 'sample.png', mime: 'image/png', url: '/uploads/sample.png' };
 
@@ -62,7 +62,7 @@ describe('createRelationModalValidator', () => {
   });
 
   it('does not require any field when saving a draft', async () => {
-    const values = { title: 'Repro doc', target: 'external', file: null, href: '' };
+    const values = { title: '', target: 'external', file: null, href: '' };
     const validate = createValidator(values);
 
     await expect(validate(values, { status: 'draft' })).resolves.toBeDefined();

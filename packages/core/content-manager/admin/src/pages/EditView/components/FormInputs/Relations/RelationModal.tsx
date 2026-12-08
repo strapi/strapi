@@ -51,9 +51,9 @@ export function getCollectionType(url: string) {
 }
 
 interface CreateRelationModalValidatorArgs {
-  schema: UseDocument['schema'];
-  components: UseDocument['components'];
-  status: NonNullable<UseDocument['document']>['status'] | undefined;
+  schema: ReturnType<UseDocument>['schema'];
+  components: ReturnType<UseDocument>['components'];
+  status: NonNullable<ReturnType<UseDocument>['document']>['status'] | undefined;
   initialValues: Record<string, unknown> | undefined;
 }
 
