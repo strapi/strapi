@@ -707,6 +707,12 @@ declare global {
 }
 ```
 
+- Tie each controller object to its contract, as for services:
+  `export default { … } satisfies Core.Implements<XController>;`. When develop publishes the object
+  through an annotation, keep it and add the check to the literal:
+  `const controller: Core.Controller = { … } satisfies Core.Implements<LocalesController>;`. The
+  published type stays, and an action missing from the contract or from the object fails. A map
+  that `satisfies Record<RegisteredNames, unknown>`, as i18n's does, checks controller names only.
 - Check the runtime map with `satisfies Controllers`. A missing action fails with TS2741. An
   action the implementation has outside the contract is not reported, because the map's values
   are imported objects, not literals. Compare the action names of each controller with
