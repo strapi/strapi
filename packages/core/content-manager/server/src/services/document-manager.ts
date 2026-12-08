@@ -5,7 +5,7 @@ import type { Core, Modules, UID } from '@strapi/types';
 
 import { buildDeepPopulate, getDeepPopulate, getDeepPopulateDraftCount } from './utils/populate';
 import { EMPTY_DRAFT_RELATION_COUNTS } from './utils/draft-relations';
-import { sumDraftCounts } from './utils/draft';
+import { sumDraftCounts, sumManyDraftCounts } from './utils/draft';
 
 type DocService = Modules.Documents.ServiceInstance;
 type DocServiceParams<TAction extends keyof DocService> = Parameters<DocService[TAction]>[0];
@@ -328,15 +328,7 @@ const documentManager = ({ strapi }: { strapi: Core.Strapi }) => {
         status: 'draft',
       });
 
-      const counts = await Promise.all(
-        entities.map((entity: Document) => sumDraftCounts(strapi, entity, uid))
-      );
-
-      return counts.reduce(
-        (total, entityCounts) =>
-          total + entityCounts.unpublishedRelations + entityCounts.draftM2mLinks,
-        0
-      );
+      return sumManyDraftCounts(strapi, entities, uid);
     },
   };
 };
