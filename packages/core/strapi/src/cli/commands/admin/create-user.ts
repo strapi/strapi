@@ -117,6 +117,8 @@ async function createAdmin({ email, password, firstname, lastname }: CmdOptions)
 
 /**
  * Reads the whole of stdin. One line break at the end is removed, so `echo` and a heredoc work.
+ * A byte order mark at the start is removed too: an encoding with one, for example in a
+ * PowerShell pipe, puts U+FEFF before the password.
  */
 const readPasswordFromStdin = async () => {
   const chunks: Buffer[] = [];
@@ -127,6 +129,7 @@ const readPasswordFromStdin = async () => {
 
   return Buffer.concat(chunks)
     .toString('utf8')
+    .replace(/^\uFEFF/, '')
     .replace(/\r?\n$/, '');
 };
 

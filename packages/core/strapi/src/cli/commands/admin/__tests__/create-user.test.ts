@@ -167,6 +167,25 @@ describe('admin:create command', () => {
       }
     );
 
+    // An encoding with a byte order mark, for example in a PowerShell pipe or a file saved by
+    // Windows PowerShell 5.1, puts U+FEFF before the password.
+    test('removes a byte order mark at the start of stdin', async () => {
+      setStdin('\uFEFFstdinPassword123\r\n');
+
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+      const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+      await createAdminCommand({ ...user, passwordStdin: true });
+
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ password: 'stdinPassword123' })
+      );
+      expect(mockExit).toHaveBeenCalledWith(0);
+
+      mockExit.mockRestore();
+      consoleLog.mockRestore();
+    });
+
     test('rejects an empty stdin', async () => {
       setStdin('');
 
