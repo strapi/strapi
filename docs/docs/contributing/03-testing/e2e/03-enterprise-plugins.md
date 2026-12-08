@@ -44,7 +44,9 @@ You need a Strapi license that includes the features of the Enterprise plugins, 
    STRAPI_TEST_EDITION=ee yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/enterprise-plugins
    ```
 
-When `STRAPI_ENTERPRISE_PLUGINS_PATH` is set, the global setup of the ui suite ([`setup/extra-plugins.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/setup/extra-plugins.ts)) enables in its app every Strapi plugin installed there, with its config from [`plugins-config.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins/plugins-config.ts). Without it, the tests of the domain are skipped, and the app goes back to its own plugins on the next run. CE runs leave the domain out: its tests are tagged `@ee`.
+When `STRAPI_ENTERPRISE_PLUGINS_PATH` is set, the global setup of the ui suite ([`setup/extra-plugins.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/setup/extra-plugins.ts)) enables in its app every Strapi plugin installed there, with its config from [`plugins-config.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins/plugins-config.ts), before the admin panel is built, so the bundle has their admin code. Installing another version in the same directory rebuilds the admin panel on the next run. Without it, the tests of the domain are skipped, and the app goes back to its own plugins on the next run. CE runs leave the domain out: its tests are tagged `@ee`.
+
+The CI job also sets `TESTS_REQUIRE_ENTERPRISE_PLUGINS=true`: the run then fails when `STRAPI_ENTERPRISE_PLUGINS_PATH` is unset, or when no test of the domain ran (all skipped, for example because the license lacks a feature).
 
 The BYOK tests start a mock provider on port 8900, so run them with one worker per machine, or `--workers=1` with `--repeat-each`.
 

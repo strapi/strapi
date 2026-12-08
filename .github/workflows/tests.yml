@@ -392,7 +392,7 @@ jobs:
   #   use. Traces are recorded without snapshots, so they hold no network responses. The app of
   #   the ui suite loads the plugins from there and never copies them.
   e2e_enterprise_plugins:
-    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true')
+    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true' || needs.conditions.outputs.tests_next == 'true')
     continue-on-error: ${{ !startsWith(github.head_ref, 'releases/') && !startsWith(github.base_ref, 'releases/') }}
     timeout-minutes: 30
     needs: [conditions, build]
@@ -435,12 +435,15 @@ jobs:
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
       # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
-      # plugins of STRAPI_ENTERPRISE_PLUGINS_PATH in its app; the domain skips without them.
+      # plugins of STRAPI_ENTERPRISE_PLUGINS_PATH in its app before the admin build. Elsewhere the
+      # domain skips without them; here TESTS_REQUIRE_ENTERPRISE_PLUGINS fails the step when the
+      # path is unset or when none of its tests ran.
       - name: Run [EE] e2e enterprise plugins E2E tests
         id: e2e
         run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=chromium tests/enterprise-plugins
         env:
           STRAPI_TEST_EDITION: ee
+          TESTS_REQUIRE_ENTERPRISE_PLUGINS: 'true'
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLAYWRIGHT_TRACE_SNAPSHOTS: 'false'
 

@@ -4,7 +4,12 @@ import path from 'node:path';
 import { appPaths, prepareApp, scaffoldServerScript } from '@strapi/tests-shared';
 
 import { UI_APP_NAME } from '../fixtures/app';
-import { extraPlugins, hasOtherExtraPlugins, scaffoldExtraPlugins } from './extra-plugins';
+import {
+  extraPlugins,
+  extraPluginsFingerprint,
+  hasOtherExtraPlugins,
+  scaffoldExtraPlugins,
+} from './extra-plugins';
 import { scaffoldUiSchema } from './schema';
 
 /**
@@ -15,7 +20,8 @@ import { scaffoldUiSchema } from './schema';
  * fixtures/app.ts). TESTS_REGENERATE=true starts from a new app.
  *
  * With STRAPI_ENTERPRISE_PLUGINS_PATH, the app also enables the plugins installed there (see
- * setup/extra-plugins.ts). A run without one of them starts from a new app.
+ * setup/extra-plugins.ts), before the admin build so the bundle has their admin code. Another
+ * plugin set or version rebuilds the admin; a run without one of them starts from a new app.
  */
 export default async function globalSetup() {
   const start = Date.now();
@@ -24,10 +30,13 @@ export default async function globalSetup() {
   if (hasOtherExtraPlugins(template, plugins)) {
     fs.rmSync(template.dir, { recursive: true, force: true });
   }
-  const { app, generated, built } = await prepareApp({ name: UI_APP_NAME });
+  const { app, generated, built } = await prepareApp({
+    name: UI_APP_NAME,
+    beforeBuild: (prepared) => scaffoldExtraPlugins(prepared, plugins),
+    adminInputs: extraPluginsFingerprint(plugins),
+  });
   scaffoldUiSchema(app);
   scaffoldServerScript(app, path.join(__dirname, 'server', 'preview.js'));
-  scaffoldExtraPlugins(app, plugins);
   const steps = [
     generated ? 'generated' : 'reused',
     built ? 'admin built' : 'admin reused',
