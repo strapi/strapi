@@ -74,9 +74,12 @@ export type FilesQuery = queryParams.Params & {
  * populated.
  */
 export type UploadService = {
-  /** Uploads the files and stores one file row per file, in the order of `files`. */
+  /**
+   * Uploads the files and stores one file row per file, in the order of `files`. A single file is
+   * uploaded as a one-file array.
+   */
   upload(
-    input: { data: Record<string, unknown>; files: UploadInputFile[] },
+    input: { data: Record<string, unknown>; files: UploadInputFile | UploadInputFile[] },
     opts?: UploadOptions
   ): Promise<File[]>;
   /**
