@@ -43,8 +43,7 @@ export interface Strapi extends Container {
   admin: Core.Module;
   isLoaded: boolean;
   db: Database;
-  /** The application's `src/index` module, once the loader has read it. */
-  app?: AppModule;
+  app: any;
   EE?: boolean;
   ai: Modules.AI.AiNamespace;
   ee: {
@@ -196,22 +195,6 @@ export interface Strapi extends Container {
    * @deprecated Use {@link Database.query | strapi.db.query} instead, or the Document Service (`strapi.documents`) for most content operations. Will be removed in the next major version.
    */
   query(uid: UID.Schema): ReturnType<Database['query']>;
-}
-
-/**
- * A lifecycle of the application's `src/index` module. Strapi calls it detached from the module,
- * so `this` is `void`: `this.*` inside a lifecycle is a type error.
- */
-export type AppLifecycle = (
-  this: void,
-  { strapi }: { strapi: Strapi }
-) => Promise<unknown> | unknown;
-
-/** The application's `src/index` module, as `loaders/src-index.ts` in `@strapi/core` validates it. */
-export interface AppModule {
-  register?: AppLifecycle;
-  bootstrap?: AppLifecycle;
-  destroy?: AppLifecycle;
 }
 
 export interface Reloader {
