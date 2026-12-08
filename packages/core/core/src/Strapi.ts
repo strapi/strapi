@@ -52,7 +52,7 @@ const tsUtils = (): typeof import('@strapi/typescript-utils') => {
 };
 
 class Strapi extends Container implements Core.Strapi {
-  app?: Core.AppModule;
+  app: any;
 
   isLoaded: boolean = false;
 
