@@ -1,6 +1,6 @@
 import { describe, test, expect, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
-import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server';
 import type { Core, Modules } from '@strapi/types';
 import { z } from '@strapi/utils';
 import { McpCapabilityDefinitionRegistry } from '../McpCapabilityDefinitionRegistry';
@@ -130,6 +130,28 @@ describe('MCP tool schema fault isolation', () => {
     }
   });
 
+  test.each([
+    ['a tools/call request', new Set(['broken']) as McpToolSchemaScope],
+    ['a tools/list request', 'all' as McpToolSchemaScope],
+  ])('calling a rejected tool in %s answers not found', async (_label, scope) => {
+    const strapi = createStrapi();
+    const tools = createTools();
+    defineTool(tools, 'broken', { input: () => z.object({ at: z.date() }) });
+    defineTool(tools, 'healthy');
+
+    const { client, close } = await connectClient(strapi, tools, scope);
+
+    try {
+      // The rejected tool never reaches the SDK, so the call answers `not found`, not `disabled`.
+      await expect(
+        client.callTool({ name: 'broken', arguments: { at: '2026-09-17' } })
+      ).rejects.toThrow(/Tool broken not found/);
+      expect(strapi.log.error).toHaveBeenCalledTimes(1);
+    } finally {
+      await close();
+    }
+  });
+
   test('a raw Zod shape is probed the way the SDK lists it', async () => {
     const strapi = createStrapi();
     const tools = createTools();
@@ -185,6 +207,82 @@ describe('MCP tool schema fault isolation', () => {
     );
   });
 
+  test('a resolver error is logged on every request and not remembered', async () => {
+    const strapi = createStrapi();
+    const tools = createTools();
+    let request = 0;
+    defineTool(tools, 'flaky', {
+      input() {
+        request += 1;
+        throw new Error(`upstream lookup failed for request ${request}`);
+      },
+    });
+    defineTool(tools, 'healthy');
+
+    for (let i = 0; i < 3; i += 1) {
+      const { client, close } = await connectClient(strapi, tools);
+      try {
+        await expect(client.listTools()).resolves.toMatchObject({ tools: [{ name: 'healthy' }] });
+      } finally {
+        await close();
+      }
+    }
+
+    // Same as before the probe: the message can differ per request, so each one is logged.
+    expect(strapi.log.error).toHaveBeenCalledTimes(3);
+    expect(strapi.log.error).toHaveBeenLastCalledWith(
+      '[MCP] Failed to register tool "flaky" with MCP server: upstream lookup failed for request 3'
+    );
+  });
+
+  test('probe failures are remembered for up to 16 distinct messages per tool', async () => {
+    const strapi = createStrapi();
+    const tools = createTools();
+    let failure = 0;
+    // A schema whose conversion fails with a new message every time it is probed.
+    const unconvertible = {
+      '~standard': {
+        version: 1,
+        vendor: 'test',
+        validate: (value: unknown) => ({ value }),
+        jsonSchema: {
+          input() {
+            throw new Error(`failure ${failure}`);
+          },
+          output: () => ({ type: 'object' }),
+        },
+      },
+    };
+    defineTool(tools, 'broken', { input: () => unconvertible });
+
+    const listOnce = async () => {
+      const { client, close } = await connectClient(strapi, tools);
+      try {
+        await client.listTools();
+      } finally {
+        await close();
+      }
+    };
+
+    // 16 distinct failures, each probed twice: each is logged once.
+    for (failure = 1; failure <= 16; failure += 1) {
+      await listOnce();
+      await listOnce();
+    }
+    expect(strapi.log.error).toHaveBeenCalledTimes(16);
+
+    // Past the cap a failure is not remembered, so it is logged on every request.
+    failure = 17;
+    await listOnce();
+    await listOnce();
+    expect(strapi.log.error).toHaveBeenCalledTimes(18);
+
+    // Failures remembered before the cap stay de-duplicated.
+    failure = 1;
+    await listOnce();
+    expect(strapi.log.error).toHaveBeenCalledTimes(18);
+  });
+
   test('tools outside the request scope are not probed', async () => {
     const strapi = createStrapi();
     const tools = createTools();
@@ -238,5 +336,91 @@ describe('MCP tool schema fault isolation', () => {
     } finally {
       await close();
     }
+  });
+});
+
+/**
+ * Whether the SDK alone lists a tool registered with `schema` on side `io`. Registration itself may
+ * throw for a value the SDK does not accept; the tool is then not listed either.
+ */
+const sdkListsTool = async (io: 'input' | 'output', schema: unknown) => {
+  const server = new McpServer({ name: 'parity-server', version: '1.0.0' });
+  const config =
+    io === 'input'
+      ? { inputSchema: schema, outputSchema: z.object({ ok: z.boolean() }) }
+      : { inputSchema: z.object({ topic: z.string() }), outputSchema: schema };
+
+  try {
+    server.registerTool('probe', config as never, (async () => ({ content: [] })) as never);
+  } catch {
+    return false;
+  }
+
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'parity-client', version: '1.0.0' });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+  try {
+    const { tools } = await client.listTools();
+    return tools.some((tool) => tool.name === 'probe');
+  } catch {
+    return false;
+  } finally {
+    await client.close();
+    await server.close();
+  }
+};
+
+/** Whether the Strapi tool registry lists a tool whose schema on side `io` is `schema`. */
+const registryListsTool = async (io: 'input' | 'output', schema: unknown) => {
+  const tools = createTools();
+  defineTool(tools, 'probe', { [io]: () => schema });
+
+  const { client, close } = await connectClient(createStrapi(), tools);
+
+  try {
+    const { tools: advertisedTools } = await client.listTools();
+    return advertisedTools.some((tool) => tool.name === 'probe');
+  } finally {
+    await close();
+  }
+};
+
+// The probe copies the SDK's `isStandardSchema`, its raw Zod shape check and its converter. If an
+// SDK upgrade changes what it lists, these cases fail instead of the probe silently dropping tools.
+describe('MCP tool schema probe parity with the SDK tools/list', () => {
+  // [label, schema, listed as inputSchema, listed as outputSchema], as SDK 2.3.1 lists them.
+  const cases: Array<[string, () => unknown, boolean, boolean]> = [
+    ['an object schema', () => z.object({ topic: z.string() }), true, true],
+    ['an object schema with z.date()', () => z.object({ at: z.date() }), false, false],
+    ['an object schema with z.bigint()', () => z.object({ n: z.bigint() }), false, false],
+    // Transforms convert on the input side only.
+    [
+      'an object schema with a transform',
+      () => z.object({ n: z.string().transform(Number) }),
+      true,
+      false,
+    ],
+    // Only inputSchema must describe an object.
+    ['a non-object schema', () => z.string(), false, true],
+    ['a raw Zod shape', () => ({ topic: z.string() }), true, true],
+    ['a raw Zod shape with z.date()', () => ({ at: z.date() }), false, false],
+    ['an empty raw shape', () => ({}), true, true],
+    ['a plain object that is not a schema', () => ({ due: 'date' }), false, false],
+    [
+      'a class instance with Zod fields',
+      () => Object.assign(new (class Shape {})(), { topic: z.string() }),
+      false,
+      false,
+    ],
+  ];
+
+  describe.each(['input', 'output'] as const)('%sSchema', (io) => {
+    test.each(cases)('%s', async (_label, schema, listedAsInput, listedAsOutput) => {
+      const listed = io === 'input' ? listedAsInput : listedAsOutput;
+
+      await expect(sdkListsTool(io, schema())).resolves.toBe(listed);
+      await expect(registryListsTool(io, schema())).resolves.toBe(listed);
+    });
   });
 });
