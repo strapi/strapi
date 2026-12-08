@@ -405,10 +405,6 @@ export const MediaLibraryInput = ({
       />
     );
 
-    if (assets.length === 0 && uploads.length === 0) {
-      return dropZone('bar');
-    }
-
     const uploadHandlers = {
       disabled,
       onCancel: cancel,
@@ -417,6 +413,10 @@ export const MediaLibraryInput = ({
     };
 
     if (!multiple) {
+      if (assets.length === 0 && uploads.length === 0) {
+        return dropZone('bar');
+      }
+
       // A replacement in flight, or one that failed, stands in for the current
       // asset until it lands or is removed.
       if (uploads.length > 0) {

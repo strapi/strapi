@@ -509,6 +509,39 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.getByRole('button', { name: 'More actions for one.png' })).toBeInTheDocument();
     });
 
+    it('shows the newest card after a drop on an empty field, even when every upload lands at once', async () => {
+      let settingsServed = false;
+      server.use(
+        http.get('/upload/settings', () => {
+          settingsServed = true;
+          return HttpResponse.json({ data: { concurrentUploadRequests: 3 } });
+        })
+      );
+      const { user } = renderInput(multiple);
+      await waitFor(() => expect(settingsServed).toBe(true));
+
+      dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+      await waitFor(() => expect(requests).toHaveLength(3));
+      // All at once: the field goes from its upload cards to its assets in one render.
+      await act(async () => {
+        ['first.png', 'second.png', 'third.png'].forEach((name) =>
+          request(name).resolve(asset(nextId(), name))
+        );
+      });
+
+      // The row ends on the last file of the drop; the first one is a page back.
+      expect(
+        screen.getByRole('button', { name: 'More actions for third.png' })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'More actions for first.png' })
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Previous slide' }));
+      expect(
+        screen.getByRole('button', { name: 'More actions for first.png' })
+      ).toBeInTheDocument();
+    });
+
     it('keeps both batches when a second drop lands while the first is still uploading', async () => {
       renderInput(multiple);
 
@@ -731,6 +764,73 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
 
         expect(screen.getByText('two.png')).toBeInTheDocument();
         expect(screen.queryByText('one.png')).not.toBeInTheDocument();
+      });
+    });
+
+    describe('on a full-width field narrower than two cards, measured after the first render', () => {
+      const { ResizeObserver: OriginalResizeObserver } = window;
+
+      beforeAll(() => {
+        // A full-width field inside a component: the layout allows two cards, the
+        // measured row only one. The browser reports the size after the commit.
+        window.ResizeObserver = class {
+          callback: ResizeObserverCallback;
+
+          constructor(callback: ResizeObserverCallback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            setTimeout(() =>
+              this.callback(
+                [{ contentRect: { width: 400 } } as ResizeObserverEntry],
+                this as unknown as ResizeObserver
+              )
+            );
+          }
+
+          unobserve() {}
+
+          disconnect() {}
+        };
+      });
+
+      afterAll(() => {
+        window.ResizeObserver = OriginalResizeObserver;
+      });
+
+      it('shows the newest file of a drop on an empty field while it uploads', async () => {
+        renderInput({ ...multiple, layoutSize: 12 });
+
+        dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+        await waitFor(() => expect(requests).toHaveLength(1));
+
+        // Once measured, the row holds one card: the newest.
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('button', { name: 'Cancel upload of second.png' })
+          ).not.toBeInTheDocument()
+        );
+        expect(
+          screen.getByRole('button', { name: 'Cancel upload of third.png' })
+        ).toBeInTheDocument();
+        expect(requests).toHaveLength(1);
+      });
+
+      it('opens an entry on its first asset', async () => {
+        renderInput(
+          { ...multiple, layoutSize: 12 },
+          { cover: [asset(1, 'one.png'), asset(2, 'two.png')] }
+        );
+
+        // Measured: one card per row, so the second asset is a page away.
+        expect(await screen.findByRole('button', { name: 'Next slide' })).toBeInTheDocument();
+        expect(
+          screen.getByRole('button', { name: 'More actions for one.png' })
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByRole('button', { name: 'More actions for two.png' })
+        ).not.toBeInTheDocument();
       });
     });
 
