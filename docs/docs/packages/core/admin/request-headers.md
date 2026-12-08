@@ -52,7 +52,7 @@ A new Media Library drop reads the providers once, when the user drops the files
 
 ## When the context changes
 
-When the tab switches to another context, for example another space, the data that the admin cached for the old one must go, without a page reload. Call the function that `unstable_useClearAdminCache()` returns, from `@strapi/admin/strapi-admin`, right after the provider starts returning the new value. Code: [`admin/src/hooks/useClearAdminCache.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useClearAdminCache.ts) and `clearAdminApiCache` in [`admin/src/services/admin.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/services/admin.ts).
+When the tab switches to another context, for example another space, the data that the admin cached for the old one must go, without a page reload. Call the function that `unstable_useClearAdminCache()` returns, from `@strapi/admin/strapi-admin`, right after the provider starts returning the new value. Ask the user first when a form has unsaved edits: see [Before the switch](#before-the-switch). Code: [`admin/src/hooks/useClearAdminCache.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useClearAdminCache.ts) and `clearAdminApiCache` in [`admin/src/services/admin.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/services/admin.ts).
 
 ```tsx
 const clearAdminCache = unstable_useClearAdminCache();
@@ -66,8 +66,8 @@ const onSpaceChange = (space: string) => {
 The function:
 
 - Resets the RTK Query `adminApi` cache, as `adminApi.util.resetApiState()` does, so every query starts again and an answer to a request sent before the call is dropped.
-- Keeps the last value of `init`, `information`, the current user and their permissions while they refetch, so the admin does not show its loading screen and the page stays mounted. `adminApi.util.resetApiState()` alone drops them, and the admin layout unmounts the page until they come back.
-- Resets the react-query cache, which the legacy Media Library, the Users & Permissions plugin and the Email plugin use: its queries on screen refetch and the others lose their data.
+- Keeps the last value of `init`, `information`, the current user and their permissions while they refetch, so the admin layout does not show its loading screen. `adminApi.util.resetApiState()` alone drops them, and the layout unmounts the page until they come back. A page with its own queries still shows its loading state and mounts again, so its unsaved edits are lost: see [Before the switch](#before-the-switch).
+- Resets the react-query cache, which the legacy Media Library, the Users & Permissions plugin and the Email plugin use: its queries on screen refetch and the others lose their data. A query with `initialData` goes back to it, and one with `enabled: false` stays there until it runs again.
 
 Limits:
 
@@ -75,9 +75,36 @@ Limits:
 - If one of the kept queries fails to refetch (for example a 403 in the new context), it keeps its previous value and gets the error: the plugin handles that case.
 - The reset also drops the state of mutations in flight, so a Save button can turn active again before its request ends. Call the function when no save is pending.
 - The Content Manager shows its own loading screen until it has the content types of the new context, and then mounts its page again. Its side menu never shows the old links (`adminApi.util.resetApiState()` also resets them).
+- Until the new permissions come back, the Content Manager checks the new content types against the previous permissions. If the content types come back first and the previous permissions allow none of them, it sends the user to its 403 page, and the user stays there once the new permissions arrive. The 403 page does not send the user back on purpose: with i18n, that would loop between the two pages (see `layout.tsx`).
 - The Content Manager list view keeps its filters, sort and page size per model in `localStorage` (keys that start with `STRAPI_LIST_VIEW_SETTINGS:<model>`), and the function does not clear them. A relation filter chosen in the previous context can point to entries that do not exist in the new one.
 - Data that a plugin keeps outside these two caches, in its own state or store, is the plugin's to clear.
 - Calling it again before the previous call has restored its values (two listeners, or a fast switch through several contexts) is safe: the values kept by the first call are restored, and each query refetches once.
+
+### Before the switch
+
+The Content Manager edit view mounts again after the reset, and so do the pages that load their own data, such as the Settings edit pages. The URL does not change, so no navigation prompt runs and unsaved edits are lost. Ask the user before the provider starts returning the new value: `unstable_hasUnsavedChanges()`, from `@strapi/admin/strapi-admin`, returns `true` while a form that renders the admin's `Blocker` has unsaved edits. Session-expiry logout uses the same check before it signs the user out.
+
+```tsx
+const clearAdminCache = unstable_useClearAdminCache();
+const [pendingSpace, setPendingSpace] = React.useState<string | null>(null);
+
+const switchSpace = (space: string) => {
+  sessionStorage.setItem('my-plugin:space', space);
+  clearAdminCache();
+};
+
+const onSpaceChange = (space: string) => {
+  if (unstable_hasUnsavedChanges()) {
+    // Opens a ConfirmDialog whose confirm button calls switchSpace(pendingSpace)
+    setPendingSpace(space);
+    return;
+  }
+
+  switchSpace(space);
+};
+```
+
+The forms that render `Blocker` are the Content Manager edit view and preview, and the Media Library asset details. The Settings edit pages do not render it: they have no prompt when the user navigates away either, so their edits are lost without a warning. A plugin form registers its own edits with the `Blocker` of the admin's `Form`.
 
 ### A new tab keeps the tab's context
 
