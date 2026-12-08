@@ -181,6 +181,7 @@ describe('createSafeCapabilityRegistration', () => {
     test('reports the error through reportRegistrationError instead of logging it', () => {
       const strapi = createMockStrapi();
       const reportRegistrationError = vi.fn();
+      const sdkError = new Error('SDK rejected registration');
 
       const result = createSafeCapabilityRegistration({
         strapi,
@@ -190,13 +191,13 @@ describe('createSafeCapabilityRegistration', () => {
         createFallbackHandler: vi.fn(),
         createErrorResult: vi.fn(),
         registerWithSdk() {
-          throw new Error('SDK rejected registration');
+          throw sdkError;
         },
         reportRegistrationError,
       });
 
       expect(result).toBe(FAILED_REGISTERED_CAPABILITY);
-      expect(reportRegistrationError).toHaveBeenCalledWith('SDK rejected registration');
+      expect(reportRegistrationError).toHaveBeenCalledWith('SDK rejected registration', sdkError);
       expect(strapi.log.error).not.toHaveBeenCalled();
     });
   });

@@ -148,8 +148,8 @@ export class McpToolRegistry
             isError: true,
           };
         },
-        reportRegistrationError: (message) =>
-          reportToolRegistrationError(strapi, definition, message),
+        reportRegistrationError: (message, error) =>
+          reportToolRegistrationError(strapi, definition, message, error),
         registerWithSdk(safeHandler) {
           const inputSchema = toListedSchema(
             resolveInputSchema !== undefined ? resolveInputSchema(context) : undefined
@@ -205,6 +205,9 @@ export class McpToolRegistry
   }
 }
 
+/** A schema the SDK would fail to convert while serving tools/list. */
+class ToolSchemaProbeError extends Error {}
+
 const probeToolSchema = (field: string, schema: unknown, io: 'input' | 'output') => {
   if (!isStandardSchema(schema)) {
     return;
@@ -214,33 +217,46 @@ const probeToolSchema = (field: string, schema: unknown, io: 'input' | 'output')
     assertSchemaConvertsToJsonSchema(schema, io);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`${field} cannot be converted to JSON Schema: ${reason}`);
+    throw new ToolSchemaProbeError(`${field} cannot be converted to JSON Schema: ${reason}`);
   }
 };
 
+/** Distinct probe failures remembered per tool; past it, failures are logged on every request. */
+const MAX_REPORTED_PROBE_FAILURES = 16;
+
 /**
- * Failures already logged per tool definition. A new MCP server, and so a new registration, is
- * built for every request, so a broken schema would otherwise log on every request. Schemas are
- * resolved per request and can differ per token, so each distinct failure is logged once.
+ * Probe failures already logged per tool definition. A new MCP server, and so a new registration,
+ * is built for every request, so a broken schema would otherwise log on every request. Schemas are
+ * resolved per request and can differ per token, so each distinct probe failure is logged once.
+ *
+ * Only probe failures are remembered: their message comes from the schema, so a tool repeats the
+ * same few. Other failures (a resolver that throws, the SDK refusing the registration) can carry a
+ * different message on every request, so they are logged every time and nothing is kept.
  */
-const reportedToolRegistrationErrors = new WeakMap<Modules.MCP.McpToolDefinition, Set<string>>();
+const reportedProbeFailures = new WeakMap<Modules.MCP.McpToolDefinition, Set<string>>();
 
 const reportToolRegistrationError = (
   strapi: Core.Strapi,
   definition: Modules.MCP.McpToolDefinition,
-  message: string
+  message: string,
+  error: unknown
 ) => {
-  let reported = reportedToolRegistrationErrors.get(definition);
-  if (reported === undefined) {
-    reported = new Set();
-    reportedToolRegistrationErrors.set(definition, reported);
+  if (error instanceof ToolSchemaProbeError) {
+    let reported = reportedProbeFailures.get(definition);
+    if (reported === undefined) {
+      reported = new Set();
+      reportedProbeFailures.set(definition, reported);
+    }
+
+    if (reported.has(message)) {
+      return;
+    }
+
+    if (reported.size < MAX_REPORTED_PROBE_FAILURES) {
+      reported.add(message);
+    }
   }
 
-  if (reported.has(message)) {
-    return;
-  }
-
-  reported.add(message);
   strapi.log.error(
     `[MCP] Failed to register tool "${definition.name}" with MCP server: ${message}`
   );

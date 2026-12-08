@@ -30,7 +30,7 @@ export type SafeCapabilityRegistrationConfig<THandler, TErrorResult, TRegistered
    * Reports a level-3 registration failure. Defaults to logging every failure; a registry can
    * pass its own to log a failure that repeats on every request only once.
    */
-  reportRegistrationError?: (message: string) => void;
+  reportRegistrationError?: (message: string, error: unknown) => void;
 };
 
 /**
@@ -91,7 +91,7 @@ export const createSafeCapabilityRegistration = <THandler, TErrorResult, TRegist
   } catch (error) {
     // Level 3: Catch MCP SDK registration errors — prevent one broken capability from aborting all others
     const message = error instanceof Error ? error.message : String(error);
-    reportRegistrationError(message);
+    reportRegistrationError(message, error);
     return FAILED_REGISTERED_CAPABILITY as unknown as TRegistered;
   }
 };
