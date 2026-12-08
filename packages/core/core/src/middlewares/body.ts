@@ -62,7 +62,7 @@ const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
             ...bodyConfig.formidable,
             onFileBegin(name, file) {
               sentOrder.set(file, sentOrder.size);
-              bodyConfig.formidable?.onFileBegin?.(name, file);
+              bodyConfig.formidable?.onFileBegin?.call(this, name, file);
             },
           },
         })(ctx, async () => {});

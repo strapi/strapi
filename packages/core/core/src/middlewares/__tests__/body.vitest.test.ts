@@ -105,8 +105,11 @@ describe('Body middleware', () => {
     expect(res.body.fileNames).toEqual(['first.txt', 'second.txt', 'third.txt']);
   });
 
-  test('still calls a configured formidable.onFileBegin', async () => {
-    const onFileBegin = vi.fn();
+  test('still calls a configured formidable.onFileBegin with the form as this', async () => {
+    const receivers: unknown[] = [];
+    const onFileBegin = vi.fn(function handler(this: unknown) {
+      receivers.push(this);
+    });
     const app = createApp({ formidable: { onFileBegin } });
 
     const res = await request(app.callback())
@@ -118,6 +121,9 @@ describe('Body middleware', () => {
       'files',
       expect.objectContaining({ originalFilename: 'small.png' })
     );
+    expect(receivers).toHaveLength(1);
+    expect(receivers[0]).toHaveProperty('parse', expect.any(Function));
+    expect(receivers[0]).toHaveProperty('openedFiles');
   });
 
   test('passes through a multipart request without files', async () => {
