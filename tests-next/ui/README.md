@@ -496,8 +496,8 @@ The server mode (`serverMode`) is a project option, read by the worker fixture i
 [`fixtures/app.ts`](./fixtures/app.ts). A project for another mode only adds an entry to
 `projects`, with no change to the fixtures. Only `develop` exists today.
 
-CI runs each project in two `tests-next ui` jobs, one per shard (`--project=<name>
---shard=<i>/2`).
+CI runs each project in several `tests-next ui` jobs, one per shard (`--project=<name>
+--shard=<i>/<total>`, see [Workers and shards](#workers-and-shards)).
 
 ## Workers and shards
 
@@ -512,7 +512,7 @@ yarn test --workers=4
 yarn test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
 ```
 
-In CI, CE WebKit runs in 6 shards and every other browser and edition in 2. Chromium jobs use the
+In CI, CE WebKit runs in 6 shards, CE Chromium in 4 and the EE legs in 2. Chromium jobs use the
 default worker count, and WebKit jobs run one worker: on a CI runner, two WebKit workers and their
 servers slow each other down until long tests run out of time. One worker makes WebKit slower,
 hence its extra shards. Playwright splits by test count, not duration, so a shard with the long
