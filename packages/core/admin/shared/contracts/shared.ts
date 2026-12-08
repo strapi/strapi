@@ -12,7 +12,7 @@ export interface Permission extends Entity {
   subject?: string | null;
   properties: {
     fields?: string[];
-    locales?: string[];
+    locales?: string[] | null;
     [key: string]: any;
   };
   conditions: string[];
@@ -25,12 +25,19 @@ export interface AdminUser extends Entity {
   email?: string;
   password?: string;
   resetPasswordToken?: string | null;
+  resetPasswordTokenExpiresAt?: string | Date | null;
   registrationToken?: string | null;
   isActive: boolean;
   roles: AdminRole[];
   blocked: boolean;
   preferedLanguage?: string;
 }
+
+/**
+ * The values of the fields plugins add to a core admin form, by plugin id. Core hands them to
+ * the plugins and stores none of them.
+ */
+export type PluginInputValues = Record<string, unknown>;
 
 export type AdminUserCreationPayload = Omit<
   AdminUser,
@@ -43,7 +50,10 @@ export type AdminUserUpdatePayload = Omit<AdminUser, keyof Entity | 'roles'> & {
   roles: Data.ID[];
 };
 
-export type SanitizedAdminUser = Omit<AdminUser, 'password' | 'resetPasswordToken' | 'roles'> & {
+export type SanitizedAdminUser = Omit<
+  AdminUser,
+  'password' | 'resetPasswordToken' | 'resetPasswordTokenExpiresAt' | 'roles'
+> & {
   roles: SanitizedAdminRole[];
 };
 
@@ -78,4 +88,5 @@ export interface FieldContentSourceMap {
   locale: string | null;
   model?: UID.Schema;
   kind?: Struct.ContentTypeKind;
+  fieldPath?: string;
 }

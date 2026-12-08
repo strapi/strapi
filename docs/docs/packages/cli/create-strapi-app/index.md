@@ -1,0 +1,92 @@
+---
+title: 'create-strapi-app'
+sidebar_label: 'create-strapi-app'
+description: 'CLI to scaffold a new Strapi project'
+package: 'create-strapi-app'
+status: draft
+review_notes:
+  - Written from the package source on develop. It needs a maintainer review.
+---
+
+## Purpose
+
+Provides the official CLI for Strapi app developers to create new Strapi projects. Available via `yarn create strapi-app` or `npx create-strapi-app`. Handles project initialization and prompts for configuration.
+
+## Key concepts
+
+- **Entry point**: `run()` function processes CLI arguments and guides project creation. See [index.ts](https://github.com/strapi/strapi/tree/develop/packages/cli/create-strapi-app).
+- **Interactive prompts**: `prompts.ts` asks for the project directory, the language, the example app, git initialization, and dependency installation. `utils/database.ts` asks for the database. The CLI skips the prompts with `--non-interactive`, in CI, or without a terminal, unless you pass `--interactive`. See [Prompt mode](#prompt-mode).
+- **No Cloud login**: The CLI does not ask the user to log in to Strapi Cloud. It accepts `--skip-cloud` as a hidden flag that does nothing, so old scripts keep working.
+
+## Prompt mode
+
+`resolvePromptMode()` in `src/utils/invocation.ts` decides whether the CLI shows prompts. The CLI uses the first rule that matches:
+
+1. `--non-interactive`: the CLI shows no prompts.
+2. `--interactive`: the CLI does not switch to non-interactive mode, also in CI or without a terminal. Each prompt opens its own readline, so the first prompt reads all of a piped stdin. You cannot pipe several answers at once: send each answer after its prompt shows. Other flags still apply: `--quickstart` still skips the prompts, and a flag such as `--typescript` still answers its prompt.
+3. A CI environment, which `ci-info` detects: the CLI shows no prompts, because nobody answers them.
+4. No terminal on stdin or on stdout: the CLI shows no prompts.
+
+If you use both flags, the CLI stops with an error. When rule 3 or 4 matches, the CLI logs the reason and runs as if you used `--non-interactive`. In this mode, you must give the project directory as an argument.
+
+In non-interactive mode, the CLI uses your flags. For each option that you do not give, it uses the default value:
+
+- SQLite as the database.
+- TypeScript as the language, unless you pass `--template`.
+- No example app.
+- Install the dependencies.
+- Initialize a git repository.
+
+If you pipe the output at a terminal, rule 4 also matches. For example, `npx create-strapi my-app | tee log` runs without prompts, because stdout is not a terminal.
+
+When you pass `--template`, the CLI does not add `typescript` or `@types/*` dependencies. The template's own `package.json` gives the TypeScript dependency versions. This is the same in interactive and non-interactive mode. Without `--template`, the CLI adds these dependencies only for a TypeScript project.
+
+`detectInvocation()` and `resolvePromptMode()` read the same CI and terminal facts from `readEnvironment()`. The two results can still differ. For example, an agent that has a terminal gets `agent` and the prompts, and `--interactive` in CI gives `ci` and the prompts.
+
+## Admin user
+
+The CLI never asks for the admin user. By default, it creates the project with no admin user.
+
+To create a super admin, pass `--admin-email` and `--admin-password`. Instead of `--admin-password`, you can set the `STRAPI_INITIAL_ADMIN_PASSWORD` environment variable, which keeps the password out of the process list. It keeps the password out of the shell history only if you set the variable without typing the value, for example from a secrets manager. `STRAPI_INITIAL_ADMIN_PASSWORD=… npx create-strapi …` and `export STRAPI_INITIAL_ADMIN_PASSWORD=…` both go in the history. If you pass both, `--admin-password` wins. If `--admin-password` is missing, the CLI reads the variable. An empty `--admin-password=` does not fall back to the variable: it fails the password rules. `--admin-firstname` is optional, and its default value is `Admin`.
+
+`admin:create-user --password-stdin` removes one line break (`\n` or `\r\n`) at the end of the password. The CLI checks the rules on the password without this line break, but it sends the password to stdin as it was given. The line break is therefore removed once, and both processes check the same value, which is the value that is stored. A password read from a file that ends with a newline passes or fails in both places. If the CLI sent the password without the line break, `admin:create-user` would remove a second one, and the two processes would check different values.
+
+After the one line break is removed, both processes reject a password that still holds a line break or another control character. The login form cannot send these characters, so an admin created with one could not log in. For example, `Secret1` with two line breaks fails, and so does `Secret12\r`, which `$(cat file)` keeps from a file with CRLF line endings.
+
+The variable name must not start with `STRAPI_ADMIN_`. `getStrapiAdminEnvVars()` in `@strapi/strapi` copies every `STRAPI_ADMIN_*` variable into the admin panel bundle. With such a name, a later `strapi develop` in the same shell puts the password in the browser code. `STRAPI_TRANSFER_TOKEN` follows the same rule.
+
+`utils/admin-command.ts` checks the values before the CLI creates the project folder. It uses the same password rules as `strapi admin:create-user`, and a copy of the `EMAIL_REGEX` pattern from `@strapi/utils`. A test checks that the copy stays identical. The CLI stops with an error in these cases:
+
+- A value is not correct. An empty `--admin-email=`, for example `--admin-email "$ADMIN_EMAIL"` with the variable unset, is not correct.
+- `--admin-email` has no password, from the flag or from the environment.
+- `--admin-password` or `--admin-firstname` has no `--admin-email`.
+- You use the admin flags with `--no-install`, or you answer "no" to the install prompt. The admin flags need the dependencies.
+
+`STRAPI_INITIAL_ADMIN_PASSWORD` alone does not ask for an admin user. If the variable stays set in a shell, other runs still work.
+
+`readAdminOptions()` reads the flags, then removes `STRAPI_INITIAL_ADMIN_PASSWORD` from `process.env` of the CLI. The password stays only on `scope.admin`. The install scripts, the seed and `develop` do not inherit it. The variable in your shell does not change.
+
+After the install and the seed, the CLI runs `strapi admin:create-user` in the project. `resolveStrapiBin()` finds the `strapi` binary of the `@strapi/strapi` package installed in the project, and the CLI runs it with Node. It does not use npx, yarn or pnpm. With yarn or pnpm, `strapi` runs the `strapi` script of the template when the template has one. Such a script can exit with code 0 without creating the admin, and the CLI would then report an admin that does not exist. Node gets the arguments without a shell on every platform, so a `"` or a `&` in a value cannot run a command. The email and the first name go as flags, so the command does not prompt. The password goes on stdin with `--password-stdin`, so it is never in the command arguments or in the environment. stdin ends after the password, so nothing can wait for an answer. `admin:create-user` does not read `STRAPI_INITIAL_ADMIN_PASSWORD`. If it did, a variable left set in a shell would turn a run without a password into an active super admin instead of an invite.
+
+If `@strapi/strapi` is not installed in the project, or the command fails, the CLI keeps the project and logs why. If `@strapi/strapi` is not installed, no command runs, and the CLI logs that the package is not installed. If the command does not start, the CLI logs the spawn error (for example `ENOENT`). If the command fails, the CLI logs the first output line that looks like an error. If no line looks like an error, it logs the last line that is not a stack frame. It also logs the command to run again. On macOS and Linux, this command has the email and first name filled in, and a placeholder for the password. On Windows, it has no options, so it asks for each value (see the next paragraph). It does not log "No admin user yet.", and it does not start the app. The CLI then exits with code 1, because the run did not create the admin user that you asked for.
+
+Without an admin user, the CLI logs "No admin user yet." and the exact `admin:create-user` command, with quoted placeholders. The quotes are single quotes, so bash and zsh do not expand `$` or `!` in a password typed between them. The CLI also says that the command with no options asks for each value, which keeps the password out of the shell history. On Windows, the CLI shows only the command with no options, because no quoting is safe in both shells: PowerShell expands `$` in double quotes, and cmd.exe keeps single quotes as part of the value. When the invocation is not `human`, it also tells AI agents to ask the developer for the values and not to invent them.
+
+## Telemetry
+
+The CLI sends project-creation events through `src/utils/usage.ts`. Each event carries `invocation` and `agentName` in `eventProperties`.
+
+`src/utils/invocation.ts` sets these two values. `invocation` is one of `agent`, `ci`, `human`, or `unknown`. The CLI uses the first signal that matches:
+
+1. The `--agent <name>` flag, or the `STRAPI_AGENT` environment variable. The flag wins. An empty value does not count.
+2. Environment markers that coding agents set. The `@vercel/detect-agent` package reads them.
+3. If no agent signal is present, a CI environment, which the `ci-info` package detects. An agent signal still wins in CI.
+4. A terminal on both stdin and stdout means `human`. Without a terminal, the value is `unknown`, because a missing terminal alone does not prove that an agent ran the command.
+
+`agentName` is `null` unless `invocation` is `agent`. The CLI never sends free text from the environment. It maps each name to a fixed list, and it sends `other` for a name that is not on the list. It sends `claude-code` for both `claude` and `claude-code`, and it ignores any version suffix, as in `claude-code_2-1-301_agent`.
+
+If `STRAPI_TELEMETRY_DISABLED` is `1` or `true`, the CLI sends no events. The check is not case-sensitive. It uses the same values as `@strapi/core`. Before this check existed, create-strapi-app ignored this variable.
+
+## Related
+
+- [Testing](../../../contributing/03-testing/index.md): CLI test infrastructure.

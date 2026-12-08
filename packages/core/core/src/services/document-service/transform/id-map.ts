@@ -1,6 +1,8 @@
 import type { Core, Data, UID } from '@strapi/types';
 import { async, contentTypes } from '@strapi/utils';
 
+import { isLocalizedContentType } from './relations/utils/i18n';
+
 const hasDraftAndPublish = (uid: UID.CollectionType) => {
   const model = strapi.getModel(uid);
   return contentTypes.hasDraftAndPublish(model);
@@ -86,35 +88,48 @@ const createIdMap = ({ strapi }: { strapi: Core.Strapi }): IdMap => {
       }, {});
 
       // 2. Query ids
-      await async.map(
-        Object.values(idsByUidAndLocale),
-        async ({ uid, locale, documentIds, status }: any) => {
-          const findParams = {
-            select: ['id', 'documentId', 'locale', 'publishedAt'],
-            where: {
-              documentId: { $in: documentIds },
-              locale: locale || null,
-            },
-          } as any;
+      const loadGroup = async ({ uid, locale, documentIds, status }: any) => {
+        const findParams = {
+          select: ['id', 'documentId', 'publishedAt'],
+          where: {
+            documentId: { $in: documentIds },
+          },
+        } as any;
 
-          if (hasDraftAndPublish(uid)) {
-            findParams.where.publishedAt = status === 'draft' ? null : { $ne: null };
-          }
-
-          const result = await strapi?.db?.query(uid).findMany(findParams);
-
-          // 3. Store result in loadedIds
-          result?.forEach(({ documentId, id, locale, publishedAt }: any) => {
-            const key = encodeKey({
-              documentId,
-              uid,
-              locale,
-              status: publishedAt ? 'published' : 'draft',
-            });
-            loadedIds.set(key, id);
-          });
+        // Without a localization provider, the model has no `locale` column
+        if (isLocalizedContentType(uid)) {
+          findParams.select.push('locale');
+          findParams.where.locale = locale || null;
         }
-      );
+
+        if (hasDraftAndPublish(uid)) {
+          findParams.where.publishedAt = status === 'draft' ? null : { $ne: null };
+        }
+
+        const result = await strapi?.db?.query(uid).findMany(findParams);
+
+        // 3. Store result in loadedIds
+        result?.forEach(({ documentId, id, locale: entryLocale, publishedAt }: any) => {
+          const key = encodeKey({
+            documentId,
+            uid,
+            locale: isLocalizedContentType(uid) ? entryLocale : null,
+            status: publishedAt ? 'published' : 'draft',
+          });
+          loadedIds.set(key, id);
+        });
+      };
+
+      const groups = Object.values(idsByUidAndLocale);
+
+      // One connection inside a transaction: pg rejects overlapping `client.query()` calls, so run these one at a time there
+      if (strapi?.db?.inTransaction?.()) {
+        for (const group of groups) {
+          await loadGroup(group);
+        }
+      } else {
+        await async.map(groups, loadGroup);
+      }
 
       // 4. Clear toLoadIds
       toLoadIds.clear();

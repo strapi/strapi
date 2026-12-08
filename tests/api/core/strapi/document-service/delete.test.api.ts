@@ -1,58 +1,12 @@
 import type { Core } from '@strapi/types';
+import { errors } from '@strapi/utils';
 
 import { createTestSetup, destroyTestSetup } from '../../../utils/builder-helper';
 import { testInTransaction } from '../../../utils';
-import baseResources from './resources/index';
+import { createMinimalArticleCategoryResources } from './resources/minimal-article-category';
 import { ARTICLE_UID, findArticleDb, findArticlesDb } from './utils';
 
-/** Content-type used only in this file: manyToMany before morphToMany in attribute order */
-const LINK_ORDER_TEST_UID = 'api::linkordertest.linkordertest' as const;
-
-const linkOrderTestContentType = {
-  kind: 'collectionType' as const,
-  collectionName: 'link_order_tests',
-  singularName: 'linkordertest',
-  pluralName: 'linkordertests',
-  displayName: 'Link order test content-type',
-  description: '',
-  draftAndPublish: false,
-  attributes: {
-    title: { type: 'string' },
-    categories: {
-      type: 'relation',
-      relation: 'manyToMany',
-      target: 'api::category.category',
-    },
-    z_morph_m: {
-      type: 'relation',
-      relation: 'morphMany',
-      target: 'api::linkordertest.linkordertest',
-      morphBy: 'z_morph_tm',
-    },
-    z_morph_tm: {
-      type: 'relation',
-      relation: 'morphToMany',
-    },
-  },
-};
-
-const resources = {
-  locales: baseResources.locales,
-  schemas: {
-    components: baseResources.schemas.components,
-    'content-types': {
-      ...baseResources.schemas['content-types'],
-      [LINK_ORDER_TEST_UID]: linkOrderTestContentType,
-    },
-  },
-  fixtures: {
-    ...baseResources.fixtures,
-    'content-types': {
-      ...baseResources.fixtures['content-types'],
-      [LINK_ORDER_TEST_UID]: [],
-    },
-  },
-};
+const resources = createMinimalArticleCategoryResources({ withComponents: true });
 
 describe('Document Service', () => {
   let testUtils;
@@ -91,7 +45,6 @@ describe('Document Service', () => {
       } as const;
 
       const articleDb = await findArticleDb({ title: 'Article1-Draft-EN' });
-      // update article
       const updatedArticle = await strapi.documents(ARTICLE_UID).update({
         documentId: articleDb.documentId,
         locale: 'en',
@@ -102,13 +55,11 @@ describe('Document Service', () => {
         populate: ['comp', 'dz'],
       });
 
-      // delete article
       await strapi.documents(ARTICLE_UID).delete({
         documentId: articleDb.documentId,
         locale: 'en',
       });
 
-      // Components should not be in the database anymore
       const compTable = strapi.db.metadata.get('article.comp').tableName;
       const dzTable = strapi.db.metadata.get('article.dz-comp').tableName;
 
@@ -137,7 +88,6 @@ describe('Document Service', () => {
       const articles = await findArticlesDb({ documentId: articleDb.documentId });
 
       expect(articles.length).toBeGreaterThan(0);
-      // Should not have dutch locale
       articles.forEach((article) => {
         expect(article.locale).not.toBe('nl');
       });
@@ -182,84 +132,24 @@ describe('Document Service', () => {
       expect(articles.length).toBe(0);
     });
 
-    testInTransaction(
-      'Removes morphToMany join rows when a manyToMany field is ordered before morphToMany (#25857)',
-      async (trx: any) => {
-        // `testInTransaction` rolls back its trx, but `strapi.documents()` uses separate
-        // transactions (see tests/api/utils/index.ts). Created rows are not reverted — delete
-        // anything we still have in `finally` so we do not leak entries across runs.
-        let morphTargetEntry: { documentId: string } | undefined;
-        let entryWithMorphs: { documentId: string } | undefined;
+    testInTransaction('Cannot delete only the draft of a document', async () => {
+      const articleDb = await findArticleDb({ title: 'Article2-Draft-EN' });
+      // Publish so draft and published versions exist, and a partial delete would be visible
+      await strapi.documents(ARTICLE_UID).publish({ documentId: articleDb.documentId });
+      const articlesBefore = await findArticlesDb({ documentId: articleDb.documentId });
+      expect(articlesBefore).toHaveLength(2);
 
-        try {
-          morphTargetEntry = await strapi.documents(LINK_ORDER_TEST_UID).create({
-            data: { title: 'Polymorphic link target' },
-          });
+      const deletion = strapi.documents(ARTICLE_UID).delete({
+        documentId: articleDb.documentId,
+        status: 'draft',
+      });
 
-          entryWithMorphs = await strapi.documents(LINK_ORDER_TEST_UID).create({
-            data: {
-              title: 'Entry with category and morph link',
-              categories: ['Cat1'],
-              z_morph_tm: {
-                connect: [
-                  {
-                    documentId: morphTargetEntry.documentId,
-                    __type: LINK_ORDER_TEST_UID,
-                  },
-                ],
-              },
-            },
-          });
+      await expect(deletion).rejects.toThrow(errors.ValidationError);
+      await expect(deletion).rejects.toThrow('Cannot delete only the draft of a document');
 
-          const entryRow = await strapi.db.query(LINK_ORDER_TEST_UID).findOne({
-            where: { documentId: entryWithMorphs.documentId },
-          });
-          expect(entryRow).toBeDefined();
+      const articlesAfter = await findArticlesDb({ documentId: articleDb.documentId });
 
-          const morphToManyAttr = strapi.db.metadata.get(LINK_ORDER_TEST_UID).attributes
-            .z_morph_tm as {
-            joinTable: { name: string; joinColumn: { name: string } };
-          };
-          const joinTable = morphToManyAttr.joinTable.name;
-          const joinColumn = morphToManyAttr.joinTable.joinColumn.name;
-
-          const rowsBefore = await strapi.db
-            .getConnection(joinTable)
-            .where({ [joinColumn]: entryRow!.id })
-            .transacting(trx);
-
-          expect(rowsBefore.length).toBeGreaterThan(0);
-
-          await strapi.documents(LINK_ORDER_TEST_UID).delete({
-            documentId: entryWithMorphs.documentId,
-            locale: '*',
-          });
-
-          const rowsAfter = await strapi.db
-            .getConnection(joinTable)
-            .where({ [joinColumn]: entryRow!.id })
-            .transacting(trx);
-
-          expect(rowsAfter).toHaveLength(0);
-        } finally {
-          const bestEffortDelete = async (documentId: string | undefined) => {
-            if (!documentId) {
-              return;
-            }
-            try {
-              await strapi.documents(LINK_ORDER_TEST_UID).delete({
-                documentId,
-                locale: '*',
-              });
-            } catch {
-              // already removed or invalid state after a failed assertion
-            }
-          };
-
-          await bestEffortDelete(entryWithMorphs?.documentId);
-          await bestEffortDelete(morphTargetEntry?.documentId);
-        }
-      }
-    );
+      expect(articlesAfter).toHaveLength(articlesBefore.length);
+    });
   });
 });

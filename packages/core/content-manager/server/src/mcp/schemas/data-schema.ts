@@ -48,7 +48,6 @@ export function buildComponentInputSchema(
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const [key, attr] of Object.entries(component.attributes)) {
     if (key === 'id') {
-      // eslint-disable-next-line no-continue
       continue;
     }
     shape[key] = attributeToInputSchema(strapi, attr, visited);
@@ -253,7 +252,16 @@ export const attributeToInputSchema = (
                 'Replace all relations. Array replaces existing; null clears all. Mutually exclusive with connect/disconnect.'
               ),
           })
-          .strict();
+          .strict()
+          .refine(
+            (value) =>
+              value.set === undefined ||
+              (value.connect === undefined && value.disconnect === undefined),
+            {
+              message: 'set is mutually exclusive with connect and disconnect',
+              path: ['set'],
+            }
+          );
       } else {
         s = z.union([
           relDocumentId,

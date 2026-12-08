@@ -1,19 +1,20 @@
 import { errors } from '@strapi/utils';
 
+import type { Data, Modules } from '@strapi/types';
 import type {
   AdminUserCreationPayload,
   AdminUserUpdatePayload,
   Pagination,
+  PluginInputValues,
   SanitizedAdminUser,
 } from './shared';
-import type { Data, Modules } from '@strapi/types';
 
 /**
  * /create - Create an admin user
  */
 export declare namespace Create {
   export interface Request {
-    body: AdminUserCreationPayload;
+    body: AdminUserCreationPayload & { plugins?: PluginInputValues | null };
     query: {};
   }
 
@@ -28,7 +29,7 @@ export declare namespace Create {
  */
 export declare namespace Create {
   export interface Request {
-    body: AdminUserCreationPayload;
+    body: AdminUserCreationPayload & { plugins?: PluginInputValues | null };
     query: {};
   }
 
@@ -82,7 +83,7 @@ export declare namespace FindOne {
  */
 export declare namespace Update {
   export interface Request {
-    body: AdminUserUpdatePayload;
+    body: AdminUserUpdatePayload & { plugins?: PluginInputValues | null };
     query: {};
   }
 

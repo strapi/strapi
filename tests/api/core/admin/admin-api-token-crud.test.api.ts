@@ -626,14 +626,58 @@ describe('Admin Content API Token CRUD (api)', () => {
     });
   });
 
-  test('Does not return an error if the ressource to delete does not exist', async () => {
+  test('Returns 404 if the resource to delete does not exist', async () => {
     const res = await rq({
       url: '/admin/api-tokens/42',
       method: 'DELETE',
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.data).toBeNull();
+    expect(res.statusCode).toBe(404);
+  });
+
+  test('Does not delete an admin token through the content API route', async () => {
+    const createRes = await rq({
+      url: '/admin/admin-tokens',
+      method: 'POST',
+      body: {
+        name: 'api-token_tests-admin-kind',
+        adminPermissions: [
+          {
+            action: 'admin::api-tokens.read',
+            subject: null,
+            conditions: [],
+            properties: {},
+          },
+        ],
+      },
+    });
+
+    expect(createRes.statusCode).toBe(201);
+    const adminToken = createRes.body.data;
+
+    try {
+      const res = await rq({
+        url: `/admin/api-tokens/${adminToken.id}`,
+        method: 'DELETE',
+      });
+
+      expect(res.statusCode).toBe(404);
+
+      const persisted = await strapi.db.query('admin::api-token').findOne({
+        where: { id: adminToken.id },
+        populate: ['adminPermissions'],
+      });
+
+      expect(persisted).not.toBeNull();
+      expect(persisted?.kind).toBe('admin');
+      expect(persisted?.adminPermissions).toHaveLength(1);
+      expect(persisted?.adminPermissions?.[0]?.action).toBe('admin::api-tokens.read');
+    } finally {
+      await rq({
+        url: `/admin/admin-tokens/${adminToken.id}`,
+        method: 'DELETE',
+      });
+    }
   });
 
   test('Retrieves a non-custom token (successfully)', async () => {
@@ -878,9 +922,11 @@ describe('Admin Content API Token CRUD (api)', () => {
       description: 'api-token_tests-description',
       type: 'invalid-type',
     };
+    // An existing token: a missing id answers 404 before the body is validated
+    const token = await createValidToken();
 
     const res = await rq({
-      url: '/admin/api-tokens/1',
+      url: `/admin/api-tokens/${token.id}`,
       method: 'PUT',
       body,
     });
@@ -1118,5 +1164,25 @@ describe('Admin Content API Token CRUD (api)', () => {
 
     expect(res.statusCode).toBe(201);
     expect(res.body.data.kind).toBe('content-api');
+  });
+  test('Switches a custom token to read-only with permissions: null (the admin UI body)', async () => {
+    strapi.contentAPI.permissions.providers.action.keys = jest.fn(() => ['api::foo.foo.find']);
+
+    const token = await createValidToken({ type: 'custom', permissions: ['api::foo.foo.find'] });
+
+    const res = await rq({
+      url: `/admin/api-tokens/${token.id}`,
+      method: 'PUT',
+      body: {
+        name: token.name,
+        description: token.description,
+        type: 'read-only',
+        permissions: null,
+      },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.type).toBe('read-only');
+    expect(res.body.data.permissions).toEqual([]);
   });
 });

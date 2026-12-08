@@ -52,19 +52,25 @@ describe('Document Service', () => {
         publishedAt: { $null: true },
       });
 
-      // All locales should have been discarded
+      // All published locales should have been discarded
       expect(result.entries.length).toBe(3);
       result.entries.forEach((version) => {
+        expect(version.locale).not.toBe('es');
         expect(version.publishedAt).toBeNull();
         // The draft title should have been discarded
         expect(version.title).not.toBe('Draft Article');
       });
 
-      expect(draftArticlesDb.length).toBe(3);
+      // The 'es' locale was never published: its draft has nothing to be restored from and stays
+      expect(draftArticlesDb.length).toBe(4);
       draftArticlesDb.forEach((article) => {
         expect(article.publishedAt).toBeNull();
-        // The draft title should have been discarded
-        expect(article.title).not.toBe('Draft Article');
+        if (article.locale === 'es') {
+          expect(article.title).toBe('Draft Article');
+        } else {
+          // The draft title should have been discarded
+          expect(article.title).not.toBe('Draft Article');
+        }
       });
     });
 
@@ -125,6 +131,32 @@ describe('Document Service', () => {
           expect(article.title).toBe('Draft Article');
         }
       });
+    });
+
+    describe.each([
+      ['null', null],
+      ['an empty string', ''],
+    ])('documentId is %s', (_label, documentId) => {
+      testInTransaction(
+        'rejects instead of matching legacy rows without a documentId',
+        async () => {
+          // Simulate rows left behind by the bug that persisted an empty document_id
+          const articleDb = await findArticleDb({ title: 'Article1-Draft-EN' });
+          await strapi.db
+            .query(ARTICLE_UID)
+            .updateMany({ where: { documentId: articleDb.documentId }, data: { documentId } });
+          const legacyRows = await findArticlesDb({ documentId });
+
+          await expect(
+            strapi
+              .documents(ARTICLE_UID)
+              .discardDraft({ documentId: documentId as any, locale: '*' })
+          ).rejects.toThrow('Cannot discard the draft of a document without a documentId');
+
+          // Legacy rows are left untouched
+          expect(await findArticlesDb({ documentId })).toEqual(legacyRows);
+        }
+      );
     });
   });
 });

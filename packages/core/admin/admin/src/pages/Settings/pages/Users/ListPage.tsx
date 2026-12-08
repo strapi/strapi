@@ -8,11 +8,12 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 
 import { SanitizedAdminUser } from '../../../../../../shared/contracts/shared';
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
-import { Filters } from '../../../../components/Filters';
+import { Filters, toApiFilters } from '../../../../components/Filters';
 import { Layouts } from '../../../../components/Layouts/Layout';
 import { Page } from '../../../../components/PageHelpers';
 import { Pagination } from '../../../../components/Pagination';
 import { SearchInput } from '../../../../components/SearchInput';
+import { SettingsListToolbarFilters } from '../../../../components/SettingsListToolbarFilters';
 import { Table } from '../../../../components/Table';
 import { useTypedSelector } from '../../../../core/store/hooks';
 import { useAuth } from '../../../../features/Auth';
@@ -20,11 +21,18 @@ import { useNotification } from '../../../../features/Notifications';
 import { useAPIErrorHandler } from '../../../../hooks/useAPIErrorHandler';
 import { useEnterprise } from '../../../../hooks/useEnterprise';
 import { useRBAC } from '../../../../hooks/useRBAC';
+import {
+  useSettingsListFilters,
+  useSettingsListHeaders,
+  useSettingsListPluginParams,
+} from '../../../../hooks/useSettingsListExtensions';
 import { useAdminUsers, useDeleteManyUsersMutation } from '../../../../services/users';
 import { getDisplayName } from '../../../../utils/users';
 
 import { CreateActionCE } from './components/CreateActionCE';
 import { ModalForm } from './components/NewUserForm';
+
+import type { FindAll } from '../../../../../../shared/contracts/user';
 
 /* -------------------------------------------------------------------------------------------------
  * ListPageCE
@@ -43,7 +51,17 @@ const ListPageCE = () => {
   const { search } = useLocation();
   const [showDeleteConfirmation, setShowDeleteConfirmation] = React.useState(false);
   const [idsToDelete, setIdsToDelete] = React.useState<Array<SanitizedAdminUser['id']>>([]);
-  const { data, isError, isLoading } = useAdminUsers(qs.parse(search, { ignoreQueryPrefix: true }));
+  const { filters: filterOptions, toolbarFilters } = useSettingsListFilters('users', FILTERS);
+  const pluginParams = useSettingsListPluginParams(toolbarFilters);
+  const { plugins: _plugins, ...urlParams } = qs.parse(search, { ignoreQueryPrefix: true });
+  const { data, isError, isLoading } = useAdminUsers({
+    ...urlParams,
+    filters: toApiFilters(
+      urlParams.filters as { $and?: unknown } | undefined,
+      filterOptions
+    ) as FindAll.Request['query']['filters'],
+    ...pluginParams,
+  });
   const { user: currentUser } = useAuth('ListPageCE', (auth) => auth);
   const { pagination, users = [] } = data ?? {};
 
@@ -51,16 +69,19 @@ const ListPageCE = () => {
     CreateActionCE,
     async () =>
       (
-        await import(
-          '../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/CreateActionEE'
-        )
+        await import('../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/CreateActionEE')
       ).CreateActionEE
   );
 
-  const headers = TABLE_HEADERS.map((header) => ({
-    ...header,
-    label: formatMessage(header.label),
-  }));
+  const LicenseLimitBanner = useEnterprise(
+    null,
+    async () =>
+      (
+        await import('../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/components/LicenseLimitBanner')
+      ).LicenseLimitBanner
+  );
+
+  const headers = useSettingsListHeaders('users', TABLE_HEADERS);
 
   const title = formatMessage({
     id: 'global.users',
@@ -82,7 +103,7 @@ const ListPageCE = () => {
           message: formatAPIError(res.error),
         });
       }
-    } catch (err) {
+    } catch {
       toggleNotification({
         type: 'danger',
         message: formatMessage({
@@ -136,6 +157,7 @@ const ListPageCE = () => {
           defaultMessage: 'All the users who have access to the Strapi admin panel',
         })}
       />
+      {LicenseLimitBanner && <LicenseLimitBanner />}
       <Layouts.Action
         startActions={
           <>
@@ -145,12 +167,17 @@ const ListPageCE = () => {
                 { target: title }
               )}
             />
-            <Filters.Root options={FILTERS}>
+            <Filters.Root options={filterOptions}>
               <Filters.Trigger />
               <Filters.Popover zIndex={499} />
               <Filters.List />
             </Filters.Root>
           </>
+        }
+        endActions={
+          toolbarFilters.length > 0 ? (
+            <SettingsListToolbarFilters filters={toolbarFilters} />
+          ) : undefined
         }
       />
       <Layouts.Content>
@@ -235,7 +262,7 @@ const ListPageCE = () => {
 };
 
 const TABLE_HEADERS: Array<
-  Omit<Table.Header<SanitizedAdminUser, any>, 'label'> & { label: MessageDescriptor }
+  Omit<Table.Header<SanitizedAdminUser, object>, 'label'> & { label: MessageDescriptor }
 > = [
   {
     name: 'firstname',
@@ -328,27 +355,7 @@ const FILTERS = [
   },
 ] satisfies Filters.Filter[];
 
-/* -------------------------------------------------------------------------------------------------
- * ListPage
- * -----------------------------------------------------------------------------------------------*/
-
-// component which determines whether this page should render the CE or EE page
-const ListPage = () => {
-  const UsersListPage = useEnterprise(
-    ListPageCE,
-    async () =>
-      // eslint-disable-next-line import/no-cycle
-      (await import('../../../../../../ee/admin/src/pages/SettingsPage/pages/Users/ListPage'))
-        .UserListPageEE
-  );
-
-  // block rendering until the EE component is fully loaded
-  if (!UsersListPage) {
-    return null;
-  }
-
-  return <UsersListPage />;
-};
+const ListPage = ListPageCE;
 
 /* -------------------------------------------------------------------------------------------------
  * ProtectedListPage

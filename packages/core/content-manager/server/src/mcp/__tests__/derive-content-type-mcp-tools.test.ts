@@ -88,12 +88,11 @@ const makeFieldRestrictedAbility = (
 const mockUser = { id: 42 };
 const mockContext = { userAbility: makeUserAbility(), user: mockUser };
 
-const mockExtra: HandlerParams['extra'] = {
-  signal: new AbortController().signal,
+const mockExtra = {
   requestId: 'test-request-id',
-  sendNotification: jest.fn(),
-  sendRequest: jest.fn(),
-};
+  signal: new AbortController().signal,
+  _meta: undefined,
+} satisfies HandlerParams['extra'];
 
 const makePermissionChecker = (overrides: Record<string, jest.Mock> = {}) => ({
   cannot: {
@@ -296,12 +295,84 @@ jest.mock('@strapi/utils', () => {
 });
 
 // ---------------------------------------------------------------------------
+// slugifyUidForMcpToolName
+// ---------------------------------------------------------------------------
+
+describe('slugifyUidForMcpToolName', () => {
+  it('maps api UIDs to the first model-name segment only', () => {
+    expect(slugifyUidForMcpToolName('api::article.article')).toBe('article');
+  });
+
+  it('includes the content-type suffix so api models sharing an api name stay unique', () => {
+    expect(slugifyUidForMcpToolName('api::writer.writer')).toBe('writer');
+    expect(slugifyUidForMcpToolName('api::writer.editor')).toBe('writer_editor');
+  });
+
+  it('maps plugin UIDs to namespace-model_content-type per documented format', () => {
+    expect(slugifyUidForMcpToolName('plugin::i18n.locale')).toBe('plugin-i18n_locale');
+  });
+
+  it('includes the content-type suffix so plugin models with the same prefix stay unique', () => {
+    expect(slugifyUidForMcpToolName('plugin::cms-basics.page')).toBe('plugin-cms-basics_page');
+    expect(slugifyUidForMcpToolName('plugin::cms-basics.settings')).toBe(
+      'plugin-cms-basics_settings'
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Tool structure tests (unchanged from original)
 // ---------------------------------------------------------------------------
 
 describe('deriveDisplayedContentTypeMcpToolDefinitions', () => {
-  it('maps uid segments into a stable tool name slug', () => {
-    expect(slugifyUidForMcpToolName('api::article.article')).toBe('article');
+  it('derives unique tool names for plugin content types that share a model-name prefix', () => {
+    const models = [
+      baseModel({
+        uid: 'plugin::cms-basics.page',
+        apiID: 'page',
+        kind: 'collectionType',
+      }),
+      baseModel({
+        uid: 'plugin::cms-basics.settings',
+        apiID: 'settings',
+        kind: 'singleType',
+      }),
+    ];
+
+    const tools = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, models);
+    const names = tools.map((tool) => tool.name);
+    const uniqueNames = new Set(names);
+
+    expect(uniqueNames.size).toBe(names.length);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'list_plugin-cms-basics_page',
+        'get_plugin-cms-basics_settings',
+        'write_plugin-cms-basics_settings',
+      ])
+    );
+  });
+
+  it('derives unique tool names for api content types that share an api name', () => {
+    const models = [
+      baseModel({
+        uid: 'api::writer.writer',
+        apiID: 'writer',
+        kind: 'collectionType',
+      }),
+      baseModel({
+        uid: 'api::writer.editor',
+        apiID: 'editor',
+        kind: 'collectionType',
+      }),
+    ];
+
+    const tools = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, models);
+    const names = tools.map((tool) => tool.name);
+    const uniqueNames = new Set(names);
+
+    expect(uniqueNames.size).toBe(names.length);
+    expect(names).toEqual(expect.arrayContaining(['list_writer', 'list_writer_editor']));
   });
 
   it('emits list/get with explorer.read for a collection type', () => {
@@ -1071,6 +1142,32 @@ describe('buildDataSchema', () => {
     expect(schema.safeParse({ tags: { set: null } }).success).toBe(true);
   });
 
+  it('xMany relation rejects { set: [...] } combined with connect or disconnect', () => {
+    const schema = buildDataSchema(
+      mockStrapi,
+      relationModel,
+      relationModel.attributes as TestAttrs
+    );
+    expect(schema.safeParse({ tags: { set: ['abc'], connect: ['def'] } }).success).toBe(false);
+    expect(schema.safeParse({ tags: { set: ['abc'], disconnect: ['def'] } }).success).toBe(false);
+    expect(
+      schema.safeParse({ tags: { set: ['abc'], connect: ['def'], disconnect: ['ghi'] } }).success
+    ).toBe(false);
+  });
+
+  it('xMany relation rejects { set: null } combined with connect or disconnect', () => {
+    const schema = buildDataSchema(
+      mockStrapi,
+      relationModel,
+      relationModel.attributes as TestAttrs
+    );
+    expect(schema.safeParse({ tags: { set: null, connect: ['def'] } }).success).toBe(false);
+    expect(schema.safeParse({ tags: { set: null, disconnect: ['def'] } }).success).toBe(false);
+    expect(
+      schema.safeParse({ tags: { set: null, connect: ['def'], disconnect: ['ghi'] } }).success
+    ).toBe(false);
+  });
+
   it('xMany relation accepts empty object {}', () => {
     const schema = buildDataSchema(
       mockStrapi,
@@ -1649,7 +1746,7 @@ const makeLocaleRestrictedPermissionChecker = (permittedLocales: string[]) => {
 };
 
 /**
- * Builds a mock strapi instance that reports the given uid as localized (i18n).
+ * Builds a mock strapi instance whose localization provider reports the given uid as localized.
  */
 const makeLocalizedStrapi = (uid: string): Core.Strapi =>
   ({
@@ -1659,10 +1756,16 @@ const makeLocalizedStrapi = (uid: string): Core.Strapi =>
         pluginOptions: { i18n: { localized: true } },
       },
     },
+    localization: {
+      isLocalizedContentType: jest.fn(
+        (model: { pluginOptions?: { i18n?: { localized?: boolean } } }) =>
+          model.pluginOptions?.i18n?.localized === true
+      ),
+    },
   }) as unknown as Core.Strapi;
 
 /**
- * Builds a mock strapi instance that reports the given uid as NOT localized.
+ * Builds a mock strapi instance whose localization provider reports the given uid as NOT localized.
  */
 const makeNonLocalizedStrapi = (uid: string): Core.Strapi =>
   ({
@@ -1671,6 +1774,12 @@ const makeNonLocalizedStrapi = (uid: string): Core.Strapi =>
       [uid]: {
         pluginOptions: {},
       },
+    },
+    localization: {
+      isLocalizedContentType: jest.fn(
+        (model: { pluginOptions?: { i18n?: { localized?: boolean } } }) =>
+          model.pluginOptions?.i18n?.localized === true
+      ),
     },
   }) as unknown as Core.Strapi;
 
@@ -2526,6 +2635,23 @@ describe('single-type handler: unpublish', () => {
     expect(mockDocumentManager.findMany).toHaveBeenCalledTimes(1);
     expect(result.isError).toBeUndefined();
   });
+
+  it('looks up the published version, so a never published single type is not found', async () => {
+    mockDocumentManager.findMany.mockResolvedValueOnce([]);
+    const strapi = makeStrapiWithDb();
+    const handler = unpublishTool.createHandler(strapi, context);
+
+    await expect(
+      handler({ args: { discardDraft: true, locale: 'en' }, extra: mockExtra })
+    ).rejects.toThrow('Document not found');
+
+    expect(mockDocumentManager.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ locale: 'en', status: 'published' }),
+      uid
+    );
+    expect(mockDocumentManager.discardDraft).not.toHaveBeenCalled();
+    expect(mockDocumentManager.unpublish).not.toHaveBeenCalled();
+  });
 });
 
 describe('single-type handler: discard_draft', () => {
@@ -2604,10 +2730,6 @@ describe('schema: component permission narrowing — current behavior', () => {
 
   it('excludes component when zero nested leaves are permitted', () => {
     const permitted = new Set(['title']);
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const _actual = jest.requireActual(
-      '../derive-content-type-mcp-tools'
-    ) as typeof import('../derive-content-type-mcp-tools');
     const schema = buildDataSchema(mockStrapi, model, attrs, permitted);
     // SEO is excluded — no SEO.* paths in permitted set
     expect(schema.safeParse({ title: 'hello' }).success).toBe(true);

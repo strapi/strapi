@@ -269,6 +269,40 @@ describe('mime-validation', () => {
       expect(result.detectedMime).toBe('application/pdf');
     });
 
+    it('stores video/quicktime for a .mov declared as application/octet-stream when detection finds nothing (#23788)', async () => {
+      mockFileRead(Buffer.from('unknown binary'));
+      mockFileTypeFromBuffer.mockResolvedValue(undefined);
+
+      const movFile = {
+        name: 'sample_960x400_ocean_with_audio.mov',
+        path: '/tmp/sample.mov',
+        size: 100000,
+        mimetype: 'application/octet-stream',
+      };
+
+      const result = await validateFile(movFile, {}, mockStrapi);
+
+      expect(result.isValid).toBe(true);
+      expect(result.detectedMime).toBe('video/quicktime');
+    });
+
+    it('allows a .mov declared as application/octet-stream when video/* is in the allow list (#23788)', async () => {
+      mockFileRead(Buffer.from('unknown binary'));
+      mockFileTypeFromBuffer.mockResolvedValue(undefined);
+
+      const movFile = {
+        name: 'clip.mov',
+        path: '/tmp/clip.mov',
+        size: 100000,
+        mimetype: 'application/octet-stream',
+      };
+
+      const result = await validateFile(movFile, { allowedTypes: ['video/*'] }, mockStrapi);
+
+      expect(result.isValid).toBe(true);
+      expect(result.detectedMime).toBe('video/quicktime');
+    });
+
     it('should validate MIME type successfully', async () => {
       mockFileRead(Buffer.from('fake image'));
       mockFileTypeFromBuffer.mockResolvedValue({ mime: 'image/jpeg', ext: 'jpg' });
@@ -299,6 +333,26 @@ describe('mime-validation', () => {
           result.error?.details?.finalType === 'image/jpeg' ||
           result.error?.details?.reason?.includes('allow list')
       ).toBe(true);
+    });
+
+    it('should allow SVG when detection returns application/xml but extension is image/svg+xml and image/* is allowed', async () => {
+      mockFileRead('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>');
+      mockFileTypeFromBuffer.mockResolvedValue({ mime: 'application/xml', ext: 'xml' });
+
+      const svgFile = {
+        name: 'logo.svg',
+        path: '/tmp/logo.svg',
+        size: 1000,
+        type: 'image/svg+xml',
+      };
+      const config: SecurityConfig = {
+        allowedTypes: ['image/*'],
+      };
+
+      const result = await validateFile(svgFile, config, mockStrapi);
+
+      expect(result.isValid).toBe(true);
+      expect(result.detectedMime).toBe('image/svg+xml');
     });
 
     it('should reject all files when allowedTypes is explicit empty array', async () => {

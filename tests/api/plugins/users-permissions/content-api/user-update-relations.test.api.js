@@ -25,6 +25,12 @@ let builder;
 
 let authenticatedRole;
 let publicRole;
+const createdUserIds = new Set();
+
+const trackCreatedUser = (user) => {
+  createdUserIds.add(user.id);
+  return user;
+};
 
 const articleModel = {
   attributes: {
@@ -76,7 +82,7 @@ const optInModel = {
 let userSeq = 0;
 const createUser = async (overrides = {}) => {
   userSeq += 1;
-  return strapi.db.query('plugin::users-permissions.user').create({
+  const user = await strapi.db.query('plugin::users-permissions.user').create({
     data: {
       username: `reluser${userSeq}`,
       email: `reluser${userSeq}@strapi.io`,
@@ -86,6 +92,8 @@ const createUser = async (overrides = {}) => {
       ...overrides,
     },
   });
+
+  return trackCreatedUser(user);
 };
 
 const createArticle = (title = 'Article') =>
@@ -137,6 +145,11 @@ describe('U&P users REST relation handling (issue 26606)', () => {
   });
 
   afterAll(async () => {
+    await Promise.all(
+      [...createdUserIds].map((id) =>
+        strapi.db.query('plugin::users-permissions.user').delete({ where: { id } })
+      )
+    );
     await strapi.destroy();
     await builder.cleanup();
   });
@@ -153,6 +166,7 @@ describe('U&P users REST relation handling (issue 26606)', () => {
       const res = await rq({ method: 'POST', url: '/users', body: payload });
 
       expect(res.statusCode).toBe(201);
+      trackCreatedUser(res.body);
       expect(res.body).toMatchObject({
         username: payload.username,
         email: payload.email,
@@ -420,6 +434,115 @@ describe('U&P users REST relation handling (issue 26606)', () => {
         documentId: optIn.documentId,
         caption: 'Drafted Opt-In',
         publishedAt: expect.any(String),
+      });
+    });
+  });
+
+  // Follow-up to https://github.com/strapi/strapi/issues/24343 — the `role`
+  // relation carried its own numeric-only validation gate, so unlike every other
+  // relation it could not be referenced by `documentId` (nor via the longhand
+  // connect/disconnect object) at the REST boundary. These lock in full parity.
+  describe('role relation by documentId + longhand', () => {
+    const postUser = async (body) => {
+      const res = await rq({ method: 'POST', url: '/users', body });
+
+      if (res.statusCode === 201) {
+        trackCreatedUser(res.body);
+      }
+
+      return res;
+    };
+    let roleSeq = 0;
+    const uniqueUser = () => {
+      roleSeq += 1;
+      return {
+        username: `roleuser${roleSeq}`,
+        email: `roleuser${roleSeq}@strapi.io`,
+        password: 'password123',
+      };
+    };
+
+    test('POST /users sets the role by documentId shorthand', async () => {
+      const res = await postUser({ ...uniqueUser(), role: authenticatedRole.documentId });
+
+      expect(res.statusCode).toBe(201);
+      expect(res.body.role.id).toBe(authenticatedRole.id);
+    });
+
+    test('POST /users sets the role via longhand connect by documentId', async () => {
+      const res = await postUser({
+        ...uniqueUser(),
+        role: { connect: [{ documentId: publicRole.documentId }] },
+      });
+
+      expect(res.statusCode).toBe(201);
+      expect(res.body.role.id).toBe(publicRole.id);
+    });
+
+    test('PUT changes the role by documentId shorthand', async () => {
+      const user = await createUser();
+
+      const res = await putUser(user.id, { role: publicRole.documentId });
+
+      expect(res.statusCode).toBe(200);
+      const after = await readUser(user.id);
+      expect(after.role.id).toBe(publicRole.id);
+    });
+
+    test('PUT changes the role via longhand connect by documentId', async () => {
+      const user = await createUser();
+
+      const res = await putUser(user.id, {
+        role: { connect: [{ documentId: publicRole.documentId }] },
+      });
+
+      expect(res.statusCode).toBe(200);
+      const after = await readUser(user.id);
+      expect(after.role.id).toBe(publicRole.id);
+    });
+
+    test('PUT changes the role via longhand connect by numeric id', async () => {
+      const user = await createUser();
+
+      const res = await putUser(user.id, { role: { connect: [{ id: publicRole.id }] } });
+
+      expect(res.statusCode).toBe(200);
+      const after = await readUser(user.id);
+      expect(after.role.id).toBe(publicRole.id);
+    });
+
+    test('PUT rejects disconnecting the last role (must keep a role)', async () => {
+      const user = await createUser();
+
+      const res = await putUser(user.id, {
+        role: { connect: [], disconnect: [{ documentId: authenticatedRole.documentId }] },
+      });
+
+      expect(res.statusCode).toBe(400);
+    });
+
+    describe('invalid role relation input', () => {
+      test('POST /users rejects an empty role object', async () => {
+        const res = await postUser({ ...uniqueUser(), role: {} });
+
+        expect(res.statusCode).toBe(400);
+      });
+
+      test('POST /users rejects a connect entry with neither id nor documentId', async () => {
+        const res = await postUser({
+          ...uniqueUser(),
+          role: { connect: [{}] },
+        });
+
+        expect(res.statusCode).toBe(400);
+      });
+
+      test('PUT rejects a connect entry with neither id nor documentId', async () => {
+        const user = await createUser();
+
+        const res = await putUser(user.id, { role: { connect: [{}] } });
+
+        expect(res.statusCode).toBe(400);
       });
     });
   });

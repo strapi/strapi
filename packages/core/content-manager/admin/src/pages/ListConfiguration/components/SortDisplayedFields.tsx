@@ -25,7 +25,7 @@ const SortDisplayedFields = ({ metadatas }: SortDisplayedFieldsProps) => {
 
   const values = useForm<FormData['layout']>(
     'SortDisplayedFields',
-    (state) => state.values.layout ?? []
+    (state) => (state.values as FormData).layout ?? []
   );
   const addFieldRow = useForm('SortDisplayedFields', (state) => state.addFieldRow);
   const removeFieldRow = useForm('SortDisplayedFields', (state) => state.removeFieldRow);
@@ -40,11 +40,11 @@ const SortDisplayedFields = ({ metadatas }: SortDisplayedFieldsProps) => {
       return [];
     }
 
-    const displayedFieldNames = values.map((field) => field.name);
+    const displayedFieldNames = new Set(values.map((field) => field.name));
 
     return Object.entries(schema.attributes).reduce<Array<FormData['layout'][number]>>(
       (acc, [name, attribute]) => {
-        if (!displayedFieldNames.includes(name) && checkIfAttributeIsDisplayable(attribute)) {
+        if (!displayedFieldNames.has(name) && checkIfAttributeIsDisplayable(attribute)) {
           const metadata = metadatas[name] || { label: name };
 
           acc.push({

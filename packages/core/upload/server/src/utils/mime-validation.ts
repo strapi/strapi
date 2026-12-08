@@ -115,7 +115,7 @@ export function isMimeTypeAllowed(mimeType: string, config: SecurityConfig): boo
 
 /**
  * Single gate for allow/deny. Returns ValidationResult.
- * Doc: docs/docs/01-core/upload/01-backend/01-mime-validation.md
+ * Doc: docs/docs/packages/core/upload/01-backend/01-mime-validation.md
  */
 function validateAllowBanLists(
   mimetype: string,
@@ -277,12 +277,21 @@ export async function validateFile(
     Array.isArray(allowedTypes) &&
     allowedTypes.length > 0 &&
     matchesMimePattern(expectedMimeFromExt, allowedTypes);
+  // Exception: file-type often returns application/xml for SVG; trust .svg extension when image/svg+xml is allowed.
+  const isSvgXmlWithAllowedExt =
+    detectedMime === 'application/xml' &&
+    fileExt === '.svg' &&
+    expectedMimeFromExt === 'image/svg+xml' &&
+    Array.isArray(allowedTypes) &&
+    allowedTypes.length > 0 &&
+    matchesMimePattern(expectedMimeFromExt, allowedTypes);
   if (
     detectedMime &&
     Array.isArray(allowedTypes) &&
     allowedTypes.length > 0 &&
     !matchesMimePattern(detectedMime, allowedTypes) &&
-    !isZipWithAllowedExt
+    !isZipWithAllowedExt &&
+    !isSvgXmlWithAllowedExt
   ) {
     return {
       isValid: false,

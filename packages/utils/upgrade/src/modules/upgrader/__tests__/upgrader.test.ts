@@ -1,7 +1,7 @@
 import path from 'node:path';
 
 import { packageManager } from '@strapi/utils';
-import { vol, fs } from 'memfs';
+import { vol } from 'memfs';
 
 import { codemodRunnerFactory } from '../../codemod-runner';
 import { assertAppProject, projectFactory } from '../../project';
@@ -12,7 +12,7 @@ import { upgraderFactory } from '../upgrader';
 
 import type { NPM } from '../../npm';
 
-jest.mock('fs', () => fs);
+jest.mock('fs', () => jest.requireActual('memfs').fs);
 
 jest.mock('../../codemod-runner', () => ({
   codemodRunnerFactory: jest.fn(() => ({
@@ -23,6 +23,7 @@ jest.mock('../../codemod-runner', () => ({
 }));
 
 jest.mock('@strapi/utils', () => ({
+  objects: jest.requireActual('@strapi/utils').objects,
   packageManager: {
     getPreferred: jest.fn().mockResolvedValue('yarn'),
     installDependencies: jest.fn().mockResolvedValue(undefined),
@@ -157,7 +158,7 @@ describe('Upgrader', () => {
         findVersionsInRange: jest.fn(() => [{ version: '6.0.0' }, { version: '6.0.1' }]),
       });
 
-      const upgrader = upgraderFactory(project, Version.ReleaseType.Major, npmPackageStub);
+      const upgrader = upgraderFactory(project, Version.RELEASE_TYPES.Major, npmPackageStub);
 
       expect(upgrader.getTarget().raw).toBe('6.0.1');
     });
@@ -168,7 +169,7 @@ describe('Upgrader', () => {
         findVersionsInRange: jest.fn(() => [{ version: '5.8.2' }, { version: '5.9.0' }]),
       });
 
-      const upgrader = upgraderFactory(project, Version.ReleaseType.Minor, npmPackageStub);
+      const upgrader = upgraderFactory(project, Version.RELEASE_TYPES.Minor, npmPackageStub);
 
       expect(upgrader.getTarget().raw).toBe('5.9.0');
     });
@@ -190,7 +191,7 @@ describe('Upgrader', () => {
         findVersionsInRange: jest.fn(() => []),
       });
 
-      expect(() => upgraderFactory(project, Version.ReleaseType.Patch, npmPackageStub)).toThrow(
+      expect(() => upgraderFactory(project, Version.RELEASE_TYPES.Patch, npmPackageStub)).toThrow(
         'The project is already up-to-date (patch)'
       );
     });

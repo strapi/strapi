@@ -1,9 +1,10 @@
 import { createCommand } from 'commander';
-import tsUtils from '@strapi/typescript-utils';
-import { createStrapi, compileStrapi } from '@strapi/core';
 
+import { cleanupDistDirectory } from '../../../node/core/clean-dist';
+import { getTimer } from '../../../node/core/timer';
 import type { StrapiCommand } from '../../types';
 import { runAction } from '../../utils/helpers';
+import { createLogger } from '../../utils/logger';
 
 interface CmdOptions {
   debug?: boolean;
@@ -16,6 +17,27 @@ const action = async ({ debug, silent, verbose, outDir }: CmdOptions) => {
   if ((debug || verbose) && silent) {
     console.error('Flags conflict: both silent and debug mode are enabled, exiting...');
     process.exit(1);
+  }
+
+  // Defer heavy requires until the command actually runs
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const tsUtils = require('@strapi/typescript-utils');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { createStrapi, compileStrapi } = require('@strapi/core');
+
+  // tsc keeps the output of deleted sources, and the app is loaded from that output: clean the
+  // dist dir first, as `strapi develop` does, so deleted config files and content types are gone
+  const appDir = process.cwd();
+  const cleanup = await cleanupDistDirectory({
+    appDir,
+    distDir: await tsUtils.resolveOutDir(appDir),
+    logger: createLogger({ silent, debug, timestamp: false }),
+    timer: getTimer(),
+  });
+
+  if (cleanup.status === 'failed') {
+    // Generating from a dist dir that still holds deleted sources would write wrong types
+    throw new Error('Could not clean the dist dir before compiling', { cause: cleanup.error });
   }
 
   const appContext = await compileStrapi({ ignoreDiagnostics: true });

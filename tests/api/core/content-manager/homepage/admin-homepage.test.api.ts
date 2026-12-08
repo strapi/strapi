@@ -202,11 +202,21 @@ describe('Homepage API', () => {
       expect(response.body.data[1].contentTypeUid).toBe('api::global.global');
       expect(response.body.data[2].contentTypeUid).toBe('api::article.article');
       expect(response.body.data[3].contentTypeUid).toBe('api::author.author');
+      // Assert the document locales: a string for a localized type, null for a non-localized one
+      expect(response.body.data[0].locale).toBe('en');
+      expect(response.body.data[1].locale).toBe(null);
+      expect(response.body.data[2].locale).toBe('en');
       // Assert the document statuses
       expect(response.body.data[0].status).toBe(undefined);
       expect(response.body.data[1].status).toBe('modified');
       expect(response.body.data[2].status).toBe('draft');
       expect(response.body.data[3].status).toBe(undefined);
+      // Dates must be ISO strings on the wire (not Date→{} after serialization)
+      for (const doc of response.body.data) {
+        expect(typeof doc.updatedAt).toBe('string');
+        expect(doc.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+        expect(doc.updatedAt).not.toEqual({});
+      }
     });
 
     /**
@@ -267,6 +277,14 @@ describe('Homepage API', () => {
       // Assert the data is the published data, but the status should be modified
       expect(response.body.data[1].title).toBe('The Paperback Writer');
       expect(response.body.data[1].status).toBe('modified');
+      for (const doc of response.body.data) {
+        expect(typeof doc.updatedAt).toBe('string');
+        expect(typeof doc.publishedAt).toBe('string');
+        expect(doc.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+        expect(doc.publishedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+        expect(doc.updatedAt).not.toEqual({});
+        expect(doc.publishedAt).not.toEqual({});
+      }
     });
 
     /**
@@ -338,7 +356,7 @@ describe('Homepage API', () => {
 
     afterAll(async () => {
       // Clean up locales
-      await strapi.db.query('plugin::i18n.locale').deleteMany({ code: { $ne: 'en' } });
+      await strapi.db.query('plugin::i18n.locale').deleteMany({ where: { code: { $ne: 'en' } } });
       await strapi.destroy();
       await builder.cleanup();
     });
@@ -545,7 +563,7 @@ describe('Homepage API', () => {
     });
 
     afterAll(async () => {
-      await strapi.db.query('plugin::i18n.locale').deleteMany({ code: { $ne: 'en' } });
+      await strapi.db.query('plugin::i18n.locale').deleteMany({ where: { code: { $ne: 'en' } } });
       await strapi.destroy();
       await builder.cleanup();
     });

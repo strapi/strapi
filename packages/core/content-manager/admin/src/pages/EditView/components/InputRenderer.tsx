@@ -15,8 +15,12 @@ import { useDocumentRBAC } from '../../../features/DocumentRBAC';
 import { type UseDocument } from '../../../hooks/useDocument';
 import { useDocumentContext } from '../../../hooks/useDocumentContext';
 import { useDocumentLayout } from '../../../hooks/useDocumentLayout';
+import { useShouldLockNonLocalizedField } from '../../../hooks/useI18nFieldLock';
 import { useLazyComponents } from '../../../hooks/useLazyComponents';
-import { useHasInputPopoverParent } from '../../../preview/components/InputPopover';
+import {
+  useHasInputPopoverParent,
+  usePreviewPopoverBlockIndex,
+} from '../../../preview/components/InputPopover';
 import { usePreviewInputManager } from '../../../preview/hooks/usePreviewInputManager';
 import {
   getConditionDependencyPaths,
@@ -26,19 +30,27 @@ import { getDirectParent } from '../utils/data';
 
 import { BlocksInput } from './FormInputs/BlocksInput/BlocksInput';
 import { ComponentInput } from './FormInputs/Component/Input';
+import { useComponent } from './FormInputs/ComponentContext';
 import { DynamicZone, useDynamicZone } from './FormInputs/DynamicZone/Field';
 import { NotAllowedInput } from './FormInputs/NotAllowed';
 import { RelationsInput } from './FormInputs/Relations/Relations';
 import { UIDInput } from './FormInputs/UID';
 import { Wysiwyg } from './FormInputs/Wysiwyg/Field';
 
-import type { EditFieldLayout } from '../../../hooks/useDocumentLayout';
+import type { EditFieldLayout, EditLayout } from '../../../hooks/useDocumentLayout';
 import type { Schema } from '@strapi/types';
 import type { DistributiveOmit } from 'react-redux';
 
 type InputRendererProps = DistributiveOmit<EditFieldLayout, 'size'> & {
   document?: ReturnType<UseDocument>;
+  /** The field's width in the edit layout, out of 12. */
+  size?: number;
 };
+
+const getComponentLayout = (
+  components: EditLayout['components'],
+  componentUid: string
+): EditLayout['components'][string]['layout'] => components[componentUid]?.layout ?? [];
 
 /**
  * @internal
@@ -52,6 +64,8 @@ const BaseInputRenderer = ({
   visible,
   hint: providedHint,
   document: providedDocument,
+  // Not spread with the rest: design-system inputs have a `size` prop of their own.
+  size: layoutSize,
   ...inputProps
 }: InputRendererProps) => {
   const { currentDocument, currentDocumentMeta } = useDocumentContext('DynamicComponent');
@@ -69,7 +83,9 @@ const BaseInputRenderer = ({
 
   const isInDynamicZone = useDynamicZone('isInDynamicZone', (state) => state.isInDynamicZone);
   const isInPreviewPopover = useHasInputPopoverParent();
+  const blockIndex = usePreviewPopoverBlockIndex();
   const shouldIgnorePermissions = isInDynamicZone || isInPreviewPopover;
+  const componentLevel = useComponent('InputRenderer', (state) => state.level);
 
   const isFormDisabled = useForm('InputRenderer', (state) => state.disabled);
   const canCreateFields = useDocumentRBAC('InputRenderer', (rbac) => rbac.canCreateFields);
@@ -102,6 +118,9 @@ const BaseInputRenderer = ({
   );
 
   const hint = useFieldHint(providedHint, props.attribute);
+  const isNonLocalizedFieldLocked = useShouldLockNonLocalizedField(props.attribute, {
+    isInsideComponent: componentLevel >= 0,
+  });
   const renderComponentInput = React.useCallback(
     (componentInputProps: InputRendererProps) => (
       <MemoizedInputRenderer
@@ -127,7 +146,10 @@ const BaseInputRenderer = ({
   }
 
   const fieldIsDisabled =
-    (!canUserEditField && !shouldIgnorePermissions) || props.disabled || isFormDisabled;
+    (!canUserEditField && !shouldIgnorePermissions) ||
+    props.disabled ||
+    isFormDisabled ||
+    isNonLocalizedFieldLocked;
 
   /**
    * Because a custom field has a unique prop but the type could be confused with either
@@ -173,6 +195,7 @@ const BaseInputRenderer = ({
         {...props}
         // @ts-expect-error – TODO: fix this type error in the useLazyComponents hook.
         hint={hint}
+        layoutSize={layoutSize}
         disabled={fieldIsDisabled}
       />
     );
@@ -191,6 +214,9 @@ const BaseInputRenderer = ({
           hint={hint}
           type={props.type}
           disabled={fieldIsDisabled}
+          autoFocus={isInPreviewPopover && blockIndex == null}
+          livePreviewSync={isInPreviewPopover}
+          blockIndex={blockIndex}
         />
       );
     case 'component':
@@ -203,7 +229,7 @@ const BaseInputRenderer = ({
           key={`input-${props.name}-${localeKey}`}
           {...componentProps}
           hint={hint}
-          layout={components[props.attribute.component].layout}
+          layout={getComponentLayout(components, props.attribute.component)}
           disabled={fieldIsDisabled}
         >
           {renderComponentInput}
@@ -413,4 +439,4 @@ const MemoizedInputRenderer = React.memo((props: InputRendererProps) => {
 });
 
 export type { InputRendererProps };
-export { MemoizedInputRenderer as InputRenderer, useFieldHint };
+export { MemoizedInputRenderer as InputRenderer, getComponentLayout, useFieldHint };

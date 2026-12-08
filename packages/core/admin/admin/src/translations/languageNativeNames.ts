@@ -9,6 +9,7 @@ export const languageNativeNames = {
   es: 'Español',
   eu: 'Euskara',
   uz: 'O`zbekcha',
+  'uz-Cyrl': 'Ўзбекча',
   ro: 'Română',
   fr: 'Français',
   gu: 'Gujarati',
@@ -37,4 +38,5 @@ export const languageNativeNames = {
   sa: 'संस्कृत',
   hi: 'हिन्दी',
   fi: 'Suomi',
+  is: 'Íslenska',
 } as const;
