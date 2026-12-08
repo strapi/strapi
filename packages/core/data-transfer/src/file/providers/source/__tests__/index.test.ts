@@ -64,6 +64,36 @@ describe('File source provider', () => {
     }
   });
 
+  test('bootstrap reports the underlying error in diagnostics', async () => {
+    const filePath = path.join(os.tmpdir(), `strapi-dt-invalid-${Date.now()}-${Math.random()}.tar`);
+    await fs.writeFile(filePath, 'not a tar archive');
+
+    const provider = createLocalFileSourceProvider({
+      file: { path: filePath },
+      compression: { enabled: false },
+      encryption: { enabled: false },
+    });
+    const report = jest.fn();
+
+    try {
+      await expect(provider.bootstrap({ report } as never)).rejects.toThrow(
+        `File '${filePath}' is not a valid Strapi data file.`
+      );
+
+      expect(report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'error',
+          details: expect.objectContaining({
+            message: expect.stringContaining(`Failed to read the Strapi data file '${filePath}':`),
+            error: expect.any(Error),
+          }),
+        })
+      );
+    } finally {
+      await fs.remove(filePath);
+    }
+  });
+
   test('exposes createAssetsReadStream (starting the stream opens the backup file on disk)', () => {
     const options: ILocalFileSourceProviderOptions = {
       file: {
@@ -329,6 +359,61 @@ describe('File source provider', () => {
       expect(assets[0].metadata).toMatchObject({ id: 1, hash: 'photo' });
 
       await fs.remove(tarPath);
+    });
+
+    test('reads every asset body before moving to the next archive entry', async () => {
+      const documentMetadata = {
+        ...assetMetadata,
+        id: 2,
+        name: 'document.pdf',
+        hash: 'document',
+        ext: '.pdf',
+        mime: 'application/pdf',
+        url: '/uploads/document.pdf',
+      };
+      const tarPath = await createTar([
+        { name: 'metadata.json', content: JSON.stringify(archiveMetadata) },
+        { name: 'assets/uploads/photo.jpg', content: 'jpeg-bytes' },
+        {
+          name: 'assets/metadata/photo.jpg.json',
+          content: JSON.stringify(assetMetadata),
+        },
+        { name: 'assets/uploads/document.pdf', content: 'pdf-bytes' },
+        {
+          name: 'assets/metadata/document.pdf.json',
+          content: JSON.stringify(documentMetadata),
+        },
+      ]);
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        await provider.validateStage('assets');
+
+        const assets: Array<{ filename: string; content: string; id: number }> = [];
+        for await (const asset of provider.createAssetsReadStream()) {
+          const chunks: Buffer[] = [];
+          for await (const chunk of asset.stream) {
+            chunks.push(Buffer.from(chunk));
+          }
+          assets.push({
+            filename: asset.filename,
+            content: Buffer.concat(chunks).toString(),
+            id: asset.metadata.id,
+          });
+        }
+
+        expect(assets).toEqual([
+          { filename: 'photo.jpg', content: 'jpeg-bytes', id: 1 },
+          { filename: 'document.pdf', content: 'pdf-bytes', id: 2 },
+        ]);
+      } finally {
+        await fs.remove(tarPath);
+      }
     });
 
     test('validates and restores a compressed encrypted archive', async () => {
