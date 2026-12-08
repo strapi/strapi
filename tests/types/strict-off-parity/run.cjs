@@ -203,7 +203,11 @@ function formatDiagnostics(ts, program, checkout, app) {
     return `${diagnostic.file.fileName}:${line + 1}:${character + 1} TS${diagnostic.code}: ${message}`;
   });
 
-  return normalizePath(diagnostics.sort().join('\n'), checkout, app);
+  // Sorted once normalized: the order of absolute paths depends on where the checkout sits.
+  return diagnostics
+    .map((diagnostic) => normalizePath(diagnostic, checkout, app))
+    .sort()
+    .join('\n');
 }
 
 // Prints the probes of `probes/<probe>.ts`, then every named type they reach whose declaration
@@ -419,7 +423,15 @@ function dumpSurface(ts, program, checkout, app, probe, exclude = new Set()) {
 
   while (queue.length > 0) visit(queue.shift());
 
-  const names = [...named.keys()].sort();
+  // Names hold absolute paths: sorted as printed, whatever folder the checkout sits in.
+  const printedNames = new Map([...named.keys()].map((name) => [name, finish(name)]));
+  const names = [...named.keys()].sort((a, b) =>
+    printedNames.get(a) < printedNames.get(b)
+      ? -1
+      : printedNames.get(a) > printedNames.get(b)
+        ? 1
+        : 0
+  );
 
   for (const name of names) {
     const { type, mode } = named.get(name);
@@ -703,5 +715,9 @@ function compareWithMergeBase() {
   compare(directory, head);
 }
 
-if (options.baseline === undefined) compareWithMergeBase();
-else compare(path.resolve(options.baseline), path.resolve(options.head));
+module.exports = { dumpSurface, formatDiagnostics };
+
+if (require.main === module) {
+  if (options.baseline === undefined) compareWithMergeBase();
+  else compare(path.resolve(options.baseline), path.resolve(options.head));
+}
