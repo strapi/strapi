@@ -17,3 +17,12 @@ void upload.formatFileInfo({ filename: null, type: 'image/png', size: 1024 });
 
 // @ts-expect-error The service reads the file from its path.
 void upload.upload({ data: {}, files: [{ originalFilename: 'cover.png', size: 1024 }] });
+
+// A single file is accepted too: the service uploads it as a one-file array, and still returns an
+// array of file rows.
+const single = upload.upload({ data: {}, files: file });
+single satisfies Promise<unknown[]>;
+// @ts-expect-error A single file is read from its path too.
+void upload.upload({ data: {}, files: { originalFilename: 'cover.png', size: 1024 } });
+// @ts-expect-error `replace` takes one file, not an array.
+void upload.replace(1, { data: { fileInfo: {} }, file: [file] });
