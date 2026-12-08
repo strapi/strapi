@@ -240,7 +240,12 @@ describe('MCP prompt discovery', () => {
     [
       'zod 3 fields',
       () => ({ due: { _def: { typeName: 'ZodString' } } }),
-      'argsSchema must be a Standard Schema or a raw Zod shape',
+      'argsSchema fields must be Zod v4 schemas, but a field is a Zod v3 schema: import z from `@strapi/utils` or `zod/v4`',
+    ],
+    [
+      'zod 4 and zod 3 fields mixed',
+      () => ({ topic: z.string(), due: { _def: { typeName: 'ZodString' } } }),
+      'argsSchema fields must be Zod v4 schemas, but a field is a Zod v3 schema: import z from `@strapi/utils` or `zod/v4`',
     ],
     ['null', () => null, 'argsSchema must be a Standard Schema or a raw Zod shape'],
   ])(

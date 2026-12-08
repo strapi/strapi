@@ -202,8 +202,15 @@ const runArgsSchemaProbe = (argsSchema: unknown): ArgsSchemaProbe => {
   // Wrap it here so the probe converts the same schema and the SDK receives it as is.
   const schema = isRawZodShape(argsSchema) ? z.object(argsSchema) : argsSchema;
 
-  // registerPrompt throws for anything else (a plain object, zod 3 fields, null…). Reject it here
+  // registerPrompt throws for anything else (zod 3 fields, a plain object, null…). Reject it here
   // so the verdict is cached and the prompt is logged once, not on every request.
+  if (hasZodV3Field(schema)) {
+    return {
+      ok: false,
+      message: `argsSchema fields must be Zod v4 schemas, but a field is a Zod v3 schema: import z from \`@strapi/utils\` or \`zod/v4\`. ${ARGS_SCHEMA_HINT}`,
+    };
+  }
+
   if (!isStandardSchema(schema)) {
     return {
       ok: false,
@@ -229,6 +236,20 @@ const isStandardSchema = (value: unknown): value is StandardSchemaWithJSON =>
   value !== null &&
   '~standard' in value &&
   typeof (value as { '~standard'?: { validate?: unknown } })['~standard']?.validate === 'function';
+
+// Same check as the SDK's `normalizeRawShapeSchema` and `looksLikeZodV3` (@modelcontextprotocol/server@2.3.1).
+const hasZodV3Field = (value: unknown) =>
+  typeof value === 'object' &&
+  value !== null &&
+  !isStandardSchema(value) &&
+  Object.values(value).some(
+    (field) =>
+      typeof field === 'object' &&
+      field !== null &&
+      !('_zod' in field) &&
+      '_def' in field &&
+      typeof (field as { _def?: { typeName?: unknown } })._def?.typeName === 'string'
+  );
 
 const isRawZodShape = (value: unknown): value is z.ZodRawShape => {
   if (typeof value !== 'object' || value === null || isStandardSchema(value)) {
