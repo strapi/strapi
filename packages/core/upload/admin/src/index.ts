@@ -6,7 +6,7 @@ import { MediaLibraryPickerDialog } from './components/AssetPickerDialog/MediaLi
 import { EditorFileDropZone } from './components/EditorFileDropZone/EditorFileDropZone';
 import { MediaLibraryInput } from './components/MediaLibraryInput/MediaLibraryInput';
 import { UploadProgressDialog } from './components/UploadProgressDialog';
-import { PERMISSIONS } from './constants';
+import { HOOKS, PERMISSIONS } from './constants';
 import { MediaLibraryDialog } from './legacy/components/MediaLibraryDialog/MediaLibraryDialog';
 import { MediaLibraryInput as LegacyMediaLibraryInput } from './legacy/components/MediaLibraryInput/MediaLibraryInput';
 import { prefixPluginTranslations } from './legacy/utils/prefixPluginTranslations';
@@ -33,6 +33,11 @@ const admin: Plugin.Config.AdminInput = {
      * The new one is the default; `useLegacyMediaLibrary` opts back out.
      */
     const isLegacyMediaLibrary = window.strapi.featureFlags.isEnabled('useLegacyMediaLibrary');
+
+    // Created with either library, so a plugin's `registerHook` never throws. Only the current
+    // Media Library page runs them.
+    app.createHook(HOOKS.INJECT_COLUMN_IN_TABLE);
+    app.createHook(HOOKS.INJECT_IN_FILTERS);
 
     app.addMenuLink({
       to: `plugins/${pluginId}`,
@@ -134,6 +139,13 @@ const admin: Plugin.Config.AdminInput = {
     return Promise.resolve(importedTrads);
   },
 };
+
+export type {
+  InjectMediaLibraryColumnsArgs as unstable_InjectMediaLibraryColumnsArgs,
+  InjectMediaLibraryFiltersArgs as unstable_InjectMediaLibraryFiltersArgs,
+  MediaLibraryTableHeader as unstable_MediaLibraryTableHeader,
+} from './pages/Assets/hooks/useListExtensions';
+export type { MixedItem as unstable_MediaLibraryTableItem } from './pages/Assets/utils/mergeMixedList';
 
 // eslint-disable-next-line import/no-default-export
 export default admin;

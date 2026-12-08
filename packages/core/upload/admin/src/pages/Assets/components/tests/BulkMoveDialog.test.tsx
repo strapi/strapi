@@ -225,3 +225,25 @@ describe('BulkMoveDialog', () => {
     expect(screen.getByRole('button', { name: 'Move' })).toBeDisabled();
   });
 });
+
+describe('BulkMoveDialog | read-only folders', () => {
+  it('offers no read-only folder as a destination, and keeps its subfolders', async () => {
+    useFolderStructure([
+      {
+        id: 1,
+        name: 'Central',
+        readOnly: true,
+        children: [{ id: 3, name: 'Drafts', children: [] }],
+      },
+      { id: 2, name: 'Tech', children: [] },
+    ]);
+
+    const { user } = setup([{ kind: 'file', id: 11, name: 'a.png', folderId: null }]);
+
+    await user.click(await screen.findByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Tech' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Central / Drafts' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Central' })).not.toBeInTheDocument();
+  });
+});

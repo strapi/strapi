@@ -32,6 +32,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       api: ${{ steps.filter.outputs.api }}
       e2e: ${{ steps.filter.outputs.e2e }}
+      test_helpers: ${{ steps.filter.outputs.test_helpers }}
       migrations: ${{ steps.filter.outputs.migrations }}
       tests_next: ${{ steps.filter.outputs.tests_next }}
       docs: ${{ steps.filter.outputs.docs }}
@@ -233,9 +234,9 @@ jobs:
 
   unit_back_vitest:
     # frontend: admin source has *.vitest.test.ts files too (e.g. admin/src/utils/__tests__).
-    # e2e: the vitest projects include the e2e helpers in tests/utils.
-    # tests_next: the vitest projects include the unit tests of tests-next/shared.
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true' || needs.conditions.outputs.tests_next == 'true'
+    # test_helpers: the vitest projects include the unit tests of the e2e helpers (tests/utils) and
+    # of tests-next/shared.
+    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.test_helpers == 'true'
     name: 'unit_back_vitest (node: ${{ matrix.node }})'
     needs: [conditions, build]
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
@@ -373,158 +374,8 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-        # Add the Trunk Analytics Uploader step
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
-        run: exit 1
-
-  # The Media Library specs run in dedicated jobs rather than the shared matrix, and each
-  # job picks its suite explicitly with `mediaLibrarySuite`. Nothing about the product
-  # default decides what runs here: the shared matrix sets neither suite, so it is
-  # unaffected by both, and the two suites cannot collide in one app.
-  #
-  # Chromium only: the upload drag-and-drop helper builds a DataTransfer, which WebKit does
-  # not implement. This is the constraint to lift first if the Media Library suite should
-  # join the shared matrix.
-  e2e_media_library:
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true'
-    timeout-minutes: 45
-    needs: [conditions, build]
-    name: '[CE] e2e media library (browser: chromium)'
-    runs-on: ubuntu-latest
-    # Browsers and system libraries come from the Playwright image, zstd from the runner (see
-    # `e2e_ce`).
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.conditions.outputs.playwright }}-resolute
-      options: --ipc=host --init
-      volumes:
-        - /usr/bin/zstd:/usr/local/bin/zstd:ro
-        - /usr/bin/zstd:/usr/local/bin/unzstd:ro
-        - /usr/bin/zstd:/usr/local/bin/zstdmt:ro
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: 22
-
-      - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-
-      - name: Monorepo build
-        uses: ./.github/actions/run-build
-
-      - name: Run [CE] e2e media library E2E tests
-        id: e2e
-        continue-on-error: true
-        uses: ./.github/actions/run-e2e-tests
-        with:
-          runEE: false
-          useLegacyMediaLibrary: false
-          mediaLibrarySuite: current
-          domains: media-library
-          jestOptions: '--project=chromium'
-        env:
-          PIWI_DASHBOARD_URL: ${{ secrets.PIWI_DASHBOARD_URL }}
-          PIWI_API_KEY: ${{ secrets.PIWI_API_KEY }}
-          PIWI_RUN_LABEL: ${{ github.run_id }}-${{ github.run_attempt }}-ce-media-library
-
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: ${{ steps.e2e.outcome == 'failure' }}
-        with:
-          name: ce-media-library-playwright-trace-${{ github.run_id }}-${{ github.job }}
-          path: test-apps/e2e/test-results/**/trace.zip
-          retention-days: 1
-
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
-        run: exit 1
-
-  e2e_media_library_legacy:
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true'
-    timeout-minutes: 45
-    needs: [conditions, build]
-    name: '[CE] e2e media library (legacy) (browser: chromium)'
-    runs-on: ubuntu-latest
-    # Browsers and system libraries come from the Playwright image, zstd from the runner (see
-    # `e2e_ce`).
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.conditions.outputs.playwright }}-resolute
-      options: --ipc=host --init
-      volumes:
-        - /usr/bin/zstd:/usr/local/bin/zstd:ro
-        - /usr/bin/zstd:/usr/local/bin/unzstd:ro
-        - /usr/bin/zstd:/usr/local/bin/zstdmt:ro
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: 22
-
-      - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-
-      - name: Monorepo build
-        uses: ./.github/actions/run-build
-
-      - name: Run [CE] e2e media library (legacy) E2E tests
-        id: e2e
-        continue-on-error: true
-        uses: ./.github/actions/run-e2e-tests
-        with:
-          runEE: false
-          useLegacyMediaLibrary: true
-          mediaLibrarySuite: legacy
-          domains: media-library
-          jestOptions: '--project=chromium'
-        env:
-          PIWI_DASHBOARD_URL: ${{ secrets.PIWI_DASHBOARD_URL }}
-          PIWI_API_KEY: ${{ secrets.PIWI_API_KEY }}
-          PIWI_RUN_LABEL: ${{ github.run_id }}-${{ github.run_attempt }}-ce-media-library-legacy
-
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: ${{ steps.e2e.outcome == 'failure' }}
-        with:
-          name: ce-media-library-legacy-playwright-trace-${{ github.run_id }}-${{ github.job }}
-          path: test-apps/e2e/test-results/**/trace.zip
-          retention-days: 1
-
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
+      - name: Fail on E2E failure
+        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
         run: exit 1
 
   # Checks that changes do not break the Strapi Enterprise plugins, with the oldest version of
@@ -676,20 +527,8 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      # Add the Trunk Analytics Uploader step
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
+      - name: Fail on E2E failure
+        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
         run: exit 1
 
   migration_v5:
@@ -1023,7 +862,7 @@ jobs:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: 'tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/2)'
+    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }})"
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     # Same Playwright image and zstd mounts as `e2e_ce`.
     container:
@@ -1042,7 +881,20 @@ jobs:
         # defined when CI is set). Playwright splits the files of the project across the shards
         # (`--shard`), and runs them on one app per worker in each job.
         project: [chromium, webkit]
-        shard: [1, 2]
+        # CE WebKit runs on six shards, every other leg on two. WebKit runs one worker per job
+        # (see the run step), so on two shards its jobs took about 25 minutes. Playwright splits
+        # by test count, not duration, and six shards keep the longest one near 11 minutes. The
+        # EE legs replay a few tests only. The shard total below must match these lists.
+        shard: [1, 2, 3, 4, 5, 6]
+        exclude:
+          - { project: chromium, shard: 3 }
+          - { project: chromium, shard: 4 }
+          - { project: chromium, shard: 5 }
+          - { project: chromium, shard: 6 }
+          - { edition: ee, shard: 3 }
+          - { edition: ee, shard: 4 }
+          - { edition: ee, shard: 5 }
+          - { edition: ee, shard: 6 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -1055,7 +907,7 @@ jobs:
       - name: Run tests-next ui
         # WebKit runs one worker per job: two WebKit workers and their two Strapi servers overload
         # the runner, and long tests run past their 30 s budget. Chromium keeps the default (2).
-        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/2 ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
@@ -1251,8 +1103,6 @@ jobs:
         unit_front,
         e2e_ce,
         e2e_ee,
-        e2e_media_library,
-        e2e_media_library_legacy,
         e2e_enterprise_plugins,
         migration_v5,
         api_ce_pg,

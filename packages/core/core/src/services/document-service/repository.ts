@@ -8,7 +8,7 @@ import {
   createModelCache,
 } from '@strapi/utils';
 
-import type { UID, Modules } from '@strapi/types';
+import type { Data, UID, Modules } from '@strapi/types';
 import { wrapInTransaction, wrapWriteInTransaction, type RepositoryFactoryMethod } from './common';
 import * as DP from './draft-and-publish';
 import * as i18n from './internationalization';
@@ -88,7 +88,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
   const filtersValidations = ['nonAttributesOperators', 'dynamicZones', 'morphRelations'];
   const populateValidations = {
     sort: sortValidations,
-    field: fieldValidations,
+    fields: fieldValidations,
     filters: filtersValidations,
     populate: ['nonAttributesOperators'],
   };
@@ -417,7 +417,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     )(params);
 
     if (hasDraftAndPublish && params.status === 'draft') {
-      throw new Error('Cannot delete a draft document');
+      throw new errors.ValidationError('Cannot delete only the draft of a document.');
     }
 
     const entriesToDelete = await strapi.db.query(uid).findMany(lookupQuery);
@@ -735,6 +735,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     // Transform draft entry data and create published versions. One at a time:
     // each publish loads components on this transaction's connection.
     const publishedEntries: any[] = [];
+    const entriesToPublish: any[] = [];
     for (const draft of updatedDraft) {
       const isFirstPublishForLocale = !publishedLocales.has(draft.locale);
       const hasPublishedSibling = [...publishedLocales].some((locale) => locale !== draft.locale);
@@ -752,6 +753,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         });
       }
 
+      entriesToPublish.push(entryToPublish);
       publishedEntries.push(await entries.publish(entryToPublish, queryParams));
     }
 
@@ -774,27 +776,17 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     await selfReferentialRelations.sync(
       [...oldPublishedVersions, ...updatedDraft],
       publishedEntries,
-      selfRelationsToSync
+      selfRelationsToSync,
+      { uid, copiedEntries: entriesToPublish }
     );
 
     // The published entries were read back on create (with the caller's fields and populate),
-    // before the re-point above: read them again so the response lists the links they own
-    let entriesToReturn: any[] = publishedEntries;
-
-    if (inverseMorphLinks.length > 0) {
-      const selectionQuery = transformParamsToQuery(
-        uid,
-        pickSelectionParams({ ...queryParams, status: 'published' }) as any
-      );
-
-      // One at a time: a populate issues its own queries on this transaction's connection
-      entriesToReturn = [];
-      for (const entry of publishedEntries) {
-        entriesToReturn.push(
-          await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })
-        );
-      }
-    }
+    // before the re-point and self-relation restore above: read them again so the response
+    // lists the links they own
+    const entriesToReturn =
+      inverseMorphLinks.length > 0 || selfRelationsToSync.length > 0
+        ? await readBack(publishedEntries, queryParams, 'published')
+        : publishedEntries;
 
     entriesToReturn.forEach(emitEvent('entry.publish'));
 
@@ -842,7 +834,7 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       // Populate relations, media, compos and dz
       populate: getDeepPopulate(uid, { relationalFields: ['documentId', 'locale'] }),
     });
-    const oldDrafts = await strapi.db.query(uid).findMany({
+    const drafts = await strapi.db.query(uid).findMany({
       where: {
         ...queryParams?.lookup,
         documentId,
@@ -850,6 +842,26 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
       },
       select: ['id', 'locale'],
     });
+
+    // A draft without a published version has nothing to be restored from. Discarding it would
+    // delete the document (or the locale) instead of resetting it, so refuse when no requested
+    // locale has a published version, and keep the draft-only locales of a multi-locale call.
+    const isLocalized = strapi.localization.isLocalizedContentType(contentType);
+
+    if (versionsToDraft.length === 0 && drafts.length > 0) {
+      const message = 'Cannot discard the draft: the document has no published version to restore';
+
+      if (isLocalized === false) {
+        throw new errors.ValidationError(message);
+      }
+
+      const locales: string[] = [...new Set<string>(drafts.map((draft) => draft.locale))].sort();
+      throw new errors.ValidationError(`${message} in ${locales.join(', ')}`, { locales });
+    }
+
+    const publishedLocales = new Set(versionsToDraft.map((entry) => entry.locale));
+    const oldDrafts =
+      isLocalized === true ? drafts.filter((draft) => publishedLocales.has(draft.locale)) : drafts;
 
     // Load any unidirectional relation targeting the old drafts
     const relationsToSync = await unidirectionalRelations.load(
@@ -898,11 +910,38 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
     await selfReferentialRelations.sync(
       [...oldDrafts, ...versionsToDraft],
       draftEntries,
-      selfRelationsToSync
+      selfRelationsToSync,
+      { uid, copiedEntries: versionsToDraft }
     );
 
-    draftEntries.forEach(emitEvent('entry.draft-discard'));
-    return { documentId, entries: draftEntries };
+    const entriesToReturn =
+      selfRelationsToSync.length > 0
+        ? await readBack(draftEntries, queryParams, 'draft')
+        : draftEntries;
+
+    entriesToReturn.forEach(emitEvent('entry.draft-discard'));
+    return { documentId, entries: entriesToReturn };
+  }
+
+  async function readBack(
+    entriesToRead: Array<{ id: Data.ID }>,
+    queryParams: object,
+    status: 'draft' | 'published'
+  ): Promise<Modules.Documents.AnyDocument[]> {
+    const selectionQuery = transformParamsToQuery(
+      uid,
+      pickSelectionParams({ ...queryParams, status }) as any
+    );
+
+    // One at a time: a populate issues its own queries on this transaction's connection
+    const result: Modules.Documents.AnyDocument[] = [];
+    for (const entry of entriesToRead) {
+      result.push(
+        await strapi.db.query(uid).findOne({ ...selectionQuery, where: { id: entry.id } })
+      );
+    }
+
+    return result;
   }
 
   async function updateComponents(entry: any, data: any) {
