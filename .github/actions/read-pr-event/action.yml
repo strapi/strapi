@@ -1,10 +1,10 @@
 name: Read PR event
 description: >-
-  Reads the event that .github/workflows/pr-event.yml recorded, from a `workflow_run` run, and
-  checks it against the PR. A fork PR can write anything in the artifact, so this action uses only
-  the PR number from it, and only after it makes sure that the PR comes from the branch of the
-  recorded run. Every other output comes from the GitHub API.
-  The job needs `actions: read` and `pull-requests: read`.
+  Reads the event that .github/workflows/pr-event.yml recorded in its run name, from a
+  `workflow_run` run, and checks it against the PR. A fork PR can write anything in the run name,
+  so this action uses the PR number from it only after it makes sure that the PR comes from the
+  branch of the recorded run. Every other output comes from the GitHub API.
+  The job needs `pull-requests: read`.
 
 inputs:
   actions:
@@ -49,9 +49,6 @@ runs:
         WANTED_LABEL: ${{ inputs.label }}
       with:
         script: |
-          const fs = require('fs');
-          const path = require('path');
-
           core.setOutput('ok', 'false');
           const skip = (reason) => core.notice(`Skipped: ${reason}`);
 
@@ -63,39 +60,15 @@ runs:
             return skip(`run ${run.id} is a ${run.event} run with conclusion ${run.conclusion}`);
           }
 
+          // pr-event.yml names its run `<action>/<label> (PR #<number>)`. A fork PR runs its own copy
+          // of pr-event.yml, so it can write anything in the name: check the PR before using it.
+          const match = /^([a-z_]+)\/(.*) \(PR #(\d+)\)$/.exec(run.display_title ?? '');
+          if (!match) {
+            return skip(`the name of run ${run.id} does not describe an event`);
+          }
+          const event = { action: match[1], label: match[2], number: Number(match[3]) };
+
           const { owner, repo } = context.repo;
-          const { data: { artifacts } } = await github.rest.actions.listWorkflowRunArtifacts({
-            owner,
-            repo,
-            run_id: run.id,
-            name: 'pr-event',
-          });
-          if (artifacts.length !== 1) {
-            return skip(`run ${run.id} recorded no event`);
-          }
-          if (artifacts[0].size_in_bytes > 10_000) {
-            return skip(`the event artifact of run ${run.id} is too large`);
-          }
-
-          const dir = path.join(process.env.RUNNER_TEMP, 'pr-event');
-          fs.mkdirSync(dir, { recursive: true });
-          const { data: zip } = await github.rest.actions.downloadArtifact({
-            owner,
-            repo,
-            artifact_id: artifacts[0].id,
-            archive_format: 'zip',
-          });
-          const zipPath = path.join(dir, 'event.zip');
-          fs.writeFileSync(zipPath, Buffer.from(zip));
-          await exec.exec('unzip', ['-o', '-q', zipPath, 'event.json', '-d', dir]);
-
-          let event;
-          try {
-            event = JSON.parse(fs.readFileSync(path.join(dir, 'event.json'), 'utf8'));
-          } catch (error) {
-            return skip(`the event of run ${run.id} is not valid JSON`);
-          }
-
           const allowedActions = process.env.ALLOWED_ACTIONS.split(/\s+/).filter(Boolean);
           const wantedLabel = process.env.WANTED_LABEL;
           if (!Number.isSafeInteger(event.number) || event.number <= 0) {
@@ -116,7 +89,7 @@ runs:
             throw error;
           }
 
-          // The artifact comes from the run of one branch. It may only act on the PR of that branch.
+          // The run name comes from the run of one branch. It may only act on the PR of that branch.
           if (
             pr.head.repo?.full_name !== run.head_repository?.full_name ||
             pr.head.ref !== run.head_branch

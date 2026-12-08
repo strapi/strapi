@@ -2,7 +2,8 @@
 # Do NOT add actions/checkout of the PR head or it could expose repo secrets.
 # This workflow only mutates labels via the GitHub API.
 # It runs on `workflow_run` after pr-event.yml records the event. Read the PR number only from
-# .github/actions/read-pr-event, never from the `workflow_run` payload or the artifact.
+# .github/actions/read-pr-event, never directly from the `workflow_run` payload or its
+# run name.
 
 name: Invalidate qa-done on new commits
 
@@ -27,7 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: read
       contents: read
       pull-requests: write
     steps:

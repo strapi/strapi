@@ -113,33 +113,23 @@ async function getLabelAddedAt(
   return lastTimestamp;
 }
 
+// Identifies the templated comment that notifyWaitingOnAuthor posts.
+const WAITING_ON_AUTHOR_COMMENT = "We have left some feedback that we'd love for you to address.";
+
 /**
- * Triggered when "waiting on author" label is added to a PR.
- * Syncs the Linear ticket to "Waiting on Author" and posts a comment.
- *
- * Reads the PR from PR_NUMBER, PR_AUTHOR and PR_LABELS (a JSON array of names), which
- * .github/actions/read-pr-event checks against the PR.
+ * Syncs the Linear ticket of a community PR to "Waiting on Author" and posts the templated comment.
  */
-export async function syncWaitingOnAuthor({ github, context, core }: ScriptArgs): Promise<void> {
-  const prNumber = Number(process.env.PR_NUMBER);
-  const login = process.env.PR_AUTHOR ?? '';
-  const labels = JSON.parse(process.env.PR_LABELS ?? '[]') as string[];
+async function notifyWaitingOnAuthor(
+  { github, context, core }: ScriptArgs,
+  prNumber: number,
+  login: string
+): Promise<void> {
   const { owner, repo } = context.repo;
-
-  if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !login) {
-    throw new Error('PR_NUMBER and PR_AUTHOR must be set');
-  }
-
   const apiKey = process.env.LINEAR_API_KEY;
   const teamId = process.env.LINEAR_CMS_TEAM_ID;
   const waitingStateId = process.env.LINEAR_CMS_STATUS_WAITING_ON_AUTHOR;
   const waitingDays = process.env.WAITING_ON_AUTHOR_DAYS;
   const staleDays = process.env.STALE_DAYS;
-
-  if (!labels.includes('community')) {
-    core.info('Not a community PR — skipping');
-    return;
-  }
 
   if (!apiKey || !teamId || !waitingStateId) {
     core.warning('Missing Linear config — skipping Linear sync');
@@ -165,7 +155,7 @@ export async function syncWaitingOnAuthor({ github, context, core }: ScriptArgs)
     body:
       `> This is a templated message\n\n` +
       `Hello @${login},\n\n` +
-      `Thank you for your contribution! We have left some feedback that we'd love for you to address.\n\n` +
+      `Thank you for your contribution! ${WAITING_ON_AUTHOR_COMMENT}\n\n` +
       `Just so you're aware of the timeline:\n` +
       `- If there is no new activity within **${waitingDays} days**, this PR will be marked as **stale**\n` +
       `- Stale PRs are automatically closed after **${staleDays} more days**\n\n` +
@@ -174,11 +164,63 @@ export async function syncWaitingOnAuthor({ github, context, core }: ScriptArgs)
 }
 
 /**
+ * Tells whether the "waiting on author" event of a PR was missed: the PR has a merge conflict, so
+ * GitHub did not run pr-event.yml for it, and it has no templated comment since the label.
+ */
+async function missedWaitingOnAuthor(
+  github: Octokit,
+  owner: string,
+  repo: string,
+  prNumber: number,
+  labeledAt: number
+): Promise<boolean> {
+  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
+  // `null` means that GitHub has not computed it yet. The next run checks again.
+  if (pr.mergeable !== false) return false;
+
+  const comments = await github.paginate(github.rest.issues.listComments, {
+    owner,
+    repo,
+    issue_number: prNumber,
+    since: new Date(labeledAt).toISOString(),
+    per_page: 100,
+  });
+  return !comments.some((comment) => comment.body?.includes(WAITING_ON_AUTHOR_COMMENT));
+}
+
+/**
+ * Triggered when "waiting on author" label is added to a PR.
+ * Syncs the Linear ticket to "Waiting on Author" and posts a comment.
+ *
+ * Reads the PR from PR_NUMBER, PR_AUTHOR and PR_LABELS (a JSON array of names), which
+ * .github/actions/read-pr-event checks against the PR.
+ */
+export async function syncWaitingOnAuthor(args: ScriptArgs): Promise<void> {
+  const prNumber = Number(process.env.PR_NUMBER);
+  const login = process.env.PR_AUTHOR ?? '';
+  const labels = JSON.parse(process.env.PR_LABELS ?? '[]') as string[];
+
+  if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !login) {
+    throw new Error('PR_NUMBER and PR_AUTHOR must be set');
+  }
+
+  if (!labels.includes('community')) {
+    args.core.info('Not a community PR — skipping');
+    return;
+  }
+
+  await notifyWaitingOnAuthor(args, prNumber, login);
+}
+
+/**
  * Runs on a daily schedule. Advances the lifecycle of community PRs:
  *   "waiting on author" (≥ WAITING_ON_AUTHOR_DAYS) → stale
  *   "stale"            (≥ STALE_DAYS)              → closed + Linear canceled
+ * It also catches up on "waiting on author" events that syncWaitingOnAuthor missed because the PR
+ * has a merge conflict.
  */
-export async function processLifecycle({ github, context, core }: ScriptArgs): Promise<void> {
+export async function processLifecycle(args: ScriptArgs): Promise<void> {
+  const { github, context, core } = args;
   const waitingOnAuthorDays = parseInt(process.env.WAITING_ON_AUTHOR_DAYS ?? '14', 10);
   const staleDays = parseInt(process.env.STALE_DAYS ?? '30', 10);
   const isDryRun = process.env.DRY_RUN === 'true';
@@ -206,6 +248,7 @@ export async function processLifecycle({ github, context, core }: ScriptArgs): P
 
   let promoted = 0;
   let closed = 0;
+  let caughtUp = 0;
 
   for (const pr of communityPRs) {
     const labelNames = pr.labels.map((l) => l.name);
@@ -289,9 +332,19 @@ export async function processLifecycle({ github, context, core }: ScriptArgs): P
           });
         }
         promoted++;
+      } else if (await missedWaitingOnAuthor(github, owner, repo, pr.number, labeledAt)) {
+        core.info(
+          `PR #${pr.number}: has a merge conflict, so its "waiting on author" event was missed`
+        );
+        if (!isDryRun) {
+          await notifyWaitingOnAuthor(args, pr.number, pr.user.login);
+        }
+        caughtUp++;
       }
     }
   }
 
-  core.info(`Done: ${promoted} promoted to stale, ${closed} closed${isDryRun ? ' (dry run)' : ''}`);
+  core.info(
+    `Done: ${promoted} promoted to stale, ${closed} closed, ${caughtUp} "waiting on author" caught up${isDryRun ? ' (dry run)' : ''}`
+  );
 }

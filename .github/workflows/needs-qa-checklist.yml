@@ -2,25 +2,114 @@ name: Needs QA Checklist
 
 # Generates a PR-specific QA checklist when the needs-qa label is added.
 # It runs on `workflow_run` after pr-event.yml records the event. Read the PR number only from
-# .github/actions/read-pr-event, never from the `workflow_run` payload or the artifact.
+# .github/actions/read-pr-event, never directly from the `workflow_run` payload or its
+# run name.
+# GitHub does not run pr-event.yml for a PR with a merge conflict, so a daily run catches up on
+# those PRs: it finds the ones that got `needs-qa` after their last checklist.
 on:
   workflow_run:
     workflows: ['PR event']
     types: [completed]
+  schedule:
+    - cron: '30 10 * * *' # Daily at 10:30am UTC
 
 permissions: {}
 
 jobs:
-  generate-checklist:
+  find-prs:
     if: >-
-      github.event.workflow_run.conclusion == 'success'
-      && startsWith(github.event.workflow_run.display_title, 'labeled/needs-qa (')
+      github.event_name == 'schedule'
+      || (github.event.workflow_run.conclusion == 'success'
+      && startsWith(github.event.workflow_run.display_title, 'labeled/needs-qa ('))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.event.outputs.ok == 'true' && format('[{0}]', steps.event.outputs.pr-number) || steps.missed.outputs.prs || '[]' }}
+
+    steps:
+      - name: Checkout base branch
+        if: github.event_name == 'workflow_run'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # SECURITY: always checkout the base branch, never the PR head.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/actions
+
+      - name: Read the PR event
+        if: github.event_name == 'workflow_run'
+        id: event
+        uses: ./.github/actions/read-pr-event
+        with:
+          actions: labeled
+          label: needs-qa
+
+      - name: Find conflicted PRs without a checklist
+        if: github.event_name == 'schedule'
+        id: missed
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const marker = '<!-- ai-generated-qa-checklist -->';
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner,
+              repo,
+              state: 'open',
+              per_page: 100,
+            });
+
+            const missed = [];
+            for (const { number, labels } of prs) {
+              if (!labels.some((label) => label.name === 'needs-qa')) continue;
+
+              // `true`: pr-event.yml ran for it. `null`: GitHub has not computed it yet, so the
+              // next run checks again.
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+              if (pr.mergeable !== false) continue;
+
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                owner,
+                repo,
+                issue_number: number,
+                per_page: 100,
+              });
+              const labeledAt = events
+                .filter((event) => event.event === 'labeled' && event.label?.name === 'needs-qa')
+                .map((event) => event.created_at)
+                .pop();
+              if (!labeledAt) continue;
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: number,
+                since: labeledAt,
+                per_page: 100,
+              });
+              if (comments.some((comment) => comment.body?.includes(marker))) continue;
+
+              core.info(`PR #${number} has a merge conflict and no checklist since ${labeledAt}`);
+              missed.push(number);
+            }
+            core.setOutput('prs', JSON.stringify(missed));
+
+  generate-checklist:
+    needs: find-prs
+    if: needs.find-prs.outputs.prs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      actions: read
       contents: read
       pull-requests: write
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        pr: ${{ fromJSON(needs.find-prs.outputs.prs) }}
 
     steps:
       - name: Checkout base branch
@@ -32,15 +121,7 @@ jobs:
           # fetches every branch and tag, which has taken up to 7.6 of the job's 10 minutes.
           fetch-depth: 1
 
-      - name: Read the PR event
-        id: event
-        uses: ./.github/actions/read-pr-event
-        with:
-          actions: labeled
-          label: needs-qa
-
       - name: Generate QA checklist
-        if: steps.event.outputs.ok == 'true'
         uses: anthropics/claude-code-action@fa2b2666b747000bf42767d1f332065b375e3c8f # v1.0.214
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,7 +130,7 @@ jobs:
           anthropic_api_key: ${{ secrets.PR_QA_ANTHROPIC_API_KEY }}
           prompt: |
             REPO: ${{ github.repository }}
-            PR NUMBER: ${{ steps.event.outputs.pr-number }}
+            PR NUMBER: ${{ matrix.pr }}
 
             Generate a focused QA checklist for this pull request.
 

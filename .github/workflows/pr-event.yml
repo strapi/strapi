@@ -1,8 +1,15 @@
 # SECURITY (read before editing):
 # This workflow runs on `pull_request`, so for a fork PR it runs the fork's copy of this file,
-# without secrets and with a read-only token. It only records the event as an artifact.
+# without secrets and with a read-only token. It only records the event, in its run name.
 # The workflows that act on the event run on `workflow_run` from the default branch, and they
-# trust nothing in the artifact: .github/actions/read-pr-event checks it against the PR itself.
+# trust nothing in the run name: .github/actions/read-pr-event checks it against the PR itself.
+#
+# GitHub does not run `pull_request` workflows for a PR with a merge conflict, so this workflow
+# misses the events of those PRs. The handlers catch up on them:
+#   - needs-qa-checklist.yml, community-label.yml and community-pr-lifecycle.yml have a daily
+#     scheduled job that finds conflicted PRs whose label event was not handled.
+#   - invalidate-qa-done.yml needs none: a conflicted PR gets a new commit before it can merge,
+#     and that `synchronize` event removes `qa-done`.
 #
 # It replaces `pull_request_target`. Workflows that use it:
 #   - invalidate-qa-done.yml      synchronize (only when the PR has `qa-done`)
@@ -13,8 +20,9 @@
 
 name: PR event
 
-# The handlers read the run name to skip events they do not handle without starting a runner.
-# Keep the format `<action>/<label> (PR #<number>)`.
+# The run name is the event. The handlers read it to skip events they do not handle without
+# starting a runner, and .github/actions/read-pr-event parses it. Keep the format
+# `<action>/<label> (PR #<number>)`.
 run-name: '${{ github.event.action }}/${{ github.event.label.name }} (PR #${{ github.event.number }})'
 
 on:
@@ -32,18 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Write the event
+      - name: Record the event
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          ACTION: ${{ github.event.action }}
-          LABEL: ${{ github.event.label.name }}
-        run: |
-          jq -n --argjson number "$PR_NUMBER" --arg action "$ACTION" --arg label "$LABEL" \
-            '{number: $number, action: $action, label: $label}' > event.json
-          cat event.json
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: pr-event
-          path: event.json
-          retention-days: 3
+          RUN_NAME: '${{ github.event.action }}/${{ github.event.label.name }} (PR #${{ github.event.number }})'
+        run: echo "Recorded $RUN_NAME"

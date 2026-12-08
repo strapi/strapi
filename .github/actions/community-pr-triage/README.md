@@ -72,7 +72,9 @@ Only PRs that went through this pipeline are auto-closed. Activity-based stale P
 
 ## Workflows
 
-`community-label.yml` and the label job of `community-pr-lifecycle.yml` run on `workflow_run`, not `pull_request_target`. `pr-event.yml` records each PR event as an artifact, and `.github/actions/read-pr-event` checks it against the PR before a job acts on it.
+`community-label.yml` and the label job of `community-pr-lifecycle.yml` run on `workflow_run`, not `pull_request_target`. `pr-event.yml` records each PR event in its run name, and `.github/actions/read-pr-event` checks it against the PR before a job acts on it.
+
+GitHub does not run `pull_request` workflows for a PR with a merge conflict, so `pr-event.yml` misses the events of those PRs. Daily scheduled jobs catch up on them: the `catch-up` jobs of `community-label.yml` label and sync conflicted community PRs that have no Linear ticket, and the lifecycle job of `community-pr-lifecycle.yml` posts the missed "waiting on author" comment. The catch-up can take up to a day.
 
 **`community-label.yml`** — has two jobs:
 

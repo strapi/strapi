@@ -2,7 +2,9 @@
 # Both jobs checkout the BASE branch only — PR head code is never executed.
 # run: steps only use env vars — no ${{ }} interpolation of user-controlled data.
 # The label job runs on `workflow_run` after pr-event.yml records the event. Read the PR number
-# only from .github/actions/read-pr-event, never from the `workflow_run` payload or the artifact.
+# only from .github/actions/read-pr-event, never directly from the `workflow_run` payload or its
+# run name. GitHub does not run pr-event.yml for a PR with a merge conflict, so the daily
+# lifecycle job also catches up on the "waiting on author" events of those PRs.
 
 name: Community PR Lifecycle
 
@@ -37,7 +39,6 @@ jobs:
       && github.event.workflow_run.conclusion == 'success'
       && startsWith(github.event.workflow_run.display_title, 'labeled/waiting on author (')
     permissions:
-      actions: read
       contents: read
       pull-requests: write
 
