@@ -34,7 +34,7 @@ const TRIAGE_SCHEMA = {
     verdict: { type: 'string', enum: ['locator', 'assertion', 'environment'] },
     explanation: { type: 'string', description: 'In English, 2 to 4 sentences.' },
     expected: { type: 'string', description: 'What the scenario expects.' },
-    actual: { type: 'string', description: 'Ce que la page montre.' },
+    actual: { type: 'string', description: 'What the page shows.' },
   },
   required: ['verdict', 'explanation'],
   additionalProperties: false,
