@@ -34,6 +34,7 @@ const DOCUMENT_METHODS = [
   'publish',
   'unpublish',
   'discardDraft',
+  'clone',
 ];
 
 const fail = (message) => {
