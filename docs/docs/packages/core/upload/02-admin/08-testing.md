@@ -86,5 +86,3 @@ Playwright runs them in workers of their own, on a copy of that app. See "Tests 
 cd tests-next/ui
 npx playwright test tests/media-library/legacy
 ```
-
-`tests/e2e/tests/admin/page-objects/AssetsPage.ts` stays only for `tests/e2e/tests/admin/home.spec.ts`, which uploads a file through it.

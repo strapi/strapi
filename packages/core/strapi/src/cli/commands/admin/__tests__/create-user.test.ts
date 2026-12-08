@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import inquirer from 'inquirer';
 import { action as createAdminCommand } from '../create-user';
 
@@ -58,6 +59,177 @@ describe('admin:create command', () => {
 
     mockExit.mockRestore();
     consoleLog.mockRestore();
+  });
+
+  describe('--password-stdin', () => {
+    const user = { email: 'email@email.fr', firstname: 'John', lastname: 'Doe' };
+    const stdinDescriptor = Object.getOwnPropertyDescriptor(process, 'stdin')!;
+
+    const setStdin = (content: string) => {
+      Object.defineProperty(process, 'stdin', {
+        configurable: true,
+        value: Object.assign(Readable.from([Buffer.from(content)]), { isTTY: true }),
+      });
+    };
+
+    afterEach(() => {
+      Object.defineProperty(process, 'stdin', stdinDescriptor);
+      delete process.env.STRAPI_INITIAL_ADMIN_PASSWORD;
+    });
+
+    test.each([
+      ['\n', 'stdinPassword123\n'],
+      ['\r\n', 'stdinPassword123\r\n'],
+    ])(
+      'reads the password from stdin without a final %j, and does not prompt',
+      async (_, input) => {
+        setStdin(input);
+
+        const mockInquiry = jest.spyOn(inquirer, 'prompt');
+        const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+        const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+        await createAdminCommand({ ...user, passwordStdin: true });
+
+        expect(mockInquiry).not.toHaveBeenCalled();
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            ...user,
+            password: 'stdinPassword123',
+            registrationToken: null,
+          })
+        );
+        expect(mockExit).toHaveBeenCalledWith(0);
+
+        mockInquiry.mockRestore();
+        mockExit.mockRestore();
+        consoleLog.mockRestore();
+      }
+    );
+
+    // One line break is removed. A second one, or a `\r` without its `\n`, stays in the password,
+    // and the login form cannot send it.
+    test.each(['stdinPassword123\n\n', 'stdinPassword123\r'])(
+      'rejects %j, which keeps a control character',
+      async (input) => {
+        setStdin(input);
+
+        const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+          throw new Error('exit');
+        });
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+        await expect(createAdminCommand({ ...user, passwordStdin: true })).rejects.toThrow('exit');
+
+        expect(consoleError).toHaveBeenCalledWith(
+          'Password must not contain line breaks or other control characters'
+        );
+        expect(mockExit).toHaveBeenCalledWith(1);
+        expect(create).not.toHaveBeenCalled();
+
+        mockExit.mockRestore();
+        consoleError.mockRestore();
+      }
+    );
+
+    test('rejects an empty stdin', async () => {
+      setStdin('');
+
+      // throw so the code will stop executing
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+        throw new Error('exit');
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      await expect(createAdminCommand({ ...user, passwordStdin: true })).rejects.toThrow('exit');
+
+      expect(consoleError).toHaveBeenCalledWith('Password must be at least 8 characters long');
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(create).not.toHaveBeenCalled();
+
+      mockExit.mockRestore();
+      consoleError.mockRestore();
+    });
+
+    // stdin is the password, not the answers of a prompt. At a terminal, an empty stdin and no
+    // other option must fail the validation, not open the prompt.
+    test('does not prompt at a terminal when stdin is empty and no other option is passed', async () => {
+      setStdin('');
+
+      const mockInquiry = jest.spyOn(inquirer, 'prompt').mockResolvedValue({ confirm: false });
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+        throw new Error('exit');
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      await expect(createAdminCommand({ passwordStdin: true })).rejects.toThrow('exit');
+
+      expect(mockInquiry).not.toHaveBeenCalled();
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(create).not.toHaveBeenCalled();
+
+      mockInquiry.mockRestore();
+      mockExit.mockRestore();
+      consoleError.mockRestore();
+    });
+
+    test('rejects --password with --password-stdin', async () => {
+      setStdin('stdinPassword123');
+
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+        throw new Error('exit');
+      });
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      await expect(
+        createAdminCommand({ ...user, password: 'flagPassword123', passwordStdin: true })
+      ).rejects.toThrow('exit');
+
+      expect(consoleError).toHaveBeenCalledWith('Use --password or --password-stdin, not both');
+      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(create).not.toHaveBeenCalled();
+
+      mockExit.mockRestore();
+      consoleError.mockRestore();
+    });
+  });
+
+  // create-strapi-app reads STRAPI_INITIAL_ADMIN_PASSWORD. admin:create-user must not: with the
+  // variable left set, a run without a password would create an active super admin, not an invite.
+  test('ignores STRAPI_INITIAL_ADMIN_PASSWORD and creates an invite without --password', async () => {
+    process.env.STRAPI_INITIAL_ADMIN_PASSWORD = 'envPassword123';
+
+    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    try {
+      await createAdminCommand({ email: 'email@email.fr', firstname: 'John' });
+
+      expect(create).toHaveBeenCalledWith(
+        expect.not.objectContaining({ password: expect.anything() })
+      );
+    } finally {
+      delete process.env.STRAPI_INITIAL_ADMIN_PASSWORD;
+      mockExit.mockRestore();
+      consoleLog.mockRestore();
+    }
+  });
+
+  test('rejects an empty --password', async () => {
+    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exit');
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(
+      createAdminCommand({ email: 'email@email.fr', firstname: 'John', password: '' })
+    ).rejects.toThrow('exit');
+
+    expect(consoleError).toHaveBeenCalledWith('Password must be at least 8 characters long');
+    expect(create).not.toHaveBeenCalled();
+
+    mockExit.mockRestore();
+    consoleError.mockRestore();
   });
 
   describe('Handles prompt input', () => {

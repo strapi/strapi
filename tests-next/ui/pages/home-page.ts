@@ -2,6 +2,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 import { Navigation } from '../components';
 
+import { escapeRegExp } from './content-manager/relation-field';
+
 /** Home: the greeting, the guided tour overview and the widgets. */
 export class HomePage {
   /** The document title of the home page. */
@@ -48,6 +50,23 @@ export class HomePage {
     return this.widgetRows(title).filter({ hasText: rowText }).getByRole('gridcell', { name });
   }
 
+  /**
+   * A key statistic of the `Project statistics` widget, by its label (`Entries`, `Content-Types`):
+   * the box of its label and count, whose text is `Entries12`. The widget has no list or table
+   * around them, and the count has no name: the box is the one element whose whole text is the
+   * label followed by a number.
+   */
+  statistic(label: string): Locator {
+    return this.widget('Project statistics').getByText(new RegExp(`^${escapeRegExp(label)}\\d+$`));
+  }
+
+  /** The count of a key statistic, once the widget has loaded it. */
+  async statisticCount(label: string): Promise<number> {
+    const statistic = this.statistic(label);
+    await expect(statistic).toBeVisible();
+    return Number((await statistic.textContent())!.slice(label.length));
+  }
+
   /** The link in a widget's header: `widgetLink('Profile', 'Profile settings')`. */
   widgetLink(title: string, name: string) {
     return this.widget(title).getByRole('link', { name, exact: true });
@@ -81,6 +100,16 @@ export class HomePage {
     return {
       heading: this.page.getByRole('heading', { name: 'Discover your application!' }),
       task: (name: string) => this.page.getByRole('listitem', { name, exact: true }),
+      /** The `Done` mark of a completed task. */
+      done: (name: string) =>
+        this.page.getByRole('listitem', { name, exact: true }).getByText('Done', { exact: true }),
+      /** The progress of the tour, as the overview shows it (`25% completed`): `progress('25%')`. */
+      progress: (percent: string) => this.page.getByText(`${percent} completed`, { exact: true }),
+      /** A link of a task, by name: the `Read documentation` link of the deploy task. */
+      link: (task: string, name: string) =>
+        this.page
+          .getByRole('listitem', { name: task, exact: true })
+          .getByRole('link', { name, exact: true }),
       /** The `Start` link of a task, which opens its tour: `start('Create your schema')`. */
       start: (name: string) =>
         this.page.getByRole('listitem', { name, exact: true }).getByRole('link', { name: 'Start' }),

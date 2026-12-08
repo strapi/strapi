@@ -79,7 +79,7 @@ const createConfig = ({ port, testDir, appDir, reportFileName, domain }) => {
     /* Reporter to use. See https://playwright.dev/docs/test-reporters */
     reporter: [
       ['html', { outputFolder: htmlReportFolder }],
-      // Junit reporter for Trunk flaky test CI upload
+      // JUnit reports, which CI uploads as artifacts
       [
         'junit',
         {

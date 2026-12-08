@@ -374,20 +374,8 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-        # Add the Trunk Analytics Uploader step
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
+      - name: Fail on E2E failure
+        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
         run: exit 1
 
   # Checks that changes do not break the Strapi Enterprise plugins, with the oldest version of
@@ -539,20 +527,8 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      # Add the Trunk Analytics Uploader step
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
+      - name: Fail on E2E failure
+        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
         run: exit 1
 
   migration_v5:
@@ -886,7 +862,7 @@ jobs:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }})"
+    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }})"
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     # Same Playwright image and zstd mounts as `e2e_ce`.
     container:
@@ -905,14 +881,13 @@ jobs:
         # defined when CI is set). Playwright splits the files of the project across the shards
         # (`--shard`), and runs them on one app per worker in each job.
         project: [chromium, webkit]
-        # CE WebKit runs on six shards, every other leg on two. WebKit runs one worker per job
-        # (see the run step), so on two shards its jobs took about 25 minutes. Playwright splits
-        # by test count, not duration, and six shards keep the longest one near 11 minutes. The
+        # CE WebKit runs on six shards, CE Chromium on four, the EE legs on two. WebKit runs one
+        # worker per job (see the run step), so on two shards its jobs took about 25 minutes.
+        # Playwright splits by test count, not duration, and six shards keep the longest one near
+        # 11 minutes. CE Chromium grew to 16-20 minutes on two shards as domains moved over. The
         # EE legs replay a few tests only. The shard total below must match these lists.
         shard: [1, 2, 3, 4, 5, 6]
         exclude:
-          - { project: chromium, shard: 3 }
-          - { project: chromium, shard: 4 }
           - { project: chromium, shard: 5 }
           - { project: chromium, shard: 6 }
           - { edition: ee, shard: 3 }
@@ -931,7 +906,7 @@ jobs:
       - name: Run tests-next ui
         # WebKit runs one worker per job: two WebKit workers and their two Strapi servers overload
         # the runner, and long tests run past their 30 s budget. Chromium keeps the default (2).
-        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
