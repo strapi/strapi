@@ -240,7 +240,7 @@ one of these excluded fields fails the TypeScript check instead of receiving `un
 
 The SDK does not convert a prompt's `argsSchema` to JSON Schema at registration. It converts every enabled prompt while serving `prompts/list`, unguarded, so one unconvertible schema (`z.date()`, `z.bigint()`, `z.custom()`, a non-object root…) would fail the whole list. The prompt registry therefore probes the registered schema with `assertSchemaConvertsToJsonSchema` (`services/mcp/utils/assertSchemaConvertsToJsonSchema.ts`), which mirrors the SDK's list-time conversion, and a failure is handled as an SDK registration error (layer 3): the prompt is logged and disabled, and sibling prompts stay listed.
 
-The SDK handles tool schemas the same way: `tools/list` converts every enabled tool's `inputSchema` (input side) and `outputSchema` (output side), unguarded. The tool registry probes both schemas with the same helper before `registerTool`, after resolving them for the request and wrapping a raw Zod shape with `z.object()` (`services/mcp/utils/toListedSchema.ts`), as the SDK does. A failure is a layer-3 registration error: the tool is logged and disabled, and sibling tools stay listed. Tool schemas are resolved per request and can differ per token, so the result is not cached; the registry passes `reportRegistrationError` to `createSafeCapabilityRegistration` so that each distinct failure is logged once per tool definition instead of on every request. Only tools whose schemas the request resolves (see `resolveToolSchemaScope`) are probed. `tools/call` does not need the probe for other tools: the SDK already catches conversion failures when it validates a call.
+The SDK handles tool schemas the same way: `tools/list` converts every enabled tool's `inputSchema` (input side) and `outputSchema` (output side), unguarded. The tool registry probes both schemas with the same helper before `registerTool`, after resolving them for the request and wrapping a raw Zod shape with `z.object()` (`services/mcp/utils/toListedSchema.ts`), as the SDK does. A failure is a layer-3 registration error: the tool is logged and never registered with the SDK, so it is left out of `tools/list` and a `tools/call` on it answers `-32602 Tool <name> not found` (not `Tool <name> disabled`, which is the answer for a tool the token cannot use). Sibling tools stay listed. Tool schemas are resolved per request and can differ per token, so the result is not cached. The registry passes `reportRegistrationError` to `createSafeCapabilityRegistration` so that each distinct probe failure is logged once per tool definition instead of on every request, for up to 16 distinct messages per tool; past that, a failure is logged without being remembered. Other registration errors, such as a `resolveInputSchema` or `resolveOutputSchema` that throws, can carry a different message on every request, so they are logged every time and nothing is kept. Only tools whose schemas the request resolves (see `resolveToolSchemaScope`) are probed: a `tools/call` request registers every other tool without schemas, so there is nothing to convert. `McpToolSchemaFaultIsolation.vitest.test.ts` checks the probe against what a bare SDK `McpServer` lists, for both schema sides, so an SDK upgrade that changes the list-time conversion fails a test.
 
 ## Built-in tools (core)
 
@@ -308,20 +308,21 @@ MCP emits its own server-side telemetry events (`didStartMcpServer`, `didUseMcpS
 
 ## Tests
 
-| Path                                                                                           | Covers                                                        |
-| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `packages/core/core/src/services/mcp/__tests__/`                                               | Route registration, disabled skip, service integration        |
-| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                         | Bearer parsing, missing/invalid/valid token                   |
-| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                    | Auth failure, timeouts, transport wiring                      |
-| `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries    |
-| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                              |
-| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                              |
-| `tests-next/api/tests/core/mcp/mcp-auth.api-test.ts`                                           | End-to-end admin-token auth + `tools/list`                    |
-| `tests-next/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                           | RBAC on derived tools                                         |
-| `tests-next/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                        | Relation shaping, end to end                                  |
-| `tests-next/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                    | Media Library tools: exposure, RBAC, read and write contracts |
-| `tests-next/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                               | `server.mcp.maxToolInputElements`                             |
-| `tests-next/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                     | Audit logs of MCP actions (Enterprise Edition)                |
+| Path                                                                                                | Covers                                                                                       |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `packages/core/core/src/services/mcp/__tests__/`                                                    | Route registration, disabled skip, service integration                                       |
+| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                              | Bearer parsing, missing/invalid/valid token                                                  |
+| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                         | Auth failure, timeouts, transport wiring                                                     |
+| `packages/core/core/src/services/mcp/internal/__tests__/`                                           | Configuration, server factory, capability sync, registries                                   |
+| `packages/core/core/src/services/mcp/internal/__tests__/McpToolSchemaFaultIsolation.vitest.test.ts` | Tool schema probe: listing, `not found` on call, logging, parity with the SDK's `tools/list` |
+| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts`      | Tool derivation per content type                                                             |
+| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`         | Relation shaping                                                                             |
+| `tests-next/api/tests/core/mcp/mcp-auth.api-test.ts`                                                | End-to-end admin-token auth + `tools/list`                                                   |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                                | RBAC on derived tools                                                                        |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                             | Relation shaping, end to end                                                                 |
+| `tests-next/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                         | Media Library tools: exposure, RBAC, read and write contracts                                |
+| `tests-next/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                                    | `server.mcp.maxToolInputElements`                                                            |
+| `tests-next/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                          | Audit logs of MCP actions (Enterprise Edition)                                               |
 
 ## Alternatives
 
