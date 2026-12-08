@@ -1,5 +1,5 @@
-import { z } from '@strapi/utils';
-import type { Struct } from '@strapi/types';
+import { contentTypes, z } from '@strapi/utils';
+import type { Schema, Struct } from '@strapi/types';
 
 import { getProjectableAttributeKeys } from './sort-schema';
 
@@ -106,14 +106,51 @@ const nestedPopulateSpec: z.ZodTypeAny = z.lazy(() => {
 });
 
 /**
+ * Object form of the populate spec for one top-level attribute, matching what the Document
+ * Service accepts for its type (see `convertPopulateQueryParams` in @strapi/utils):
+ *   - dynamic zones and morphTo relations take `populate: '*'` and/or `on` fragments only,
+ *   - every other attribute takes `fields` and `populate`, but no `on` fragment.
+ * Deeper levels use the generic `nestedPopulateSpec`: their target types are not known here.
+ */
+const attributePopulateSpec = (
+  attribute: Schema.Attribute.AnyAttribute | undefined
+): z.ZodTypeAny => {
+  if (
+    contentTypes.isDynamicZoneAttribute(attribute) ||
+    contentTypes.isMorphToRelationalAttribute(attribute)
+  ) {
+    return z
+      .object({
+        populate: z.literal('*').optional(),
+        on: z.record(z.string(), nestedPopulateSpec).optional(),
+      })
+      .strict();
+  }
+
+  return z
+    .object({
+      fields: z.union([z.literal('*'), z.array(z.string())]).optional(),
+      populate: z
+        .union([
+          z.literal('*'),
+          z.array(z.string()),
+          z.record(z.string(), z.union([z.boolean(), nestedPopulateSpec])),
+        ])
+        .optional(),
+    })
+    .strict();
+};
+
+/**
  * Builds the `populate` Zod schema constrained to the model's populatable attributes
  * (relations, components, dynamic zones, media).
  *
  * Accepts (mirroring Strapi's entityService/documents `populate` parameter):
  *   - `"*"`     — populate every populatable attribute one level deep,
  *   - `string[]`— an explicit subset of populatable attribute names,
- *   - object    — `{ <attr>: true | { fields?, populate?, on? } }` for finer-grained
- *                 control per attribute (no nested `filters`/`sort`, see nestedPopulateSpec).
+ *   - object    — `{ <attr>: true | { fields?, populate? } }` for finer-grained control per
+ *                 attribute, or `{ populate?: '*', on? }` for a dynamic zone or morphTo relation
+ *                 (no nested `filters`/`sort`, see nestedPopulateSpec).
  *
  * Relations are inlined as full (RBAC-sanitized) entries as deep as the populate spec
  * asks — e.g. `{ author: { populate: ["avatar"] } }` inlines `author` and `author.avatar`.
@@ -138,7 +175,10 @@ export const buildPopulateSchema = (
   const objectForm = z
     .object(
       Object.fromEntries(
-        populatableKeys.map((key) => [key, z.union([z.boolean(), nestedPopulateSpec]).optional()])
+        populatableKeys.map((key) => [
+          key,
+          z.union([z.boolean(), attributePopulateSpec(attributes[key])]).optional(),
+        ])
       )
     )
     .strict();
@@ -148,8 +188,9 @@ export const buildPopulateSchema = (
     .optional()
     .describe(
       `Relations/components/media to populate. "*" for all one level deep, a subset ` +
-        `[${populatableKeys.join(', ')}], or an object { <attr>: true | { fields, populate, on } }. ` +
+        `[${populatableKeys.join(', ')}], or an object { <attr>: true | { fields, populate } }. ` +
         `Nested "filters" and "sort" are not supported. ` +
+        `A dynamic zone or polymorphic relation takes only { populate: "*" } or { on: { <type>: { fields, populate } } }. ` +
         `Relations are inlined as full entries (each sanitized against the related type's own read ` +
         `permissions) as deep as the spec asks — e.g. { author: { populate: ["avatar"] } } inlines ` +
         `author and author.avatar. Relations not covered by the spec are returned as { documentId } stubs.`

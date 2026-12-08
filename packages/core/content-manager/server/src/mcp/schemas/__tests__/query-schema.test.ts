@@ -107,15 +107,28 @@ describe('buildPopulateSchema', () => {
     ['sort', { tags: { sort: 'name:asc' } }],
     ['nested filters', { tags: { populate: { avatar: { filters: { url: { $eq: 'x' } } } } } }],
     ['nested sort', { tags: { populate: { avatar: { sort: ['url:asc'] } } } }],
-    ['filters in an "on" fragment', { tags: { on: { 'shared.hero': { filters: { a: 1 } } } } }],
+    ['filters in an "on" fragment', { blocks: { on: { 'shared.hero': { filters: { a: 1 } } } } }],
   ])('rejects %s in a nested populate spec', (_label, populate) => {
     expect(schema.safeParse(populate).success).toBe(false);
   });
 
-  it('accepts dynamic-zone "on" fragments with a nested populate', () => {
-    expect(
-      schema.safeParse({ tags: { on: { 'shared.hero': { populate: ['author'] } } } }).success
-    ).toBe(true);
+  it.each([
+    [
+      '"on" fragments with a nested populate',
+      { blocks: { on: { 'shared.hero': { populate: ['author'] } } } },
+    ],
+    ['populate "*"', { blocks: { populate: '*' } }],
+  ])('accepts dynamic-zone %s', (_label, populate) => {
+    expect(schema.safeParse(populate).success).toBe(true);
+  });
+
+  // The Document Service throws on these shapes (convertPopulateQueryParams).
+  it.each([
+    ['a dynamic zone with a populate list', { blocks: { populate: ['author'] } }],
+    ['a dynamic zone with fields', { blocks: { fields: ['title'] } }],
+    ['an "on" fragment on a relation', { tags: { on: { 'shared.hero': { populate: '*' } } } }],
+  ])('rejects %s', (_label, populate) => {
+    expect(schema.safeParse(populate).success).toBe(false);
   });
 
   it('rejects scalar attribute names', () => {

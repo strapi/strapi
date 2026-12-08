@@ -170,7 +170,6 @@ const makeMinimalGlobalStrapi = (dbOverrides?: Record<string, unknown>): Core.St
     apis: {},
     admin: { services: {} },
     getModel: jest.fn(() => ({})),
-    config: { get: jest.fn((_path: string, defaultValue?: unknown) => defaultValue) },
     contentTypes: {},
     db: dbOverrides?.db ?? {
       transaction: jest.fn(async (cb: () => Promise<unknown>) => cb()),
@@ -262,6 +261,7 @@ jest.mock('@strapi/utils', () => {
       },
     },
     contentTypes: {
+      ...actual.contentTypes,
       hasDraftAndPublish: jest.fn(() => false),
       // Mirror the real isWritableAttribute: exclude id, documentId, and attrs with writable: false
       isWritableAttribute: jest.fn(
