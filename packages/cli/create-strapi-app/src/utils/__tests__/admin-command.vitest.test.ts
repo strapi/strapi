@@ -314,20 +314,36 @@ describe('getCreateAdminCommandTemplate', () => {
     }
   );
 
-  // PowerShell keeps every character between single quotes, and a `'` is written twice. The
-  // command takes the email and first name, so it works without a terminal.
+  // PowerShell keeps every character between single quotes, and a quote is written twice. The
+  // command takes the email and first name, so it works without a terminal. Windows PowerShell
+  // 5.1 encodes what it pipes to a program with `$OutputEncoding`, which is US-ASCII by default,
+  // so the command first sets it to UTF-8 without a byte order mark.
   it.each([
     [
       undefined,
-      "'<password>' | npx --no strapi admin:create-user --firstname '<first name>' --email '<email>' --password-stdin",
+      "$OutputEncoding = [System.Text.UTF8Encoding]::new($false); '<password>' | npx --no strapi admin:create-user --firstname '<first name>' --email '<email>' --password-stdin",
     ],
     [
       { email: "o'neil@example.com", firstname: 'Kai' },
-      "'<password>' | npx --no strapi admin:create-user --firstname 'Kai' --email 'o''neil@example.com' --password-stdin",
+      "$OutputEncoding = [System.Text.UTF8Encoding]::new($false); '<password>' | npx --no strapi admin:create-user --firstname 'Kai' --email 'o''neil@example.com' --password-stdin",
     ],
   ])('quotes the values for PowerShell on Windows (%o)', (admin, expected) => {
     expect(getCreateAdminCommandTemplate('npm', admin, 'win32')).toBe(expected);
   });
+
+  // PowerShell also reads U+2018, U+2019, U+201A and U+201B as single quotes.
+  it.each(['\u2018', '\u2019', '\u201A', '\u201B'])(
+    'writes the PowerShell quote %j twice on Windows',
+    (quote) => {
+      expect(
+        getCreateAdminCommandTemplate(
+          'npm',
+          { email: 'dev@example.com', firstname: `D${quote}Angelo` },
+          'win32'
+        )
+      ).toContain(`--firstname 'D${quote}${quote}Angelo'`);
+    }
+  );
 
   it.each([
     ['npm', 'linux'],

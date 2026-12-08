@@ -170,10 +170,18 @@ export const getCreateAdminArgs = (strapiBin: string, admin: AdminUser) => {
 export const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 /**
- * Quotes a value so PowerShell passes it as typed. Single quotes keep every character, and a `'`
- * inside the value is written twice.
+ * Quotes a value so PowerShell passes it as typed. Single quotes keep every character. PowerShell
+ * reads U+0027 and also U+2018, U+2019, U+201A and U+201B as single quotes, so each of them inside
+ * the value is written twice.
  */
-export const powerShellQuote = (value: string) => `'${value.replace(/'/g, `''`)}'`;
+export const powerShellQuote = (value: string) => `'${value.replace(/['\u2018-\u201B]/g, '$&$&')}'`;
+
+/**
+ * Windows PowerShell 5.1 encodes what it pipes to a program with `$OutputEncoding`, which is
+ * US-ASCII by default, so a non-ASCII password would reach `--password-stdin` changed. UTF-8
+ * without a byte order mark sends it as typed.
+ */
+const POWERSHELL_UTF8_PIPE = '$OutputEncoding = [System.Text.UTF8Encoding]::new($false);';
 
 /**
  * The command with no options. On a terminal, it asks for each value and hides the password, so
@@ -204,6 +212,7 @@ export const getCreateAdminCommandTemplate = (
 
   if (platform === 'win32') {
     return [
+      POWERSHELL_UTF8_PIPE,
       `${powerShellQuote('<password>')} |`,
       command,
       `--firstname ${powerShellQuote(firstname)}`,
