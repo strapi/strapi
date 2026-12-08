@@ -3,7 +3,8 @@ import * as z from 'zod/v4';
 
 import { createContentApiRoutesFactory } from '@strapi/utils';
 
-const ctUIDRegexp = /^((strapi|admin)::[\w-]+|(api|plugin)::[\w-]+\.[\w-]+)$/;
+import { CONTENT_TYPE_UID_REGEX } from '../controllers/validation/common';
+
 const componentUIDRegexp = /^[\w-]+\.[\w-]+$/;
 
 const baseAttributeSchema = z.object({
@@ -23,7 +24,7 @@ const mediaAttributeSchema = baseAttributeSchema.extend({
 const relationAttributeSchema = baseAttributeSchema.extend({
   type: z.literal('relation'),
   relation: z.string(),
-  target: z.string().regex(ctUIDRegexp),
+  target: z.string().regex(CONTENT_TYPE_UID_REGEX),
   targetAttribute: z.string().nullable(),
   autoPopulate: z.boolean().optional(),
   mappedBy: z.string().optional(),
@@ -97,7 +98,7 @@ const contentTypeSchemaBase = z.object({
 });
 
 const formattedContentTypeSchema = z.object({
-  uid: z.string().regex(ctUIDRegexp),
+  uid: z.string().regex(CONTENT_TYPE_UID_REGEX),
   plugin: z.string().optional(),
   apiID: z.string(),
   schema: contentTypeSchemaBase,
@@ -127,7 +128,8 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
       path: '/content-types',
       handler: 'content-types.getContentTypes',
       request: {
-        query: { kind: z.enum(['collectionType', 'singleType']) },
+        // Optional: without `kind`, the handler returns every content type
+        query: { kind: z.enum(['collectionType', 'singleType']).optional() },
       },
       response: z.object({ data: z.array(formattedContentTypeSchema) }),
     },
@@ -137,7 +139,8 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
       handler: 'content-types.getContentType',
       request: {
         params: {
-          uid: z.string().regex(ctUIDRegexp),
+          // No format check: the handler answers 404 for a uid it does not know, malformed or not
+          uid: z.string(),
         },
       },
       response: z.object({ data: formattedContentTypeSchema }),
@@ -154,7 +157,8 @@ const createRoutes = createContentApiRoutesFactory((): Core.RouterInput['routes'
       handler: 'components.getComponent',
       request: {
         params: {
-          uid: z.string().regex(componentUIDRegexp),
+          // No format check: the handler answers 404 for a uid it does not know, malformed or not
+          uid: z.string(),
         },
       },
       response: z.object({ data: formattedComponentSchema }),

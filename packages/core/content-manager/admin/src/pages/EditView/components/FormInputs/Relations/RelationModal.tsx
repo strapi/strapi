@@ -9,6 +9,7 @@ import {
   createContext,
   useForm,
   useQueryParams,
+  type StrapiAppContextValue,
 } from '@strapi/admin/strapi-admin';
 import {
   Box,
@@ -23,22 +24,25 @@ import {
 } from '@strapi/design-system';
 import { ArrowLeft, ArrowsOut, WarningCircle } from '@strapi/icons';
 import { generateNKeysBetween } from 'fractional-indexing';
+import { stringify } from 'qs';
 import { useIntl } from 'react-intl';
-import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { styled } from 'styled-components';
 
 import { COLLECTION_TYPES, SINGLE_TYPES } from '../../../../../constants/collections';
 import { PERMISSIONS } from '../../../../../constants/plugin';
-import { buildValidParams } from '../../../../../exports';
-import { DocumentRBAC } from '../../../../../features/DocumentRBAC';
+import { DocumentRBAC, useDocumentRBAC } from '../../../../../features/DocumentRBAC';
+import { I18nSharedFieldsLock } from '../../../../../features/I18nSharedFieldsLock';
 import { useDoc, useDocument, type UseDocument } from '../../../../../hooks/useDocument';
 import { type DocumentMeta } from '../../../../../hooks/useDocumentContext';
 import { useDocumentLayout } from '../../../../../hooks/useDocumentLayout';
 import { useLazyGetDocumentQuery } from '../../../../../services/documents';
+import { buildValidParams } from '../../../../../utils/api';
+import { isObject, setIn } from '../../../../../utils/objects';
 import { createYupSchema } from '../../../../../utils/validation';
 import { DocumentActionButton } from '../../../components/DocumentActions';
 import { DocumentStatus } from '../../DocumentStatus';
-import { FormLayout } from '../../FormLayout';
+import { FormLayout, type FormLayoutProps } from '../../FormLayout';
 import { ComponentProvider } from '../ComponentContext';
 
 import type { RelationOpenMode } from '../../../../../../../shared/contracts/content-types';
@@ -58,11 +62,26 @@ const StyledModalContent = styled(Modal.Content)`
   max-height: 100%;
 `;
 
-const getFullPageUrl = (currentDocumentMeta: DocumentMeta): string => {
+type PluginsQuery = Record<string, unknown> | undefined;
+
+/**
+ * The query of an edit view opened from a relation: the plugin params of the current page, so a
+ * plugin's own params follow the related document, with that document's own locale for i18n.
+ */
+const getRelationQueryString = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
+  const locale = currentDocumentMeta.params?.locale;
+  // Keys are plugin and param names, so only values need encoding
+  const query = stringify(
+    { plugins: { ...(isObject(plugins) ? plugins : {}), i18n: locale ? { locale } : undefined } },
+    { encodeValuesOnly: true }
+  );
+
+  return query ? `?${query}` : '';
+};
+
+const getFullPageUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery): string => {
   const isSingleType = currentDocumentMeta.collectionType === SINGLE_TYPES;
-  const queryParams = currentDocumentMeta.params?.locale
-    ? `?plugins[i18n][locale]=${currentDocumentMeta.params.locale}`
-    : '';
+  const queryParams = getRelationQueryString(currentDocumentMeta, plugins);
 
   return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}${isSingleType ? '' : '/' + currentDocumentMeta.documentId}${queryParams}`;
 };
@@ -70,6 +89,27 @@ const getFullPageUrl = (currentDocumentMeta: DocumentMeta): string => {
 /* -------------------------------------------------------------------------------------------------
  * RelationModalRenderer
  * -----------------------------------------------------------------------------------------------*/
+
+/**
+ * A local "connect" edit waiting to be applied to a document that isn't the modal's current one.
+ * Needed because every level of a nested relation-on-the-fly chain (root document aside) shares
+ * one Form instance whose values get wholesale-replaced by fresh initialValues on every
+ * `documentHistory` navigation — writing the field directly while a different level is current
+ * would land on the wrong document and then immediately be discarded. Instead the patch is stashed
+ * here, keyed by the target document, and merged back into that document's initialValues once it
+ * becomes current again (see `RelationModal`'s `initialValues` below).
+ */
+interface PendingConnectPatch {
+  fieldToConnect: string;
+  relationValue: AnyData;
+  componentUIDPath?: string;
+  componentUID?: string;
+}
+
+const getDocumentHistoryKey = (meta: Pick<DocumentMeta, 'model' | 'documentId'>) =>
+  `${meta.model}::${meta.documentId}`;
+
+const EMPTY_PENDING_CONNECTS: PendingConnectPatch[] = [];
 
 interface State {
   documentHistory: DocumentMeta[];
@@ -84,6 +124,10 @@ interface State {
   fieldToConnect?: string;
   fieldToConnectUID?: string;
   getParentFormValues?: () => AnyData;
+  // Sets a field directly on the parent's own (live, unsaved) form state, so connecting a
+  // newly-created relation doesn't require persisting the whole parent document to the server.
+  setParentFormValue?: (path: string, value: unknown) => void;
+  pendingConnects: Record<string, PendingConnectPatch[]>;
 }
 
 type Action =
@@ -95,6 +139,7 @@ type Action =
         fieldToConnect?: string;
         fieldToConnectUID?: string;
         getParentFormValues?: () => AnyData;
+        setParentFormValue?: (path: string, value: unknown) => void;
       };
     }
   | {
@@ -109,9 +154,9 @@ type Action =
       payload: {
         document: DocumentMeta;
         shouldBypassConfirmation: boolean;
-        fieldToConnect?: string;
-        fieldToConnectUID?: string;
-        getParentFormValues?: () => AnyData;
+        // Present when the document being connected belongs to a NESTED parent (one still further
+        // up `documentHistory`, not the root document) — see `pendingConnects` on `State`.
+        connectPatch?: PendingConnectPatch;
       };
     }
   | {
@@ -124,6 +169,10 @@ type Action =
   | {
       type: 'SET_HAS_UNSAVED_CHANGES';
       payload: { hasUnsavedChanges: boolean };
+    }
+  | {
+      type: 'CLEAR_PENDING_CONNECTS';
+      payload: { documentMeta: Pick<DocumentMeta, 'model' | 'documentId'> };
     };
 
 function reducer(state: State, action: Action): State {
@@ -136,6 +185,7 @@ function reducer(state: State, action: Action): State {
           fieldToConnect: action.payload.fieldToConnect,
           fieldToConnectUID: action.payload.fieldToConnectUID,
           getParentFormValues: action.payload.getParentFormValues,
+          setParentFormValue: action.payload.setParentFormValue,
         };
       }
 
@@ -155,6 +205,9 @@ function reducer(state: State, action: Action): State {
         getParentFormValues: hasToResetDocumentHistory
           ? undefined
           : action.payload.getParentFormValues,
+        setParentFormValue: hasToResetDocumentHistory
+          ? undefined
+          : action.payload.setParentFormValue,
       };
     case 'GO_BACK':
       if (state.hasUnsavedChanges && !action.payload.shouldBypassConfirmation) {
@@ -177,8 +230,25 @@ function reducer(state: State, action: Action): State {
         hasUnsavedChanges: false,
         isModalOpen: false,
         confirmDialogIntent: null,
+        pendingConnects: {},
       };
-    case 'GO_TO_CREATED_RELATION':
+    case 'GO_TO_CREATED_RELATION': {
+      // Anything beyond the second-to-last history entry is a nested parent still open further up
+      // the stack — the root document (outside documentHistory entirely) is handled directly via
+      // setParentFormValue instead, since its Form never gets replaced by modal navigation.
+      const nestedParentMeta =
+        state.documentHistory.length >= 2 ? state.documentHistory.at(-2) : undefined;
+      const pendingConnects =
+        nestedParentMeta && action.payload.connectPatch
+          ? {
+              ...state.pendingConnects,
+              [getDocumentHistoryKey(nestedParentMeta)]: [
+                ...(state.pendingConnects[getDocumentHistoryKey(nestedParentMeta)] ?? []),
+                action.payload.connectPatch,
+              ],
+            }
+          : state.pendingConnects;
+
       return {
         ...state,
         // Reset document history if the last item has documentId undefined
@@ -190,7 +260,10 @@ function reducer(state: State, action: Action): State {
         fieldToConnect: undefined,
         fieldToConnectUID: undefined,
         getParentFormValues: undefined,
+        setParentFormValue: undefined,
+        pendingConnects,
       };
+    }
     case 'CANCEL_CONFIRM_DIALOG':
       return {
         ...state,
@@ -210,16 +283,43 @@ function reducer(state: State, action: Action): State {
         fieldToConnect: undefined,
         fieldToConnectUID: undefined,
         getParentFormValues: undefined,
+        setParentFormValue: undefined,
+        pendingConnects: {},
       };
     case 'SET_HAS_UNSAVED_CHANGES':
       return {
         ...state,
         hasUnsavedChanges: action.payload.hasUnsavedChanges,
       };
+    case 'CLEAR_PENDING_CONNECTS': {
+      const key = getDocumentHistoryKey(action.payload.documentMeta);
+
+      if (!(key in state.pendingConnects)) {
+        return state;
+      }
+
+      const pendingConnects = { ...state.pendingConnects };
+      delete pendingConnects[key];
+
+      return { ...state, pendingConnects };
+    }
     default:
       return state;
   }
 }
+
+/**
+ * Whether any relation-on-the-fly modal is currently open, anywhere on the page.
+ *
+ * The modal's React context (`RelationModalProvider`, below) only reaches the modal's own subtree
+ * (the relation field that renders it), so components mounted outside that subtree — like the
+ * background entry's save/publish buttons in the side panel — can't read `state.isModalOpen` from
+ * context. This module-level counter is the cross-tree signal those components use instead, so
+ * they can tell a relation modal is open and suppress their own keyboard shortcuts while it is.
+ */
+let openRelationModalCount = 0;
+
+const isAnyRelationModalOpen = () => openRelationModalCount > 0;
 
 interface RelationModalContextValue {
   state: State;
@@ -268,6 +368,7 @@ const RootRelationRenderer = (props: RelationModalRendererProps) => {
     isModalOpen: false,
     hasUnsavedChanges: false,
     fieldToConnect: undefined,
+    pendingConnects: {},
   });
 
   const rootDocument = useDoc();
@@ -291,6 +392,20 @@ const RootRelationRenderer = (props: RelationModalRendererProps) => {
   // TODO: check if we can remove the single type check
   const isSingleType = currentDocumentMeta.collectionType === SINGLE_TYPES;
   const isCreating = !currentDocumentMeta.documentId && !isSingleType;
+
+  const { isModalOpen } = state;
+  React.useEffect(() => {
+    if (!isModalOpen) {
+      return;
+    }
+
+    openRelationModalCount += 1;
+
+    return () => {
+      openRelationModalCount -= 1;
+    };
+  }, [isModalOpen]);
+
   /**
    * There is no parent relation, so the relation modal doesn't exist. Create it and set up all the
    * pieces that will be used by potential child relations: the context, header, form, and footer.
@@ -341,12 +456,45 @@ const RelationModalRenderer = (props: RelationModalRendererProps) => {
 /* -------------------------------------------------------------------------------------------------
  * RelationModal
  * -----------------------------------------------------------------------------------------------*/
-const generateCreateUrl = (currentDocumentMeta: DocumentMeta) => {
-  return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${
-    currentDocumentMeta.params?.locale
-      ? `?plugins[i18n][locale]=${currentDocumentMeta.params.locale}`
-      : ''
-  }`;
+/**
+ * Whether two metas point to the same document, locale and status. Compared by identity, not by
+ * URL: the page URL and a rebuilt one can differ in param order and encoding. No status means the
+ * draft, as the API serves it: the page's Published tab is not the draft the modal shows.
+ */
+const isSameDocument = (a: DocumentMeta, b: DocumentMeta) =>
+  a.model === b.model &&
+  a.documentId === b.documentId &&
+  (a.params?.locale ?? null) === (b.params?.locale ?? null) &&
+  (a.params?.status ?? 'draft') === (b.params?.status ?? 'draft');
+
+const generateCreateUrl = (currentDocumentMeta: DocumentMeta, plugins: PluginsQuery) => {
+  return `/content-manager/${currentDocumentMeta.collectionType}/${currentDocumentMeta.model}/create${getRelationQueryString(currentDocumentMeta, plugins)}`;
+};
+
+/**
+ * Where "Go to entry" leads from the modal: the edit view of the document, or null when the page
+ * already shows it, where closing the modal is enough.
+ */
+const getGoToEntryUrl = ({
+  currentDocumentMeta,
+  rootDocumentMeta,
+  isCreating,
+  plugins,
+}: {
+  currentDocumentMeta: DocumentMeta;
+  rootDocumentMeta: DocumentMeta;
+  isCreating: boolean;
+  plugins: PluginsQuery;
+}) => {
+  if (isCreating) {
+    return generateCreateUrl(currentDocumentMeta, plugins);
+  }
+
+  if (isSameDocument(currentDocumentMeta, rootDocumentMeta)) {
+    return null;
+  }
+
+  return getFullPageUrl(currentDocumentMeta, plugins);
 };
 
 /**
@@ -425,6 +573,7 @@ const prefillParentRelation = ({
 const RelationModal = ({ children }: { children: React.ReactNode }) => {
   const { formatMessage } = useIntl();
   const navigate = useNavigate();
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const state = useRelationModal('RelationModalForm', (state) => state.state);
   const dispatch = useRelationModal('RelationModalForm', (state) => state.dispatch);
   const currentDocumentMeta = useRelationModal(
@@ -438,13 +587,47 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
   const parentDocument = useDocument(parentDocumentMeta, {
     skip: !isCreating || !state.fieldToConnect,
   });
-  const initialValues = prefillParentRelation({
-    initialValues: currentDocument.getInitialFormValues(isCreating),
-    fieldToConnect: isCreating ? state.fieldToConnect : undefined,
-    childSchema: currentDocument.schema,
-    parentDocument: parentDocument.document,
-    parentModel: parentDocumentMeta.model,
-  });
+
+  const pendingConnectsForCurrent =
+    useRelationModal(
+      'RelationModalForm',
+      (state) => state.state.pendingConnects[getDocumentHistoryKey(currentDocumentMeta)],
+      false
+    ) ?? EMPTY_PENDING_CONNECTS;
+
+  // Re-apply any local "connect" edits recorded for this document while a nested child was open,
+  // since navigating here just replaced the Form's values with a fresh, patch-less snapshot.
+  const initialValues = React.useMemo(() => {
+    const baseInitialValues = prefillParentRelation({
+      initialValues: currentDocument.getInitialFormValues(isCreating),
+      fieldToConnect: isCreating ? state.fieldToConnect : undefined,
+      childSchema: currentDocument.schema,
+      parentDocument: parentDocument.document,
+      parentModel: parentDocumentMeta.model,
+    });
+
+    // The document (and its default values) may still be loading, e.g. right after navigating
+    // back to a document that now has a real documentId. Let the loading guard below handle it
+    // instead of trying to patch a value that doesn't exist yet.
+    if (!baseInitialValues) {
+      return baseInitialValues;
+    }
+
+    return pendingConnectsForCurrent.reduce((values, patch) => {
+      const withRelation = setIn(values, patch.fieldToConnect, patch.relationValue);
+
+      return patch.componentUIDPath && patch.componentUID !== undefined
+        ? setIn(withRelation, patch.componentUIDPath, patch.componentUID)
+        : withRelation;
+    }, baseInitialValues);
+  }, [
+    currentDocument,
+    isCreating,
+    state.fieldToConnect,
+    parentDocument.document,
+    parentDocumentMeta.model,
+    pendingConnectsForCurrent,
+  ]);
 
   /*
    * We must wrap the modal window with Component Provider with reset values
@@ -484,7 +667,7 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
                 >
                   <ArrowLeft />
                 </IconButton>
-                <Typography tag="span" fontWeight={600}>
+                <Modal.Title fontWeight={600}>
                   {isCreating
                     ? formatMessage({
                         id: 'content-manager.relation.create',
@@ -494,19 +677,28 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
                         id: 'content-manager.components.RelationInputModal.modal-title',
                         defaultMessage: 'Edit a relation',
                       })}
-                </Typography>
+                </Modal.Title>
               </Flex>
               <IconButton
                 onClick={() => {
+                  const goToEntryUrl = getGoToEntryUrl({
+                    currentDocumentMeta,
+                    rootDocumentMeta,
+                    isCreating,
+                    plugins: query.plugins,
+                  });
+
+                  if (goToEntryUrl === null) {
+                    // The page already shows this document: close the modal as its close button does
+                    dispatch({ type: 'CLOSE_MODAL', payload: { shouldBypassConfirmation: false } });
+                    return;
+                  }
+
                   dispatch({
                     type: 'GO_FULL_PAGE',
                   });
                   if (!state.hasUnsavedChanges) {
-                    if (isCreating) {
-                      navigate(generateCreateUrl(currentDocumentMeta));
-                    } else {
-                      navigate(getFullPageUrl(currentDocumentMeta));
-                    }
+                    navigate(goToEntryUrl);
                   }
                 }}
                 variant="tertiary"
@@ -551,7 +743,7 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
  */
 const RelationModalBody = () => {
   const navigate = useNavigate();
-  const { pathname, search } = useLocation();
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const { formatMessage } = useIntl();
 
   const [triggerRefetchDocument] = useLazyGetDocumentQuery();
@@ -594,18 +786,17 @@ const RelationModalBody = () => {
   };
 
   const handleRedirection = () => {
-    const editViewUrl = `${pathname}${search}`;
-    const fullPageUrl = getFullPageUrl(currentDocumentMeta);
-    const isRootDocumentUrl = editViewUrl.includes(fullPageUrl);
+    const goToEntryUrl = getGoToEntryUrl({
+      currentDocumentMeta,
+      rootDocumentMeta,
+      isCreating,
+      plugins: query.plugins,
+    });
 
-    if (isRootDocumentUrl) {
+    if (goToEntryUrl === null) {
       handleCloseModal(true);
     } else {
-      if (isCreating) {
-        navigate(generateCreateUrl(currentDocumentMeta));
-      } else {
-        navigate(fullPageUrl);
-      }
+      navigate(goToEntryUrl);
     }
   };
 
@@ -628,6 +819,7 @@ const RelationModalBody = () => {
           fieldToConnect: state.fieldToConnect,
           fieldToConnectUID: state.fieldToConnectUID,
           getParentFormValues: state.getParentFormValues,
+          setParentFormValue: state.setParentFormValue,
         },
       });
     }
@@ -663,7 +855,8 @@ const RelationModalTrigger = ({
   const dispatch = useRelationModal('ModalTrigger', (state) => state.dispatch);
   const relationOpenMode = useRelationModal('ModalTrigger', (state) => state.relationOpenMode);
 
-  const fullPageUrl = getFullPageUrl(relation);
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
+  const fullPageUrl = getFullPageUrl(relation, query.plugins);
 
   if (relationOpenMode === 'newTab') {
     return (
@@ -800,6 +993,59 @@ const RelationModalForm = () => {
 
   return (
     <DocumentRBAC permissions={permissions} model={currentDocumentMeta.model}>
+      {/* The edit view's unlock applies to its own entry, never to a related one. */}
+      <I18nSharedFieldsLock>
+        <RelationModalFormBody
+          currentDocument={currentDocument}
+          documentTitle={documentTitle}
+          hasDraftAndPublished={hasDraftAndPublished}
+          layout={documentLayoutResponse.edit.layout}
+          plugins={plugins}
+          props={props}
+        />
+      </I18nSharedFieldsLock>
+    </DocumentRBAC>
+  );
+};
+
+interface RelationModalFormBodyProps {
+  currentDocument: ReturnType<UseDocument>;
+  documentTitle: string;
+  hasDraftAndPublished: boolean;
+  layout: FormLayoutProps['layout'];
+  plugins: StrapiAppContextValue['plugins'];
+  props: DocumentActionProps;
+}
+
+/**
+ * Rendered as the child of `DocumentRBAC` so it can wait on `useDocumentRBAC`'s `isLoading`
+ * before showing the document actions and form — otherwise fields briefly render as
+ * not-allowed while permissions are still resolving.
+ */
+const RelationModalFormBody = ({
+  currentDocument,
+  documentTitle,
+  hasDraftAndPublished,
+  layout,
+  plugins,
+  props,
+}: RelationModalFormBodyProps) => {
+  const { formatMessage } = useIntl();
+  const isLoadingActionsRBAC = useDocumentRBAC('RelationModalFormBody', (state) => state.isLoading);
+
+  if (isLoadingActionsRBAC) {
+    return (
+      <Loader small>
+        {formatMessage({
+          id: 'content-manager.ListViewTable.relation-loading',
+          defaultMessage: 'Relations are loading',
+        })}
+      </Loader>
+    );
+  }
+
+  return (
+    <>
       <Flex alignItems="flex-start" direction="column" gap={2}>
         <Flex width="100%" justifyContent="space-between" gap={2}>
           <Typography tag="h2" variant="alpha">
@@ -858,14 +1104,10 @@ const RelationModalForm = () => {
 
       <Flex flex={1} overflow="auto" alignItems="stretch" paddingTop={7}>
         <Box overflow="auto" flex={1}>
-          <FormLayout
-            layout={documentLayoutResponse.edit.layout}
-            document={currentDocument}
-            hasBackground={false}
-          />
+          <FormLayout layout={layout} document={currentDocument} hasBackground={false} />
         </Box>
       </Flex>
-    </DocumentRBAC>
+    </>
   );
 };
 
@@ -873,8 +1115,12 @@ export {
   reducer,
   RelationModalRenderer,
   useRelationModal,
+  isAnyRelationModalOpen,
   getFullPageUrl,
   generateCreateUrl,
+  getGoToEntryUrl,
+  isSameDocument,
   prefillParentRelation,
+  RelationModalFormBody,
 };
-export type { State, Action, RelationOpenMode };
+export type { State, Action, RelationOpenMode, PendingConnectPatch, RelationModalFormBodyProps };

@@ -1,6 +1,6 @@
 {
   "name": "@strapi/admin-test-utils",
-  "version": "5.54.0",
+  "version": "5.65.0",
   "private": true,
   "description": "Test utilities for the Strapi administration panel",
   "license": "MIT",
@@ -78,21 +78,22 @@
   },
   "dependencies": {
     "@juggle/resize-observer": "3.4.0",
-    "@testing-library/react": "16.3.2",
+    "@testing-library/react": "16.3.3",
     "jest-styled-components": "7.1.1",
     "react-query": "3.39.3",
     "whatwg-fetch": "3.6.2"
   },
   "devDependencies": {
     "@reduxjs/toolkit": "1.9.7",
-    "@testing-library/dom": "10.4.1",
+    "@strapi/types": "5.65.0",
+    "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
-    "eslint-config-custom": "5.54.0",
+    "eslint-config-custom": "5.65.0",
     "jest-environment-jsdom": "29.6.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "styled-components": "6.4.1",
-    "tsconfig": "5.54.0"
+    "tsconfig": "5.65.0"
   },
   "peerDependencies": {
     "@reduxjs/toolkit": "^1.9.7",
@@ -101,6 +102,6 @@
     "styled-components": "^6.0.0"
   },
   "engines": {
-    "node": ">=20.0.0 <=26.x.x"
+    "node": ">=22.0.0 <=26.x.x"
   }
 }

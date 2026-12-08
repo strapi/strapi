@@ -1,8 +1,10 @@
 import type { Context } from 'koa';
 
 import { strings, errors } from '@strapi/utils';
-import { trim, has } from 'lodash/fp';
+import { has } from 'lodash';
+
 import { getService } from '../utils';
+import { parseRouteId } from '../utils/route-id';
 import {
   validateApiTokenCreationInput,
   validateApiTokenUpdateInput,
@@ -17,13 +19,20 @@ export default {
   // Create
   // -------------------------------------------------------------------------
   async create(ctx: Context) {
-    const { body } = ctx.request as Create.Request;
     const apiTokenService = getService('api-token-content-api');
+    const { data: body, save } = await getService('form-extensions').internal_prepare(
+      'content-api-token',
+      {
+        body: (ctx.request as Create.Request).body,
+        user: ctx.state.user,
+        ability: ctx.state.userAbility,
+      }
+    );
 
     const attributes = {
       kind: 'content-api' as const,
-      name: trim(body.name),
-      description: trim(body.description),
+      name: String(body.name ?? '').trim(),
+      description: String(body.description ?? '').trim(),
       type: body.type,
       permissions: body.permissions,
       lifespan: body.lifespan,
@@ -36,7 +45,10 @@ export default {
       throw new ApplicationError('Name already taken');
     }
 
-    const apiToken = await apiTokenService.create(attributes, ctx.state.user);
+    const apiToken = await save(
+      () => apiTokenService.create(attributes, ctx.state.user),
+      (created) => apiTokenService.revoke(created.id)
+    );
     ctx.created({ data: apiToken } satisfies Create.Response);
   },
 
@@ -73,7 +85,17 @@ export default {
   async revoke(ctx: Context) {
     const { id } = ctx.params as Revoke.Params;
     const apiTokenService = getService('api-token-content-api');
+
+    // Only content-api tokens (and legacy tokens without a kind) can be revoked here.
+    const token = await apiTokenService.getById(id);
+    if (!token) {
+      return ctx.notFound('API Token not found');
+    }
+
     const apiToken = await apiTokenService.revoke(id);
+    if (!apiToken) {
+      return ctx.notFound('API Token not found');
+    }
 
     ctx.deleted({ data: apiToken } satisfies Revoke.Response);
   },
@@ -98,33 +120,41 @@ export default {
   // Update
   // -------------------------------------------------------------------------
   async update(ctx: Context) {
-    const { body } = ctx.request as Update.Request;
-    const { id } = ctx.params as Update.Params;
+    const id = parseRouteId((ctx.params as Update.Params).id);
     const apiTokenService = getService('api-token-content-api');
 
-    const mutableBody = body as Record<string, unknown>;
-    if (has('name', mutableBody)) {
-      mutableBody.name = trim(body.name ?? '');
+    if (id === null || !(await apiTokenService.getById(id))) {
+      return ctx.notFound('API Token not found');
     }
-    if (has('description', mutableBody) || mutableBody.description === null) {
-      mutableBody.description = trim(body.description ?? '');
+
+    const { data: body, save } = await getService('form-extensions').internal_prepare(
+      'content-api-token',
+      {
+        body: (ctx.request as Update.Request).body,
+        user: ctx.state.user,
+        ability: ctx.state.userAbility,
+        entityId: id,
+      }
+    );
+
+    const mutableBody = body as Record<string, unknown>;
+    if (has(mutableBody, 'name')) {
+      mutableBody.name = String(body.name ?? '').trim();
+    }
+    if (has(mutableBody, 'description') || mutableBody.description === null) {
+      mutableBody.description = String(body.description ?? '').trim();
     }
 
     await validateApiTokenUpdateInput(body);
 
-    const existingToken = await apiTokenService.getById(id);
-    if (!existingToken) {
-      return ctx.notFound('API Token not found');
-    }
-
-    if (has('name', body)) {
+    if (has(body, 'name')) {
       const nameAlreadyTaken = await apiTokenService.getByName(body.name!);
       if (nameAlreadyTaken !== null && !strings.isEqual(nameAlreadyTaken.id, id)) {
         throw new ApplicationError('Name already taken');
       }
     }
 
-    const apiToken = await apiTokenService.update(id, body);
+    const apiToken = await save(() => apiTokenService.update(id, body));
     ctx.send({ data: apiToken } satisfies Update.Response);
   },
 };

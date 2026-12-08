@@ -3,6 +3,7 @@ import get from 'lodash/get';
 import { useIntl } from 'react-intl';
 
 import { getAvailableConditionFields } from '../utils/conditions';
+import { getTrad } from '../utils/getTrad';
 
 import { GenericInput } from './GenericInputs';
 
@@ -51,7 +52,7 @@ type TabFormProps = {
   onChange: TabFormChangeHandler;
 };
 
-/* eslint-disable react/no-array-index-key */
+/* oxlint-disable react/no-array-index-key */
 export const TabForm = ({
   form,
   formErrors,
@@ -143,9 +144,7 @@ export const TabForm = ({
                 // Special handling for 'condition-form'
                 if (input.type === 'condition-form') {
                   const currentCondition = get(modifiedData, input.name) as
-                    | AttributeConditions
-                    | null
-                    | undefined;
+                    AttributeConditions | null | undefined;
 
                   // Get all attributes from the content type schema
                   const contentTypeAttributes =
@@ -163,7 +162,7 @@ export const TabForm = ({
                   );
 
                   const noFieldsMessage = formatMessage({
-                    id: 'form.attribute.condition.no-fields',
+                    id: getTrad('form.attribute.condition.no-fields'),
                     defaultMessage:
                       'No boolean or enumeration fields available to set conditions on.',
                   });
@@ -197,7 +196,7 @@ export const TabForm = ({
                               disabled={availableFields.length === 0}
                             >
                               {formatMessage({
-                                id: 'form.attribute.condition.apply',
+                                id: getTrad('form.attribute.condition.apply'),
                                 defaultMessage: 'Apply condition',
                               })}
                             </Button>

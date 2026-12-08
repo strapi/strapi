@@ -1,6 +1,7 @@
 import knex from 'knex';
 import { createEntityManager } from '../../entity-manager';
 import { createMetadata } from '../../metadata';
+import { createScopeRegistry } from '../scopes';
 
 const TEST_UID = 'api::test.test';
 const RELATED_UID = 'api::related.related';
@@ -52,8 +53,10 @@ const makeDb = () => {
   const metadata = createMetadata(models as any);
 
   const db = {
+    config: { settings: {} },
     connection,
     metadata,
+    unstable_scopes: createScopeRegistry(),
     getConnection: (table?: string) => (table ? connection(table) : connection),
     dialect: {
       client: 'sqlite',
@@ -178,6 +181,26 @@ describe('relation subquery path (deleteMany / updateMany)', () => {
       },
       1,
       { updated: ['UPDATED PUBLISHED'], untouched: ['Samuel UMTITI', 'Lucas HERNANDEZ'] },
+    ],
+    [
+      '_q + relation where',
+      {
+        _q: 'LLORIS',
+        where: { related: { title: 'Category A' } },
+        data: { name: 'UPDATED Q' },
+      },
+      1,
+      { updated: ['UPDATED Q'], untouched: ['Samuel UMTITI', 'Lucas HERNANDEZ'] },
+    ],
+    [
+      'filters + relation where',
+      {
+        where: { related: { title: 'Category A' } },
+        filters: { name: 'Hugo LLORIS' },
+        data: { name: 'UPDATED FILTER' },
+      },
+      1,
+      { updated: ['UPDATED FILTER'], untouched: ['Samuel UMTITI', 'Lucas HERNANDEZ'] },
     ],
   ])('updateMany: %s', async (_label, params, expectedUpdated, { updated, untouched }) => {
     const { db, connection } = makeDb();

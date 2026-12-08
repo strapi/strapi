@@ -1,9 +1,13 @@
-/* eslint-disable no-continue */
-import { keyBy, omit } from 'lodash/fp';
+import { chunk, keyBy, omit } from 'lodash';
 
 import type { Data, UID, Schema } from '@strapi/types';
 
 import type { JoinTable } from '@strapi/database';
+
+import type { DatabaseTransaction } from './self-referential-relations';
+
+// Stays under the bound parameter limit of every supported database
+const ID_CHUNK_SIZE = 500;
 
 interface LoadContext {
   oldVersions: { id: Data.ID; locale: string }[];
@@ -17,14 +21,16 @@ interface RelationUpdate {
 
 interface RelationFilterOptions {
   /**
-   * Function to determine if a relation should be propagated to new document versions
+   * Function returning which relations should be propagated to new document versions
    * This replaces the hardcoded component-specific logic
+   *
+   * It receives all the relations of a join table at once, so it can batch its lookups
    */
-  shouldPropagateRelation?: (
-    relation: Record<string, any>,
+  filterRelationsToPropagate?: (
+    relations: Record<string, any>[],
     model: Schema.Component | Schema.ContentType,
     trx: any
-  ) => Promise<boolean>;
+  ) => Promise<Record<string, any>[]>;
 }
 
 /**
@@ -125,16 +131,9 @@ const load = async (
             .whereIn(targetColumnName, ids)
             .transacting(trx);
 
-          let versionRelations = newVersionsRelations;
-          if (options.shouldPropagateRelation) {
-            const relationsToPropagate = [];
-            for (const relation of newVersionsRelations) {
-              if (await options.shouldPropagateRelation(relation, model, trx)) {
-                relationsToPropagate.push(relation);
-              }
-            }
-            versionRelations = relationsToPropagate;
-          }
+          const versionRelations = options.filterRelationsToPropagate
+            ? await options.filterRelationsToPropagate(newVersionsRelations, model, trx)
+            : newVersionsRelations;
 
           if (versionRelations.length > 0) {
             // when publishing a draft that doesn't have a published version yet,
@@ -148,7 +147,7 @@ const load = async (
 
                 return !matchingOldVersion;
               })
-              .map(omit(strapi.db.metadata.identifiers.ID_COLUMN));
+              .map((value) => omit(value, strapi.db.metadata.identifiers.ID_COLUMN));
 
             updates.push({ joinTable, relations: discardToAdd });
           }
@@ -158,6 +157,36 @@ const load = async (
   });
 
   return updates;
+};
+
+/**
+ * Returns the ids of the link sources that still exist, or null when the source table is unknown.
+ *
+ * A link loaded before the old entries were deleted can lose its source: a component of an old
+ * entry is deleted with it (the new entry gets its own copy). Re-inserting that link would fail
+ * on its foreign key.
+ */
+const getExistingSourceIds = async (
+  trx: DatabaseTransaction,
+  joinTable: JoinTable,
+  relations: Record<string, any>[]
+): Promise<Set<string> | null> => {
+  const { referencedTable, referencedColumn, name: sourceColumn } = joinTable.joinColumn;
+
+  if (!referencedTable) {
+    return null;
+  }
+
+  const sourceIds = [...new Set(relations.map((relation) => relation[sourceColumn]))];
+  const existingIds = new Set<string>();
+
+  for (const ids of chunk(sourceIds, ID_CHUNK_SIZE)) {
+    const rows = await trx(referencedTable).select(referencedColumn).whereIn(referencedColumn, ids);
+
+    rows.forEach((row: Record<string, unknown>) => existingIds.add(String(row[referencedColumn])));
+  }
+
+  return existingIds;
 };
 
 /**
@@ -181,7 +210,7 @@ const sync = async (
    *
    * Will be used to update the relation target ids
    */
-  const newEntryByLocale = keyBy('locale', newEntries);
+  const newEntryByLocale = keyBy(newEntries, 'locale');
   const oldEntriesMap = oldEntries.reduce(
     (acc, entry) => {
       const newEntry = newEntryByLocale[entry.locale];
@@ -198,10 +227,22 @@ const sync = async (
       // Update old ids with the new ones
       const column = joinTable.inverseJoinColumn.name;
 
-      const newRelations = relations.map((relation) => {
-        const newId = oldEntriesMap[relation[column]];
-        return { ...relation, [column]: newId };
-      });
+      const existingSourceIds = await getExistingSourceIds(trx, joinTable, relations);
+
+      const newRelations = relations
+        .filter(
+          (relation) =>
+            existingSourceIds === null ||
+            existingSourceIds.has(String(relation[joinTable.joinColumn.name]))
+        )
+        .map((relation) => {
+          const newId = oldEntriesMap[relation[column]];
+          return { ...relation, [column]: newId };
+        });
+
+      if (newRelations.length === 0) {
+        continue;
+      }
 
       const batchSize = strapi.db.dialect.getBatchInsertSize();
       await trx.batchInsert(joinTable.name, newRelations, batchSize);

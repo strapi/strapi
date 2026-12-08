@@ -1,3 +1,6 @@
+// Must stay first: it patches yup's `.email()` before any module builds a schema.
+import './utils/yupEmail';
+
 /**
  * DO NOT REMOVE. This export is what's used to render the admin panel at all.
  * Without it === no admin panel.
@@ -15,6 +18,7 @@ export * from './components/Context';
 export * from './components/DescriptionComponentRenderer';
 export * from './components/Filters';
 export * from './components/Form';
+export * from './components/UnsavedChangesModal';
 export * from './components/FormInputs/Renderer';
 export * from './components/PageHelpers';
 export { LazyOutlet, type LazyOutletProps } from './components/LazyOutlet';
@@ -25,6 +29,17 @@ export * from './components/Table';
 export * from './components/ContentBox';
 export * from './components/SubNav';
 export * from './components/GradientBadge';
+export { SettingsListToolbarSelect as unstable_SettingsListToolbarSelect } from './components/SettingsListToolbarFilters';
+export {
+  MainNavMenu as unstable_MainNavMenu,
+  type MainNavMenuProps as unstable_MainNavMenuProps,
+} from './components/MainNav/NavMenus';
+export {
+  MainNavTint as unstable_MainNavTint,
+  type MainNavTintProps as unstable_MainNavTintProps,
+} from './components/MainNav/MainNav';
+/** @internal */
+export { SettingsListToolbarFilters } from './components/SettingsListToolbarFilters';
 
 /** @internal */
 export { tours } from './components/GuidedTour/Tours';
@@ -52,7 +67,7 @@ export {
   NotificationsProvider,
 } from './features/Notifications';
 export { useAppInfo, type AppInfoContextValue } from './features/AppInfo';
-export { type Permission, useAuth, type AuthContextValue } from './features/Auth';
+export { type Permission, getAdminUserId, useAuth, type AuthContextValue } from './features/Auth';
 export { useHistory } from './features/BackButton';
 
 /**
@@ -78,6 +93,8 @@ export {
   useScopedPersistentState,
   usePersistentStateScope,
 } from './hooks/usePersistentState';
+/** @internal */
+export { useSettingsListPluginParams } from './hooks/useSettingsListExtensions';
 export { useAdminUsers } from './services/users';
 export { useGetCountDocumentsQuery } from './services/homepage';
 
@@ -89,6 +106,20 @@ export type { Store } from './core/store/configure';
 export type { Plugin, PluginConfig } from './core/apis/Plugin';
 export type { MenuItem, StrapiAppSetting, StrapiAppSettingLink } from './core/apis/router';
 export type {
+  InjectSettingsListColumnsArgs as unstable_InjectSettingsListColumnsArgs,
+  InjectSettingsListFiltersArgs as unstable_InjectSettingsListFiltersArgs,
+  InjectableSettingsListFilter as unstable_InjectableSettingsListFilter,
+  InjectableSettingsListHeader as unstable_InjectableSettingsListHeader,
+  InjectableSettingsListToolbarFilter as unstable_InjectableSettingsListToolbarFilter,
+  SettingsList as unstable_SettingsList,
+  SettingsListRows as unstable_SettingsListRows,
+  SettingsListToolbarFilterProps as unstable_SettingsListToolbarFilterProps,
+} from './hooks/useSettingsListExtensions';
+export type {
+  SettingsListToolbarSelectOption as unstable_SettingsListToolbarSelectOption,
+  SettingsListToolbarSelectProps as unstable_SettingsListToolbarSelectProps,
+} from './components/SettingsListToolbarFilters';
+export type {
   SanitizedAdminUser,
   AdminUser,
   SanitizedAdminRole,
@@ -98,6 +129,16 @@ export type {
 } from '../../shared/contracts/shared';
 export type { RBACContext, RBACMiddleware } from './core/apis/rbac';
 export type { WidgetWithUID as WidgetType, WidgetArgs } from './core/apis/Widgets';
+export type {
+  MainNavMenuArgs as unstable_MainNavMenuArgs,
+  MainNavMenuComponentProps as unstable_MainNavMenuComponentProps,
+  MainNavTintArgs as unstable_MainNavTintArgs,
+} from './core/apis/MainNav';
+export type {
+  FormFieldsArgs as unstable_FormFieldsArgs,
+  FormFieldsForm as unstable_FormFieldsForm,
+  FormFieldsProps as unstable_FormFieldsProps,
+} from './core/apis/FormFields';
 
 /**
  * Utils

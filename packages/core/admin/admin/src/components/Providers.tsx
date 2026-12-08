@@ -37,6 +37,8 @@ const Providers = ({ children, strapi, store }: ProvidersProps) => {
       components={strapi.library.components}
       customFields={strapi.customFields}
       widgets={strapi.widgets}
+      unstable_mainNav={strapi.unstable_mainNav}
+      formFields={strapi.formFields}
       fields={strapi.library.fields}
       menu={strapi.router.menu}
       getAdminInjectedComponents={strapi.getAdminInjectedComponents}
@@ -52,9 +54,9 @@ const Providers = ({ children, strapi, store }: ProvidersProps) => {
         <QueryClientProvider client={queryClient}>
           <LanguageProvider messages={strapi.configurations.translations}>
             <Theme themes={strapi.configurations.themes}>
-              <AuthProvider>
-                <HistoryProvider>
-                  <NotificationsProvider>
+              <NotificationsProvider>
+                <AuthProvider>
+                  <HistoryProvider>
                     <TrackingProvider>
                       <GuidedTourProvider>
                         <ConfigurationProvider
@@ -66,9 +68,9 @@ const Providers = ({ children, strapi, store }: ProvidersProps) => {
                         </ConfigurationProvider>
                       </GuidedTourProvider>
                     </TrackingProvider>
-                  </NotificationsProvider>
-                </HistoryProvider>
-              </AuthProvider>
+                  </HistoryProvider>
+                </AuthProvider>
+              </NotificationsProvider>
             </Theme>
           </LanguageProvider>
         </QueryClientProvider>

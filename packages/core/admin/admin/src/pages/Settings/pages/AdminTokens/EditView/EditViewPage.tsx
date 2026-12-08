@@ -244,6 +244,10 @@ export const EditView = () => {
   const ownerUserId =
     apiToken !== null && apiToken.kind === 'admin' ? getOwnerId(apiToken.adminUserOwner) : null;
 
+  if (!isCreating && apiToken === null && error) {
+    return <Page.Error />;
+  }
+
   if (isLoading || (!isCreating && apiToken === null)) {
     return <Page.Loading />;
   }

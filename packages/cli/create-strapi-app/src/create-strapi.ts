@@ -1,11 +1,9 @@
-import { join } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 
 import chalk from 'chalk';
 import execa from 'execa';
 import fse from 'fs-extra';
 import semver from 'semver';
-
-import { createGrowthSsoTrial } from '@strapi/cloud-cli';
 
 import { copyTemplate } from './utils/template';
 import { tryGitInit } from './utils/git';
@@ -18,6 +16,12 @@ import { isStderrError } from './types';
 import type { Scope } from './types';
 import { logger } from './utils/logger';
 import { gitIgnore } from './utils/gitignore';
+import {
+  createAdminUser,
+  getCreateAdminCommandTemplate,
+  getCreateAdminPromptCommand,
+} from './utils/admin-command';
+import type { CreateAdminResult } from './utils/admin-command';
 import { getInstallArgs, getPackageManagerVersion } from './utils/get-package-manager-args';
 
 const yarnNodeModulesConfig = 'nodeLinker: node-modules\n';
@@ -96,6 +100,7 @@ async function createApp(scope: Scope) {
     packageManager,
     gitInit,
     runApp,
+    admin,
   } = scope;
 
   const shouldRunSeed = useExample && installDependencies;
@@ -172,20 +177,6 @@ async function createApp(scope: Scope) {
     throw err;
   }
 
-  // Create and save a growth sso trial license
-  if (scope.shouldCreateGrowthSsoTrial) {
-    try {
-      const data = await createGrowthSsoTrial({ strapiVersion: scope.strapiVersion });
-
-      if (data?.license) {
-        fse.writeFile(join(rootPath, 'license.txt'), data.license);
-        logger.log('Your 30 days trial will be applied automatically to your project. Enjoy!');
-      }
-    } catch {
-      logger.error('Error while trying to create your trial. Please try again later.');
-    }
-  }
-
   if (installDependencies) {
     try {
       logger.title('deps', `Installing dependencies with ${chalk.cyan(packageManager)}`);
@@ -252,48 +243,63 @@ async function createApp(scope: Scope) {
     }
   }
 
+  let adminResult: CreateAdminResult | null = null;
+
+  if (admin) {
+    logger.title('Admin', `Creating the admin user ${chalk.green(admin.email)}`);
+    adminResult = await createAdminUser(scope, admin);
+
+    if (adminResult.ok) {
+      logger.success('Admin user created');
+    }
+  }
+
   const cmd = chalk.cyan(`${packageManager} run`);
 
   logger.title('Strapi', `Your application was created!`);
-
-  logger.log([
-    'Available commands in your project:',
-    '',
-    'Start Strapi in watch mode. (Changes in Strapi project files will trigger a server restart)',
-    `${cmd} develop`,
-    '',
-    'Start Strapi without watch mode.',
-    `${cmd} start`,
-    '',
-    'Build Strapi admin panel.',
-    `${cmd} build`,
-    '',
-    'Deploy Strapi project.',
-    `${cmd} deploy`,
-    '',
-  ]);
 
   if (useExample) {
     logger.log(['Seed your database with sample data.', `${cmd} seed:example`, '']);
   }
 
-  logger.log(['Display all available commands.', `${cmd} strapi\n`]);
+  // show the folder relative to where the command ran, not the absolute path
+  const projectFolder = getDisplayFolder(relative(process.cwd(), rootPath));
 
   if (installDependencies) {
     logger.log([
       'To get started run',
       '',
-      `${chalk.cyan('cd')} ${rootPath}`,
+      `${chalk.cyan('cd')} ${projectFolder}`,
       !shouldRunSeed && useExample ? `${cmd} seed:example && ${cmd} develop` : `${cmd} develop`,
     ]);
   } else {
     logger.log([
       'To get started run',
       '',
-      `${chalk.cyan('cd')} ${rootPath}`,
+      `${chalk.cyan('cd')} ${projectFolder}`,
       `${chalk.cyan(packageManager)} install`,
       !shouldRunSeed && useExample ? `${cmd} seed:example && ${cmd} develop` : `${cmd} develop`,
     ]);
+  }
+
+  if (admin && adminResult?.ok) {
+    logger.log([
+      '',
+      `Admin user: ${chalk.green(admin.email)}. Log in with this email and password.`,
+    ]);
+  } else if (admin && adminResult?.ok === false) {
+    logAdminFailed(scope, admin, adminResult.reason);
+  } else {
+    logNoAdmin(scope);
+  }
+
+  logger.log(['', 'Documentation:', 'Quick Start Guide : https://docs.strapi.io/cms/quick-start']);
+
+  // The admin was asked for and not created: the run fails, and the app does not start.
+  if (adminResult?.ok === false) {
+    process.exitCode = 1;
+
+    return;
   }
 
   if (runApp && installDependencies) {
@@ -321,6 +327,84 @@ async function createApp(scope: Scope) {
       logger.fatal('Failed to start your Strapi application');
     }
   }
+}
+
+/**
+ * Lines shown after the command to create the admin. On Windows, the command is written for
+ * PowerShell (see `getCreateAdminCommandTemplate`). On a terminal, the command with no options
+ * asks for each value and hides the password as it is typed.
+ */
+const getCommandNotes = (packageManager: Scope['packageManager']) => [
+  ...(process.platform === 'win32' ? ['Run the command above in PowerShell.'] : []),
+  `On a terminal, you can also run ${chalk.cyan(
+    getCreateAdminPromptCommand(packageManager)
+  )} with no options: it asks for each value, which keeps the password out of your shell history.`,
+];
+
+/**
+ * Says clearly that the project has no admin, with the exact command to create one.
+ * The message also speaks to agents, so they ask the developer instead of inventing credentials.
+ */
+function logNoAdmin({ packageManager, invocation, installDependencies }: Scope) {
+  logger.title('Admin', chalk.yellow('No admin user yet.'));
+  logger.log([
+    // Before the install, the project has no `strapi` binary to run.
+    installDependencies === true
+      ? 'To create the first admin user, run this command in the project folder:'
+      : `To create the first admin user, install the dependencies first: ${packageManager} install. Then run this command in the project folder:`,
+    '',
+    chalk.cyan(getCreateAdminCommandTemplate(packageManager)),
+    '',
+    'The password needs 8 characters or more, with a lowercase letter, an uppercase letter and a number.',
+    ...getCommandNotes(packageManager),
+    'You can also create the admin user in the browser, the first time you open the admin panel.',
+  ]);
+
+  if (invocation !== 'human') {
+    logger.log([
+      '',
+      chalk.bold(
+        'AI agents: ask the developer for the admin email, password and first name. Do not invent them.'
+      ),
+    ]);
+  }
+}
+
+/**
+ * The admin was asked for with flags, and `admin:create-user` failed. The project exists, so it
+ * is not removed. The agent line of `logNoAdmin` is not shown: the developer already gave values.
+ */
+function logAdminFailed(
+  { packageManager }: Scope,
+  admin: NonNullable<Scope['admin']>,
+  reason: string
+) {
+  logger.error([
+    `The admin user was not created: ${reason}`,
+    '',
+    'The project was created. Fix the problem, then run this command in the project folder:',
+    '',
+    chalk.cyan(getCreateAdminCommandTemplate(packageManager, admin)),
+    '',
+    ...getCommandNotes(packageManager),
+  ]);
+}
+
+// prefix child folders with ./ so names like -site or ~site are not read as an option or a home path
+function getDisplayFolder(relativeFolder: string) {
+  if (!relativeFolder) {
+    return '.';
+  }
+
+  if (
+    isAbsolute(relativeFolder) ||
+    relativeFolder === '..' ||
+    relativeFolder.startsWith(`..${sep}`)
+  ) {
+    return relativeFolder;
+  }
+
+  return `.${sep}${relativeFolder}`;
 }
 
 async function runInstall({ rootPath, packageManager }: Scope) {
