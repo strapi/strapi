@@ -44,7 +44,18 @@ A package's own contracts come from its `src/`. Contracts of other packages come
 import type {} from '@strapi/admin/strapi-server';
 ```
 
-- A lookup of another package resolves to `unknown`: add that package's `strapi-server` import to `registries.ts`. Do not add a type argument or a cast to work around it.
+- A lookup of another package resolves to `unknown` with strict types: add that package's `strapi-server` import to `registries.ts`. Do not add a type argument or a cast to work around it.
+- Without strict types (the declaration build), a root lookup is untyped. Cast it to the contract its owner registers, with a comment, where you write the lookup:
+
+  ```ts
+  // Root lookups are untyped without strict types: bind the result to the owner's contract.
+  const contentTypes = strapi.service(
+    'plugin::content-manager.content-types'
+  ) as Strapi.Registries.PackageServices['plugin::content-manager.content-types'];
+  ```
+
+  Not `Core.ServiceFor<uid>`: it is `Core.Service` without strict types. Details and TS2742: guide, "Casts".
+
 - Import only packages in `dependencies` or `peerDependencies`. Oxlint rule `strapi-registries/declared-dependencies` enforces it. If the package is missing, declare it first.
 - `packages/core/*` imports each provider's `strapi-server` entry. `packages/plugins/*` that depend on `@strapi/strapi` may import `@strapi/strapi/strict-types`.
 - Keep `registries.ts` a `.ts` file. A `.d.ts` file hides TS2307 under `skipLibCheck`, and the registry becomes silently empty.

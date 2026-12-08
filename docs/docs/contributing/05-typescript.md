@@ -400,16 +400,40 @@ go away.
 
 These casts are accepted. Write a comment that says why next to each new one:
 
-- A lookup whose type differs between the two programs. A root lookup in package code,
-  `strapi.service(uid) as Contract`, takes a type argument only with strict types, and the
-  declaration build runs without them. For the same reason, admin's `bootstrap.ts` casts
-  `getService('permission')` to `Core.ServiceFor<'admin::permission'>`.
+- A lookup whose type differs between the two programs. A root lookup in package code takes a type
+  argument only with strict types, and the declaration build runs without them. Cast it to the
+  contract its owner registers, also when the owner is another package:
+
+  ```ts
+  // Root lookups are untyped without strict types: bind the result to the owner's contract.
+  const contentTypes = strapi.service(
+    'plugin::content-manager.content-types'
+  ) as Strapi.Registries.PackageServices['plugin::content-manager.content-types'];
+  ```
+
+  `Core.ServiceFor<uid>` is `Core.Service` without strict types, so a cast to it does not type the
+  declaration build. When an exported function returns a type read from another package, write its
+  result type, e.g. `ReturnType<…>` of the registry entry: an inferred one fails the declaration
+  build with TS2742. In code whose inferred types develop already publishes, gate the type instead
+  (read [Keeping types unchanged without strict mode](#keeping-types-unchanged-without-strict-mode)).
+
 - A value from outside the type system: a request body, a database row (a morph `type` column,
   lifecycle `event.model.uid`), stored JSON, a callback typed as `string` in a package that
   `@strapi/types` depends on, or a value from a third-party type that is wrong for the installed
   version (name the version in the comment).
 - A license-gated contract in code that runs only under the license, through a `NonNullable<…>`
   getter, as review workflows' `getService` does (read [Package authors](#package-authors)).
+- A test double that implements only part of its type. Tests follow these rules too: cast the
+  double to the type it stands for, never to `any`, and name what it implements. A partial object
+  needs `unknown` first (TS2352):
+
+  ```ts
+  // Test double: only getModel and the locales service.
+  global.strapi = {
+    getModel,
+    plugins: { i18n: { services: { locales } } },
+  } as unknown as Core.Strapi;
+  ```
 
 A cast that develop already has stays as it is. When you tie that code to its contract, write
 `satisfies` before the cast, as in `content-manager/server/src/history/controllers/index.ts`:

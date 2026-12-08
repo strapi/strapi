@@ -18,7 +18,7 @@ Source of truth: [TypeScript guide](../../../docs/docs/contributing/05-typescrip
 
 What differs between the two:
 
-- Root lookups (`strapi.service()`, `controller()`, `middleware()`, `policy()`) take a type argument only with strict types on. In package code, cast the result to the contract with a comment. The guide's "Casts" section lists the accepted casts.
+- Root lookups (`strapi.service()`, `controller()`, `middleware()`, `policy()`) take a type argument only with strict types on. In package code, cast the result to the contract its owner registers, with a comment (example in the `package-server-contracts` skill, "Consuming another package's contracts"). The guide's "Casts" section lists the accepted casts, test doubles included.
 - `this` inside a tied member is the contract with strict types on, and the contract with `any` results without.
 - An inferred type that contains a gate is emitted as its strict-off side.
 
