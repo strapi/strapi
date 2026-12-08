@@ -16,7 +16,11 @@ import { isStderrError } from './types';
 import type { Scope } from './types';
 import { logger } from './utils/logger';
 import { gitIgnore } from './utils/gitignore';
-import { createAdminUser, getCreateAdminCommandTemplate } from './utils/admin-command';
+import {
+  createAdminUser,
+  getCreateAdminCommandTemplate,
+  getCreateAdminPromptCommand,
+} from './utils/admin-command';
 import type { CreateAdminResult } from './utils/admin-command';
 import { getInstallArgs, getPackageManagerVersion } from './utils/get-package-manager-args';
 
@@ -325,28 +329,34 @@ async function createApp(scope: Scope) {
   }
 }
 
-// `admin:create-user` with no options asks for each value, and hides the password as it is typed.
-// On Windows, the command shown already has no options (see `getCreateAdminCommandTemplate`).
-const PROMPT_HINT =
-  process.platform === 'win32'
-    ? []
-    : [
-        'To keep the password out of your shell history, run the command with no options: it asks for each value.',
-      ];
+/**
+ * Lines shown after the command to create the admin. On Windows, the command is written for
+ * PowerShell (see `getCreateAdminCommandTemplate`). On a terminal, the command with no options
+ * asks for each value and hides the password as it is typed.
+ */
+const getCommandNotes = (packageManager: Scope['packageManager']) => [
+  ...(process.platform === 'win32' ? ['Run the command above in PowerShell.'] : []),
+  `On a terminal, you can also run ${chalk.cyan(
+    getCreateAdminPromptCommand(packageManager)
+  )} with no options: it asks for each value, which keeps the password out of your shell history.`,
+];
 
 /**
  * Says clearly that the project has no admin, with the exact command to create one.
  * The message also speaks to agents, so they ask the developer instead of inventing credentials.
  */
-function logNoAdmin({ packageManager, invocation }: Scope) {
+function logNoAdmin({ packageManager, invocation, installDependencies }: Scope) {
   logger.title('Admin', chalk.yellow('No admin user yet.'));
   logger.log([
-    'To create the first admin user, run this command in the project folder:',
+    // Before the install, the project has no `strapi` binary to run.
+    installDependencies === true
+      ? 'To create the first admin user, run this command in the project folder:'
+      : `To create the first admin user, install the dependencies first: ${packageManager} install. Then run this command in the project folder:`,
     '',
     chalk.cyan(getCreateAdminCommandTemplate(packageManager)),
     '',
     'The password needs 8 characters or more, with a lowercase letter, an uppercase letter and a number.',
-    ...PROMPT_HINT,
+    ...getCommandNotes(packageManager),
     'You can also create the admin user in the browser, the first time you open the admin panel.',
   ]);
 
@@ -376,7 +386,7 @@ function logAdminFailed(
     '',
     chalk.cyan(getCreateAdminCommandTemplate(packageManager, admin)),
     '',
-    ...PROMPT_HINT,
+    ...getCommandNotes(packageManager),
   ]);
 }
 
