@@ -17,7 +17,7 @@ With strict types, lookups of the Upload plugin resolve to the contracts it regi
 The `upload` service contract, `UploadService`, is the inferred implementation with the file reads and writes replaced. The implementation keeps its published signatures.
 
 - Files are `File` rows of `plugin::upload.file`. `upload` resolves to `File[]`, `replace` and `updateFileInfo` to `File`, `remove` to `File | null`, and `findOne` to `File | null`.
-- `upload` and `replace` take `UploadInputFile`: the service reads only these fields, so a hand-built file is accepted.
+- `upload` takes one `UploadInputFile` or an array of them, and uploads a single file as a one-file array. `replace` takes one `UploadInputFile`. The service reads only these fields, so a hand-built file is accepted.
 - `findMany` and `findAndCountPage` take `FilesQuery`: the REST query params of `@strapi/utils` (`queryParams.Params`) with the Content API's nested `pagination`. `findPage` takes `queryParams.Params`. Their results hold `File` rows.
 - `getSettings` and `getConfiguration` read the stored settings and view configuration, or `null` before the first write. `setSettings` and `setConfiguration` take the stored shape.
 
