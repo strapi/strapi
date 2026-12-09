@@ -156,14 +156,14 @@ factories.createCoreRouter('api::article.article', {
   config: { find: { middlewares: ['plugin::reviews.rate-limit'] } },
 });
 factories.createCoreRouter('api::article.article', {
-  // @ts-expect-error The middleware config is checked.
   config: {
+    // @ts-expect-error The middleware config is checked.
     find: { middlewares: [{ name: 'plugin::reviews.rate-limit', config: { max: '10' } }] },
   },
 });
 factories.createCoreRouter('api::article.article', {
-  // @ts-expect-error The config of an application declaration is checked too.
   config: {
+    // @ts-expect-error The config of an application declaration is checked too.
     find: { middlewares: [{ name: 'plugin::ratings.audit', config: { level: 'debug' } }] },
   },
 });
