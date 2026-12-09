@@ -10,6 +10,15 @@ import * as z from 'zod/v4';
 // eslint-disable-next-line import/no-cycle
 import * as attributes from './attributes';
 
+/**
+ * An attribute the mappers convert. An enumeration may have no `enum`
+ * (`attributes.EnumerationAttribute`): a custom field is mapped again with its underlying type, and
+ * an enumeration custom field can be registered without an `enum` option.
+ */
+type MappedAttribute =
+  | Exclude<Schema.Attribute.AnyAttribute, Schema.Attribute.Enumeration<string[]>>
+  | attributes.EnumerationAttribute;
+
 const isCustomFieldAttribute = (
   attribute: unknown
 ): attribute is { type: 'customField'; customField: string } => {
@@ -103,7 +112,7 @@ export const createAttributesInputSchema = (
  */
 export const mapAttributeToSchema = (
   strapi: Core.Strapi,
-  attribute: Schema.Attribute.AnyAttribute
+  attribute: MappedAttribute
 ): z.ZodTypeAny => {
   switch (attribute.type) {
     case 'biginteger':
@@ -176,7 +185,7 @@ const resolveCustomFieldAttribute = (
   return { ...attribute, type: customField.type } as Schema.Attribute.AnyAttribute;
 };
 
-const hasVisibilityRule = (attribute: Schema.Attribute.AnyAttribute) => {
+const hasVisibilityRule = (attribute: MappedAttribute) => {
   const { conditions } = attribute as { conditions?: { visible?: unknown } };
 
   return conditions?.visible !== undefined;
@@ -196,7 +205,7 @@ const HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS = ['max', 'maxLength', 'conditions'];
  */
 const mapHiddenAttributeToInputSchema = (
   strapi: Core.Strapi,
-  attribute: Schema.Attribute.AnyAttribute
+  attribute: MappedAttribute
 ): z.ZodTypeAny => {
   const withoutChecks = omit(
     attribute,
@@ -256,7 +265,7 @@ const mapHiddenAttributeToInputSchema = (
  */
 export const mapAttributeToInputSchema = (
   strapi: Core.Strapi,
-  attribute: Schema.Attribute.AnyAttribute
+  attribute: MappedAttribute
 ): z.ZodTypeAny => {
   // Resolve a custom field first, so a visibility rule applies to its underlying type
   if (isCustomFieldAttribute(attribute)) {
