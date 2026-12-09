@@ -115,7 +115,7 @@ export type Provider = UploadMethods & {
 
 /**
  * An upload provider module, such as `@strapi/provider-upload-local`, as the upload plugin loads it.
- * Members besides `init` are allowed, such as a `name`; the plugin reads only `init`.
+ * It exports its `name`, and may carry other members.
  *
  * The plugin `require`s the module and reads `init` from it, with no `.default` interop, so the
  * module must be the CommonJS export itself. Check it with `satisfies`, which needs this package
@@ -125,6 +125,7 @@ export type Provider = UploadMethods & {
  * import type { Providers } from '@strapi/types';
  *
  * export = {
+ *   name: 'cdn',
  *   init(options: { baseUrl: string }) {
  *     return {
  *       async uploadStream(file) { file.url = `${options.baseUrl}/${file.hash}${file.ext}`; },
@@ -140,6 +141,8 @@ export type Provider = UploadMethods & {
  * @template TProvider - The provider `init` returns, with its members outside the contract.
  */
 export type Factory<TOptions = Record<string, unknown>, TProvider extends Provider = Provider> = {
+  /** The provider name, such as `local`. */
+  name: string;
   init(options: TOptions): TProvider;
   [member: string]: unknown;
 };

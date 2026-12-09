@@ -332,6 +332,7 @@ const getConfig = ({
 };
 
 const providerModule = {
+  name: 'aws-s3',
   init({ baseUrl, rootPath, s3Options, providerConfig, ...legacyS3Options }: InitOptions) {
     // Validate configuration and emit warnings for potential issues
     validateProviderConfig(providerConfig, s3Options as DefaultOptions);

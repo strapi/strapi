@@ -22,7 +22,7 @@ More info about installing providers on [strapi docs](https://docs.strapi.io/dev
 
 ## Provider development
 
-A provider is a module that exports an `init(providerOptions)` function. The upload plugin loads the module in `createProvider` ([`server/src/register.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/server/src/register.ts)) with `require`, calls `init` with the `providerOptions` of the upload config, and checks the object it returns. The plugin reads `init` from what `require` returns, with no `.default` interop, so the module's CommonJS export must be the object that holds `init`. Members besides `init` are allowed on the module, such as a `name`.
+A provider is a module that exports an `init(providerOptions)` function. The upload plugin loads the module in `createProvider` ([`server/src/register.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/server/src/register.ts)) with `require`, calls `init` with the `providerOptions` of the upload config, and checks the object it returns. The plugin reads `init` from what `require` returns, with no `.default` interop, so the module's CommonJS export must be the object that holds `init`. The module also exports its `name`, such as `local`. The plugin does not read it yet, but the contract requires it from 5.67.0. Other members are allowed on the module.
 
 The object `init` returns has the following methods:
 
@@ -63,6 +63,7 @@ import type { Providers } from '@strapi/types';
 type Options = { baseUrl: string };
 
 export = {
+  name: 'cdn',
   init(options: Options) {
     return {
       async uploadStream(file) {
@@ -80,6 +81,7 @@ export = {
 
 ```ts
 const providerModule = {
+  name: 'cdn',
   init(options: Options) {
     // ...
   },
@@ -98,6 +100,7 @@ export = providerModule;
 import { factories } from '@strapi/strapi';
 
 export = factories.createUploadProvider({
+  name: 'cdn',
   init(options: { baseUrl: string }) {
     return {
       async uploadStream(file) {
@@ -115,6 +118,7 @@ Editors complete the contract members in JavaScript too. Use `module.exports =` 
 const { factories } = require('@strapi/strapi');
 
 module.exports = factories.createUploadProvider({
+  name: 'cdn',
   /** @param {{ baseUrl: string }} options */
   init(options) {
     return {

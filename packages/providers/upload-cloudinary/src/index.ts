@@ -26,6 +26,7 @@ interface File {
 }
 
 const providerModule = {
+  name: 'cloudinary',
   init(options: ConfigOptions) {
     cloudinary.config(options);
 
