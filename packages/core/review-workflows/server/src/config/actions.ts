@@ -1,3 +1,7 @@
+import type { Core } from '@strapi/types';
+
+// With strict types, `satisfies` keeps the literals, so the IDs are checked. Without, the list has the
+// type it has on develop.
 export default {
   reviewWorkflows: [
     {
@@ -38,5 +42,7 @@ export default {
       pluginName: 'admin',
       section: 'internal',
     },
-  ],
+  ] satisfies Core.IsStrict extends true
+    ? readonly Record<string, '' | (string & NonNullable<unknown>) | readonly unknown[]>[]
+    : unknown,
 };

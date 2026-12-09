@@ -53,15 +53,18 @@ const createHistoryVersionController = ({ strapi }: { strapi: Core.Strapi }) => 
        */
       const permissionChecker = getContentManagerService('permission-checker').create({
         userAbility: ctx.state.userAbility,
-        model: ctx.query.contentType,
+        // The checks above require it to be the UID of a content type
+        model: ctx.query.contentType as typeof contentTypeUid,
       });
 
       if (permissionChecker.cannot.read()) {
         return ctx.forbidden();
       }
 
-      const query: HistoryVersions.GetHistoryVersions.Request['query'] =
-        await permissionChecker.sanitizeQuery(ctx.query);
+      // Sanitizing keeps `contentType` and `documentId`, which the checks above require.
+      const query = (await permissionChecker.sanitizeQuery(
+        ctx.query
+      )) as HistoryVersions.GetHistoryVersions.Request['query'];
 
       // Pick the params of this route explicitly. The query was sanitized for the content type,
       // not for the history version model, so any other key (e.g. `filters[data]`, which targets

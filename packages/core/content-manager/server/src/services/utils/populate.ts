@@ -1,8 +1,9 @@
 import { set, merge, isEmpty, matchesProperty } from 'lodash';
 
 import * as strapiUtils from '@strapi/utils';
-import type { UID, Schema, Modules } from '@strapi/types';
+import type { Core, UID, Schema, Modules } from '@strapi/types';
 import { getService } from '../../utils';
+import type { Populate as BuilderPopulate } from '../../types/services';
 
 const {
   isVisibleAttribute,
@@ -401,11 +402,17 @@ const getDeepPopulateDraftCount = (uid: UID.Schema): { populate: any; hasRelatio
   return result;
 };
 
+/** With strict types, the populate the contract returns. Without, as on develop. */
+type QueryPopulate = Core.IsStrict extends true ? BuilderPopulate : Populate;
+
 /**
  *  Create a Strapi populate object which populates all attribute fields of a Strapi query.
  */
-const getQueryPopulate = async (uid: UID.Schema, query: object): Promise<Populate> => {
-  let populateQuery: Populate = {};
+const getQueryPopulate = async (
+  uid: UID.Schema,
+  query: Core.IsStrict extends true ? unknown : object
+): Promise<QueryPopulate> => {
+  let populateQuery: QueryPopulate = {};
 
   await strapiUtils.traverse.traverseQueryFilters(
     /**
@@ -435,9 +442,11 @@ const getQueryPopulate = async (uid: UID.Schema, query: object): Promise<Populat
   return populateQuery;
 };
 
-const deepPopulateCache = new Map<string, object>();
+const deepPopulateCache = new Map<string, BuilderPopulate | undefined>();
 
-const buildDeepPopulate = async (uid: UID.CollectionType) => {
+const buildDeepPopulate = async (
+  uid: UID.CollectionType
+): Promise<Core.IsStrict extends true ? BuilderPopulate | undefined : any> => {
   const cached = deepPopulateCache.get(uid);
   if (cached) {
     return cached;
@@ -465,7 +474,11 @@ const buildDeepPopulate = async (uid: UID.CollectionType) => {
  * - publishedAt: to determine published/draft status
  * - updatedAt: to support the modified state indicator in the UI
  */
-const getPopulateForLocalizations = (model: UID.Schema) => {
+const getPopulateForLocalizations = (
+  model: UID.Schema
+): Core.IsStrict extends true
+  ? BuilderPopulate
+  : { localizations: { fields: string[] } } | { localizations?: undefined } => {
   const modelSchema = strapi.getModel(model);
   if (strapi.localization.isLocalizedContentType(modelSchema) === true) {
     return { localizations: { fields: ['locale', 'documentId', 'publishedAt', 'updatedAt'] } };
