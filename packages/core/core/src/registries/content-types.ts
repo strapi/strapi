@@ -6,7 +6,8 @@ import { areDatabaseModelsBuilt, databaseModelsWindow } from './database-models'
 import { addNamespace, hasNamespace } from './namespace';
 
 type ContentTypesInput = Record<string, ContentTypeDefinition>;
-type ContentTypeExtendFn = (contentType: Struct.ContentTypeSchema) => Struct.ContentTypeSchema;
+/** Mutates the registered schema in place: `extend` ignores its result. */
+type ContentTypeExtendFn = (contentType: Struct.ContentTypeSchema) => void;
 
 const validateKeySameToSingularName = (contentTypes: ContentTypesInput) => {
   for (const ctName of Object.keys(contentTypes)) {
@@ -107,7 +108,7 @@ const contentTypesRegistry = (strapi: Core.Strapi) => {
     /**
      * Returns a map with all the contentTypes in a namespace
      */
-    getAll(namespace: string) {
+    getAll(namespace?: string) {
       return pickBy(contentTypes, (_, uid) => hasNamespace(uid, namespace));
     },
 
