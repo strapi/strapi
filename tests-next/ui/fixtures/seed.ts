@@ -59,6 +59,7 @@ const EMPTY_RESULT: SeedResult = {
   adminUsers: [],
   users: [],
   media: [],
+  reviewWorkflows: [],
   entries: [],
   apiTokens: [],
 };
