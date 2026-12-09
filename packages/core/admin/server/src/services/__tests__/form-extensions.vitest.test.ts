@@ -240,6 +240,8 @@ describe('Form extensions service', () => {
     });
 
     await expect(save(() => Promise.resolve(null))).resolves.toBeNull();
+    // A service that reads before it writes, such as the upload folder update, resolves undefined
+    await expect(save(() => Promise.resolve(undefined))).resolves.toBeUndefined();
     expect(afterSave).not.toHaveBeenCalled();
 
     await expect(save(() => saveRole({}))).rejects.toThrow(

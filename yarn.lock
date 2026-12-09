@@ -10980,6 +10980,7 @@ __metadata:
     "@strapi/content-releases": "workspace:*"
     "@strapi/data-transfer": "workspace:*"
     "@strapi/database": "workspace:*"
+    "@strapi/strapi": "workspace:*"
     "@strapi/tests-shared": "workspace:*"
     "@strapi/types": "workspace:*"
     "@strapi/utils": "workspace:*"
@@ -10993,6 +10994,7 @@ __metadata:
     eslint-config-custom: "workspace:*"
     jsonwebtoken: "npm:9.0.3"
     tsconfig: "workspace:*"
+    typescript: "npm:5.9.3"
     vitest: "catalog:"
     ws: "npm:8.23.0"
   languageName: unknown
