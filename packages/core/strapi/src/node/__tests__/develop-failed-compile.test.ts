@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { DevelopOptions } from '../develop';
 
 const mockCompile = jest.fn();
+const mockGenerate = jest.fn();
 const mockWatch = jest.fn();
 
 jest.mock('node:cluster', () => ({
@@ -18,7 +19,7 @@ jest.mock('../core/ensure-admin-dependencies', () => ({
 
 jest.mock('@strapi/typescript-utils', () => ({
   compile: (...args: unknown[]) => mockCompile(...args),
-  generators: { generate: jest.fn().mockResolvedValue(undefined) },
+  generators: { generate: (...args: unknown[]) => mockGenerate(...args) },
 }));
 
 jest.mock('@strapi/utils', () => ({
@@ -110,6 +111,8 @@ describe('develop worker', () => {
   beforeEach(() => {
     strapiInstance = createStrapiInstance();
     mockCompile.mockReset();
+    mockGenerate.mockReset();
+    mockGenerate.mockResolvedValue({});
     mockWatch.mockReset();
     const watcher = { on: jest.fn(), close: jest.fn().mockResolvedValue(undefined) };
     watcher.on.mockReturnValue(watcher);
@@ -293,6 +296,35 @@ describe('develop worker', () => {
 
     expect(mockBundleWatcher.close).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith('killed');
+  });
+
+  test('logs a type generation failure and still starts the app', async () => {
+    mockCompile.mockResolvedValue(undefined);
+    mockGenerate.mockRejectedValue(new Error('Failed to generate types for contentTypes: boom'));
+
+    const logger = await runDevelop();
+
+    expect(logger.error).toHaveBeenCalledWith('Failed to generate types for contentTypes: boom');
+    expect(logger.spinner().fail).toHaveBeenCalledTimes(1);
+    expect(mockCompile).toHaveBeenCalledTimes(1);
+    expect(strapiInstance.destroy).not.toHaveBeenCalled();
+    expect(strapiInstance.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('warns in one line when type files were written unformatted', async () => {
+    mockCompile.mockResolvedValue(undefined);
+    mockGenerate.mockResolvedValue({
+      contentTypes: { output: '', formatted: false },
+      components: { output: '', formatted: true },
+    });
+
+    const logger = await runDevelop();
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('contentTypes.d.ts'));
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('components.d.ts'));
+    expect(logger.spinner().succeed).toHaveBeenCalled();
+    expect(strapiInstance.start).toHaveBeenCalledTimes(1);
   });
 
   test('keeps the app running when the TypeScript compile succeeds', async () => {

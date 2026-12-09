@@ -11,16 +11,12 @@
     "chromium": {
       "content-manager/preview.spec.ts": 14,
       "content-releases/releases-page.spec.ts": 56,
-      "review-workflows/content-manager.spec.ts": 33,
-      "review-workflows/home.spec.ts": 6,
-      "review-workflows/settings.spec.ts": 27
+      "review-workflows/content-manager.spec.ts": 11
     },
     "webkit": {
       "content-manager/preview.spec.ts": 21,
       "content-releases/releases-page.spec.ts": 64,
-      "review-workflows/content-manager.spec.ts": 53,
-      "review-workflows/home.spec.ts": 8,
-      "review-workflows/settings.spec.ts": 40
+      "review-workflows/content-manager.spec.ts": 26
     }
   }
 }

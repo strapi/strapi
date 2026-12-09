@@ -33,17 +33,13 @@ const passwordValidator = yup
     if (!value) return true;
     return /\d/.test(value);
   })
-  // The login form cannot send a line break or another control character, so an admin created
-  // with one could not log in, for example with `Secret12\r` read from a CRLF file on stdin.
-  .test(
-    'control-characters',
-    'Password must not contain line breaks or other control characters',
-    (value) => {
-      if (!value) return true;
-      // eslint-disable-next-line no-control-regex
-      return !/[\u0000-\u001f\u007f]/.test(value);
-    }
-  );
+  // The login form removes line breaks, so an admin created with one could not log in, for
+  // example with `Secret12\r` read from a CRLF file on stdin. Other characters, such as a tab,
+  // are accepted, as they were before `--password-stdin`.
+  .test('line-breaks', 'Password must not contain line breaks', (value) => {
+    if (value === undefined) return true;
+    return /[\r\n]/.test(value) === false;
+  });
 
 const adminCreateSchema = yup.object().shape({
   email: emailValidator,
@@ -121,6 +117,8 @@ async function createAdmin({ email, password, firstname, lastname }: CmdOptions)
 
 /**
  * Reads the whole of stdin. One line break at the end is removed, so `echo` and a heredoc work.
+ * A byte order mark at the start is removed too: an encoding with one, for example in a
+ * PowerShell pipe, puts U+FEFF before the password.
  */
 const readPasswordFromStdin = async () => {
   const chunks: Buffer[] = [];
@@ -131,6 +129,7 @@ const readPasswordFromStdin = async () => {
 
   return Buffer.concat(chunks)
     .toString('utf8')
+    .replace(/^\uFEFF/, '')
     .replace(/\r?\n$/, '');
 };
 

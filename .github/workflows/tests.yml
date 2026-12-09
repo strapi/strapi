@@ -389,9 +389,10 @@ jobs:
   # - Never run this job from `pull_request_target` or `workflow_run`: code that no maintainer
   #   has reviewed could then read the license and the plugins.
   # - The plugins are installed in $RUNNER_TEMP, outside every path that caches and artifacts
-  #   use. Traces are recorded without snapshots, so they hold no network responses.
+  #   use. Traces are recorded without snapshots, so they hold no network responses. The app of
+  #   the ui suite loads the plugins from there and never copies them.
   e2e_enterprise_plugins:
-    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true')
+    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true' || needs.conditions.outputs.tests_next == 'true')
     continue-on-error: ${{ !startsWith(github.head_ref, 'releases/') && !startsWith(github.base_ref, 'releases/') }}
     timeout-minutes: 30
     needs: [conditions, build]
@@ -433,23 +434,24 @@ jobs:
           tests/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
+      # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
+      # plugins of STRAPI_ENTERPRISE_PLUGINS_PATH in its app before the admin build. Elsewhere the
+      # domain skips without them; here TESTS_REQUIRE_ENTERPRISE_PLUGINS fails the step when the
+      # path is unset or when none of its tests ran.
       - name: Run [EE] e2e enterprise plugins E2E tests
         id: e2e
-        uses: ./.github/actions/run-e2e-tests
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=chromium tests/enterprise-plugins
         env:
+          STRAPI_TEST_EDITION: ee
+          TESTS_REQUIRE_ENTERPRISE_PLUGINS: 'true'
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLAYWRIGHT_TRACE_SNAPSHOTS: 'false'
-        with:
-          runEE: true
-          disableLicensePing: false
-          domains: enterprise-plugins
-          jestOptions: '--project=chromium'
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ failure() && steps.e2e.outcome == 'failure' }}
         with:
-          name: ee-enterprise-plugins-${{ matrix.plugin-versions }}-playwright-trace-${{ github.run_id }}-${{ github.job }}
-          path: test-apps/e2e/test-results/**/trace.zip
+          name: ee-enterprise-plugins-${{ matrix.plugin-versions }}-reports-${{ github.run_id }}-${{ github.job }}
+          path: test-apps/next/reports/ui-html/
           retention-days: 1
 
   e2e_ee:
@@ -846,7 +848,7 @@ jobs:
   # tests are deleted, so they run on the same package filters as the legacy test jobs
   # (`backend`, `frontend`, like `typescript`), plus tests-next/** and `global` changes (CI
   # files, root package.json and its Playwright pin, yarn.lock). nx affected replaces these
-  # filters later (CMS-2242): the suites depend on @strapi/tests-shared, which depends on
+  # filters later: the suites depend on @strapi/tests-shared, which depends on
   # @strapi/strapi, so a change in a tested package triggers them.
   #
   # Editions (RFC D6, tests-next/README.md "Edition"): each suite runs in full as CE, plus an EE
@@ -862,7 +864,7 @@ jobs:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }})"
+    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }})"
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     # Same Playwright image and zstd mounts as `e2e_ce`.
     container:
@@ -881,14 +883,13 @@ jobs:
         # defined when CI is set). Playwright splits the files of the project across the shards
         # (`--shard`), and runs them on one app per worker in each job.
         project: [chromium, webkit]
-        # CE WebKit runs on six shards, every other leg on two. WebKit runs one worker per job
-        # (see the run step), so on two shards its jobs took about 25 minutes. Playwright splits
-        # by test count, not duration, and six shards keep the longest one near 11 minutes. The
+        # CE WebKit runs on six shards, CE Chromium on four, the EE legs on two. WebKit runs one
+        # worker per job (see the run step), so on two shards its jobs took about 25 minutes.
+        # Playwright splits by test count, not duration, and six shards keep the longest one near
+        # 11 minutes. CE Chromium grew to 16-20 minutes on two shards as domains moved over. The
         # EE legs replay a few tests only. The shard total below must match these lists.
         shard: [1, 2, 3, 4, 5, 6]
         exclude:
-          - { project: chromium, shard: 3 }
-          - { project: chromium, shard: 4 }
           - { project: chromium, shard: 5 }
           - { project: chromium, shard: 6 }
           - { edition: ee, shard: 3 }
@@ -907,7 +908,7 @@ jobs:
       - name: Run tests-next ui
         # WebKit runs one worker per job: two WebKit workers and their two Strapi servers overload
         # the runner, and long tests run past their 30 s budget. Chromium keeps the default (2).
-        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}

@@ -11,7 +11,6 @@ import type {
 export { default as compileStrapi } from './compile';
 export * as factories from './factories';
 export * as ai from './ai';
-export { defineApp } from './define-app';
 
 export const createStrapi = (options: Partial<StrapiOptions> = {}): Core.Strapi => {
   const strapi = new Strapi({

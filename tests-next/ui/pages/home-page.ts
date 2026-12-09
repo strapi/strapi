@@ -72,6 +72,16 @@ export class HomePage {
     return this.widget(title).getByRole('link', { name, exact: true });
   }
 
+  /** A row of a widget's table, by position: `widgetRow('Assigned to me', 0)` is the first. */
+  widgetRow(title: string, index: number) {
+    return this.widget(title).getByRole('row').nth(index);
+  }
+
+  /** A cell of a widget's row, by position: `widgetRowCell('Assigned to me', 0, /draft/i)`. */
+  widgetRowCell(title: string, index: number, name: string | RegExp) {
+    return this.widgetRow(title, index).getByRole('gridcell', { name });
+  }
+
   /** Removes a widget from the page, with its Delete button (shown on hover). */
   async deleteWidget(title: string) {
     const widget = this.widget(title);
