@@ -1,4 +1,4 @@
-import { cloneDeep, has, isEqual, isUndefined, mapValues, omitBy, pick, pickBy } from 'lodash';
+import { cloneDeep, has, isEqual, mapValues, omitBy, pick, pickBy } from 'lodash';
 import type { Core, UID, Struct } from '@strapi/types';
 import { createContentType, ContentTypeDefinition } from '../domain/content-type';
 import { warnLateRegistration } from '../utils/late-registration';
@@ -70,7 +70,8 @@ export const DATABASE_CONTENT_TYPE_KEYS = [
 /**
  * Picks the keys, leaving out those set to `undefined`: the database reads them as absent.
  */
-const pickDefined = (value: object, keys: string[]) => omitBy(pick(value, keys), isUndefined);
+const pickDefined = (value: object, keys: string[]) =>
+  omitBy(pick(value, keys), (v) => v === undefined);
 
 /**
  * The part of a content type that the database reads. It shares nested objects with the content

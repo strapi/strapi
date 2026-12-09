@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-var-requires */
 import chalk from 'chalk';
-import { has, isString } from 'lodash';
+import { has } from 'lodash';
 import boxen from 'boxen';
 import type { Command } from 'commander';
 import { getInquirer } from './get-inquirer';
@@ -93,7 +93,7 @@ const exitWith = (code: number, message?: string | string[], options: ExitWithOp
     }
   };
 
-  if (isString(message)) {
+  if (typeof message === 'string') {
     log(message);
   } else if (Array.isArray(message)) {
     message.forEach((msg) => log(msg));
@@ -116,7 +116,7 @@ const assertUrlHasProtocol = (url: URL, protocol?: string | string[]) => {
     return;
   }
 
-  if (isString(protocol)) {
+  if (typeof protocol === 'string') {
     if (protocol !== url.protocol) {
       exitWith(1, `${url.toString()} must have the protocol ${protocol}`);
     }

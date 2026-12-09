@@ -1,4 +1,3 @@
-import { isBoolean } from 'lodash';
 import type { Attribute, Model } from './types';
 
 import { isRelationalAttribute } from './content-types';
@@ -33,5 +32,5 @@ export const constants = {
 // Valid keys in the `options` property of relations reordering
 // The value for each key must be a function that returns true if it is a valid value
 export const VALID_RELATION_ORDERING_KEYS: { [key: string]: (value: any) => boolean } = {
-  strict: isBoolean,
+  strict: (value) => typeof value === 'boolean',
 };

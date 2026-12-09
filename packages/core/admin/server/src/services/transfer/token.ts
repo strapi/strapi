@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import assert from 'assert';
-import { omit, difference, isEmpty, isNumber } from 'lodash';
+import { omit, difference, isEmpty } from 'lodash';
 
 import { errors, emitAudit } from '@strapi/utils';
 import '@strapi/types';
@@ -333,7 +333,7 @@ const regenerate = async (id: string | number): Promise<TransferToken> => {
 
 const getExpirationFields = (lifespan: TransferToken['lifespan']) => {
   // it must be nil or a finite number >= 0
-  const isValidNumber = isNumber(lifespan) && Number.isFinite(lifespan) && lifespan > 0;
+  const isValidNumber = typeof lifespan === 'number' && Number.isFinite(lifespan) && lifespan > 0;
   if (!isValidNumber && lifespan != null) {
     throw new ValidationError('lifespan must be a positive number or null');
   }
@@ -418,7 +418,7 @@ const isValidLifespan = (lifespan: unknown) => {
   }
 
   if (
-    !isNumber(lifespan) ||
+    typeof lifespan !== 'number' ||
     !Object.values(constants.TRANSFER_TOKEN_LIFESPANS).includes(lifespan)
   ) {
     return false;

@@ -20,7 +20,7 @@ const findEntityAndCheckPermissions = async (ability, action, model, id) => {
     populate: [`${CREATED_BY_ATTRIBUTE}.roles`],
   });
 
-  if (_.isNil(doc)) {
+  if (doc == null) {
     throw new NotFoundError();
   }
 

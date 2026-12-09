@@ -1,4 +1,4 @@
-import _, { assign, curry, has, isEmpty, isEqual, isNil, isPlainObject, omit } from 'lodash';
+import _, { assign, curry, has, isEmpty, isEqual, isPlainObject, omit } from 'lodash';
 import type { Utils, UID, Schema, Data, Modules } from '@strapi/types';
 import { contentTypes as contentTypesUtils, async, errors } from '@strapi/utils';
 import { createField } from '@strapi/database';
@@ -204,7 +204,7 @@ const findRepeatedComponentId = (
 
     const value = data[attributeName];
 
-    if (isNil(value)) {
+    if (value == null) {
       continue;
     }
 
@@ -222,7 +222,7 @@ const findRepeatedComponentId = (
 
       // A component sent without an id is created, and creating a component drops the ids nested
       // in it, so nothing inside it can update a stored row twice
-      if (isNil(component.id) === true) {
+      if (component.id == null) {
         continue;
       }
 
@@ -317,13 +317,13 @@ const writeComponentUpdates = async <TUID extends UID.Schema, TData extends Part
       );
 
       const previousComponents = _.castArray(previousValue ?? []).filter(
-        (component) => !isNil(component)
+        (component) => component != null
       ) as Record<string, unknown>[];
       const previousById = new Map(
         previousComponents.map((component) => [pickStringifiedId(component as any), component])
       );
       const getPrevious = (value: any) =>
-        value && has(value, 'id') && !isNil(value.id)
+        value && has(value, 'id') && value.id != null
           ? previousById.get(pickStringifiedId(value))
           : undefined;
 
@@ -338,7 +338,7 @@ const writeComponentUpdates = async <TUID extends UID.Schema, TData extends Part
           (value: any) => updateOrCreateComponent(componentUID, value, getPrevious(value))
         );
         const components = results.filter(
-          (result): result is ComponentWriteResult => !isNil(result)
+          (result): result is ComponentWriteResult => result != null
         );
 
         // The join rows are already right when no component changed and the list kept its order
@@ -405,7 +405,7 @@ const writeComponentUpdates = async <TUID extends UID.Schema, TData extends Part
         __component: string;
       }) => `${value.__component}:${pickStringifiedId(value)}`;
       const previousComponents = _.castArray(previousValue ?? []).filter(
-        (component) => !isNil(component)
+        (component) => component != null
       );
       const previousByKey = new Map(
         previousComponents.map((component) => [toKey(component), component])
@@ -415,7 +415,7 @@ const writeComponentUpdates = async <TUID extends UID.Schema, TData extends Part
       const components: Array<ComponentWriteResult & { __component: UID.Component }> =
         await mapComponents(dynamiczoneValues, async (value: any) => {
           const previous =
-            has(value, 'id') && !isNil(value.id) ? previousByKey.get(toKey(value)) : undefined;
+            has(value, 'id') && value.id != null ? previousByKey.get(toKey(value)) : undefined;
           const result = await updateOrCreateComponent(value.__component, value, previous);
 
           return { ...result, __component: value.__component };
@@ -528,7 +528,7 @@ const isRelationInputNoop = (value: unknown): boolean => {
  * Returns null when they cannot be told.
  */
 const toMediaIds = (value: unknown): string[] | null => {
-  if (isNil(value)) {
+  if (value == null) {
     return [];
   }
 
@@ -626,8 +626,8 @@ const isScalarUnchanged = (
   stored: unknown,
   incoming: unknown
 ): boolean => {
-  if (isNil(stored) || isNil(incoming)) {
-    return isNil(stored) && isNil(incoming);
+  if (stored == null || incoming == null) {
+    return stored == null && incoming == null;
   }
 
   switch (attribute.type) {
@@ -821,7 +821,7 @@ const groupComponentsByUid = (
   for (const [attributeName, attribute] of Object.entries(schema.attributes)) {
     const value = values[attributeName];
 
-    if (isNil(value)) {
+    if (value == null) {
       continue;
     }
 
@@ -831,7 +831,7 @@ const groupComponentsByUid = (
       ): component is {
         id: Modules.EntityService.Params.Attribute.ID;
         __component?: UID.Component;
-      } => isPlainObject(component) && !isNil((component as { id?: unknown }).id)
+      } => isPlainObject(component) && (component as { id?: unknown }).id != null
     );
 
     if (attribute.type === 'component') {

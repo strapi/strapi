@@ -1,10 +1,12 @@
-import { isString, isEmpty, isObject, constant, identity, cloneDeep } from 'lodash';
+import { isEmpty, isObject, constant, identity, cloneDeep } from 'lodash';
 
 import { curry } from '../curry';
 import traverseFactory, { type Parent } from './factory';
 import { Attribute } from '../types';
 import { isMorphToRelationalAttribute } from '../content-types';
 import { ValidationError } from '../errors';
+
+const isString = (value: unknown): value is string => typeof value === 'string';
 
 const DEFAULT_QS_ARRAY_LIMIT = 100;
 

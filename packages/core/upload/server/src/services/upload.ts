@@ -545,16 +545,15 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
     const fileService = getService('file');
 
-    const newName = _.isNil(name) ? dbFile.name : name;
+    const newName = name == null ? dbFile.name : name;
     const newInfos = {
       name: newName,
-      alternativeText: _.isNil(alternativeText) ? dbFile.alternativeText : alternativeText,
-      caption: _.isNil(caption) ? dbFile.caption : caption,
-      focalPoint: _.isNil(focalPoint) ? dbFile.focalPoint : focalPoint,
-      ...(_.isUndefined(folder) ? {} : { folder }),
-      folderPath: _.isUndefined(folder)
-        ? dbFile.folderPath
-        : await fileService.getFolderPath(folder),
+      alternativeText: alternativeText == null ? dbFile.alternativeText : alternativeText,
+      caption: caption == null ? dbFile.caption : caption,
+      focalPoint: focalPoint == null ? dbFile.focalPoint : focalPoint,
+      ...(folder === undefined ? {} : { folder }),
+      folderPath:
+        folder === undefined ? dbFile.folderPath : await fileService.getFolderPath(folder),
     };
 
     return update(id, newInfos, { user }, { previous: dbFile });

@@ -1,4 +1,4 @@
-import { isString, toString } from 'lodash';
+import { toString } from 'lodash';
 import * as dateFns from 'date-fns';
 
 import { InvalidDateTimeError, InvalidDateError, InvalidTimeError } from '../../errors';
@@ -38,7 +38,7 @@ export const parseDate = (value: unknown) => {
     return dateFns.format(value, 'yyyy-MM-dd');
   }
 
-  const found = isString(value) ? value.match(PARTIAL_DATE_REGEX) || [] : [];
+  const found = typeof value === 'string' ? value.match(PARTIAL_DATE_REGEX) || [] : [];
   const extractedValue = found[0];
 
   if (extractedValue && !DATE_REGEX.test(toString(value))) {

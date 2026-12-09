@@ -1,7 +1,7 @@
 import * as z from 'zod/v4';
 import { strings, validateZodSchema, contentTypes } from '@strapi/utils';
 import type { Struct, UID } from '@strapi/types';
-import { isNumber, isObject, snakeCase } from 'lodash';
+import { isObject, snakeCase } from 'lodash';
 
 import { isReservedAttributeName, isReservedModelName } from '../../services/builder';
 import { coreUids, typeKinds } from '../../services/constants';
@@ -155,8 +155,8 @@ export const maxLengthGreaterThanMinLength: SuperRefinement<Record<string, unkno
   if (
     value.maxLength != null &&
     value.minLength != null &&
-    isNumber(value.maxLength) &&
-    isNumber(value.minLength)
+    typeof value.maxLength === 'number' &&
+    typeof value.minLength === 'number'
   ) {
     if (value.maxLength < value.minLength) {
       ctx.addIssue({
@@ -169,7 +169,12 @@ export const maxLengthGreaterThanMinLength: SuperRefinement<Record<string, unkno
 };
 
 export const maxGreaterThanMin: SuperRefinement<Record<string, unknown>> = (value, ctx) => {
-  if (value.max != null && value.min != null && isNumber(value.max) && isNumber(value.min)) {
+  if (
+    value.max != null &&
+    value.min != null &&
+    typeof value.max === 'number' &&
+    typeof value.min === 'number'
+  ) {
     if (value.max < value.min) {
       ctx.addIssue({
         code: 'custom',
@@ -423,7 +428,7 @@ const jsonSchema = basePropertiesSchema.extend({
         return true;
       }
 
-      if (isNumber(value) || value === null || isObject(value) || Array.isArray(value)) {
+      if (typeof value === 'number' || value === null || isObject(value) || Array.isArray(value)) {
         return true;
       }
 

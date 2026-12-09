@@ -1,11 +1,9 @@
-import { isString } from 'lodash';
-
 import { getService } from '../utils';
 
 const isValidCondition = (condition: unknown) => {
   const { conditionProvider } = getService('permission');
 
-  return isString(condition) && conditionProvider.has(condition);
+  return typeof condition === 'string' && conditionProvider.has(condition);
 };
 
 export { isValidCondition };

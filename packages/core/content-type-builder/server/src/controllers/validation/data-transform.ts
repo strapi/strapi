@@ -31,7 +31,7 @@ export const removeDeletedUIDTargetFields = (data: Struct.ContentTypeSchema) => 
       if (
         _.isPlainObject(attribute) === true &&
         attribute.type === 'uid' &&
-        !_.isUndefined(attribute.targetField) &&
+        attribute.targetField !== undefined &&
         !_.has(data.attributes, attribute.targetField)
       ) {
         attribute.targetField = undefined;

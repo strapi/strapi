@@ -77,6 +77,18 @@ describe('strapi/no-restricted-lodash-calls', () => {
     expect(lintLines(source)).toEqual([2, 3, 4, 5]);
   });
 
+  test('reports the type checks banned for imports', () => {
+    const source = [
+      "import _ from 'lodash';",
+      "_.isString('a');",
+      '_.isNil(null);',
+      "const { isFunction } = require('lodash');",
+      "require('lodash/isDate');",
+    ].join('\n');
+
+    expect(lintLines(source)).toEqual([2, 3, 4, 5]);
+  });
+
   test('ignores unrestricted lodash methods and non-lodash objects', () => {
     const source = [
       "import _ from 'lodash';",

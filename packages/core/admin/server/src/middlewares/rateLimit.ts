@@ -1,4 +1,4 @@
-import { get, isString, has } from 'lodash';
+import { get, has } from 'lodash';
 import type { Context, Next } from 'koa';
 import path from 'path';
 import { errors } from '@strapi/utils';
@@ -27,11 +27,13 @@ export default (config: any, { strapi }: { strapi: Core.Strapi }) =>
       const rateLimit = require('koa2-ratelimit').RateLimit;
 
       const requestEmail = get(ctx, 'request.body.email');
-      const userEmail = isString(requestEmail) ? requestEmail.toLowerCase() : 'unknownEmail';
+      const userEmail =
+        typeof requestEmail === 'string' ? requestEmail.toLowerCase() : 'unknownEmail';
 
-      const requestPath = isString(ctx.request.path)
-        ? path.normalize(ctx.request.path).toLowerCase().replace(/\/$/, '')
-        : 'invalidPath';
+      const requestPath =
+        typeof ctx.request.path === 'string'
+          ? path.normalize(ctx.request.path).toLowerCase().replace(/\/$/, '')
+          : 'invalidPath';
 
       const loadConfig = {
         interval: { min: 5 },

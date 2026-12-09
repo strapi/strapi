@@ -1,8 +1,10 @@
-import { isString, isObject, isEmpty, cloneDeep } from 'lodash';
+import { isObject, isEmpty, cloneDeep } from 'lodash';
 
 import { curry } from '../curry';
 import { hasSort } from '../sort-query';
 import traverseFactory, { type Parent } from './factory';
+
+const isString = (value: unknown): value is string => typeof value === 'string';
 
 const ORDERS = { asc: 'asc', desc: 'desc' };
 const ORDER_VALUES = Object.values(ORDERS);

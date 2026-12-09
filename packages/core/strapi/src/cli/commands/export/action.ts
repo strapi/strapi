@@ -1,5 +1,5 @@
 import path from 'path';
-import { isObject, isString, toNumber } from 'lodash';
+import { isObject, toNumber } from 'lodash';
 import fs from 'fs-extra';
 import chalk from 'chalk';
 import type { Core } from '@strapi/types';
@@ -174,7 +174,7 @@ const createSourceProvider = (strapi: Core.Strapi) => {
 const createDestinationProvider = (opts: CmdOptions) => {
   const { file, compress, encrypt, key, maxSizeJsonl, format = 'tar' } = opts;
 
-  const filepath = isString(file) && file.length > 0 ? file : getDefaultExportName();
+  const filepath = typeof file === 'string' && file.length > 0 ? file : getDefaultExportName();
 
   const maxSizeJsonlInMb = Number.isFinite(toNumber(maxSizeJsonl))
     ? toNumber(maxSizeJsonl) * BYTES_IN_MB

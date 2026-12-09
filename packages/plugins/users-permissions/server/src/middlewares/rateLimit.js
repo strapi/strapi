@@ -2,7 +2,7 @@
 
 const path = require('path');
 const utils = require('@strapi/utils');
-const { isString, has } = require('lodash');
+const { has } = require('lodash');
 
 const { RateLimitError } = utils.errors;
 
@@ -52,7 +52,7 @@ const normalizeRequestPathForRateLimit = (requestPath) => {
 };
 
 const getEmailIdentifierForKey = (body) => {
-  if (!body || !isString(body.email) || body.email === '') {
+  if (!body || typeof body.email !== 'string' || body.email === '') {
     return 'unknownIdentifier';
   }
 
@@ -61,7 +61,7 @@ const getEmailIdentifierForKey = (body) => {
 
 const buildPrefixKey = (ctx) => {
   let requestPath;
-  if (!isString(ctx.request.path)) {
+  if (typeof ctx.request.path !== 'string') {
     requestPath = 'invalidPath';
   } else {
     requestPath = normalizeRequestPathForRateLimit(ctx.request.path);

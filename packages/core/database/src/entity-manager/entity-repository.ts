@@ -1,4 +1,4 @@
-import { isString, omit } from 'lodash';
+import { omit } from 'lodash';
 import type { Database } from '..';
 import type { Repository, Params } from './types';
 
@@ -133,7 +133,7 @@ export const createRepository = (uid: string, db: Database): Repository => {
     },
 
     async loadPages(entity, field, params) {
-      if (!isString(field)) {
+      if (typeof field !== 'string') {
         throw new Error(`Invalid load. Expected ${field} to be a string`);
       }
 

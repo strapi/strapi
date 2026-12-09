@@ -205,15 +205,17 @@ const updateComponents = async <
           { concurrency: isDialectMySQL() && !strapi.db?.inTransaction() ? 1 : Infinity }
         )) as Schema.Attribute.Value<Schema.Attribute.Component<UID.Component, true>>;
 
-        componentBody[attributeName] = components.filter(_.negate(_.isNil)).map(({ id }) => {
-          return {
-            id,
-            __pivot: {
-              field: attributeName,
-              component_type: componentUID,
-            },
-          };
-        });
+        componentBody[attributeName] = components
+          .filter((component) => component != null)
+          .map(({ id }) => {
+            return {
+              id,
+              __pivot: {
+                field: attributeName,
+                component_type: componentUID,
+              },
+            };
+          });
       } else {
         const component = await updateOrCreateComponent(componentUID, componentValue);
         componentBody[attributeName] = component && {
@@ -532,7 +534,7 @@ const collectComponentIdMappings = ({
       const oldValue = oldData[attributeName];
       const newValue = newData[attributeName];
 
-      if (_.isNil(oldValue) || _.isNil(newValue)) {
+      if (oldValue == null || newValue == null) {
         continue;
       }
 

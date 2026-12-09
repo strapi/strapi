@@ -2,7 +2,7 @@ import { PassThrough, Transform, Readable, Writable, Duplex } from 'stream';
 import { pipeline } from 'stream/promises';
 import { extname } from 'path';
 import { EOL } from 'os';
-import { isEmpty, isNumber, pick } from 'lodash';
+import { isEmpty, pick } from 'lodash';
 import { diff as semverDiff } from 'semver';
 
 import type { Struct, Utils } from '@strapi/types';
@@ -243,7 +243,7 @@ class TransferEngine<
     pushTransforms(stageTransforms as TransferTransform<unknown>[]);
 
     // Throttle last so that items dropped by a filter are not delayed.
-    if (isNumber(throttle) && throttle > 0) {
+    if (typeof throttle === 'number' && throttle > 0) {
       steps.push(
         new PassThrough({
           objectMode: true,

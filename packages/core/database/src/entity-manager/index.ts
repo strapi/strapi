@@ -6,10 +6,8 @@ import {
   has,
   isEmpty,
   isEqual,
-  isNumber,
   isObject,
   isPlainObject,
-  isString,
   pick,
   uniqBy,
 } from 'lodash';
@@ -96,7 +94,11 @@ const toId = (value: unknown | { id: unknown }): ID => {
 };
 const toIds = (value: unknown): ID[] => castArray(value || []).map(toId);
 
-const isValidId = (value: unknown): value is ID => isString(value) || Number.isInteger(value);
+// Boxed strings (`new String('7')`) count as string ids, as they did with lodash `isString`.
+const isStringId = (value: unknown): value is string =>
+  typeof value === 'string' || value instanceof String;
+
+const isValidId = (value: unknown): value is ID => isStringId(value) || Number.isInteger(value);
 
 const isValidObjectId = (value: unknown): value is Entity =>
   isRecord(value) && 'id' in value && isValidId(value.id);
@@ -175,8 +177,9 @@ const isSingleRowMorphOne = (
 const toAssocs = (data: Assocs) => {
   if (
     Array.isArray(data) ||
-    isString(data) ||
-    isNumber(data) ||
+    isStringId(data) ||
+    typeof data === 'number' ||
+    data instanceof Number ||
     data === null ||
     (isRecord(data) && 'id' in data)
   ) {

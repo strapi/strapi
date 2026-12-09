@@ -1,5 +1,5 @@
 import type { Core } from '@strapi/types';
-import { get, set, has, isString, isNumber, type PropertyPath } from 'lodash';
+import { get, set, has, type PropertyPath } from 'lodash';
 
 type State = {
   config: Config;
@@ -32,12 +32,12 @@ export const createConfigProvider = (
   };
 
   const transformDeprecatedPaths = (path: PropertyPath): PropertyPath => {
-    if (isString(path)) {
+    if (typeof path === 'string') {
       return transformPathString(path);
     }
     if (Array.isArray(path)) {
       // if the path is not joinable, we won't apply our deprecation support
-      if (path.some((part) => !(isString(part) || isNumber(part)))) {
+      if (path.some((part) => !(typeof part === 'string' || typeof part === 'number'))) {
         return path;
       }
 

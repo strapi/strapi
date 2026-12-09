@@ -1,4 +1,3 @@
-import _ from 'lodash';
 import { yup, validateYupSchema } from '@strapi/utils';
 
 const hasPermissionsSchema = yup.object({
@@ -9,7 +8,7 @@ const hasPermissionsSchema = yup.object({
         return yup.array().of(yup.string()).min(1).max(2);
       }
 
-      if (_.isString(val)) {
+      if (typeof val === 'string') {
         return yup.string().required();
       }
 

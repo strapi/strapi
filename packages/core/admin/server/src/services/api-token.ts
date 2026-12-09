@@ -3,7 +3,6 @@ import {
   omit,
   difference,
   isEmpty,
-  isNumber,
   differenceWith,
   isEqual,
   isPlainObject,
@@ -172,7 +171,10 @@ const isValidLifespan = (lifespan: unknown) => {
     return true;
   }
 
-  if (!isNumber(lifespan) || !Object.values(constants.API_TOKEN_LIFESPANS).includes(lifespan)) {
+  if (
+    typeof lifespan !== 'number' ||
+    !Object.values(constants.API_TOKEN_LIFESPANS).includes(lifespan)
+  ) {
     return false;
   }
 
@@ -894,7 +896,7 @@ const authenticateAdminToken = async (
 
 const getExpirationFields = (lifespan: AnyApiToken['lifespan']) => {
   // it must be nil or a finite number >= 0
-  const isValidNumber = isNumber(lifespan) && Number.isFinite(lifespan) && lifespan > 0;
+  const isValidNumber = typeof lifespan === 'number' && Number.isFinite(lifespan) && lifespan > 0;
   if (!isValidNumber && lifespan != null) {
     throw new ValidationError('lifespan must be a positive number or null');
   }

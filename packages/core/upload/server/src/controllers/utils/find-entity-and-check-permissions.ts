@@ -27,7 +27,7 @@ const findEntityAndCheckPermissions = async (
     'folder',
   ]);
 
-  if (_.isNil(file)) {
+  if (file == null) {
     throw new errors.NotFoundError();
   }
 
