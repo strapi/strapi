@@ -1,8 +1,6 @@
 'use strict';
 
-const { defineApp } = require('@strapi/strapi');
-
-module.exports = defineApp({
+module.exports = {
   /**
    * An asynchronous register function that runs before
    * your application is initialized.
@@ -19,4 +17,4 @@ module.exports = defineApp({
    * run jobs, or perform some special logic.
    */
   bootstrap(/*{ strapi }*/) {},
-});
+};
