@@ -31,7 +31,7 @@ After the transaction handler is executed, the transaction is committed if all o
 
 `db.destroy()` waits up to 10 seconds for hooks that belong to that database, then closes the connection pool. Hooks still running at the deadline are left running. Another database in the same process does not wait for them.
 
-Knex resolves `commit()` even when the database rejects `COMMIT`. The rejection is on the transactor's `executionPromise`. `onCommit` still runs once in that case, and `strapi.db.transaction` still resolves. The savepoint path reads this error from `executionPromise` and the transactor's `query-error` event.
+Knex resolves `commit()` even when the database rejects `COMMIT`. The rejection is on the transactor's `executionPromise`. `transactionCtx.commit` waits for it, so `strapi.db.transaction` rejects with the database's error and the `onCommit` callbacks do not run. The `onRollback` callbacks do not run either, because the transactor is already complete. A deadlock raised by the `COMMIT` (MySQL errno 1213) therefore reaches the retry loop in `entity-manager`, which retries it like any other deadlock. The savepoint path reads this error from `executionPromise` and the transactor's `query-error` event.
 
 :::note
 Every `strapi.db.query` operation performed in a transaction block will implicitly use the transaction.
@@ -124,7 +124,7 @@ await strapi.db.transaction(async ({ trx, rollback, commit }) => {
 });
 ```
 
-With `strapi.db.queryBuilder(uid).transacting(trx)`, `execute()` runs the main query on `trx` only outside a `strapi.db.transaction` block. Inside one, `execute()` runs on the block's transaction and ignores `.transacting(trx)`. `stream()` does not read the block's transaction for its main query: it uses `trx` when `.transacting(trx)` is called, and a pool connection otherwise. A select that sorts on a relation attribute (a deep sort) is an exception for both `execute()` and `stream()`. The wrapping query is built from `db.getConnection()` and runs on a pool connection. `populate` queries do not inherit `.transacting(trx)`: they use the block's transaction inside a `strapi.db.transaction` block, and a pool connection outside one.
+With `strapi.db.queryBuilder(uid).transacting(trx)`, `execute()` runs the main query on `trx` only outside a `strapi.db.transaction` block. Inside one, `execute()` runs on the block's transaction and ignores `.transacting(trx)`. `stream()` does not read the block's transaction for its main query: it uses `trx` when `.transacting(trx)` is called, and a pool connection otherwise. A select that sorts on a relation attribute (a deep sort) is an exception outside a block: its wrapping query is built from `db.getConnection()`, so `execute()` and `stream()` run it on a pool connection and ignore `.transacting(trx)`. Inside a block, `execute()` still runs the deep sort on the block's transaction. On SQLite the pool has a single connection, so a query on a pool connection waits for the connection that an open transaction holds and fails with a pool timeout. `populate` queries do not inherit `.transacting(trx)`: they use the block's transaction inside a `strapi.db.transaction` block, and a pool connection outside one.
 
 ## When to use transactions
 

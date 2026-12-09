@@ -35,6 +35,9 @@ beforeAll(async () => {
   // Everything is written before the one boot of this file.
   scaffoldComponent(app, {
     uid: 'shared.address',
+    description: 'A postal address',
+    icon: 'pinMap',
+    collectionName: 'components_shared_address',
     attributes: { street: { type: 'string' }, city: { type: 'string' } },
   });
   scaffoldContentType(app, {
@@ -48,6 +51,7 @@ beforeAll(async () => {
     singularName: 'homepage',
     pluralName: 'homepages',
     kind: 'singleType',
+    description: 'The home page',
     draftAndPublish: true,
     attributes: { title: { type: 'string' } },
   });
@@ -112,6 +116,30 @@ describe('scaffoldContentType and scaffoldComponent', () => {
 
     const res = await request(server, '/api/homepage', { token });
     expect(res.body.data).toMatchObject({ title: 'Welcome' });
+  });
+
+  test('writes the info and table names it is given', async () => {
+    const component = await request(server, '/api/content-type-builder/components/shared.address', {
+      token,
+    });
+    expect(component.status).toBe(200);
+    expect(component.body.data.schema).toMatchObject({
+      collectionName: 'components_shared_address',
+      displayName: 'Address',
+      description: 'A postal address',
+      icon: 'pinMap',
+    });
+
+    const homepage = await request(
+      server,
+      '/api/content-type-builder/content-types/api::homepage.homepage',
+      { token }
+    );
+    expect(homepage.status).toBe(200);
+    expect(homepage.body.data.schema).toMatchObject({
+      displayName: 'Homepage',
+      description: 'The home page',
+    });
   });
 
   test('rejects names Strapi would not load', () => {

@@ -426,6 +426,27 @@ describe('relation subquery path (delete / update writes)', () => {
     await connection.destroy();
   });
 
+  it('clone() does not share joins with the original on a relation-filtered builder', async () => {
+    const { db, connection } = makeDb();
+    await setupTables(connection);
+    const em = createEntityManager(db);
+
+    const base = em.createQueryBuilder(TEST_UID).where({ related: { title: 'Category A' } });
+    const copy = base.clone().where({ name: 'Hugo LLORIS' }).increment('likes', 5);
+
+    await base.increment('views', 1).execute();
+    await copy.execute();
+
+    const rows = await connection('tests').orderBy('id').select('views', 'likes');
+    expect(rows).toEqual([
+      { views: 11, likes: 15 },
+      { views: 10, likes: 10 },
+      { views: 11, likes: 10 },
+    ]);
+
+    await connection.destroy();
+  });
+
   it('query builder update data + increment: nested relation where', async () => {
     const { db, connection } = makeDb();
     await setupTables(connection);

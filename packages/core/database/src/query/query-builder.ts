@@ -496,7 +496,9 @@ const createQueryBuilder = (
       // Postgres and MySQL reject ORDER BY on a column that is missing from the DISTINCT
       // select list. Ordering only picks rows when the write has a limit, an offset or first().
       // Scalar ORDER BY on a write with no joins stays on the outer query: MySQL uses
-      // UPDATE ... ORDER BY to shift a unique column.
+      // UPDATE ... ORDER BY to shift a unique column. A write with joins runs here, and its outer
+      // UPDATE ... WHERE id IN (...) never has an ORDER BY, so orderBy has no effect on an
+      // unbounded write with joins.
       if (state.limit == null && state.offset == null && !state.first) {
         sub.state.orderBy = [];
       }
