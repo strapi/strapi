@@ -1,6 +1,7 @@
 import type * as Schema from '../../../schema';
 
 import type * as UID from '../../../uid';
+import type { IsStrict } from '../../../core/strictness';
 import type { Guard } from '../../../utils';
 
 /**
@@ -56,6 +57,14 @@ export type ArrayNotation<TSchemaUID extends UID.Schema> = Exclude<
 >[];
 
 /**
+ * Array notation for fields, readonly (an `as const` tuple or a `readonly X[]`). Strict types only:
+ * `never` without them, so the accepted params stay develop's.
+ */
+export type ReadonlyArrayNotation<TSchemaUID extends UID.Schema> = IsStrict extends false
+  ? never
+  : ReadonlyArray<Exclude<StringNotation<TSchemaUID>, WildcardNotation>>;
+
+/**
  * Represents any notation for a sort (string, array, object)
  *
  * @example
@@ -72,4 +81,4 @@ export type ArrayNotation<TSchemaUID extends UID.Schema> = Exclude<
  * type K = '<random_string>'; // ❌
  */
 export type Any<TSchemaUID extends UID.Schema> =
-  StringNotation<TSchemaUID> | ArrayNotation<TSchemaUID>;
+  StringNotation<TSchemaUID> | ArrayNotation<TSchemaUID> | ReadonlyArrayNotation<TSchemaUID>;
