@@ -16,7 +16,7 @@ import {
 import { adminLogin, port, request, worker } from '../helpers';
 
 /**
- * The scenario of the data lifecycle spike (CMS-1943, `settings` domain), on the scaffolders and
+ * The scenario of the data lifecycle spike (`settings` domain), on the scaffolders and
  * seeders: a content type written before boot, one admin per default role and two entries seeded
  * before boot, one boot, the role logins, then a snapshot. A test changes state Strapi may hold in
  * memory (roles and permissions, the default locale, users, entries); a restore must undo all of

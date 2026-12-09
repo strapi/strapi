@@ -15,6 +15,7 @@ interface StrapiAppContextValue
       | 'formFields'
       | 'getPlugin'
       | 'getAdminInjectedComponents'
+      | 'unstable_mainNav'
       | 'plugins'
       | 'runHookParallel'
       | 'runHookSeries'

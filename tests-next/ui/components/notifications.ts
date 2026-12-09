@@ -25,6 +25,11 @@ export class Notifications {
     return this.region.getByRole('status').filter({ hasText: text });
   }
 
+  /** An error notification (`role="alert"`), by its text: a failed publish. */
+  error(text: string | RegExp): Locator {
+    return this.region.getByRole('alert').filter({ hasText: text });
+  }
+
   /** Waits for a notification and closes it. */
   async dismiss(text: string) {
     const item = this.region
