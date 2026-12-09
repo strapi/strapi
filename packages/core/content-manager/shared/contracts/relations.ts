@@ -1,12 +1,15 @@
-import type { Modules, Data } from '@strapi/types';
+import type { Core, Data, Modules } from '@strapi/types';
 import { errors } from '@strapi/utils';
 
 type PaginationQuery = Modules.EntityService.Params.Pagination.PageNotation;
 
+/** The Content Manager also returns `modified`. Without strict types, as on develop. */
+type ModifiedStatus = Core.IsStrict extends true ? 'modified' : never;
+
 export interface RelationResult {
   documentId: Modules.Documents.ID;
   id: Data.ID;
-  status?: Modules.Documents.Params.PublicationStatus.Kind;
+  status?: Modules.Documents.Params.PublicationStatus.Kind | ModifiedStatus;
   locale?: Modules.Documents.Params.Locale.StringNotation;
   [key: string]: any;
 }

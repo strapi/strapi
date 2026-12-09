@@ -13,8 +13,9 @@ import type { createAIMetadataService } from '../services/ai-metadata';
 import type { createAIMetadataJobsService } from '../services/ai-metadata-jobs';
 import type { createAIMetadataProviderService } from '../services/ai-metadata-provider';
 import type { createAssetReferencesService } from '../services/asset-references';
+import type { Services } from '../types/services';
 
-type Services = {
+type DevelopServices = {
   upload: ReturnType<typeof upload>;
   'image-manipulation': typeof imageManipulation;
   provider: ReturnType<typeof provider>;
@@ -30,9 +31,14 @@ type Services = {
   assetReferences: ReturnType<typeof createAssetReferencesService>;
 };
 
-export const getService = <TName extends keyof Services>(
-  name: TName,
-  strapiInstance: Core.Strapi = strapi
-): Services[TName] => {
-  return strapiInstance.plugin('upload').service<Services[TName]>(name);
+/** With strict types, the registered contracts. Without, as on develop. */
+type GetService = Core.IsStrict extends true
+  ? <TName extends keyof Services>(name: TName, strapiInstance?: Core.Strapi) => Services[TName]
+  : <TName extends keyof DevelopServices>(
+      name: TName,
+      strapiInstance?: Core.Strapi
+    ) => DevelopServices[TName];
+
+export const getService: GetService = (name: string, strapiInstance: Core.Strapi = strapi) => {
+  return strapiInstance.plugin('upload').service<any>(name);
 };

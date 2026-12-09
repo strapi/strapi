@@ -8,6 +8,7 @@ import { getService } from '../utils';
 import { FOLDER_MODEL_UID } from '../constants';
 import { isIntegerId } from '../utils/integer-id';
 import { validateCreateFolder, validateUpdateFolder } from './validation/admin/folder';
+import type { Folder } from '../types';
 
 export default {
   async findOne(ctx: Context) {
@@ -114,7 +115,12 @@ export default {
 
     const { data: body, save } = await strapi
       .service('admin::form-extensions')
-      .internal_prepare('upload-folder', { body: ctx.request.body, user, ability: userAbility });
+      .internal_prepare('upload-folder', {
+        // The folder `validateCreateFolder` checks below, and the values of the plugins
+        body: ctx.request.body as Pick<Folder, 'name' | 'parent'> & { plugins?: unknown },
+        user,
+        ability: userAbility,
+      });
 
     await validateCreateFolder(body);
 

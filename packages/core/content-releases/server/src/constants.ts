@@ -1,3 +1,5 @@
+import type { Core } from '@strapi/types';
+
 export const RELEASE_MODEL_UID = 'plugin::content-releases.release';
 export const RELEASE_ACTION_MODEL_UID = 'plugin::content-releases.release-action';
 
@@ -8,6 +10,8 @@ export const RELEASE_ACTION_MODEL_UID = 'plugin::content-releases.release-action
 export const OVERDUE_GRACE_PERIOD_MS = 5 * 60 * 1000;
 export const OVERDUE_SWEEP_CRON_RULE = '* * * * *';
 
+// With strict types, `satisfies` keeps the literals, so the IDs are checked. Without, the list has the
+// type it has on develop.
 export const ACTIONS = [
   {
     section: 'plugins',
@@ -70,7 +74,20 @@ export const ACTIONS = [
     subCategory: 'options',
     pluginName: 'content-releases',
   },
-];
+] satisfies Core.IsStrict extends true
+  ? readonly Record<string, '' | (string & NonNullable<unknown>) | readonly unknown[]>[]
+  : unknown;
+
+// The declared permission action IDs match the registered actions.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type ActionIds = Core.Assert<
+  Core.IsStrict extends true
+    ? Core.SameNames<
+        Core.PermissionActionId<(typeof ACTIONS)[number]>,
+        Extract<Core.RegisteredPermissionAction, `plugin::content-releases.${string}`>
+      >
+    : true
+>;
 
 export const ALLOWED_WEBHOOK_EVENTS = {
   RELEASES_PUBLISH: 'releases.publish',
