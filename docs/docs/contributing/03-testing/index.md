@@ -33,6 +33,14 @@ yarn test:front:update       # update snapshots
 yarn test:ts   # all packages, front-end and back-end
 ```
 
+The type checks of what an application sees of the published types live in `tests-next/types/`. They compile programs against the built packages, so run `yarn build` first. See the [tests-next README](https://github.com/strapi/strapi/blob/develop/tests-next/README.md#type-checks).
+
+```bash
+yarn test:types:registries                 # registered contracts, from consumer programs
+yarn test:types:contract-any               # no new any in the registered contracts
+yarn test:types:strict-off --build-base    # strict types off: same types as the merge base
+```
+
 ## API integration tests
 
 The API integration tests live in `tests-next/api/tests/`, one folder per domain, and run with Vitest, one app per test file. Run `yarn build` first: the generated apps run the workspace packages from their `dist`. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
