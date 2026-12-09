@@ -105,13 +105,17 @@ describe('resolveAnswers', () => {
     });
   });
 
-  test('content-type adds to an API that already exists', async () => {
+  test('content-type adds to an existing API only with --api', async () => {
     await fs.ensureDir(path.join(dir, 'src/api/article'));
 
-    expect(resolveAnswers('content-type', { name: 'article' }, { dir })).toMatchObject({
-      destination: 'api',
-      api: 'article',
-    });
+    expectGeneratorError(
+      () => resolveAnswers('content-type', { name: 'article' }, { dir }),
+      '--api',
+      /The API "article" already exists/
+    );
+    expect(
+      resolveAnswers('content-type', { name: 'article', api: 'article' }, { dir })
+    ).toMatchObject({ destination: 'api', api: 'article' });
   });
 
   test('content-type rejects an invalid kind and equal singular and plural names', () => {
@@ -148,6 +152,17 @@ describe('resolveAnswers', () => {
       destination: 'api',
       api: 'shop',
     });
+  });
+
+  test('service accepts the names its prompt accepts', () => {
+    expect(resolveAnswers('service', { name: 'email_service' }, { dir })).toMatchObject({
+      id: 'email_service',
+    });
+    expectGeneratorError(
+      () => resolveAnswers('service', { name: '../evil' }, { dir }),
+      '--name',
+      /Invalid --name/
+    );
   });
 
   test('--api accepts an existing API whose name is not kebab-case', async () => {
@@ -273,7 +288,8 @@ describe('generate with overwrite: false', () => {
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'strapi-generators-'));
-    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    // The process runs somewhere else, so a file written relative to the cwd shows up as a failure.
+    vi.spyOn(process, 'cwd').mockReturnValue(path.join(dir, 'elsewhere'));
   });
 
   afterEach(async () => {
@@ -314,5 +330,21 @@ describe('generate with overwrite: false', () => {
     expect(path.relative(dir, files[0])).toMatch(
       /^database[/\\]migrations[/\\].+\.add-things\.js$/
     );
+    expect(await fs.pathExists(path.join(dir, 'elsewhere'))).toBe(false);
+  }, 30000);
+
+  test('lists the content-structure file when it assigns a folder', async () => {
+    const { files } = await strapiGenerators.generate(
+      'content-type',
+      resolveAnswers('content-type', { name: 'Recipe', folder: 'Kitchen' }, { dir }),
+      { dir, overwrite: false }
+    );
+
+    expect(files.map((file: string) => path.relative(dir, file))).toContain(
+      path.join('src/content-structure/groups.json')
+    );
+    expect(await fs.readJSON(path.join(dir, 'src/content-structure/groups.json'))).toMatchObject({
+      sections: { collectionTypes: { groups: [{ name: 'Kitchen' }] } },
+    });
   }, 30000);
 });
