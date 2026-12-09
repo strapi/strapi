@@ -1,6 +1,7 @@
 import type * as Schema from '../../../../schema';
 
 import type * as UID from '../../../../uid';
+import type { StrictReadonlyArray } from '../../../../core/strictness';
 import type {
   Guard,
   If,
@@ -94,7 +95,7 @@ type IdOperator =
 type IdOperatorValue<TOperator extends IdOperator> = TOperator extends Operator.BooleanValue
   ? boolean
   : TOperator extends Operator.DynamicArrayValue
-    ? Params.Attribute.ID[]
+    ? Params.Attribute.ID[] | StrictReadonlyArray<Params.Attribute.ID>
     : TOperator extends Operator.DynamicBoundValue
       ? [Params.Attribute.ID, Params.Attribute.ID]
       : Params.Attribute.ID;
@@ -141,7 +142,8 @@ type AttributeCondition<
         } & {
           [TIter in Operator.DynamicValue]?: TAttributeValue;
         } & {
-          [TIter in Operator.DynamicArrayValue]?: TAttributeValue[];
+          [TIter in Operator.DynamicArrayValue]?:
+            TAttributeValue[] | StrictReadonlyArray<TAttributeValue>;
         } & {
           [TIter in Operator.DynamicBoundValue]?: [TAttributeValue, TAttributeValue];
         } & {
