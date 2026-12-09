@@ -79,7 +79,8 @@ export const useAssetsList = ({
     filters: builtFilters.fileClauses,
     enabled: builtFilters.showFiles && !isWaitingForSearchScope,
     plugins,
-    // Usage changes when entries are saved, which never invalidates the cache.
+    // Refetches on return so usage changed outside this tab (another tab or admin,
+    // the API) shows up. `CountDocuments` only covers Content Manager saves here.
     refetchOnMount: listFilters.filters.some((filter) => filter.kind === 'usage'),
   });
 

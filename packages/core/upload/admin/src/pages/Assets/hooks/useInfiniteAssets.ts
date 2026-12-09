@@ -31,9 +31,10 @@ interface UseInfiniteAssetsOptions {
   plugins?: Record<string, Record<string, string>>;
   /**
    * Re-requests the cached page when the list mounts. For lists whose results
-   * depend on changes no `Asset` tag hears about, such as entries saved in the
-   * Content Manager changing which assets are used. Earlier pages don't take it:
-   * their subscribers mount while scrolling, right after the page loaded.
+   * depend on changes no tag in this tab hears about, such as entries saved in
+   * another tab or through the API changing which assets are used. Earlier pages
+   * don't take it: their subscribers mount while scrolling, right after the page
+   * loaded.
    */
   refetchOnMount?: boolean;
 }
