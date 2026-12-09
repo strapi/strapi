@@ -1,7 +1,7 @@
 import { omit, pick, defaults, isEmpty, intersection, get, isObject, cloneDeep } from 'lodash';
 import { subject as asSubject } from '@casl/ability';
 
-import type { UID } from '@strapi/types';
+import type { Core, UID } from '@strapi/types';
 
 import {
   contentTypes,
@@ -14,6 +14,7 @@ import {
 } from '@strapi/utils';
 import { createPermissionFieldsCache } from './permission-fields';
 import { ADMIN_USER_ALLOWED_FIELDS } from '../../../domain/user';
+import type { PermissionsManagerSanitizers } from '../../../types';
 
 const {
   visitors: { removePassword, expandWildcardPopulate },
@@ -47,7 +48,24 @@ const COMPONENT_FIELDS = ['__component'];
 const RAW_DATABASE_QUERY_KEYS = ['where', 'data', 'select', 'orderBy', 'offset', 'groupBy'];
 const STATIC_FIELDS = [ID_ATTRIBUTE, DOC_ID_ATTRIBUTE];
 
-export default ({ action, ability, model }: any) => {
+/**
+ * With strict types, one wrapped sanitizer serves the three sanitizers of the contract, and the
+ * factory's result gives each its own signature. Without, as on develop.
+ */
+type WrappedSanitize = Core.IsStrict extends true
+  ? PermissionsManagerSanitizers['sanitizeOutput'] & PermissionsManagerSanitizers['sanitizeQuery']
+  : <T>(data: T, options?: any) => Promise<T>;
+
+/** With strict types, the sanitizers of the contract. Without, as on develop. */
+type SanitizeHelpers = Core.IsStrict extends true
+  ? PermissionsManagerSanitizers
+  : {
+      sanitizeOutput: <T>(data: T, options?: any) => Promise<T>;
+      sanitizeInput: <T>(data: T, options?: any) => Promise<T>;
+      sanitizeQuery: (query: unknown, options?: any) => Promise<unknown>;
+    };
+
+export default ({ action, ability, model }: any): SanitizeHelpers => {
   const schema = strapi.getModel(model);
 
   const { removeDisallowedFields } = sanitize.visitors;
@@ -271,7 +289,8 @@ export default ({ action, ability, model }: any) => {
       return sanitizeFunction(data);
     }
 
-    return wrappedSanitize;
+    // The generic signature does not say what each sanitizer of the contract returns
+    return wrappedSanitize as WrappedSanitize;
   };
 
   const getDefaultOptions = (data: any, options: unknown) => {
@@ -379,8 +398,7 @@ export default ({ action, ability, model }: any) => {
   };
 
   // sanitizeQuery keeps its `unknown` result, so existing query callers keep their types
-  const sanitizeQuery: (query: unknown, options?: any) => Promise<unknown> =
-    wrapSanitize(createSanitizeQuery);
+  const sanitizeQuery: SanitizeHelpers['sanitizeQuery'] = wrapSanitize(createSanitizeQuery);
 
   return {
     sanitizeOutput: wrapSanitize(createSanitizeOutput),

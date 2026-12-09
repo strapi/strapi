@@ -2,6 +2,7 @@ import os from 'os';
 import path from 'path';
 import type { Core } from '@strapi/types';
 import { scrub } from '../utils/debug-dump/redact';
+import type { UploadProvider } from '../types/plugin-services';
 import type { DebugDumpPayload } from '../../../shared/contracts/admin';
 import { getLicensedPlan } from '../../../shared/utils/get-project-type';
 
@@ -62,7 +63,7 @@ const debugDumpService = ({ strapi }: { strapi: Core.Strapi }) => ({
 
     let uploadPrivate = false;
     try {
-      uploadPrivate = await strapi.plugin('upload').provider.isPrivate();
+      uploadPrivate = await (strapi.plugin('upload').provider as UploadProvider).isPrivate();
     } catch {
       uploadPrivate = false;
     }

@@ -9,6 +9,8 @@ import { normalizeEmail } from '../../../../server/src/utils/normalize-email';
 import { parseRouteId } from '../../../../server/src/utils/route-id';
 import { getService } from '../utils';
 import { isSsoLocked } from '../utils/sso-lock';
+import type { EnterpriseServices } from '../../../../server/src/types';
+import type { Create } from '../../../../shared/contracts/user';
 
 const { ApplicationError, ForbiddenError } = errors;
 
@@ -25,7 +27,9 @@ const hasAdminSeatsAvaialble = async () => {
     return true;
   }
 
-  const userCount = await strapi.service('admin::user').getCurrentActiveUserCount();
+  const userCount = await (
+    strapi.service('admin::user') as Pick<EnterpriseServices['user'], 'getCurrentActiveUserCount'>
+  ).getCurrentActiveUserCount();
 
   if (userCount < permittedSeats) {
     return true;
@@ -39,7 +43,8 @@ export default {
     }
 
     const { data: body, save } = await getService('form-extensions').internal_prepare('user', {
-      body: ctx.request.body,
+      // With SSO, the EE create form may also ask for SSO registration (`../validation/user.ts`)
+      body: ctx.request.body as Create.Request['body'] & { useSSORegistration?: boolean },
       user: ctx.state.user,
       ability: ctx.state.userAbility,
     });
@@ -106,8 +111,9 @@ export default {
       }
     }
 
-    // Read after the plugin steps: the user may have been deactivated meanwhile
-    const user = await getService('user').findOne(id, null);
+    // Read after the plugin steps: the user may have been deactivated meanwhile.
+    // `null` skips population. `findOne` keeps its published `string[]` parameter, as on develop.
+    const user = await getService('user').findOne(id, null as unknown as string[]);
 
     if (user === null) {
       return ctx.notFound('User does not exist');
