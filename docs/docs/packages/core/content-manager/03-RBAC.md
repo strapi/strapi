@@ -59,3 +59,13 @@ Because the `useRBAC` hook fetches data from the API to check against `condition
 :::
 
 Using all this information, we can disabled & hide fields in the application based on the user's permissions.
+
+## Single types nobody created yet
+
+`GET /content-manager/single-types/:model` answers 404 to every user who can read the single type when it has no entry at all. When an entry exists, but none the user can read matches the requested locale or status (another locale or status, or read conditions such as `admin::is-creator`), only a user who can create it gets an empty `data` with the entry's metadata; the others get 403. A reader limited by locales or conditions can therefore tell "nothing exists" (404) from "something exists that they cannot read" (403). No content, id or locale is sent.
+
+For that 404, the edit view shows the form to a user who has a create permission on the single type, in any locale (a permission on no field does not count, as on the server), so they can create it. Others get an empty state ("This entry has not been created yet.").
+
+## Component view configuration
+
+`GET` and `PUT /content-manager/components/:uid/configuration` need the `plugin::content-manager.components.configure-layout` permission ("Configure Layout" for components), like the component configuration page of the admin panel. A role without it gets 403. The edit view of a document doesn't use these routes: it reads the configurations of the components it shows from `GET /content-manager/content-types/:uid/configuration`.

@@ -20,6 +20,7 @@ import {
   tours,
   deepEncodeQueryValues,
   withEncodedUserParams,
+  toApiFilters,
 } from '@strapi/admin/strapi-admin';
 import {
   Button,
@@ -67,7 +68,7 @@ import { DocumentStatus } from '../EditView/components/DocumentStatus';
 
 import { BulkActionsRenderer } from './components/BulkActions/Actions';
 import { CustomOrder, useCustomOrder } from './components/CustomOrder';
-import { listViewFilters as Filters } from './components/Filters';
+import { listViewFilters as Filters, useListViewFilterOptions } from './components/Filters';
 import { TableActions } from './components/TableActions';
 import { CellContent, hasContent } from './components/TableCells/CellContent';
 import { ViewSettingsMenu } from './components/ViewSettingsMenu';
@@ -77,7 +78,9 @@ import {
   applyAttributeRenamesToSort,
 } from './utils/applyAttributeRenames';
 
-import type { Modules } from '@strapi/types';
+import type { MutateSelectionLabelArgs } from '../../constants/hooks';
+import type { Document } from '../../hooks/useDocument';
+import type { Modules, UID } from '@strapi/types';
 
 const { INJECT_COLUMN_IN_TABLE } = HOOKS;
 const NON_LINKABLE_TYPES = new Set(['media', 'relation', 'component', 'dynamiczone']);
@@ -320,7 +323,7 @@ const ListViewPage = () => {
     setQuery,
   ]);
 
-  const params = React.useMemo(() => {
+  const queryParams = React.useMemo(() => {
     if (!configurationReady || !schema?.attributes || schema.uid !== model) {
       return buildValidParams(query);
     }
@@ -343,6 +346,15 @@ const ListViewPage = () => {
         : {}),
     });
   }, [attributeRenames, configurationReady, model, query, schema?.attributes, schema?.uid]);
+  const filterOptions = useListViewFilterOptions(schema, list);
+  // A date-time filter stores a day or a minute: the API reads it as the instants it covers
+  const params = React.useMemo(
+    () =>
+      queryParams.filters
+        ? { ...queryParams, filters: toApiFilters(queryParams.filters, filterOptions) }
+        : queryParams,
+    [queryParams, filterOptions]
+  );
   const hasAppliedFilters = (query.filters?.$and?.length ?? 0) > 0;
   const hasStatusFilter = Boolean(
     query.filters?.$and?.some(
@@ -597,7 +609,7 @@ const ListViewPage = () => {
 
   const actions =
     list.settings.filterable && schema ? (
-      <Filters.Root schema={schema} layout={list}>
+      <Filters.Root schema={schema} options={filterOptions}>
         <Layouts.Action
           endActions={endActions}
           startActions={startActions}
@@ -664,7 +676,7 @@ const ListViewPage = () => {
                   headers={tableHeaders}
                   isLoading={isFetching && !customOrder.isMoving}
                 >
-                  <TableActionsBar />
+                  <TableActionsBar model={model as UID.ContentType} />
                   <Table.Content>
                     <Table.Head>
                       <Table.HeaderCheckboxCell />
@@ -690,13 +702,11 @@ const ListViewPage = () => {
                                 return (
                                   <CustomOrder.PositionCell
                                     key={header.name}
-                                    documentId={row.documentId}
                                     position={
                                       ((pagination?.page ?? 1) - 1) * (pagination?.pageSize ?? 0) +
                                       index +
                                       1
                                     }
-                                    total={pagination?.total ?? customOrder.rows.length}
                                   />
                                 );
                               }
@@ -832,8 +842,16 @@ const ActionsCell = styled(Table.Cell)`
  * TableActionsBar
  * -----------------------------------------------------------------------------------------------*/
 
-const TableActionsBar = () => {
+interface TableActionsBarProps {
+  /** The list view's model, from the URL */
+  model: UID.ContentType;
+}
+
+const TableActionsBar = ({ model }: TableActionsBarProps) => {
+  const { formatMessage } = useIntl();
+  const runHookWaterfall = useStrapiApp('TableActionsBar', (state) => state.runHookWaterfall);
   const selectRow = useTable('TableActionsBar', (state) => state.selectRow);
+  const selectedRows = useTable('TableActionsBar', (state) => state.selectedRows) as Document[];
   const [{ query }] = useQueryParams<{ plugins: { i18n: { locale: string } } }>();
   const locale = query?.plugins?.i18n?.locale;
   const prevLocale = usePrev(locale);
@@ -845,8 +863,26 @@ const TableActionsBar = () => {
     }
   }, [selectRow, prevLocale, locale]);
 
+  const label = React.useMemo(() => {
+    if (selectedRows.length === 0) return undefined;
+
+    const defaultLabel = formatMessage(
+      {
+        id: 'content-manager.components.TableDelete.label',
+        defaultMessage: '{number, plural, one {# row} other {# rows}} selected',
+      },
+      { number: selectedRows.length }
+    );
+
+    return runHookWaterfall<MutateSelectionLabelArgs>(HOOKS.MUTATE_SELECTION_LABEL, {
+      label: defaultLabel,
+      documents: selectedRows,
+      model,
+    }).label;
+  }, [selectedRows, model, formatMessage, runHookWaterfall]);
+
   return (
-    <Table.ActionBar>
+    <Table.ActionBar label={label}>
       <BulkActionsRenderer />
     </Table.ActionBar>
   );
@@ -925,4 +961,4 @@ const ProtectedListViewPage = () => {
   );
 };
 
-export { ListViewPage, ProtectedListViewPage };
+export { ListViewPage, ProtectedListViewPage, TableActionsBar };

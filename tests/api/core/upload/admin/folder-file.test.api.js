@@ -37,6 +37,32 @@ const createAFile = async (parent = null) => {
   return res.body[0];
 };
 
+// Delete the folder (as another admin would) right after the request validation has checked
+// that it exists, so the request handler looks up a folder that is gone.
+const deleteFolderOnceValidated = async (folderId, request) => {
+  const folderService = strapi.plugin('upload').service('folder');
+  const originalExists = folderService.exists;
+  let deleteRes;
+  folderService.exists = async (...args) => {
+    const exists = await originalExists.apply(folderService, args);
+    if (exists === true && deleteRes === undefined) {
+      deleteRes = await rq({
+        method: 'POST',
+        url: '/upload/actions/bulk-delete',
+        body: { folderIds: [folderId] },
+      });
+    }
+    return exists;
+  };
+
+  try {
+    const res = await request();
+    return { res, deleteRes };
+  } finally {
+    folderService.exists = originalExists;
+  }
+};
+
 describe('Bulk actions for folders & files', () => {
   const builder = createTestBuilder();
 
@@ -623,6 +649,99 @@ describe('Bulk actions for folders & files', () => {
       data.files.push(...fileResults);
     });
 
+    test('Can move a folder together with its descendants', async () => {
+      const destination = await createFolder('folder-parent-child-destination', null);
+      const parent = await createFolder('folder-parent-child-parent', null);
+      const child = await createFolder('folder-parent-child-child', parent.id);
+      const grandchild = await createFolder('folder-parent-child-grandchild', child.id);
+      const childFile = await createAFile(child.id);
+
+      data.folders.push(destination);
+
+      const res = await rq({
+        method: 'POST',
+        url: '/upload/actions/bulk-move',
+        body: {
+          destinationFolderId: destination.id,
+          folderIds: [parent.id, child.id],
+        },
+      });
+
+      expect(res.status).toBe(200);
+
+      const getFolder = async (id) => {
+        const { body } = await rq({ method: 'GET', url: `/upload/folders/${id}` });
+
+        return body.data;
+      };
+      const childPath = `${destination.path}/${child.pathId}`;
+
+      expect((await getFolder(parent.id)).path).toBe(`${destination.path}/${parent.pathId}`);
+      expect((await getFolder(child.id)).path).toBe(childPath);
+      expect((await getFolder(grandchild.id)).path).toBe(`${childPath}/${grandchild.pathId}`);
+
+      const resFile = await rq({ method: 'GET', url: `/upload/files/${childFile.id}` });
+
+      expect(resFile.body.folderPath).toBe(childPath);
+
+      // The child is not inside the parent any more, so deleting the parent must leave it alone
+      const resDelete = await rq({
+        method: 'POST',
+        url: '/upload/actions/bulk-delete',
+        body: { folderIds: [parent.id] },
+      });
+
+      expect(resDelete.status).toBe(200);
+      expect((await getFolder(child.id)).path).toBe(childPath);
+
+      const resFileAfterDelete = await rq({ method: 'GET', url: `/upload/files/${childFile.id}` });
+
+      expect(resFileAfterDelete.status).toBe(200);
+    });
+
+    test('Can move a folder together with its grandchild', async () => {
+      const destination = await createFolder('folder-grandchild-destination', null);
+      const parent = await createFolder('folder-grandchild-parent', null);
+      const child = await createFolder('folder-grandchild-child', parent.id);
+      const grandchild = await createFolder('folder-grandchild-grandchild', child.id);
+      const childFile = await createAFile(child.id);
+      const grandchildFile = await createAFile(grandchild.id);
+
+      data.folders.push(destination);
+
+      const res = await rq({
+        method: 'POST',
+        url: '/upload/actions/bulk-move',
+        body: {
+          destinationFolderId: destination.id,
+          folderIds: [parent.id, grandchild.id],
+        },
+      });
+
+      expect(res.status).toBe(200);
+
+      const getFolder = async (id) => {
+        const { body } = await rq({ method: 'GET', url: `/upload/folders/${id}` });
+
+        return body.data;
+      };
+      const parentPath = `${destination.path}/${parent.pathId}`;
+      const grandchildPath = `${destination.path}/${grandchild.pathId}`;
+
+      expect((await getFolder(parent.id)).path).toBe(parentPath);
+      expect((await getFolder(child.id)).path).toBe(`${parentPath}/${child.pathId}`);
+      expect((await getFolder(grandchild.id)).path).toBe(grandchildPath);
+
+      const resChildFile = await rq({ method: 'GET', url: `/upload/files/${childFile.id}` });
+      const resGrandchildFile = await rq({
+        method: 'GET',
+        url: `/upload/files/${grandchildFile.id}`,
+      });
+
+      expect(resChildFile.body.folderPath).toBe(`${parentPath}/${child.pathId}`);
+      expect(resGrandchildFile.body.folderPath).toBe(grandchildPath);
+    });
+
     test('Cannot move a folder inside itself (0 level)', async () => {
       const folder1 = await createFolder('folder-d-1', null);
       data.folders.push(folder1);
@@ -696,6 +815,97 @@ describe('Bulk actions for folders & files', () => {
       });
       expect(res.status).toBe(400);
       expect(res.body.error.message).toBe('some folders already exists: folder-g-1a');
+    });
+
+    test('Cannot move folders with the same name into the same folder', async () => {
+      const destination = await createFolder('folder-j-destination', null);
+      const parent1 = await createFolder('folder-j-1', null);
+      const parent2 = await createFolder('folder-j-2', null);
+      const twin1 = await createFolder('folder-j-twin', parent1.id);
+      const twin2 = await createFolder('folder-j-twin', parent2.id);
+      data.folders.push(destination, parent1, parent2);
+
+      const res = await rq({
+        method: 'POST',
+        url: '/upload/actions/bulk-move',
+        body: {
+          destinationFolderId: destination.id,
+          folderIds: [twin1.id, twin2.id],
+        },
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.message).toBe('some folders already exists: folder-j-twin');
+    });
+
+    test('Cannot move a folder and its child with the same name into the same folder', async () => {
+      const destination = await createFolder('folder-k-destination', null);
+      const parent = await createFolder('folder-k-same', null);
+      const child = await createFolder('folder-k-same', parent.id);
+      data.folders.push(destination, parent);
+
+      const res = await rq({
+        method: 'POST',
+        url: '/upload/actions/bulk-move',
+        body: {
+          destinationFolderId: destination.id,
+          folderIds: [parent.id, child.id],
+        },
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.message).toBe('some folders already exists: folder-k-same');
+    });
+
+    test('Cannot move files into a folder deleted after the request was validated', async () => {
+      const destination = await createFolder('folder-h-1', null);
+      const file = await createAFile(null);
+
+      const { res, deleteRes } = await deleteFolderOnceValidated(destination.id, () =>
+        rq({
+          method: 'POST',
+          url: '/upload/actions/bulk-move',
+          body: { destinationFolderId: destination.id, fileIds: [file.id] },
+        })
+      );
+
+      expect(deleteRes.status).toBe(200);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        message: 'destination folder does not exist',
+      });
+
+      const { body: fileAfter } = await rq({ method: 'GET', url: `/upload/files/${file.id}` });
+      expect(fileAfter).toMatchObject({ folder: null, folderPath: '/' });
+    });
+
+    test('Cannot move folders into a folder deleted after the request was validated', async () => {
+      const destination = await createFolder('folder-i-1', null);
+      const folder = await createFolder('folder-i-2', null);
+      data.folders.push(folder);
+
+      const { res, deleteRes } = await deleteFolderOnceValidated(destination.id, () =>
+        rq({
+          method: 'POST',
+          url: '/upload/actions/bulk-move',
+          body: { destinationFolderId: destination.id, folderIds: [folder.id] },
+        })
+      );
+
+      expect(deleteRes.status).toBe(200);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        message: 'destination folder does not exist',
+      });
+
+      const { body: folderAfter } = await rq({
+        method: 'GET',
+        url: `/upload/folders/${folder.id}`,
+        qs: { populate: 'parent' },
+      });
+      expect(folderAfter.data).toMatchObject({ parent: null, path: folder.path });
     });
   });
 });

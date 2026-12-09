@@ -23,10 +23,8 @@ yarn test:unit:update   # update snapshots
 Front-end tests cover the admin panel. Their files also live in `__tests__/` folders inside each package.
 
 ```bash
-yarn test:front              # IS_EE=true: Enterprise Edition features enabled
-yarn test:front:ce           # IS_EE=false: Community Edition only
-yarn test:front:update       # update snapshots (EE)
-yarn test:front:update:ce    # update snapshots (CE)
+yarn test:front              # run all front-end tests
+yarn test:front:update       # update snapshots
 ```
 
 ## Type checking
@@ -44,18 +42,30 @@ yarn test:api                 # SQLite
 yarn test:api --db=postgres
 yarn test:api --db=mysql
 yarn test:api -u              # update snapshots
+yarn test:api --workers=4     # SQLite only: 4 Jest workers, each with its own copy of the app
 ```
+
+Set `API_TEST_PROFILE` to a file path to get one JSON line per timed step (each boot, builder step and database reset). Set `API_TEST_SNAPSHOT` to record, for each instance a test boots itself, the schema files, SQLite schema and row counts it starts from, so that two runs of a helper change can be compared.
 
 [CONTRIBUTING.md](https://github.com/strapi/strapi/blob/develop/CONTRIBUTING.md) describes how to generate the app for each database and how to run the suite for the Enterprise Edition with `STRAPI_LICENSE`.
 
-## CLI tests
-
-The CLI tests live in `tests/cli/`. They use Jest. They share the app template, the utilities and the runner (`tests/scripts/run-tests.js`) with the E2E tests.
+The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/database`, `core/review-workflows`, `core/content-releases`, `core/mcp`, `core/data-transfer`, `core/strapi`, `plugins/content-releases`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
 
 ```bash
-yarn test:cli
-yarn test:cli:debug    # with debug output
-yarn test:cli:update   # update snapshots
+yarn workspace @strapi/tests-api test                                   # SQLite, CE
+STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
+```
+
+## CLI tests
+
+The CLI tests live in `tests-next/cli/`. They use Vitest and run the CLI in a child process. Each test file generates its own empty app, adds content types with the scaffolders and data with the seeders of `@strapi/tests-shared`. See the [tests-next README](https://github.com/strapi/strapi/blob/develop/tests-next/README.md).
+
+Run `yarn build` first: the generated apps run the workspace packages from their `dist`.
+
+```bash
+yarn nx run @strapi/tests-cli:test                            # SQLite
+TESTS_DATABASE=postgres yarn nx run @strapi/tests-cli:test
+TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 ```
 
 ## E2E tests
