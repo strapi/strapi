@@ -1,0 +1,103 @@
+import type {} from '@strapi/admin/strapi-server';
+import type {} from '@strapi/content-manager/strapi-server';
+import type {} from '@strapi/i18n/strapi-server';
+// Generated `plugins.d.ts` loads the declarations of the JavaScript users-permissions plugin.
+import type {} from '@strapi/plugin-users-permissions/strapi-server';
+import type { Core } from '@strapi/strapi';
+
+// With strict types, a type argument on a name with a registered contract must extend that contract:
+// the lookup then returns the type argument. Otherwise the result is
+// `Core.TypeArgumentOnRegisteredName<name>`, which fails where it is used. TypeScript does not infer
+// the name when a type argument is given, so the error is on the first use of the result.
+
+declare const app: Core.Strapi;
+type LocaleService = Strapi.Registries.PackageServices['plugin::i18n.locales'];
+type LocalesController = Strapi.Registries.PackageControllers['plugin::i18n.locales'];
+type Other = { other(): string };
+type OtherController = { other: Core.ControllerHandler };
+
+// The registered contract itself compiles, through the root and the plugin lookups.
+app.service<LocaleService>('plugin::i18n.locales').getDefaultLocale() satisfies Promise<
+  string | null
+>;
+app.plugin('i18n').service<LocaleService>('locales').find satisfies LocaleService['find'];
+app.plugin('i18n').controller<LocalesController>('locales').listLocales satisfies unknown;
+
+// A subtype with more members compiles, and the lookup returns it.
+type ExtendedLocaleService = LocaleService & { extra(): number };
+app.service<ExtendedLocaleService>('plugin::i18n.locales').extra() satisfies number;
+const extended = app.plugin('i18n').service<ExtendedLocaleService>('locales');
+extended.extra() satisfies number;
+extended satisfies ExtendedLocaleService;
+
+// `any` extends every contract and is returned, on purpose: GraphQL's own lookups pass it so that
+// their published types stay develop's `any`.
+const anyService = app.plugin('i18n').service<any>('locales');
+anyService.anything satisfies unknown;
+
+// An unrelated type fails, through the root and the plugin lookups.
+const rootService = app.service<Other>('plugin::i18n.locales');
+rootService satisfies Core.TypeArgumentOnRegisteredName<'plugin::i18n.locales'>;
+// @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
+rootService.other();
+// @ts-expect-error The result is not the type argument.
+rootService satisfies Other;
+const pluginService = app.plugin('i18n').service<Other>('locales');
+pluginService satisfies Core.TypeArgumentOnRegisteredName<'plugin::i18n.locales'>;
+// @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
+pluginService.other();
+// @ts-expect-error The registered contract is not returned either.
+pluginService.getDefaultLocale();
+// @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
+app.controller<OtherController>('plugin::i18n.locales').other satisfies unknown;
+// @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
+app.plugin('i18n').controller<OtherController>('locales').other satisfies unknown;
+
+// A partial contract fails: here a locales service without its other members.
+type PartialLocaleService = Pick<LocaleService, 'find'>;
+// @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
+app.plugin('i18n').service<PartialLocaleService>('locales').find satisfies unknown;
+// @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
+app.service<PartialLocaleService>('plugin::i18n.locales').find satisfies unknown;
+
+// Policies and middlewares: a handler or factory of another config fails.
+type TypedPolicy = Core.Policy<{ unrelated: true }>;
+// @ts-expect-error The type argument must extend the registered contract of `admin::hasPermissions`.
+app.policy<TypedPolicy>('admin::hasPermissions') satisfies TypedPolicy;
+type TypedFactory = Core.MiddlewareFactory<{ unrelated: true }>;
+// @ts-expect-error The type argument must extend the registered contract of `strapi::body`.
+app.middleware<TypedFactory>('strapi::body') satisfies TypedFactory;
+app
+  .plugin('users-permissions')
+  .middleware<TypedFactory>('rateLimit')
+  // @ts-expect-error The type argument must extend the registered contract of `plugin::users-permissions.rateLimit`.
+  .call(undefined);
+
+// Without a type argument, a registered name resolves to its contract.
+app.service('plugin::i18n.locales').getDefaultLocale() satisfies Promise<string | null>;
+app.plugin('i18n').service('locales').getDefaultLocale() satisfies Promise<string | null>;
+app.plugin('i18n').controller('locales').listLocales satisfies Core.ControllerHandler;
+// An expected type, of an annotation or a cast, is not a type argument: the contract still applies.
+const annotated: LocaleService = app.service('plugin::i18n.locales');
+annotated satisfies LocaleService;
+const cast = app.plugin('i18n').service('locales') as ExtendedLocaleService;
+cast.extra() satisfies number;
+
+// A name without a registered contract keeps any type argument, and is `unknown` without one.
+app.service<Other>('plugin::i18n.unregistered').other() satisfies string;
+app.plugin('i18n').service<Other>('unregistered').other() satisfies string;
+app.controller<OtherController>('api::unregistered.unregistered').other satisfies unknown;
+app.policy<TypedPolicy>('global::unregistered') satisfies TypedPolicy;
+app.middleware<TypedFactory>('global::unregistered') satisfies TypedFactory;
+const unregistered = app.service('plugin::i18n.unregistered');
+// @ts-expect-error Without a type argument, a name without a contract is `unknown`.
+unregistered.other();
+declare const dynamicUid: `plugin::${string}.${string}`;
+app.service<Other>(dynamicUid).other() satisfies string;
+
+// Users-permissions is JavaScript and registers no service or controller contracts: its lookups keep
+// any type argument.
+app.plugin('users-permissions').service<Other>('jwt').other() satisfies string;
+app.service<Other>('plugin::users-permissions.jwt').other() satisfies string;
+app.plugin('users-permissions').controller<OtherController>('auth').other satisfies unknown;
+app.controller<OtherController>('plugin::users-permissions.auth').other satisfies unknown;
