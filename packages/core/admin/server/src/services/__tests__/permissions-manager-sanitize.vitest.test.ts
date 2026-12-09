@@ -256,6 +256,41 @@ describe('Permissions Manager - Sanitize', () => {
     });
   });
 
+  describe('Sanitize Query removes a sort the role cannot use', () => {
+    let restrictedSanitizeHelpers: any;
+
+    beforeAll(() => {
+      restrictedSanitizeHelpers = createSanitizeHelpers({
+        action: 'read',
+        model: articleModel.uid,
+        ability: defineAbility((can: any) => can('read', 'api::article.article', ['title'])),
+      });
+    });
+
+    it.each(['content', 'content:asc', ['content:desc'], { content: 'asc' }])(
+      'removes the sort %j on a field the role cannot read',
+      async (sort) => {
+        const result = await restrictedSanitizeHelpers.sanitizeQuery(
+          { sort },
+          { subject: articleModel.uid }
+        );
+
+        expect(result.sort ?? []).toSatisfy(
+          (value: unknown) => typeof value === 'object' && Object.keys(value as object).length === 0
+        );
+      }
+    );
+
+    it('keeps a string sort on a field the role can read', async () => {
+      const result = await restrictedSanitizeHelpers.sanitizeQuery(
+        { sort: 'title:asc' },
+        { subject: articleModel.uid }
+      );
+
+      expect(result.sort).toBe('title:asc');
+    });
+  });
+
   describe('Sanitize Query fields keep only strings', () => {
     let restrictedSanitizeHelpers: any;
 

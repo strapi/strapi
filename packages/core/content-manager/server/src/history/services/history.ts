@@ -1,4 +1,4 @@
-import type { Core, Data, Modules, Schema } from '@strapi/types';
+import type { Core, Data, Modules, Schema, UID } from '@strapi/types';
 import { emitAudit, errors, traverseEntity } from '@strapi/utils';
 import { omit } from 'lodash';
 
@@ -11,6 +11,8 @@ import type {
 import { createServiceUtils, toAuthor, toAuthorColumns } from './utils';
 import { getVersionOrigin, type StoredVersionOrigin } from './legacy-versions';
 import { getService as getContentManagerService } from '../../utils';
+import { sanitizeEntriesWithReadRules } from '../../services/utils/read-entries';
+import type { ReadRules } from '../../services/utils/related-permissions';
 import { AUDITED_EVENTS, type HistoryRestoreEvent } from '../../audit-logs';
 
 // Needed because the query engine doesn't return any types yet
@@ -22,6 +24,20 @@ type HistoryVersionQueryResult = Omit<
   StoredVersionOrigin;
 
 const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
+  /**
+   * Tells if a relation target is a content type displayed in the content manager, so with content
+   * manager read permissions.
+   */
+  const isContentManagerType = (uid: UID.Schema) => {
+    const model = strapi.getModel(uid);
+
+    return (
+      model?.modelType === 'contentType' &&
+      (model.pluginOptions?.['content-manager'] as { visible?: boolean } | undefined)?.visible !==
+        false
+    );
+  };
+
   const query = strapi.db.query(HISTORY_VERSION_UID);
   const serviceUtils = createServiceUtils({ strapi });
 
@@ -93,6 +109,30 @@ const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
         .map((id) => versionsById.get(id))
         .filter(Boolean) as HistoryVersionQueryResult[];
 
+      /**
+       * Sanitizes the related entries of a content type displayed in the content manager with the
+       * user's read rules on it. The entries are loaded without the attributes the read conditions
+       * use, which are loaded to check the rules. The related entries the user can't read only
+       * keep the fields identifying them, and their status.
+       */
+      const sanitizeRelatedEntries = async (
+        uid: UID.ContentType,
+        readRules: ReadRules,
+        relatedEntries: Array<{ id?: unknown; status?: unknown; [key: string]: unknown }>
+      ) => {
+        const sanitizedEntries = await sanitizeEntriesWithReadRules({
+          strapi,
+          uid,
+          readRules,
+          entries: relatedEntries,
+        });
+
+        return sanitizedEntries.map((sanitizedEntry, index) => ({
+          ...sanitizedEntry,
+          status: relatedEntries[index].status,
+        }));
+      };
+
       const populateEntry = async (entry: HistoryVersionQueryResult) => {
         return traverseEntity(
           async (options, utils) => {
@@ -141,13 +181,20 @@ const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
                 model: options.attribute.target,
               });
 
+              const relationAttribute = options.attribute as Schema.Attribute.RelationWithTarget;
               const response = await serviceUtils.buildRelationReponse(
                 currentValue,
-                options.attribute as Schema.Attribute.RelationWithTarget
+                relationAttribute
               );
-              const sanitizedResults = await Promise.all(
-                response.results.map((media) => permissionChecker.sanitizeOutput(media))
-              );
+              const sanitizedResults = isContentManagerType(relationAttribute.target)
+                ? await sanitizeRelatedEntries(
+                    relationAttribute.target,
+                    permissionChecker.readRules,
+                    response.results
+                  )
+                : await Promise.all(
+                    response.results.map((media) => permissionChecker.sanitizeOutput(media))
+                  );
 
               utils.set(options.key, {
                 results: sanitizedResults,

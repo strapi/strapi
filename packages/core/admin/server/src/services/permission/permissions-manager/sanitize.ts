@@ -168,10 +168,26 @@ export default ({ action, ability, model }: any) => {
           query.fields ? sanitizeFields(query.fields) : undefined,
         ]);
 
-      if (sanitizedFilters !== undefined) sanitizedQuery.filters = sanitizedFilters;
-      if (sanitizedSort !== undefined) sanitizedQuery.sort = sanitizedSort;
-      if (sanitizedPopulate !== undefined) sanitizedQuery.populate = sanitizedPopulate;
-      if (sanitizedFields !== undefined) sanitizedQuery.fields = sanitizedFields;
+      // A value the sanitizer removed entirely (e.g. the string sort `secret:asc` on a field the
+      // user can't read) is undefined: the key is then removed, not left with the raw value
+      const sanitizedValues = {
+        filters: sanitizedFilters,
+        sort: sanitizedSort,
+        populate: sanitizedPopulate,
+        fields: sanitizedFields,
+      };
+
+      Object.entries(sanitizedValues).forEach(([key, sanitizedValue]) => {
+        if (!query[key]) {
+          return;
+        }
+
+        if (sanitizedValue === undefined) {
+          delete sanitizedQuery[key];
+        } else {
+          sanitizedQuery[key] = sanitizedValue;
+        }
+      });
 
       return sanitizedQuery;
     };

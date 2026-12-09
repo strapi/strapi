@@ -141,6 +141,7 @@ describe('i18n - Controller - content-types', () => {
 
       global.strapi.db.query = () => ({ findOne }) as any;
       global.strapi.contentType = contentType as any;
+      global.strapi.getModel = jest.fn(() => model) as any;
       global.strapi.service = mockAdminServices({ constants, permission: { findMany } });
       const ctx: any = {
         state: { user: { roles: [{ id: 1 }, { id: 2 }] } },
