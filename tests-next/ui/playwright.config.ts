@@ -5,6 +5,7 @@ import { defineConfig, devices, type Project, type ReporterDescription } from '@
 import { SUITE_PORT_RANGE, editionFromEnv } from '@strapi/tests-shared';
 
 import type { AppOptions } from './fixtures/app';
+import { extraPluginsRequired } from './setup/extra-plugins';
 
 const REPORTS_DIR = path.join(__dirname, '../../test-apps/next/reports');
 
@@ -63,6 +64,14 @@ const piwiReporter: ReporterDescription[] = process.env.PIWI_DASHBOARD_URL
   : [];
 
 /**
+ * In the Enterprise plugins CI job (TESTS_REQUIRE_ENTERPRISE_PLUGINS=true), a run where no test of
+ * that domain ran fails instead of going green.
+ */
+const enterprisePluginsReporter: ReporterDescription[] = extraPluginsRequired()
+  ? [['./setup/enterprise-plugins-reporter.ts']]
+  : [];
+
+/**
  * Also the config of `npx playwright test`, UI mode (`--ui`) and the VS Code extension: run them
  * from tests-next/ui (see its README).
  */
@@ -78,11 +87,19 @@ export default defineConfig<AppOptions>({
         ['junit', { outputFile: path.join(REPORTS_DIR, 'junit', 'ui.xml') }],
         ['html', { open: 'never', outputFolder: path.join(REPORTS_DIR, 'ui-html') }],
         ...piwiReporter,
+        ...enterprisePluginsReporter,
       ]
-    : [['list'], ...piwiReporter],
+    : [['list'], ...piwiReporter, ...enterprisePluginsReporter],
   // CI keeps no browser to replay a failure in: a trace of each failed test lands in the HTML
-  // report, which the workflow uploads.
-  use: { trace: 'retain-on-failure' },
+  // report, which the workflow uploads. PLAYWRIGHT_TRACE_SNAPSHOTS=false leaves the DOM and
+  // network snapshots out of it, as in the legacy suite: the Enterprise plugins job sets it, so its
+  // traces hold no network response.
+  use: {
+    trace: {
+      mode: 'retain-on-failure',
+      snapshots: process.env.PLAYWRIGHT_TRACE_SNAPSHOTS !== 'false',
+    },
+  },
   globalSetup: './setup/global-setup.ts',
   // One app and DB per worker (fixtures/app.ts). Files run in parallel, the tests of a file in
   // order in one worker (the `file` reset scope needs it), and `--shard` splits by file.

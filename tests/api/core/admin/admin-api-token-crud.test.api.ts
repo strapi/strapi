@@ -626,14 +626,58 @@ describe('Admin Content API Token CRUD (api)', () => {
     });
   });
 
-  test('Does not return an error if the ressource to delete does not exist', async () => {
+  test('Returns 404 if the resource to delete does not exist', async () => {
     const res = await rq({
       url: '/admin/api-tokens/42',
       method: 'DELETE',
     });
 
-    expect(res.statusCode).toBe(200);
-    expect(res.body.data).toBeNull();
+    expect(res.statusCode).toBe(404);
+  });
+
+  test('Does not delete an admin token through the content API route', async () => {
+    const createRes = await rq({
+      url: '/admin/admin-tokens',
+      method: 'POST',
+      body: {
+        name: 'api-token_tests-admin-kind',
+        adminPermissions: [
+          {
+            action: 'admin::api-tokens.read',
+            subject: null,
+            conditions: [],
+            properties: {},
+          },
+        ],
+      },
+    });
+
+    expect(createRes.statusCode).toBe(201);
+    const adminToken = createRes.body.data;
+
+    try {
+      const res = await rq({
+        url: `/admin/api-tokens/${adminToken.id}`,
+        method: 'DELETE',
+      });
+
+      expect(res.statusCode).toBe(404);
+
+      const persisted = await strapi.db.query('admin::api-token').findOne({
+        where: { id: adminToken.id },
+        populate: ['adminPermissions'],
+      });
+
+      expect(persisted).not.toBeNull();
+      expect(persisted?.kind).toBe('admin');
+      expect(persisted?.adminPermissions).toHaveLength(1);
+      expect(persisted?.adminPermissions?.[0]?.action).toBe('admin::api-tokens.read');
+    } finally {
+      await rq({
+        url: `/admin/admin-tokens/${adminToken.id}`,
+        method: 'DELETE',
+      });
+    }
   });
 
   test('Retrieves a non-custom token (successfully)', async () => {

@@ -126,6 +126,11 @@ const EditPage = () => {
     return <Page.Loading />;
   }
 
+  // Without the user, the form and its plugin fields would act as if they created one
+  if (!user) {
+    return <Page.Error />;
+  }
+
   type InitialData = Pick<Update.Request['body'], (typeof fieldsToPick)[number] | 'plugins'> & {
     confirmPassword: string;
     password: string;

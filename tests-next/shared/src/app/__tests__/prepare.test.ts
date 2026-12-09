@@ -24,8 +24,10 @@ interface Marker {
 /** A temporary repo: the apps folder and the `packages/<group>/<pkg>/dist` the admin hash reads. */
 const tmp = vi.hoisted(() => ({ root: '', apps: '', repo: '' }));
 
-/** generate and build, in call order, each with the marker as it was when it ran. */
-const calls = vi.hoisted(() => [] as Array<{ step: 'generate' | 'build'; marker: unknown }>);
+/** generate, beforeBuild and build, in call order, each with the marker as it was when it ran. */
+const calls = vi.hoisted(
+  () => [] as Array<{ step: 'generate' | 'beforeBuild' | 'build'; marker: unknown }>
+);
 
 const markerPath = (app: App) => path.join(app.dir, MARKER_FILE);
 
@@ -81,7 +83,7 @@ const app = () => fakePaths(NAME);
 const distFile = () => path.join(tmp.repo, 'packages', 'core', 'admin', 'dist', 'index.js');
 
 /** Runs prepareApp and returns the steps that ran, in order. */
-const prepare = async (options: { admin?: boolean } = {}) => {
+const prepare = async (options: Omit<Parameters<typeof prepareApp>[0], 'name'> = {}) => {
   calls.length = 0;
   const result = await prepareApp({ name: NAME, ...options });
   return { ...result, steps: calls.map(({ step }) => step) };
@@ -194,6 +196,20 @@ describe('prepareApp', () => {
       expect(readMarker(app())!.admin).not.toBe(marker.admin);
     });
 
+    test('rebuilds the admin only when adminInputs changed', async () => {
+      await prepare({ adminInputs: 'plugin@1.0.0' });
+      const marker = readMarker(app())!;
+
+      expect((await prepare({ adminInputs: 'plugin@1.0.0' })).steps).toEqual([]);
+
+      const result = await prepare({ adminInputs: 'plugin@1.1.0' });
+
+      expect(result).toMatchObject({ generated: false, built: true });
+      expect(result.steps).toEqual(['build']);
+      expect(readMarker(app())).toEqual({ app: marker.app, admin: expect.any(String) });
+      expect(readMarker(app())!.admin).not.toBe(marker.admin);
+    });
+
     test('rebuilds the admin only when a workspace package build gained a file', async () => {
       const marker = await preparedMarker();
       const added = path.join(path.dirname(distFile()), 'added.js');
@@ -207,6 +223,17 @@ describe('prepareApp', () => {
       expect(result.steps).toEqual(['build']);
       expect(readMarker(app())!.admin).not.toBe(marker.admin);
     });
+  });
+
+  test('beforeBuild runs on the app after its generation and before the build, and on a reused app', async () => {
+    const beforeBuild = vi.fn((prepared: App) => {
+      calls.push({ step: 'beforeBuild', marker: readMarker(prepared) });
+    });
+
+    expect((await prepare({ beforeBuild })).steps).toEqual(['generate', 'beforeBuild', 'build']);
+    expect(beforeBuild).toHaveBeenCalledWith(app());
+
+    expect((await prepare({ beforeBuild })).steps).toEqual(['beforeBuild']);
   });
 
   test('TESTS_REGENERATE=true regenerates and rebuilds a reusable app', async () => {
