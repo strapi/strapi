@@ -1,6 +1,15 @@
 import { useRef, useCallback, useMemo, useState, useEffect, type ChangeEvent } from 'react';
 
-import { Layouts, Page, useElementOnScreen, usePersistentState } from '@strapi/admin/strapi-admin';
+import {
+  Layouts,
+  Page,
+  SettingsListToolbarFilters,
+  useElementOnScreen,
+  useIsMobile,
+  useNotification,
+  usePersistentState,
+  withEncodedUserParams,
+} from '@strapi/admin/strapi-admin';
 import { Box, Flex, MenuItem, SimpleMenu, Typography, VisuallyHidden } from '@strapi/design-system';
 import { ChevronDown, Files, Folder as FolderIcon, Link } from '@strapi/icons';
 import { useIntl } from 'react-intl';
@@ -34,9 +43,11 @@ import { UploadDropZoneProvider } from './components/DropZone/UploadDropZoneCont
 import { FilterBadges } from './components/FilterBadges';
 import { FilterMenu } from './components/FilterMenu';
 import { FolderFormDialog } from './components/FolderFormDialog';
+import { FolderHeaderTitle } from './components/FolderHeaderTitle';
 import { FOLDER_TREE_ROOT_SELECTOR, FolderTree } from './components/FolderTree/FolderTree';
 import { ImportFromUrlDialog } from './components/ImportFromUrlDialog';
 import { MainAreaContextMenu } from './components/MainAreaContextMenu';
+import { ReadOnlyIndicator } from './components/ReadOnlyIndicator';
 import { SearchScopeControls } from './components/SearchScopeControls';
 import { SortMenu } from './components/SortMenu';
 import { ViewToggle } from './components/ViewToggle';
@@ -45,8 +56,11 @@ import { AssetSelectionProvider, useAssetSelection } from './hooks/useAssetSelec
 import { useAssetsList } from './hooks/useAssetsList';
 import { BusyAssetsProvider } from './hooks/useBusyAssets';
 import { useFolderInfo } from './hooks/useFolderInfo';
+import { useListPluginFilters } from './hooks/useListExtensions';
+import { useListQueryParams } from './hooks/useListQueryParams';
 import { useListScrollRestoration } from './hooks/useListScrollRestoration';
 import { getListQueryKey } from './utils/listQueryKey';
+import { assetKey, folderKey } from './utils/selection';
 
 import type { UploadFileInfo } from '../../../../shared/contracts/files';
 
@@ -142,8 +156,12 @@ const StickyHeader = styled(Box)<{ $compact: boolean }>`
 // New button aligns with the title, not the toolbar.
 const TitleRow = styled(Flex)`
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: ${({ theme }) => theme.spaces[4]};
+
+  ${({ theme }) => theme.breakpoints.medium} {
+    align-items: flex-start;
+  }
 
   h1 {
     font-size: 1.8rem;
@@ -168,8 +186,11 @@ const Toolbar = styled(AssetsToolbar)<{ $compact: boolean }>`
 
 export const AssetsPage = () => {
   const { formatMessage } = useIntl();
+  const { toggleNotification } = useNotification();
   const { openDetails } = useAssetDetailsParam();
-  const { canCreate, canUpdate } = useMediaLibraryPermissions();
+  const { canCreate: canCreateAnywhere, canUpdate } = useMediaLibraryPermissions();
+  const { toolbarFilters, plugins } = useListPluginFilters();
+  const [{ query }, setQuery] = useListQueryParams<{ filters?: string; plugins?: unknown }>();
 
   const {
     currentFolderId,
@@ -192,13 +213,28 @@ export const AssetsPage = () => {
     assetsError,
     folders,
     isLoadingFolders,
-  } = useAssetsList();
-  const { title, itemCount } = useFolderInfo(currentFolderId);
+  } = useAssetsList({ plugins });
+  const { title, itemCount, isReadOnly, readOnlyReason } = useFolderInfo(currentFolderId);
+  // Nothing is uploaded or created in a read-only folder
+  const canCreate = canCreateAnywhere && !isReadOnly;
+  const isMobile = useIsMobile();
+  const showFolderBreadcrumb = isMobile && currentFolderId !== null && !isSearching && !!title;
 
   // Both move affordances (drag and the bulk bar) resolve each item's parent
   // from the rows on screen — while searching, results span subfolders and the
   // folder currently open says nothing about where an item lives.
   const itemLocations = useMemo(() => buildItemLocations(assets, folders), [assets, folders]);
+
+  // Items the server sent as read-only stay out of the selection: every bulk action changes them
+  const readOnlyKeys = useMemo(() => {
+    const keys = [
+      ...folders.filter((folder) => folder.readOnly).map((folder) => folderKey(folder.id)),
+      ...assets.filter((asset) => asset.readOnly).map((asset) => assetKey(asset.id)),
+    ];
+
+    // Keep the provider's empty default, and its callbacks, when nothing is read-only
+    return keys.length > 0 ? new Set(keys) : undefined;
+  }, [assets, folders]);
 
   const itemCountLabel = formatMessage(ITEM_COUNT_MESSAGE, { count: itemCount });
 
@@ -293,7 +329,8 @@ export const AssetsPage = () => {
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
-    if (files && files.length > 0) {
+    // The input stays in the tab order even when "New" is hidden
+    if (canCreate && files && files.length > 0) {
       trackUsage('didSelectFile', { source: 'computer', location: MEDIA_LIBRARY_LOCATION });
       await uploadFilesToFolder(Array.from(files), currentFolderId);
     }
@@ -306,6 +343,19 @@ export const AssetsPage = () => {
     if (!canCreate) return;
     trackUsage('didSelectFile', { source: 'computer', location: MEDIA_LIBRARY_LOCATION });
     await uploadFilesToFolder(files, currentFolderId);
+  };
+
+  // Files dropped from the desktop on a read-only folder: say why nothing uploads
+  const handleRefusedDrop = () => {
+    toggleNotification({
+      type: 'warning',
+      message:
+        readOnlyReason ??
+        formatMessage({
+          id: getTranslationKey('list.read-only-folder.upload'),
+          defaultMessage: 'This folder is read-only: nothing can be uploaded into it.',
+        }),
+    });
   };
 
   const handleUrlUpload = async (urls: string[]) => {
@@ -333,14 +383,32 @@ export const AssetsPage = () => {
     // Folder position changes the render order too — selection must reset.
     sort: `${listSort.assetsSort};folders=${listSort.foldersPosition}`,
     filter: listFilters.serialized || null,
+    plugins,
   });
+
+  // One write for both: the empty state's "Clear filters" also clears the toolbar filters
+  const handleClearFilters = () => {
+    if (plugins) {
+      setQuery(
+        withEncodedUserParams(query, { filters: undefined, plugins: undefined }),
+        'push',
+        true
+      );
+    } else {
+      listFilters.clearFilters();
+    }
+  };
 
   const scrollAnchorRef = useListScrollRestoration(listQueryKey);
 
   return (
     <>
-      <UploadDropZoneProvider onDrop={handleDrop} disabled={!canCreate}>
-        <AssetSelectionProvider disabled={!canUpdate}>
+      <UploadDropZoneProvider
+        onDrop={handleDrop}
+        disabled={!canCreate}
+        onRefusedDrop={canCreateAnywhere && isReadOnly ? handleRefusedDrop : undefined}
+      >
+        <AssetSelectionProvider disabled={!canUpdate} readOnlyKeys={readOnlyKeys}>
           <BusyAssetsProvider>
             <AssetsDndProvider locations={itemLocations}>
               <ClearSelectionOnChange listQueryKey={listQueryKey} />
@@ -387,9 +455,20 @@ export const AssetsPage = () => {
                     />
                     <StickyHeader $compact={isHeaderCompact}>
                       <TitleRow>
-                        <Typography variant="alpha" tag="h1">
-                          {pageHeaderTitle}
-                        </Typography>
+                        <Flex alignItems="center" minWidth={0}>
+                          {showFolderBreadcrumb ? (
+                            <FolderHeaderTitle
+                              currentFolderId={currentFolderId}
+                              title={title}
+                              onSelectFolder={navigateToFolderId}
+                            />
+                          ) : (
+                            <Typography variant="alpha" tag="h1">
+                              {pageHeaderTitle}
+                            </Typography>
+                          )}
+                          <ReadOnlyIndicator readOnly={isReadOnly} reason={readOnlyReason} />
+                        </Flex>
                         {canCreate && (
                           <SimpleMenu
                             popoverPlacement="bottom-end"
@@ -427,6 +506,11 @@ export const AssetsPage = () => {
                           </SimpleMenu>
                         )}
                       </TitleRow>
+                      {showFolderBreadcrumb && (
+                        <Typography variant="epsilon" textColor="neutral600" tag="p">
+                          {itemCountLabel}
+                        </Typography>
+                      )}
 
                       <Toolbar $compact={isHeaderCompact}>
                         <SearchGroup $isSearching={isSearching}>
@@ -451,6 +535,12 @@ export const AssetsPage = () => {
                             </SearchScopeSlot>
                           )}
                         </SearchGroup>
+                        {toolbarFilters.length > 0 && (
+                          // Mobile: a row of its own. Wider: right before Sort
+                          <div className="basis-full md:basis-auto">
+                            <SettingsListToolbarFilters filters={toolbarFilters} />
+                          </div>
+                        )}
                         <ViewGroup>
                           <Box>
                             <SortMenu sort={listSort} showFoldersGroup={!isGridView} />
@@ -485,8 +575,8 @@ export const AssetsPage = () => {
                           searchQuery={searchQuery}
                           assetsSort={listSort.assetsSort}
                           foldersPosition={listSort.foldersPosition}
-                          hasActiveFilters={listFilters.filters.length > 0}
-                          onClearFilters={listFilters.clearFilters}
+                          hasActiveFilters={listFilters.filters.length > 0 || plugins !== undefined}
+                          onClearFilters={handleClearFilters}
                           onAssetItemClick={openDetails}
                           onAddAssets={handleFileSelect}
                           canAddAssets={canCreate}

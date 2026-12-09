@@ -209,14 +209,25 @@ const createQueryBuilder = (
     return alias;
   };
 
-  const applyUpdate = (qb: Knex.QueryBuilder) => {
-    // knex keeps one counter per column and drops counters on columns that are also in the
-    // update data, so sum the amounts per column and reject the overlap.
+  // Counters are only allowed on numeric attributes. A name that is not an attribute
+  // (a raw column name) is passed through to the database.
+  const COUNTER_ATTRIBUTE_TYPES = ['integer', 'biginteger', 'float', 'decimal', 'increments'];
+
+  // Knex keeps one counter per column and drops counters on columns that are also in the
+  // update data, so sum the amounts per column. The update value wins over a counter on the
+  // same column, as in Knex (which logs a warning).
+  const collectCounters = () => {
     const counters = new Map<string, number>();
     const addCounter = (column: unknown, amount: unknown, sign: 1 | -1) => {
-      // Knex accepts { column: amount } objects, so expand them one counter per key.
-      if (_.isPlainObject(column)) {
-        const entries = Object.entries(column as Record<string, unknown>);
+      // Knex accepts { column: amount } objects (it walks them with for...in), so expand
+      // them one counter per key.
+      if (typeof column === 'object' && column !== null && !Array.isArray(column)) {
+        const entries: Array<[string, unknown]> = [];
+
+        // eslint-disable-next-line guard-for-in
+        for (const key in column) {
+          entries.push([key, (column as Record<string, unknown>)[key]]);
+        }
 
         if (entries.length === 0) {
           throw new DatabaseError('Counter column object must specify at least one column');
@@ -227,13 +238,18 @@ const createQueryBuilder = (
       }
 
       if (typeof column !== 'string' || column.length === 0) {
-        throw new DatabaseError('Counter column name must be a non-empty string');
+        throw new DatabaseError(
+          'Counter column name must be a non-empty string or an object of column amounts'
+        );
       }
 
-      // JS callers can pass a numeric string; coerce before summing so it is not concatenated.
+      // JS callers can pass a numeric string or a BigInt; coerce before summing so a string
+      // is not concatenated.
       let value = NaN;
       if (typeof amount === 'number') {
         value = amount;
+      } else if (typeof amount === 'bigint') {
+        value = Number(amount);
       } else if (typeof amount === 'string' && amount.trim() !== '') {
         value = Number(amount);
       }
@@ -244,6 +260,13 @@ const createQueryBuilder = (
         );
       }
 
+      const attribute = meta.attributes[column];
+      if (attribute && !COUNTER_ATTRIBUTE_TYPES.includes(attribute.type)) {
+        throw new DatabaseError(
+          `Cannot increment or decrement the attribute "${column}" of type "${attribute.type}"`
+        );
+      }
+
       const columnName = helpers.toColumnName(meta, column);
       counters.set(columnName, (counters.get(columnName) ?? 0) + sign * value);
     };
@@ -251,20 +274,19 @@ const createQueryBuilder = (
     state.increments.forEach((incr) => addCounter(incr.column, incr.amount, 1));
     state.decrements.forEach((decr) => addCounter(decr.column, decr.amount, -1));
 
-    if (state.data) {
-      const data = state.data as Record<string, unknown>;
-      counters.forEach((_amount, column) => {
-        if (_.has(data, column)) {
-          throw new DatabaseError(
-            `Cannot update and increment or decrement the column "${column}" in the same query`
-          );
-        }
-      });
+    return counters;
+  };
 
-      qb.update(data);
+  const applyCounters = (qb: Knex.QueryBuilder) => {
+    collectCounters().forEach((amount, column) => qb.increment(column, amount));
+  };
+
+  const applyUpdate = (qb: Knex.QueryBuilder) => {
+    if (state.data) {
+      qb.update(state.data);
     }
 
-    counters.forEach((amount, column) => qb.increment(column, amount));
+    applyCounters(qb);
   };
 
   return {
@@ -554,7 +576,9 @@ const createQueryBuilder = (
       // Postgres and MySQL reject ORDER BY on a column that is missing from the DISTINCT
       // select list. Ordering only picks rows when the write has a limit, an offset or first().
       // Scalar ORDER BY on a write with no joins stays on the outer query: MySQL uses
-      // UPDATE ... ORDER BY to shift a unique column.
+      // UPDATE ... ORDER BY to shift a unique column. A write with joins runs here, and its outer
+      // UPDATE ... WHERE id IN (...) never has an ORDER BY, so orderBy has no effect on an
+      // unbounded write with joins.
       if (state.limit == null && state.offset == null && !state.first) {
         sub.state.orderBy = [];
       }
@@ -600,7 +624,6 @@ const createQueryBuilder = (
 
       const scopeType = isScoped() && isScopedType(state.type) ? state.type : null;
 
-      // Copy instead of push: clones share the state.where array, so a push would scope them twice
       if (scopeType) {
         state.where = [...state.where, ...db.unstable_scopes.where({ uid, meta, type: scopeType })];
       }
@@ -808,6 +831,12 @@ const createQueryBuilder = (
         default: {
           throw new Error('Unknown query type');
         }
+      }
+
+      // A counter set before init(), select() or count() is not dropped: the query type changed
+      // after it, and Knex turns the query into an update when it gets a counter.
+      if (state.type !== 'update') {
+        applyCounters(qb);
       }
 
       if (state.transaction) {
