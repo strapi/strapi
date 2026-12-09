@@ -56,7 +56,6 @@ const buildForwardedRunnerArgs = (testYargs) => {
  * Unknown domains go last.
  */
 const DOMAIN_WEIGHTS = {
-  'content-manager': 102,
   'content-releases': 13,
 };
 
