@@ -84,7 +84,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         }
 
         await updateContentTypeConfig(uid, false);
-        await stagesService.deleteAllEntitiesStage(uid, {});
+        // The service reads the first argument only
+        await (
+          stagesService.deleteAllEntitiesStage as (
+            contentTypeUID: UID.ContentType,
+            options: object
+          ) => Promise<unknown>
+        )(uid, {});
       });
 
       return [...transfers.values()];

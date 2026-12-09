@@ -119,7 +119,12 @@ const createSchedulingService = ({ strapi }: { strapi: Core.Strapi }) => {
   };
 
   return {
-    async set(releaseId: Release['id'], scheduleDate: Date) {
+    // `scheduleDate` is a Date or the ISO string a release row holds in `scheduledAt`: the cron
+    // takes both. Without strict types, as on develop.
+    async set(
+      releaseId: Release['id'],
+      scheduleDate: Date | (Core.IsStrict extends true ? string : never)
+    ) {
       const id = String(releaseId); // callers pass both numeric (db row) and string (ctx.params) ids
 
       const release = await strapi.db

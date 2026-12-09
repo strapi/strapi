@@ -1,4 +1,5 @@
 import { errors } from '@strapi/utils';
+import type { Ability } from '@casl/ability';
 import type { Core, UID } from '@strapi/types';
 
 import { FILE_MODEL_UID, FOLDER_MODEL_UID } from '../../../constants';
@@ -106,11 +107,13 @@ const setup = ({ isAllowed = true, conditions = {}, readable = 0 }: SetupOptions
   } as unknown as Core.Strapi;
 
   const service = createAssetReferencesService({ strapi });
+  // Test double: the permissions manager above does not read the ability.
+  const userAbility = {} as unknown as Ability;
 
   return {
     countFiles,
     findUsageCounts: (selection: { fileIds?: number[]; folderIds?: number[] }) =>
-      service.findUsageCounts({ fileIds: [], folderIds: [], userAbility: {}, ...selection }),
+      service.findUsageCounts({ fileIds: [], folderIds: [], userAbility, ...selection }),
   };
 };
 
