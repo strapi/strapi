@@ -18,6 +18,8 @@ type ReferencingVersion = {
   title: string | null;
   /** Whether the asset sits in a required media attribute of this row */
   requiredField: boolean;
+  /** The attributes holding the asset, from the row: `cover`, `seo.image`, `sections`… */
+  fields: { path: string; requiredField: boolean }[];
 };
 
 type ReferencingDocument = {

@@ -86,7 +86,7 @@ describe('Upload - asset references', () => {
       .findReferencingVersions(names.map((name) => files[name]));
 
     return versions
-      .map(({ id, documentId, updatedAt, ...version }: any) => version)
+      .map(({ id, documentId, updatedAt, fields, ...version }: any) => version)
       .sort(
         (a: any, b: any) =>
           String(a.title).localeCompare(String(b.title)) ||
@@ -230,6 +230,24 @@ describe('Upload - asset references', () => {
     expect(await findVersions(name)).toEqual(
       draftAndPublished({ title: 'Published', requiredField: true })
     );
+  });
+
+  test.each([
+    ['cover.jpg', 'cover'],
+    ['seo.jpg', 'seo.image'],
+    ['nested.jpg', 'wrapper.seo.image'],
+    // Field permissions treat a dynamic zone as a whole
+    ['dynamic-zone.jpg', 'sections'],
+  ])('tells the attribute holding %s, from the entry: %s', async (name, path) => {
+    const versions = await strapi
+      .plugin('upload')
+      .service('assetReferences')
+      .findReferencingVersions([files[name]]);
+
+    expect(versions.map(({ fields }: any) => fields)).toEqual([
+      [{ path, requiredField: true }],
+      [{ path, requiredField: true }],
+    ]);
   });
 
   test('returns every locale, published or draft only', async () => {

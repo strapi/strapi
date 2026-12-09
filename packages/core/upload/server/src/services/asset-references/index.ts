@@ -11,8 +11,11 @@ import type { BuildReferencesPageOptions, ReferencingVersion } from './build-ref
 // bind parameter limit of every supported database
 const BATCH_SIZE = 500;
 
-/** A row (entry or component instance) that references the asset, and how */
-type Owner = { uid: UID.Schema; id: Data.ID; requiredField: boolean };
+/**
+ * A row (entry or component instance) that references the asset, and how: `path` is the
+ * attribute holding it, from this row (`cover`, `seo.image`, or `sections` for a dynamic zone)
+ */
+type Owner = { uid: UID.Schema; id: Data.ID; path: string; requiredField: boolean };
 
 type FindReferencesPageOptions = Pick<
   BuildReferencesPageOptions,
@@ -81,6 +84,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
         owners.push({
           uid,
           id: row[idColumn],
+          path: row[fieldColumn],
           requiredField: isRequiredMedia(uid, row[fieldColumn]),
         });
       }
@@ -90,8 +94,9 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
   };
 
   /**
-   * The parent (entry or component instance) of each of the given instances of a component,
-   * found in the `*_cmps` join tables of the schemas that can embed the component.
+   * The parent (entry or component instance) of each of the given instances of a component, and
+   * the attribute of the parent holding it, found in the `*_cmps` join tables of the schemas that
+   * can embed the component.
    * Instances without a parent, such as component rows left behind by a deleted entry, are not
    * in the map.
    */
@@ -101,7 +106,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       { name: 'component_type', compressible: false },
     ]);
 
-    const parents = new Map<string, { uid: UID.Schema; id: Data.ID }>();
+    const parents = new Map<string, { uid: UID.Schema; id: Data.ID; field: string }>();
     const candidates: (Schema.ContentType | Schema.Component)[] = [
       ...Object.values(strapi.contentTypes),
       ...Object.values(strapi.components),
@@ -129,13 +134,17 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       for (const batch of chunk(pendingIds, BATCH_SIZE)) {
         const rows = await strapi.db
           .getConnection(joinTable.name)
-          .select(entityColumn, componentColumn)
+          .select(entityColumn, componentColumn, identifiers.FIELD_COLUMN)
           .where(typeColumn, componentUid)
           .whereIn(identifiers.FIELD_COLUMN, fields)
           .whereIn(componentColumn, batch);
 
         for (const row of rows) {
-          parents.set(String(row[componentColumn]), { uid: parent.uid, id: row[entityColumn] });
+          parents.set(String(row[componentColumn]), {
+            uid: parent.uid,
+            id: row[entityColumn],
+            field: row[identifiers.FIELD_COLUMN],
+          });
         }
       }
     }
@@ -173,7 +182,16 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
           const parent = parents.get(String(owner.id));
 
           if (parent) {
-            lifted.push({ ...parent, requiredField: owner.requiredField });
+            // Field permissions treat a dynamic zone as a whole, but go down into components
+            const isDynamicZone =
+              strapi.getModel(parent.uid)?.attributes[parent.field]?.type === 'dynamiczone';
+
+            lifted.push({
+              uid: parent.uid,
+              id: parent.id,
+              path: isDynamicZone ? parent.field : `${parent.field}.${owner.path}`,
+              requiredField: owner.requiredField,
+            });
           }
         }
       }
@@ -199,11 +217,13 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const mainField: string = settings.mainField;
     const hasTitle = !SCALAR_EXCLUDED_TYPES.has(model.attributes[mainField]?.type ?? 'id');
 
-    const requiredByEntry = new Map<string, boolean>();
+    // entry id -> path -> whether one of the references through this path is required
+    const fieldsByEntry = new Map<string, Map<string, boolean>>();
 
     for (const owner of owners) {
-      const key = String(owner.id);
-      requiredByEntry.set(key, Boolean(requiredByEntry.get(key)) || owner.requiredField);
+      const fields = fieldsByEntry.get(String(owner.id)) ?? new Map<string, boolean>();
+      fields.set(owner.path, Boolean(fields.get(owner.path)) || owner.requiredField);
+      fieldsByEntry.set(String(owner.id), fields);
     }
 
     const select = [
@@ -219,7 +239,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     const rows: any[] = [];
 
-    for (const batch of chunk([...requiredByEntry.keys()], BATCH_SIZE)) {
+    for (const batch of chunk([...fieldsByEntry.keys()], BATCH_SIZE)) {
       rows.push(
         ...(await strapi.db.query(uid).findMany({ select, where: { id: { $in: batch } } }))
       );
@@ -249,6 +269,9 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     return rows.map((row) => {
       const locale = isLocalized ? row.locale : null;
+      const fields = [...(fieldsByEntry.get(String(row.id)) ?? [])].map(
+        ([path, requiredField]) => ({ path, requiredField })
+      );
 
       return {
         contentTypeUid: uid,
@@ -260,30 +283,43 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
           isPublished(row) || publishedLocales.has(localeKey(row.documentId, locale)),
         updatedAt: row.updatedAt,
         title: hasTitle ? toTitle(row[mainField]) : null,
-        requiredField: requiredByEntry.get(String(row.id)) ?? false,
+        requiredField: fields.some((field) => field.requiredField),
+        fields,
       };
     });
   };
 
   /**
-   * Which of the versions of a content type the user can read, and whether they can read its main
-   * field, the way the Content Manager decides it: the read permission conditions (including the
-   * i18n locales) are applied in the database, and the main field is checked like the relations
-   * of the edit view do it.
+   * Which of the versions of a content type the user can read, and which of its fields, the way the
+   * Content Manager decides it: the read permission conditions (including the i18n locales) are
+   * applied in the database, and fields are checked like the relations of the edit view do it.
    */
   const findReadAccess = async (
     uid: UID.ContentType,
     versions: ReferencingVersion[],
     userAbility: unknown
-  ): Promise<{ readableIds: Set<string> | 'all'; canReadTitle: boolean }> => {
+  ): Promise<{
+    readableIds: Set<string> | 'all';
+    canReadTitle: boolean;
+    canReadField: (path: string) => boolean;
+  }> => {
     const permissionChecker = strapi
       .plugin('content-manager')
       .service('permission-checker')
       .create({ userAbility, model: uid });
 
     if (permissionChecker.cannot.read()) {
-      return { readableIds: new Set(), canReadTitle: false };
+      return { readableIds: new Set(), canReadTitle: false, canReadField: () => false };
     }
+
+    const readableFields = new Map<string, boolean>();
+    const canReadField = (path: string) => {
+      if (!readableFields.has(path)) {
+        readableFields.set(path, permissionChecker.can.read(null, path));
+      }
+
+      return readableFields.get(path) === true;
+    };
 
     const { settings } = await strapi
       .plugin('content-manager')
@@ -294,7 +330,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const { filters } = await permissionChecker.sanitizedQuery.read({});
 
     if (!filters || Object.keys(filters).length === 0) {
-      return { readableIds: 'all', canReadTitle };
+      return { readableIds: 'all', canReadTitle, canReadField };
     }
 
     const { where } = strapi.get('query-params').transform(uid, { filters });
@@ -309,7 +345,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       rows.forEach((row) => readableIds.add(String(row.id)));
     }
 
-    return { readableIds, canReadTitle };
+    return { readableIds, canReadTitle, canReadField };
   };
 
   /**
@@ -362,16 +398,26 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       const pageVersions: ReferencingVersion[] = [];
 
       for (const [uid, contentTypeVersions] of versionsByContentType) {
-        const { readableIds, canReadTitle } = await findReadAccess(
+        const { readableIds, canReadTitle, canReadField } = await findReadAccess(
           uid,
           contentTypeVersions,
           userAbility
         );
 
         for (const version of contentTypeVersions) {
-          const pageVersion = canReadTitle ? version : { ...version, title: null };
+          // A reference through a field the user cannot read is left out, as the Content
+          // Manager hides that field
+          const fields = version.fields.filter((field) => canReadField(field.path));
+          const pageVersion = {
+            ...version,
+            title: canReadTitle ? version.title : null,
+            requiredField: fields.some((field) => field.requiredField),
+            fields,
+          };
 
-          if (readableIds === 'all' || readableIds.has(String(version.id))) {
+          const isReadableRow = readableIds === 'all' || readableIds.has(String(version.id));
+
+          if (isReadableRow && fields.length > 0) {
             readable.add(pageVersion);
           }
 

@@ -71,6 +71,7 @@ describe('Upload admin API - file references', () => {
   let creatorOnlyRq: any;
   let ownArticlesRq: any;
   let noTitleRq: any;
+  let noCoverRq: any;
   let uploadOnlyTokenRq: any;
   let enOnlyTokenRq: any;
   const roles: any[] = [];
@@ -175,7 +176,16 @@ describe('Upload admin API - file references', () => {
       {
         action: 'plugin::content-manager.explorer.read',
         subject: ARTICLE_UID,
-        properties: { locales: ['en', 'fr'], fields: ['cover', 'gallery'] },
+        properties: { locales: ['en', 'fr'], fields: ['cover', 'gallery', 'seo.image'] },
+      },
+    ]);
+
+    noCoverRq = await createRestrictedUser('file-refs-no-cover', [
+      { action: 'plugin::upload.read', subject: null },
+      {
+        action: 'plugin::content-manager.explorer.read',
+        subject: ARTICLE_UID,
+        properties: { locales: ['en', 'fr'], fields: ['title', 'gallery', 'seo.image'] },
       },
     ]);
 
@@ -405,6 +415,29 @@ describe('Upload admin API - file references', () => {
     const search = await findReferences(noTitleRq, 'shared.jpg', { search: 'Alpha' });
 
     expect(search.body.data).toEqual([]);
+  });
+
+  test('leaves out the references through a field the user cannot read', async () => {
+    const res = await findReferences(noCoverRq, 'shared.jpg');
+
+    expect(res.statusCode).toBe(200);
+    // Zeta only uses the file as its cover
+    expect(res.body.meta.counts).toEqual({
+      total: 6,
+      published: 0,
+      modified: 1,
+      draft: 2,
+      hidden: 3,
+    });
+    // Alpha uses it as its en cover and in its fr gallery, which is not required, so only the fr
+    // version and its title are left
+    expect(byTitle(res, 'Alpha fr')).toMatchObject({
+      status: 'draft',
+      requiredField: false,
+      versions: [{ locale: 'fr', status: 'draft' }],
+    });
+    expect(byTitle(res, 'Beta')).toMatchObject({ requiredField: true });
+    expect(byTitle(res, 'Zeta')).toBeUndefined();
   });
 
   test("reads with the permissions of an admin token, not its super admin owner's", async () => {
