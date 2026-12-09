@@ -92,6 +92,22 @@ describe('warnAboutRoutesAddedAfterRouting', () => {
     expect(app.log.warn).not.toHaveBeenCalled();
   });
 
+  test('skips the holes of routers whose routes were deleted by index', () => {
+    const app = createAppWithRoutes();
+    const pluginRoutes = (app.plugins.foo.routes as any)['content-api'].routes;
+    const apiRoutes = (app.apis.article.routes as any).article.routes;
+    pluginRoutes.push(route('/removed'));
+    apiRoutes.push(route('/removed-articles'));
+    delete pluginRoutes[1];
+    delete apiRoutes[1];
+    delete (app.plugins.legacy.routes as any)[0];
+
+    app.server.initRouting();
+
+    expect(() => warnAboutRoutesAddedAfterRouting(app as any)).not.toThrow();
+    expect(app.log.warn).not.toHaveBeenCalled();
+  });
+
   test('keeps routes pushed before initRouting served and silent', () => {
     const app = createAppWithRoutes();
 
