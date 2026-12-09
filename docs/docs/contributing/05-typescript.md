@@ -117,6 +117,55 @@ The packages of this monorepo declare their contracts by hand (`*Contract` types
 these declared contracts first. A plugin author publishes contracts the same way: read
 [Declaring a package's contracts](#declaring-a-packages-contracts).
 
+Routes are the exception to `unknown`. With strict types, typed route configs
+(`factories.createCoreRouter`, `Core.RouterInputFor`, `Core.RouteConfigFor`) accept registered
+policy and middleware names only, so they reject a name of a plugin without contracts, such as
+`plugin::reviews.has-header`, although the runtime resolves it. This is intended: the types cannot
+tell an undeclared plugin from a typo, such as `plugin::content-manger.hasPermissions`, which fails
+only at startup. Declare the names instead, then routes accept them and check their config:
+
+- A local plugin declares its policies and middlewares in `PackagePolicies` and
+  `PackageMiddlewares`, in its `server/src/types/`, as a published plugin does
+  ([Declaring a package's contracts](#declaring-a-packages-contracts)). The application template
+  excludes `src/plugins/**` from its program: the declaration reaches the application through
+  `types/generated/plugins.d.ts`, which imports the built server declaration of each enabled
+  plugin, local ones included (`dist/server/…/index.d.ts`). Build the plugin, then generate types
+  again.
+- An application declares the names it adds to a plugin, such as a policy added to a third-party
+  plugin through `src/extensions`, in `AppPolicies` and `AppMiddlewares`, in a declaration file of
+  its program (e.g. `types/plugin-policies.d.ts`). Type generation writes
+  `types/generated/policies.ts` and `middlewares.ts` from `src/policies`, `src/middlewares` and
+  `src/api` only, and the interfaces merge. Use this also for a local plugin that is not built.
+
+```ts
+// src/plugins/reviews/server/src/types/index.ts
+import type hasHeader from '../policies/has-header';
+import type rateLimit from '../middlewares/rate-limit';
+
+declare global {
+  namespace Strapi {
+    namespace Registries {
+      interface PackagePolicies {
+        // The config: the policy handler's second parameter, `undefined` when it has none.
+        'plugin::reviews.has-header': Parameters<typeof hasHeader>[1];
+      }
+      interface PackageMiddlewares {
+        // The config: the middleware factory's first parameter.
+        'plugin::reviews.rate-limit': Parameters<typeof rateLimit>[0];
+      }
+    }
+  }
+}
+
+export {};
+```
+
+Each registry is a complete inventory: once a plugin declares some of its policies, its undeclared
+policies are rejected like any unknown name, so declare all of them. Declaring policies and
+middlewares changes no other lookup: services, controllers and config of the plugin stay `unknown`
+until it declares them. `tests/types/registries/fixtures/local-plugin-contracts.ts` covers the
+accepted names, the config checks, and the typos in the plugin part and in the name part.
+
 A plugin's `provider` (`strapi.plugin(name).provider`) is the exception: it has its own registry.
 Without a registered provider type it is `unknown`, as every member the plugin object does not
 declare. Read [Plugin providers](#plugin-providers).
@@ -752,8 +801,10 @@ names. A package that registers policies or middlewares registers all of them.
 
 With strict types, `factories.createCoreRouter(uid, { config })` checks the config of each core
 route as `Core.RouteConfigFor` does. Relative policy names resolve in the router's API or plugin,
-e.g. `api::article` for `api::article.article`. Without strict types, the core router config keeps
-its unchecked type.
+e.g. `api::article` for `api::article.article`. It rejects the names of a plugin without contracts,
+such as a local plugin in `src/plugins`, until the plugin or the application declares them: read
+[Plugins without contracts](#plugins-without-contracts). Without strict types, the core router
+config keeps its unchecked type.
 
 - A route references a policy or middleware by name alone only when its config is optional. Runtime
   passes `{}` when the config is omitted, so a config whose fields are all optional counts as
