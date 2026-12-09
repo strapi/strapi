@@ -1,6 +1,9 @@
 {
   "extends": "tsconfig/base.json",
   "include": ["tests", "vitest.config.ts"],
+  // The strict types probes opt in to strict types for their whole program: the shape tests compile
+  // them in their own (tests/strict-types/utils/shapes.ts).
+  "exclude": ["tests/strict-types/*/probe.ts"],
   "compilerOptions": {
     "types": ["node"]
   }
