@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Core } from '@strapi/types';
 import createValidationService from '../validation';
 import {
   ERRORS,
@@ -9,12 +8,13 @@ import {
 
 /**
  * Creates the real validation service against a mutable license feature. The workflow and stage
- * counts are the only stubbed data sources.
+ * counts are the only stubbed data sources, and `countWorkflows` can be re-mocked per test.
  */
 const createWith = (initialFeature: unknown, { workflows = 0, stages = 0 } = {}) => {
   const license = { feature: initialFeature };
+  const countWorkflows = vi.fn().mockResolvedValue(workflows);
   const services: Record<string, unknown> = {
-    workflows: { count: vi.fn().mockResolvedValue(workflows) },
+    workflows: { count: countWorkflows },
     stages: { count: vi.fn().mockResolvedValue(stages) },
   };
 
@@ -27,12 +27,18 @@ const createWith = (initialFeature: unknown, { workflows = 0, stages = 0 } = {})
     },
   } as any;
 
-  return { validation: createValidationService({ strapi }), license };
+  return { validation: createValidationService({ strapi }), license, countWorkflows };
 };
 
 // The license stores the review workflows limits under `options`, as the entitlements code
 // and the admin `useLicenseLimits` hook read them.
-const featureWith = (options: Record<string, unknown>) => ({ name: 'review-workflows', options });
+const featureWith = (options?: Record<string, unknown>) => ({
+  name: 'review-workflows',
+  ...(options && { options }),
+});
+
+const stagesOf = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({ name: `Stage ${index + 1}` }));
 
 describe('review-workflows validation service', () => {
   it('reads the license limits', () => {
@@ -41,65 +47,6 @@ describe('review-workflows validation service', () => {
     expect(validation.getLimits()).toEqual({ numberOfWorkflows: 2, stagesPerWorkflow: 3 });
   });
 
-  it('rejects a workflow above the license workflow limit', async () => {
-    const { validation } = createWith(featureWith({ numberOfWorkflows: 2 }), { workflows: 2 });
-
-    await expect(validation.validateWorkflowCount(1)).rejects.toThrow(ERRORS.WORKFLOWS_LIMIT);
-  });
-
-  it('rejects stages above the license stage limit', () => {
-    const { validation } = createWith(featureWith({ stagesPerWorkflow: 3 }));
-
-    expect(() =>
-      validation.validateWorkflowStages([
-        { name: 'a' },
-        { name: 'b' },
-        { name: 'c' },
-        { name: 'd' },
-      ])
-    ).toThrow(ERRORS.STAGES_LIMIT);
-  });
-
-  it('applies a license upgrade received after the service was created', async () => {
-    const { validation, license } = createWith(featureWith({ numberOfWorkflows: 2 }), {
-      workflows: 2,
-    });
-    await expect(validation.validateWorkflowCount(1)).rejects.toThrow(ERRORS.WORKFLOWS_LIMIT);
-
-    // The registry license replaces the boot license (`ee.update`)
-    license.feature = featureWith({ numberOfWorkflows: 3 });
-
-    await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
-  });
-
-  it('applies a license downgrade received after the service was created', async () => {
-    const { validation, license } = createWith(featureWith({ numberOfWorkflows: 3 }), {
-      workflows: 2,
-    });
-    await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
-
-    license.feature = featureWith({ numberOfWorkflows: 2 });
-
-    await expect(validation.validateWorkflowCount(1)).rejects.toThrow(ERRORS.WORKFLOWS_LIMIT);
-  });
-
-  it('keeps the default limits when the license does not list the feature', () => {
-    const { validation } = createWith(undefined);
-
-    expect(validation.getLimits()).toEqual({ numberOfWorkflows: 200, stagesPerWorkflow: 200 });
-  });
-
-  it.each([['not-a-number'], [0], [Number.NaN]])(
-    'keeps the default limits when the license limits are %s',
-    (value) => {
-      const { validation } = createWith(
-        featureWith({ numberOfWorkflows: value, stagesPerWorkflow: value })
-      );
-
-      expect(validation.getLimits()).toEqual({ numberOfWorkflows: 200, stagesPerWorkflow: 200 });
-    }
-  );
-
   it('uses a license limit above the default and defaults a negative one', () => {
     const { validation } = createWith(
       featureWith({ numberOfWorkflows: 500, stagesPerWorkflow: -1 })
@@ -107,73 +54,33 @@ describe('review-workflows validation service', () => {
 
     expect(validation.getLimits()).toEqual({ numberOfWorkflows: 500, stagesPerWorkflow: 200 });
   });
-});
 
-type Feature = { name: string; options?: Record<string, unknown> } | undefined;
-
-const reviewWorkflowsFeature = (options?: Record<string, unknown>): Feature => ({
-  name: 'review-workflows',
-  ...(options && { options }),
-});
-
-const createStrapiMock = (initialFeature: Feature) => {
-  let feature = initialFeature;
-  const countWorkflows = vi.fn();
-
-  const services: Record<string, unknown> = {
-    workflows: { count: countWorkflows },
-  };
-
-  const strapi = {
-    ee: { features: { get: vi.fn(() => feature) } },
-    plugin: vi.fn(() => ({ service: vi.fn((name: string) => services[name]) })),
-  } as unknown as Core.Strapi;
-
-  return {
-    strapi,
-    countWorkflows,
-    setFeature(next: Feature) {
-      feature = next;
-    },
-  };
-};
-
-const stagesOf = (count: number) =>
-  Array.from({ length: count }, (_, index) => ({ name: `Stage ${index + 1}` }));
-
-describe('Review workflows validation service - license limits', () => {
-  describe('a license limit below the maximum', () => {
-    const feature = reviewWorkflowsFeature({ numberOfWorkflows: 3, stagesPerWorkflow: 5 });
+  describe('a license limit below the default', () => {
+    const feature = featureWith({ numberOfWorkflows: 3, stagesPerWorkflow: 5 });
 
     it('allows workflows up to the license limit', async () => {
-      const { strapi, countWorkflows } = createStrapiMock(feature);
-      const validation = createValidationService({ strapi });
-      countWorkflows.mockResolvedValue(2);
+      const { validation } = createWith(feature, { workflows: 2 });
 
       await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
     });
 
     it('rejects a workflow beyond the license limit', async () => {
-      const { strapi, countWorkflows } = createStrapiMock(feature);
-      const validation = createValidationService({ strapi });
-      countWorkflows.mockResolvedValue(3);
+      const { validation } = createWith(feature, { workflows: 3 });
 
       await expect(validation.validateWorkflowCount(1)).rejects.toThrow(ERRORS.WORKFLOWS_LIMIT);
     });
 
     it('rejects a workflow with more stages than the license limit', () => {
-      const { strapi } = createStrapiMock(feature);
-      const validation = createValidationService({ strapi });
+      const { validation } = createWith(feature);
 
       expect(() => validation.validateWorkflowStages(stagesOf(5))).not.toThrow();
       expect(() => validation.validateWorkflowStages(stagesOf(6))).toThrow(ERRORS.STAGES_LIMIT);
     });
 
     it('is read from a numeric string', async () => {
-      const { strapi, countWorkflows } = createStrapiMock(
-        reviewWorkflowsFeature({ numberOfWorkflows: '3', stagesPerWorkflow: '5' })
+      const { validation, countWorkflows } = createWith(
+        featureWith({ numberOfWorkflows: '3', stagesPerWorkflow: '5' })
       );
-      const validation = createValidationService({ strapi });
 
       countWorkflows.mockResolvedValue(2);
       await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
@@ -187,30 +94,30 @@ describe('Review workflows validation service - license limits', () => {
   });
 
   describe.each([
-    ['the feature has no options', reviewWorkflowsFeature()],
-    ['the options omit the limits', reviewWorkflowsFeature({})],
+    ['the feature has no options', featureWith()],
+    ['the options omit the limits', featureWith({})],
     ['the feature is not in the license', undefined],
-    [
-      'the limits are null',
-      reviewWorkflowsFeature({ numberOfWorkflows: null, stagesPerWorkflow: null }),
-    ],
-    [
-      'the limits are empty strings',
-      reviewWorkflowsFeature({ numberOfWorkflows: '', stagesPerWorkflow: '' }),
-    ],
+    ['the limits are null', featureWith({ numberOfWorkflows: null, stagesPerWorkflow: null })],
+    ['the limits are empty strings', featureWith({ numberOfWorkflows: '', stagesPerWorkflow: '' })],
     [
       'the limits are not numbers',
-      reviewWorkflowsFeature({ numberOfWorkflows: 'abc', stagesPerWorkflow: 'abc' }),
+      featureWith({ numberOfWorkflows: 'abc', stagesPerWorkflow: 'abc' }),
     ],
-    ['the limits are 0', reviewWorkflowsFeature({ numberOfWorkflows: 0, stagesPerWorkflow: 0 })],
-    [
-      'the limits are negative',
-      reviewWorkflowsFeature({ numberOfWorkflows: -1, stagesPerWorkflow: -1 }),
-    ],
+    ['the limits are NaN', featureWith({ numberOfWorkflows: NaN, stagesPerWorkflow: NaN })],
+    ['the limits are 0', featureWith({ numberOfWorkflows: 0, stagesPerWorkflow: 0 })],
+    ['the limits are negative', featureWith({ numberOfWorkflows: -1, stagesPerWorkflow: -1 })],
   ])('falls back to the default when %s', (_, feature) => {
+    it('for the limits', () => {
+      const { validation } = createWith(feature);
+
+      expect(validation.getLimits()).toEqual({
+        numberOfWorkflows: DEFAULT_NUMBER_OF_WORKFLOWS,
+        stagesPerWorkflow: DEFAULT_STAGES_PER_WORKFLOW,
+      });
+    });
+
     it('for workflows', async () => {
-      const { strapi, countWorkflows } = createStrapiMock(feature);
-      const validation = createValidationService({ strapi });
+      const { validation, countWorkflows } = createWith(feature);
 
       countWorkflows.mockResolvedValue(DEFAULT_NUMBER_OF_WORKFLOWS - 1);
       await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
@@ -220,8 +127,7 @@ describe('Review workflows validation service - license limits', () => {
     });
 
     it('for stages', () => {
-      const { strapi } = createStrapiMock(feature);
-      const validation = createValidationService({ strapi });
+      const { validation } = createWith(feature);
 
       expect(() =>
         validation.validateWorkflowStages(stagesOf(DEFAULT_STAGES_PER_WORKFLOW))
@@ -233,14 +139,10 @@ describe('Review workflows validation service - license limits', () => {
   });
 
   describe('a license limit above the default', () => {
-    const feature = reviewWorkflowsFeature({
-      numberOfWorkflows: 200_000,
-      stagesPerWorkflow: 200_000,
-    });
+    const feature = featureWith({ numberOfWorkflows: 200_000, stagesPerWorkflow: 200_000 });
 
     it('is applied in full for workflows', async () => {
-      const { strapi, countWorkflows } = createStrapiMock(feature);
-      const validation = createValidationService({ strapi });
+      const { validation, countWorkflows } = createWith(feature);
 
       countWorkflows.mockResolvedValue(DEFAULT_NUMBER_OF_WORKFLOWS);
       await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
@@ -253,8 +155,7 @@ describe('Review workflows validation service - license limits', () => {
     });
 
     it('is applied in full for stages', () => {
-      const { strapi } = createStrapiMock(feature);
-      const validation = createValidationService({ strapi });
+      const { validation } = createWith(feature);
 
       expect(() =>
         validation.validateWorkflowStages(stagesOf(DEFAULT_STAGES_PER_WORKFLOW + 1))
@@ -267,35 +168,37 @@ describe('Review workflows validation service - license limits', () => {
   });
 
   describe('a license that changes after boot', () => {
-    it('applies a lowered limit without a restart', async () => {
-      const { strapi, countWorkflows, setFeature } = createStrapiMock(
-        reviewWorkflowsFeature({ numberOfWorkflows: 10, stagesPerWorkflow: 10 })
-      );
-      const validation = createValidationService({ strapi });
-      countWorkflows.mockResolvedValue(5);
+    it('applies a license upgrade without a restart', async () => {
+      const { validation, license } = createWith(featureWith({ numberOfWorkflows: 2 }), {
+        workflows: 2,
+      });
+      await expect(validation.validateWorkflowCount(1)).rejects.toThrow(ERRORS.WORKFLOWS_LIMIT);
+
+      // The registry license replaces the boot license (`ee.update`)
+      license.feature = featureWith({ numberOfWorkflows: 3 });
 
       await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
-      expect(() => validation.validateWorkflowStages(stagesOf(5))).not.toThrow();
-
-      setFeature(reviewWorkflowsFeature({ numberOfWorkflows: 3, stagesPerWorkflow: 3 }));
-
-      await expect(validation.validateWorkflowCount(1)).rejects.toThrow(ERRORS.WORKFLOWS_LIMIT);
-      expect(() => validation.validateWorkflowStages(stagesOf(5))).toThrow(ERRORS.STAGES_LIMIT);
     });
 
-    it('applies a raised limit without a restart', async () => {
-      const { strapi, countWorkflows, setFeature } = createStrapiMock(
-        reviewWorkflowsFeature({ numberOfWorkflows: 3, stagesPerWorkflow: 3 })
-      );
-      const validation = createValidationService({ strapi });
-      countWorkflows.mockResolvedValue(5);
+    it('applies a license downgrade without a restart', async () => {
+      const { validation, license } = createWith(featureWith({ numberOfWorkflows: 3 }), {
+        workflows: 2,
+      });
+      await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
+
+      license.feature = featureWith({ numberOfWorkflows: 2 });
 
       await expect(validation.validateWorkflowCount(1)).rejects.toThrow(ERRORS.WORKFLOWS_LIMIT);
+    });
+
+    it('applies a changed stage limit without a restart', () => {
+      const { validation, license } = createWith(featureWith({ stagesPerWorkflow: 10 }));
+      expect(() => validation.validateWorkflowStages(stagesOf(5))).not.toThrow();
+
+      license.feature = featureWith({ stagesPerWorkflow: 3 });
       expect(() => validation.validateWorkflowStages(stagesOf(5))).toThrow(ERRORS.STAGES_LIMIT);
 
-      setFeature(reviewWorkflowsFeature({ numberOfWorkflows: 10, stagesPerWorkflow: 10 }));
-
-      await expect(validation.validateWorkflowCount(1)).resolves.toBeUndefined();
+      license.feature = featureWith({ stagesPerWorkflow: 10 });
       expect(() => validation.validateWorkflowStages(stagesOf(5))).not.toThrow();
     });
   });
