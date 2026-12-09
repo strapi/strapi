@@ -359,17 +359,25 @@ const resolveContentTypeAnswers = (options: GeneratorOptions, basePath: string) 
 
   const resolved = resolveDestination(options, basePath, 'new');
 
-  // Without --api, the content type gets an API of its own, as the interactive default does.
-  // An API that already exists is reused instead of being created again.
+  // Without --api, the content type gets a new API named after it, as the interactive default
+  // does. Like the prompt, it refuses a name that an API already uses: only --api adds to one.
   let destination: Record<string, string>;
 
   if (resolved.destination === 'plugin') {
     destination = resolved;
-  } else {
-    const api = resolved.destination === 'api' ? resolved.api : singularName;
-    const exists = listDirectories(join(basePath, 'api')).includes(api);
+  } else if (resolved.destination === 'api') {
+    const exists = listDirectories(join(basePath, 'api')).includes(resolved.api);
 
-    destination = exists ? { destination: 'api', api } : { destination: 'new', id: api };
+    destination = exists ? resolved : { destination: 'new', id: resolved.api };
+  } else {
+    if (listDirectories(join(basePath, 'api')).includes(singularName)) {
+      throw new GeneratorError(
+        `The API "${singularName}" already exists. To add the content type to it, use --api ${singularName}. To create a new API, use --api with another name.`,
+        { flag: '--api' }
+      );
+    }
+
+    destination = { destination: 'new', id: singularName };
   }
 
   return {
@@ -441,8 +449,16 @@ export const resolveAnswers = (
       return { id, ...resolveDestination(options, basePath, 'root') };
     }
 
+    case 'service': {
+      // The service prompt has no validator. Only reject what cannot be a file name, so a name
+      // the prompt accepts (for example "email_service") also works as a flag.
+      const id = requireName(generator, options);
+      assertValid(validateFileNameInput(id), '--name', id);
+
+      return { id, ...resolveDestination(options, basePath, 'new') };
+    }
+
     case 'controller':
-    case 'service':
     default: {
       const id = requireName(generator, options);
       assertValid(validateInput(id), '--name', id);

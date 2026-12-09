@@ -54,7 +54,10 @@ type GeneratorFileAction = {
   transform?: (content: string) => string;
 };
 
-type GeneratorAction = GeneratorFileAction | ((options: Record<string, any>) => unknown);
+// A function action can list the absolute paths of the files it writes in `files`.
+type GeneratorFunctionAction = ((options: Record<string, any>) => unknown) & { files?: string[] };
+
+type GeneratorAction = GeneratorFileAction | GeneratorFunctionAction;
 
 export const generate = async <T extends Record<string, any>>(
   generatorName: string,
@@ -170,6 +173,7 @@ const executeActions = async (
   for (const action of actions) {
     if (typeof action === 'function') {
       await action(options);
+      files.push(...(action.files ?? []));
       continue;
     }
 

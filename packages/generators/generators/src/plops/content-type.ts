@@ -14,7 +14,7 @@ import getAttributesPrompts from './prompts/get-attributes-prompts';
 import bootstrapApiPrompts from './prompts/bootstrap-api-prompts';
 import getFolderPrompts from './prompts/get-folder-prompts';
 import { appendToFile } from './utils/extend-plugin-index-files';
-import { planContentTypeToFolder } from './utils/content-structure';
+import { getContentStructureFilePath, planContentTypeToFolder } from './utils/content-structure';
 
 export default (plop: NodePlopAPI) => {
   // Model generator
@@ -280,11 +280,18 @@ export default (plop: NodePlopAPI) => {
           uid: assignedUid,
         });
 
-        baseActions.push(() => {
+        const assignToFolder = () => {
           commitFolderAssignment();
 
           return `assigned "${assignedUid}" to folder`;
-        });
+        };
+
+        // `generate()` reads `files` to report the files a function action writes.
+        baseActions.push(
+          Object.assign(assignToFolder, {
+            files: [getContentStructureFilePath(plop.getDestBasePath())],
+          })
+        );
       }
 
       return baseActions;

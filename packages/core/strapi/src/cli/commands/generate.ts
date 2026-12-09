@@ -86,7 +86,7 @@ const GENERATORS: GeneratorDefinition[] = [
         description:
           'Comma-separated name:type list, for example "title:string,status:enumeration:draft|published,cover:media:single". Media takes single or multiple (default: multiple)',
       },
-      api('an API with the singular name'),
+      api('a new API with the singular name'),
       plugin('the content type'),
       // Declare --bootstrap-api before --no-bootstrap-api. Commander sets the default of a lone
       // --no-* option to true, so the other order makes every run look like it has an answer flag.
@@ -140,7 +140,7 @@ const GENERATORS: GeneratorDefinition[] = [
     name: 'service',
     description: 'Generate a service for an API',
     flags: [
-      name('Service name: letters and dashes'),
+      name('Service name: letters, numbers, dashes and underscores'),
       api('a new API with the service name'),
       plugin('the service'),
     ],
