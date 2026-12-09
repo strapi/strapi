@@ -58,7 +58,6 @@ const buildForwardedRunnerArgs = (testYargs) => {
 const DOMAIN_WEIGHTS = {
   'content-manager': 102,
   'content-releases': 13,
-  'review-workflows': 12,
 };
 
 const sortDomainsByExpectedDuration = (domains) =>

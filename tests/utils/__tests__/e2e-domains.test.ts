@@ -5,14 +5,14 @@ import { describe, expect, test } from 'vitest';
 
 import { EE_ONLY_DOMAINS, selectRunnableDomains } from '../runners/e2e-domains';
 
-const DOMAINS = ['admin', 'content-manager', 'content-releases', 'review-workflows'];
+const DOMAINS = ['admin', 'content-manager', 'content-releases'];
 
 describe('selectRunnableDomains', () => {
   test('a CE job skips the Enterprise-only domains', () => {
     const { runnable, skipped } = selectRunnableDomains(DOMAINS, { isCE: true });
 
     expect(runnable).toEqual(['admin', 'content-manager']);
-    expect(skipped.map(({ domain }) => domain)).toEqual(['content-releases', 'review-workflows']);
+    expect(skipped.map(({ domain }) => domain)).toEqual(['content-releases']);
   });
 
   test('an EE job runs every domain', () => {

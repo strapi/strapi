@@ -1,5 +1,5 @@
 import { BASE_SEED, CREDENTIALS, expect, test } from '../../fixtures';
-import { ListViewPage, ReviewWorkflowsPanel } from '../../pages';
+import { ListViewPage, PreviewPage, ReviewWorkflowsPanel } from '../../pages';
 
 const EDITOR = `${CREDENTIALS.editor.firstname} ${CREDENTIALS.editor.lastname}`;
 const ARTICLE = 'West Ham post match analysis';
@@ -100,4 +100,68 @@ test.describe('content-manager', () => {
       await expect(list.cell(EDITOR)).toBeVisible();
     }
   );
+
+  // The preview header shows the same assignee and stage controls as the edit view (the
+  // `preview.actions` zone). They need `review-workflows` only, not advanced preview.
+  test.describe('Preview', () => {
+    test(
+      'I want to change the assignee of a document from preview and see this change in the edit and list views',
+      { tag: '@ee' },
+      async ({ page }) => {
+        const list = new ListViewPage(page);
+        const panel = new ReviewWorkflowsPanel(page);
+        const preview = new PreviewPage(page);
+
+        // Open an edit view for a content type that has preview
+        await list.open('Article');
+        await list.openEntry(ARTICLE);
+
+        // Open the preview page
+        await preview.open();
+
+        await panel.assignTo(EDITOR);
+        // Fails if the document isn't updated with the assignee: the header shows the refetched one.
+        await expect(panel.assignee).toHaveValue(EDITOR);
+
+        // Confirm the edit view updated
+        await preview.close();
+        await expect(panel.assignee).toBeVisible();
+        await expect(panel.assignee).toHaveValue(EDITOR);
+
+        // Confirm the list view updated
+        await list.open('Article');
+        await expect(list.cell(EDITOR)).toBeVisible();
+      }
+    );
+
+    test(
+      'I want to change the stage of a document from preview and see this change in the edit and list views',
+      { tag: '@ee' },
+      async ({ page }) => {
+        const list = new ListViewPage(page);
+        const panel = new ReviewWorkflowsPanel(page);
+        const preview = new PreviewPage(page);
+
+        // Open an edit view for a content type that has preview
+        await list.open('Article');
+        await list.openEntry(ARTICLE);
+
+        // Open the preview page
+        await preview.open();
+
+        await panel.moveTo('In progress');
+        // Fails if the document isn't updated with the stage: the header shows the refetched one.
+        await expect(panel.stage).toHaveText('In progress');
+
+        // Confirm the edit view updated
+        await preview.close();
+        await expect(panel.stage).toBeVisible();
+        await expect(panel.stage).toHaveText('In progress');
+
+        // Confirm the list view updated
+        await list.open('Article');
+        await expect(list.cell('In progress')).toBeVisible();
+      }
+    );
+  });
 });

@@ -58,7 +58,6 @@ e2e:
 test_helpers:
   - 'tests/utils/**'
   - 'tests/e2e/tests/content-releases/**'
-  - 'tests/e2e/tests/review-workflows/**'
   - 'tests-next/shared/**'
 # New test suites (Test Infrastructure Overhaul): linted (ESLint in `lint` and OxLint in
 # `lint_oxlint`, which have no filter), type checked, and run by the `tests_next_*` jobs. Those
