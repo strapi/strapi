@@ -1,8 +1,14 @@
 import fs from 'fs';
 import { pick } from 'lodash';
 import { emitAudit, errors, file as fileUtils } from '@strapi/utils';
+import type { Core } from '@strapi/types';
 import { GetProjectSettings, UpdateProjectSettings } from '../../../shared/contracts/admin';
 import { AUDITED_EVENTS, getProjectSettingsChanges } from '../audit-logs/project-settings';
+import type {
+  ImageManipulationService,
+  UploadProvider,
+  UploadService,
+} from '../types/plugin-services';
 
 const PROJECT_SETTINGS_FILE_INPUTS = ['menuLogo', 'authLogo'] as const;
 
@@ -37,7 +43,7 @@ const validateFilesType = async (files: UpdateProjectSettings.Request['files']) 
     // Apply the same upload security configuration as the media library
     const { errors: validationErrors } = await strapi
       .plugin('upload')
-      .service('upload')
+      .service<UploadService<Partial<UploadFile>>>('upload')
       .validateFiles(file);
 
     if (validationErrors.length > 0) {
@@ -69,7 +75,7 @@ const parseFilesData = async (files: UpdateProjectSettings.Request['files']) => 
       // Add formated data for the upload provider
       formatedFilesData[inputName] = await strapi
         .plugin('upload')
-        .service('upload')
+        .service<UploadService<Partial<UploadFile>>>('upload')
         .formatFileInfo({
           filename: file.originalFilename,
           type: file.mimetype,
@@ -79,7 +85,10 @@ const parseFilesData = async (files: UpdateProjectSettings.Request['files']) => 
       // Add image dimensions
       Object.assign(
         formatedFilesData[inputName]!,
-        await strapi.plugin('upload').service('image-manipulation').getDimensions({ getStream })
+        await strapi
+          .plugin('upload')
+          .service<ImageManipulationService>('image-manipulation')
+          .getDimensions({ getStream })
       );
 
       // Add file path, and stream
@@ -107,8 +116,7 @@ const getProjectSettings = async (): Promise<GetProjectSettings.Response> => {
 
   const projectSettings = {
     ...defaultProjectSettings,
-    // @ts-expect-error spread can be applied to return value
-    ...(await store.get({ key: 'project-settings' })),
+    ...((await store.get({ key: 'project-settings' })) as object | null),
   };
 
   // Filter file input fields
@@ -133,7 +141,7 @@ const getProjectSettings = async (): Promise<GetProjectSettings.Response> => {
 type NewLogoFile = Partial<UploadFile> & Pick<UploadFile, 'stream'>;
 
 const uploadFile = async (file: NewLogoFile) => {
-  const provider = strapi.plugin('upload').provider;
+  const provider = strapi.plugin('upload').provider as UploadProvider;
 
   if (typeof provider.uploadStream === 'function') {
     return provider.uploadStream(file);
@@ -157,7 +165,19 @@ const uploadFiles = async (files: LogoFiles = {}) => {
   );
 };
 
-const deleteOldFiles = async ({ previousSettings, newSettings }: any) => {
+/**
+ * Deletes the stored logos that the update replaces or removes. `updateProjectSettings` passes the
+ * stored settings, `null` when the store has no row, and the settings it is about to store.
+ */
+const deleteOldFiles = async ({
+  previousSettings,
+  newSettings,
+}: Core.IsStrict extends true
+  ? {
+      previousSettings: Strapi.Registries.Stores['core_admin_project-settings'] | null;
+      newSettings: Parameters<typeof updateProjectSettings>[0];
+    }
+  : any) => {
   return Promise.all(
     PROJECT_SETTINGS_FILE_INPUTS.map(async (inputName) => {
       // Skip if the store doesn't contain project settings
@@ -189,7 +209,9 @@ const deleteOldFiles = async ({ previousSettings, newSettings }: any) => {
       // Remove the previous file. A failed delete only leaves an orphan file in the storage:
       // log it rather than failing the settings update or leaving an unhandled rejection.
       try {
-        await strapi.plugin('upload').provider.delete(previousSettings[inputName]);
+        await (strapi.plugin('upload').provider as UploadProvider).delete(
+          previousSettings[inputName]
+        );
       } catch (error) {
         strapi.log.warn(`Could not delete the previous ${inputName} file`, { error });
       }
