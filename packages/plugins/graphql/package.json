@@ -67,6 +67,7 @@
     "@koa/cors": "5.0.0",
     "@strapi/design-system": "2.7.0",
     "@strapi/icons": "2.7.0",
+    "@strapi/types": "5.68.0",
     "@strapi/utils": "5.68.0",
     "graphql": "^16.8.1",
     "graphql-depth-limit": "^1.1.0",
@@ -80,7 +81,6 @@
   "devDependencies": {
     "@strapi/admin": "5.68.0",
     "@strapi/strapi": "5.68.0",
-    "@strapi/types": "5.68.0",
     "@types/graphql-depth-limit": "1.1.6",
     "@types/koa-bodyparser": "4.3.13",
     "@types/koa__cors": "5.0.1",
@@ -119,5 +119,12 @@
     "name": "graphql",
     "description": "Adds GraphQL endpoint with default API methods.",
     "kind": "plugin"
+  },
+  "typesVersions": {
+    "*": {
+      "strapi-server": [
+        "dist/server/src/index.d.ts"
+      ]
+    }
   }
 }
