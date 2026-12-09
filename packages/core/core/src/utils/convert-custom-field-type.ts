@@ -1,4 +1,13 @@
-import type { Core } from '@strapi/types';
+import type { Core, Modules, Schema } from '@strapi/types';
+
+/**
+ * A custom field attribute: `type: 'customField'` and the registered custom field UID, as the
+ * content-type builder validates it, then the custom field's underlying type once converted below.
+ */
+type CustomFieldAttribute = {
+  type: 'customField' | Modules.CustomFields.CustomFieldServerOptions['type'];
+  customField: string;
+};
 
 /**
  * The Strapi apps whose custom field attributes are converted: at the end of the register phase,
@@ -14,10 +23,7 @@ export const areCustomFieldTypesConverted = (strapi: Core.Strapi): boolean =>
   appsWithConvertedCustomFieldTypes.has(strapi);
 
 type InputAttributes = {
-  [key: string]: {
-    type: string;
-    customField?: string;
-  };
+  [key: string]: Schema.Attribute.AnyAttribute | CustomFieldAttribute;
 };
 
 export const convertCustomFieldType = (strapi: Core.Strapi) => {

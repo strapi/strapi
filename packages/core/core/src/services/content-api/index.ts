@@ -17,15 +17,17 @@ import { warnAboutRoutesAddedAfterRouting } from '../server/late-routes';
 
 import instantiatePermissionsUtilities from './permissions';
 
-const transformRoutePrefixFor = (pluginName: string) => (route: Core.Route) => {
-  const prefix = route.config && route.config.prefix;
-  const path = prefix !== undefined ? `${prefix}${route.path}` : `/${pluginName}${route.path}`;
+const transformRoutePrefixFor =
+  (pluginName: string) =>
+  <TRoute extends Core.RouteInput>(route: TRoute) => {
+    const prefix = route.config && route.config.prefix;
+    const path = prefix !== undefined ? `${prefix}${route.path}` : `/${pluginName}${route.path}`;
 
-  return {
-    ...route,
-    path,
+    return {
+      ...route,
+      path,
+    };
   };
-};
 
 // A route without `info` was added to its router after the routes were registered: Strapi never
 // serves it, so the routes map does not list it.
@@ -226,9 +228,12 @@ const createContentAPI = (strapi: Core.Strapi) => {
    * Register extra query params. Keys = param names; values = { schema, matchRoute? }.
    * Schemas must be Zod scalar or array-of-scalars (enforced at runtime via assertQueryParamSchema).
    */
-  const addQueryParams = (options: Modules.ContentAPI.AddQueryParamsOptions) => {
+  const addQueryParams = ((options: Modules.ContentAPI.AddQueryParamsOptions) => {
     Object.entries(options).forEach(([param, rest]) => addQueryParam({ param, ...rest }));
-  };
+    // With strict types, the published signature, which also checks that each schema accepts a string.
+  }) as Core.IsStrict extends true
+    ? Core.Strapi['contentAPI']['addQueryParams']
+    : (options: Modules.ContentAPI.AddQueryParamsOptions) => void;
 
   /**
    * Register extra input params (root-level body.data). Keys = param names; values = { schema, matchRoute? }.
@@ -298,7 +303,10 @@ const createContentAPI = (strapi: Core.Strapi) => {
       }));
     }
 
-    return sanitizeRoutesMapForSerialization(routesMap);
+    // The serialized routes: each route of `routesMap` without its Zod schemas.
+    return sanitizeRoutesMapForSerialization(routesMap) as Core.IsStrict extends true
+      ? Record<string, Omit<Core.Route, 'request' | 'response'>[]>
+      : Record<string, unknown>;
   };
 
   const sanitizer = sanitize.createAPISanitizers({
