@@ -448,9 +448,9 @@ applications without strict mode see them, instead of freezing strict-mode resul
 contracts, strict lookups). Package sources must therefore compile in both modes:
 
 - Root lookups (`strapi.service()`, `strapi.controller()`, `strapi.middleware()`,
-  `strapi.policy()`) take a type argument only in strict mode. Cast the result instead:
-  `strapi.service(uid) as MyService`. Plugin-scoped lookups (`strapi.plugin(name).service<T>()`)
-  are generic in both modes.
+  `strapi.policy()`) take a type argument only in strict mode. Cast the result to the contract
+  instead, with a comment that says why: `strapi.service(uid) as MyService` (read [Casts](#casts)).
+  Plugin-scoped lookups (`strapi.plugin(name).service<T>()`) are generic in both modes.
 - Packages whose `registries.ts` imports `@strapi/strapi/strict-types` (plugins) exclude it from
   `tsconfig.build.json`, since it turns strict mode on.
 - `yarn test:ts` keeps checking the sources in strict mode, and the strict-off parity helper
@@ -490,6 +490,56 @@ contracts through `@strapi/strapi/strict-types` or generated types.
 
 [Decision: global type registries](./05-typescript-registries-decision.md) explains why contracts
 use the global `Strapi.Registries` interfaces and `registries.ts` files, and lists the alternatives.
+
+### Casts
+
+A cast that silences a strict error hides a disagreement between the code and its contract. Find
+which side is wrong from runtime evidence, such as a test or a recorded run that reads the real
+value, then fix the contract or the code, or leave the member untied (read
+[Checking an implementation against its contract](#checking-an-implementation-against-its-contract)).
+Do not use `as unknown as`, `@ts-expect-error` or a non-null assertion (`!`) to make a strict error
+go away.
+
+These casts are accepted. Write a comment that says why next to each new one:
+
+- A lookup whose type differs between the two programs. A root lookup in package code takes a type
+  argument only with strict types, and the declaration build runs without them. Cast it to the
+  contract its owner registers, also when the owner is another package:
+
+  ```ts
+  // Root lookups are untyped without strict types: bind the result to the owner's contract.
+  const contentTypes = strapi.service(
+    'plugin::content-manager.content-types'
+  ) as Strapi.Registries.PackageServices['plugin::content-manager.content-types'];
+  ```
+
+  `Core.ServiceFor<uid>` is `Core.Service` without strict types, so a cast to it does not type the
+  declaration build. When an exported function returns a type read from another package, write its
+  result type, e.g. `ReturnType<…>` of the registry entry: an inferred one fails the declaration
+  build with TS2742. In code whose inferred types develop already publishes, gate the type instead
+  (read [Keeping types unchanged without strict mode](#keeping-types-unchanged-without-strict-mode)).
+
+- A value from outside the type system: a request body, a database row (a morph `type` column,
+  lifecycle `event.model.uid`), stored JSON, a callback typed as `string` in a package that
+  `@strapi/types` depends on, or a value from a third-party type that is wrong for the installed
+  version (name the version in the comment).
+- A license-gated contract in code that runs only under the license, through a `NonNullable<…>`
+  getter, as review workflows' `getService` does (read [Package authors](#package-authors)).
+- A test double that implements only part of its type. Tests follow these rules too: cast the
+  double to the type it stands for, never to `any`, and name what it implements. A partial object
+  needs `unknown` first (TS2352):
+
+  ```ts
+  // Test double: only getModel and the locales service.
+  global.strapi = {
+    getModel,
+    plugins: { i18n: { services: { locales } } },
+  } as unknown as Core.Strapi;
+  ```
+
+A cast that develop already has stays as it is. When you tie that code to its contract, write
+`satisfies` before the cast, as in `content-manager/server/src/history/controllers/index.ts`:
+`} satisfies HistoryControllers as unknown as Plugin.LoadedPlugin['controllers'];`.
 
 ### Registered contracts without new `any`
 
@@ -759,6 +809,12 @@ declare global {
 }
 ```
 
+- Tie each controller object to its contract, as for services:
+  `export default { … } satisfies Core.Implements<XController>;`. When develop publishes the object
+  through an annotation, keep it and add the check to the literal:
+  `const controller: Core.Controller = { … } satisfies Core.Implements<LocalesController>;`. The
+  published type stays, and an action missing from the contract or from the object fails. A map
+  that `satisfies Record<RegisteredNames, unknown>`, as i18n's does, checks controller names only.
 - Check the runtime map with `satisfies Controllers`. A missing action fails with TS2741. An
   action the implementation has outside the contract is not reported, because the map's values
   are imported objects, not literals. Compare the action names of each controller with
