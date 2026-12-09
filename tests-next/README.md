@@ -10,6 +10,7 @@ and the folder is renamed `/tests` at the cutover.
 | `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                            |
 | `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts`                                                                       |
 | `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `yarn test:migrations` ([README](migration/README.md)) |
+| `types/`     | `@strapi/tests-types`     | node:test and the TypeScript compiler API, no app ([run](#type-checks))                       |
 
 ## Run
 
@@ -70,6 +71,15 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   removes any license from the app env. See [Edition](#edition).
 - **Windows** is not supported yet: stopping a server signals its process group.
 
+## Type checks
+
+`types/` checks what an application sees of the published types. It boots no app: each check
+compiles programs against the built packages with the TypeScript compiler API, so build first.
+
+| Folder               | Checks                                                                                                                                              | Run                                                                           |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `strict-off-parity/` | With strict types off, the exported `any`s, the exported types (additions pass) and type generation match the merge base's, without an application. | `yarn workspace @strapi/tests-types test:strict-off --build-base` (`run.cjs`) |
+
 ## Postgres and MySQL
 
 `docker-compose.dev.yml` at the repo root starts both servers with the default `TESTS_DATABASE_*`
@@ -92,29 +102,46 @@ await resetDatabase(app, database);
 
 // Scaffolders: files in the app, synced by Strapi on boot.
 scaffoldContentType(app, {
-  singularName: 'article',
+  singularName: "article",
   draftAndPublish: true,
-  attributes: { title: { type: 'string' } },
+  attributes: { title: { type: "string" } },
 });
-scaffoldComponent(app, { uid: 'shared.seo', attributes: { title: { type: 'string' } } });
-scaffoldConfig(app, 'features', { future: { experimental_firstPublishedAt: true } }); // read at boot
-scaffoldPlugin(app, 'users-permissions', { config: { jwt: { expiresIn: '1h' } } });
+scaffoldComponent(app, {
+  uid: "shared.seo",
+  attributes: { title: { type: "string" } },
+});
+scaffoldConfig(app, "features", {
+  future: { experimental_firstPublishedAt: true },
+}); // read at boot
+scaffoldPlugin(app, "users-permissions", {
+  config: { jwt: { expiresIn: "1h" } },
+});
 
 // Seeders, before boot: one Strapi load for the whole plan (about 2.5 s).
 const { apiTokens } = await seedApp(
   app,
   {
-    adminUsers: [{ email, password, firstname, lastname, roles: ['strapi-editor'] }],
-    entries: [{ uid: 'api::article.article', data: { title: 'Hello' }, status: 'published' }],
-    apiTokens: [{ name: 'full', type: 'full-access' }],
+    adminUsers: [
+      { email, password, firstname, lastname, roles: ["strapi-editor"] },
+    ],
+    entries: [
+      {
+        uid: "api::article.article",
+        data: { title: "Hello" },
+        status: "published",
+      },
+    ],
+    apiTokens: [{ name: "full", type: "full-access" }],
   },
-  { database }
+  { database },
 );
 
 const server = await startServer(app, { port, database });
 
 // Seeders, in the running server: data a test adds on top, without a restart.
-await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Live' } }] });
+await seed(server, {
+  entries: [{ uid: "api::article.article", data: { title: "Live" } }],
+});
 ```
 
 A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, review
@@ -126,14 +153,17 @@ entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's
 
 ```ts
 await seed(server, {
-  media: [{ file: '/abs/path/ted.jpeg', ref: 'ted-photo' }],
+  media: [{ file: "/abs/path/ted.jpeg", ref: "ted-photo" }],
   entries: [
     {
-      uid: 'api::author.author',
-      data: { name: 'Ted', profile: { $ref: 'ted-photo' } },
-      ref: 'ted',
+      uid: "api::author.author",
+      data: { name: "Ted", profile: { $ref: "ted-photo" } },
+      ref: "ted",
     },
-    { uid: 'api::article.article', data: { title: 'Hello', authors: [{ $ref: 'ted' }] } },
+    {
+      uid: "api::article.article",
+      data: { title: "Hello", authors: [{ $ref: "ted" }] },
+    },
   ],
 });
 ```
