@@ -988,6 +988,54 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
     }
   });
 
+  test(`${resolution}: local plugin policies and middlewares resolve once declared`, async () => {
+    // eslint-disable-next-line import/no-extraneous-dependencies
+    const { generators } = require('@strapi/typescript-utils');
+    const appDir = fs.mkdtempSync(path.join(__dirname, '.generated-'));
+    // Type generation reads `src/policies`, `src/middlewares` and `src/api`, never `src/plugins`.
+    const strapi = {
+      dirs: {
+        app: {
+          api: fixture('app/src/api'),
+          policies: fixture('app/src/policies'),
+          middlewares: fixture('app/src/middlewares'),
+        },
+      },
+      policies: Object.fromEntries(
+        ['global::isOwner', 'global::isPublic', 'global::hasHeader', 'global::legacy'].map(
+          (uid) => [uid, () => true]
+        )
+      ),
+      middlewares: Object.fromEntries(
+        ['global::rateLimit', 'global::timer', 'global::legacy'].map((uid) => [
+          uid,
+          () => undefined,
+        ])
+      ),
+    };
+
+    try {
+      await generators.generate({
+        strapi,
+        pwd: appDir,
+        artifacts: { policies: true, middlewares: true },
+        logger: { silent: true },
+      });
+      const generated = ['policies.ts', 'middlewares.ts'].map((name) =>
+        path.join(appDir, 'types/generated', name)
+      );
+      for (const filename of generated) {
+        assert.doesNotMatch(fs.readFileSync(filename, 'utf8'), /plugin::/);
+      }
+      assertClean(
+        compiler(options)([...generated, 'strapi-strict.d.ts', 'local-plugin-contracts.ts']),
+        `${resolution}, local plugin contracts`
+      );
+    } finally {
+      fs.rmSync(appDir, { recursive: true, force: true });
+    }
+  });
+
   test(`${resolution}: normal package entries resolve to emitted declarations`, () => {
     for (const directory of [...providers, 'packages/core/types', 'packages/core/strapi']) {
       const manifest = readManifest(directory);
