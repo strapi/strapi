@@ -326,3 +326,13 @@ export const untypedStrategy: Strategy = {
   verify: async (authInfo: AuthenticationInfo) => authInfo.ability,
 };
 auth.register('content-api', untypedStrategy);
+
+// With strict types, what `verify` resolves to depends on the strategy: it is `unknown`.
+async function checkVerify() {
+  const result = await auth.verify(authenticated, { scope: ['api::article.article.find'] });
+  // @ts-expect-error The result must be narrowed before use.
+  result.credentials satisfies unknown;
+  true satisfies Equal<typeof result, unknown>;
+  await auth.verify(authenticated, false);
+}
+checkVerify satisfies unknown;
