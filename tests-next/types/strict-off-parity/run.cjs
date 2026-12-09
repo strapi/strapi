@@ -1,10 +1,11 @@
 'use strict';
 
-// Strict-off parity with the merge base: runs the three checks against one baseline.
+// Strict-off parity with the merge base: runs the four checks against one baseline.
 //   - any.cjs: every exported any of the merge base is still any;
 //   - surface.cjs: the exported types only gain exports, optional members and defaulted type
 //     parameters;
-//   - typegen.cjs: type generation writes the same files.
+//   - typegen.cjs: type generation writes the same files;
+//   - fixtures.cjs: the strict-off parity fixtures compile against the merge base.
 // Build the head checkout first.
 //
 // Usage: node tests-next/types/strict-off-parity/run.cjs [--build-base] [--base-ref <ref>]
@@ -17,7 +18,7 @@ const path = require('node:path');
 
 const { parseOptions, resolveBaseline } = require('./base.cjs');
 
-const CHECKS = ['any.cjs', 'surface.cjs', 'typegen.cjs'];
+const CHECKS = ['any.cjs', 'surface.cjs', 'typegen.cjs', 'fixtures.cjs'];
 
 const { directory, description } = resolveBaseline(parseOptions());
 const failed = [];
