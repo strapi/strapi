@@ -398,11 +398,12 @@ const pathsToObjectPopulate = (input: string[]): PopulateObject => {
     if (rest.length === 0) {
       // A bare path must not replace a nested populate already built for the same key,
       // so ['rel.media', 'rel'] populates the same thing as ['rel', 'rel.media'].
-      if (!object[first]) {
+      // Own keys only: attribute names such as `constructor` exist on Object.prototype.
+      if (!Object.hasOwn(object, first)) {
         object[first] = true;
       }
     } else {
-      if (!object[first] || typeof object[first] === 'boolean') {
+      if (!Object.hasOwn(object, first) || typeof object[first] === 'boolean') {
         object[first] = { populate: {} };
       }
       traverse((object[first] as { populate: PopulateObject }).populate, rest);

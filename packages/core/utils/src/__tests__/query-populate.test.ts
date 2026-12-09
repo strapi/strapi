@@ -126,6 +126,13 @@ describe('traverseQueryPopulate', () => {
             relation: 'oneToMany',
             target: 'api::result.result',
           },
+          // Attribute names that match keys inherited from Object.prototype
+          constructor: {
+            type: 'relation',
+            relation: 'oneToMany',
+            target: 'api::result.result',
+          },
+          toString: { type: 'media', multiple: false },
         },
       },
       'api::result.result': {
@@ -172,6 +179,22 @@ describe('traverseQueryPopulate', () => {
     ])('keeps the nested path whatever the order: %s', async (_label, populate, expected) => {
       expect(await traverse(populate)).toEqual(expected);
     });
+
+    test.each([
+      ['bare constructor', ['constructor'], ['constructor']],
+      ['bare toString', ['toString'], ['toString']],
+      ['nested constructor', ['constructor.imageMedia'], ['constructor.imageMedia']],
+      [
+        'nested constructor, then bare',
+        ['constructor.imageMedia', 'constructor'],
+        ['constructor.imageMedia'],
+      ],
+    ])(
+      'keeps attributes named like Object.prototype keys: %s',
+      async (_label, populate, expected) => {
+        expect(await traverse(populate)).toEqual(expected);
+      }
+    );
   });
 
   test('should not recurse into component attribute named "filters" in nested populate context', async () => {
