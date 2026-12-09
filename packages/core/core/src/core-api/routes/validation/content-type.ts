@@ -258,7 +258,7 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
       .describe(
         this.describeFieldNames(
           'Sort the result. Separate several fields with commas: "title:asc,createdAt:desc"',
-          Object.keys(this._scalarFields)
+          ['id', 'documentId', ...Object.keys(this._scalarFields)]
         )
       );
   }

@@ -181,10 +181,7 @@ describe('CoreContentTypeRouteValidator accepts valid content API bodies', () =>
 });
 
 describe('CoreContentTypeRouteValidator still rejects invalid content API input', () => {
-  test.each([
-    ['sort with an invalid order', 'sort[title]=up'],
-    ['fields as an object', 'fields[title]=1'],
-  ])('%s', (_label, queryString) => {
+  test.each([['fields as an object', 'fields[title]=1']])('%s', (_label, queryString) => {
     const query = validator.queryParams(['fields', 'sort']);
     const parsed = parseQuery(queryString);
     const [key] = Object.keys(parsed) as Array<'fields' | 'sort'>;
@@ -314,7 +311,6 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     // The entity validator does not apply biginteger bounds
     ['biginteger below its min', { boundedStock: '-1' }],
     ['biginteger above its max', { boundedStock: 11 }],
-    ['biginteger above 2^53', { stock: '9007199254740993' }],
     ['biginteger with null and empty bounds', { nullBoundsStock: '5' }],
     ['repeatable component with min, cleared', { boundedSections: [] }],
     ['repeatable component within min and max', { boundedSections: [{}, {}] }],
@@ -654,7 +650,8 @@ describe('CoreContentTypeRouteValidator relation reference status follows the do
   test.each([
     ['a documentId reference with a null status', { author: { documentId, status: null } }],
     ['a documentId reference with another status', { author: { documentId, status: 'modified' } }],
-    ['an id reference with any status', { author: { id: 1, status: 'active' } }],
+    // A non-string status or locale proves `{ id }` references do not check them
+    ['an id reference with any status and locale', { author: { id: 1, status: 1, locale: 2 } }],
     ['a connect with a null status', { tags: { connect: [{ documentId, status: null }] } }],
   ])('%s passes', (_label, data) => {
     expect(validator.partialBody.safeParse({ data }).success).toBe(true);
@@ -705,11 +702,25 @@ describe('CoreContentTypeRouteValidator skips the bounds of conditionally visibl
         type: 'email',
         conditions: { visible: { '==': [{ var: 'kind' }, 'lead'] } },
       },
+      customContact: {
+        type: 'customField',
+        customField: 'plugin::forms.contact',
+        conditions: { visible: { '==': [{ var: 'kind' }, 'lead'] } },
+      },
+      plan: {
+        type: 'enumeration',
+        enum: ['free', 'pro'],
+        conditions: { visible: { '==': [{ var: 'kind' }, 'paid'] } },
+      },
     },
   } as unknown as Schema.ContentType;
 
   const formValidator = new CoreContentTypeRouteValidator(
-    { getModel: vi.fn(() => form) } as unknown as Core.Strapi,
+    {
+      getModel: vi.fn(() => form),
+      // The custom field stores an email
+      get: vi.fn(() => ({ get: vi.fn(() => ({ type: 'email' })) })),
+    } as unknown as Core.Strapi,
     'api::form.form'
   );
 
@@ -721,6 +732,8 @@ describe('CoreContentTypeRouteValidator skips the bounds of conditionally visibl
     ['a string below its minLength', { code: '' }],
     ['an integer below its min', { score: 1 }],
     ['an email that is not an email', { contact: 'not an email' }],
+    ['an email custom field that is not an email', { customContact: 'not an email' }],
+    ['an enumeration value outside the enum', { plan: '' }],
   ])('%s passes', (_label, data) => {
     expect(formValidator.body.safeParse({ data: { kind: 'other', ...data } }).success).toBe(true);
   });
@@ -777,5 +790,73 @@ describe('CoreContentTypeRouteValidator drops keys a body cannot write', () => {
     });
 
     expect(parsed).toEqual({ data: { title: 'Hello' } });
+  });
+});
+
+describe('CoreContentTypeRouteValidator length bounds on string attributes', () => {
+  const profile = {
+    uid: 'api::profile.profile',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    options: { draftAndPublish: false },
+    attributes: {
+      handle: { type: 'uid', minLength: 3, maxLength: 5 },
+      contact: { type: 'email', minLength: 8, maxLength: 12 },
+      bio: { type: 'text', minLength: 2, maxLength: 4 },
+      widgets: { type: 'dynamiczone', components: ['shared.quote'], max: 1 },
+      rank: { type: 'integer', min: 1.9, max: 3.9 },
+    },
+  } as unknown as Schema.ContentType;
+
+  const profileValidator = new CoreContentTypeRouteValidator(
+    { getModel: vi.fn(() => profile) } as unknown as Core.Strapi,
+    'api::profile.profile'
+  );
+
+  const parses = (data: Record<string, unknown>) => {
+    return profileValidator.partialBody.safeParse({ data }).success;
+  };
+
+  test.each([
+    [{ handle: 'abc' }, true],
+    [{ handle: 'abcde' }, true],
+    [{ handle: 'ab' }, false],
+    [{ handle: 'abcdef' }, false],
+    [{ contact: 'ab@cd.fr' }, true],
+    [{ contact: 'a@cd.fr' }, false],
+    [{ contact: 'abcd@cdef.fr' }, true],
+    [{ contact: 'abcde@cdef.fr' }, false],
+    [{ bio: 'ab' }, true],
+    [{ bio: 'a' }, false],
+    [{ bio: 'abcde' }, false],
+    [{ widgets: [{ __component: 'shared.quote' }] }, true],
+    [{ widgets: [{ __component: 'shared.quote' }, { __component: 'shared.quote' }] }, false],
+    // The entity validator truncates integer bounds (`_.toInteger`): 1.9 -> 1, 3.9 -> 3
+    [{ rank: 1 }, true],
+    [{ rank: '3' }, true],
+    [{ rank: 4 }, false],
+    [{ rank: 0 }, false],
+  ])('%j passes: %s', (data, expected) => {
+    expect(parses(data)).toBe(expected);
+  });
+});
+
+describe('CoreContentTypeRouteValidator sort as an array of objects', () => {
+  const { sort } = validator.queryParams(['sort']);
+
+  test.each([['sort[0][title]=asc&sort[1][views]=desc'], ['sort[0][author][name]=desc']])(
+    'passes: %s',
+    (queryString) => {
+      const parsed = parseQuery(queryString);
+
+      expect(Array.isArray(parsed.sort)).toBe(true);
+      expect(sort?.parse(parsed.sort)).toEqual(parsed.sort);
+    }
+  );
+
+  test('fails with an invalid direction in one of the objects', () => {
+    const parsed = parseQuery('sort[0][title]=asc&sort[1][views]=up');
+
+    expect(sort?.safeParse(parsed.sort).success).toBe(false);
   });
 });

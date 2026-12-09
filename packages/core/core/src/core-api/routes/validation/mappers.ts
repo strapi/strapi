@@ -166,6 +166,22 @@ export const mapAttributeToSchema = (
   }
 };
 
+/**
+ * Replaces a custom field attribute with an attribute of its underlying Strapi type, keeping its
+ * options.
+ */
+const resolveCustomFieldAttribute = (
+  strapi: Core.Strapi,
+  attribute: { type: 'customField'; customField: string }
+): Schema.Attribute.AnyAttribute => {
+  const customField = strapi.get('custom-fields').get(attribute.customField);
+  if (!customField) {
+    throw new Error(`Custom field '${attribute.customField}' not found`);
+  }
+
+  return { ...attribute, type: customField.type } as Schema.Attribute.AnyAttribute;
+};
+
 const hasVisibilityRule = (attribute: Schema.Attribute.AnyAttribute) => {
   const { conditions } = attribute as { conditions?: { visible?: unknown } };
 
@@ -181,7 +197,8 @@ const HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS = ['min', 'max', 'minLength', 'maxLength'
 /**
  * Maps an attribute with a `conditions.visible` rule. The entity validator skips every check while
  * the rule hides the attribute, and the rule depends on the rest of the entry, so the schema keeps
- * the attribute type, drops its bounds and formats, and accepts a missing value or `null`.
+ * the attribute type, drops its bounds, email format and enumeration values, and accepts a missing
+ * value or `null`.
  */
 const mapHiddenAttributeToInputSchema = (
   strapi: Core.Strapi,
@@ -192,11 +209,12 @@ const mapHiddenAttributeToInputSchema = (
     HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS
   ) as Schema.Attribute.AnyAttribute;
 
+  // Email formats and enumeration values are checks too: a hidden one is any string
   const schema =
-    withoutChecks.type === 'email'
+    withoutChecks.type === 'email' || withoutChecks.type === 'enumeration'
       ? attributes
-          .textToInputSchema({ ...withoutChecks, type: 'string' })
-          .describe('An email field')
+          .textToInputSchema({ ...withoutChecks, type: 'string' } as Schema.Attribute.String)
+          .describe(withoutChecks.type === 'email' ? 'An email field' : 'An enum field')
       : mapAttributeToInputSchema(strapi, withoutChecks);
 
   return schema.nullable().optional();
@@ -246,6 +264,11 @@ export const mapAttributeToInputSchema = (
   strapi: Core.Strapi,
   attribute: Schema.Attribute.AnyAttribute
 ): z.ZodTypeAny => {
+  // Resolve a custom field first, so a visibility rule applies to its underlying type
+  if (isCustomFieldAttribute(attribute)) {
+    return mapAttributeToInputSchema(strapi, resolveCustomFieldAttribute(strapi, attribute));
+  }
+
   if (hasVisibilityRule(attribute) === true) {
     return mapHiddenAttributeToInputSchema(strapi, attribute);
   }
@@ -293,17 +316,6 @@ export const mapAttributeToInputSchema = (
     case 'uid':
       return attributes.uidToInputSchema(attribute);
     default: {
-      if (isCustomFieldAttribute(attribute)) {
-        const attrCF = attribute as { type: 'customField'; customField: string };
-        const customField = strapi.get('custom-fields').get(attrCF.customField);
-        if (!customField) {
-          throw new Error(`Custom field '${attrCF.customField}' not found`);
-        }
-
-        // Re-dispatch with the resolved underlying Strapi kind
-        return mapAttributeToInputSchema(strapi, { ...attrCF, type: customField.type });
-      }
-
       const { type } = attribute as Schema.Attribute.AnyAttribute;
 
       throw new Error(`Unsupported attribute type: ${type}`);
