@@ -194,6 +194,81 @@ jobs:
         run: yarn nx affected --target=test:ts:back --nx-ignore-cycles
       - name: TSC for front
         run: yarn nx affected --target=test:ts:front --nx-ignore-cycles
+      - name: Published registry contracts
+        run: yarn test:types:registries
+      # The strict-off parity checks compare with the merge base with develop, once: the types do not
+      # depend on the Node.js version. Its build (manifests, declarations and type generators, a few
+      # megabytes) only changes with the merge base, so it is cached by merge base commit, and saved
+      # as soon as it is built: a failing check does not lose it. On develop, HEAD is the merge base
+      # of the next pull requests: the build step fills the folder from the head build.
+      - name: Merge base of the strict-off parity checks
+        if: matrix.node == 22
+        id: strict-off-base
+        # Assigned first: inside `echo`, a failing `git merge-base` would write an empty SHA and pass
+        run: |
+          sha="$(git merge-base origin/develop HEAD)"
+          if [ -z "$sha" ]; then
+            echo "::error::No merge base of origin/develop and HEAD"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Restore the merge base build
+        if: matrix.node == 22
+        id: strict-off-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/strict-off-base
+          key: strict-off-base-v1-${{ steps.strict-off-base.outputs.sha }}
+      - name: Build the merge base
+        if: matrix.node == 22 && steps.strict-off-cache.outputs.cache-hit != 'true'
+        id: strict-off-build
+        run: yarn test:types:strict-off:base --build-base
+        env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
+          # The merge base installs from the archives the monorepo install downloaded
+          YARN_ENABLE_GLOBAL_CACHE: 'false'
+          YARN_CACHE_FOLDER: ${{ github.workspace }}/.yarn/cache
+          YARN_NM_MODE: 'hardlinks-local'
+      - name: Save the merge base build
+        if: matrix.node == 22 && steps.strict-off-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/strict-off-base
+          key: strict-off-base-v1-${{ steps.strict-off-base.outputs.sha }}
+      # The four checks run even when one of them fails: each reports its own differences. They need
+      # the merge base build (restored or built): after an earlier failure the steps above are
+      # skipped, and the checks are too.
+      # Every exported any of the merge base is still any with strict types off
+      - name: Strict-off any parity with the merge base
+        if: ${{ !cancelled() && matrix.node == 22 && (steps.strict-off-cache.outputs.cache-hit == 'true' || steps.strict-off-build.outcome == 'success') }}
+        run: yarn test:types:strict-off:any
+        env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
+      # The exported types of the merge base may only gain exports, optional members and
+      # defaulted type parameters with strict types off
+      - name: Strict-off surface parity with the merge base
+        if: ${{ !cancelled() && matrix.node == 22 && (steps.strict-off-cache.outputs.cache-hit == 'true' || steps.strict-off-build.outcome == 'success') }}
+        run: yarn test:types:strict-off:surface
+        env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
+      # The merge base's and the head's type generators write the same files for fixed schemas
+      - name: Strict-off type generation parity with the merge base
+        if: ${{ !cancelled() && matrix.node == 22 && (steps.strict-off-cache.outputs.cache-hit == 'true' || steps.strict-off-build.outcome == 'success') }}
+        run: yarn test:types:strict-off:typegen
+        env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
+      # The strict-off parity fixtures compile against the merge base, as they do against the head
+      - name: Strict-off fixture parity with the merge base
+        if: ${{ !cancelled() && matrix.node == 22 && (steps.strict-off-cache.outputs.cache-hit == 'true' || steps.strict-off-build.outcome == 'success') }}
+        run: yarn test:types:strict-off:fixtures
+        env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
+      # nx ignores examples (.nxignore), so the affected targets above never run this one
+      - name: Strict types example application
+        run: yarn test:types:example
+      # Last: a failing step skips the next ones, and a list update must not hide a type error
+      - name: Registered contracts without new any
+        run: yarn test:types:contract-any
 
   unit_back:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true'
