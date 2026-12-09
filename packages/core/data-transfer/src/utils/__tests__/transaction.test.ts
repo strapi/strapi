@@ -1,4 +1,4 @@
-import { createTransaction, transactionCommit } from '../transaction';
+import { createTransaction } from '../transaction';
 
 describe('createTransaction', () => {
   test('end waits for the database transaction to settle', async () => {
@@ -21,8 +21,7 @@ describe('createTransaction', () => {
     await transaction.attach(async () => undefined);
 
     let ended = false;
-    expect(transaction.end()).toBe(true);
-    const ending = transaction[transactionCommit]().then(() => {
+    const ending = transaction.end().then(() => {
       ended = true;
     });
 
@@ -48,8 +47,7 @@ describe('createTransaction', () => {
     const transaction = createTransaction(strapi as any);
 
     await expect(transaction.attach(async () => ({ id: 1 }))).resolves.toEqual({ id: 1 });
-    expect(transaction.end()).toBe(true);
-    await transaction[transactionCommit]();
+    await transaction.end();
   });
 
   test('attach rejects when the database transaction fails to start', async () => {
@@ -75,7 +73,6 @@ describe('createTransaction', () => {
 
     const transaction = createTransaction(strapi as any);
 
-    expect(transaction.end()).toBe(true);
-    await expect(transaction[transactionCommit]()).rejects.toThrow('commit failed');
+    await expect(transaction.end()).rejects.toThrow('commit failed');
   });
 });
