@@ -1,6 +1,9 @@
 import _, { PropertyName } from 'lodash';
+import type { Core } from '@strapi/types';
+import type { sanitize } from '@strapi/utils';
 
-type Sanitizer = (value: unknown) => unknown;
+/** With strict types, the sanitizers of the contract. Without, as on develop. */
+type Sanitizer = Core.IsStrict extends true ? sanitize.Sanitizer : (value: unknown) => unknown;
 
 const sanitizersRegistry = () => {
   const sanitizers: Record<string, Sanitizer[]> = {};

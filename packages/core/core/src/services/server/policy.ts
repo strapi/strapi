@@ -12,7 +12,8 @@ const createPolicicesMiddleware = (route: Core.Route, strapi: Core.Strapi) => {
     for (const { handler, config } of resolvedPolicies) {
       const result = await handler(context, config, { strapi });
 
-      if (![true, undefined].includes(result)) {
+      // A policy passes when it returns `true` or nothing
+      if (!([true, undefined] as unknown[]).includes(result)) {
         throw new errors.PolicyError();
       }
     }

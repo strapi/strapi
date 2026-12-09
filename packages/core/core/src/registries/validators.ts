@@ -1,6 +1,9 @@
 import _, { PropertyName } from 'lodash';
+import type { Core } from '@strapi/types';
+import type { validate } from '@strapi/utils';
 
-type Validator = unknown;
+/** With strict types, the validators of the contract. Without, as on develop. */
+type Validator = Core.IsStrict extends true ? validate.Validator : unknown;
 
 const validatorsRegistry = () => {
   const validators: Record<string, Validator[]> = {};
