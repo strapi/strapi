@@ -4,23 +4,26 @@ import { add } from 'date-fns';
 import { getService } from '../../utils';
 import type workflowMetrics from './index';
 import type { WeeklyMetrics } from './index';
-import type { Workflow } from '../../../../shared/contracts/review-workflows';
+import type { PopulatedWorkflow } from '../../types/services';
 
 const ONE_WEEK = 7 * 24 * 60 * 60 * 1000;
+
+/** The weekly metrics cron schedule, as the `plugin_ee_metrics` core store row holds it. */
+type MetricsStoreValue = { lastWeeklyUpdate?: number; weeklySchedule?: string };
 
 const getWeeklyCronScheduleAt = (date: Date) =>
   `${date.getSeconds()} ${date.getMinutes()} ${date.getHours()} * * ${date.getDay()}`;
 
-export default ({ strapi }: { strapi: Core.Strapi }) => {
+export default (({ strapi }: { strapi: Core.Strapi }) => {
   const metrics = getService('workflow-metrics', { strapi }) as typeof workflowMetrics;
   const workflowsService = getService('workflows', { strapi });
 
-  const getMetricsStoreValue = async () => {
+  const getMetricsStoreValue = async (): Promise<MetricsStoreValue> => {
     const value = await strapi.store.get({ type: 'plugin', name: 'ee', key: 'metrics' });
-    return defaultTo(value, {});
+    return defaultTo(value, {}) as MetricsStoreValue;
   };
 
-  const setMetricsStoreValue = (value: unknown) =>
+  const setMetricsStoreValue = (value: MetricsStoreValue) =>
     strapi.store.set({ type: 'plugin', name: 'ee', key: 'metrics', value });
 
   return {
@@ -28,9 +31,13 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       // There will never be more than 200 workflow, so we can safely fetch them all
       const workflows = await workflowsService.find({ populate: 'stages' });
 
-      const stagesCount = workflows.map((workflow: Workflow) => size(workflow.stages));
+      const stagesCount = workflows.map((workflow: PopulatedWorkflow<'stages'>) =>
+        size(workflow.stages)
+      );
 
-      const contentTypesCount = workflows.map((workflow: Workflow) => size(workflow.contentTypes));
+      const contentTypesCount = workflows.map((workflow: PopulatedWorkflow<'stages'>) =>
+        size(workflow.contentTypes)
+      );
 
       return {
         numberOfActiveWorkflows: size(workflows),
@@ -45,12 +52,12 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       await metrics.sendDidSendReviewWorkflowPropertiesOnceAWeek(computedMetrics);
 
       const metricsInfoStored = await getMetricsStoreValue();
-      // @ts-expect-error metricsInfoStored can use spread
       await setMetricsStoreValue({ ...metricsInfoStored, lastWeeklyUpdate: new Date().getTime() });
     },
 
     async ensureWeeklyStoredCronSchedule() {
-      const metricsInfoStored: any = await getMetricsStoreValue();
+      const metricsInfoStored: Core.IsStrict extends true ? MetricsStoreValue : any =
+        await getMetricsStoreValue();
       const { weeklySchedule: currentSchedule, lastWeeklyUpdate } = metricsInfoStored;
 
       const now = new Date();
@@ -75,4 +82,4 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       });
     },
   };
-};
+}) satisfies Core.ServiceImplementation<'plugin::review-workflows.workflow-weekly-metrics'>;
