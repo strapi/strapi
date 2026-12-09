@@ -334,6 +334,11 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     ['repeatable component with min, cleared', { boundedSections: [] }],
     ['repeatable component within min and max', { boundedSections: [{}, {}] }],
     ['dynamic zone with min, cleared', { boundedWidgets: [] }],
+    // The entity validator skips entry counts for a draft, so the schema leaves them to it
+    ['repeatable component below its min', { boundedSections: [{}] }],
+    ['repeatable component above its max', { boundedSections: [{}, {}, {}, {}] }],
+    ['dynamic zone below its min', { boundedWidgets: [{ __component: 'shared.quote' }] }],
+    ['required repeatable component cleared below its min', { requiredSections: [] }],
     ['blocks', { content: [{ type: 'paragraph', children: [] }] }],
     ['blocks null', { content: null }],
     ['single component', { seo: { title: 'Chair' } }],
@@ -361,10 +366,6 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     ['biginteger as boolean', { stock: true }],
     ['biginteger as a non-numeric string', { stock: 'abc' }],
     ['biginteger as a decimal string', { stock: '1.5' }],
-    ['repeatable component below its min', { boundedSections: [{}] }],
-    ['repeatable component above its max', { boundedSections: [{}, {}, {}, {}] }],
-    ['dynamic zone below its min', { boundedWidgets: [{ __component: 'shared.quote' }] }],
-    ['required repeatable component cleared below its min', { requiredSections: [] }],
     ['blocks as string', { content: 'text' }],
     ['repeatable component null', { sections: null }],
     ['dynamic zone null', { widgets: null }],
@@ -606,16 +607,18 @@ describe('CoreContentTypeRouteValidator numeric bounds follow the entity validat
     [{ maxOnly: 11 }, false],
     [{ maxOnly: '11' }, false],
     [{ minOnly: 1.5 }, true],
-    [{ minOnly: '1.4' }, false],
-    [{ minOnly: 1.4 }, false],
+    // `min` is left to the entity validator, which skips it for a draft
+    [{ minOnly: '1.4' }, true],
+    [{ minOnly: 1.4 }, true],
     [{ bounded: '100' }, true],
     [{ bounded: '100.01' }, false],
-    [{ bounded: '-1' }, false],
+    [{ bounded: '-1' }, true],
     [{ stringBounds: '3' }, true],
     [{ stringBounds: 5 }, false],
     [{ shortName: 'abcd' }, false],
     [{ shortName: 'abc' }, true],
-    [{ longName: 'a' }, false],
+    // `minLength` is left to the entity validator, which skips it for a draft
+    [{ longName: 'a' }, true],
     [{ longName: 'ab' }, true],
   ])('%j passes: %s', (data, expected) => {
     expect(parses(data)).toBe(expected);
@@ -879,22 +882,22 @@ describe('CoreContentTypeRouteValidator length bounds on string attributes', () 
   test.each([
     [{ handle: 'abc' }, true],
     [{ handle: 'abcde' }, true],
-    [{ handle: 'ab' }, false],
+    [{ handle: 'ab' }, true],
     [{ handle: 'abcdef' }, false],
     [{ contact: 'ab@cd.fr' }, true],
-    [{ contact: 'a@cd.fr' }, false],
+    [{ contact: 'a@cd.fr' }, true],
     [{ contact: 'abcd@cdef.fr' }, true],
     [{ contact: 'abcde@cdef.fr' }, false],
     [{ bio: 'ab' }, true],
-    [{ bio: 'a' }, false],
+    [{ bio: 'a' }, true],
     [{ bio: 'abcde' }, false],
     [{ widgets: [{ __component: 'shared.quote' }] }, true],
-    [{ widgets: [{ __component: 'shared.quote' }, { __component: 'shared.quote' }] }, false],
-    // The entity validator truncates integer bounds (`_.toInteger`): 1.9 -> 1, 3.9 -> 3
-    [{ rank: 1 }, true],
+    // Entry counts are left to the entity validator, which skips them for a draft
+    [{ widgets: [{ __component: 'shared.quote' }, { __component: 'shared.quote' }] }, true],
+    // The entity validator truncates the integer `max` (`_.toInteger`): 3.9 -> 3. `min` is left to it
     [{ rank: '3' }, true],
     [{ rank: 4 }, false],
-    [{ rank: 0 }, false],
+    [{ rank: 0 }, true],
   ])('%j passes: %s', (data, expected) => {
     expect(parses(data)).toBe(expected);
   });
@@ -917,5 +920,53 @@ describe('CoreContentTypeRouteValidator sort as an array of objects', () => {
     const parsed = parseQuery('sort[0][title]=asc&sort[1][views]=up');
 
     expect(sort?.safeParse(parsed.sort).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator draft updates follow the entity validator', () => {
+  // For a draft, the entity validator skips `min`, `minLength`, entry counts and the email format,
+  // and applies `max`, `maxLength` and enumeration values
+  const article = {
+    uid: 'api::draft.draft',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    options: { draftAndPublish: true },
+    attributes: {
+      views: { type: 'integer', min: 5 },
+      score: { type: 'float', max: 10 },
+      title: { type: 'string', minLength: 10 },
+      code: { type: 'string', maxLength: 3 },
+      secret: { type: 'password', minLength: 8 },
+      contact: { type: 'email' },
+      kind: { type: 'enumeration', enum: ['a', 'b'] },
+      steps: { type: 'component', component: 'shared.step', repeatable: true, min: 2, max: 3 },
+      widgets: { type: 'dynamiczone', components: ['shared.quote'], min: 1, max: 1 },
+    },
+  } as unknown as Schema.ContentType;
+
+  const draftValidator = new CoreContentTypeRouteValidator(
+    { getModel: vi.fn(() => article) } as unknown as Core.Strapi,
+    'api::draft.draft'
+  );
+
+  test.each([
+    ['a lone min', { views: 1 }],
+    ['a lone min on a numeric string', { views: '1' }],
+    ['a lone minLength', { title: 'short' }],
+    ['a password shorter than its minLength', { secret: 'abc' }],
+    ['an email that is not an email yet', { contact: 'draft@' }],
+    ['a repeatable component below its min', { steps: [{}] }],
+    ['a repeatable component above its max', { steps: [{}, {}, {}, {}] }],
+    ['a dynamic zone above its max', { widgets: [{}, {}] }],
+  ])('a draft partial update with %s passes', (_label, data) => {
+    expect(draftValidator.partialBody.parse({ data })).toEqual({ data });
+  });
+
+  test.each([
+    ['a value above its max', { score: 11 }],
+    ['a string longer than its maxLength', { code: 'abcd' }],
+    ['a value outside the enumeration', { kind: 'c' }],
+  ])('a draft partial update with %s fails', (_label, data) => {
+    expect(draftValidator.partialBody.safeParse({ data }).success).toBe(false);
   });
 });

@@ -490,34 +490,27 @@ const toNumberBound = (value: unknown): number | undefined => {
 };
 
 /**
- * A number sent as a JSON number or as a numeric string. Like the entity validator, it checks
- * `min` and `max` on their own, on the number the string casts to, and integers truncate them.
+ * A number sent as a JSON number or as a numeric string. It checks `max` on the number the string
+ * casts to, and integers truncate it, as the entity validator does. `min` is left to the entity
+ * validator, which skips it for a draft.
  */
-const numberInputSchema = (
-  { min, max }: { min?: unknown; max?: unknown },
-  { integer }: { integer: boolean }
-) => {
+const numberInputSchema = ({ max }: { max?: unknown }, { integer }: { integer: boolean }) => {
   const toBound = (value: unknown) => {
     const bound = toNumberBound(value);
     return bound !== undefined && integer === true ? Math.trunc(bound) : bound;
   };
 
-  const lower = toBound(min);
   const upper = toBound(max);
 
   const isValidNumber = (value: number) => {
     return (
       Number.isFinite(value) === true &&
       (integer === false || Number.isInteger(value) === true) &&
-      (lower === undefined || value >= lower) &&
       (upper === undefined || value <= upper)
     );
   };
 
   let numberSchema = integer === true ? z.number().int() : z.number();
-  if (lower !== undefined) {
-    numberSchema = numberSchema.min(lower);
-  }
   if (upper !== undefined) {
     numberSchema = numberSchema.max(upper);
   }
@@ -535,55 +528,20 @@ const numberInputSchema = (
 };
 
 /**
- * Applies `minLength` and `maxLength` on their own, as the entity validator does.
+ * Applies `maxLength`, which the entity validator applies to drafts too. `minLength` is left to the
+ * entity validator, which skips it for a draft.
  */
-const withLengthBounds = (minLength?: number, maxLength?: number) => {
-  return <T extends z.ZodString | z.ZodEmail>(schema: T): T => {
-    let next = schema;
-    if (Number.isInteger(minLength) === true) {
-      next = next.min(minLength as number) as T;
-    }
-    if (Number.isInteger(maxLength) === true) {
-      next = next.max(maxLength as number) as T;
-    }
-    return next;
+const withMaxLength = (maxLength?: number) => {
+  return <T extends z.ZodString>(schema: T): T => {
+    return Number.isInteger(maxLength) === true ? (schema.max(maxLength as number) as T) : schema;
   };
 };
 
 /**
- * A list of repeatable component or dynamic zone entries, with the entity validator's count
- * bounds (`addMinMax`): `max` always applies, `min` applies to a required attribute or to a
- * non-empty list, so an empty list still clears a non-required attribute.
+ * A list of repeatable component or dynamic zone entries. The entity validator skips both entry
+ * count bounds (`min`, `max`) for a draft, so the schema leaves them to it.
  */
-const entryListSchema = ({
-  required,
-  min,
-  max,
-}: {
-  required?: boolean;
-  min?: number;
-  max?: number;
-}) => {
-  let schema = z.array(z.any());
-
-  if (Number.isInteger(max) === true) {
-    schema = schema.max(max as number);
-  }
-
-  if (Number.isInteger(min) === true) {
-    const minCount = min as number;
-
-    schema =
-      required === true
-        ? schema.min(minCount)
-        : schema.refine(
-            (entries) => entries.length === 0 || entries.length >= minCount,
-            `Expected no entries or at least ${minCount}`
-          );
-  }
-
-  return schema;
-};
+const entryListSchema = () => z.array(z.any());
 
 /**
  * Converts a BigInteger attribute to a Zod schema for input validation.
@@ -647,7 +605,7 @@ export const componentToInputSchema = (
 ) => {
   const { repeatable } = attribute;
 
-  const baseSchema = repeatable === true ? entryListSchema(attribute) : z.any();
+  const baseSchema = repeatable === true ? entryListSchema() : z.any();
 
   const schema = augmentSchema(baseSchema, [
     // The entity validator rejects `null` for a repeatable component
@@ -698,7 +656,7 @@ export const decimalToInputSchema = (attribute: Schema.Attribute.Decimal) => {
  * @returns A Zod schema for input validation of the dynamic zone field.
  */
 export const dynamicZoneToInputSchema = (attribute: Schema.Attribute.DynamicZone) => {
-  const schema = augmentSchema(entryListSchema(attribute), [
+  const schema = augmentSchema(entryListSchema(), [
     // The entity validator rejects `null` for a dynamic zone
     maybeRequiredInput(attribute, { nullable: false }),
   ]);
@@ -712,12 +670,13 @@ export const dynamicZoneToInputSchema = (attribute: Schema.Attribute.DynamicZone
  * @returns A Zod schema for input validation of the email field.
  */
 export const emailToInputSchema = (attribute: Schema.Attribute.Email) => {
-  const { minLength, maxLength } = attribute;
+  const { maxLength } = attribute;
 
-  const baseSchema = z.email();
+  // The entity validator checks the email format on publish only, so a draft can hold any string
+  const baseSchema = z.string();
 
   const schema = augmentSchema(baseSchema, [
-    withLengthBounds(minLength, maxLength),
+    withMaxLength(maxLength),
     maybeRequiredInput(attribute),
   ]);
 
@@ -914,10 +873,10 @@ export const textToInputSchema = (
     | Schema.Attribute.RichText
     | Schema.Attribute.Password
 ) => {
-  const { minLength, maxLength } = attribute;
+  const { maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
-    withLengthBounds(minLength, maxLength),
+    withMaxLength(maxLength),
     maybeRequiredInput(attribute),
   ]);
 
@@ -954,10 +913,10 @@ export const timestampToInputSchema = (attribute: Schema.Attribute.Timestamp) =>
  * @returns A Zod schema for input validation of the UID field.
  */
 export const uidToInputSchema = (attribute: Schema.Attribute.UID) => {
-  const { minLength, maxLength } = attribute;
+  const { maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
-    withLengthBounds(minLength, maxLength),
+    withMaxLength(maxLength),
     maybeRequiredInput(attribute),
   ]);
 
