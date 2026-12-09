@@ -45,23 +45,23 @@ Because we require a "fresh" instance to assert our e2e tests against, that is i
 yarn test:e2e
 ```
 
-This will spawn by default a Strapi instance per testing domain (e.g. content-manager) in `test-apps` where the an individual `playwright.config` will start the instance and run tests against. It will automatically link the dependencies from the instance to the monorepo because `test-apps` are not considered part of the monorepo but we want to be using the most recent version of strapi (published or development) therefore meaning our most recent code changes can be tested against.
+This will spawn by default a Strapi instance per testing domain (e.g. content-releases) in `test-apps` where the an individual `playwright.config` will start the instance and run tests against. It will automatically link the dependencies from the instance to the monorepo because `test-apps` are not considered part of the monorepo but we want to be using the most recent version of strapi (published or development) therefore meaning our most recent code changes can be tested against.
 
 If you need to clean the test-apps folder because they are not working as expected, run `yarn test:e2e:clean` (that target invokes `run-e2e-tests.js clean`).
 
 ### Running specific tests
 
-To run only one domain, meaning a top-level directory in e2e/tests such as "admin" or "content-manager", use the `--domains` option.
+To run only one domain, meaning a top-level directory in e2e/tests such as "content-releases" or "review-workflows", use the `--domains` option.
 
 ```shell
-yarn test:e2e --domains=admin
+yarn test:e2e --domains=content-releases
 ```
 
-To pass file filters or Playwright-only flags (`--project`, `--grep`, `--reporter`, `--debug`, …), put them **after** a `--` that follows the runner options. (If you use **npm** instead of yarn, add one more `--` before those args: `npm run test:e2e -- --domains=admin -- login.spec.ts`.)
+To pass file filters or Playwright-only flags (`--project`, `--grep`, `--reporter`, `--debug`, …), put them **after** a `--` that follows the runner options. (If you use **npm** instead of yarn, add one more `--` before those args: `npm run test:e2e -- --domains=content-releases -- releases-page.spec.ts`.)
 
 ```shell
-# run only login.spec.ts in the admin domain
-yarn test:e2e --domains=admin -- login.spec.ts
+# run only releases-page.spec.ts in the content-releases domain
+yarn test:e2e --domains=content-releases -- releases-page.spec.ts
 ```
 
 You should still scope with `--domains` when filtering by file; otherwise every domain may be invoked and domains without that file can fail with "no tests found".
@@ -73,16 +73,16 @@ For **CI, scripts, or automation**, prefer `--reporter=line` after the inner `--
 Locally, `yarn test:e2e` runs Chromium only. To run another browser, pass `--project` to Playwright with the value(s) `chromium` or `webkit`; pass it twice to run both. CI always passes `--project`, so every CI job keeps its browser.
 
 ```shell
-yarn test:e2e --domains=admin -- login.spec.ts --project=webkit
-yarn test:e2e --domains=admin -- --project=chromium --project=webkit
+yarn test:e2e --domains=content-releases -- releases-page.spec.ts --project=webkit
+yarn test:e2e --domains=content-releases -- --project=chromium --project=webkit
 ```
 
 To debug your tests with a browser instance and the playwright debugger, you can pass the
 `--debug` option like this:
 
 ```shell
-yarn test:e2e --domains admin -- --debug
-yarn test:e2e --domains admin -- login.spec.ts --debug
+yarn test:e2e --domains content-releases -- --debug
+yarn test:e2e --domains content-releases -- releases-page.spec.ts --debug
 ```
 
 ### Concurrency / parallelization
@@ -150,10 +150,11 @@ Optional: **`STRAPI_DISABLE_LICENSE_PING=true`** in the same file can match CI E
 3. **`STRAPI_E2E_EDITION`** set to **`ce`** or **`ee`** (after `tests/e2e/.env` is loaded, plus CI `script.sh` or your shell) — use that edition (`ee` without a license falls back to CE with a warning unless you used `test:e2e:ee`, which fails instead).
 4. Else **auto**: EE if `STRAPI_LICENSE` is non-empty, else CE.
 
-**CI:** `.github/workflows/tests.yml` defines two e2e jobs, 20 with the matrix:
+**CI:** `.github/workflows/tests.yml` defines one e2e job for this suite, 10 with the matrix:
 
-- **`e2e_ce`**: no `STRAPI_LICENSE` secret. The composite action runs with `runEE: false`, so `script.sh` sets `STRAPI_E2E_EDITION=ce`. Matrix: 4 Chromium shards and 6 WebKit shards.
-- **`e2e_ee`**: `env STRAPI_LICENSE: ${{ secrets.strapiLicense }}` and `runEE: true`, so `script.sh` sets `STRAPI_E2E_EDITION=ee` and `STRAPI_DISABLE_LICENSE_PING=true`. Same matrix as `e2e_ce`.
+- **`e2e_ee`**: `env STRAPI_LICENSE: ${{ secrets.strapiLicense }}` and `runEE: true`, so `script.sh` sets `STRAPI_E2E_EDITION=ee` and `STRAPI_DISABLE_LICENSE_PING=true`. Matrix: 4 Chromium shards and 6 WebKit shards.
+
+There is no CE job any more: the domains left in this suite are Enterprise only, so a CE run would skip them all. The CE tests run in the ui suite (`tests-next/ui`, the `tests_next_ui` job).
 
 CI runs **`script.sh`**, which exports **`STRAPI_E2E_EDITION`** (`ce` vs `ee`) before `yarn test:e2e`. **`e2e-edition.ts`** reads that (and **`STRAPI_LICENSE`**, **`STRAPI_DISABLE_LICENSE_PING`**, etc.) so the runner matches the job. Locally, the same applies: if you **`export STRAPI_E2E_EDITION=ce`** (or `ee`), that explicit value is respected when you run `yarn test:e2e`. If you want **pure auto** (license only: EE when `STRAPI_LICENSE` is set, else CE), **`unset STRAPI_E2E_EDITION`** so it is not set in your shell.
 
