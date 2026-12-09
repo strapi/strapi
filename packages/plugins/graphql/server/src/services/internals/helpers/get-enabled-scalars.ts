@@ -1,10 +1,12 @@
 import { first } from 'lodash';
 import type { Context } from '../../types';
-import type { Constants } from '../../constants';
+import type createConstants from '../../constants';
 
 export default ({ strapi }: Context) =>
   () => {
-    const { GRAPHQL_SCALAR_OPERATORS } = strapi.plugin('graphql').service<Constants>('constants');
+    const { GRAPHQL_SCALAR_OPERATORS } = strapi
+      .plugin('graphql')
+      .service<ReturnType<typeof createConstants>>('constants');
 
     return (
       Object.entries(GRAPHQL_SCALAR_OPERATORS)
