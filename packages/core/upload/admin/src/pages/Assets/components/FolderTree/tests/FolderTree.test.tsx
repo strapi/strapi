@@ -102,7 +102,6 @@ describe('FolderTree', () => {
     const leaf = await screen.findByRole('button', {
       name: 'The folder Inner A1 has no subfolders',
     });
-    // eslint-disable-next-line testing-library/no-node-access
     const chevron = leaf.querySelector('svg') as SVGElement;
 
     expect(window.getComputedStyle(chevron).transform).toBe('rotate(-90deg)');
@@ -342,6 +341,22 @@ describe('FolderTree', () => {
     fireEvent.click(screen.getByRole('button', { name: /expand top a/i }));
 
     expect(onSelectFolder).not.toHaveBeenCalled();
+  });
+
+  it('shows the lock of a read-only folder outside its row button', () => {
+    const reason = 'Central folders are managed in the Control center.';
+    mockUseGetFolderStructureQuery.mockReturnValue({
+      data: [{ id: 5, name: 'Top B', children: [], readOnly: true, readOnlyReason: reason }],
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTree();
+
+    // The button keeps the folder's name; the lock carries the reason on its own
+    expect(screen.getByRole('button', { name: 'Top B' })).toBeInTheDocument();
+    const lock = screen.getByRole('img', { name: reason });
+    expect(lock.closest('button')).toBeNull();
   });
 
   describe('showActiveFolder', () => {

@@ -31,7 +31,7 @@ After the transaction handler is executed, the transaction is committed if all o
 
 `db.destroy()` waits up to 10 seconds for hooks that belong to that database, then closes the connection pool. Hooks still running at the deadline are left running. Another database in the same process does not wait for them.
 
-Knex resolves `commit()` even when the database rejects `COMMIT`. The rejection is on the transactor's `executionPromise`. `onCommit` still runs once in that case, and `strapi.db.transaction` still resolves. The savepoint path reads this error from `executionPromise` and the transactor's `query-error` event.
+Knex resolves `commit()` even when the database rejects `COMMIT`. The rejection is on the transactor's `executionPromise`. `transactionCtx.commit` waits for it, so `strapi.db.transaction` rejects with the database's error and the `onCommit` callbacks do not run. The `onRollback` callbacks do not run either, because the transactor is already complete. A deadlock raised by the `COMMIT` (MySQL errno 1213) therefore reaches the retry loop in `entity-manager`, which retries it like any other deadlock. The savepoint path reads this error from `executionPromise` and the transactor's `query-error` event.
 
 :::note
 Every `strapi.db.query` operation performed in a transaction block will implicitly use the transaction.
@@ -65,7 +65,14 @@ await strapi.db.transaction(async () => {
 });
 ```
 
-A nested transaction has no savepoint of its own: an error inside it that is caught in the outer transaction does not undo the writes it made before the error.
+A nested transaction has no savepoint of its own: an error inside it that is caught in the outer transaction does not undo the writes it made before the error. Run that work in `strapi.db.savepoint` (see below) when a caller catches its errors.
+
+Document service writes (`create`, `update`, `delete`, `clone`, `publish`, `unpublish`, `discardDraft`) do this for you: called inside a transaction, each one runs in a savepoint. A publish that throws after it deleted the old published version restores it, even when the caller catches the error and the outer transaction commits. Reads (`findOne`, `findMany`, `findFirst`, `count`) join the transaction without a savepoint.
+
+Two limits apply:
+
+- The savepoint wraps the repository method only. Writes a document middleware makes after it, such as the i18n locale sync or the custom-order position sync, are not undone when the write fails and the caller catches the error.
+- Rolling back to a savepoint undoes every query run on the transaction since the savepoint was created, including queries of other calls running concurrently on the same transaction. With `Promise.allSettled([publish(a), update(b)])` inside `strapi.db.transaction`, a failed publish also undoes the update, although its promise resolved. Run the writes of one transaction one after another.
 
 ### Savepoints
 

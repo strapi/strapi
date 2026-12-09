@@ -51,6 +51,7 @@ type Base<TAttributesFormType extends 'base' | 'advanced'> = {
   attributes: Attribute[];
   extensions: FormAPI;
   forTarget: string;
+  strictRelations?: boolean;
 };
 
 type CustomFieldFormParams = {
@@ -196,10 +197,11 @@ export const forms = {
       }
     },
     form: {
-      advanced({ data, type, step, extensions, ...rest }: Base<'advanced'>) {
+      advanced({ data, type, step, extensions, strictRelations, ...rest }: Base<'advanced'>) {
         try {
-          const baseForm = attributesForm.advanced[type](data as never, step ?? '')
-            .sections as FormTypeOptions;
+          const baseForm = attributesForm.advanced[type](data as never, step ?? '', {
+            strictRelations: Boolean(strictRelations),
+          }).sections as FormTypeOptions;
           const itemsToAdd = extensions.getAdvancedForm(['attribute', type], {
             data,
             type,
@@ -316,12 +318,20 @@ export const forms = {
       );
     },
     form: {
-      base({ actionType }: { actionType?: string }) {
-        if (actionType === 'create') {
-          return contentTypeForm.base.create();
-        }
+      base({ actionType, extensions }: { actionType?: string; extensions: FormAPI }) {
+        const form =
+          actionType === 'create' ? contentTypeForm.base.create() : contentTypeForm.base.edit();
+        // Plugin items go after the core ones, at the end of the last section, as on the Advanced
+        // settings tab
+        const itemsToAdd = extensions.getBaseForm(['contentType']);
+        const lastIndex = form.sections.length - 1;
 
-        return contentTypeForm.base.edit();
+        return {
+          ...form,
+          sections: form.sections.map((section, index) =>
+            index === lastIndex ? { ...section, items: [...section.items, ...itemsToAdd] } : section
+          ),
+        };
       },
       advanced({ extensions }: { extensions: FormAPI }) {
         const baseForm = contentTypeForm.advanced

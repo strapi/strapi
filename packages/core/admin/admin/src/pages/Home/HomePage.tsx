@@ -14,7 +14,6 @@ import { Page } from '../../components/PageHelpers';
 import { WidgetResizeHandle } from '../../components/ResizeIndicator';
 import { Widget } from '../../components/WidgetHelpers';
 import { WidgetRoot } from '../../components/WidgetRoot';
-import { useEnterprise } from '../../ee';
 import { useAppInfo } from '../../features/AppInfo';
 import { useAuth } from '../../features/Auth';
 import { useStrapiApp } from '../../features/StrapiApp';
@@ -36,6 +35,7 @@ import {
 import {
   hideAuditLogsWidgetWhenDisabled,
   hideDeployNowWidgetInProduction,
+  hideWidgetsForMissingRoles,
 } from '../../utils/widgetVisibility';
 
 import { AddWidgetModal } from './components/AddWidgetModal';
@@ -115,13 +115,19 @@ const HomePageCE = () => {
   const getAllWidgets = useStrapiApp('UnstableHomepageCe', (state) => state.widgets.getAll);
   const currentEnvironment = useAppInfo('HomePageCE', (state) => state.currentEnvironment);
   const { isDisabledByConfig: isAuditLogsDisabledByConfig } = useIsAuditLogsDisabledByConfig();
+  const userRoles = user?.roles;
+  // Widgets hidden by role never reach the permission checks below, so a widget that declares
+  // both `roles` and `permissions` needs the user to pass both.
   const allWidgets = React.useMemo(
     () =>
-      hideAuditLogsWidgetWhenDisabled(
-        hideDeployNowWidgetInProduction(getAllWidgets(), currentEnvironment),
-        isAuditLogsDisabledByConfig
+      hideWidgetsForMissingRoles(
+        hideAuditLogsWidgetWhenDisabled(
+          hideDeployNowWidgetInProduction(getAllWidgets(), currentEnvironment),
+          isAuditLogsDisabledByConfig
+        ),
+        userRoles
       ),
-    [getAllWidgets, currentEnvironment, isAuditLogsDisabledByConfig]
+    [getAllWidgets, currentEnvironment, isAuditLogsDisabledByConfig, userRoles]
   );
   const checkUserHasPermissions = useAuth('WidgetRoot', (state) => state.checkUserHasPermissions);
   const { data: homepageLayout, isLoading: _isLoadingLayout } = useGetHomepageLayoutQuery();
@@ -423,23 +429,6 @@ const HomePageCE = () => {
   );
 };
 
-/* -------------------------------------------------------------------------------------------------
- * HomePage
- * -----------------------------------------------------------------------------------------------*/
-
-const HomePage = () => {
-  const Page = useEnterprise(
-    HomePageCE,
-    // eslint-disable-next-line import/no-cycle
-    async () => (await import('../../../../ee/admin/src/pages/HomePage')).HomePageEE
-  );
-
-  // block rendering until the EE component is fully loaded
-  if (!Page) {
-    return null;
-  }
-
-  return <Page />;
-};
+const HomePage = HomePageCE;
 
 export { HomePage, HomePageCE };

@@ -1,6 +1,11 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
 import type { DevelopOptions } from '../develop';
 
 const mockCompile = jest.fn();
+const mockGenerate = jest.fn();
 const mockWatch = jest.fn();
 
 jest.mock('node:cluster', () => ({
@@ -14,7 +19,7 @@ jest.mock('../core/ensure-admin-dependencies', () => ({
 
 jest.mock('@strapi/typescript-utils', () => ({
   compile: (...args: unknown[]) => mockCompile(...args),
-  generators: { generate: jest.fn().mockResolvedValue(undefined) },
+  generators: { generate: (...args: unknown[]) => mockGenerate(...args) },
 }));
 
 jest.mock('@strapi/utils', () => ({
@@ -106,6 +111,8 @@ describe('develop worker', () => {
   beforeEach(() => {
     strapiInstance = createStrapiInstance();
     mockCompile.mockReset();
+    mockGenerate.mockReset();
+    mockGenerate.mockResolvedValue({});
     mockWatch.mockReset();
     const watcher = { on: jest.fn(), close: jest.fn().mockResolvedValue(undefined) };
     watcher.on.mockReturnValue(watcher);
@@ -291,6 +298,35 @@ describe('develop worker', () => {
     expect(send).toHaveBeenCalledWith('killed');
   });
 
+  test('logs a type generation failure and still starts the app', async () => {
+    mockCompile.mockResolvedValue(undefined);
+    mockGenerate.mockRejectedValue(new Error('Failed to generate types for contentTypes: boom'));
+
+    const logger = await runDevelop();
+
+    expect(logger.error).toHaveBeenCalledWith('Failed to generate types for contentTypes: boom');
+    expect(logger.spinner().fail).toHaveBeenCalledTimes(1);
+    expect(mockCompile).toHaveBeenCalledTimes(1);
+    expect(strapiInstance.destroy).not.toHaveBeenCalled();
+    expect(strapiInstance.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('warns in one line when type files were written unformatted', async () => {
+    mockCompile.mockResolvedValue(undefined);
+    mockGenerate.mockResolvedValue({
+      contentTypes: { output: '', formatted: false },
+      components: { output: '', formatted: true },
+    });
+
+    const logger = await runDevelop();
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('contentTypes.d.ts'));
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('components.d.ts'));
+    expect(logger.spinner().succeed).toHaveBeenCalled();
+    expect(strapiInstance.start).toHaveBeenCalledTimes(1);
+  });
+
   test('keeps the app running when the TypeScript compile succeeds', async () => {
     mockCompile.mockResolvedValue(undefined);
 
@@ -300,5 +336,57 @@ describe('develop worker', () => {
     expect(strapiInstance.start).toHaveBeenCalledTimes(1);
     expect(mockWatch).toHaveBeenCalledTimes(1);
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  test('cleans the dist dir before it compiles', async () => {
+    // What the cleanup keeps and removes is tested in core/__tests__/clean-dist.test.ts
+    const distDir = await fs.mkdtemp(path.join(os.tmpdir(), 'strapi-develop-dist-'));
+
+    try {
+      await fs.mkdir(path.join(distDir, 'build'));
+      await fs.writeFile(path.join(distDir, 'stale.js'), '');
+
+      let distContentAtCompile: string[] = [];
+      mockCompile.mockImplementation(async () => {
+        distContentAtCompile = await fs.readdir(distDir);
+      });
+
+      // One spinner per call, to read the cleanup line on its own
+      const spinners: Array<{ initialText: string; text: string; succeed: jest.Mock }> = [];
+      const logger = {
+        ...createLogger(),
+        spinner(initialText: string) {
+          const spinner = {
+            initialText,
+            text: initialText,
+            isSpinning: false,
+            start: () => spinner,
+            succeed: jest.fn(),
+            fail: jest.fn(),
+          };
+          spinners.push(spinner);
+          return spinner;
+        },
+      };
+
+      await develop({
+        cwd: '/app',
+        logger,
+        tsconfig: { config: { options: { outDir: distDir } }, path: '/app' },
+        watchAdmin: false,
+        buildAdmin: false,
+      } as unknown as DevelopOptions);
+
+      expect(mockCompile).toHaveBeenCalledTimes(1);
+      expect(distContentAtCompile).toEqual(['build']);
+
+      const cleanupSpinner = spinners.find(
+        (spinner) => spinner.initialText === `Cleaning dist dir ${distDir}`
+      );
+      expect(cleanupSpinner?.text).toMatch(/^Cleaning dist dir \(\d+ms\)$/);
+      expect(cleanupSpinner?.succeed).toHaveBeenCalledTimes(1);
+    } finally {
+      await fs.rm(distDir, { recursive: true, force: true });
+    }
   });
 });
