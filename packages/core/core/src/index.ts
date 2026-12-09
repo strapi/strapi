@@ -12,6 +12,8 @@ export { default as compileStrapi } from './compile';
 export * as factories from './factories';
 export * as ai from './ai';
 export { defineApp } from './define-app';
+// Config contracts, registered in `Strapi.Registries.PackageConfigs`.
+export type * from './types';
 
 export const createStrapi = (options: Partial<StrapiOptions> = {}): Core.Strapi => {
   const strapi = new Strapi({
