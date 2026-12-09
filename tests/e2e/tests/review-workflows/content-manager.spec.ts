@@ -1,3 +1,4 @@
+// These tests stay here: they need the preview side editor (STRAPI_FEATURES_UNSTABLE_PREVIEW_SIDE_EDITOR), which the ui suite doesn't set yet. They move with the Content Manager preview spec.
 import { test, expect } from '../../../fixtures';
 import { loginWithApi } from '../../../utils/login';
 import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
@@ -72,86 +73,6 @@ describeOnCondition(edition === 'EE')('content-manager', () => {
     await loginWithApi({ page });
     await page.goto('/admin');
   });
-
-  test('I want to assign a document to a user and see this update in the list-view afterwards', async ({
-    page,
-  }) => {
-    /**
-     * Navigate to content-type
-     */
-    await page.getByRole('link', { name: 'Content Manager' }).click();
-    await page.getByRole('gridcell', { name: 'West Ham post match analysis' }).click();
-
-    await checkAssignee(page);
-
-    /**
-     * Go back to ensure the list view has correctly updated
-     */
-    await goBackToArticleList(page);
-    await expect(page.getByRole('gridcell', { name: 'editor testing' })).toBeVisible();
-
-    /**
-     * Finally, go back to our content-type to assert that it did indeed update
-     */
-    await page.getByRole('gridcell', { name: 'West Ham post match analysis' }).click();
-    await expect(page.getByRole('combobox', { name: 'Assignee' })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'Assignee' })).toHaveValue('editor testing');
-  });
-
-  test('I want to change the stage of a document and see this update in the list-view afterwards', async ({
-    page,
-  }) => {
-    /**
-     * Navigate to content-type
-     */
-    await page.getByRole('link', { name: 'Content Manager' }).click();
-    await page.getByRole('gridcell', { name: 'West Ham post match analysis' }).click();
-
-    await checkStage(page);
-
-    /**
-     * Go back to ensure the list view has correctly updated
-     */
-    await goBackToArticleList(page);
-    await expect(page.getByRole('gridcell', { name: 'In progress' })).toBeVisible();
-
-    /**
-     * Finally, go back to our content-type to assert that it did indeed update
-     */
-    await page.getByRole('gridcell', { name: 'West Ham post match analysis' }).click();
-    await expect(page.getByRole('combobox', { name: 'Review stage' })).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'Review stage' })).toHaveText('In progress');
-  });
-
-  // Critical path #22 (workflows.review-stages): a full review lifecycle — assign a reviewer and
-  // move the document forward through every stage of the Default workflow, confirming each update
-  // persists and the list view reflects the final stage + assignee.
-  test(
-    'a reviewer can be assigned and the document moved through every review stage',
-    { tag: ['@release'] },
-    async ({ page }) => {
-      await page.getByRole('link', { name: 'Content Manager' }).click();
-      await page.getByRole('gridcell', { name: 'West Ham post match analysis' }).click();
-
-      // Assign a reviewer.
-      await checkAssignee(page);
-
-      // Move through each subsequent stage of the Default workflow in order.
-      for (const stage of ['Ready to review', 'In progress', 'Reviewed']) {
-        await page.getByRole('combobox', { name: 'Review stage' }).click();
-        const stageUpdated = waitForStageUpdate(page);
-        await page.getByRole('option', { name: stage }).click();
-        await stageUpdated;
-        await findAndClose(page, 'Review stage updated');
-        await expect(page.getByRole('combobox', { name: 'Review stage' })).toHaveText(stage);
-      }
-
-      // The list view reflects the final stage and the assignee.
-      await goBackToArticleList(page);
-      await expect(page.getByRole('gridcell', { name: 'Reviewed' })).toBeVisible();
-      await expect(page.getByRole('gridcell', { name: 'editor testing' })).toBeVisible();
-    }
-  );
 
   describeOnCondition(process.env.STRAPI_FEATURES_UNSTABLE_PREVIEW_SIDE_EDITOR === 'true')(
     'Unstable Preview',

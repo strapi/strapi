@@ -57,10 +57,6 @@ const buildForwardedRunnerArgs = (testYargs) => {
  */
 const DOMAIN_WEIGHTS = {
   'content-manager': 102,
-  'content-type-builder': 71,
-  admin: 32,
-  i18n: 31,
-  'media-library': 16,
   'content-releases': 13,
   'review-workflows': 12,
 };
@@ -108,9 +104,6 @@ const cwd = path.resolve(__dirname, '../..');
  */
 const E2E_PORT_BASE = Number.parseInt(process.env.E2E_PORT_BASE ?? '8000', 10);
 
-// These domains need setup that the default runs do not have, so they run only when named with `--domains`.
-const OPT_IN_DOMAINS = ['enterprise-plugins'];
-
 const pathExists = async (filePath) => {
   try {
     await fs.access(filePath);
@@ -157,7 +150,6 @@ yargs
 
         // Read domains
         const domains = await fs.readdir(testDomainRoot);
-        const defaultDomains = domains.filter((domain) => !OPT_IN_DOMAINS.includes(domain));
 
         // Parse test-specific arguments - need to reconstruct the full argv without --type
         // The outer yargs already parsed --type, so we need to get the remaining args
@@ -175,7 +167,7 @@ yargs
           .option('concurrency', {
             alias: 'c',
             type: 'number',
-            default: defaultDomains.length,
+            default: domains.length,
             describe: 'Number of concurrent test apps to run',
           })
           .option('domains', {
@@ -183,7 +175,7 @@ yargs
             describe: 'Run a specific test suite domain',
             type: 'array',
             choices: domains,
-            default: defaultDomains,
+            default: domains,
           })
           .option('setup', {
             alias: 'f',
@@ -260,7 +252,6 @@ yargs
           selectedDomains,
           {
             isCE: process.env.STRAPI_DISABLE_EE === 'true',
-            mediaLibrarySuite: process.env.E2E_MEDIA_LIBRARY,
           }
         );
         for (const { domain, reason } of skippedDomains) {

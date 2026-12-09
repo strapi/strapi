@@ -133,4 +133,22 @@ describe('ADMIN | Pages | ADMIN TOKENS | EditView', () => {
       });
     });
   });
+
+  it('shows an error page instead of loading forever when the token cannot be loaded', async () => {
+    server.use(
+      http.get('/admin/admin-tokens/1', () =>
+        HttpResponse.json(
+          { data: null, error: { status: 500, name: 'InternalServerError', message: 'Boom' } },
+          { status: 500 }
+        )
+      )
+    );
+
+    render(<EditView />, { initialEntries: ['/settings/admin-tokens/1'] });
+
+    expect(
+      await screen.findByText('Whoops! Something went wrong. Please, try again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+  });
 });
