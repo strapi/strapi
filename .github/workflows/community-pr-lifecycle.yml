@@ -3,8 +3,9 @@
 # run: steps only use env vars — no ${{ }} interpolation of user-controlled data.
 # The label job runs on `workflow_run` after pr-event.yml records the event. Read the PR number
 # only from .github/actions/read-pr-event, never directly from the `workflow_run` payload or its
-# run name. GitHub does not run pr-event.yml for a PR with a merge conflict, so the daily
-# lifecycle job also catches up on the "waiting on author" events of those PRs.
+# run name. pr-event.yml misses some events: GitHub does not run it for a PR with a merge
+# conflict, and a run for a fork PR waits until a maintainer approves it. So the hourly lifecycle
+# job also catches up on the "waiting on author" events of the last 2 days.
 
 name: Community PR Lifecycle
 
@@ -13,7 +14,8 @@ on:
     workflows: ['PR event']
     types: [completed]
   schedule:
-    - cron: '0 10 * * *' # Daily at 10am UTC
+    # Hourly, for the catch-up. The stale and close steps act once, when a PR passes their threshold.
+    - cron: '0 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -55,6 +57,8 @@ jobs:
         with:
           actions: labeled
           label: waiting on author
+          # The templated comment of syncWaitingOnAuthor in .github/scripts/community-pr-lifecycle.ts.
+          handled-marker: We have left some feedback that we'd love for you to address.
 
       - name: Load Linear config
         if: steps.event.outputs.ok == 'true'
@@ -79,7 +83,7 @@ jobs:
             await syncWaitingOnAuthor({ github, context, core })
 
   # ──────────────────────────────────────────────────────────────────────────
-  # Job 2: daily cron — advance waiting → stale → closed
+  # Job 2: hourly cron — advance waiting → stale → closed
   # ──────────────────────────────────────────────────────────────────────────
   lifecycle-check:
     name: Advance stale / close lifecycle

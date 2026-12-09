@@ -14,6 +14,13 @@ inputs:
     description: For a `labeled` event, the label that the caller handles.
     required: false
     default: ''
+  handled-marker:
+    description: >-
+      For a `labeled` event, text that the caller's bot comment contains. When `github-actions[bot]`
+      wrote or updated a comment with it after the label was last added, the event is already
+      handled: a scheduled catch-up handled it, or the run name repeats an old event.
+    required: false
+    default: ''
 
 outputs:
   ok:
@@ -47,6 +54,7 @@ runs:
       env:
         ALLOWED_ACTIONS: ${{ inputs.actions }}
         WANTED_LABEL: ${{ inputs.label }}
+        HANDLED_MARKER: ${{ inputs.handled-marker }}
       with:
         script: |
           core.setOutput('ok', 'false');
@@ -90,8 +98,16 @@ runs:
           }
 
           // The run name comes from the run of one branch. It may only act on the PR of that branch.
+          // A deleted fork has no repository, so both names must be set: two missing names are not
+          // the same repository.
+          const prRepo = pr.head.repo?.full_name;
+          const runRepo = run.head_repository?.full_name;
           if (
-            pr.head.repo?.full_name !== run.head_repository?.full_name ||
+            !prRepo ||
+            !runRepo ||
+            !pr.head.ref ||
+            !run.head_branch ||
+            prRepo !== runRepo ||
             pr.head.ref !== run.head_branch
           ) {
             core.warning(
@@ -106,6 +122,39 @@ runs:
           const labels = pr.labels.map((label) => label.name);
           if (event.action === 'labeled' && !labels.includes(wantedLabel)) {
             return skip(`PR #${pr.number} no longer has the label "${wantedLabel}"`);
+          }
+
+          // A fork can name any of its runs `labeled/<label>`, and a run that waited for approval
+          // can finish after a catch-up handled its event. Act only once per time the label is added.
+          const marker = process.env.HANDLED_MARKER;
+          if (event.action === 'labeled' && marker) {
+            const events = await github.paginate(github.rest.issues.listEvents, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            const labeledAt = events
+              .filter((e) => e.event === 'labeled' && e.label?.name === wantedLabel)
+              .map((e) => e.created_at)
+              .pop();
+            if (labeledAt) {
+              // `since` filters on the time a comment was last updated, so an updated comment counts.
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                since: labeledAt,
+                per_page: 100,
+              });
+              const handled = comments.some(
+                (comment) =>
+                  comment.user?.login === 'github-actions[bot]' && comment.body?.includes(marker)
+              );
+              if (handled) {
+                return skip(`PR #${pr.number} was already handled after "${wantedLabel}" was added at ${labeledAt}`);
+              }
+            }
           }
 
           core.info(`PR #${pr.number}: ${event.action} ${event.action === 'labeled' ? wantedLabel : ''}`);

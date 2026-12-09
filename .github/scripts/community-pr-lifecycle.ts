@@ -163,20 +163,25 @@ async function notifyWaitingOnAuthor(
   });
 }
 
+// The catch-up handles "waiting on author" events of this age only: older events were handled
+// before it, and newer ones are left to the `workflow_run` path.
+const CATCH_UP_WINDOW_MS = 2 * 86_400_000;
+const CATCH_UP_GRACE_MS = 30 * 60_000;
+
 /**
- * Tells whether the "waiting on author" event of a PR was missed: the PR has a merge conflict, so
- * GitHub did not run pr-event.yml for it, and it has no templated comment since the label.
+ * Tells whether the "waiting on author" event of a PR was missed: GitHub did not run pr-event.yml
+ * for it (the PR has a merge conflict, or it comes from a fork and nobody approved the run), and
+ * the bot posted no templated comment since the label.
  */
 async function missedWaitingOnAuthor(
   github: Octokit,
   owner: string,
   repo: string,
   prNumber: number,
-  labeledAt: number
+  labeledAt: number,
+  now: number
 ): Promise<boolean> {
-  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: prNumber });
-  // `null` means that GitHub has not computed it yet. The next run checks again.
-  if (pr.mergeable !== false) return false;
+  if (labeledAt < now - CATCH_UP_WINDOW_MS || labeledAt > now - CATCH_UP_GRACE_MS) return false;
 
   const comments = await github.paginate(github.rest.issues.listComments, {
     owner,
@@ -185,7 +190,11 @@ async function missedWaitingOnAuthor(
     since: new Date(labeledAt).toISOString(),
     per_page: 100,
   });
-  return !comments.some((comment) => comment.body?.includes(WAITING_ON_AUTHOR_COMMENT));
+  return !comments.some(
+    (comment) =>
+      comment.user?.login === 'github-actions[bot]' &&
+      comment.body?.includes(WAITING_ON_AUTHOR_COMMENT)
+  );
 }
 
 /**
@@ -213,11 +222,11 @@ export async function syncWaitingOnAuthor(args: ScriptArgs): Promise<void> {
 }
 
 /**
- * Runs on a daily schedule. Advances the lifecycle of community PRs:
+ * Runs on an hourly schedule. Advances the lifecycle of community PRs:
  *   "waiting on author" (≥ WAITING_ON_AUTHOR_DAYS) → stale
  *   "stale"            (≥ STALE_DAYS)              → closed + Linear canceled
- * It also catches up on "waiting on author" events that syncWaitingOnAuthor missed because the PR
- * has a merge conflict.
+ * It also catches up on "waiting on author" events that syncWaitingOnAuthor missed because GitHub
+ * did not run pr-event.yml for them.
  */
 export async function processLifecycle(args: ScriptArgs): Promise<void> {
   const { github, context, core } = args;
@@ -332,10 +341,8 @@ export async function processLifecycle(args: ScriptArgs): Promise<void> {
           });
         }
         promoted++;
-      } else if (await missedWaitingOnAuthor(github, owner, repo, pr.number, labeledAt)) {
-        core.info(
-          `PR #${pr.number}: has a merge conflict, so its "waiting on author" event was missed`
-        );
+      } else if (await missedWaitingOnAuthor(github, owner, repo, pr.number, labeledAt, now)) {
+        core.info(`PR #${pr.number}: its "waiting on author" event was missed`);
         if (!isDryRun) {
           await notifyWaitingOnAuthor(args, pr.number, pr.user.login);
         }

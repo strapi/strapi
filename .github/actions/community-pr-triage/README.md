@@ -74,12 +74,14 @@ Only PRs that went through this pipeline are auto-closed. Activity-based stale P
 
 `community-label.yml` and the label job of `community-pr-lifecycle.yml` run on `workflow_run`, not `pull_request_target`. `pr-event.yml` records each PR event in its run name, and `.github/actions/read-pr-event` checks it against the PR before a job acts on it.
 
-GitHub does not run `pull_request` workflows for a PR with a merge conflict, so `pr-event.yml` misses the events of those PRs. Daily scheduled jobs catch up on them: the `catch-up` jobs of `community-label.yml` label and sync conflicted community PRs that have no Linear ticket, and the lifecycle job of `community-pr-lifecycle.yml` posts the missed "waiting on author" comment. The catch-up can take up to a day.
+`pr-event.yml` misses some events. GitHub does not run `pull_request` workflows for a PR with a merge conflict, and a run for a fork PR waits until a maintainer approves it. Hourly scheduled jobs catch up on the events of the last 2 days: the `catch-up` jobs of `community-label.yml` label and sync community PRs that have no triage comment, and the lifecycle job of `community-pr-lifecycle.yml` posts the missed "waiting on author" comment. The catch-up can take up to 90 minutes. A job skips an event that the bot already handled, so a run that a maintainer approves later does nothing twice.
 
-**`community-label.yml`** — has two jobs:
+**`community-label.yml`** — has four jobs:
 
-- `label`: fires when a PR is **opened** targeting the default branch. Automatically adds the `community` label if the author is not an org member/owner/contributor (bots are skipped).
-- `triage`: fires when `community` or `waiting on author` is applied to a PR. Runs `sync-pr` mode accordingly.
+- `label`: fires when a PR is **opened** targeting the default branch. Automatically adds the `community` label if the author is not an org member/owner/contributor (bots are skipped). It leaves a PR alone when the label was already added or removed.
+- `triage`: fires when `community` is applied to a PR. Runs `sync-pr` mode.
+- `catch-up-find`: runs hourly. Finds the PRs of the last 2 days that `label` or `triage` missed, and adds `community` where needed.
+- `catch-up-sync`: runs `sync-pr` for each PR that `catch-up-find` returns.
 
 **`community-pr-report.yml`** — runs every Monday at 9am UTC with Notion enabled. Manual dispatch supports three options: `weekly-report` (Linear only), `weekly-report-notion` (Linear + Notion), `notion-report` (Notion only).
 

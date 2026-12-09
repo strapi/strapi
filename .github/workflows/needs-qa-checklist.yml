@@ -4,14 +4,15 @@ name: Needs QA Checklist
 # It runs on `workflow_run` after pr-event.yml records the event. Read the PR number only from
 # .github/actions/read-pr-event, never directly from the `workflow_run` payload or its
 # run name.
-# GitHub does not run pr-event.yml for a PR with a merge conflict, so a daily run catches up on
-# those PRs: it finds the ones that got `needs-qa` after their last checklist.
+# pr-event.yml misses some events: GitHub does not run it for a PR with a merge conflict, and a
+# run for a fork PR waits until a maintainer approves it. So an hourly run catches up on every PR
+# that got `needs-qa` in the last 2 days and has no checklist since.
 on:
   workflow_run:
     workflows: ['PR event']
     types: [completed]
   schedule:
-    - cron: '30 10 * * *' # Daily at 10:30am UTC
+    - cron: '20 * * * *' # Hourly
 
 permissions: {}
 
@@ -46,8 +47,9 @@ jobs:
         with:
           actions: labeled
           label: needs-qa
+          handled-marker: '<!-- ai-generated-qa-checklist -->'
 
-      - name: Find conflicted PRs without a checklist
+      - name: Find PRs without a checklist
         if: github.event_name == 'schedule'
         id: missed
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -55,6 +57,13 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const marker = '<!-- ai-generated-qa-checklist -->';
+            // Events older than this are left alone, so that the catch-up does not generate
+            // checklists for every old PR at once. Events newer than the grace period are left to
+            // the `workflow_run` path.
+            const now = Date.now();
+            const windowStart = now - 2 * 24 * 60 * 60 * 1000;
+            const graceEnd = now - 30 * 60 * 1000;
+
             const prs = await github.paginate(github.rest.pulls.list, {
               owner,
               repo,
@@ -63,13 +72,10 @@ jobs:
             });
 
             const missed = [];
-            for (const { number, labels } of prs) {
+            for (const { number, labels, updated_at: updatedAt } of prs) {
               if (!labels.some((label) => label.name === 'needs-qa')) continue;
-
-              // `true`: pr-event.yml ran for it. `null`: GitHub has not computed it yet, so the
-              // next run checks again.
-              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
-              if (pr.mergeable !== false) continue;
+              // Adding a label updates the PR, so a PR not updated in the window got no label in it.
+              if (Date.parse(updatedAt) < windowStart) continue;
 
               const events = await github.paginate(github.rest.issues.listEvents, {
                 owner,
@@ -82,6 +88,8 @@ jobs:
                 .map((event) => event.created_at)
                 .pop();
               if (!labeledAt) continue;
+              const labeledTime = Date.parse(labeledAt);
+              if (labeledTime < windowStart || labeledTime > graceEnd) continue;
 
               const comments = await github.paginate(github.rest.issues.listComments, {
                 owner,
@@ -90,9 +98,13 @@ jobs:
                 since: labeledAt,
                 per_page: 100,
               });
-              if (comments.some((comment) => comment.body?.includes(marker))) continue;
+              const handled = comments.some(
+                (comment) =>
+                  comment.user?.login === 'github-actions[bot]' && comment.body?.includes(marker)
+              );
+              if (handled) continue;
 
-              core.info(`PR #${number} has a merge conflict and no checklist since ${labeledAt}`);
+              core.info(`PR #${number} has no checklist since ${labeledAt}`);
               missed.push(number);
             }
             core.setOutput('prs', JSON.stringify(missed));
