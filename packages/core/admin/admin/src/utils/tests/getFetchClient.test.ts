@@ -279,41 +279,58 @@ describe('getFetchClient', () => {
       });
     });
 
-    it('should surface a JSON server error envelope when responseType is non-json', async () => {
-      const errorBody = {
-        data: null,
-        error: {
+    it.each(['text', 'blob', 'arrayBuffer'] as const)(
+      'should surface a JSON server error envelope when responseType is %s',
+      async (responseType) => {
+        const errorBody = {
+          data: null,
+          error: {
+            status: 400,
+            name: 'BadRequestError',
+            message: 'Type is required',
+            details: {},
+          },
+        };
+
+        (window.fetch as jest.Mock).mockImplementationOnce(() =>
+          Promise.resolve({
+            status: 400,
+            ok: false,
+            text: () => Promise.resolve(JSON.stringify(errorBody)),
+          })
+        );
+
+        const fetchClient = getFetchClient();
+
+        await expect(
+          fetchClient.get('/lms/reports/download', { responseType })
+        ).rejects.toMatchObject({
+          name: 'FetchError',
           status: 400,
-          name: 'BadRequestError',
           message: 'Type is required',
-          details: {},
-        },
-      };
+          response: { data: errorBody },
+        });
+      }
+    );
 
-      (window.fetch as jest.Mock).mockImplementationOnce(() =>
-        Promise.resolve({
-          status: 400,
-          ok: false,
-          text: () => Promise.resolve(JSON.stringify(errorBody)),
-        })
-      );
-
-      const fetchClient = getFetchClient();
-
-      await expect(fetchClient.get('/lms/reports/download', { responseType: 'text' })).rejects.toMatchObject({
-        name: 'FetchError',
-        status: 400,
-        message: 'Type is required',
-        response: { data: errorBody },
-      });
-    });
-
-    it('should surface a plain-text server error body when responseType is non-json and body is not JSON', async () => {
+    it.each([
+      ['plain text', 'Bad Gateway'],
+      ['HTML', '<html><body>Bad Gateway</body></html>'],
+      ['an empty body', ''],
+      ['malformed JSON', '{"error":'],
+      ['a missing error', '{"message":"Bad Gateway"}'],
+      ['a null body', 'null'],
+      ['a JSON string', '"Bad Gateway"'],
+      ['an array', '[]'],
+      ['a null error', '{"error":null}'],
+      ['a string error', '{"error":"Bad Gateway"}'],
+      ['an array error', '{"error":[]}'],
+    ])('should keep a generic server error for %s', async (_description, body) => {
       (window.fetch as jest.Mock).mockImplementationOnce(() =>
         Promise.resolve({
           status: 502,
           ok: false,
-          text: () => Promise.resolve('Bad Gateway'),
+          text: () => Promise.resolve(body),
         })
       );
 
@@ -323,9 +340,7 @@ describe('getFetchClient', () => {
         name: 'FetchError',
         status: 502,
         message: 'Server Error',
-        response: {
-          data: { error: { name: 'ApplicationError', message: 'Bad Gateway', status: 502 } },
-        },
+        response: undefined,
       });
     });
 
@@ -849,9 +864,7 @@ describe('getFetchClient', () => {
             status: 401,
             ok: false,
             text: () =>
-              Promise.resolve(
-                JSON.stringify({ error: { message: 'Unauthorized', status: 401 } })
-              ),
+              Promise.resolve(JSON.stringify({ error: { message: 'Unauthorized', status: 401 } })),
           })
         )
         .mockImplementationOnce(() =>

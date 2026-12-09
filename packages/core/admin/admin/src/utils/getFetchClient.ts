@@ -443,18 +443,14 @@ const getFetchClient = (defaultOptions: FetchConfig = {}): FetchClient => {
         let message = 'Server Error';
         try {
           const parsed = text ? JSON.parse(text) : undefined;
-          if (parsed?.error?.message && typeof parsed.error.message === 'string') {
-            message = parsed.error.message;
+          if (parsed?.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)) {
+            parsedError = parsed;
+            if (typeof parsed.error.message === 'string') {
+              message = parsed.error.message;
+            }
           }
-          parsedError = parsed;
         } catch {
-          parsedError = {
-            error: {
-              name: 'ApplicationError',
-              message: text,
-              status: response.status,
-            },
-          };
+          // Keep the generic error when the response body is not JSON.
         }
         const fetchError = new FetchError(message, parsedError ? { data: parsedError } : undefined);
         fetchError.status = response.status;
