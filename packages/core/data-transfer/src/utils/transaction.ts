@@ -4,14 +4,7 @@ import type { Core } from '@strapi/types';
 
 import { Transaction, TransactionCallback } from '../types/utils';
 
-/** Settled database transaction. `end()` does not return it; `close()` awaits it. */
-export const transactionCommit = Symbol('transactionCommit');
-
-export type TransactionCommit = {
-  [transactionCommit]: () => Promise<void>;
-};
-
-export const createTransaction = (strapi: Core.Strapi): Transaction & TransactionCommit => {
+export const createTransaction = (strapi: Core.Strapi): Transaction => {
   const fns: { fn: TransactionCallback; uuid: string }[] = [];
 
   let done = false;
@@ -101,7 +94,7 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
     }
   });
 
-  // A commit failure must reject attach() as well. end() does not wait for it.
+  // A commit failure must reject attach() as well, and end() rejects with it.
   settled.catch((error) => {
     failPending(error);
   });
@@ -130,10 +123,9 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
     },
 
     end() {
-      return e.emit('close');
-    },
+      e.emit('close');
 
-    [transactionCommit]() {
+      // Settles once the database transaction has committed or rolled back.
       return Promise.resolve(settled).then(() => undefined);
     },
 

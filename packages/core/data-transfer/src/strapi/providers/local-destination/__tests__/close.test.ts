@@ -1,4 +1,3 @@
-import { transactionCommit } from '../../../../utils/transaction';
 import { createLocalStrapiDestinationProvider } from '../index';
 
 describe('local destination close', () => {
@@ -20,8 +19,7 @@ describe('local destination close', () => {
       rejectCommit = reject;
     });
     provider.transaction = {
-      end: () => true,
-      [transactionCommit]: () => commit,
+      end: () => commit,
     } as any;
 
     const closing = provider.close();
