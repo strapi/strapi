@@ -7,7 +7,7 @@ and the folder is renamed `/tests` at the cutover.
 | --------- | ---------------------- | ----------------------------------------------------------------------- |
 | `shared/` | `@strapi/tests-shared` | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin |
 | `ui/`     | `@strapi/tests-e2e`    | Playwright, `*.ui-test.ts`                                              |
-| `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts`                                                 |
+| `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts` ([helpers](api/README.md))                      |
 | `cli/`    | `@strapi/tests-cli`    | Vitest, `*.cli-test.ts`                                                 |
 
 ## Run
@@ -17,14 +17,21 @@ yarn install
 yarn build                              # once, and again after changing anything under packages/
 yarn nx run @strapi/tests-api:test
 yarn nx run @strapi/tests-cli:test
-yarn nx run @strapi/tests-e2e:test      # also builds the admin of its app, about 10 s
+yarn nx run @strapi/tests-e2e:test      # builds the admin of its app when it changed, about 10 s
+yarn nx run @strapi/tests-shared:test:unit:vitest  # unit tests of the shared foundation, no app
 ```
+
+The ui suite also runs with `npx playwright test`, UI mode (`--ui`) and the VS Code extension,
+on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/README.md).
 
 - **Build first.** The apps run the workspace packages from their `dist`. Without a build, app
   generation fails with `Cannot find module '…/create-strapi-app/dist/index.js'`. With a stale
   build, the suites run against the old code. CI builds before these jobs.
 - **Generated apps** live in `test-apps/next/<name>` (git-ignored). They have no dependency
   installed: `@strapi/*` resolves from the root `node_modules`. Deleting the folder is safe.
+  The api and cli suites generate theirs on every run. The ui suite reuses its app and admin
+  build while nothing that shapes them changed (`prepareApp`, see
+  [The app](ui/README.md#the-app)).
 - **Ports**: from `TESTS_PORT_BASE` (default 8600), with one range per suite (ui `+0`, api `+20`,
   cli `+40`), so suites can run side by side.
 - **Database**: SQLite by default. `TESTS_DATABASE=postgres` or `mysql` runs the api and cli
@@ -40,24 +47,26 @@ yarn nx run @strapi/tests-e2e:test      # also builds the admin of its app, abou
   suite snapshots its SQLite database when the worker starts, then restores it before each spec
   file (`resetScope: 'file'`, default) or each test (`test.use({ resetScope: 'test' })`). The
   reset runs before the file's `beforeAll`, and never before its `afterAll`, which sees what the
-  tests wrote. The restore needs the snapshot's schema: specs that change the schema
-  (Content-Type Builder) aren't supported yet, and will come with the first such spec.
+  tests wrote. Each `--repeat-each` run of a file starts on the snapshot too: Playwright gives
+  each repeat its own worker, which boots its own server (about 5 s per extra repeat). The restore
+  needs the snapshot's schema: tests that change it in the Content-Type Builder say so with
+  `test.use({ changesSchema: true })`, and the next reset also restores the app's files and
+  restarts its server (see [Tests that change the schema](./ui/README.md#tests-that-change-the-schema)).
   - **File scope** shares what a file's `beforeAll` wrote, not data between its tests: a test
     must pass alone (`--grep`, shard), and a failed test restarts the worker on a fresh snapshot.
     Write shared data in `beforeAll`, or use `test.describe.configure({ mode: 'serial' })` for
     tests that must run in order.
   - **A restore only resets the database.** Strapi keeps running, so a spec that changes one of
-    these resets it itself: the admin login rate limit (`admin.rateLimit.enabled`,
+    these resets it itself: the login rate limits (admin and Users & Permissions,
     `POST /api/tests/rate-limit`), the fake AI calls (`DELETE /api/tests/ai/calls`), files in
     `public/uploads`, webhooks (loaded once at bootstrap), scheduled release cron jobs (synced at
     bootstrap) and the custom-order cache (which content types have custom order on). That cache
     is stale-while-revalidate: once it is 10 s old, the next read still answers from it and
     refreshes it in the background. The list is in `shared/src/db/snapshot.ts`.
-- **Edition** (RFC D6): `STRAPI_TEST_EDITION=ce` (default) or `ee`, read by one module
+- **Edition**: `STRAPI_TEST_EDITION=ce` (default) or `ee`, read by one module
   (`shared/src/edition`) for every suite. `ee` needs `STRAPI_LICENSE`; without it, or when
   Strapi rejects the license and boots as CE, the run fails instead of testing CE. A CE run
   removes any license from the app env. See [Edition](#edition).
-- **One ui worker** for now: each worker will need its own app and database first.
 - **Windows** is not supported yet: stopping a server signals its process group.
 
 ## Postgres and MySQL
@@ -107,9 +116,28 @@ const server = await startServer(app, { port, database });
 await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Live' } }] });
 ```
 
-A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, entries and
-API tokens (content API and admin). The test plugin runs it in that order, so `seedApp` and
-`seed` behave the same. Examples: `api/tests/seed/` and `api/tests/scenarios/settings-spike`.
+A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, review
+workflows (EE), entries and API tokens (content API and admin). The test plugin runs it in that
+order, so `seedApp` and `seed` behave the same. A review workflow the instance has, by name (the
+`Default` one an EE app creates), gets the plan's content types; another name creates one with
+its stages. Media and entries can have a `ref`, a name unique in the plan, and
+entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's documentId):
+
+```ts
+await seed(server, {
+  media: [{ file: '/abs/path/ted.jpeg', ref: 'ted-photo' }],
+  entries: [
+    {
+      uid: 'api::author.author',
+      data: { name: 'Ted', profile: { $ref: 'ted-photo' } },
+      ref: 'ted',
+    },
+    { uid: 'api::article.article', data: { title: 'Hello', authors: [{ $ref: 'ted' }] } },
+  ],
+});
+```
+
+Examples: `api/tests/seed/` and `api/tests/scenarios/settings-spike`.
 
 ## Edition
 
@@ -119,9 +147,15 @@ never from env vars. A test that needs one the instance doesn't have **fails**, 
 - **ui (Playwright):** tag EE-only tests `@ee`; CE runs leave them out. EE runs replay the
   `@ee` and `@smoke` tests only. Declare requirements with
   `test.use({ requires: { ee: ['cms-content-releases'], future: ['someFlag'] } })`, and read
-  the instance with the `features` fixture.
+  the instance with the `features` fixture. When one is missing, a block with a `beforeAll`
+  fails its first test and Playwright reports the others as "did not run".
 - **api and cli (Vitest):** `describeEE()` and `describeIfFeature()` from
   `@strapi/tests-shared/vitest` run only in EE runs, and `describeIfFeature()` fails when the
   feature is missing. `requireFeatures(features, { future: [...] })` checks future flags.
 
 Set future flags with `scaffoldConfig(app, 'features', { future: { someFlag: true } })`.
+
+`STRAPI_TEST_EDITION` is for these suites only: until the cutover, `/tests` still reads
+`STRAPI_E2E_EDITION` and `STRAPI_DISABLE_EE`, and its CI actions `RUN_EE`. CI runs the suites in
+CE only for now; EE runs in CI, with a license, come later. Run EE locally with
+`STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`.

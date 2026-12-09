@@ -11,8 +11,8 @@ declare const documentId: string;
 declare const status: Modules.Documents.Params.PublicationStatus.Kind;
 
 /**
- * Draft and publish enabled: deleting the draft version alone always throws
- * (`Cannot delete a draft document`), and the `published` status is ignored
+ * Draft and publish enabled: deleting the draft version alone always throws a `ValidationError`,
+ * and the `published` status is ignored
  */
 documents('api::article.article').delete({ documentId });
 documents('api::article.article').delete({ documentId, status: 'published' });

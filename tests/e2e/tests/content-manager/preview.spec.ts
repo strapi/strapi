@@ -1,13 +1,20 @@
-import { test, expect, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { test, expect } from '../../../fixtures';
 import { loginWithApi } from '../../../utils/login';
 import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
 import {
   clickAndWait,
   describeOnCondition,
-  findAndClose,
   publishAndConfirmDraftRelations,
 } from '../../../utils/shared';
 import { resetFiles } from '../../../utils/file-reset';
+
+/*
+ * The other preview tests moved to tests-next/ui/tests/content-manager/preview.ui-test.ts. Advanced
+ * preview stays here until the EE runs of the ui suite have the `cms-advanced-preview` license
+ * feature: they check the license online, and its feature list doesn't have it. This job keeps the
+ * license offline, which gives the default features.
+ */
 
 const edition = process.env.STRAPI_DISABLE_EE === 'true' ? 'CE' : 'EE';
 
@@ -33,135 +40,6 @@ const openPreview = async (page: Page) => {
   }).toPass({ timeout: 30_000 });
   await page.waitForLoadState('networkidle');
 };
-
-test.describe('Preview', () => {
-  test.beforeEach(async ({ page }) => {
-    await resetDatabaseAndImportDataFromPath('with-admin', (cts) => cts, { coreStore: false });
-    await resetFiles();
-    await loginWithApi({ page });
-    await page.goto('/admin');
-    await page.waitForURL('/admin');
-  });
-
-  test('Preview button should appear for configured content types', async ({ page, context }) => {
-    // Open an edit view for a content type that has preview
-    await clickAndWait(page, page.getByRole('link', { name: 'Content Manager' }));
-    await clickAndWait(page, page.getByRole('link', { name: 'Article' }));
-    await clickAndWait(page, page.getByRole('gridcell', { name: /west ham post match/i }));
-
-    // Check that preview opens in its own page
-    await openPreview(page);
-    // Draft status is visible (second Draft text is the draft tab)
-    await expect(page.getByText(/^Draft$/).nth(0)).toBeVisible();
-    await expect(page.getByRole('heading', { name: /west ham post match/i })).toBeVisible();
-
-    // Copies the link of the page
-    const copyPreviewLink = page.getByRole('button', { name: /copy preview link/i });
-    await expect(copyPreviewLink).toBeVisible();
-    await copyPreviewLink.click();
-    await findAndClose(page, 'Copied preview link');
-
-    // Should go back to the edit view on close
-    await clickAndWait(page, page.getByRole('link', { name: /close preview/i }));
-    const titleInput = page.getByRole('textbox', { name: /title/i });
-    await expect(titleInput).toBeVisible();
-
-    // Preview link should be disabled when there are unsaved changes
-    await titleInput.fill('New title');
-    const previewLink = page.getByRole('link', { name: /open preview/i });
-    await expect(previewLink).toBeDisabled();
-    // Can't hover the link directly because of pointer-events:none, so hover the div parent
-    await previewLink.locator('..').hover();
-    await expect(
-      page.getByRole('tooltip', { name: /please save to open the preview/i })
-    ).toBeVisible();
-  });
-
-  test('Preview button should not appear for content types without preview config', async ({
-    page,
-  }) => {
-    // Open an edit view for a content type that does not have preview
-    await clickAndWait(page, page.getByRole('link', { name: 'Content Manager' }));
-    await clickAndWait(page, page.getByRole('link', { name: 'Product' }));
-    await clickAndWait(page, page.getByRole('gridcell', { name: /nike mens/i }));
-
-    await expect(page.getByRole('link', { name: /open preview/i })).not.toBeVisible();
-  });
-
-  test('Tabs for Draft and Publish should be visible for content type with D&P enabled', async ({
-    page,
-  }) => {
-    // Navigate to the Content Manager and open the edit view of a content type with D&P enabled
-    await clickAndWait(page, page.getByRole('link', { name: 'Content Manager' }));
-    await clickAndWait(page, page.getByRole('link', { name: 'Article' }));
-    await clickAndWait(page, page.getByRole('gridcell', { name: /west ham post match/i }));
-
-    // Check that preview opens in its own page
-    await openPreview(page);
-    // Draft status is visible (second Draft text is the draft tab)
-    await expect(page.getByText(/^Draft$/).nth(0)).toBeVisible();
-    await expect(page.getByRole('heading', { name: /west ham post match/i })).toBeVisible();
-
-    // Verify that Draft and Publish tabs are visible
-    await expect(page.getByRole('tab', { name: /^Draft$/ })).toBeVisible();
-    await expect(page.getByRole('tab', { name: /^Published$/ })).toBeVisible();
-
-    // Expect the preview tab to be disabled (since the document is in draft status)
-    await expect(page.getByText(/^Published$/)).toBeDisabled();
-  });
-
-  test('Iframe should be present and load the correct URL', async ({ page }) => {
-    // Open an edit view for a content type that has preview
-    await clickAndWait(page, page.getByRole('link', { name: 'Content Manager' }));
-    await clickAndWait(page, page.getByRole('link', { name: 'Article' }));
-    await clickAndWait(page, page.getByRole('gridcell', { name: /west ham post match/i }));
-
-    // Publish the document
-    await publishAndConfirmDraftRelations(page, page.getByRole('button', { name: /publish/i }));
-
-    // Check that preview opens in its own page
-    await openPreview(page);
-
-    // Check if the iframe is present
-    const iframe = page.getByTitle('Preview');
-    expect(iframe).not.toBeNull();
-
-    // Check if the iframe is loading the correct URL
-    await expect(iframe).toHaveAttribute('src', /\/preview\/api::article\.article\/.+\/en\/draft$/);
-
-    // Navigate to the published tab
-    await clickAndWait(page, page.getByRole('tab', { name: /^Published$/ }));
-
-    const updatedIframe = page.getByTitle('Preview');
-    await expect(updatedIframe).toHaveAttribute(
-      'src',
-      /\/preview\/api::article\.article\/.+\/en\/published$/
-    );
-  });
-
-  test('Publishing from preview with conditional fields should not trigger validation errors', async ({
-    page,
-  }) => {
-    // Navigate to an existing article
-    await clickAndWait(page, page.getByRole('link', { name: 'Content Manager' }));
-    await clickAndWait(page, page.getByRole('link', { name: 'Article' }));
-    await clickAndWait(page, page.getByRole('gridcell', { name: /west ham post match/i }));
-
-    // Open the preview page
-    await openPreview(page);
-
-    // Try to publish - should work without conditional field validation errors
-    const publishButton = page.getByRole('button', { name: /publish/i });
-    await expect(publishButton).toBeEnabled();
-    await publishAndConfirmDraftRelations(page, publishButton);
-
-    // Verify publication succeeded and no error notifications appeared
-    await expect(page.getByRole('status', { name: /published/i }).first()).toBeVisible();
-
-    // Check that no validation error toast appeared
-    await expect(page.getByText(/There are validation errors in your document/i)).not.toBeVisible();
-  });
-});
 
 // TODO: add license check in condition
 describeOnCondition(edition === 'EE')('Advanced Preview', () => {
