@@ -31,7 +31,7 @@ After the transaction handler is executed, the transaction is committed if all o
 
 `db.destroy()` waits up to 10 seconds for hooks that belong to that database, then closes the connection pool. Hooks still running at the deadline are left running. Another database in the same process does not wait for them.
 
-Knex resolves `commit()` even when the database rejects `COMMIT`. The rejection is on the transactor's `executionPromise`. `onCommit` still runs once in that case, and `strapi.db.transaction` still resolves. The savepoint path reads this error from `executionPromise` and the transactor's `query-error` event.
+Knex resolves `commit()` even when the database rejects `COMMIT`. The rejection is on the transactor's `executionPromise`. `transactionCtx.commit` waits for it, so `strapi.db.transaction` rejects with the database's error and the `onCommit` callbacks do not run. The `onRollback` callbacks do not run either, because the transactor is already complete. A deadlock raised by the `COMMIT` (MySQL errno 1213) therefore reaches the retry loop in `entity-manager`, which retries it like any other deadlock. The savepoint path reads this error from `executionPromise` and the transactor's `query-error` event.
 
 :::note
 Every `strapi.db.query` operation performed in a transaction block will implicitly use the transaction.

@@ -1,10 +1,11 @@
 import { expect, type Page } from '@playwright/test';
 
 import { accessToken } from '../../fixtures';
-import { EditViewPage } from '../../pages';
+import { ContentTypeBuilderPage, EditViewPage } from '../../pages';
 
 export const ARTICLE_UID = 'api::article.article';
 export const HOMEPAGE_UID = 'api::homepage.homepage';
+export const AUTHOR_UID = 'api::author.author';
 
 /**
  * Writes to the Content Manager admin API as the Super Admin, with its token: each write makes a
@@ -80,4 +81,19 @@ export const openHomepage = async (page: Page, locale: string, title: string) =>
     `/admin/content-manager/single-types/${HOMEPAGE_UID}?plugins[i18n][locale]=${locale}`
   );
   await new EditViewPage(page).waitFor(title);
+};
+
+/**
+ * Renames the `title` field of a content type to `titleRename` in the Content-Type Builder, and
+ * declines to keep its data: history then sees a field deleted and a new one (`Unknown fields`).
+ * The test needs `changesSchema`.
+ */
+export const renameTitleField = async (page: Page, contentType: string) => {
+  const builder = new ContentTypeBuilderPage(page);
+  await builder.open(contentType);
+  await builder.editField('title');
+  await builder.fieldDialog.name.fill('titleRename');
+  await builder.fieldDialog.finish();
+  await builder.save({ renames: 'discard' });
+  await expect(builder.field('titleRename')).toBeVisible();
 };
