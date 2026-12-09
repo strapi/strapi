@@ -1,5 +1,5 @@
 import { chunk } from 'lodash';
-import { contentTypes as contentTypesUtils, errors } from '@strapi/utils';
+import { async, contentTypes as contentTypesUtils, errors } from '@strapi/utils';
 
 import type { Core, Data, Schema, UID } from '@strapi/types';
 
@@ -7,9 +7,8 @@ import { FILE_MODEL_UID } from '../../constants';
 import { buildReferencesPage } from './build-references-page';
 import type { BuildReferencesPageOptions, ReferencingVersion } from './build-references-page';
 
-// Ids are bound as query parameters, so they are looked up in batches that stay well below the
-// bind parameter limit of every supported database
 const BATCH_SIZE = 500;
+const BATCH_CONCURRENCY = 2;
 
 /**
  * A row (entry or component instance) that references the asset, and how: `path` is the
@@ -34,8 +33,35 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
   }
 };
 
+/**
+ * Runs `fn` on each item, one item at a time. The callers query the database for each content
+ * type, schema or component, and `findInBatches` runs at most `BATCH_CONCURRENCY` queries inside
+ * each of them, so a request never holds more than `BATCH_CONCURRENCY` connections of the pool,
+ * however widely the asset is used.
+ */
+const oneAtATime = async <T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> =>
+  async.map(items, fn, { concurrency: 1 });
+
+/**
+ * Runs `find` on batches of `ids` and concatenates the results. Ids are bound as query parameters,
+ * so each batch stays well below the bind parameter limit of every supported database.
+ */
+const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => Promise<R[]>) => {
+  const results: R[][] = await async.map(chunk(ids, BATCH_SIZE), find, {
+    concurrency: BATCH_CONCURRENCY,
+  });
+
+  return results.flat();
+};
+
+// Main fields are scalar attributes, which the database layer returns as strings, numbers or
+// booleans
 const toTitle = (value: unknown) =>
-  value === null || value === undefined || value === '' ? null : String(value);
+  (typeof value === 'string' && value !== '') ||
+  typeof value === 'number' ||
+  typeof value === 'boolean'
+    ? String(value)
+    : null;
 
 const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
   const isRequiredMedia = (uid: UID.Schema, field: string) => {
@@ -62,35 +88,32 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const typeColumn = morphColumn.typeColumn.name;
     const fieldColumn = strapi.db.metadata.identifiers.FIELD_COLUMN;
 
-    const owners: Owner[] = [];
+    const rows = await findInBatches(
+      [...new Set(fileIds)],
+      async (batch): Promise<Record<string, any>[]> =>
+        strapi.db
+          .getConnection(tableName)
+          .select(idColumn, typeColumn, fieldColumn)
+          .whereIn(joinColumn.name, batch)
+    );
 
-    for (const batch of chunk([...new Set(fileIds)], BATCH_SIZE)) {
-      const rows = await strapi.db
-        .getConnection(tableName)
-        .select(idColumn, typeColumn, fieldColumn)
-        .whereIn(joinColumn.name, batch);
-
-      for (const row of rows) {
-        // A morph type column holds any model uid, so it is only trusted once the model exists
+    // A morph type column holds any model uid, so it is only trusted once the model exists
+    return rows
+      .filter(
+        (row) =>
+          strapi.contentTypes[row[typeColumn] as UID.ContentType] ||
+          strapi.components[row[typeColumn] as UID.Component]
+      )
+      .map((row) => {
         const uid = row[typeColumn] as UID.Schema;
 
-        if (
-          !strapi.contentTypes[uid as UID.ContentType] &&
-          !strapi.components[uid as UID.Component]
-        ) {
-          continue;
-        }
-
-        owners.push({
+        return {
           uid,
           id: row[idColumn],
           path: row[fieldColumn],
           requiredField: isRequiredMedia(uid, row[fieldColumn]),
-        });
-      }
-    }
-
-    return owners;
+        };
+      });
   };
 
   /**
@@ -106,100 +129,107 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       { name: 'component_type', compressible: false },
     ]);
 
-    const parents = new Map<string, { uid: UID.Schema; id: Data.ID; field: string }>();
     const candidates: (Schema.ContentType | Schema.Component)[] = [
       ...Object.values(strapi.contentTypes),
       ...Object.values(strapi.components),
     ];
 
-    for (const parent of candidates) {
-      const fields = Object.entries(parent.attributes)
-        .filter(
-          ([, attribute]) =>
-            (attribute.type === 'component' && attribute.component === componentUid) ||
-            (attribute.type === 'dynamiczone' && attribute.components.includes(componentUid))
-        )
-        .map(([name]) => name);
+    const embeddingSchemas = candidates
+      .map((parent) => ({
+        parent,
+        fields: Object.entries(parent.attributes)
+          .filter(
+            ([, attribute]) =>
+              (attribute.type === 'component' && attribute.component === componentUid) ||
+              (attribute.type === 'dynamiczone' && attribute.components.includes(componentUid))
+          )
+          .map(([name]) => name),
+      }))
+      .filter(({ fields }) => fields.length > 0);
 
-      if (fields.length === 0) continue;
+    const parents = new Map<string, { uid: UID.Schema; id: Data.ID; field: string }>();
 
+    await oneAtATime(embeddingSchemas, async ({ parent, fields }) => {
       // Component and dynamic zone attributes of a schema share the same join table
       const joinTable = (strapi.db.metadata.get(parent.uid).attributes[fields[0]] as any).joinTable;
       const entityColumn = joinTable.joinColumn.name;
       const componentColumn =
         joinTable.inverseJoinColumn?.name ?? joinTable.morphColumn.idColumn.name;
 
+      // An instance has a single parent, so the ids found in a previous schema are not looked up
+      // again, and a schema is not queried at all once every parent is found
       const pendingIds = componentIds.filter((id) => !parents.has(String(id)));
 
-      for (const batch of chunk(pendingIds, BATCH_SIZE)) {
-        const rows = await strapi.db
+      const rows = await findInBatches(pendingIds, async (batch): Promise<Record<string, any>[]> =>
+        strapi.db
           .getConnection(joinTable.name)
           .select(entityColumn, componentColumn, identifiers.FIELD_COLUMN)
           .where(typeColumn, componentUid)
           .whereIn(identifiers.FIELD_COLUMN, fields)
-          .whereIn(componentColumn, batch);
+          .whereIn(componentColumn, batch)
+      );
 
-        for (const row of rows) {
-          parents.set(String(row[componentColumn]), {
-            uid: parent.uid,
-            id: row[entityColumn],
-            field: row[identifiers.FIELD_COLUMN],
-          });
-        }
+      for (const row of rows) {
+        parents.set(String(row[componentColumn]), {
+          uid: parent.uid,
+          id: row[entityColumn],
+          field: row[identifiers.FIELD_COLUMN],
+        });
       }
-    }
+    });
 
     return parents;
   };
 
+  /** Replaces the given instances of a component by their parent, extending their path */
+  const liftToParents = async (componentUid: UID.Component, instances: Owner[]) => {
+    const parents = await findComponentParents(componentUid, [
+      ...new Set(instances.map((owner) => owner.id)),
+    ]);
+
+    return instances.flatMap((owner): Owner[] => {
+      const parent = parents.get(String(owner.id));
+
+      if (!parent) return [];
+
+      // Field permissions treat a dynamic zone as a whole, but go down into components
+      const isDynamicZone =
+        strapi.getModel(parent.uid)?.attributes[parent.field]?.type === 'dynamiczone';
+
+      return [
+        {
+          uid: parent.uid,
+          id: parent.id,
+          path: isDynamicZone ? parent.field : `${parent.field}.${owner.path}`,
+          requiredField: owner.requiredField,
+        },
+      ];
+    });
+  };
+
   /**
-   * Replaces each component instance by the entry that owns it, one nesting level at a time, so
+   * Replaces each component instance by the entry that owns it, one nesting level per call, so
    * the number of queries depends on the depth of the schemas, not on the number of references.
    */
-  const resolveEntryOwners = async (owners: Owner[]) => {
+  const resolveEntryOwners = async (owners: Owner[]): Promise<Owner[]> => {
     const entries: Owner[] = [];
-    let pending = owners;
+    const components = new Map<UID.Component, Owner[]>();
 
-    while (pending.length > 0) {
-      const components = new Map<UID.Component, Owner[]>();
-
-      for (const owner of pending) {
-        if (strapi.components[owner.uid as UID.Component]) {
-          addTo(components, owner.uid as UID.Component, owner);
-        } else {
-          entries.push(owner);
-        }
+    for (const owner of owners) {
+      if (strapi.components[owner.uid as UID.Component]) {
+        addTo(components, owner.uid as UID.Component, owner);
+      } else {
+        entries.push(owner);
       }
-
-      const lifted: Owner[] = [];
-
-      for (const [uid, instances] of components) {
-        const parents = await findComponentParents(uid, [
-          ...new Set(instances.map((owner) => owner.id)),
-        ]);
-
-        for (const owner of instances) {
-          const parent = parents.get(String(owner.id));
-
-          if (parent) {
-            // Field permissions treat a dynamic zone as a whole, but go down into components
-            const isDynamicZone =
-              strapi.getModel(parent.uid)?.attributes[parent.field]?.type === 'dynamiczone';
-
-            lifted.push({
-              uid: parent.uid,
-              id: parent.id,
-              path: isDynamicZone ? parent.field : `${parent.field}.${owner.path}`,
-              requiredField: owner.requiredField,
-            });
-          }
-        }
-      }
-
-      pending = lifted;
     }
 
-    return entries;
+    if (components.size === 0) return entries;
+
+    const lifted = await oneAtATime([...components], ([uid, instances]) =>
+      liftToParents(uid, instances)
+    );
+
+    return [...entries, ...(await resolveEntryOwners(lifted.flat()))];
   };
 
   const findEntryVersions = async (
@@ -237,13 +267,9 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       ]),
     ];
 
-    const rows: any[] = [];
-
-    for (const batch of chunk([...fieldsByEntry.keys()], BATCH_SIZE)) {
-      rows.push(
-        ...(await strapi.db.query(uid).findMany({ select, where: { id: { $in: batch } } }))
-      );
-    }
+    const rows: any[] = await findInBatches([...fieldsByEntry.keys()], (batch) =>
+      strapi.db.query(uid).findMany({ select, where: { id: { $in: batch } } })
+    );
 
     const isPublished = (row: any) => !hasDraftAndPublish || row.publishedAt !== null;
     const localeKey = (documentId: Data.DocumentID, locale: string | null) =>
@@ -251,21 +277,18 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     // A draft is `modified` rather than `draft` when its locale has a published version, even one
     // that does not reference the asset
-    const publishedLocales = new Set<string>();
     const draftDocumentIds = [
       ...new Set(rows.filter((row) => !isPublished(row)).map((row) => row.documentId)),
     ];
-
-    for (const batch of chunk(draftDocumentIds, BATCH_SIZE)) {
-      const publishedRows = await strapi.db.query(uid).findMany({
+    const publishedRows = await findInBatches(draftDocumentIds, (batch) =>
+      strapi.db.query(uid).findMany({
         select: ['documentId', ...(isLocalized ? ['locale'] : [])],
         where: { documentId: { $in: batch }, publishedAt: { $notNull: true } },
-      });
-
-      for (const row of publishedRows) {
-        publishedLocales.add(localeKey(row.documentId, isLocalized ? row.locale : null));
-      }
-    }
+      })
+    );
+    const publishedLocales = new Set(
+      publishedRows.map((row) => localeKey(row.documentId, isLocalized ? row.locale : null))
+    );
 
     return rows.map((row) => {
       const locale = isLocalized ? row.locale : null;
@@ -334,16 +357,13 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     }
 
     const { where } = strapi.get('query-params').transform(uid, { filters });
-    const readableIds = new Set<string>();
-
-    for (const batch of chunk([...new Set(versions.map((version) => version.id))], BATCH_SIZE)) {
-      const rows = await strapi.db.query(uid).findMany({
+    const rows = await findInBatches([...new Set(versions.map((version) => version.id))], (batch) =>
+      strapi.db.query(uid).findMany({
         select: ['id'],
         where: { $and: [{ id: { $in: batch } }, where] },
-      });
-
-      rows.forEach((row) => readableIds.add(String(row.id)));
-    }
+      })
+    );
+    const readableIds = new Set(rows.map((row) => String(row.id)));
 
     return { readableIds, canReadTitle, canReadField };
   };
@@ -362,13 +382,11 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       addTo(ownersByContentType, owner.uid as UID.ContentType, owner);
     }
 
-    const versions: ReferencingVersion[] = [];
+    const versions = await oneAtATime([...ownersByContentType], ([uid, contentTypeOwners]) =>
+      findEntryVersions(uid, contentTypeOwners)
+    );
 
-    for (const [uid, contentTypeOwners] of ownersByContentType) {
-      versions.push(...(await findEntryVersions(uid, contentTypeOwners)));
-    }
-
-    return versions;
+    return versions.flat();
   };
 
   return {
@@ -383,10 +401,8 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       fileIds: Data.ID[],
       { userAbility, ...options }: FindReferencesPageOptions
     ) {
-      const [versions, defaultLocale] = await Promise.all([
-        findReferencingVersions(fileIds),
-        strapi.localization.getDefaultLocale(),
-      ]);
+      const versions = await findReferencingVersions(fileIds);
+      const defaultLocale = await strapi.localization.getDefaultLocale();
 
       const versionsByContentType = new Map<UID.ContentType, ReferencingVersion[]>();
 
@@ -397,13 +413,15 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       const readable = new Set<ReferencingVersion>();
       const pageVersions: ReferencingVersion[] = [];
 
-      for (const [uid, contentTypeVersions] of versionsByContentType) {
-        const { readableIds, canReadTitle, canReadField } = await findReadAccess(
-          uid,
+      const accesses = await oneAtATime(
+        [...versionsByContentType],
+        async ([uid, contentTypeVersions]) => ({
           contentTypeVersions,
-          userAbility
-        );
+          ...(await findReadAccess(uid, contentTypeVersions, userAbility)),
+        })
+      );
 
+      for (const { contentTypeVersions, readableIds, canReadTitle, canReadField } of accesses) {
         for (const version of contentTypeVersions) {
           // A reference through a field the user cannot read is left out, as the Content
           // Manager hides that field
