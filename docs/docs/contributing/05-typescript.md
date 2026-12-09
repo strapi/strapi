@@ -117,6 +117,108 @@ The packages of this monorepo declare their contracts by hand (`*Contract` types
 these declared contracts first. A plugin author publishes contracts the same way: read
 [Declaring a package's contracts](#declaring-a-packages-contracts).
 
+Routes are the exception to `unknown`. With strict types, typed route configs
+(`factories.createCoreRouter`, `Core.RouterInputFor`, `Core.RouteConfigFor`) accept registered
+policy and middleware names only, so they reject a name of a plugin without contracts, such as
+`plugin::reviews.has-header`, although the runtime resolves it. This is intended: the types cannot
+tell an undeclared plugin from a typo, such as `plugin::content-manger.hasPermissions`, which fails
+only at startup. Declare the names instead, then routes accept them and check their config.
+
+A local plugin declares its policies and middlewares in `PackagePolicies` and `PackageMiddlewares`,
+in `server/src/types/`, and re-exports that module from its server entry, as a published plugin
+does ([Declaring a package's contracts](#declaring-a-packages-contracts)). Without the re-export,
+the names stay rejected and type generation does not warn.
+
+```ts
+// src/plugins/reviews/server/src/types/index.ts
+import type hasHeader from '../policies/has-header';
+import type isModerator from '../policies/is-moderator';
+import type rateLimit from '../middlewares/rate-limit';
+
+declare global {
+  namespace Strapi {
+    namespace Registries {
+      interface PackagePolicies {
+        // A handler function: the config is its second parameter.
+        'plugin::reviews.has-header': Parameters<typeof hasHeader>[1];
+        // A `{ name, validator, handler }` policy: read the config from its handler.
+        'plugin::reviews.is-moderator': Parameters<typeof isModerator.handler>[1];
+        // A handler without a config parameter: write `undefined`.
+        'plugin::reviews.is-open': undefined;
+      }
+      interface PackageMiddlewares {
+        // A middleware factory: the config is its first parameter.
+        'plugin::reviews.rate-limit': Parameters<typeof rateLimit>[0];
+      }
+    }
+  }
+}
+
+export {};
+```
+
+```ts
+// src/plugins/reviews/server/src/index.ts
+export type * from './types';
+```
+
+- The application template excludes `src/plugins/**` from its program. The declaration reaches the
+  application through `types/generated/plugins.d.ts`, which imports the built server declaration
+  of each enabled plugin, local ones included (`dist/server/…/index.d.ts`). Generate types once
+  after the first plugin build. After that, a plugin build (or `strapi-plugin watch`) is enough:
+  `plugins.d.ts` already imports the entry.
+- A JavaScript plugin emits no declaration. It declares the names in a hand-written
+  `strapi-server.d.ts` at its root, or in the file that `exports['./strapi-server'].types` names, as
+  `@strapi/plugin-users-permissions` does (`types/strapi-server.d.ts`).
+- The application program does not check the plugin's own router, and the plugin's program has
+  strict types off. To check its route configs, relative policy names included, the plugin turns
+  strict types on in its program with `server/src/registries.ts`
+  (`import type {} from '@strapi/strapi/strict-types';`), and types its router with
+  `satisfies Core.RouterInputFor<Controllers, 'plugin::reviews'>`. That program sees the plugin's
+  contracts and the bundled ones, not the application's. A published plugin excludes the file from
+  `tsconfig.build.json` ([Strict mode in the monorepo](#strict-mode-in-the-monorepo)).
+
+The application declares a name in `AppPolicies` and `AppMiddlewares` when the plugin cannot: a name
+it adds to a plugin through `src/extensions`, a third-party plugin that publishes no contracts, or a
+local plugin that is not built yet. Type generation writes `types/generated/policies.ts` and
+`middlewares.ts` from `src/policies`, `src/middlewares` and `src/api` only, and the interfaces
+merge. Write the declaration in a `.ts` file of the application program, with `export {}`, and type
+the config inline:
+
+```ts
+// types/plugin-contracts.ts
+declare global {
+  namespace Strapi {
+    namespace Registries {
+      interface AppPolicies {
+        'plugin::ratings.is-rater': { public?: boolean };
+      }
+      interface AppMiddlewares {
+        'plugin::ratings.audit': { level?: 'info' | 'warn' };
+      }
+    }
+  }
+}
+
+export {};
+```
+
+- Do not use a `.d.ts` file: the template sets `skipLibCheck`, which hides its errors. Without
+  `export {}`, `declare global` fails (TS2669) and the declaration is dropped, so the names stay
+  rejected. An import that does not resolve makes the config `any`, so any config compiles.
+- Do not import a plugin's source to type the config: the import adds the plugin's source to the
+  application program, which then compiles it.
+- An application entry replaces the plugin's entry for the same name. When the plugin publishes
+  its own contract, remove the application entry.
+- The declaration types the names only. The runtime still needs the plugin built.
+
+A route config rejects every name the registries do not hold, so declare every policy and
+middleware that a route names. Declaring them changes no other lookup: the services, controllers
+and config of the plugin stay `unknown` until it declares them. The consumer test of
+`tests/types/registries/fixtures/local-plugin-contracts.ts` covers the accepted names, the config
+checks, the typos in the plugin part and in the name part, and the path through `plugins.d.ts`
+with a built local plugin (`fixtures/local-plugin/`).
+
 A plugin's `provider` (`strapi.plugin(name).provider`) is the exception: it has its own registry.
 Without a registered provider type it is `unknown`, as every member the plugin object does not
 declare. Read [Plugin providers](#plugin-providers).
@@ -752,8 +854,10 @@ names. A package that registers policies or middlewares registers all of them.
 
 With strict types, `factories.createCoreRouter(uid, { config })` checks the config of each core
 route as `Core.RouteConfigFor` does. Relative policy names resolve in the router's API or plugin,
-e.g. `api::article` for `api::article.article`. Without strict types, the core router config keeps
-its unchecked type.
+e.g. `api::article` for `api::article.article`. It rejects the names of a plugin without contracts,
+such as a local plugin in `src/plugins`, until the plugin or the application declares them: read
+[Plugins without contracts](#plugins-without-contracts). Without strict types, the core router
+config keeps its unchecked type.
 
 - A route references a policy or middleware by name alone only when its config is optional. Runtime
   passes `{}` when the config is omitted, so a config whose fields are all optional counts as
