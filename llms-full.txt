@@ -3893,7 +3893,7 @@ Set `API_TEST_PROFILE` to a file path to get one JSON line per timed step (each 
 
 [CONTRIBUTING.md](https://github.com/strapi/strapi/blob/develop/CONTRIBUTING.md) describes how to generate the app for each database and how to run the suite for the Enterprise Edition with `STRAPI_LICENSE`.
 
-The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/database`, `core/review-workflows`, `core/content-releases`, `core/mcp`, `core/data-transfer`, `plugins/content-releases`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
+The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/database`, `core/review-workflows`, `core/content-releases`, `core/mcp`, `core/data-transfer`, `core/strapi`, `plugins/content-releases`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
 
 ```bash
 yarn workspace @strapi/tests-api test                                   # SQLite, CE
@@ -12462,7 +12462,7 @@ On update, `updateRelations` writes the same morph columns. An array, a `{ set: 
 
 **Plugins** — GraphQL helpers: `packages/plugins/graphql/server/src/services/content-api/register-functions/polymorphic.ts` and related type builders.
 
-**Tests** — Media connect / disconnect deltas and `singleRow`: `tests/api/core/content-manager/media/media-delta-payloads.test.api.js`. REST and broader relation behavior: `tests/api/core/strapi/api/relations.test.api.ts`, `tests/api/core/strapi/api/populate/`. Document service flows with morph relations: `tests/api/core/strapi/document-service/relations/polymorphic.test.api.ts`. Unit coverage includes database populate (`query/helpers/populate` tests) and document-service populate / relation utilities where relevant.
+**Tests** — Media connect / disconnect deltas and `singleRow`: `tests/api/core/content-manager/media/media-delta-payloads.test.api.js`. REST and broader relation behavior: `tests-next/api/tests/core/strapi/api/relations.api-test.ts`, `tests-next/api/tests/core/strapi/api/populate/`. Document service flows with morph relations: `tests-next/api/tests/core/strapi/document-service/relations/polymorphic.api-test.ts`. Unit coverage includes database populate (`query/helpers/populate` tests) and document-service populate / relation utilities where relevant.
 
 ---
 
