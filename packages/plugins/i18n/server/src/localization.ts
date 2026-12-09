@@ -5,7 +5,13 @@ import type { LocaleService } from './services/locales';
 /** Adapts i18n services to core's capability without resolving them before registration finishes. */
 export const createLocalizationProvider = (strapi: Core.Strapi): Modules.Localization.Provider => {
   const getContentTypesService = () =>
-    strapi.plugin('i18n').service<ReturnType<ContentTypesService>>('content-types');
+    strapi
+      .plugin('i18n')
+      .service<
+        Core.IsStrict extends true
+          ? Core.ServiceFor<'plugin::i18n.content-types'>
+          : ReturnType<ContentTypesService>
+      >('content-types');
   const getLocalesService = () =>
     strapi.plugin('i18n').service<ReturnType<LocaleService>>('locales');
 
