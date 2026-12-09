@@ -10,7 +10,9 @@ import {
   generateApp,
   queryDb,
   resetDatabase,
+  runInServer,
   scaffoldContentType,
+  scaffoldServerScript,
   seed,
   seedApp,
   startServer,
@@ -74,6 +76,9 @@ beforeAll(async () => {
       mentor: { type: 'relation', relation: 'oneToOne', target: 'api::author.author' },
     },
   });
+
+  // Captures the events the review-workflows service emits.
+  scaffoldServerScript(app, path.join(__dirname, 'server/workflow-events.js'));
 
   image = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seed-media-')), 'pixel.png');
   fs.writeFileSync(image, PNG);
@@ -405,6 +410,50 @@ describeIfFeature(
       await expect(seed(server, { reviewWorkflows: [{ name: 'Default' }] })).rejects.toThrow(
         'Workflow "Default" exists: give its content types'
       );
+    });
+
+    test('fails on a stage color that is not hex, as the admin does', async () => {
+      await expect(
+        seed(server, {
+          reviewWorkflows: [{ name: 'Colors', stages: [{ name: 'Blue', color: 'Blue' }] }],
+        })
+      ).rejects.toThrow('Workflow "Colors": stage "Blue" has color "Blue", not a hex color');
+      const workflows = await queryDb<unknown[]>(
+        server,
+        'plugin::review-workflows.workflow',
+        'findMany',
+        { where: { name: 'Colors' } }
+      );
+      expect(workflows).toEqual([]);
+    });
+
+    // The service reports what an update changes by comparing the workflow it is given with the
+    // updated one: both need their stage permissions, or it reports changes that didn't happen.
+    test('changing the content types of a workflow with stage permissions reports no stage change', async () => {
+      const {
+        reviewWorkflows: [gated],
+      } = await seed(server, {
+        reviewWorkflows: [{ name: 'Gated', stages: [{ name: 'Open' }, { name: 'Closed' }] }],
+      });
+      const permission = await queryDb<{ id: number }>(server, 'admin::permission', 'create', {
+        data: {
+          action: 'admin::review-workflows.stage.transition',
+          actionParameters: { from: gated.stages[0].id },
+          role: seeded.adminRoles[0].id,
+          conditions: [],
+        },
+      });
+      await queryDb(server, 'plugin::review-workflows.workflow-stage', 'update', {
+        where: { id: gated.stages[0].id },
+        data: { permissions: [permission.id] },
+      });
+
+      await seed(server, { reviewWorkflows: [{ name: 'Gated', contentTypes: [AUTHOR] }] });
+
+      const changes = await runInServer<object[]>(server, 'workflow-events', 'workflowChanges', {
+        workflowId: gated.id,
+      });
+      expect(changes.map((change) => Object.keys(change))).toEqual([['contentTypes']]);
     });
   }
 );

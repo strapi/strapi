@@ -238,6 +238,8 @@ const seedApiTokens = async (strapi, tokens, result) => {
  */
 /** The relation the review-workflows plugin adds to every content type it can assign. */
 const STAGE_ATTRIBUTE = 'strapi_stage';
+/** The stage colors the admin controller accepts (review-workflows `validation`). */
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}){1,2}$/i;
 
 const seedReviewWorkflows = async (strapi, workflows, result) => {
   if (!strapi.ee?.features?.isEnabled('review-workflows')) {
@@ -256,7 +258,9 @@ const seedReviewWorkflows = async (strapi, workflows, result) => {
         throw fail(`Workflow "${name}": content type "${uid}" has no review workflow stage.`);
       }
     }
-    const [existing] = await service.find({ filters: { name }, populate: ['stages'] });
+    // No populate: the service's default one (stages with their permissions) is the one
+    // `update` compares with, to report what changed.
+    const [existing] = await service.find({ filters: { name } });
     let workflow;
     if (existing) {
       if (stages || stageRequiredToPublish) {
@@ -265,13 +269,17 @@ const seedReviewWorkflows = async (strapi, workflows, result) => {
       if (!contentTypes) {
         throw fail(`Workflow "${name}" exists: give its content types ([] to unassign them all).`);
       }
-      workflow = await service.update(
-        await service.findById(existing.id, { populate: ['stages', 'stageRequiredToPublish'] }),
-        { data: { contentTypes } }
-      );
+      workflow = await service.update(existing, { data: { contentTypes } });
     } else {
       if (!stages?.length) {
         throw fail(`Workflow "${name}" doesn't exist: give its stages to create it.`);
+      }
+      // The service doesn't check the colors (the admin controller does), so check them here.
+      const badColor = stages.find((stage) => stage.color != null && !HEX_COLOR.test(stage.color));
+      if (badColor) {
+        throw fail(
+          `Workflow "${name}": stage "${badColor.name}" has color "${badColor.color}", not a hex color like #4945FF.`
+        );
       }
       workflow = await service.create({
         data: {
