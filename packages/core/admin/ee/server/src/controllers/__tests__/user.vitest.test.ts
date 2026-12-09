@@ -1,6 +1,35 @@
 import { describe, test, expect, vi } from 'vitest';
+import type { Context } from 'koa';
+
 import formExtensionsService from '../../../../../server/src/services/form-extensions';
 import userController from '../user';
+
+/**
+ * EE user controller: with a licensed seat count, creating a user or activating an inactive one is
+ * refused once the active users fill every seat.
+ */
+
+const setup = ({ seats, activeUsers }: { seats: number | null; activeUsers: number }) => {
+  const userService = {
+    getCurrentActiveUserCount: vi.fn(async () => activeUsers),
+    exists: vi.fn(async () => true),
+    findOne: vi.fn(async (id: number) => ({ id, isActive: false })),
+    updateById: vi.fn(async (id: number, data: object) => ({ id, ...data, password: 'hash' })),
+    sanitizeUser: vi.fn(({ password: _, ...user }: { password?: string }) => user),
+    create: vi.fn(),
+  };
+
+  global.strapi = {
+    EE: true,
+    ee: { seats, features: { isEnabled: () => false } },
+    admin: { services: { user: userService } },
+  } as any;
+
+  return { userService };
+};
+
+const createCtx = ({ params = {}, body = {} }: { params?: object; body?: object }) =>
+  ({ params, state: {}, request: { body }, notFound: vi.fn() }) as unknown as Context;
 
 describe('EE user controller', () => {
   describe('create', () => {
@@ -244,6 +273,26 @@ describe('EE user controller', () => {
         'Your license user limit is reached. You cannot activate this user.'
       );
       expect(updateById).not.toHaveBeenCalled();
+    });
+
+    test('activates an inactive user while a seat is available', async () => {
+      const { userService } = setup({ seats: 2, activeUsers: 1 });
+      const ctx = createCtx({ params: { id: '3' }, body: { isActive: true } });
+
+      await userController.update(ctx);
+
+      expect(userService.findOne).toHaveBeenCalledWith(3, null);
+      expect(userService.updateById).toHaveBeenCalledWith(3, { isActive: true });
+      expect(ctx.body).toEqual({ data: { id: 3, isActive: true } });
+    });
+
+    test('activates an inactive user without a licensed seat count', async () => {
+      const { userService } = setup({ seats: null, activeUsers: 10 });
+
+      await userController.update(createCtx({ params: { id: '3' }, body: { isActive: true } }));
+
+      expect(userService.getCurrentActiveUserCount).not.toHaveBeenCalled();
+      expect(userService.updateById).toHaveBeenCalled();
     });
   });
 });
