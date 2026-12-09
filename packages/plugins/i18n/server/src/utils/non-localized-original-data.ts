@@ -2,6 +2,8 @@ type OriginalNonLocalizedLookupInput = {
   documentId?: string;
   locale?: unknown;
   action: string;
+  /** Requested status: `update` publishes in the same call when it is `published` */
+  status?: unknown;
   hasDraftAndPublish: boolean;
   // The locales service reads the default from the core store, which is untyped.
   defaultLocale?: unknown;
@@ -19,6 +21,7 @@ const getOriginalNonLocalizedLookup = ({
   documentId,
   locale,
   action,
+  status,
   hasDraftAndPublish,
   defaultLocale,
 }: OriginalNonLocalizedLookupInput) => {
@@ -39,7 +42,9 @@ const getOriginalNonLocalizedLookup = ({
   }
 
   if (hasDraftAndPublish) {
-    where.publishedAt = action === 'publish' ? { $ne: null } : { $null: true };
+    const writesPublished = action === 'publish' || (action === 'update' && status === 'published');
+
+    where.publishedAt = writesPublished ? { $ne: null } : { $null: true };
   }
 
   return where;

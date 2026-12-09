@@ -372,6 +372,23 @@ describe('AssetPickerDialog', () => {
     const confirmButton = () => screen.getByRole('button', { name: 'Confirm' });
     const checkboxFor = (name: string) => screen.getByRole('checkbox', { name: `Select ${name}` });
 
+    it('picks a read-only asset with its checkbox, like any other', async () => {
+      server.use(
+        http.get('*/upload/files', () =>
+          HttpResponse.json({
+            results: [{ ...createAsset(1, 'hero.png'), readOnly: true }],
+            pagination: { page: 1, pageSize: 20, pageCount: 1, total: 1 },
+          })
+        )
+      );
+      renderDialog({ multiple: true });
+
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Select hero.png' }));
+
+      expect(checkboxFor('hero.png')).toBeChecked();
+      expect(within(selectedTab()).getByText('1')).toBeInTheDocument();
+    });
+
     it('picks an asset on click, counts it and confirms it', async () => {
       const onConfirm = jest.fn();
       renderDialog({ multiple: true, onConfirm });

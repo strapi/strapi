@@ -246,8 +246,12 @@ const transactionCtx = {
       store.trx = null;
     }
 
-    // Commit transaction
+    // Commit transaction. Knex resolves `commit()` once COMMIT is sent: when the database
+    // rejects it (e.g. a Galera certification failure, or a deferred constraint on Postgres),
+    // only `executionPromise` rejects. Wait for it, so a lost write is not reported as committed
+    // and the commit hooks do not run.
     await trx.commit();
+    await trx.executionPromise;
 
     scheduleCallbacks(store?.commitCallbacks, {
       report: reportCommitHookError ?? (() => undefined),
