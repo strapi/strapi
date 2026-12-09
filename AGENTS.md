@@ -19,8 +19,9 @@ docs/                # Contributor docs site (contributor.strapi.io); package do
 tests/               # Legacy test infrastructure: the API runner scripts, removed at cutover; no tests left
 tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
                      #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
-                     #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
-                     #   migration/ (@strapi/tests-migration, v4 → v5 upgrade of examples/complex, CI migration_v5)
+                     #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts),
+                     #   migration/ (@strapi/tests-migration, v4 → v5 upgrade of examples/complex, CI migration_v5),
+                     #   types/ (@strapi/tests-types, node:test type checks of the published types)
 ```
 
 The following are the most important packages (not exhaustive — run `yarn workspaces list` for the full set):
@@ -195,6 +196,8 @@ All tests must pass before merging. Run at minimum:
 yarn test:unit && yarn test:front && yarn test:ts && yarn lint && yarn prettier:check
 ```
 
+After a type change, also run `yarn build && yarn test:types:strict-off --build-base`: `yarn test:ts` does not check strict-off parity with the merge base.
+
 E2E (`yarn nx run @strapi/tests-e2e:test`) is slow; CI runs it (`tests_next_ui`) on every PR that changes packages, tests or CI files.
 
 **When to add or update tests:** Always for bug fixes (reproduce the bug first). For features, add tests when they cover meaningful behaviour — not just to hit coverage numbers. When changing existing behaviour, update the affected tests to match.
@@ -229,7 +232,11 @@ Use `yarn commit` for an interactive prompt. Run `yarn version:check` if you've 
 - Never use `any` when a proper type exists or can be reasonably defined. Prefer `unknown` otherwise.
 - Type entity identifiers with `Data.ID` (numeric/db `id`) and `Data.DocumentID` (`documentId`) from `import type { Data } from '@strapi/types'` — never raw `string`, `number` or `string | number`. A value that can be either is `Data.ID | Data.DocumentID`. They may become branded types later, so raw primitives would break.
 - Type schema uids with `UID.ContentType` (content types), `UID.Component` (components) and `UID.Schema` (either) from `import type { UID } from '@strapi/types'`; use `UID.CollectionType` / `UID.SingleType` only when the kind matters — never raw `string`, except in the packages `@strapi/types` itself depends on (`@strapi/utils`, `@strapi/database`, `@strapi/logger`, `@strapi/permissions`; see its `package.json`), which can't import it without a cycle. Uids that may not be registered yet (e.g. in the Content-Type Builder) are `Internal.UID.*`.
-- Give uids and ids their type where the value comes from — annotate params, fields and test fixtures (`const uid: UID.ContentType = 'api::article.article'`) — instead of casting with `as UID.*` / `as Data.ID`. For request params, annotate the destructure at the controller boundary (`const { model }: { model: UID.ContentType } = ctx.params`) rather than casting; the annotation is not a runtime check, so still resolve the uid and fail when it is unknown (as `packages/core/content-manager/server/src/middlewares/routing.ts` does with a 404). Cast only other values from outside the type system: request bodies, DB rows (morph `type` columns, lifecycle `event.model.uid`), stored JSON, and callbacks typed as `string` in the packages above. Existing casts in the codebase are not a precedent.
+- Give uids and ids their type where the value comes from — annotate params, fields and test fixtures (`const uid: UID.ContentType = 'api::article.article'`) — instead of casting with `as UID.*` / `as Data.ID`. In tests, type each fixture, mock argument and expected response with the contract it stands for (annotation or `satisfies`): an untyped `{ uid: 'api::article.article' }` widens `uid` to `string`. For request params, annotate the destructure at the controller boundary (`const { model }: { model: UID.ContentType } = ctx.params`) rather than casting; the annotation is not a runtime check, so still resolve the uid and fail when it is unknown (as `packages/core/content-manager/server/src/middlewares/routing.ts` does with a 404). Cast only other values from outside the type system: request bodies, DB rows (morph `type` columns, lifecycle `event.model.uid`), stored JSON, and callbacks typed as `string` in the packages above. Existing casts in the codebase are not a precedent.
+- Strict types: server packages type-check their sources with strict types on (`yarn test:ts`) and emit their published declarations with strict types off (`yarn build`), so code must compile in both programs. Without strict types, the types of `@strapi/strapi` and `@strapi/types` print as on `develop`, and no published type narrows. Before you change an exported type of `@strapi/types` or `@strapi/strapi`, an `IsStrict` gate, or a contract under `server/src/types/`, read the [TypeScript guide](docs/docs/contributing/05-typescript.md) and use the `strict-types-programs` and `package-server-contracts` skills.
+- A type change does not change runtime behavior. If a correct type needs a JavaScript change, make that change first, in its own fix PR with a test.
+- Type from runtime evidence: a test or a recorded run that reads the real value. Do not copy a shape from a `@types/*` package or another type without checking it against the installed version.
+- Do not silence a type error with `as unknown as`, `@ts-expect-error` or a non-null assertion (`!`). Only the casts in the guide's [Casts](docs/docs/contributing/05-typescript.md#casts) section are accepted, each with a comment that says why. They include a root lookup in package code, also of another package's service, cast to the contract its owner registers, and a partial test double cast to its type. Tests follow the same rules: never `as any`.
 - Run `yarn test:ts` before pushing.
 
 ### Linting & Formatting
