@@ -103,6 +103,15 @@ const createProvider = (config: Config) => {
     throw newError;
   }
 
+  // Files store this name in `provider`. A module without one keeps the configured string, as
+  // stored before modules had a name. `isProviderFile` matches both, so the files stored under the
+  // configured string still belong to the provider. A name that differs from the configured string
+  // is not warned about: nothing needs fixing, and changing the config to the name would detach
+  // the files that store the old string.
+  const configuredName = String(config.provider ?? '');
+  const name =
+    typeof provider.name === 'string' && provider.name !== '' ? provider.name : configuredName;
+
   const providerInstance = provider.init(providerOptions);
 
   if (!providerInstance.delete) {
@@ -131,7 +140,7 @@ const createProvider = (config: Config) => {
       (providerInstance[methodName] as (file: File, options: unknown) => unknown)(file, options);
   });
 
-  return Object.assign(Object.create(baseProvider), wrappedProvider);
+  return Object.assign(Object.create(baseProvider), wrappedProvider, { name });
 };
 
 const baseProvider = {

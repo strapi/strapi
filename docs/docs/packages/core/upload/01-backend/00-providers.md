@@ -22,7 +22,15 @@ More info about installing providers on [strapi docs](https://docs.strapi.io/dev
 
 ## Provider development
 
-A provider is a module that exports an `init(providerOptions)` function. The upload plugin loads the module in `createProvider` ([`server/src/register.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/server/src/register.ts)) with `require`, calls `init` with the `providerOptions` of the upload config, and checks the object it returns. The plugin reads `init` from what `require` returns, with no `.default` interop, so the module's CommonJS export must be the object that holds `init`. The module also exports its `name`, such as `local`. The plugin does not read it yet, but the contract requires it from 5.67.0. Other members are allowed on the module.
+A provider is a module that exports an `init(providerOptions)` function. The upload plugin loads the module in `createProvider` ([`server/src/register.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/server/src/register.ts)) with `require`, calls `init` with the `providerOptions` of the upload config, and checks the object it returns. The plugin reads `init` from what `require` returns, with no `.default` interop, so the module's CommonJS export must be the object that holds `init`. The module also exports its `name`, such as `local`, which the contract requires from 5.67.0. Other members are allowed on the module.
+
+### Provider name
+
+Each file stores the name of the provider that uploaded it in its `provider` field. The plugin compares that field before it deletes, replaces or signs a file, and before it deletes old formats: it calls the provider only for its own files. A file stored by another provider is left alone, and on replace it is uploaded again instead of replaced in place.
+
+The name is the `name` of the provider module. A module without one, such as a third-party provider written before the contract, uses the `provider` string of the config, which is what every file stored before modules had a name. When the module has a `name` that differs from the configured string, new files store the module's `name`, and the files that store the configured string still belong to the provider: `isProviderFile` in [`utils/provider-name.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/server/src/utils/provider-name.ts) matches both. For example, `provider: 'AWS-S3'` resolves `@strapi/provider-upload-aws-s3`, because the plugin lowercases the string to find the package, but files used to store `AWS-S3`. They now store `aws-s3`, and both match. The plugin does not warn about the difference: nothing needs fixing, and changing the config string to the name would detach the files that store the old string.
+
+Files that store the module name stay attached to their provider when the config string changes but the provider does not, for example when its package is renamed. Files that still store an older config string do not: they match only that string. The admin project settings logos and the data transfer import and export follow the same rule.
 
 The object `init` returns has the following methods:
 

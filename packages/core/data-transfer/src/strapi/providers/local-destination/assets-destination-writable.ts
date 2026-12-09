@@ -3,6 +3,7 @@ import type { Core } from '@strapi/types';
 
 import type { IAsset, IFile } from '../../../types';
 import type { Transaction } from '../../../types/utils';
+import { getUploadProviderName } from '../../utils/upload-provider-name';
 
 export interface CreateAssetsDestinationWritableOptions {
   strapi: Core.Strapi;
@@ -51,7 +52,10 @@ export function createAssetsDestinationWritable(
       next();
     },
     write(chunk: IAsset, _encoding, callback) {
-      const provider = strapi.config.get<{ provider: string }>('plugin::upload').provider;
+      const provider = getUploadProviderName(
+        strapi,
+        strapi.config.get<{ provider: string }>('plugin::upload').provider
+      );
 
       const fileId = resolveUploadFileId(chunk.metadata);
       if (!fileId) {
