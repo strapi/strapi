@@ -992,7 +992,25 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
     // eslint-disable-next-line import/no-extraneous-dependencies
     const { generators } = require('@strapi/typescript-utils');
     const appDir = fs.mkdtempSync(path.join(__dirname, '.generated-'));
-    // Type generation reads `src/policies`, `src/middlewares` and `src/api`, never `src/plugins`.
+    // A built local plugin: the manifest and the server declaration `@strapi/sdk-plugin` emits.
+    const pluginDir = path.join(appDir, 'src/plugins/reviews');
+    const entry = path.join(pluginDir, 'dist/server/src/index.d.ts');
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.copyFileSync(fixture('local-plugin/manifest.json'), path.join(pluginDir, 'package.json'));
+    fs.cpSync(fixture('local-plugin/server'), path.join(pluginDir, 'dist/server'), {
+      recursive: true,
+    });
+    const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'package.json'), 'utf8'));
+    const enabledPlugins = {
+      reviews: {
+        enabled: true,
+        pathToPlugin: pluginDir,
+        packageInfo: manifest,
+        info: { packageName: manifest.name },
+      },
+    };
+    // Type generation reads `src/policies`, `src/middlewares` and `src/api`, never `src/plugins`:
+    // the runtime names of plugins, its extensions included, stay out of the generated registries.
     const strapi = {
       dirs: {
         app: {
@@ -1001,35 +1019,77 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
           middlewares: fixture('app/src/middlewares'),
         },
       },
+      plugins: { reviews: {}, ratings: {} },
+      config: {
+        get(name, defaultValue) {
+          return name === 'enabledPlugins' ? enabledPlugins : defaultValue;
+        },
+      },
       policies: Object.fromEntries(
-        ['global::isOwner', 'global::isPublic', 'global::hasHeader', 'global::legacy'].map(
-          (uid) => [uid, () => true]
-        )
+        [
+          'global::isOwner',
+          'global::isPublic',
+          'global::hasHeader',
+          'global::legacy',
+          'plugin::reviews.has-header',
+          'plugin::reviews.is-moderator',
+          'plugin::reviews.is-owner',
+          'plugin::ratings.is-rater',
+        ].map((uid) => [uid, () => true])
       ),
       middlewares: Object.fromEntries(
-        ['global::rateLimit', 'global::timer', 'global::legacy'].map((uid) => [
-          uid,
-          () => undefined,
-        ])
+        [
+          'global::rateLimit',
+          'global::timer',
+          'global::legacy',
+          'plugin::reviews.timer',
+          'plugin::reviews.rate-limit',
+          'plugin::ratings.audit',
+        ].map((uid) => [uid, () => undefined])
       ),
     };
+    const files = ['policies.ts', 'middlewares.ts', 'plugins.d.ts'].map((name) =>
+      path.join(appDir, 'types/generated', name)
+    );
+    const program = () =>
+      compiler(options)([...files, 'strapi-strict.d.ts', 'local-plugin-contracts.ts']);
 
     try {
+      fs.writeFileSync(
+        path.join(appDir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            module: ts.ModuleKind[resolutionOptions.module],
+            moduleResolution: resolution,
+          },
+        })
+      );
       await generators.generate({
         strapi,
         pwd: appDir,
-        artifacts: { policies: true, middlewares: true },
+        artifacts: { policies: true, middlewares: true, plugins: true },
         logger: { silent: true },
       });
-      const generated = ['policies.ts', 'middlewares.ts'].map((name) =>
-        path.join(appDir, 'types/generated', name)
+      const [policies, middlewares, plugins] = files.map((file) => fs.readFileSync(file, 'utf8'));
+      assert.doesNotMatch(policies, /plugin::/);
+      assert.doesNotMatch(middlewares, /plugin::/);
+      assert.equal(
+        plugins,
+        "import type {} from '../../src/plugins/reviews/dist/server/src/index.d.ts';\n"
       );
-      for (const filename of generated) {
-        assert.doesNotMatch(fs.readFileSync(filename, 'utf8'), /plugin::/);
-      }
-      assertClean(
-        compiler(options)([...generated, 'strapi-strict.d.ts', 'local-plugin-contracts.ts']),
-        `${resolution}, local plugin contracts`
+      assertClean(program(), `${resolution}, local plugin contracts`);
+
+      // Without the re-export from the server entry, the contracts never reach the application.
+      const declaration = fs.readFileSync(entry, 'utf8');
+      const reexport = "export type * from './types';\n";
+      assert.ok(declaration.includes(reexport));
+      fs.writeFileSync(entry, declaration.replace(reexport, ''));
+      const messages = diagnostics(program()).map((diagnostic) =>
+        ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
+      );
+      assert.ok(
+        messages.some((message) => message.includes('"plugin::reviews.has-header"')),
+        `${resolution}, local plugin contracts without the re-export\n${messages.join('\n')}`
       );
     } finally {
       fs.rmSync(appDir, { recursive: true, force: true });

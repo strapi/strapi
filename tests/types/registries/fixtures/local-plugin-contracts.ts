@@ -1,48 +1,24 @@
-// Strict mode with generated `policies.ts` and `middlewares.ts`, written by the consumer test from
-// `app/src`. Type generation never reads a plugin's code, so a local plugin (`src/plugins/*`)
-// declares its policies and middlewares itself, as any package does, and router configs then
-// check their names and configs. Typos in the plugin or the name part stay rejected.
+// Strict mode with generated `policies.ts`, `middlewares.ts` and `plugins.d.ts`, written by the
+// consumer test. Type generation never reads a plugin's code, so a plugin without contracts
+// declares its policies and middlewares, and router configs then check their names and configs.
+// Typos in the plugin or the name part stay rejected.
+//
+// - The local plugin `reviews` declares its own contracts (`local-plugin/`): `plugins.d.ts` imports
+//   its built server declaration, which re-exports them.
+// - The application declares the names below: a policy and a middleware it adds to the `ratings`
+//   plugin, which declares no contracts, and its own config for a `reviews` policy.
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { factories, type Core } from '@strapi/strapi';
 
-// What `src/plugins/reviews/server/src/policies/has-header.ts` and its siblings export.
-declare const hasHeader: (
-  ctx: Core.PolicyContext,
-  config: { header?: string },
-  opts: { strapi: Core.Strapi }
-) => boolean;
-declare const isModerator: (
-  ctx: Core.PolicyContext,
-  config: { roles: string[] },
-  opts: { strapi: Core.Strapi }
-) => boolean;
-declare const timer: (config: undefined, ctx: { strapi: Core.Strapi }) => Core.MiddlewareHandler;
-declare const rateLimit: (
-  config: { max: number },
-  ctx: { strapi: Core.Strapi }
-) => Core.MiddlewareHandler;
-
-// The local plugin `reviews` declares its contracts in `server/src/types/index.ts`, like a
-// published plugin, and `types/generated/plugins.d.ts` imports its built server declaration (see
-// the plugins generator tests). The config is the policy handler's second parameter and the
-// middleware factory's first parameter.
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Strapi {
     // eslint-disable-next-line @typescript-eslint/no-namespace
     namespace Registries {
-      interface PackagePolicies {
-        'plugin::reviews.has-header': Parameters<typeof hasHeader>[1];
-        'plugin::reviews.is-moderator': Parameters<typeof isModerator>[1];
-      }
-      interface PackageMiddlewares {
-        'plugin::reviews.timer': Parameters<typeof timer>[0];
-        'plugin::reviews.rate-limit': Parameters<typeof rateLimit>[0];
-      }
-      // The application declares the names it adds to a plugin it does not own, such as a policy
-      // added to the `ratings` plugin through `src/extensions`.
       interface AppPolicies {
         'plugin::ratings.is-rater': undefined;
+        // Replaces the config the plugin declares, `{ field: string }`.
+        'plugin::reviews.is-owner': { fields: string[] };
       }
       interface AppMiddlewares {
         'plugin::ratings.audit': { level?: 'info' | 'warn' };
@@ -57,6 +33,7 @@ factories.createCoreRouter('api::article.article', {
     find: {
       policies: [
         'plugin::reviews.has-header',
+        { name: 'plugin::reviews.has-header' },
         { name: 'plugin::reviews.has-header', config: { header: 'x-api-key' } },
         { name: 'plugin::reviews.is-moderator', config: { roles: ['editor'] } },
         'plugin::ratings.is-rater',
@@ -80,20 +57,85 @@ factories.createCoreRouter('api::article.article', {
   },
 });
 
-// A route of the plugin's own router resolves relative policy names in the plugin.
+// An application entry replaces the plugin's entry for the same name.
+factories.createCoreRouter('api::article.article', {
+  config: { find: { policies: [{ name: 'plugin::reviews.is-owner', config: { fields: ['a'] } }] } },
+});
+factories.createCoreRouter('api::article.article', {
+  config: {
+    find: {
+      // @ts-expect-error The plugin's config no longer applies.
+      policies: [{ name: 'plugin::reviews.is-owner', config: { field: 'author' } }],
+    },
+  },
+});
+
+// The plugin's own router resolves relative policy names in the plugin.
+factories.createCoreRouter('plugin::reviews.review', {
+  config: {
+    find: {
+      policies: ['has-header', { name: 'is-moderator', config: { roles: ['editor'] } }],
+      middlewares: ['plugin::reviews.timer'],
+    },
+  },
+});
+factories.createCoreRouter('plugin::reviews.review', {
+  // @ts-expect-error A relative name is a typo when the plugin declares no such policy.
+  config: { find: { policies: ['has-headr'] } },
+});
+factories.createCoreRouter('api::article.article', {
+  // @ts-expect-error Relative names resolve in the router's own namespace only.
+  config: { find: { policies: ['has-header'] } },
+});
+
+type PluginControllers = { review: { find: Core.ControllerHandler } };
+({
+  type: 'content-api',
+  routes: [
+    {
+      method: 'GET',
+      path: '/reviews',
+      handler: 'review.find',
+      config: {
+        policies: ['has-header', 'plugin::reviews.has-header'],
+        middlewares: [{ name: 'plugin::reviews.rate-limit', config: { max: 10 } }],
+      },
+    },
+  ],
+}) satisfies Core.RouterInputFor<PluginControllers, 'plugin::reviews'>;
+({
+  type: 'content-api',
+  routes: [
+    {
+      method: 'GET',
+      path: '/reviews',
+      handler: 'review.find',
+      // @ts-expect-error A relative name is a typo when the plugin declares no such policy.
+      config: { policies: ['has-headr'] },
+    },
+  ],
+}) satisfies Core.RouterInputFor<PluginControllers, 'plugin::reviews'>;
+({
+  type: 'content-api',
+  routes: [
+    {
+      method: 'GET',
+      path: '/reviews',
+      handler: 'review.find',
+      // @ts-expect-error Middlewares resolve exact names only, never relative ones.
+      config: { middlewares: ['rate-limit'] },
+    },
+  ],
+}) satisfies Core.RouterInputFor<PluginControllers, 'plugin::reviews'>;
 ({
   policies: ['has-header', { name: 'is-moderator', config: { roles: ['editor'] } }],
-}) satisfies Core.RouteConfigFor<'plugin::reviews'>;
-({
-  // @ts-expect-error A relative name is a typo when the plugin declares no such policy.
-  policies: ['has-headr'],
 }) satisfies Core.RouteConfigFor<'plugin::reviews'>;
 ({
   // @ts-expect-error Middlewares resolve exact names only, never relative ones.
   middlewares: ['timer'],
 }) satisfies Core.RouteConfigFor<'plugin::reviews'>;
 
-// Typed routes check the same names.
+// Typed routes of the application check the same names.
 type Controllers = { article: { find: Core.ControllerHandler } };
 ({
   type: 'content-api',
@@ -116,7 +158,7 @@ factories.createCoreRouter('api::article.article', {
   config: { find: { policies: ['plugin::review.has-header'] } },
 });
 factories.createCoreRouter('api::article.article', {
-  // @ts-expect-error A typo in the name of a bundled plugin, as in the QA report.
+  // @ts-expect-error A typo in the name of a bundled plugin.
   config: { find: { policies: ['plugin::content-manger.hasPermissions'] } },
 });
 factories.createCoreRouter('api::article.article', {

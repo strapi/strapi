@@ -1,0 +1,11 @@
+{
+  "name": "strapi-plugin-reviews",
+  "version": "0.0.0",
+  "strapi": { "kind": "plugin", "name": "reviews" },
+  "exports": {
+    "./strapi-server": {
+      "types": "./dist/server/src/index.d.ts",
+      "require": "./dist/server/src/index.js"
+    }
+  }
+}
