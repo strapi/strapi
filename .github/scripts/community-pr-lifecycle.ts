@@ -114,7 +114,8 @@ async function getLabelAddedAt(
 }
 
 // Identifies the templated comment that notifyWaitingOnAuthor posts.
-const WAITING_ON_AUTHOR_COMMENT = "We have left some feedback that we'd love for you to address.";
+export const WAITING_ON_AUTHOR_COMMENT =
+  "We have left some feedback that we'd love for you to address.";
 
 /**
  * Syncs the Linear ticket of a community PR to "Waiting on Author" and posts the templated comment.
@@ -165,15 +166,15 @@ async function notifyWaitingOnAuthor(
 
 // The catch-up handles "waiting on author" events of this age only: older events were handled
 // before it, and newer ones are left to the `workflow_run` path.
-const CATCH_UP_WINDOW_MS = 2 * 86_400_000;
-const CATCH_UP_GRACE_MS = 30 * 60_000;
+export const CATCH_UP_WINDOW_MS = 2 * 86_400_000;
+export const CATCH_UP_GRACE_MS = 30 * 60_000;
 
 /**
  * Tells whether the "waiting on author" event of a PR was missed: GitHub did not run pr-event.yml
  * for it (the PR has a merge conflict, or it comes from a fork and nobody approved the run), and
  * the bot posted no templated comment since the label.
  */
-async function missedWaitingOnAuthor(
+export async function missedWaitingOnAuthor(
   github: Octokit,
   owner: string,
   repo: string,
