@@ -99,6 +99,14 @@ test('blocks an end user', async ({ seed, unique }) => {
   when the instance lacks it; read the instance with the `features` fixture. See
   [Edition](../README.md#edition).
 - **Server**: the `server` fixture is the worker's Strapi server (`server.url`, `server.app`).
+- **Scheduled releases** (Content Releases, EE): `runScheduledRelease(server, releaseId)` from
+  `@strapi/tests-shared` runs now the job the scheduler armed for a release, as its cron would at
+  the release's date (`trigger: 'scheduled'`, in the scheduler's context), then cancels it.
+  Schedule the release at any future date first: no test waits for the real date. It resolves to
+  `{ outcome: 'released' }` or `{ outcome: 'failed', error }` (a blocked release), and throws when
+  the release isn't scheduled or already ran. It goes through the test plugin
+  (`POST /api/tests/content-releases/run-scheduled`). Example:
+  [`releases-page.ui-test.ts`](./tests/content-releases/releases-page.ui-test.ts).
 - **Schema changes**: a test that saves in the Content-Type Builder declares it with
   `test.use({ changesSchema: true })`. See [Tests that change the schema](#tests-that-change-the-schema).
 - **Another app**: a file that needs a feature flag or a plugin the default app doesn't have asks

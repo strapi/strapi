@@ -45,23 +45,23 @@ Because we require a "fresh" instance to assert our e2e tests against, that is i
 yarn test:e2e
 ```
 
-This will spawn by default a Strapi instance per testing domain (e.g. content-releases) in `test-apps` where the an individual `playwright.config` will start the instance and run tests against. It will automatically link the dependencies from the instance to the monorepo because `test-apps` are not considered part of the monorepo but we want to be using the most recent version of strapi (published or development) therefore meaning our most recent code changes can be tested against.
+This will spawn by default a Strapi instance per testing domain (a top-level directory of `tests/e2e/tests`) in `test-apps` where the an individual `playwright.config` will start the instance and run tests against. It will automatically link the dependencies from the instance to the monorepo because `test-apps` are not considered part of the monorepo but we want to be using the most recent version of strapi (published or development) therefore meaning our most recent code changes can be tested against.
 
 If you need to clean the test-apps folder because they are not working as expected, run `yarn test:e2e:clean` (that target invokes `run-e2e-tests.js clean`).
 
 ### Running specific tests
 
-To run only one domain, meaning a top-level directory in e2e/tests such as "content-releases" or "review-workflows", use the `--domains` option.
+To run only one domain, meaning a top-level directory in `tests/e2e/tests`, use the `--domains` option. The examples below write it `<domain>`, and a spec file of it `<file>.spec.ts`.
 
 ```shell
-yarn test:e2e --domains=content-releases
+yarn test:e2e --domains=<domain>
 ```
 
-To pass file filters or Playwright-only flags (`--project`, `--grep`, `--reporter`, `--debug`, …), put them **after** a `--` that follows the runner options. (If you use **npm** instead of yarn, add one more `--` before those args: `npm run test:e2e -- --domains=content-releases -- releases-page.spec.ts`.)
+To pass file filters or Playwright-only flags (`--project`, `--grep`, `--reporter`, `--debug`, …), put them **after** a `--` that follows the runner options. (If you use **npm** instead of yarn, add one more `--` before those args: `npm run test:e2e -- --domains=<domain> -- <file>.spec.ts`.)
 
 ```shell
-# run only releases-page.spec.ts in the content-releases domain
-yarn test:e2e --domains=content-releases -- releases-page.spec.ts
+# run only one spec file of the domain
+yarn test:e2e --domains=<domain> -- <file>.spec.ts
 ```
 
 You should still scope with `--domains` when filtering by file; otherwise every domain may be invoked and domains without that file can fail with "no tests found".
@@ -73,23 +73,23 @@ For **CI, scripts, or automation**, prefer `--reporter=line` after the inner `--
 Locally, `yarn test:e2e` runs Chromium only. To run another browser, pass `--project` to Playwright with the value(s) `chromium` or `webkit`; pass it twice to run both. CI always passes `--project`, so every CI job keeps its browser.
 
 ```shell
-yarn test:e2e --domains=content-releases -- releases-page.spec.ts --project=webkit
-yarn test:e2e --domains=content-releases -- --project=chromium --project=webkit
+yarn test:e2e --domains=<domain> -- <file>.spec.ts --project=webkit
+yarn test:e2e --domains=<domain> -- --project=chromium --project=webkit
 ```
 
 To debug your tests with a browser instance and the playwright debugger, you can pass the
 `--debug` option like this:
 
 ```shell
-yarn test:e2e --domains content-releases -- --debug
-yarn test:e2e --domains content-releases -- releases-page.spec.ts --debug
+yarn test:e2e --domains <domain> -- --debug
+yarn test:e2e --domains <domain> -- <file>.spec.ts --debug
 ```
 
 ### Concurrency / parallelization
 
 The runner uses `min(number of selected domains, concurrency)` **test apps** (`test-apps/e2e/test-app-*`), each bound to port `E2E_PORT_BASE + index`. `E2E_PORT_BASE` defaults to `8000`; set another base (for example `E2E_PORT_BASE=8300`) to run two e2e runs on one machine, such as from two worktrees. **`concurrency` defaults** to the number of domain folders under `tests/e2e/tests/` (not the count after `--domains`). The test apps run **in parallel**: each one takes the next domain as soon as it is free, heaviest domains first. A failing domain doesn't stop the others; the run fails at the end. CI runs two test apps per job (`--concurrency=2` in `.github/actions/run-e2e-tests/script.sh`). Spec files **inside** a domain are **serial** (`workers: 1`, `fullyParallel: false` in `playwright.base.config.js`).
 
-The runner skips a domain whose specs are all gated off for the run, so it doesn't start Strapi just to skip every test: `content-releases` in the Community Edition. The list lives in `tests/utils/runners/e2e-domains.js`, and `tests/utils/__tests__/e2e-domains.test.ts` fails if a spec in those domains isn't gated the same way.
+The runner skips a domain whose specs are all gated off for the run, so it doesn't start Strapi just to skip every test: the Enterprise-only domains (`EE_ONLY_DOMAINS`) in the Community Edition. The list lives in `tests/utils/runners/e2e-domains.js`, and `tests/utils/__tests__/e2e-domains.test.ts` fails if a spec in those domains isn't gated the same way.
 
 ```shell
 # run at most one domain at a time (simplest logs; fully serial domains)

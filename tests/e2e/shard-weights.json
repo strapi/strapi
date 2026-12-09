@@ -1,10 +1,6 @@
 {
   "ee": {
-    "chromium": {
-      "content-releases/releases-page.spec.ts": 56
-    },
-    "webkit": {
-      "content-releases/releases-page.spec.ts": 64
-    }
+    "chromium": {},
+    "webkit": {}
   }
 }

@@ -55,9 +55,7 @@ const buildForwardedRunnerArgs = (testYargs) => {
  * starting the heaviest domains first keeps parallel test apps finishing close together.
  * Unknown domains go last.
  */
-const DOMAIN_WEIGHTS = {
-  'content-releases': 13,
-};
+const DOMAIN_WEIGHTS = {};
 
 const sortDomainsByExpectedDuration = (domains) =>
   [...domains].sort((a, b) => (DOMAIN_WEIGHTS[b] ?? 0) - (DOMAIN_WEIGHTS[a] ?? 0));
