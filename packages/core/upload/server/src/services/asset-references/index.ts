@@ -14,19 +14,10 @@ const BATCH_SIZE = 500;
 /** A row (entry or component instance) that references the asset, and how */
 type Owner = { uid: UID.Schema; id: Data.ID; requiredField: boolean };
 
-/** The part of an admin permission that decides which content types and locales it reads */
-type ReadPermission = {
-  action: string;
-  subject?: string | null;
-  properties?: { locales?: string[] | null };
-};
-
 type FindReferencesPageOptions = Pick<
   BuildReferencesPageOptions,
   'status' | 'search' | 'page' | 'pageSize'
-> & { permissions: ReadPermission[] };
-
-const READ_ACTION = 'plugin::content-manager.explorer.read';
+> & { userAbility: unknown };
 
 const SCALAR_EXCLUDED_TYPES = new Set(['relation', 'media', 'component', 'dynamiczone']);
 
@@ -42,38 +33,6 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
 
 const toTitle = (value: unknown) =>
   value === null || value === undefined || value === '' ? null : String(value);
-
-/**
- * Whether the permissions read a content type in a locale. Only the content type and the
- * `locales` property count: entry-level conditions are ignored, so a document is never hidden
- * because of the values of one of its versions. `locales: null` grants every locale, the same
- * way the i18n permission engine handles it.
- */
-const createCanRead = (permissions: ReadPermission[]) => {
-  const readable = new Map<string, { allLocales: boolean; locales: Set<string> }>();
-
-  for (const { action, subject, properties } of permissions) {
-    if (action !== READ_ACTION || !subject) continue;
-
-    const entry = readable.get(subject) ?? { allLocales: false, locales: new Set<string>() };
-
-    if (properties?.locales === null) {
-      entry.allLocales = true;
-    } else {
-      properties?.locales?.forEach((locale) => entry.locales.add(locale));
-    }
-
-    readable.set(subject, entry);
-  }
-
-  return (uid: UID.ContentType, locale: string | null) => {
-    const entry = readable.get(uid);
-
-    if (!entry) return false;
-
-    return locale === null || entry.allLocales || entry.locales.has(locale);
-  };
-};
 
 const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
   const isRequiredMedia = (uid: UID.Schema, field: string) => {
@@ -293,6 +252,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
       return {
         contentTypeUid: uid,
+        id: row.id,
         documentId: row.documentId,
         locale,
         isPublished: isPublished(row),
@@ -303,6 +263,53 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
         requiredField: requiredByEntry.get(String(row.id)) ?? false,
       };
     });
+  };
+
+  /**
+   * Which of the versions of a content type the user can read, and whether they can read its main
+   * field, the way the Content Manager decides it: the read permission conditions (including the
+   * i18n locales) are applied in the database, and the main field is checked like the relations
+   * of the edit view do it.
+   */
+  const findReadAccess = async (
+    uid: UID.ContentType,
+    versions: ReferencingVersion[],
+    userAbility: unknown
+  ): Promise<{ readableIds: Set<string> | 'all'; canReadTitle: boolean }> => {
+    const permissionChecker = strapi
+      .plugin('content-manager')
+      .service('permission-checker')
+      .create({ userAbility, model: uid });
+
+    if (permissionChecker.cannot.read()) {
+      return { readableIds: new Set(), canReadTitle: false };
+    }
+
+    const { settings } = await strapi
+      .plugin('content-manager')
+      .service('content-types')
+      .findConfiguration({ uid });
+    const canReadTitle: boolean = permissionChecker.can.read(null, settings.mainField);
+
+    const { filters } = await permissionChecker.sanitizedQuery.read({});
+
+    if (!filters || Object.keys(filters).length === 0) {
+      return { readableIds: 'all', canReadTitle };
+    }
+
+    const { where } = strapi.get('query-params').transform(uid, { filters });
+    const readableIds = new Set<string>();
+
+    for (const batch of chunk([...new Set(versions.map((version) => version.id))], BATCH_SIZE)) {
+      const rows = await strapi.db.query(uid).findMany({
+        select: ['id'],
+        where: { $and: [{ id: { $in: batch } }, where] },
+      });
+
+      rows.forEach((row) => readableIds.add(String(row.id)));
+    }
+
+    return { readableIds, canReadTitle };
   };
 
   /**
@@ -332,21 +339,49 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     findReferencingVersions,
 
     /**
-     * The page of documents that reference one of the files, as the given admin permissions
-     * see it: documents the user cannot read are only counted as hidden.
+     * The page of documents that reference one of the files, as the user's ability sees them:
+     * the same versions and main fields the Content Manager shows them. Documents without any
+     * readable version are only counted as hidden.
      */
     async findReferencesPage(
       fileIds: Data.ID[],
-      { permissions, ...options }: FindReferencesPageOptions
+      { userAbility, ...options }: FindReferencesPageOptions
     ) {
       const [versions, defaultLocale] = await Promise.all([
         findReferencingVersions(fileIds),
         strapi.localization.getDefaultLocale(),
       ]);
 
-      return buildReferencesPage(versions, {
+      const versionsByContentType = new Map<UID.ContentType, ReferencingVersion[]>();
+
+      for (const version of versions) {
+        addTo(versionsByContentType, version.contentTypeUid, version);
+      }
+
+      const readable = new Set<ReferencingVersion>();
+      const pageVersions: ReferencingVersion[] = [];
+
+      for (const [uid, contentTypeVersions] of versionsByContentType) {
+        const { readableIds, canReadTitle } = await findReadAccess(
+          uid,
+          contentTypeVersions,
+          userAbility
+        );
+
+        for (const version of contentTypeVersions) {
+          const pageVersion = canReadTitle ? version : { ...version, title: null };
+
+          if (readableIds === 'all' || readableIds.has(String(version.id))) {
+            readable.add(pageVersion);
+          }
+
+          pageVersions.push(pageVersion);
+        }
+      }
+
+      return buildReferencesPage(pageVersions, {
         ...options,
-        canRead: createCanRead(permissions),
+        canRead: (version) => readable.has(version),
         defaultLocale,
         getDisplayName: (uid) => strapi.contentTypes[uid].info.displayName,
       });

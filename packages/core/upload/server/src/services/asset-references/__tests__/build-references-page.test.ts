@@ -15,6 +15,7 @@ const displayNames: Record<string, string> = {
 
 const version = (overrides: Partial<ReferencingVersion>): ReferencingVersion => ({
   contentTypeUid: ARTICLE,
+  id: 1,
   documentId: 'doc-1',
   locale: null,
   isPublished: false,
@@ -30,7 +31,7 @@ const build = (
   overrides: Partial<Parameters<typeof buildReferencesPage>[1]> = {}
 ) =>
   buildReferencesPage(versions, {
-    canRead: (uid) => uid !== SECRET,
+    canRead: ({ contentTypeUid }) => contentTypeUid !== SECRET,
     defaultLocale: 'en',
     getDisplayName: (uid) => displayNames[uid],
     page: 1,
@@ -161,7 +162,7 @@ describe('buildReferencesPage', () => {
             requiredField: true,
           }),
         ],
-        { canRead: (_uid, locale) => locale !== 'fr', defaultLocale: 'fr' }
+        { canRead: ({ locale }) => locale !== 'fr', defaultLocale: 'fr' }
       );
 
       expect(data[0]).toMatchObject({
@@ -174,7 +175,7 @@ describe('buildReferencesPage', () => {
 
     test('counts a document with no readable locale as hidden', () => {
       const { data, meta } = build([version({ locale: 'fr' })], {
-        canRead: (_uid, locale) => locale !== 'fr',
+        canRead: ({ locale }) => locale !== 'fr',
       });
 
       expect(data).toEqual([]);
