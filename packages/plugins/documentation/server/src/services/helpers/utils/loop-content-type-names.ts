@@ -7,18 +7,23 @@ import type { Api, ApiInfo, RouteInfo } from '../../../types';
 /**
  * The router that holds the routes of a content type: the content API router of a plugin, or the
  * router named after the content type in an api.
+ *
+ * The documentation bootstrap runs after Strapi registered the routes, so every router is built
+ * (`Core.Router`). With strict types, loaded routers are typed for every phase (`Core.ModuleRouter`,
+ * a factory included): they are asserted to their built type here.
  */
 const getRouter = (api: Api, contentTypeName: string): Core.Router | undefined => {
   if (api.getter === 'plugin') {
     const pluginRoutes = strapi.plugin(api.name).routes;
 
     // A plugin that declares its routes as one array of routes has no content API router
-    return Array.isArray(pluginRoutes) ? undefined : pluginRoutes['content-api'];
+    return Array.isArray(pluginRoutes)
+      ? undefined
+      : (pluginRoutes['content-api'] as Core.Router | undefined);
   }
 
-  const router: Core.Router | Core.Route[] | undefined = strapi.api(api.name).routes[
-    contentTypeName
-  ];
+  const router = strapi.api(api.name).routes[contentTypeName] as
+    Core.Router | Core.Route[] | undefined;
 
   // Strapi serves an API router exported as an array of routes on the root router, without the
   // REST prefix and not as content API routes: it has no paths to document
