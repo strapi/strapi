@@ -1,6 +1,8 @@
 import path from 'node:path';
 import assert from 'node:assert';
+import { inspect } from 'node:util';
 import * as ts from 'typescript';
+import fs from 'node:fs/promises';
 import fse from 'fs-extra';
 import chalk from 'chalk';
 
@@ -8,6 +10,8 @@ const { factory } = ts;
 
 const MODULE_DECLARATION = '@strapi/strapi';
 const PUBLIC_NAMESPACE = 'Public';
+const GLOBAL_NAMESPACE = 'Strapi';
+const REGISTRIES_NAMESPACE = 'Registries';
 
 /**
  * Aggregate the given TypeScript nodes into a single string
@@ -108,10 +112,16 @@ export const formatOrWarn = async (
 
 /**
  * Generate the extension block for a shared component from strapi/strapi
+ *
+ * Without strict types, the block augments the `Public` namespace of `@strapi/strapi`, as in
+ * previous releases. With strict types, it augments the global `Strapi.Registries` namespace, the
+ * only schema registries strict mode reads. The strict schema generators also write the `Public`
+ * block, for programs that load the schemas without the strict switch.
  */
 export const generateSharedExtensionDefinition = (
   registry: string,
-  definitions: Array<{ uid: string; definition: ts.InterfaceDeclaration }>
+  definitions: Array<{ uid: string; definition: ts.InterfaceDeclaration }>,
+  { strict = false }: { strict?: boolean } = {}
 ): ts.ModuleDeclaration => {
   const properties = definitions.map(({ uid, definition }) =>
     factory.createPropertySignature(
@@ -123,6 +133,10 @@ export const generateSharedExtensionDefinition = (
       )
     )
   );
+
+  if (strict === true) {
+    return generateGlobalRegistryExtension(registry, properties);
+  }
 
   return factory.createModuleDeclaration(
     [factory.createModifier(ts.SyntaxKind.DeclareKeyword)],
@@ -151,13 +165,58 @@ export const generateSharedExtensionDefinition = (
   );
 };
 
+/**
+ * `declare global { namespace Strapi { namespace Registries { interface <registry> { … } } } }`
+ */
+const generateGlobalRegistryExtension = (
+  registry: string,
+  properties: ts.PropertySignature[]
+): ts.ModuleDeclaration => {
+  const registryNamespace = factory.createModuleDeclaration(
+    undefined,
+    factory.createIdentifier(REGISTRIES_NAMESPACE),
+    factory.createModuleBlock(
+      properties.length > 0
+        ? [
+            factory.createInterfaceDeclaration(
+              undefined,
+              factory.createIdentifier(registry),
+              undefined,
+              undefined,
+              properties
+            ),
+          ]
+        : []
+    ),
+    ts.NodeFlags.Namespace
+  );
+
+  const strapiNamespace = factory.createModuleDeclaration(
+    undefined,
+    factory.createIdentifier(GLOBAL_NAMESPACE),
+    factory.createModuleBlock([registryNamespace]),
+    ts.NodeFlags.Namespace
+  );
+
+  return factory.createModuleDeclaration(
+    [factory.createModifier(ts.SyntaxKind.DeclareKeyword)],
+    factory.createIdentifier('global'),
+    factory.createModuleBlock([strapiNamespace]),
+    ts.NodeFlags.GlobalAugmentation
+  );
+};
+
 interface CreateLoggerOptions {
   silent?: boolean;
   debug?: boolean;
+  /**
+   * Called with each warning, as the console would print it, also when the logger is silent
+   */
+  onWarning?: (message: string) => void;
 }
 
 export const createLogger = (options: CreateLoggerOptions = {}) => {
-  const { silent = false, debug = false } = options;
+  const { silent = false, debug = false, onWarning } = options;
 
   const state = { errors: 0, warning: 0 };
 
@@ -188,6 +247,8 @@ export const createLogger = (options: CreateLoggerOptions = {}) => {
 
     warn(...args: any[]) {
       state.warning += 1;
+      // As the console prints the arguments after the `[WARN]` prefix
+      onWarning?.(args.map((arg) => (typeof arg === 'string' ? arg : inspect(arg))).join(' '));
 
       if (silent) {
         return;
@@ -241,10 +302,22 @@ export const timer = () => {
   };
 };
 
+/**
+ * Resolve to `true` when the given path exists, `false` otherwise
+ */
+export const pathExists = async (target: string): Promise<boolean> => {
+  try {
+    await fs.access(target);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export type Logger = ReturnType<typeof createLogger>;
 
 /**
- * What each artifact generator (content-types, components) returns.
+ * What each artifact generator returns.
  */
 export type GeneratorReport = {
   output: string;
@@ -256,10 +329,21 @@ export type GeneratorReport = {
 };
 
 /**
- * Options passed to each artifact generator (content-types, components).
+ * Options passed to each artifact generator.
  */
 export interface GeneratorOptions {
   strapi: any;
   logger: Logger;
   pwd?: string;
+  appDir?: string;
+  /**
+   * Whether the application enables `typescript.strictTypes`. Schema generators then write the
+   * global `Strapi.Registries` form instead of the `Public` form.
+   */
+  strict?: boolean;
+  /**
+   * Whether the application's tsconfig enables `allowJs`. The generators of application modules then
+   * type a JS source without a sibling declaration file from the JS file itself.
+   */
+  allowJs?: boolean;
 }
