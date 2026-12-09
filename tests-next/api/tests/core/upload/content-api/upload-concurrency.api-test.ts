@@ -54,6 +54,21 @@ function createDistinctTextFixtures(count: number) {
   return { paths, cleanup };
 }
 
+function createSizedTextFixtures(sizes: number[]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strapi-upload-pairing-'));
+  const paths = sizes.map((size, i) => {
+    const filePath = path.join(dir, `pair-${i}.txt`);
+    fs.writeFileSync(filePath, 'x'.repeat(size), 'utf8');
+    return filePath;
+  });
+
+  const cleanup = () => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  };
+
+  return { paths, cleanup };
+}
+
 describe('Upload plugin — concurrentUploadSize (API)', () => {
   beforeAll(async () => {
     ctx = await setupApp({
@@ -141,6 +156,43 @@ describe('Upload plugin — concurrentUploadSize (API)', () => {
           'order-3.txt',
           'order-4.txt',
         ]);
+      } finally {
+        cleanup();
+      }
+    });
+
+    // Skipped for the same reason as the order test above.
+    test.skip('each fileInfo is saved on the file sent at its position', async () => {
+      // fileInfo replaces the names, so the sizes (in KB in the response) tell the files apart.
+      const sizes = [2_000_000, 2_000, 3_000, 4_000];
+      const { paths, cleanup } = createSizedTextFixtures(sizes);
+
+      try {
+        const res = await api.post('/upload', {
+          formData: toFormData({
+            files: paths.map((filePath) => ({ path: filePath, contentType: 'text/plain' })),
+            fileInfo: sizes.map((_, i) =>
+              JSON.stringify({
+                name: `info-${i}`,
+                alternativeText: `alt-${i}`,
+                caption: `cap-${i}`,
+              })
+            ),
+          }),
+        });
+
+        expect(res.status).toBe(201);
+        expect(
+          sizes.map((size) =>
+            res.body.find((entry: { size: number }) => entry.size === size / 1000)
+          )
+        ).toMatchObject(
+          sizes.map((_, i) => ({
+            name: `info-${i}`,
+            alternativeText: `alt-${i}`,
+            caption: `cap-${i}`,
+          }))
+        );
       } finally {
         cleanup();
       }
