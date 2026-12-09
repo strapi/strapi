@@ -1,7 +1,8 @@
-import { createTestBuilder } from 'api-tests/builder';
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
-import { createUtils } from 'api-tests/utils';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { scaffoldComponent, stopAllServers } from '@strapi/tests-shared';
+
+import { createAdminClient, setupApp, SUPER_ADMIN, type TestApp } from '../../../helpers';
+import { asRq, type Rq } from '../utils/rq';
 
 const componentUid = 'default.layoutpermissions';
 const component = {
@@ -13,73 +14,83 @@ const component = {
 
 const configurationUrl = `/content-manager/components/${componentUid}/configuration`;
 
+interface ComponentConfiguration {
+  uid: string;
+  settings: { pageSize: number } & Record<string, unknown>;
+  metadatas: Record<string, unknown>;
+  layouts: Record<string, unknown>;
+}
+
+const roleWithPermissions = (code: string, actions: string[]) => ({
+  name: code,
+  code,
+  description: code,
+  permissions: actions.map((action) => ({ action })),
+});
+
+const userWithRole = (code: string) => ({
+  firstname: code,
+  lastname: 'User',
+  email: `${code}@strapi.io`,
+  password: 'Layout123',
+  roles: [code],
+});
+
+// Configuring a content type's view doesn't cover components
+const deniedRole = roleWithPermissions('component-layout-denied', [
+  'plugin::content-manager.collection-types.configure-view',
+]);
+const allowedRole = roleWithPermissions('component-layout-allowed', [
+  'plugin::content-manager.components.configure-layout',
+]);
+const deniedUser = userWithRole(deniedRole.code);
+const allowedUser = userWithRole(allowedRole.code);
+
 /**
  * Reading or changing a component's view configuration needs the
  * `plugin::content-manager.components.configure-layout` permission, as the admin
  * UI's component configuration page does.
  */
 describe('Content Manager - component configuration permissions', () => {
-  const builder = createTestBuilder();
-  let strapi;
-  let utils;
-  let adminRq;
-  let withoutPermissionRq;
-  let withPermissionRq;
-  const roles = [];
-  const users = [];
+  let ctx: TestApp;
+  let adminRq: Rq;
+  let withoutPermissionRq: Rq;
+  let withPermissionRq: Rq;
 
-  const createRequestForRole = async (name: string, permissions: Array<{ action: string }>) => {
-    const role = await utils.createRole({ name, description: name });
-    roles.push(role);
-    await utils.assignPermissionsToRole(role.id, permissions);
-
-    const user = await utils.createUser({
-      firstname: name,
-      lastname: 'User',
-      email: `${name}@strapi.io`,
-      roles: [role.id],
-    });
-    users.push(user);
-
-    return createAuthRequest({ strapi, userInfo: user });
-  };
-
-  const findStoredConfiguration = async () => {
+  const findStoredConfiguration = async (): Promise<ComponentConfiguration> => {
     const res = await adminRq({ method: 'GET', url: configurationUrl });
     expect(res.statusCode).toBe(200);
     return res.body.data.component;
   };
 
   // The body the admin UI sends, with another page size
-  const updateBody = ({ settings, metadatas, layouts }, pageSize: number) => ({
+  const updateBody = (
+    { settings, metadatas, layouts }: ComponentConfiguration,
+    pageSize: number
+  ) => ({
     settings: { ...settings, pageSize },
     metadatas,
     layouts,
   });
 
   beforeAll(async () => {
-    await builder.addComponent(component).build();
+    ctx = await setupApp({
+      name: 'cm-components-configuration-permissions',
+      scaffold(app) {
+        scaffoldComponent(app, { uid: componentUid, ...component });
+      },
+      seed: {
+        adminRoles: [deniedRole, allowedRole],
+        adminUsers: [SUPER_ADMIN, deniedUser, allowedUser],
+      },
+    });
 
-    strapi = await createStrapiInstance();
-    utils = createUtils(strapi);
-    adminRq = await createAuthRequest({ strapi });
-
-    // Configuring a content type's view doesn't cover components
-    withoutPermissionRq = await createRequestForRole('component-layout-denied', [
-      { action: 'plugin::content-manager.collection-types.configure-view' },
-    ]);
-    withPermissionRq = await createRequestForRole('component-layout-allowed', [
-      { action: 'plugin::content-manager.components.configure-layout' },
-    ]);
+    adminRq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
+    withoutPermissionRq = asRq(await createAdminClient(ctx.server, deniedUser));
+    withPermissionRq = asRq(await createAdminClient(ctx.server, allowedUser));
   });
 
-  afterAll(async () => {
-    await utils.deleteUsersById(users.map(({ id }) => id));
-    await utils.deleteRolesById(roles.map(({ id }) => id));
-
-    await strapi.destroy();
-    await builder.cleanup();
-  });
+  afterAll(stopAllServers);
 
   describe('without components.configure-layout', () => {
     test('cannot read the configuration', async () => {
