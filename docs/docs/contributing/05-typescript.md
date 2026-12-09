@@ -215,7 +215,7 @@ export {};
 A route config rejects every name the registries do not hold, so declare every policy and
 middleware that a route names. Declaring them changes no other lookup: the services, controllers
 and config of the plugin stay `unknown` until it declares them. The consumer test of
-`tests/types/registries/fixtures/local-plugin-contracts.ts` covers the accepted names, the config
+`tests-next/types/registries/fixtures/local-plugin-contracts.ts` covers the accepted names, the config
 checks, the typos in the plugin part and in the name part, and the path through `plugins.d.ts`
 with a built local plugin (`fixtures/local-plugin/`).
 
