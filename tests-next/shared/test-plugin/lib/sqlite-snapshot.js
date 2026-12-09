@@ -6,8 +6,8 @@
  * - snapshot: `VACUUM INTO` a file next to the DB, from the running server. Take it after the
  *   seed and the role logins, so the admin sessions it holds keep every token valid.
  * - restore (about 20 ms): copy every table back from the snapshot through the live connection
- *   (`ATTACH` + `DELETE`/`INSERT`). Same schema only: specs that change the schema aren't
- *   supported yet.
+ *   (`ATTACH` + `DELETE`/`INSERT`). Same schema only: after a schema change, the server is
+ *   stopped and the snapshot file copied back instead (restoreApp in @strapi/tests-shared).
  */
 
 const fs = require('node:fs');

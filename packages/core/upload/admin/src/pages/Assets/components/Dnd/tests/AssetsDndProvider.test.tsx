@@ -13,6 +13,7 @@ const mockBulkMoveUnwrap = jest.fn().mockResolvedValue({});
 const mockBulkMove = jest.fn().mockReturnValue({ unwrap: mockBulkMoveUnwrap });
 
 let mockIsMovePending = false;
+let mockFolderStructureLoaded = true;
 
 const folderStructure: FolderNode[] = [
   {
@@ -25,7 +26,9 @@ const folderStructure: FolderNode[] = [
 
 jest.mock('../../../../../services/folders', () => ({
   useBulkMoveMutation: () => [mockBulkMove, { isLoading: mockIsMovePending }],
-  useGetFolderStructureQuery: () => ({ data: folderStructure }),
+  useGetFolderStructureQuery: () => ({
+    data: mockFolderStructureLoaded ? folderStructure : undefined,
+  }),
 }));
 
 jest.mock('@strapi/admin/strapi-admin', () => ({
@@ -445,7 +448,102 @@ describe('AssetsDndProvider', () => {
     });
   });
 
+  describe('Read-only targets', () => {
+    const reason = 'Central folders are managed in the Control center.';
+
+    // The flag comes from the folder structure, the source of the one drop rule
+    beforeEach(() => {
+      folderStructure[1].readOnly = true;
+      folderStructure[1].readOnlyReason = reason;
+      folderStructure[0].children[0].readOnly = true;
+      folderStructure[0].children[0].readOnlyReason = reason;
+    });
+
+    afterEach(() => {
+      for (const node of [folderStructure[1], folderStructure[0].children[0]]) {
+        delete node.readOnly;
+        delete node.readOnlyReason;
+      }
+    });
+
+    it('stays silent on a drop on the read-only folder the file already lives in', async () => {
+      setup();
+
+      await act(async () => {
+        triggerDragStart?.(fileDragStartEvent);
+        triggerDragEnd?.({
+          ...validDragEndEvent,
+          over: {
+            ...validDragEndEvent.over!,
+            id: 'folder-target:5',
+            data: { current: { kind: 'folder-target', id: 5, name: 'Sibling' } },
+          },
+        });
+      });
+
+      expect(mockBulkMove).not.toHaveBeenCalled();
+      expect(mockToggleNotification).not.toHaveBeenCalled();
+    });
+
+    it('moves nothing into a read-only folder of the sidebar tree and says why', async () => {
+      setup();
+
+      await act(async () => {
+        triggerDragStart?.(fileDragStartEvent);
+        triggerDragEnd?.({
+          ...validDragEndEvent,
+          over: {
+            ...validDragEndEvent.over!,
+            id: 'folder-tree-target:2',
+            data: { current: { kind: 'folder-tree-target', id: 2, name: '2023' } },
+          },
+        });
+      });
+
+      expect(mockBulkMove).not.toHaveBeenCalled();
+      expect(mockToggleNotification).toHaveBeenCalledWith({ type: 'warning', message: reason });
+    });
+
+    it('moves nothing into a read-only folder and says why', async () => {
+      setup();
+
+      await act(async () => {
+        triggerDragStart?.(fileDragStartEvent);
+        triggerDragEnd?.(validDragEndEvent);
+      });
+
+      expect(mockBulkMove).not.toHaveBeenCalled();
+      expect(mockToggleNotification).toHaveBeenCalledWith({
+        type: 'warning',
+        message: reason,
+      });
+    });
+  });
+
   describe('Invalid drop guard', () => {
+    describe('before the folder structure loads', () => {
+      beforeEach(() => {
+        mockFolderStructureLoaded = false;
+      });
+
+      afterEach(() => {
+        mockFolderStructureLoaded = true;
+      });
+
+      // Its read-only flag is unknown yet, and the drop highlight already refuses it
+      it('moves nothing into a folder and stays silent', async () => {
+        setup();
+
+        await act(async () => {
+          triggerDragStart?.(fileDragStartEvent);
+          triggerDragEnd?.(validDragEndEvent);
+        });
+
+        expect(mockBulkMove).not.toHaveBeenCalled();
+        expect(mockToggleNotification).not.toHaveBeenCalled();
+      });
+    });
+
     it('does not call bulkMove when dropping a folder onto a descendant', async () => {
       setup();
 
