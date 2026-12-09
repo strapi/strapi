@@ -612,6 +612,8 @@ test('as a seeded user', async ({ browser, server, seed, unique }) => {
 | `TESTS_WEBKIT`                     | unset   | `true` adds the `webkit` project locally                                                                                                    |
 | `CI`                               | unset   | Adds the `webkit` project, forbids `test.only`, JUnit and HTML                                                                              |
 | `STRAPI_TEST_EDITION`              | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                                                                                                 |
+| `STRAPI_LICENSE`                   | unset   | The license of `ee` runs, required there; dropped in `ce` runs                                                                              |
+| `STRAPI_DISABLE_LICENSE_PING`      | unset   | `true` checks a gold license offline, as CI's EE jobs do (see [License](#license))                                                          |
 | `TESTS_PORT_BASE`                  | `8600`  | First port of the suites; the ui suite uses the first range                                                                                 |
 | `TESTS_REGENERATE`                 | unset   | `true` regenerates the app and rebuilds its admin panel                                                                                     |
 | `PIWI_DASHBOARD_URL`               | unset   | Adds the Piwi reporter (flaky tracking), see below                                                                                          |
@@ -619,6 +621,20 @@ test('as a seeded user', async ({ browser, server, seed, unique }) => {
 | `STRAPI_ENTERPRISE_PLUGINS_PATH`   | unset   | Enables the plugins installed there in the app ([Enterprise plugins](../../docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md)) |
 | `PLAYWRIGHT_TRACE_SNAPSHOTS`       | unset   | `false` records traces without DOM and network snapshots                                                                                    |
 | `TESTS_REQUIRE_ENTERPRISE_PLUGINS` | unset   | `true` fails the run without the plugins path or when no Enterprise plugins test ran                                                        |
+
+### License
+
+An `ee` run needs `STRAPI_LICENSE`. Strapi reads the license features in one of two ways:
+
+- **Online** (the default): Strapi asks the license registry, and its list of features wins.
+- **Offline**, with `STRAPI_DISABLE_LICENSE_PING=true` and a gold license: Strapi doesn't call the
+  registry. A license with no `features` list gets the gold defaults (`DEFAULT_FEATURES.gold` in
+  `packages/core/core/src/ee/license.ts`), which include `cms-advanced-preview` but not
+  `cms-byok-ai`. An expired license is rejected offline, and the run fails as CE.
+
+The `ee` legs of the `tests-next ui` CI job check the license offline, like the legacy e2e and API
+jobs. Run with `STRAPI_DISABLE_LICENSE_PING=true` to get the same features locally. The
+`e2e_enterprise_plugins` job checks it online, because BYOK needs `cms-byok-ai`.
 
 CI passes `PIWI_DASHBOARD_URL`, `PIWI_API_KEY` and `PIWI_RUN_LABEL`
 (`<run id>-<attempt>-tests-next-<edition>-<project>`) to each `tests-next ui` job, so its flaky

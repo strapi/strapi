@@ -912,6 +912,11 @@ jobs:
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
+          # EE checks the license offline, like the legacy e2e and API jobs: a gold license then
+          # gets the gold default features (cms-advanced-preview among them) instead of the
+          # registry's list. `e2e_enterprise_plugins` stays online: BYOK needs cms-byok-ai, which
+          # the defaults lack.
+          STRAPI_DISABLE_LICENSE_PING: ${{ matrix.edition == 'ee' && 'true' || '' }}
           # Flaky tracking on the Piwi dashboard, like the legacy e2e jobs. Empty without the
           # secrets (fork PRs), which leaves the reporter off. `tests-next` in the label keeps
           # these runs apart from the legacy ones of the same workflow run.

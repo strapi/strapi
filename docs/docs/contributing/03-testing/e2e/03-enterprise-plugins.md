@@ -30,6 +30,8 @@ The code of the Enterprise plugins is not public. Keep these rules when you chan
 
 You need a Strapi license that includes the features of the Enterprise plugins, such as `cms-byok-ai` for BYOK.
 
+Strapi checks the license online in this job, unlike the other EE jobs of the ui suite, which set `STRAPI_DISABLE_LICENSE_PING=true`. Offline, a gold license gets the gold default features, and they lack `cms-byok-ai`. Don't set the variable when you run these tests locally.
+
 1. Install the plugins once, in any directory outside the repository. Use `latest`, or `oldest` for the oldest versions that we support:
 
    ```shell

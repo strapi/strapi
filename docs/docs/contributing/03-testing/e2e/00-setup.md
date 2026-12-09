@@ -134,7 +134,7 @@ If you add anything to the template, be sure to add this information to [the doc
 
 Create **`tests/e2e/.env`** next to the e2e tests (see **`tests/e2e/.env.example`**). **`tests/scripts/run-tests.js`** loads that file with `dotenv` when it exists, then **`tests/utils/e2e-edition.ts`** applies CE vs EE so the runner, Playwright, and Strapi agree. Do not rely on the **repository root** `.env` for e2e — it is not loaded unless you change the runner.
 
-Optional: **`STRAPI_DISABLE_LICENSE_PING=true`** in the same file can match CI EE jobs when your license is offline-only (see `.github/actions/run-e2e-tests/script.sh`).
+Optional: **`STRAPI_DISABLE_LICENSE_PING=true`** in the same file can match CI EE jobs when your license is offline-only (see `.github/actions/run-e2e-tests/script.sh`). The EE jobs of the ui suite (`tests_next_ui`) set it too, so a gold license gets the gold default features there; see [License](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md#license) in the ui suite README.
 
 ### `STRAPI_E2E_EDITION` (recommended mental model)
 
