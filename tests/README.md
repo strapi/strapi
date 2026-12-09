@@ -76,10 +76,18 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
 
 `types/` checks what an application sees of the published types. It boots no app: each check
 compiles programs against the built packages with the TypeScript compiler API, so build first.
+Each check is a script of the `@strapi/tests-types` workspace; the root `test:types:*` scripts run
+it, and CI runs them in the `typescript` job.
 
-| Folder               | Checks                                                                                                                                              | Run                                                                           |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `strict-off-parity/` | With strict types off, the exported `any`s, the exported types (additions pass) and type generation match the merge base's, without an application. | `yarn workspace @strapi/tests-types test:strict-off --build-base` (`run.cjs`) |
+| Folder                  | Checks                                                                                                                                                                                                      | Run                                       |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `registries/`           | The registered contracts, from consumer programs in three module resolutions: plain fixtures (`consumer.test.cjs`) and program shapes (`program-shape.test.cjs`).                                           | `yarn test:types:registries`              |
+| `contract-any/`         | No new `any` in the registered contracts, against `known-any.json` (`check.cjs`).                                                                                                                           | `yarn test:types:contract-any`            |
+| `strict-off-parity/`    | With strict types off, the exported `any`s, the exported types (additions pass) and type generation match the merge base's, and the parity fixtures compile against it, without an application (`run.cjs`). | `yarn test:types:strict-off --build-base` |
+| `examples/strict-types` | The strict types example application: its type generation, then `tsc` (`test:example`, the example's `test:ts`).                                                                                            | `yarn test:types:example`                 |
+
+`yarn test:ts` runs `registries/`, the example and `contract-any/`, as `yarn workspace
+@strapi/tests-types test` does. Lint: `yarn nx run @strapi/tests-types:lint`.
 
 ## Postgres and MySQL
 
@@ -103,46 +111,29 @@ await resetDatabase(app, database);
 
 // Scaffolders: files in the app, synced by Strapi on boot.
 scaffoldContentType(app, {
-  singularName: "article",
+  singularName: 'article',
   draftAndPublish: true,
-  attributes: { title: { type: "string" } },
+  attributes: { title: { type: 'string' } },
 });
-scaffoldComponent(app, {
-  uid: "shared.seo",
-  attributes: { title: { type: "string" } },
-});
-scaffoldConfig(app, "features", {
-  future: { experimental_firstPublishedAt: true },
-}); // read at boot
-scaffoldPlugin(app, "users-permissions", {
-  config: { jwt: { expiresIn: "1h" } },
-});
+scaffoldComponent(app, { uid: 'shared.seo', attributes: { title: { type: 'string' } } });
+scaffoldConfig(app, 'features', { future: { experimental_firstPublishedAt: true } }); // read at boot
+scaffoldPlugin(app, 'users-permissions', { config: { jwt: { expiresIn: '1h' } } });
 
 // Seeders, before boot: one Strapi load for the whole plan (about 2.5 s).
 const { apiTokens } = await seedApp(
   app,
   {
-    adminUsers: [
-      { email, password, firstname, lastname, roles: ["strapi-editor"] },
-    ],
-    entries: [
-      {
-        uid: "api::article.article",
-        data: { title: "Hello" },
-        status: "published",
-      },
-    ],
-    apiTokens: [{ name: "full", type: "full-access" }],
+    adminUsers: [{ email, password, firstname, lastname, roles: ['strapi-editor'] }],
+    entries: [{ uid: 'api::article.article', data: { title: 'Hello' }, status: 'published' }],
+    apiTokens: [{ name: 'full', type: 'full-access' }],
   },
-  { database },
+  { database }
 );
 
 const server = await startServer(app, { port, database });
 
 // Seeders, in the running server: data a test adds on top, without a restart.
-await seed(server, {
-  entries: [{ uid: "api::article.article", data: { title: "Live" } }],
-});
+await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Live' } }] });
 ```
 
 A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, review
@@ -154,17 +145,14 @@ entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's
 
 ```ts
 await seed(server, {
-  media: [{ file: "/abs/path/ted.jpeg", ref: "ted-photo" }],
+  media: [{ file: '/abs/path/ted.jpeg', ref: 'ted-photo' }],
   entries: [
     {
-      uid: "api::author.author",
-      data: { name: "Ted", profile: { $ref: "ted-photo" } },
-      ref: "ted",
+      uid: 'api::author.author',
+      data: { name: 'Ted', profile: { $ref: 'ted-photo' } },
+      ref: 'ted',
     },
-    {
-      uid: "api::article.article",
-      data: { title: "Hello", authors: [{ $ref: "ted" }] },
-    },
+    { uid: 'api::article.article', data: { title: 'Hello', authors: [{ $ref: 'ted' }] } },
   ],
 });
 ```
