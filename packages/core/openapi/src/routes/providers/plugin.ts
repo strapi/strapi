@@ -1,4 +1,5 @@
 import { type Core } from '@strapi/types';
+import { routesOf } from '@strapi/utils';
 import { createDebugger } from '../../utils';
 
 import { AbstractRoutesProvider } from './abstract';
@@ -32,7 +33,8 @@ export class PluginRoutesProvider extends AbstractRoutesProvider {
       return Array.isArray(routes)
         ? routes
         : Object.values(routes).flatMap((router: Core.Router) => {
-            return router.routes.map((route: Core.Route) => {
+            // A router file may export an object without routes, e.g. `module.exports = {}`
+            return routesOf(router).map((route: Core.Route) => {
               const hasOwnPrefix =
                 route.config != null &&
                 Object.prototype.hasOwnProperty.call(route.config, 'prefix');

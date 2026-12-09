@@ -17,6 +17,7 @@ import {
 import * as types from '../utils/types';
 import { createField } from '../fields';
 import { createQueryBuilder } from '../query';
+import * as helpers from '../query/helpers';
 import { InvalidRelationError } from '../errors';
 import { createRepository } from './entity-repository';
 import {
@@ -43,7 +44,7 @@ import { isDeadlockError, transactionCtx, waitForDeadlockRetry } from '../transa
 import { relationsOrderer } from './relations-orderer';
 import type { Database } from '..';
 import type { Meta } from '../metadata';
-import type { ID, RelationalAttribute, Relation } from '../types';
+import type { ID, BaseRelationalAttribute, RelationalAttribute, Relation } from '../types';
 import { EntityManager, Repository, Entity } from './types';
 
 export * from './types';
@@ -2066,7 +2067,7 @@ export const createEntityManager = (db: Database): EntityManager => {
         }
       });
 
-      const entry = await this.findOne(uid, {
+      const params = {
         select: ['id'],
         where: { id: entity.id },
         populate: fieldsArr.reduce(
@@ -2076,7 +2077,60 @@ export const createEntityManager = (db: Database): EntityManager => {
           },
           {} as Record<string, unknown>
         ),
-      });
+      };
+
+      const { id } = entity;
+      const canSkipEntrySelect =
+        (typeof id === 'number' || (typeof id === 'string' && String(Number(id)) === id)) &&
+        db.unstable_scopes.isEmpty() &&
+        !db.lifecycles.hasSubscribers('beforeFindOne', uid) &&
+        !db.lifecycles.hasSubscribers('afterFindOne', uid) &&
+        fieldsArr.every((field) => {
+          const attribute = attributes[field] as BaseRelationalAttribute;
+          return (
+            !attribute.joinColumn &&
+            !attribute.morphColumn &&
+            (!attribute.joinTable || attribute.joinTable.joinColumn.referencedColumn === 'id')
+          );
+        });
+
+      let entry;
+      if (canSkipEntrySelect) {
+        const qb = this.createQueryBuilder(uid).init(params);
+        qb.processState();
+
+        const rows = [{ id }];
+        if (qb.state.populate) {
+          await helpers.applyPopulate(rows, qb.state.populate, { qb, uid, db });
+        }
+        const loaded = helpers.fromRow(db.metadata.get(uid), rows[0]) as Record<string, unknown>;
+        entry = loaded;
+
+        const isCount = isPlainObject(populate) && Boolean((populate as { count?: boolean }).count);
+        const isEmpty = (value: unknown) =>
+          value == null ||
+          (Array.isArray(value) && value.length === 0) ||
+          (isCount && (value as { count?: number }).count === 0);
+
+        // morphOne / morphMany rows point to the entry without a foreign key, so they can outlive it
+        const hasMorphByField = fieldsArr.some((field) =>
+          ['morphOne', 'morphMany'].includes((attributes[field] as RelationalAttribute).relation)
+        );
+
+        if (hasMorphByField || fieldsArr.every((field) => isEmpty(loaded[field]))) {
+          const exists = await this.createQueryBuilder(uid)
+            .select('id')
+            .where({ id })
+            .first()
+            .execute();
+
+          if (!exists) {
+            return null;
+          }
+        }
+      } else {
+        entry = await this.findOne(uid, params);
+      }
 
       if (!entry) {
         return null;

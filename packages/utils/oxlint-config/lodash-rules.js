@@ -56,8 +56,11 @@ export default {
     'no-restricted-lodash-calls': {
       meta: {
         type: 'problem',
-        schema: [
-          {
+        // One `{ names, message }` option per group of restricted methods.
+        schema: {
+          type: 'array',
+          minItems: 1,
+          items: {
             type: 'object',
             properties: {
               names: { type: 'array', items: { type: 'string' } },
@@ -66,21 +69,27 @@ export default {
             required: ['names', 'message'],
             additionalProperties: false,
           },
-        ],
+        },
         messages: {
           restricted: 'Lodash `{{name}}` is restricted. {{message}}',
         },
       },
       create(context) {
-        const { names, message } = context.options[0];
-        const restricted = new Set(names);
+        // Method name -> message of the group that restricts it.
+        const restricted = new Map(
+          context.options.flatMap(({ names, message }) => names.map((name) => [name, message]))
+        );
         // Local names bound to the whole lodash module, e.g. `_`.
         const lodashBindings = new Set();
         // Bindings can be declared after use (e.g. a require inside a function).
         const memberAccesses = [];
 
         const report = (node, name) =>
-          context.report({ node, messageId: 'restricted', data: { name, message } });
+          context.report({
+            node,
+            messageId: 'restricted',
+            data: { name, message: restricted.get(name) },
+          });
 
         const checkPath = (source) => {
           if (!isStringLiteral(source) || !source.value.startsWith('lodash/')) return;

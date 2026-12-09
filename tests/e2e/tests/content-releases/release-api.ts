@@ -1,4 +1,5 @@
-import { expect, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { expect } from '../../../fixtures';
 import { ADMIN_EMAIL_ADDRESS, ADMIN_PASSWORD } from '../../constants';
 
 const MATCH_UID = 'api::match.match';
@@ -101,14 +102,6 @@ export const createReleaseOfMatches = async (
   }
 
   return release.id as number;
-};
-
-/**
- * Runs a release now, as its Publish button does. Resolves to when it ran.
- */
-export const publishRelease = async (page: Page, releaseId: number) => {
-  const release = await adminPost(page, `/content-releases/${releaseId}/publish`);
-  return new Date(release.releasedAt);
 };
 
 /**

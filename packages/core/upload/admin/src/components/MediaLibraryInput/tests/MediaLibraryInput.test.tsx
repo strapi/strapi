@@ -89,6 +89,14 @@ const asset = (id: number, name: string): AssetFile =>
 
 const image = (name: string) => new File(['x'], name, { type: 'image/png' });
 
+/**
+ * Finds the element whose whole text is `text`, for text split across child
+ * elements (such as the parts of an asset's subtitle). Its ancestors also hold
+ * the asset's name, so only the line itself matches.
+ */
+const getByTextContent = (text: string) =>
+  screen.getByText((_, element) => element?.textContent === text);
+
 interface PendingRequest {
   name: string;
   fileInfo: Record<string, unknown>;
@@ -231,6 +239,19 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.getByRole('button', { name: 'Copy link to one.png' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Remove one.png' })).toBeInTheDocument();
       expect(screen.queryByText('Drag & drop an asset here')).not.toBeInTheDocument();
+    });
+
+    it('shows the type, dimensions and size of the asset under its name', () => {
+      renderInput({}, { cover: { ...asset(1, 'one.png'), width: 800, height: 600 } });
+
+      expect(getByTextContent('PNG - 800×600 - 10.0KB')).toBeInTheDocument();
+    });
+
+    it('shows no line under the name when nothing is known about the file', () => {
+      renderInput({}, { cover: { ...asset(1, 'file'), ext: undefined, size: 0 } });
+
+      expect(screen.getByText('file')).toBeInTheDocument();
+      expect(screen.queryByText(/KB|×| -/)).not.toBeInTheDocument();
     });
 
     it('shows the upload in progress, then the uploaded asset', async () => {
@@ -443,6 +464,25 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(getDropZone()).toBeInTheDocument();
     });
 
+    it('shows the type, dimensions and size of each asset under its name', () => {
+      renderInput(multiple, {
+        cover: [{ ...asset(1, 'one.png'), width: 800, height: 600 }, asset(2, 'two.png')],
+      });
+
+      expect(getByTextContent('PNG - 800×600 - 10.0KB')).toBeInTheDocument();
+      expect(getByTextContent('PNG - 10.0KB')).toBeInTheDocument();
+    });
+
+    it('keeps each part of the line whole, so a narrow card wraps it instead of cutting the size', () => {
+      renderInput(multiple, {
+        cover: [{ ...asset(1, 'one.png'), width: 800, height: 600, size: 2300 }],
+      });
+
+      expect(screen.getByText('PNG -')).toBeInTheDocument();
+      expect(screen.getByText('800×600 -')).toBeInTheDocument();
+      expect(screen.getByText('2.3MB')).toBeInTheDocument();
+    });
+
     it('adds each file as it lands, keeping the assets already there', async () => {
       const { user } = renderInput(multiple, { cover: [asset(1, 'one.png')] });
 
@@ -467,6 +507,39 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       ).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Previous slide' }));
       expect(screen.getByRole('button', { name: 'More actions for one.png' })).toBeInTheDocument();
+    });
+
+    it('shows the newest card after a drop on an empty field, even when every upload lands at once', async () => {
+      let settingsServed = false;
+      server.use(
+        http.get('/upload/settings', () => {
+          settingsServed = true;
+          return HttpResponse.json({ data: { concurrentUploadRequests: 3 } });
+        })
+      );
+      const { user } = renderInput(multiple);
+      await waitFor(() => expect(settingsServed).toBe(true));
+
+      dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+      await waitFor(() => expect(requests).toHaveLength(3));
+      // All at once: the field goes from its upload cards to its assets in one render.
+      await act(async () => {
+        ['first.png', 'second.png', 'third.png'].forEach((name) =>
+          request(name).resolve(asset(nextId(), name))
+        );
+      });
+
+      // The row ends on the last file of the drop; the first one is a page back.
+      expect(
+        screen.getByRole('button', { name: 'More actions for third.png' })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'More actions for first.png' })
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Previous slide' }));
+      expect(
+        screen.getByRole('button', { name: 'More actions for first.png' })
+      ).toBeInTheDocument();
     });
 
     it('keeps both batches when a second drop lands while the first is still uploading', async () => {
@@ -691,6 +764,73 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
 
         expect(screen.getByText('two.png')).toBeInTheDocument();
         expect(screen.queryByText('one.png')).not.toBeInTheDocument();
+      });
+    });
+
+    describe('on a full-width field narrower than two cards, measured after the first render', () => {
+      const { ResizeObserver: OriginalResizeObserver } = window;
+
+      beforeAll(() => {
+        // A full-width field inside a component: the layout allows two cards, the
+        // measured row only one. The browser reports the size after the commit.
+        window.ResizeObserver = class {
+          callback: ResizeObserverCallback;
+
+          constructor(callback: ResizeObserverCallback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            setTimeout(() =>
+              this.callback(
+                [{ contentRect: { width: 400 } } as ResizeObserverEntry],
+                this as unknown as ResizeObserver
+              )
+            );
+          }
+
+          unobserve() {}
+
+          disconnect() {}
+        };
+      });
+
+      afterAll(() => {
+        window.ResizeObserver = OriginalResizeObserver;
+      });
+
+      it('shows the newest file of a drop on an empty field while it uploads', async () => {
+        renderInput({ ...multiple, layoutSize: 12 });
+
+        dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+        await waitFor(() => expect(requests).toHaveLength(1));
+
+        // Once measured, the row holds one card: the newest.
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('button', { name: 'Cancel upload of second.png' })
+          ).not.toBeInTheDocument()
+        );
+        expect(
+          screen.getByRole('button', { name: 'Cancel upload of third.png' })
+        ).toBeInTheDocument();
+        expect(requests).toHaveLength(1);
+      });
+
+      it('opens an entry on its first asset', async () => {
+        renderInput(
+          { ...multiple, layoutSize: 12 },
+          { cover: [asset(1, 'one.png'), asset(2, 'two.png')] }
+        );
+
+        // Measured: one card per row, so the second asset is a page away.
+        expect(await screen.findByRole('button', { name: 'Next slide' })).toBeInTheDocument();
+        expect(
+          screen.getByRole('button', { name: 'More actions for one.png' })
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByRole('button', { name: 'More actions for two.png' })
+        ).not.toBeInTheDocument();
       });
     });
 

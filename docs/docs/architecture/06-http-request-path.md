@@ -62,6 +62,8 @@ In the bootstrap phase, `server.initMiddlewares()` reads the `middlewares` confi
 | `strapi::favicon`   | Serves the favicon.                                                                                                                                    |
 | `strapi::public`    | Registers two routes: `GET /` redirects to the admin URL, and a `GET` route serves the `public` folder (except `/uploads`).                            |
 
+`strapi::body` answers a multipart request whose files add up to more than `formidable.maxFileSize` (formidable's default is 200 MiB) with a 413 `PayloadTooLargeError`. formidable 2.x counts the file bytes of the whole request, not of each file. Its message is `FileTooBig` and its details are `{ code: 'FileTooBig', limit }`, with the limit in bytes. This happens before any route runs, so it also caps uploads that the upload plugin `sizeLimit` would accept.
+
 Without a `middlewares` config, Strapi uses the same list with `strapi::session` before `strapi::query`. The boot fails if `strapi::errors`, `strapi::security`, `strapi::cors`, `strapi::query`, `strapi::body`, `strapi::public` or `strapi::favicon` is missing. `strapi::compression`, `strapi::ip`, `strapi::responseTime` and `strapi::responses` exist but are not in the default list.
 
 :::note
@@ -76,24 +78,29 @@ The server has one root router and two API routers. `listen()` calls `mount()`, 
 
 - The content API router has the prefix `api.rest.prefix` (default `/api`).
 - The admin API router has no prefix. Each admin router sets its own prefix.
-- The root router holds `/_health` (always 204) and routes passed as an array to `strapi.server.routes()`, such as the `strapi::public` routes.
+- The root router holds `/_health` (always 204) and routes passed as an array to `strapi.server.routes()`, such as the `strapi::public` routes and the routes of an API router declared as an array.
 
-In the bootstrap phase, `server.initRouting()` calls [`register-routes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/register-routes.ts). It registers admin routes, then API routes, then plugin routes, then the OpenAPI route. A router can be an object or a factory. Strapi calls a factory with `{ strapi }` and writes the result back on the module. Then `strapi.server.routes(router)` sends the router to the API router that matches `router.type`.
+In the bootstrap phase, `server.initRouting()` calls [`register-routes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/register-routes.ts). It registers admin routes, then API routes, then plugin routes, then the OpenAPI route. A router can be an object or a factory. Strapi calls a factory with `{ strapi }` and writes the result back on the module. Then `strapi.server.routes(router)` sends a router object to the API router that matches `router.type`, and an array of routes to the root router.
 
-| Source                                   | `type`               | Router prefix               | Example                                        |
-| ---------------------------------------- | -------------------- | --------------------------- | ---------------------------------------------- |
-| Admin package (`strapi.admin.routes`)    | `admin` if not set   | `/admin` if not set         | `POST /admin/login`                            |
-| App API (`src/api/<name>/routes`)        | always `content-api` | the router `prefix`, if any | `GET /api/articles`                            |
-| Plugin router with `type: 'content-api'` | `content-api`        | `/<pluginName>` if not set  | `GET /api/upload/files`                        |
-| Plugin router without `type`             | `admin`              | `/<pluginName>` if not set  | `GET /content-manager/collection-types/:model` |
+| Source                                          | `type`                                               | Router prefix               | Example                                        |
+| ----------------------------------------------- | ---------------------------------------------------- | --------------------------- | ---------------------------------------------- |
+| Admin package (`strapi.admin.routes`)           | `admin` if not set                                   | `/admin` if not set         | `POST /admin/login`                            |
+| App API router object (`src/api/<name>/routes`) | always `content-api`, even if it sets another `type` | the router `prefix`, if any | `GET /api/articles`                            |
+| App API router declared as an array             | `api`: the routes go on the root router              | none                        | `GET /<route path>`                            |
+| Plugin router with `type: 'content-api'`        | `content-api`                                        | `/<pluginName>` if not set  | `GET /api/upload/files`                        |
+| Plugin router without `type`                    | `admin`                                              | `/<pluginName>` if not set  | `GET /content-manager/collection-types/:model` |
 
 Plugin routes given as a plain array get the type `admin` and the prefix `/<pluginName>`. A route that has a `config.prefix` key skips the router prefix and goes on the API router directly. The users-permissions plugin sets `prefix: ''` on its auth routes, so the login route is `POST /api/auth/local`, not `/api/users-permissions/auth/local`.
 
-For each route, the registration step also:
+For each route, except the routes of an API router declared as an array, the registration step also:
 
 - sets `route.info` to `{ apiName }` or `{ pluginName }` (`pluginName: 'admin'` for the admin package);
 - generates `config.auth.scope` when the handler is a string (see [Route config](#route-config));
-- for API and plugin routes, merges the extra params from `strapi.contentAPI.addQueryParams()` and `addInputParams()` into `route.request`.
+- for `content-api` routers of APIs and plugins, merges the extra params from `strapi.contentAPI.addQueryParams()` and `addInputParams()` into `route.request`. Admin routers, including a plugin router declared as a plain array, never get them. A param added after `initRouting()` reaches no route. In development, Strapi logs one warning per late param when it is added ([`content-api/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/content-api/index.ts)).
+
+So the routers of a module change shape at this step: before it, a router is an object or a factory; after it, every router is an object. A plugin router declared as a plain array stays an array, and so does an API router file that exports an array of routes. Strapi passes such an API array to `strapi.server.routes()` as is, so its routes go on the root router: no `/api` prefix, no `apiName` and no generated scope. To read the routes of a module router in any phase, use `routesOf` and `isBuiltRouter` from [`@strapi/utils`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/module-routers.ts). `routesOf` returns an array of routes as is and never calls a factory: it returns the routes a factory exposes as `.routes` (the factories of `createContentApiRoutesFactory` do), or none. For a router object without routes, such as a router file that exports `{}`, it returns none.
+
+A route added to a module router after `initRouting()` is never served. It has no `route.info` unless it was copied from a registered route, which keeps its `info`. `strapi.contentAPI.getRoutesMap()`, which backs `GET /admin/content-api/routes`, lists only routes whose `info.type` is `content-api`: it skips a new route added late, but still lists a copied one, although Strapi does not serve it. In development, Strapi logs one warning per late route without `info`, at the end of the bootstrap phase and when `getRoutesMap()` runs ([`late-routes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/late-routes.ts)). A copied route keeps its `info`, so it gets no warning. It throws `contentAPI.getRoutesMap() called before routes are registered` when `initRouting()` has not completed, because the map would be incomplete. `initRouting()` sets the flag it checks ([`routes-registration.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/routes-registration.ts)). `strapi.isLoaded` cannot tell, since it stays `false` during the whole bootstrap phase.
 
 The route manager in [`routing.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/routing.ts) validates each route with a Yup schema and adds `info.type` from the API router (`api` on the root router). An invalid route stops the boot with `Invalid route config`. An unknown handler, policy or middleware stops it with `Error creating endpoint <METHOD> <path>`.
 
@@ -107,6 +114,7 @@ The route manager in [`routing.ts`](https://github.com/strapi/strapi/blob/develo
 | `config.policies`     | Policy names or `{ name, config }` objects.                                                                                 |
 | `config.middlewares`  | Middleware UIDs, `{ name, config }` objects, or functions.                                                                  |
 | `request`, `response` | Zod schemas. See [Validation and sanitization](#validation-and-sanitization).                                               |
+| `responseStatus`      | Success status for the OpenAPI document (`201`, `204`, ...). It does not change the status that the handler sends.          |
 
 For a string handler, the generated scope is the handler prefixed with the module namespace, unless the handler already starts with it. In `src/api/article`, `article.find` gets the scope `api::article.article.find`. In the admin package, `admin.init` gets `admin::admin.init`. A scope set in the route wins. The scope has the same format as a Content API permission action, which is how the permission check matches a route.
 
@@ -126,7 +134,7 @@ Strapi resolves the policies, the route middlewares and the controller action wh
 
 ## Authentication and authorization
 
-The `auth` container service ([`services/auth/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/auth/index.ts)) stores strategies by route type. A strategy has a `name`, an `authenticate(ctx)` function and an optional `verify(auth, config)` function.
+The `auth` container service ([`services/auth/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/auth/index.ts)) stores strategies by route type. A strategy has a `name`, an `authenticate(ctx)` function and an optional `verify(auth, config)` function. `@strapi/types` exports its type as `Modules.Auth.Strategy`. `register` infers the types of `auth.ability` and `auth.credentials` in `verify` from what `authenticate` returns. When a successful `authenticate` omits them, the service stores `ability: null` and `credentials: undefined`, so their types in `verify` include `null` and `undefined`. The inference covers every branch of `authenticate`, and works only when `authenticate` comes before `verify` in the strategy object. `verify` receives its config as `Modules.Auth.StrategyVerifyConfig`: its `scope` may be a single string, because core passes one when it calls `strapi.auth.verify` directly, so strategies normalise it with `castArray`.
 
 `authenticate` does this:
 
@@ -228,6 +236,7 @@ The `strapi::errors` middleware in [`middlewares/errors.ts`](https://github.com/
 - If no middleware set a status, it responds 404.
 - An `ApplicationError` from `@strapi/utils` gets its status from its class: `UnauthorizedError` 401, `ForbiddenError` and `PolicyError` 403, `NotFoundError` 404, `PayloadTooLargeError` 413, `RateLimitError` 429, `NotImplementedError` 501, and 400 for the others, such as `ValidationError`.
 - An `http-errors` error keeps its status.
+- A database input error from `@strapi/database` (`InvalidBooleanError`, `InvalidDateError`, `InvalidDateTimeError`, `InvalidTimeError` or `InvalidRelationError`) answers 400 as a `ValidationError` and is not logged. These errors reach the middleware from routes that call `strapi.db.query` directly, for example `filters[flag][$eq]=no` on a boolean. The list is in [`utils/database-input-errors.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/utils/database-input-errors.ts).
 - Any other error is logged. If it carries a 4xx status, the status and message are kept. Otherwise the response has a generic message and status 500 (or the 5xx status of the error), so internal details do not leak.
 
 `strapi::errors` and the error helpers on `ctx` write the same body: `{ data: null, error: { status, name, message, details } }`. A controller that sets `ctx.body` directly can use another shape.

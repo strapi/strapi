@@ -15,7 +15,7 @@ import { styled, css } from 'styled-components';
 import { TruncatedText } from '../../../components/TruncatedText';
 import { ASSET_TYPES } from '../../../enums';
 import { useTracking } from '../../../hooks/useTracking';
-import { prefixFileUrlWithBackendUrl } from '../../../utils/files';
+import { getAssetSubtitle, prefixFileUrlWithBackendUrl } from '../../../utils/files';
 import { getAssetIcon } from '../../../utils/getAssetIcon';
 import { isEventFromWithin } from '../../../utils/isEventFromWithin';
 import { getTranslationKey } from '../../../utils/translations';
@@ -35,6 +35,7 @@ import { ReorderHandle } from './Dnd/ReorderHandle';
 import { useFileDraggable, useFolderDraggableDroppable } from './Dnd/useAssetDnd';
 import { FolderActionsMenu } from './FolderActionsMenu';
 import { useItemContextMenuTrigger } from './ItemContextMenu';
+import { ReadOnlyIndicator } from './ReadOnlyIndicator';
 
 import type { File } from '../../../../../shared/contracts/files';
 import type { Folder } from '../../../../../shared/contracts/folders';
@@ -282,7 +283,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <Flex onKeyDown={(e: React.KeyboardEvent) => e.stopPropagation()}>
           <Checkbox
             checked={isSelected(key)}
-            disabled={selectability === 'disabled'}
+            disabled={selectability !== 'enabled'}
             onClick={handleCheckboxClick}
             aria-label={formatMessage(
               {
@@ -298,6 +299,7 @@ const FolderCard = ({ folder, orderedItemKeys }: FolderCardProps) => {
         <FolderIcon width={20} height={20} />
       </FolderIconContainer>
       <FolderName textColor="neutral800">{folder.name}</FolderName>
+      <ReadOnlyIndicator readOnly={folder.readOnly} reason={folder.readOnlyReason} />
       {showItemActions && (
         <Flex onClick={stopCardEvent} onKeyDown={stopCardEvent} onPointerDown={stopCardEvent}>
           <FolderActionsMenu folder={folder} dragData={dragData} />
@@ -367,11 +369,21 @@ const AssetPreview = ({ asset }: AssetPreviewProps) => {
       prefixFileUrlWithBackendUrl(formats?.thumbnail?.url) ?? prefixFileUrlWithBackendUrl(url);
     const mediaURL = rawMediaURL ? appendCacheBuster(rawMediaURL) : rawMediaURL;
 
+    // The thumbnail is a fixed 245×156 box, which is upscaled on HiDPI screens.
+    // Offer the `small` format as the 2x candidate; 1x screens keep the light
+    // thumbnail. `small` only exists for images larger than its breakpoint (and
+    // when responsive formats are enabled), so it is optional.
+    const rawHiDpiURL = formats?.thumbnail?.url
+      ? prefixFileUrlWithBackendUrl(formats?.small?.url)
+      : undefined;
+    const hiDpiURL = rawHiDpiURL ? appendCacheBuster(rawHiDpiURL) : undefined;
+
     if (mediaURL) {
       return (
         <PreviewContainer>
           <StyledImage
             src={mediaURL}
+            srcSet={hiDpiURL ? `${hiDpiURL} 2x` : undefined}
             alt={alternativeText || ''}
             // Only signed remote URLs need crossOrigin (cache collision with
             // the preview). Public/unsigned remote thumbnails must render
@@ -451,6 +463,7 @@ interface AssetCardProps {
 const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps) => {
   const { formatMessage } = useIntl();
   const TypeIcon = getAssetIcon(asset.mime, asset.ext);
+  const subtitle = getAssetSubtitle(asset);
   const { isMovePending } = useAssetsDndOptional() ?? { isMovePending: false };
   const { attributes, listeners, setNodeRef, isDragging, dragData, dragStyle, dragHandle } =
     useFileDraggable(asset);
@@ -555,7 +568,7 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
           >
             <Checkbox
               checked={selected}
-              disabled={selectability === 'disabled'}
+              disabled={selectability !== 'enabled'}
               onClick={handleCheckboxClick}
               aria-label={formatMessage(
                 {
@@ -585,9 +598,21 @@ const AssetCard = ({ asset, orderedItemKeys, onAssetItemClick }: AssetCardProps)
               <TypeIcon width={20} height={20} />
             </FileTypeIcon>
           )}
-          <NameButton type="button" onClick={handleNameClick}>
-            <FileName textColor="primary800">{asset.name}</FileName>
-          </NameButton>
+          {/* The subtitle sits outside the button so the button's name stays the
+              asset's name alone. */}
+          <Flex direction="column" alignItems="stretch" flex={1} minWidth={0}>
+            <Flex alignItems="center" minWidth={0}>
+              <NameButton type="button" onClick={handleNameClick}>
+                <FileName textColor="primary800">{asset.name}</FileName>
+              </NameButton>
+              <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
+            </Flex>
+            {subtitle && (
+              <Typography variant="pi" textColor="neutral600" ellipsis>
+                {subtitle}
+              </Typography>
+            )}
+          </Flex>
           {showItemActions && (
             <Flex
               {...ASSET_ITEM_CONTROL_PROPS}
