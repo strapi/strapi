@@ -6,6 +6,7 @@ import {
   pluginValidationError,
   teamsFieldMounted,
 } from '../../../../../../../tests/formFields';
+import { FormFields, type FormFieldsProps } from '../../../../../../core/apis/FormFields';
 import { EditView } from '../EditViewPage';
 
 describe('ADMIN | Pages | API TOKENS | EditView', () => {
@@ -147,5 +148,63 @@ describe('ADMIN | Pages | API TOKENS | EditView', () => {
       expect(await screen.findByText('Teams error: Pick a team')).toBeInTheDocument();
       expect(screen.getAllByText(/Pick a team/)).toHaveLength(1);
     });
+  });
+
+  describe('plugin fields on edit', () => {
+    /** A plugin field that records the `entityId` it gets on each render */
+    const renderWithRecordingField = (path: string) => {
+      const entityIds: FormFieldsProps['entityId'][] = [];
+      const RecordingField = ({ entityId }: FormFieldsProps) => {
+        entityIds.push(entityId);
+
+        return <p>Recording field</p>;
+      };
+      const formFields = new FormFields();
+      formFields.unstable_register('content-api-token', [
+        { pluginId: 'recording', Component: RecordingField },
+      ]);
+
+      render(<EditView />, { initialEntries: [path], providerOptions: { formFields } });
+
+      return entityIds;
+    };
+
+    it('get the id of the token from their first render', async () => {
+      const entityIds = renderWithRecordingField('/settings/api-tokens/1');
+
+      await screen.findByText('Recording field');
+      await screen.findByDisplayValue('My super token');
+
+      expect(entityIds.length).toBeGreaterThan(0);
+      expect(entityIds.every((entityId) => entityId === '1')).toBe(true);
+    });
+
+    it('get no id on create', async () => {
+      const entityIds = renderWithRecordingField('/settings/api-tokens/create');
+
+      await screen.findByText('Recording field');
+
+      expect(entityIds.length).toBeGreaterThan(0);
+      expect(entityIds.every((entityId) => entityId === undefined)).toBe(true);
+    });
+  });
+
+  it('shows an error page instead of the form when the token cannot be loaded', async () => {
+    server.use(
+      http.get('/admin/api-tokens/1', () =>
+        HttpResponse.json(
+          { data: null, error: { status: 500, name: 'InternalServerError', message: 'Boom' } },
+          { status: 500 }
+        )
+      )
+    );
+
+    render(<EditView />, { initialEntries: ['/settings/api-tokens/1'] });
+
+    expect(
+      await screen.findByText('Whoops! Something went wrong. Please, try again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 });
