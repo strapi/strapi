@@ -74,6 +74,7 @@
     "@strapi/design-system": "2.5.0",
     "@strapi/icons": "2.5.0",
     "@strapi/provider-upload-local": "5.66.0",
+    "@strapi/types": "5.66.0",
     "@strapi/utils": "5.66.0",
     "byte-size": "8.1.1",
     "cropperjs": "1.6.2",
@@ -97,8 +98,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@casl/ability": "6.7.5",
     "@strapi/admin": "5.66.0",
-    "@strapi/types": "5.66.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
@@ -137,5 +138,12 @@
     "description": "Media file management.",
     "required": true,
     "kind": "plugin"
+  },
+  "typesVersions": {
+    "*": {
+      "strapi-server": [
+        "dist/server/src/index.d.ts"
+      ]
+    }
   }
 }
