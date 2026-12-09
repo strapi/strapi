@@ -16,6 +16,8 @@ Provides interactive and programmatic code generation for Strapi projects. Gener
 
 - **Plop-based**: Uses Plop templating engine for code generation. See [index.ts](https://github.com/strapi/strapi/tree/develop/packages/generators/generators).
 - **CLI and API**: `runCLI()` starts the interactive generator; `generate()` runs generators programmatically without user interaction.
+- **Flags (non-interactive mode)**: `resolveAnswers(generator, flags, { dir })` turns the flags of `strapi generate <generator>` into the answers the prompts give, with the same defaults and validation. It never prompts. A missing or invalid flag throws a `GeneratorError` that names the flag. The CLI then calls `generate()` with `overwrite: false`, so it writes nothing if a file it adds already exists. The flag definitions for `--help` live in `packages/core/strapi/src/cli/commands/generate.ts`, because `@strapi/generators` loads only when the command runs.
+- **Prompt mode**: `strapi generate` prompts only when no answer flag is given and the prompt mode is interactive. `resolvePromptMode` in `packages/core/strapi/src/cli/utils/prompt-mode.ts` uses the rules of create-strapi-app: `--non-interactive`, then `--interactive`, then CI, then a terminal on stdin and stdout. Keep the two copies the same.
 - **Generators**: api, controller, service, model, plugin, policy, and component templates. Customize with options and data.
 
 ## Related
