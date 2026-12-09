@@ -691,15 +691,17 @@ describe('CoreContentTypeRouteValidator relation reference status and position',
   test.each([
     ['a non-string status', { tags: { connect: [{ documentId, status: 1 }] } }],
     ['a non-object position', { tags: { connect: [{ documentId, position: 'end' }] } }],
+    ['an id item with a non-object position', { tags: { connect: [{ id: 1, position: 'end' }] } }],
   ])('a connect with %s fails', (_label, data) => {
     expect(validator.partialBody.safeParse({ data }).success).toBe(false);
   });
 
   // A direct reference declares no status or position: input validation reads its other keys as
   // attributes of the related entry
-  test('a direct reference keeps undeclared keys as sent', () => {
-    const data = { author: { id: 1, status: 1, locale: 2 } };
-
+  test.each([
+    ['an id reference', { author: { id: 1, status: 1, locale: 2 } }],
+    ['a documentId reference', { author: { documentId, status: 1, position: 'end' } }],
+  ])('%s keeps undeclared keys as sent', (_label, data) => {
     expect(validator.partialBody.parse({ data })).toEqual({ data });
   });
 });
@@ -769,6 +771,22 @@ describe('CoreContentTypeRouteValidator skips the bounds of conditionally visibl
         customField: 'plugin::forms.contact',
         conditions: { visible: { '==': [{ var: 'kind' }, 'lead'] } },
       },
+      customPlan: {
+        type: 'customField',
+        customField: 'plugin::forms.plan',
+        enum: ['free', 'pro'],
+        conditions: { visible: { '==': [{ var: 'kind' }, 'paid'] } },
+      },
+      cappedScore: {
+        type: 'integer',
+        max: 5,
+        conditions: { visible: { '==': [{ var: 'kind' }, 'quiz'] } },
+      },
+      shortCode: {
+        type: 'string',
+        maxLength: 3,
+        conditions: { visible: { '==': [{ var: 'kind' }, 'coupon'] } },
+      },
       plan: {
         type: 'enumeration',
         enum: ['free', 'pro'],
@@ -781,7 +799,12 @@ describe('CoreContentTypeRouteValidator skips the bounds of conditionally visibl
     {
       getModel: vi.fn(() => form),
       // The custom field stores an email
-      get: vi.fn(() => ({ get: vi.fn(() => ({ type: 'email' })) })),
+      // The custom fields store an email and an enumeration
+      get: vi.fn(() => ({
+        get: vi.fn((uid: string) =>
+          uid === 'plugin::forms.plan' ? { type: 'enumeration' } : { type: 'email' }
+        ),
+      })),
     } as unknown as Core.Strapi,
     'api::form.form'
   );
@@ -796,6 +819,9 @@ describe('CoreContentTypeRouteValidator skips the bounds of conditionally visibl
     ['an email that is not an email', { contact: 'not an email' }],
     ['an email custom field that is not an email', { customContact: 'not an email' }],
     ['an enumeration value outside the enum', { plan: '' }],
+    ['an enumeration custom field value outside the enum', { customPlan: 'gold' }],
+    ['an integer above its max', { cappedScore: 10 }],
+    ['a string longer than its maxLength', { shortCode: 'abcd' }],
   ])('%s passes', (_label, data) => {
     expect(formValidator.body.safeParse({ data: { kind: 'other', ...data } }).success).toBe(true);
   });

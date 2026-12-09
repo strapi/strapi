@@ -149,14 +149,8 @@ export const mapAttributeToSchema = (
       return attributes.uidToSchema(attribute);
     default: {
       if (isCustomFieldAttribute(attribute)) {
-        const attrCF = attribute as { type: 'customField'; customField: string };
-        const customField = strapi.get('custom-fields').get(attrCF.customField);
-        if (!customField) {
-          throw new Error(`Custom field '${attrCF.customField}' not found`);
-        }
-
         // Re-dispatch with the resolved underlying Strapi kind
-        return mapAttributeToSchema(strapi, { ...attrCF, type: customField.type });
+        return mapAttributeToSchema(strapi, resolveCustomFieldAttribute(strapi, attribute));
       }
 
       const { type } = attribute as Schema.Attribute.AnyAttribute;
@@ -189,15 +183,15 @@ const hasVisibilityRule = (attribute: Schema.Attribute.AnyAttribute) => {
 };
 
 /**
- * The options the entity validator does not check while a `conditions.visible` rule hides the
- * attribute. The rule also goes, so the attribute then maps as usual.
+ * The options the input mappers check that the entity validator skips while a `conditions.visible`
+ * rule hides the attribute. The rule also goes, so the attribute then maps as usual.
  */
-const HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS = ['min', 'max', 'minLength', 'maxLength', 'conditions'];
+const HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS = ['max', 'maxLength', 'conditions'];
 
 /**
  * Maps an attribute with a `conditions.visible` rule. The entity validator skips every check while
  * the rule hides the attribute, and the rule depends on the rest of the entry, so the schema keeps
- * the attribute type, drops its bounds, email format and enumeration values, and accepts a missing
+ * the attribute type, drops its `max`, `maxLength` and enumeration values, and accepts a missing
  * value or `null`.
  */
 const mapHiddenAttributeToInputSchema = (
@@ -209,12 +203,12 @@ const mapHiddenAttributeToInputSchema = (
     HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS
   ) as Schema.Attribute.AnyAttribute;
 
-  // Email formats and enumeration values are checks too: a hidden one is any string
+  // Enumeration values are a check too: a hidden enumeration is any string
   const schema =
-    withoutChecks.type === 'email' || withoutChecks.type === 'enumeration'
+    withoutChecks.type === 'enumeration'
       ? attributes
           .textToInputSchema({ ...withoutChecks, type: 'string' } as Schema.Attribute.String)
-          .describe(withoutChecks.type === 'email' ? 'An email field' : 'An enum field')
+          .describe('An enum field')
       : mapAttributeToInputSchema(strapi, withoutChecks);
 
   return schema.nullable().optional();
