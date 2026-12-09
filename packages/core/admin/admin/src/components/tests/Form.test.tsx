@@ -1,8 +1,9 @@
 import { act, fireEvent } from '@testing-library/react';
 import { render, renderHook, screen, waitFor } from '@tests/utils';
+import * as yup from 'yup';
 
 import { clearUnsavedChangesChecks, hasUnsavedChanges } from '../../utils/unsavedChangesRegistry';
-import { Blocker, Form, useField } from '../Form';
+import { Blocker, Form, useField, useForm } from '../Form';
 
 const createFormWrapper = (initialErrors: React.ComponentProps<typeof Form>['initialErrors']) =>
   function ({ children }: { children: React.ReactNode }) {
@@ -202,5 +203,54 @@ describe('Blocker unsaved-changes registration', () => {
 
     await waitFor(() => expect(neverSettles).toHaveBeenCalled());
     expect(hasUnsavedChanges()).toBe(true);
+  });
+});
+
+describe('validate', () => {
+  const schema = yup.object({ name: yup.string().min(3, 'Name is too short') });
+
+  const NameField = () => {
+    const field = useField<string>('name');
+
+    return (
+      <>
+        <input aria-label="name" name="name" value={field.value ?? ''} onChange={field.onChange} />
+        {field.error ? <span>{field.error}</span> : null}
+      </>
+    );
+  };
+
+  const ValidateButtons = () => {
+    const { validate } = useForm();
+
+    return (
+      <>
+        <button type="button" onClick={() => validate(true)}>
+          Validate and show
+        </button>
+        <button type="button" onClick={() => validate(false)}>
+          Validate silently
+        </button>
+      </>
+    );
+  };
+
+  /**
+   * A silent validation only reports its result. It must not clear the errors
+   * a previous validate(true) put on screen.
+   */
+  it('validate(false) leaves displayed errors untouched', async () => {
+    const { user } = render(
+      <Form method="POST" initialValues={{ name: 'ab' }} validationSchema={schema}>
+        <NameField />
+        <ValidateButtons />
+      </Form>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Validate and show' }));
+    expect(await screen.findByText('Name is too short')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Validate silently' }));
+    expect(screen.getByText('Name is too short')).toBeInTheDocument();
   });
 });
