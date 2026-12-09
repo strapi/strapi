@@ -75,10 +75,18 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
 
 `types/` checks what an application sees of the published types. It boots no app: each check
 compiles programs against the built packages with the TypeScript compiler API, so build first.
+Each check is a script of the `@strapi/tests-types` workspace; the root `test:types:*` scripts run
+it, and CI runs them in the `typescript` job.
 
-| Folder               | Checks                                                                                                               | Run                                                                           |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `strict-off-parity/` | With strict types off, type generation and the types of `@strapi/strapi` and `@strapi/types` equal the merge base's. | `yarn workspace @strapi/tests-types test:strict-off --build-base` (`run.cjs`) |
+| Folder                  | Checks                                                                                                                                                         | Run                                       |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `registries/`           | The registered contracts, from consumer programs in three module resolutions (`node:test`, `consumer.test.cjs`).                                               | `yarn test:types:registries`              |
+| `contract-any/`         | No new `any` in the registered contracts, against `known-any.json` (`check.cjs`).                                                                              | `yarn test:types:contract-any`            |
+| `strict-off-parity/`    | With strict types off, type generation and the types of `@strapi/strapi` and `@strapi/types` equal the merge base's, built outside the repository (`run.cjs`). | `yarn test:types:strict-off --build-base` |
+| `examples/strict-types` | The strict types example application: its type generation, then `tsc` (`test:example`, the example's `test:ts`).                                               | `yarn test:types:example`                 |
+
+`yarn test:ts` runs `registries/`, the example and `contract-any/`, as `yarn workspace
+@strapi/tests-types test` does. Lint: `yarn nx run @strapi/tests-types:lint`.
 
 ## Postgres and MySQL
 
