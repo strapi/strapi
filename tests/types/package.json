@@ -1,0 +1,40 @@
+{
+  "name": "@strapi/tests-types",
+  "private": true,
+  "description": "Type-level checks of the published packages, run with node:test and the TypeScript compiler API.",
+  "scripts": {
+    "lint": "run -T eslint . --max-warnings=0",
+    "test:strict-off": "node --test strict-off-parity/base.test.cjs strict-off-parity/any.test.cjs strict-off-parity/surface.test.cjs && node strict-off-parity/run.cjs",
+    "test:strict-off:base": "node strict-off-parity/base.cjs",
+    "test:strict-off:any": "node --test strict-off-parity/base.test.cjs strict-off-parity/any.test.cjs && node strict-off-parity/any.cjs",
+    "test:strict-off:surface": "node --test strict-off-parity/surface.test.cjs && node strict-off-parity/surface.cjs",
+    "test:strict-off:typegen": "node strict-off-parity/typegen.cjs"
+  },
+  "devDependencies": {
+    "@strapi/admin": "workspace:*",
+    "@strapi/content-manager": "workspace:*",
+    "@strapi/content-releases": "workspace:*",
+    "@strapi/content-type-builder": "workspace:*",
+    "@strapi/email": "workspace:*",
+    "@strapi/i18n": "workspace:*",
+    "@strapi/plugin-documentation": "workspace:*",
+    "@strapi/plugin-graphql": "workspace:*",
+    "@strapi/plugin-sentry": "workspace:*",
+    "@strapi/review-workflows": "workspace:*",
+    "@strapi/strapi": "workspace:*",
+    "@strapi/upload": "workspace:*",
+    "@types/node": "22.20.0",
+    "eslint-config-custom": "workspace:*",
+    "typescript": "5.9.3"
+  },
+  "nx": {
+    "targets": {
+      "lint": {
+        "inputs": [
+          "{projectRoot}/**/*.cjs",
+          "default"
+        ]
+      }
+    }
+  }
+}
