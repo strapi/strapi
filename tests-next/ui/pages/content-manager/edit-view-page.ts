@@ -85,9 +85,21 @@ export class EditViewPage {
   /**
    * Expands or collapses a component of a dynamic zone or repeatable component, by its header:
    * `Product carousel - 23/24 kits`.
+   *
+   * Returns once the component's content has finished sliding open or closed (a 320 ms height
+   * animation): a field inside it keeps moving until then, so a click right after the toggle can
+   * land beside its target. On CI WebKit a relation combobox clicked mid-animation opened its
+   * listbox under the pointer, and the release picked `Create a relation`.
    */
   async toggleComponent(name: string | RegExp) {
-    await this.page.getByRole('button', { name, exact: true }).click();
+    const trigger = this.page.getByRole('button', { name, exact: true });
+    await trigger.click();
+    await trigger.evaluate(async (button) => {
+      const content = document.getElementById(button.getAttribute('aria-controls') ?? '');
+      await Promise.all(
+        (content?.getAnimations() ?? []).map((animation) => animation.finished.catch(() => {}))
+      );
+    });
   }
 
   /**
@@ -310,10 +322,18 @@ export class EditViewPage {
     return this.page.getByRole('combobox', { name: label, exact: true });
   }
 
+  /**
+   * An option of the open enumeration field: a value, or `Choose here`, which clears the field
+   * and is disabled when the field is required.
+   */
+  enumOption(value: string): Locator {
+    return this.page.getByRole('option', { name: value, exact: true });
+  }
+
   /** Picks a value in an enumeration field: `selectEnum('personality', 'playful')`. */
   async selectEnum(label: string, value: string) {
     await this.enumField(label).click();
-    await this.page.getByRole('option', { name: value, exact: true }).click();
+    await this.enumOption(value).click();
   }
 
   /** The `There are validation errors in your document` notification of a failed save or publish. */
@@ -364,9 +384,12 @@ export class EditViewPage {
     await expect(item).toBeHidden();
   }
 
-  /** The status of the entry, in the header: `documentStatus('modified')`. */
+  /**
+   * The status of the entry, in the header: `documentStatus('modified')`. The entries of its
+   * relation fields show the same statuses below it, so the header's is the first.
+   */
   documentStatus(status: 'draft' | 'published' | 'modified'): Locator {
-    return this.page.getByRole('status', { name: status, exact: true });
+    return this.page.getByRole('main').getByRole('status', { name: status, exact: true }).first();
   }
 
   /**

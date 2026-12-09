@@ -105,14 +105,6 @@ export const createReleaseOfMatches = async (
 };
 
 /**
- * Runs a release now, as its Publish button does. Resolves to when it ran.
- */
-export const publishRelease = async (page: Page, releaseId: number) => {
-  const release = await adminPost(page, `/content-releases/${releaseId}/publish`);
-  return new Date(release.releasedAt);
-};
-
-/**
  * Waits for the scheduler to run a release, polling it until it has a `releasedAt`. Resolves to
  * when it ran. Waits up to 30s, independently of the assertion timeout: schedule the run well
  * within that.

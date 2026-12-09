@@ -207,6 +207,50 @@ describe('transaction hooks', () => {
   });
 });
 
+describe('transactionCtx.commit when the database rejects the COMMIT', () => {
+  // Knex resolves `trx.commit()` once COMMIT is sent. A rejection by the database (Galera
+  // certification failure, a deferred constraint on Postgres) only reaches `executionPromise`.
+  const rejectedCommitTrx = (error: Error) => {
+    const executionPromise = Promise.reject(error);
+    executionPromise.catch(() => undefined);
+
+    return {
+      commit: jest.fn(async () => undefined),
+      rollback: jest.fn(async () => undefined),
+      executionPromise,
+    } as any;
+  };
+
+  test('commit throws the database error and the commit hooks do not run', async () => {
+    const error = Object.assign(new Error('Deadlock found when trying to get lock'), {
+      errno: 1213,
+    });
+    const hook = jest.fn();
+    const trx = rejectedCommitTrx(error);
+
+    await transactionCtx.run(trx, async () => {
+      transactionCtx.onCommit(hook);
+      await expect(transactionCtx.commit(trx)).rejects.toBe(error);
+    });
+
+    await transactionCtx.settleHooks();
+    expect(hook).not.toHaveBeenCalled();
+  });
+
+  test('commit still runs the commit hooks when the commit succeeds', async () => {
+    const hook = jest.fn();
+    const trx = { ...fakeTrx(), executionPromise: Promise.resolve() };
+
+    await transactionCtx.run(trx, async () => {
+      transactionCtx.onCommit(hook);
+      await transactionCtx.commit(trx);
+    });
+
+    await transactionCtx.settleHooks();
+    expect(hook).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('transactionCtx.savepoint', () => {
   let db: Knex;
 

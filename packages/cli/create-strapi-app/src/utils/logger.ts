@@ -29,6 +29,9 @@ const textIndent = (
     .join('\n');
 };
 
+const formatFatal = (message: string | string[]) =>
+  `\n${badge('Error', chalk.bgRed)}  ${textIndent(message, false)}\n`;
+
 export const logger = {
   log(message: string | string[]): void {
     console.log(textIndent(message));
@@ -44,11 +47,24 @@ export const logger = {
     console.log(`\n${' '.repeat(7)}${chalk.green('✓')}  ${chalk.green(message)}`);
   },
   fatal(message?: string | string[]): never {
-    const prefix = badge('Error', chalk.bgRed);
-
     if (message) {
-      console.error(`\n${prefix}  ${textIndent(message, false)}\n`);
+      console.error(formatFatal(message));
     }
+
+    process.exit(1);
+  },
+  /**
+   * Like `fatal`, but exits only after stderr accepted everything written to it before.
+   * When stderr is a pipe, Node writes to it asynchronously and `process.exit` drops queued output.
+   */
+  async fatalAfterFlush(message: string | string[]): Promise<never> {
+    // `console.error` adds a line break, so add it here to print the same text as `fatal`
+    const text = `${formatFatal(message)}\n`;
+
+    // Writes to a stream are done in order, so this callback also waits for earlier writes
+    await new Promise<void>((resolve) => {
+      process.stderr.write(text, () => resolve());
+    });
 
     process.exit(1);
   },

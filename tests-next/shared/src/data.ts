@@ -38,7 +38,8 @@ export type DocumentMethod =
   | 'delete'
   | 'publish'
   | 'unpublish'
-  | 'discardDraft';
+  | 'discardDraft'
+  | 'clone';
 
 /** An error the server threw, with the name and details Strapi gave it. */
 export class TestDataError extends Error {
