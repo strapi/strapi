@@ -47,8 +47,13 @@ export interface Server {
   url: string;
   /** The process group leader. A restart() changes it. */
   readonly pid: number;
-  /** Everything the server printed so far. */
-  logs: () => string;
+  /**
+   * Everything the server printed so far, or only what it printed after `since`, a `logMark()`
+   * value. Only the last 200 KB are kept: what came before is gone.
+   */
+  logs: (since?: number) => string;
+  /** How much the server printed so far: pass it to `logs()` later to get what came after. */
+  logMark: () => number;
   stop: () => Promise<void>;
   /**
    * Stop the server, run `beforeStart` while it is down, then start it again on the same port
@@ -207,8 +212,13 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
 
   // One log for the server's whole life: a restart appends to it.
   let output = '';
+  // Characters printed since the start, `output` keeping the last ones: a mark stays valid after
+  // the start of `output` is dropped.
+  let printed = 0;
   const append = (chunk: Buffer) => {
-    output = (output + chunk.toString()).slice(-MAX_LOG_LENGTH);
+    const text = chunk.toString();
+    printed += text.length;
+    output = (output + text).slice(-MAX_LOG_LENGTH);
   };
 
   const stopProcess = async (child: ChildProcess) => {
@@ -308,7 +318,8 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     get pid() {
       return current!.pid!;
     },
-    logs: () => output,
+    logs: (since = 0) => output.slice(Math.max(0, since - (printed - output.length))),
+    logMark: () => printed,
     async stop() {
       if (current) {
         await stopProcess(current);

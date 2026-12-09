@@ -402,11 +402,16 @@ describe.concurrent('create-strapi-app', () => {
       expectExitCode(result, 0);
       expect(result.stdout).toContain('No admin user yet.');
       // the package manager comes from the environment that runs the test
+      // The password goes on stdin, never as an argument of the command.
+      expect(result.stdout).toContain("printf '%s' '<password>' | ");
       expect(result.stdout).toContain(
-        "strapi admin:create-user --firstname='<first name>' --email='<email>' --password='<password>'"
+        "strapi admin:create-user --firstname='<first name>' --email='<email>' --password-stdin"
       );
-      expect(result.stdout).toMatch(/(npx|yarn|pnpm) strapi admin:create-user/);
-      expect(result.stdout).toContain('run the command with no options');
+      expect(result.stdout).not.toContain('--password=');
+      expect(result.stdout).toMatch(/(npx --no|yarn|pnpm) strapi admin:create-user/);
+      // `baseScaffoldArgs` has --no-install: the command needs the dependencies first
+      expect(result.stdout).toMatch(/install the dependencies first: (npm|yarn|pnpm) install/);
+      expect(result.stdout).toContain('with no options: it asks for each value');
       expect(result.stdout).toContain('AI agents: ask the developer');
     });
 
