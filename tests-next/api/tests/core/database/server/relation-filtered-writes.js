@@ -30,7 +30,11 @@ module.exports = {
       try {
         await build(strapi, request).transacting(trx).execute();
 
-        return await trx(slotTable(strapi, request.uid)).select('title', 'views').orderBy('title');
+        const rows = await trx(slotTable(strapi, request.uid))
+          .select('title', 'views')
+          .orderBy('title');
+
+        return rows;
       } finally {
         await trx.rollback();
       }
