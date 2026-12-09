@@ -221,7 +221,7 @@ describe('validate', () => {
   };
 
   const ValidateButtons = () => {
-    const { validate } = useForm();
+    const validate = useForm('ValidateButtons', (state) => state.validate);
 
     return (
       <>
