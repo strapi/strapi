@@ -5,6 +5,7 @@ import { getTimer } from '../../../node/core/timer';
 import type { StrapiCommand } from '../../types';
 import { runAction } from '../../utils/helpers';
 import { createLogger } from '../../utils/logger';
+import { getTypeArtifacts } from '../../utils/typescript-artifacts';
 
 interface CmdOptions {
   debug?: boolean;
@@ -41,24 +42,27 @@ const action = async ({ debug, silent, verbose, outDir }: CmdOptions) => {
   }
 
   const appContext = await compileStrapi({ ignoreDiagnostics: true });
-  const app = await createStrapi(appContext).register();
+  const strapiInstance = await createStrapi(appContext).register();
+  // Outside the try: an invalid `typescript.strictTypes` throws with its own message, which the
+  // generator has not logged
+  const artifacts = getTypeArtifacts(strapiInstance);
 
   try {
     await tsUtils.generators.generate({
-      strapi: app,
+      strapi: strapiInstance,
       pwd: appContext.appDir,
       rootDir: outDir ?? undefined,
       logger: {
         silent,
         debug,
       },
-      artifacts: { contentTypes: true, components: true },
+      artifacts,
     });
   } catch {
     // The generator has already logged the failure (unless silent): only the exit code is left
     process.exitCode = 1;
   } finally {
-    await app.destroy();
+    await strapiInstance.destroy();
   }
 };
 
@@ -67,7 +71,7 @@ const action = async ({ debug, silent, verbose, outDir }: CmdOptions) => {
  */
 const command: StrapiCommand = () => {
   return createCommand('ts:generate-types')
-    .description(`Generate TypeScript typings for your schemas`)
+    .description(`Generate TypeScript typings for your schemas and plugin contracts`)
     .option('-d, --debug', `Run the generation with debug messages`, false)
     .option('-s, --silent', `Run the generation silently, without any output`, false)
     .option(
