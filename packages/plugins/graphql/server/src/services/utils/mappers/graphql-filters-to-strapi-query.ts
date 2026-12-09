@@ -9,7 +9,10 @@ export default ({ strapi }: Context) => {
   const { service: getService } = strapi.plugin('graphql');
 
   const recursivelyReplaceScalarOperators = (data: any): any => {
-    const { operators } = getService('builders').filters;
+    // Read by name: a key of the filters may not be an operator
+    const { operators } = getService('builders').filters as {
+      operators: Record<string, { strapiOperator: string }>;
+    };
 
     if (Array.isArray(data)) {
       return data.map(recursivelyReplaceScalarOperators);
