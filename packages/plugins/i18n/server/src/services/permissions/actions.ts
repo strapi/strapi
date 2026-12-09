@@ -1,6 +1,9 @@
 import { get } from 'lodash';
+import type { Core } from '@strapi/types';
 import { getService } from '../../utils';
 
+// With strict types, `satisfies` keeps the literals, so the IDs are checked. Without, the list has the
+// type it has on develop.
 const actions = [
   {
     section: 'settings',
@@ -37,7 +40,20 @@ const actions = [
     displayName: 'Delete',
     uid: 'locale.delete',
   },
-];
+] satisfies Core.IsStrict extends true
+  ? readonly Record<string, '' | (string & NonNullable<unknown>) | readonly unknown[]>[]
+  : unknown;
+
+// The declared permission action IDs match the registered actions.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type ActionIds = Core.Assert<
+  Core.IsStrict extends true
+    ? Core.SameNames<
+        Core.PermissionActionId<(typeof actions)[number]>,
+        Extract<Core.RegisteredPermissionAction, `plugin::i18n.${string}`>
+      >
+    : true
+>;
 
 const addLocalesPropertyIfNeeded = ({ value: action }: any) => {
   const {

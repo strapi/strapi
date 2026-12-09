@@ -1,4 +1,22 @@
 import { inspect } from 'node:util';
+import type { Core } from '@strapi/types';
+
+/** The content-type and component events the Content-Type Builder emits. */
+type SchemaEventName =
+  | 'content-type.create'
+  | 'content-type.update'
+  | 'content-type.delete'
+  | 'component.create'
+  | 'component.update'
+  | 'component.delete';
+
+/** With strict types, checks the payload against the registered event. Without, as on develop. */
+type EmitSchemaEvent = Core.IsStrict extends true
+  ? <TName extends SchemaEventName>(
+      eventName: TName,
+      payload: Strapi.Registries.Events[TName][0]
+    ) => Promise<void>
+  : (eventName: string, payload: Record<string, unknown>) => Promise<void>;
 
 /**
  * How long the request waits for the listeners of one schema event. A listener that
@@ -32,7 +50,10 @@ const formatError = (error: unknown) => {
  * A listener still running after `SCHEMA_EVENT_TIMEOUT_MS` is left running and the
  * request moves on.
  */
-export const emitSchemaEvent = async (eventName: string, payload: Record<string, unknown>) => {
+export const emitSchemaEvent: EmitSchemaEvent = async (
+  eventName: string,
+  payload: Record<string, unknown>
+) => {
   let timeout: NodeJS.Timeout | undefined;
 
   const emit = Promise.resolve()
