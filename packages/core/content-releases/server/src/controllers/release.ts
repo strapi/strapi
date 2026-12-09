@@ -186,11 +186,20 @@ const releaseController = {
   },
 
   async mapEntriesToReleases(ctx: Koa.Context) {
-    const { contentTypeUid, documentIds, locale } = ctx.query;
+    const {
+      contentTypeUid,
+      documentIds,
+      locale: queryLocale,
+    } = ctx.query as MapEntriesToReleases.Request['query'];
 
     if (!contentTypeUid || !documentIds) {
       throw new errors.ValidationError('Missing required query parameters');
     }
+
+    // The Content Manager sends the locale of its URL, whatever the content type
+    const locale = strapi.localization.isLocalizedContentType(strapi.getModel(contentTypeUid))
+      ? queryLocale
+      : undefined;
 
     const releaseService = getService('release', { strapi });
 
@@ -202,7 +211,7 @@ const releaseController = {
           entryDocumentId: {
             $in: documentIds,
           },
-          locale,
+          ...(locale !== undefined && { locale }),
         },
       },
       populate: {
