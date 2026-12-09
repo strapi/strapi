@@ -2,6 +2,7 @@ import type { Modules, UID } from '@strapi/types';
 
 import { formatDocumentWithMetadata } from '../controllers/utils/metadata';
 import type { GetMetadataOptions } from '../services/document-metadata';
+import type { PermissionChecker } from '../types/services';
 import { shapeRelationsForMcp } from './sanitizers/shape-relations';
 import type { RequiredOnCreate } from './schemas';
 
@@ -22,9 +23,7 @@ export const slugifyUidForMcpToolName = (uid: string): string => {
   return `${namespace.toLowerCase()}-${parts.join('_')}`;
 };
 
-type McpPermissionChecker = {
-  sanitizeOutput: (doc: unknown) => Promise<Record<string, unknown>>;
-};
+type McpPermissionChecker = Pick<PermissionChecker, 'sanitizeOutput'>;
 
 /**
  * Output chokepoint for MCP handlers returning `{ data, meta }`.
@@ -56,7 +55,10 @@ export const sanitizeFormatShape = async (
     return formatted;
   }
 
-  const shapedData = await shapeRelationsForMcp(uid, formatted.data as Record<string, unknown>);
+  const shapedData = await shapeRelationsForMcp(
+    uid,
+    formatted.data as unknown as Record<string, unknown>
+  );
   return { ...formatted, data: shapedData };
 };
 

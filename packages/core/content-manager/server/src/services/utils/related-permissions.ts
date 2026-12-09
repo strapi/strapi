@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isOperator, isOperatorOfType, traverse, traverseEntity } from '@strapi/utils';
 
 import type { Core, UID } from '@strapi/types';
+import type { queryParams } from '@strapi/utils';
 
 type Entry = { id?: unknown; __type?: string; [key: string]: unknown };
 
@@ -26,7 +27,10 @@ export interface ReadRules {
   /** Tells if the read rules have conditions, so that an entry is needed to check them. */
   requiresEntity(): Promise<boolean>;
   /** The columns and the populate of the attributes the read conditions use. */
-  getConditionsQuery(): Promise<{ select: string[]; populate: unknown }>;
+  getConditionsQuery(): Promise<{
+    select: string[];
+    populate: Core.IsStrict extends true ? queryParams.Params['populate'] : unknown;
+  }>;
   /** Tells if the user can read an entry, given the attributes the read conditions use. */
   canRead(conditionsEntity: Entry): boolean;
   /**
@@ -40,7 +44,9 @@ export interface ReadRules {
   /** The read rules one by one, or undefined when they can't be applied one by one. */
   getRules(): Promise<ReadRule[] | undefined>;
   /** Removes the sorts on fields that no read rule without conditions grants. */
-  sanitizeSort(sort: unknown): Promise<unknown>;
+  sanitizeSort(
+    sort: unknown
+  ): Promise<Core.IsStrict extends true ? queryParams.Params['sort'] : unknown>;
 }
 
 /**

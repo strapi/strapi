@@ -1,6 +1,6 @@
 import type Koa from 'koa';
 import { errors } from '@strapi/utils';
-import type { Data, Schema } from '@strapi/types';
+import type { Data, Schema, UID } from '@strapi/types';
 import { RELEASE_MODEL_UID } from '../constants';
 import {
   validateCreateFromSkippedEntries,
@@ -12,14 +12,12 @@ import type {
   CreateReleaseFromSkippedEntries,
   UpdateRelease,
   GetRelease,
-  Release,
   GetReleases,
+  GetReleasesByDocumentAttached,
   MapEntriesToReleases,
 } from '../../../shared/contracts/releases';
 import type { UserInfo } from '../../../shared/types';
 import { getService } from '../utils';
-
-type ReleaseWithPopulatedActions = Release & { actions: { count: number } };
 
 // The admin form extensions: the release forms take plugin values under `plugins.<pluginId>`
 interface ReleaseFormExtensions {
@@ -101,12 +99,15 @@ const releaseController = {
     });
     await permissionsManager.validateQuery(ctx.query);
     const releaseService = getService('release', { strapi });
-    const query = await permissionsManager.sanitizeQuery(ctx.query);
+    // The admin permissions manager returns sanitized queries as `unknown`.
+    const query = (await permissionsManager.sanitizeQuery(
+      ctx.query
+    )) as GetReleasesByDocumentAttached.Request['query'];
 
     await validatefindByDocumentAttachedParams(query);
 
     // If entry is a singleType, we need to manually add the entryDocumentId to the query
-    const model = strapi.getModel(query.contentType) as Schema.ContentType;
+    const model = strapi.getModel(query.contentType as UID.ContentType) as Schema.ContentType;
     if (model.kind && model.kind === 'singleType') {
       const document = await strapi.db.query(model.uid).findOne({ select: ['documentId'] });
 
@@ -154,7 +155,7 @@ const releaseController = {
           $or: [
             {
               id: {
-                $notIn: relatedReleases.map((release: any) => release.id),
+                $notIn: relatedReleases.map((release) => release.id),
               },
             },
             {
@@ -181,16 +182,16 @@ const releaseController = {
 
     const releaseService = getService('release', { strapi });
 
-    const query: GetReleases.Request['query'] = await permissionsManager.sanitizeQuery(userQuery);
+    const query = (await permissionsManager.sanitizeQuery(
+      userQuery
+    )) as GetReleases.Request['query'];
     const { results, pagination } = await releaseService.findPage(query);
 
     const notReadyCounts = await getService('release-action', { strapi }).countNotReadyByRelease(
-      results
-        .filter((release: ReleaseWithPopulatedActions) => !release.releasedAt)
-        .map((release: ReleaseWithPopulatedActions) => release.id)
+      results.filter((release) => !release.releasedAt).map((release) => release.id)
     );
 
-    const data = results.map((release: ReleaseWithPopulatedActions) => {
+    const data = results.map((release) => {
       const { actions, ...releaseData } = release;
       const notReadyCount = notReadyCounts.get(release.id);
 
@@ -296,7 +297,7 @@ const releaseController = {
     });
 
     const mappedEntriesInReleases = releasesWithActions.reduce(
-      (acc: MapEntriesToReleases.Response['data'], release: Release) => {
+      (acc: MapEntriesToReleases.Response['data'], release) => {
         release.actions.forEach((action) => {
           if (action.contentType !== contentTypeUid) {
             return;

@@ -10434,6 +10434,7 @@ __metadata:
     "@radix-ui/react-toggle-group": "npm:1.1.11"
     "@reduxjs/toolkit": "npm:1.9.7"
     "@strapi/admin": "npm:5.68.0"
+    "@strapi/content-manager": "npm:5.68.0"
     "@strapi/database": "npm:5.68.0"
     "@strapi/design-system": "npm:2.7.0"
     "@strapi/icons": "npm:2.7.0"
@@ -10482,12 +10483,15 @@ __metadata:
     zod: "npm:4.6.7"
   peerDependencies:
     "@strapi/admin": ^5.0.0
+    "@strapi/content-manager": ^5.0.0
     react: ^18.0.0
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
     "@strapi/admin":
+      optional: true
+    "@strapi/content-manager":
       optional: true
   languageName: unknown
   linkType: soft
