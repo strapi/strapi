@@ -89,6 +89,21 @@ describe('entity-manager relation-order deadlock retry', () => {
     expect(execute).toHaveBeenCalledTimes(2);
   });
 
+  it('retries when the deadlock is thrown by the commit itself', async () => {
+    const { em, transaction, commit, rollback } = setup();
+    const error = Object.assign(new Error('Deadlock found when trying to get lock'), {
+      errno: 1213,
+    });
+    commit.mockRejectedValueOnce(error);
+    jest.spyOn(em, 'updateRelations').mockResolvedValue(undefined as never);
+
+    await expect(update(em)).resolves.toBeUndefined();
+
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(rollback).toHaveBeenCalledTimes(1);
+  });
+
   it('does not retry a deadlock inside an outer transaction', async () => {
     const { em, transaction, rollback } = setup();
     const error = deadlock();
