@@ -1,6 +1,19 @@
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, isAbsolute, relative } from 'node:path';
 import handlebars from 'handlebars';
 import fs from 'fs-extra';
+
+import { GeneratorError } from './non-interactive';
+
+export {
+  GENERATOR_NAMES,
+  CONTENT_TYPE_KINDS,
+  ATTRIBUTE_TYPES,
+  GeneratorError,
+  isGeneratorName,
+  parseAttributes,
+  resolveAnswers,
+} from './non-interactive';
+export type { GeneratorName, GeneratorOptions } from './non-interactive';
 
 // Starts the Plop CLI programmatically
 export const runCLI = async () => {
@@ -25,12 +38,18 @@ export const runCLI = async () => {
 type GenerateOptions = {
   dir?: string;
   plopFile?: string;
+  /**
+   * When `false`, the generator writes nothing if a file it adds already exists, and throws a
+   * `GeneratorError` that lists those files. Defaults to `true`: existing files are replaced.
+   */
+  overwrite?: boolean;
 };
 
 type GeneratorFileAction = {
   type: 'add' | 'modify';
   path: string;
   templateFile?: string;
+  skipIfExists?: boolean;
   data?: Record<string, any>;
   transform?: (content: string) => string;
 };
@@ -40,7 +59,7 @@ type GeneratorAction = GeneratorFileAction | ((options: Record<string, any>) => 
 export const generate = async <T extends Record<string, any>>(
   generatorName: string,
   options: T,
-  { dir = process.cwd(), plopFile = 'plopfile.js' }: GenerateOptions = {}
+  { dir = process.cwd(), plopFile = 'plopfile.js', overwrite = true }: GenerateOptions = {}
 ) => {
   const resolvedDir = resolve(dir);
 
@@ -89,29 +108,76 @@ export const generate = async <T extends Record<string, any>>(
   const actions: GeneratorAction[] =
     typeof generator.actions === 'function' ? generator.actions(options) : generator.actions || [];
 
-  await executeActions(actions, options, resolvedDir);
+  if (!overwrite) {
+    await assertNoExistingFiles(actions, options, resolvedDir);
+  }
 
-  return { success: true };
+  const files = await executeActions(actions, options, resolvedDir);
+
+  return { success: true, files };
 };
 
 const registerHandlebarsHelpers = (helpers: Record<string, any>) => {
   Object.entries(helpers).forEach(([name, fn]) => handlebars.registerHelper(name, fn));
 };
 
-// Executes generator actions: add or modify files as specified
+// An action path is relative to `<dir>/src`, unless it is absolute (the migration generator).
+const resolveActionPath = (
+  action: GeneratorFileAction,
+  options: Record<string, any>,
+  dir: string
+) => {
+  const outputPath = handlebars.compile(action.path)(options);
+
+  return isAbsolute(outputPath) ? outputPath : join(dir, 'src', outputPath);
+};
+
+const assertNoExistingFiles = async (
+  actions: GeneratorAction[],
+  options: Record<string, any>,
+  dir: string
+) => {
+  const existing: string[] = [];
+
+  for (const action of actions) {
+    if (typeof action === 'function' || action.type !== 'add' || action.skipIfExists) {
+      continue;
+    }
+
+    const fullPath = resolveActionPath(action, options, dir);
+
+    if (await fs.pathExists(fullPath)) {
+      existing.push(relative(dir, fullPath));
+    }
+  }
+
+  if (existing.length > 0) {
+    throw new GeneratorError(
+      `Nothing was generated, because these files already exist: ${existing.join(', ')}.`
+    );
+  }
+};
+
+// Executes generator actions: add or modify files as specified.
+// Returns the absolute paths of the files it added or changed.
 const executeActions = async (
   actions: GeneratorAction[],
   options: Record<string, any>,
   dir: string
 ) => {
+  const files: string[] = [];
+
   for (const action of actions) {
     if (typeof action === 'function') {
       await action(options);
       continue;
     }
 
-    const outputPath = handlebars.compile(action.path)(options);
-    const fullPath = join(dir, 'src', outputPath);
+    const fullPath = resolveActionPath(action, options, dir);
+
+    if (action.type === 'add' && action.skipIfExists && (await fs.pathExists(fullPath))) {
+      continue;
+    }
 
     if (action.type === 'add' && action.templateFile) {
       const templatePath = join(__dirname, action.templateFile);
@@ -121,6 +187,7 @@ const executeActions = async (
 
       await fs.ensureDir(dirname(fullPath));
       await fs.writeFile(fullPath, output);
+      files.push(fullPath);
     }
 
     if (action.type === 'modify') {
@@ -128,7 +195,10 @@ const executeActions = async (
         const content = await fs.readFile(fullPath, 'utf8');
         const modified = action.transform ? action.transform(content) : content;
         await fs.writeFile(fullPath, modified);
+        files.push(fullPath);
       }
     }
   }
+
+  return [...new Set(files)];
 };
