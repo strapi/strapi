@@ -68,7 +68,7 @@ describe('CoreContentTypeRouteValidator accepts valid content API queries', () =
   ])('fields: %s', (queryString) => {
     const { fields } = parseQuery(queryString);
 
-    expect(query.fields?.safeParse(fields).error).toBeUndefined();
+    expect(query.fields?.safeParse(fields).success).toBe(true);
   });
 
   test.each([
@@ -83,7 +83,7 @@ describe('CoreContentTypeRouteValidator accepts valid content API queries', () =
   ])('populate: %s', (queryString) => {
     const { populate } = parseQuery(queryString);
 
-    expect(query.populate?.safeParse(populate).error).toBeUndefined();
+    expect(query.populate?.safeParse(populate).success).toBe(true);
   });
 
   test.each([
@@ -97,7 +97,7 @@ describe('CoreContentTypeRouteValidator accepts valid content API queries', () =
   ])('sort: %s', (queryString) => {
     const { sort } = parseQuery(queryString);
 
-    expect(query.sort?.safeParse(sort).error).toBeUndefined();
+    expect(query.sort?.safeParse(sort).success).toBe(true);
   });
 
   test.each([
@@ -110,7 +110,7 @@ describe('CoreContentTypeRouteValidator accepts valid content API queries', () =
   ])('filters: %s', (queryString) => {
     const { filters } = parseQuery(queryString);
 
-    expect(query.filters?.safeParse(filters).error).toBeUndefined();
+    expect(query.filters?.safeParse(filters).success).toBe(true);
   });
 
   test('parsing keeps the query values unchanged', () => {
@@ -156,8 +156,8 @@ describe('CoreContentTypeRouteValidator accepts valid content API bodies', () =>
     ['to-many relation disconnect', { tags: { disconnect: [5] } }],
     ['to-many relation connect and disconnect', { tags: { connect: [1], disconnect: [2] } }],
   ])('%s', (_label, data) => {
-    expect(validator.body.safeParse({ data }).error).toBeUndefined();
-    expect(validator.partialBody.safeParse({ data }).error).toBeUndefined();
+    expect(validator.body.safeParse({ data }).success).toBe(true);
+    expect(validator.partialBody.safeParse({ data }).success).toBe(true);
   });
 
   test('parsing a body keeps the relation input unchanged', () => {
@@ -285,8 +285,8 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     expect(productValidator.body.parse({ data: required })).toEqual({ data: required });
     expect(
       productValidator.body.safeParse({ data: { ...required, owner: null, requiredGallery: null } })
-        .error
-    ).toBeUndefined();
+        .success
+    ).toBe(true);
   });
 
   test('a required attribute with a default can be omitted on create', () => {
@@ -301,9 +301,9 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
   });
 
   test('a required boolean accepts null', () => {
-    expect(
-      productValidator.body.safeParse({ data: { ...required, isPinned: null } }).error
-    ).toBeUndefined();
+    expect(productValidator.body.safeParse({ data: { ...required, isPinned: null } }).success).toBe(
+      true
+    );
   });
 
   test.each([
@@ -338,9 +338,7 @@ describe('CoreContentTypeRouteValidator body presence rules', () => {
     ['to-one relation as an array', { owner: [documentId] }],
     ['to-one relation connect null', { owner: { connect: null, disconnect: [documentId] } }],
   ])('%s', (_label, data) => {
-    expect(productValidator.body.safeParse({ data: { ...required, ...data } }).error).toBe(
-      undefined
-    );
+    expect(productValidator.body.safeParse({ data: { ...required, ...data } }).success).toBe(true);
     expect(productValidator.partialBody.parse({ data })).toEqual({ data });
   });
 
@@ -403,9 +401,9 @@ describe('CoreContentTypeRouteValidator numeric strings', () => {
       const atCap = '1'.repeat(MAX_LENGTH);
       const overCap = '1'.repeat(MAX_LENGTH + 1);
 
-      expect(
-        validator.partialBody.safeParse({ data: { [attributeName]: atCap } }).error
-      ).toBeUndefined();
+      expect(validator.partialBody.safeParse({ data: { [attributeName]: atCap } }).success).toBe(
+        true
+      );
       expect(validator.partialBody.safeParse({ data: { [attributeName]: overCap } }).success).toBe(
         false
       );
@@ -415,7 +413,7 @@ describe('CoreContentTypeRouteValidator numeric strings', () => {
   test.each([['1'], ['-1.5'], ['.5'], ['1.'], ['1e3'], [' 2.5E-3 ']])(
     'float accepts %j',
     (value) => {
-      expect(validator.partialBody.safeParse({ data: { rating: value } }).error).toBeUndefined();
+      expect(validator.partialBody.safeParse({ data: { rating: value } }).success).toBe(true);
     }
   );
 
@@ -441,7 +439,7 @@ describe('CoreContentTypeRouteValidator query shapes', () => {
       const parsed = parseQuery(param) as Record<string, unknown>;
 
       expect(parsed[param]).toBeNull();
-      expect(query[param as 'fields']?.safeParse(parsed[param]).error).toBeUndefined();
+      expect(query[param as 'fields']?.safeParse(parsed[param]).success).toBe(true);
     }
   );
 
@@ -450,7 +448,7 @@ describe('CoreContentTypeRouteValidator query shapes', () => {
     (queryString) => {
       const { sort } = parseQuery(queryString);
 
-      expect(query.sort?.safeParse(sort).error).toBeUndefined();
+      expect(query.sort?.safeParse(sort).success).toBe(true);
     }
   );
 });
@@ -498,7 +496,7 @@ describe('CoreContentTypeRouteValidator sort follows the runtime', () => {
     (queryString) => {
       const parsed = parseQuery(queryString);
 
-      expect(sort?.safeParse(parsed.sort).error).toBeUndefined();
+      expect(sort?.safeParse(parsed.sort).success).toBe(true);
     }
   );
 
@@ -507,7 +505,7 @@ describe('CoreContentTypeRouteValidator sort follows the runtime', () => {
     (queryString) => {
       const parsed = parseQuery(queryString);
 
-      expect(sort?.safeParse(parsed.sort).error).toBeUndefined();
+      expect(sort?.safeParse(parsed.sort).success).toBe(true);
     }
   );
 
@@ -613,7 +611,7 @@ describe('CoreContentTypeRouteValidator numeric strings follow the yup cast', ()
   test.each([['1e3'], ['1.0'], ['1.'], ['1.5e1'], [' +5 '], ['00012'], ['1E3']])(
     'integer accepts %j',
     (value) => {
-      expect(validator.partialBody.safeParse({ data: { views: value } }).error).toBeUndefined();
+      expect(validator.partialBody.safeParse({ data: { views: value } }).success).toBe(true);
     }
   );
 
@@ -646,4 +644,138 @@ describe('CoreContentTypeRouteValidator numeric strings follow the yup cast', ()
       }
     }
   );
+});
+
+describe('CoreContentTypeRouteValidator relation reference status follows the document service', () => {
+  const documentId = 'wv7wthxsdxj4jvqasrg8soyl';
+
+  // `getRelationTargetStatus` reads `null` as no status and any other value than `published` as
+  // draft; `{ id }` references ignore `status`
+  test.each([
+    ['a documentId reference with a null status', { author: { documentId, status: null } }],
+    ['a documentId reference with another status', { author: { documentId, status: 'modified' } }],
+    ['an id reference with any status', { author: { id: 1, status: 'active' } }],
+    ['a connect with a null status', { tags: { connect: [{ documentId, status: null }] } }],
+  ])('%s passes', (_label, data) => {
+    expect(validator.partialBody.safeParse({ data }).success).toBe(true);
+    expect(validator.partialBody.parse({ data })).toEqual({ data });
+  });
+
+  test('a documentId reference with a non-string status fails', () => {
+    expect(
+      validator.partialBody.safeParse({ data: { author: { documentId, status: 1 } } }).success
+    ).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator skips the bounds of conditionally visible attributes', () => {
+  const form = {
+    uid: 'api::form.form',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    options: { draftAndPublish: false },
+    attributes: {
+      kind: { type: 'string' },
+      steps: {
+        type: 'component',
+        component: 'shared.step',
+        repeatable: true,
+        required: true,
+        min: 2,
+        max: 3,
+        conditions: { visible: { '==': [{ var: 'kind' }, 'wizard'] } },
+      },
+      blocks: {
+        type: 'dynamiczone',
+        components: ['shared.quote'],
+        min: 2,
+        conditions: { visible: { '==': [{ var: 'kind' }, 'page'] } },
+      },
+      code: {
+        type: 'string',
+        minLength: 5,
+        conditions: { visible: { '==': [{ var: 'kind' }, 'coupon'] } },
+      },
+      score: {
+        type: 'integer',
+        min: 10,
+        conditions: { visible: { '==': [{ var: 'kind' }, 'quiz'] } },
+      },
+      contact: {
+        type: 'email',
+        conditions: { visible: { '==': [{ var: 'kind' }, 'lead'] } },
+      },
+    },
+  } as unknown as Schema.ContentType;
+
+  const formValidator = new CoreContentTypeRouteValidator(
+    { getModel: vi.fn(() => form) } as unknown as Core.Strapi,
+    'api::form.form'
+  );
+
+  // The entity validator skips every check while the rule hides the attribute
+  test.each([
+    ['a repeatable component below its min', { steps: [] }],
+    ['a repeatable component above its max', { steps: [{}, {}, {}, {}] }],
+    ['a dynamic zone below its min', { blocks: [{ __component: 'shared.quote' }] }],
+    ['a string below its minLength', { code: '' }],
+    ['an integer below its min', { score: 1 }],
+    ['an email that is not an email', { contact: 'not an email' }],
+  ])('%s passes', (_label, data) => {
+    expect(formValidator.body.safeParse({ data: { kind: 'other', ...data } }).success).toBe(true);
+  });
+
+  test('the attribute type still applies', () => {
+    expect(formValidator.partialBody.safeParse({ data: { score: 'ten' } }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator biginteger strings', () => {
+  test('a biginteger string of exactly 100 characters passes, 101 fails', () => {
+    expect(validator.partialBody.safeParse({ data: { bigCount: '1'.repeat(100) } }).success).toBe(
+      true
+    );
+    expect(validator.partialBody.safeParse({ data: { bigCount: '1'.repeat(101) } }).success).toBe(
+      false
+    );
+  });
+
+  test.each([['0x10'], ['0b11'], ['0o7'], ['1 2']])('rejects %j', (value) => {
+    expect(validator.partialBody.safeParse({ data: { bigCount: value } }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator numeric strings in other bases', () => {
+  // yup also casts these, the schemas accept decimal and exponent notation only
+  test.each([['0x10'], ['0b11'], ['0o7'], ['1 2']])('integer and float reject %j', (value) => {
+    expect(validator.partialBody.safeParse({ data: { views: value } }).success).toBe(false);
+    expect(validator.partialBody.safeParse({ data: { rating: value } }).success).toBe(false);
+  });
+});
+
+describe('CoreContentTypeRouteValidator drops keys a body cannot write', () => {
+  test('unknown keys and non-writable attributes are dropped from the parse result', () => {
+    const locked = {
+      uid: 'api::locked.locked',
+      modelType: 'contentType',
+      kind: 'collectionType',
+      options: { draftAndPublish: false },
+      attributes: {
+        title: { type: 'string' },
+        slugHash: { type: 'string', writable: false },
+      },
+    } as unknown as Schema.ContentType;
+
+    const lockedValidator = new CoreContentTypeRouteValidator(
+      { getModel: vi.fn(() => locked) } as unknown as Core.Strapi,
+      'api::locked.locked'
+    );
+
+    const parsed = lockedValidator.body.parse({
+      data: { title: 'Hello', slugHash: 'abc', unknown: 1 },
+      meta: { extra: true },
+    });
+
+    expect(parsed).toEqual({ data: { title: 'Hello' } });
+  });
 });

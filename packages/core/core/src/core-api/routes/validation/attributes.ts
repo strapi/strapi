@@ -624,8 +624,13 @@ export const blocksToInputSchema = (attribute: Schema.Attribute.Blocks) => {
  * @returns A Zod schema for input validation of the boolean field.
  */
 export const booleanToInputSchema = (attribute: Schema.Attribute.Boolean) => {
-  // Draft saves accept `null` for a required boolean, so it stays nullable
-  const baseSchema = z.union([z.boolean(), z.enum(BOOLEAN_LITERAL_VALUES)]).nullable();
+  const { required, conditions } = attribute;
+
+  // Draft saves accept `null` for a required boolean, so it stays nullable. `maybeRequiredInput`
+  // already makes the other booleans nullable.
+  const isNullableRequired = required === true && conditions?.visible === undefined;
+  const booleanSchema = z.union([z.boolean(), z.enum(BOOLEAN_LITERAL_VALUES)]);
+  const baseSchema = isNullableRequired === true ? booleanSchema.nullable() : booleanSchema;
 
   const schema = augmentSchema(baseSchema, [maybeRequiredInput(attribute)]);
 
@@ -769,26 +774,31 @@ export const jsonToInputSchema = (attribute: Schema.Attribute.JSON) => {
   return schema.describe('A JSON field');
 };
 
-const relationReferenceOptions = {
-  locale: z.string().nullable().optional(),
-  status: z.enum(['draft', 'published']).optional(),
-};
-
 /**
- * A reference to a related entry: its document ID, its entry ID, or an object with one of them
- * that can also select the locale and status of the related document. Connect positions
- * (`position: { before, after, start, end }`) and other keys are kept as sent.
+ * A reference to a related entry: its document ID, its entry ID, or an object with one of them.
+ * A `documentId` reference can also select the locale and status of the related document. The
+ * document service (`getRelationTargetStatus`) reads a `null` status as none and any status other
+ * than `published` as draft, so the status is any string. An `{ id }` reference ignores both.
+ * Connect positions (`position: { before, after, start, end }`) and other keys are kept as sent.
  */
 const relationReferenceSchema = z
   .union([
     z.string().describe('A document ID'),
     z.number().describe('An entry ID'),
     z
-      .looseObject({ documentId: z.string(), ...relationReferenceOptions })
+      .looseObject({
+        documentId: z.string(),
+        locale: z.string().nullable().optional(),
+        status: z
+          .string()
+          .nullable()
+          .optional()
+          .describe('`published`, or `draft` for any other value'),
+      })
       .describe('A related document, with its locale, status or connect position'),
     z
-      .looseObject({ id: z.union([z.string(), z.number()]), ...relationReferenceOptions })
-      .describe('A related entry, with its locale, status or connect position'),
+      .looseObject({ id: z.union([z.string(), z.number()]) })
+      .describe('A related entry, with its connect position'),
   ])
   .describe('A related entry');
 

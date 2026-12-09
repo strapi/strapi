@@ -4,6 +4,7 @@
  */
 
 import type { Core, Schema } from '@strapi/types';
+import { omit } from 'lodash';
 import * as z from 'zod/v4';
 
 // eslint-disable-next-line import/no-cycle
@@ -165,6 +166,42 @@ export const mapAttributeToSchema = (
   }
 };
 
+const hasVisibilityRule = (attribute: Schema.Attribute.AnyAttribute) => {
+  const { conditions } = attribute as { conditions?: { visible?: unknown } };
+
+  return conditions?.visible !== undefined;
+};
+
+/**
+ * The options the entity validator does not check while a `conditions.visible` rule hides the
+ * attribute. The rule also goes, so the attribute then maps as usual.
+ */
+const HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS = ['min', 'max', 'minLength', 'maxLength', 'conditions'];
+
+/**
+ * Maps an attribute with a `conditions.visible` rule. The entity validator skips every check while
+ * the rule hides the attribute, and the rule depends on the rest of the entry, so the schema keeps
+ * the attribute type, drops its bounds and formats, and accepts a missing value or `null`.
+ */
+const mapHiddenAttributeToInputSchema = (
+  strapi: Core.Strapi,
+  attribute: Schema.Attribute.AnyAttribute
+): z.ZodTypeAny => {
+  const withoutChecks = omit(
+    attribute,
+    HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS
+  ) as Schema.Attribute.AnyAttribute;
+
+  const schema =
+    withoutChecks.type === 'email'
+      ? attributes
+          .textToInputSchema({ ...withoutChecks, type: 'string' })
+          .describe('An email field')
+      : mapAttributeToInputSchema(strapi, withoutChecks);
+
+  return schema.nullable().optional();
+};
+
 /**
  * Maps a Strapi attribute definition to a corresponding Zod input validation schema.
  *
@@ -209,6 +246,10 @@ export const mapAttributeToInputSchema = (
   strapi: Core.Strapi,
   attribute: Schema.Attribute.AnyAttribute
 ): z.ZodTypeAny => {
+  if (hasVisibilityRule(attribute) === true) {
+    return mapHiddenAttributeToInputSchema(strapi, attribute);
+  }
+
   switch (attribute.type) {
     case 'biginteger':
       return attributes.bigIntegerToInputSchema(attribute);

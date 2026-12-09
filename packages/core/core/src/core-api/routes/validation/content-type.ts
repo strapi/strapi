@@ -278,7 +278,12 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
         // A root array holds filters the runtime applies one by one
         z.array(filtersObject),
       ])
-      .describe('Filters to apply to the query');
+      .describe(
+        this.describeFieldNames(
+          'Filters to apply to the query, by attribute, relation, `id` or `documentId`, combined with `$and`, `$or` and `$not`',
+          ['id', 'documentId', ...Object.keys(this._scalarFields)]
+        )
+      );
   }
 
   get locale() {
