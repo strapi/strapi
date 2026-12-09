@@ -301,7 +301,7 @@ export const mapAttributeToInputSchema = (
     case 'json':
       return attributes.jsonToInputSchema(attribute);
     case 'media':
-      return attributes.mediaToInputSchema();
+      return attributes.mediaToInputSchema(attribute);
     case 'relation':
       return attributes.relationToInputSchema();
     case 'password':

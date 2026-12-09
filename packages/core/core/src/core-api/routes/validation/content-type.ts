@@ -74,6 +74,17 @@ const isValidSort = (sort: unknown): boolean => {
 };
 
 /**
+ * A query parameter that can be absent or `null`. The description moves to the outer schema, so
+ * the OpenAPI document keeps it on the parameter.
+ */
+const nullableQueryParam = (schema: z.ZodType) => {
+  return schema
+    .nullable()
+    .optional()
+    .describe(schema.description ?? '');
+};
+
+/**
  * A validator for core content-type routes.
  *
  * Provides validation schemas and utilities for handling content-type-specific route validation.
@@ -270,14 +281,8 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
    * `$or`, `$not`) as keys. The query validator checks them against the model.
    */
   protected get schemaAwareFilters() {
-    const filtersObject = z.record(z.string(), z.unknown());
-
     return z
-      .union([
-        filtersObject,
-        // A root array holds filters the runtime applies one by one
-        z.array(filtersObject),
-      ])
+      .record(z.string(), z.unknown())
       .describe(
         this.describeFieldNames(
           'Filters to apply to the query, by attribute, relation, `id` or `documentId`, combined with `$and`, `$or` and `$not`',
@@ -364,10 +369,10 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
     // A bare `?fields`, `?populate`, `?sort` or `?filters` is `null` (the query parser uses
     // `strictNullHandling`), and the runtime ignores it
     const map: Record<QueryParam, () => z.Schema> = {
-      fields: () => this.schemaAwareQueryFields.nullable().optional(),
-      populate: () => this.schemaAwareQueryPopulate.nullable().optional(),
-      sort: () => this.schemaAwareQuerySort.nullable().optional(),
-      filters: () => this.schemaAwareFilters.nullable().optional(),
+      fields: () => nullableQueryParam(this.schemaAwareQueryFields),
+      populate: () => nullableQueryParam(this.schemaAwareQueryPopulate),
+      sort: () => nullableQueryParam(this.schemaAwareQuerySort),
+      filters: () => nullableQueryParam(this.schemaAwareFilters),
       locale: () => this.locale.optional(),
       pagination: () => this.pagination.optional(),
       status: () => this.status.optional(),

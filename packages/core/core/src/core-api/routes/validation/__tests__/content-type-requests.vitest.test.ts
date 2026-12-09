@@ -51,6 +51,22 @@ const strapi = {
 
 const validator = new CoreContentTypeRouteValidator(strapi, 'api::article.article');
 
+const productValidatorForMedia = new CoreContentTypeRouteValidator(
+  {
+    getModel: vi.fn(() => ({
+      uid: 'api::shop.shop',
+      modelType: 'contentType',
+      kind: 'collectionType',
+      options: { draftAndPublish: false },
+      attributes: {
+        cover: { type: 'media', multiple: false },
+        gallery: { type: 'media', multiple: true },
+      },
+    })),
+  } as unknown as Core.Strapi,
+  'api::shop.shop'
+);
+
 /** Parses a query string with the `strapi::query` middleware defaults, as for `ctx.query` */
 const parseQuery = (queryString: string) => {
   return qs.parse(queryString, { strictNullHandling: true, arrayLimit: 100, depth: 20 });
@@ -162,8 +178,11 @@ describe('CoreContentTypeRouteValidator accepts valid content API bodies', () =>
 
   test('parsing a body keeps the relation input unchanged', () => {
     const data = {
-      author: { documentId, locale: 'fr', status: 'draft' },
-      tags: { connect: [{ documentId, position: { end: true } }], disconnect: [2] },
+      author: { documentId, locale: 'fr' },
+      tags: {
+        connect: [{ documentId, status: 'draft', position: { end: true } }],
+        disconnect: [2],
+      },
     };
 
     expect(validator.body.parse({ data })).toEqual({ data });
@@ -421,11 +440,12 @@ describe('CoreContentTypeRouteValidator numeric strings', () => {
 describe('CoreContentTypeRouteValidator query shapes', () => {
   const query = validator.queryParams(['fields', 'populate', 'sort', 'filters']);
 
-  test('root-array filters pass', () => {
+  // The document service reads a root array as an object with numeric keys and fails
+  test('root-array filters fail', () => {
     const { filters } = parseQuery('filters[0][title][$eq]=a&filters[1][views][$gt]=1');
 
     expect(Array.isArray(filters)).toBe(true);
-    expect(query.filters?.parse(filters)).toEqual(filters);
+    expect(query.filters?.safeParse(filters).success).toBe(false);
   });
 
   test.each([['fields'], ['populate'], ['sort'], ['filters']])(
@@ -626,10 +646,11 @@ describe('CoreContentTypeRouteValidator numeric strings follow the yup cast', ()
   test.each([['rating'], ['price'], ['views']])(
     'the %s pattern matches upper-case exponents without flags',
     (attributeName) => {
-      const jsonSchema = z.toJSONSchema(validator.partialBody, { io: 'input' }) as {
-        properties: { data: { properties: Record<string, unknown> } };
-      };
-      const patterns = JSON.stringify(jsonSchema.properties.data.properties[attributeName]).match(
+      const jsonSchema: unknown = z.toJSONSchema(validator.partialBody, { io: 'input' });
+      const { properties } = (
+        jsonSchema as { properties: { data: { properties: Record<string, unknown> } } }
+      ).properties.data;
+      const patterns = JSON.stringify(properties[attributeName]).match(
         /"pattern":"((?:[^"\\]|\\.)*)"/g
       );
 
@@ -642,26 +663,64 @@ describe('CoreContentTypeRouteValidator numeric strings follow the yup cast', ()
   );
 });
 
-describe('CoreContentTypeRouteValidator relation reference status follows the document service', () => {
+describe('CoreContentTypeRouteValidator relation reference status and position', () => {
   const documentId = 'wv7wthxsdxj4jvqasrg8soyl';
 
-  // `getRelationTargetStatus` reads `null` as no status and any other value than `published` as
-  // draft; `{ id }` references ignore `status`
+  // Inside an operation, `getRelationTargetStatus` reads `null` as no status and any other value
+  // than `published` as draft
   test.each([
-    ['a documentId reference with a null status', { author: { documentId, status: null } }],
-    ['a documentId reference with another status', { author: { documentId, status: 'modified' } }],
-    // A non-string status or locale proves `{ id }` references do not check them
-    ['an id reference with any status and locale', { author: { id: 1, status: 1, locale: 2 } }],
     ['a connect with a null status', { tags: { connect: [{ documentId, status: null }] } }],
+    ['a connect with another status', { tags: { connect: [{ documentId, status: 'modified' }] } }],
+    ['a set with a status', { tags: { set: [{ documentId, status: 'published' }] } }],
+    [
+      'a connect with a status and a position',
+      { tags: { connect: [{ documentId, status: 'published', position: { end: true } }] } },
+    ],
+    [
+      'a connect by id with a position',
+      { tags: { connect: [{ id: 1, position: { start: true } }] } },
+    ],
   ])('%s passes', (_label, data) => {
     expect(validator.partialBody.safeParse({ data }).success).toBe(true);
     expect(validator.partialBody.parse({ data })).toEqual({ data });
   });
 
-  test('a documentId reference with a non-string status fails', () => {
-    expect(
-      validator.partialBody.safeParse({ data: { author: { documentId, status: 1 } } }).success
-    ).toBe(false);
+  test.each([
+    ['a non-string status', { tags: { connect: [{ documentId, status: 1 }] } }],
+    ['a non-object position', { tags: { connect: [{ documentId, position: 'end' }] } }],
+  ])('a connect with %s fails', (_label, data) => {
+    expect(validator.partialBody.safeParse({ data }).success).toBe(false);
+  });
+
+  // A direct reference declares no status or position: input validation reads its other keys as
+  // attributes of the related entry
+  test('a direct reference keeps undeclared keys as sent', () => {
+    const data = { author: { id: 1, status: 1, locale: 2 } };
+
+    expect(validator.partialBody.parse({ data })).toEqual({ data });
+  });
+});
+
+describe('CoreContentTypeRouteValidator single media empty updates', () => {
+  // The entity manager reads `{}` and `{ options }` as an empty delta and keeps the file
+  test.each([
+    ['an empty object', { cover: {} }],
+    ['options only', { cover: { options: { strict: false } } }],
+  ])('a partial update of a populated single media with %s passes', (_label, data) => {
+    expect(productValidatorForMedia.partialBody.parse({ data })).toEqual({ data });
+  });
+
+  test.each([
+    ['a malformed operation', { cover: { connect: true } }],
+    ['an unknown key', { cover: { strict: false } }],
+  ])('a single media with %s fails', (_label, data) => {
+    expect(productValidatorForMedia.partialBody.safeParse({ data }).success).toBe(false);
+  });
+
+  test('a multiple media still needs a reference or an operation', () => {
+    expect(productValidatorForMedia.partialBody.safeParse({ data: { gallery: {} } }).success).toBe(
+      false
+    );
   });
 });
 

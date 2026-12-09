@@ -776,12 +776,28 @@ export const jsonToInputSchema = (attribute: Schema.Attribute.JSON) => {
 
 /**
  * A reference to a related entry: its document ID, its entry ID, or an object with one of them.
- * A `documentId` reference can also select the locale and status of the related document. The
- * document service (`getRelationTargetStatus`) reads a `null` status as none and any status other
- * than `published` as draft, so the status is any string. An `{ id }` reference ignores both.
- * Connect positions (`position: { before, after, start, end }`) and other keys are kept as sent.
+ * A `documentId` object can select the locale of the related document. Input validation reads the
+ * other keys of a direct reference as attributes of the related entry, so they are kept as sent
+ * and left to it.
  */
 const relationReferenceSchema = z
+  .union([
+    z.string().describe('A document ID'),
+    z.number().describe('An entry ID'),
+    z
+      .looseObject({ documentId: z.string(), locale: z.string().nullable().optional() })
+      .describe('A related document, with its locale'),
+    z.looseObject({ id: z.union([z.string(), z.number()]) }).describe('A related entry'),
+  ])
+  .describe('A related entry');
+
+/**
+ * Inside `connect`, `disconnect` and `set`, a reference object can also select the status of the
+ * related document and the position of the connection. The document service
+ * (`getRelationTargetStatus`) reads a `null` status as none and any status other than `published`
+ * as draft, so the status is any string.
+ */
+const relationOperationItemSchema = z
   .union([
     z.string().describe('A document ID'),
     z.number().describe('An entry ID'),
@@ -794,16 +810,26 @@ const relationReferenceSchema = z
           .nullable()
           .optional()
           .describe('`published`, or `draft` for any other value'),
+        position: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('Where to connect the entry: before, after, start or end'),
       })
       .describe('A related document, with its locale, status or connect position'),
     z
-      .looseObject({ id: z.union([z.string(), z.number()]) })
+      .looseObject({
+        id: z.union([z.string(), z.number()]),
+        position: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('Where to connect the entry: before, after, start or end'),
+      })
       .describe('A related entry, with its connect position'),
   ])
   .describe('A related entry');
 
 const relationReferencesSchema = z
-  .union([relationReferenceSchema, z.array(relationReferenceSchema)])
+  .union([relationOperationItemSchema, z.array(relationOperationItemSchema)])
   .nullable()
   .optional();
 
@@ -844,10 +870,24 @@ const relationPresence: InputPresence = { required: false };
 
 /**
  * Converts a media attribute to a Zod schema for input validation.
+ * @param attribute - The Media attribute object from the Strapi schema.
  * @returns A Zod schema for input validation of the media field.
  */
-export const mediaToInputSchema = () => {
-  const schema = augmentSchema(relationInputSchema, [maybeRequiredInput(relationPresence)]);
+export const mediaToInputSchema = (
+  attribute: Schema.Attribute.Media<Schema.Attribute.MediaKind | undefined, boolean>
+) => {
+  // A single media also accepts an empty update, `{}` or `{ options }`, which keeps its file
+  const baseSchema =
+    attribute.multiple === true
+      ? relationInputSchema
+      : z.union([
+          relationInputSchema,
+          z
+            .strictObject({ options: z.record(z.string(), z.unknown()).optional() })
+            .describe('An empty update, which keeps the file'),
+        ]);
+
+  const schema = augmentSchema(baseSchema, [maybeRequiredInput(relationPresence)]);
 
   return schema.describe('A media field');
 };
