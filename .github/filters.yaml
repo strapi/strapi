@@ -17,7 +17,6 @@ backend:
   - 'packages/core/types/**'
   - 'packages/core/strapi/strict-types.d.ts'
   - 'packages/**/tsconfig*.json'
-  - 'tests/types/**'
   - 'jest-preset.unit.js'
   - 'tests/helpers/**'
   - 'tests/setup/unit.setup.js'

@@ -215,7 +215,7 @@ export {};
 A route config rejects every name the registries do not hold, so declare every policy and
 middleware that a route names. Declaring them changes no other lookup: the services, controllers
 and config of the plugin stay `unknown` until it declares them. The consumer test of
-`tests/types/registries/fixtures/local-plugin-contracts.ts` covers the accepted names, the config
+`tests-next/types/registries/fixtures/local-plugin-contracts.ts` covers the accepted names, the config
 checks, the typos in the plugin part and in the name part, and the path through `plugins.d.ts`
 with a built local plugin (`fixtures/local-plugin/`).
 
@@ -454,7 +454,7 @@ contracts, strict lookups). Package sources must therefore compile in both modes
 - Packages whose `registries.ts` imports `@strapi/strapi/strict-types` (plugins) exclude it from
   `tsconfig.build.json`, since it turns strict mode on.
 - `yarn test:ts` keeps checking the sources in strict mode, and the strict-off parity helper
-  (`tests/types/strict-off-parity`) compares the published types with develop.
+  (`tests-next/types/strict-off-parity`) compares the published types with develop.
 
 A package's own contracts come from its `src/` directory. A package that looks up another
 package's services, controllers, policies, or config loads that package's contracts from
@@ -545,7 +545,7 @@ A cast that develop already has stays as it is. When you tie that code to its co
 
 `yarn test:types:contract-any` lists every `any` that an application with strict types reads in
 the registered contracts, and fails when the list differs from
-`tests/types/contract-any/known-any.json`. CI runs it as the last step of the `typescript` job.
+`tests-next/types/contract-any/known-any.json`. CI runs it as the last step of the `typescript` job.
 
 The check builds an application program from the published declarations (`dist`, so build first)
 once per license scope: every licensed feature listed, and no license marker. It walks each member
@@ -572,7 +572,7 @@ It fails with one line per difference:
 - `NO REASON`: a listed member has no `reason`.
 
 When an `any` must stay, or after a fix, build and run
-`node tests/types/contract-any/check.cjs --update`. It keeps the reasons of the members still
+`node tests-next/types/contract-any/check.cjs --update`. It keeps the reasons of the members still
 found, drops the paths that are gone, and adds new members with an empty `reason`, so the check
 fails until you write one. `tracking` is optional. `--print` lists what the check finds without
 comparing.
@@ -713,12 +713,12 @@ pin those results until the repository is typed.
   domain types of `contentType`, `entryDocumentId` and `reason`, and the entry of a `findPage` row
   has a `locale` of `string | null`, because the runtime returns `null` for a content type without
   i18n. The other fields of that entry are values, `unknown` as in `AnyDocument`.
-- Check the rows against the types with a shape comparison: the probe module
-  `tests/api/core/admin/admin-service-shapes/probe.ts` makes the calls, and the API test compares
+- Check the rows against the types with a shape comparison, in
+  `tests-next/api/tests/strict-types/`: the probe module `admin-service-shapes/probe.ts` makes the
+  calls in the server (a server script built by `utils/probe-script.ts`), and the API test compares
   the shape of each runtime result with the type of its variable in a strict program
-  (`tests/api/utils/shapes.ts`). The content-releases services do the same in
-  `tests/api/core/content-releases/content-releases-service-shapes.test.api.ts` with its
-  `content-releases-service-shapes/probe.ts`.
+  (`utils/shapes.ts`). The content-releases services do the same in
+  `content-releases-service-shapes.api-test.ts` with its `content-releases-service-shapes/probe.ts`.
 - Keep the members that the package itself calls on the implementation's types: internal code reads
   them through its own `getService` (`ImplementationServices` in the admin).
 
@@ -1585,8 +1585,8 @@ The legacy shape is the previous release's type, copied as is. When the publishe
 that applications see, such as `Params.Create`, keep the alias and gate inside it: a `never` key or
 an `unknown` intersection member without strict types. A conditional at the top of the alias
 resolves to its legacy branch, which prints under another name and changes the strict-off surface. The strict-off parity fixtures in
-`tests/types/registries/fixtures/parity-*.ts` pin that shape: they must compile against both the
-current code and the previous release. `tests/types/registries/consumer.test.cjs` compiles them.
+`tests-next/types/registries/fixtures/parity-*.ts` pin that shape: they must compile against both the
+current code and the previous release. `tests-next/types/registries/consumer.test.cjs` compiles them.
 
 Package code tied to its contract gates a type the same way, with the strict side first:
 `Core.IsStrict extends true ? <strict> : <legacy>`. Take the strict side from the contract, e.g.
@@ -1615,7 +1615,7 @@ editor completions, generated application modules in CommonJS and ECMAScript mod
 applications, and accidental publication of strict activation. CI runs these checks
 after the monorepo build.
 
-`yarn test:types:strict-off` runs the strict-off parity helper (`tests/types/strict-off-parity`),
+`yarn test:types:strict-off` runs the strict-off parity helper (`tests-next/types/strict-off-parity`),
 and CI runs it after the published-contract tests. It compares this checkout with its merge base
 with develop (`git merge-base origin/develop HEAD`), the commit the change starts from, so commits
 that land on develop after it never show up. Its fixture application has no
@@ -1645,7 +1645,7 @@ runs reuse that build until the merge base changes, for example after a rebase o
 the helper names the command again. CI runs the same command, on the pull request's merge commit,
 whose merge base is the develop commit it merges into. Nothing is committed or regenerated by hand
 at a rebase. `--base-dir <dir>` builds the merge base elsewhere, and
-`node tests/types/strict-off-parity/run.cjs --baseline <checkout>` compares with a checkout you
+`node tests-next/types/strict-off-parity/run.cjs --baseline <checkout>` compares with a checkout you
 built yourself.
 
 `packages/core/types/tests/strict-off/*.ts` also pins the exported types with `Equal` assertions
@@ -1657,10 +1657,10 @@ Each package that registers contracts checks them in two places:
 - `server/src/types/registries.test.ts` holds compile-only assertions. The server `tsconfig.json`
   includes it, so `yarn test:ts` checks it in strict mode. `tsconfig.build.json` excludes
   `**/*.test.ts`. Its `@ts-expect-error` lines are the negative controls.
-- `tests/types/registries/fixtures/<package>-adoption.ts` checks the same lookups from an
+- `tests-next/types/registries/fixtures/<package>-adoption.ts` checks the same lookups from an
   application, with strict mode on. `<package>-adoption-permissive.ts` checks that loading the
   contracts without strict mode keeps develop's permissive lookups.
-  `tests/types/registries/consumer.test.cjs` compiles both.
+  `tests-next/types/registries/consumer.test.cjs` compiles both.
 
 Applications get typed `strapi.service(uid)` and `strapi.controller(uid)` lookups from type
 generation with `typescript.strictTypes`. Read

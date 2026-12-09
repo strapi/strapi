@@ -47,7 +47,7 @@ methodConstraintChecks satisfies unknown;
 
 // Populated attributes keep develop's `Result`: object populate keys set to `false` and `count`
 // clauses are populated keys, as on develop. Strict results drop them (`document-populate.ts` in
-// `tests/types/registries/fixtures`).
+// `tests-next/types/registries/fixtures`).
 interface PopulateItem extends Struct.CollectionTypeSchema {
   info: { singularName: 'populate-item'; pluralName: 'populate-items'; displayName: 'Item' };
   attributes: {

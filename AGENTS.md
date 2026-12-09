@@ -19,7 +19,8 @@ docs/                # Contributor docs site (contributor.strapi.io); package do
 tests/               # Integration and E2E test infrastructure
 tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
                      #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
-                     #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
+                     #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts),
+                     #   types/ (@strapi/tests-types, node:test type checks of the published types)
 ```
 
 The following are the most important packages (not exhaustive — run `yarn workspaces list` for the full set):

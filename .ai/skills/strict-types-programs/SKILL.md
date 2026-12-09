@@ -28,7 +28,7 @@ So an error that shows in only one program is not noise: fix it in a way both pr
 
 | Command                                   | Fails when                                                                                                                                                    | In `yarn test:ts` |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `yarn test:types:registries`              | a published contract breaks for an application (both switch states, Bundler/Node/NodeNext, `tests/types/registries/fixtures/*`)                               | yes               |
+| `yarn test:types:registries`              | a published contract breaks for an application (both switch states, Bundler/Node/NodeNext, `tests-next/types/registries/fixtures/*`)                          | yes               |
 | `yarn test:types:example`                 | `examples/strict-types` stops compiling with strict types on                                                                                                  | yes               |
 | `yarn test:types:contract-any`            | an application reads a new `any` in a registered contract (`NEW` / `GONE` / `NO REASON`)                                                                      | yes               |
 | `yarn test:types:strict-off --build-base` | without strict types, `types/generated/*` or a type reached through `@strapi/strapi` / `@strapi/types` prints differently than on the merge base with develop | **no**            |

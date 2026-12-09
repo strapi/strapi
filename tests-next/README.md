@@ -9,6 +9,7 @@ and the folder is renamed `/tests` at the cutover.
 | `ui/`     | `@strapi/tests-e2e`    | Playwright, `*.ui-test.ts`                                              |
 | `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts` ([helpers](api/README.md))                      |
 | `cli/`    | `@strapi/tests-cli`    | Vitest, `*.cli-test.ts`                                                 |
+| `types/`  | `@strapi/tests-types`  | node:test and the TypeScript compiler API, no app ([run](#type-checks)) |
 
 ## Run
 
@@ -68,6 +69,21 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   Strapi rejects the license and boots as CE, the run fails instead of testing CE. A CE run
   removes any license from the app env. See [Edition](#edition).
 - **Windows** is not supported yet: stopping a server signals its process group.
+
+## Type checks
+
+`types/` checks what an application sees of the published types. It boots no app: each check
+compiles programs against the built packages with the TypeScript compiler API, so build first.
+CI runs them in the `typescript` job, through the root scripts.
+
+| Folder               | Checks                                                                                                                                                         | Run                                       |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `registries/`        | The registered contracts, from consumer programs in three module resolutions (`node:test`, `consumer.test.cjs`).                                               | `yarn test:types:registries`              |
+| `contract-any/`      | No new `any` in the registered contracts, against `known-any.json` (`check.cjs`).                                                                              | `yarn test:types:contract-any`            |
+| `strict-off-parity/` | With strict types off, type generation and the types of `@strapi/strapi` and `@strapi/types` equal the merge base's, built outside the repository (`run.cjs`). | `yarn test:types:strict-off --build-base` |
+
+`yarn test:ts` runs the first two. In the workspace: `yarn nx run @strapi/tests-types:lint`, and
+`yarn workspace @strapi/tests-types test` for the first two.
 
 ## Postgres and MySQL
 

@@ -9,7 +9,7 @@ const config = {
     'rollup.config.mjs',
     'coverage/',
     'lint-staged.config.mjs',
-    // Declarations of the JavaScript entry, type checked by tests/types/registries.
+    // Declarations of the JavaScript entry, type checked by tests-next/types/registries.
     'types/**/*.d.ts',
   ],
   overrides: [
