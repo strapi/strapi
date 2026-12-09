@@ -1,3 +1,4 @@
+import path from 'node:path';
 import cluster from 'node:cluster';
 
 import type chokidarType from 'chokidar';
@@ -9,6 +10,7 @@ import { getTimer, prettyTime } from './core/timer';
 import type { WebpackWatcher } from './webpack/watch';
 import type { ViteWatcher } from './vite/watch';
 import type { Logger } from '../cli/utils/logger';
+import { generateTypesSilently } from '../cli/utils/typescript-artifacts';
 
 // Lazy: worker-only deps; primary cluster process should not pay for them
 const lazy = <T>(spec: string): (() => T) => {
@@ -287,32 +289,37 @@ const develop = async ({
         generatingTsSpinner.start();
 
         try {
-          const reports = await tsUtils().generators.generate({
+          const { reports, warnings: strictTypesWarnings } = await generateTypesSilently({
             strapi: strapiInstance,
-            pwd: cwd,
-            rootDir: undefined,
-            logger: { silent: true, debug: false },
-            artifacts: { contentTypes: true, components: true },
+            cwd,
+            tsUtils: tsUtils(),
           });
 
           const generatingDuration = timer.end('generatingTS');
           generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
           generatingTsSpinner.succeed();
 
-          // The generators run silently, so their formatting warnings are summed up in one line.
-          // Each artifact is saved as `<artifact>.d.ts`.
-          const unformattedFiles = Object.keys(reports)
-            .filter((artifact) => reports[artifact].formatted === false)
-            .map((artifact) => `${artifact}.d.ts`);
+          if (strictTypesWarnings.length > 0) {
+            // With strict types, the warnings of the silent generation are printed here, each file
+            // written unformatted among them, with the formatter error.
+            strictTypesWarnings.forEach((warning) => logger.warn(warning));
+          } else {
+            // The generators run silently, so their formatting warnings are summed up in one line.
+            // Each artifact is saved as `<artifact>.d.ts`.
+            const unformattedFiles = Object.keys(reports)
+              .filter((artifact) => reports[artifact].formatted === false)
+              .map((artifact) => `${artifact}.d.ts`);
 
-          if (unformattedFiles.length > 0) {
-            logger.warn(
-              `Prettier could not format ${unformattedFiles.join(', ')}, so the types were written unformatted. Run "strapi ts:generate-types" to see the error.`
-            );
+            if (unformattedFiles.length > 0) {
+              logger.warn(
+                `Prettier could not format ${unformattedFiles.join(', ')}, so the types were written unformatted. Run "strapi ts:generate-types" to see the error.`
+              );
+            }
           }
         } catch (err: unknown) {
           // A type generation failure is reported, and develop goes on to the next step.
-          // The type files can be stale, or partly updated when a save failed midway.
+          // The type files can be stale, or partly updated when a save failed midway. With strict
+          // types, the error says that strict types are not active.
           timer.end('generatingTS');
           generatingTsSpinner.fail();
           logger.error(err instanceof Error ? err.message : String(err));
@@ -447,6 +454,8 @@ function startWatcher(
         '**/exports/**',
         '**/dist/**',
         '**/*.d.ts',
+        // Type generation writes `.ts` artifacts here, regenerated before each strict compile
+        path.join(cwd, 'types', 'generated'),
         '**/.yalc/**',
         '**/yalc.lock',
         // TODO v6: watch only src folder by default, and flip this to watchIncludeFiles
