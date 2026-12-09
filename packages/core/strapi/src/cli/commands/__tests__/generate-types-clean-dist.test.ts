@@ -11,7 +11,10 @@ jest.mock('@strapi/typescript-utils', () => ({
 
 jest.mock('@strapi/core', () => ({
   compileStrapi: (...args: unknown[]) => mockCompileStrapi(...args),
-  createStrapi: () => ({ register: async () => ({ destroy: jest.fn() }) }),
+  // `config.get` returns undefined: typescript.strictTypes is off
+  createStrapi: () => ({
+    register: async () => ({ config: { get: () => undefined }, destroy: jest.fn() }),
+  }),
 }));
 
 // The cleanup itself is tested in node/core/__tests__/clean-dist.test.ts
