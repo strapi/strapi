@@ -50,7 +50,7 @@
     "clean": "run -T rimraf ./dist",
     "lint": "run -T eslint . --max-warnings=0",
     "prepublishOnly": "yarn clean && yarn build",
-    "test:ts": "run -T tsc -p tsconfig.json",
+    "test:ts": "run -T tsc -p tsconfig.json && run -T tsc -p tsconfig.strict-off.json",
     "test:unit:vitest": "vitest run",
     "test:unit:vitest:watch": "vitest --watch"
   },
