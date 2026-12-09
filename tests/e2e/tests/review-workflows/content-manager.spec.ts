@@ -1,4 +1,4 @@
-// These tests stay here: they open the Preview page, and the ui suite's app has no preview config yet. They move with the Content Manager preview spec.
+// These tests stay here: they need the preview side editor (STRAPI_FEATURES_UNSTABLE_PREVIEW_SIDE_EDITOR), which the ui suite doesn't set yet. They move with the Content Manager preview spec.
 import { test, expect } from '../../../fixtures';
 import { loginWithApi } from '../../../utils/login';
 import { resetDatabaseAndImportDataFromPath } from '../../../utils/dts-import';
