@@ -197,10 +197,7 @@ describe('Upload plugin register', () => {
       await register({ strapi });
 
       expect(() =>
-        plugin.provider.checkFileSize(
-          { originalFilename: 'big.png', size: 2000 },
-          { sizeLimit: 1000000 }
-        )
+        plugin.provider.checkFileSize({ name: 'big.png', size: 2000 }, { sizeLimit: 1000000 })
       ).toThrow(
         expect.objectContaining({
           name: 'PayloadTooLargeError',
