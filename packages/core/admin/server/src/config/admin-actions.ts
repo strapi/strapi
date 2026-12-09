@@ -1,3 +1,8 @@
+import type { Core } from '@strapi/types';
+import type eeActions from '../../../ee/server/src/config/admin-actions';
+
+// With strict types, `satisfies` keeps the literals, so the IDs are checked. Without, the list has the
+// type it has on develop.
 export const actions = [
   {
     uid: 'marketplace.read',
@@ -276,7 +281,27 @@ export const actions = [
     category: 'transfer tokens',
     subCategory: 'general',
   },
-];
+] satisfies Core.IsStrict extends true
+  ? readonly Record<string, '' | (string & NonNullable<unknown>) | readonly unknown[]>[]
+  : unknown;
+
+// The declared permission action IDs match the registered actions: this list and the EE lists,
+// registered when their feature is enabled. Review workflows declares its own
+// `admin::review-workflows.*` IDs.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+type ActionIds = Core.Assert<
+  Core.IsStrict extends true
+    ? Core.SameNames<
+        Core.PermissionActionId<
+          (typeof actions)[number] | (typeof eeActions)[keyof typeof eeActions][number]
+        >,
+        Exclude<
+          Extract<Core.RegisteredPermissionAction, `admin::${string}`>,
+          `admin::review-workflows.${string}`
+        >
+      >
+    : true
+>;
 
 export default {
   actions,

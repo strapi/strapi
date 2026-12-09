@@ -51,7 +51,10 @@ export default {
 
     const roles = await roleService.deleteByIds([id]);
 
-    const sanitizedRole = roles.map((role: unknown) => roleService.sanitizeRole(role))[0] || null;
+    const sanitizedRole =
+      roles.map((role: Parameters<typeof roleService.sanitizeRole>[0]) =>
+        roleService.sanitizeRole(role)
+      )[0] || null;
 
     return ctx.deleted({
       data: sanitizedRole,

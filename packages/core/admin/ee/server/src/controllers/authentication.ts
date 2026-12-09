@@ -9,6 +9,10 @@ import {
   AUDITED_EVENTS,
   getSsoSettingsChanges,
 } from '../../../../server/src/audit-logs/sso-settings';
+import type { ProviderRegistry } from '../services/passport/provider-registry';
+
+// Without strict types, the registry is typed as a plain map
+type SSOPassport = { providerRegistry: ProviderRegistry };
 
 const toProviderDTO = (provider: object) => pick(provider, ['uid', 'displayName', 'icon']);
 const toProviderLoginOptionsDTO = (options: object) =>
@@ -23,7 +27,7 @@ const providerAuthenticationFlow = compose([
 
 export default {
   async getProviders(ctx: Context) {
-    const { providerRegistry } = strapi.service('admin::passport');
+    const { providerRegistry } = strapi.service('admin::passport') as SSOPassport;
 
     ctx.body = providerRegistry.getAll().map(toProviderDTO);
   },
@@ -67,7 +71,7 @@ export default {
       params: { provider: providerName },
     } = ctx;
 
-    const { providerRegistry } = strapi.service('admin::passport');
+    const { providerRegistry } = strapi.service('admin::passport') as SSOPassport;
 
     if (!providerRegistry.has(providerName)) {
       throw new ValidationError(`Invalid provider supplied: ${providerName}`);
