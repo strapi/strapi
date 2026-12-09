@@ -1,6 +1,6 @@
-import { defineApp } from '@strapi/strapi';
+import '@strapi/strapi';
 
-export default defineApp({
+export default {
   /**
    * An asynchronous register function that runs before
    * your application is initialized.
@@ -17,4 +17,4 @@ export default defineApp({
    * run jobs, or perform some special logic.
    */
   bootstrap(/*{ strapi }*/) {},
-});
+};
