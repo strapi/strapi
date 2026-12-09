@@ -258,7 +258,7 @@ describe('relation subquery path (delete / update writes)', () => {
         .select('views', 'likes', 'view_count');
       await connection.destroy();
 
-      return { error, rows, views: rows.map((r) => r.views) };
+      return { error, rows };
     };
 
     const unchanged = { views: shifted(), likes: shifted(), view_count: shifted() };
@@ -333,6 +333,12 @@ describe('relation subquery path (delete / update writes)', () => {
         { views: 3, view_count: 1 },
       ],
       [
+        'an update that lists the counter column as undefined (the update wins, as in Knex)',
+        (qb: QueryBuilder) =>
+          qb.update({ name: 'renamed', views: undefined }).increment('views', 2),
+        {},
+      ],
+      [
         'a column object with a prototype',
         (qb: QueryBuilder) => qb.increment(Object.create({ views: 4 }) as unknown as string),
         { views: 4 },
@@ -405,6 +411,7 @@ describe('relation subquery path (delete / update writes)', () => {
   it.each([
     ['init', (qb: QueryBuilder) => qb.init({ where: { name: 'Samuel UMTITI' } })],
     ['select', (qb: QueryBuilder) => qb.where({ name: 'Samuel UMTITI' }).select('id')],
+    ['count', (qb: QueryBuilder) => qb.where({ name: 'Samuel UMTITI' }).count()],
   ])('query builder applies a counter set before %s()', async (_label, afterCounter) => {
     const { db, connection } = makeDb();
     await setupTables(connection);
@@ -620,28 +627,6 @@ describe('relation subquery path (delete / update writes)', () => {
       { name: 'UPDATED', views: 11 },
       { name: 'Samuel UMTITI', views: 10 },
       { name: 'UPDATED', views: 11 },
-    ]);
-
-    await connection.destroy();
-  });
-
-  it('query builder increment + decrement: scalar where (no subquery)', async () => {
-    const { db, connection } = makeDb();
-    await setupTables(connection);
-    const em = createEntityManager(db);
-
-    await em
-      .createQueryBuilder(TEST_UID)
-      .init({ where: { name: 'Samuel UMTITI' } })
-      .increment('views', 4)
-      .decrement('likes', 1)
-      .execute();
-
-    const rows = await connection('tests').orderBy('id').select('views', 'likes');
-    expect(rows).toEqual([
-      { views: 10, likes: 10 },
-      { views: 14, likes: 9 },
-      { views: 10, likes: 10 },
     ]);
 
     await connection.destroy();

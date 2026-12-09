@@ -134,6 +134,10 @@ export interface QueryBuilder {
 const isScopedType = (type: State['type']): type is QueryScopeContext['type'] =>
   ['select', 'count', 'update', 'delete'].includes(type);
 
+// Counters are only allowed on numeric attributes. A name that is not an attribute
+// (a raw column name) is passed through to the database.
+const COUNTER_ATTRIBUTE_TYPES = ['integer', 'biginteger', 'float', 'decimal', 'increments'];
+
 const createQueryBuilder = (
   uid: string,
   db: Database,
@@ -209,10 +213,6 @@ const createQueryBuilder = (
     return alias;
   };
 
-  // Counters are only allowed on numeric attributes. A name that is not an attribute
-  // (a raw column name) is passed through to the database.
-  const COUNTER_ATTRIBUTE_TYPES = ['integer', 'biginteger', 'float', 'decimal', 'increments'];
-
   // Knex keeps one counter per column and drops counters on columns that are also in the
   // update data, so sum the amounts per column. The update value wins over a counter on the
   // same column, as in Knex (which logs a warning).
@@ -260,7 +260,9 @@ const createQueryBuilder = (
         );
       }
 
-      const attribute = meta.attributes[column];
+      const attribute = Object.prototype.hasOwnProperty.call(meta.attributes, column)
+        ? meta.attributes[column]
+        : undefined;
       if (attribute && !COUNTER_ATTRIBUTE_TYPES.includes(attribute.type)) {
         throw new DatabaseError(
           `Cannot increment or decrement the attribute "${column}" of type "${attribute.type}"`
