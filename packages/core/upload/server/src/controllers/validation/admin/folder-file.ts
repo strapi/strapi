@@ -1,4 +1,4 @@
-import { isEmpty, map, intersection, uniq } from 'lodash';
+import { isEmpty, intersection, uniq } from 'lodash';
 import { yup, validateYupSchema } from '@strapi/utils';
 import { FOLDER_MODEL_UID } from '../../../constants';
 import { folderExists } from './utils';
@@ -45,13 +45,16 @@ const validateDuplicatesMoveManyFoldersFilesSchema = yup
       where: { parent: { id: destinationFolderId } },
     });
 
-    const movedNames = map(folders, 'name');
+    const movedNames = folders.map((folder) => folder.name);
     // The moved folders all end up side by side, so they cannot share a name either
     const namesSharedByMovedFolders = movedNames.filter(
       (name, index) => movedNames.indexOf(name) !== index
     );
     const duplicatedNames = uniq([
-      ...intersection(map(existingFolders, 'name'), movedNames),
+      ...intersection(
+        existingFolders.map((folder) => folder.name),
+        movedNames
+      ),
       ...namesSharedByMovedFolders,
     ]);
     if (duplicatedNames.length > 0) {
