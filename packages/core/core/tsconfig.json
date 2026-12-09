@@ -1,8 +1,14 @@
 {
-  "extends": "tsconfig/base.json",
+  "extends": "tsconfig/server.json",
   "compilerOptions": {
-    "types": ["node"]
+    // Unit tests run with vitest and import its globals: no jest types.
+    "types": ["node", "@strapi/types/strict"]
   },
   "include": ["src", "vitest.config.ts"],
-  "exclude": ["**/__tests__/**"]
+  "exclude": [
+    "**/__tests__/**",
+    // Pins develop's `any` for `strapi.app`, which strict types narrow: the strict-off program
+    // checks it.
+    "src/__type-tests__/define-app.test.ts"
+  ]
 }

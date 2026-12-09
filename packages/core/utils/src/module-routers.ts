@@ -10,6 +10,8 @@
  * A plugin may also declare its routes as one array of routes. It stays an array in every phase, so
  * check `Array.isArray(plugin.routes)` before reading its entries as routers. Likewise, an API
  * router file may export an array of routes: that entry stays an array, and `routesOf` returns it.
+ * A plugin router file may export an array of routes too: that entry is the array until Strapi
+ * registers the routes, then the admin router built from it.
  */
 
 /**

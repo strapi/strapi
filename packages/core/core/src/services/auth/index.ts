@@ -2,33 +2,40 @@ import assert from 'assert/strict';
 import { has } from 'lodash';
 
 import { errors } from '@strapi/utils';
-import type { Core } from '@strapi/types';
+import type { Core, Modules } from '@strapi/types';
 import type { ParameterizedContext } from 'koa';
 
-interface AuthenticationResponse {
+// Develop's types, which the published declarations keep without strict types.
+interface LegacyAuthenticationResponse {
   authenticated?: boolean;
   credentials?: unknown;
   ability?: unknown;
   error?: Error | null;
 }
 
-interface AuthenticationInfo {
-  strategy: Strategy;
+interface LegacyAuthenticationInfo {
+  strategy: LegacyStrategy;
   credentials: unknown;
   ability: unknown;
 }
 
-interface Strategy {
+interface LegacyStrategy {
   name: string;
-  authenticate: (ctx: ParameterizedContext) => Promise<AuthenticationResponse>;
-  verify?: (auth: AuthenticationInfo, config: Core.RouteConfig['auth']) => Promise<any>;
+  authenticate: (ctx: ParameterizedContext) => Promise<LegacyAuthenticationResponse>;
+  verify?: (auth: LegacyAuthenticationInfo, config: Core.RouteConfig['auth']) => Promise<any>;
 }
 
-interface Authentication {
-  register: (type: string, strategy: Strategy) => Authentication;
+interface LegacyAuthentication {
+  register: (type: string, strategy: LegacyStrategy) => LegacyAuthentication;
   authenticate: Core.MiddlewareHandler;
-  verify: (auth: AuthenticationInfo, config?: Core.RouteConfig['auth']) => Promise<any>;
+  verify: (auth: LegacyAuthenticationInfo, config?: Core.RouteConfig['auth']) => Promise<any>;
 }
+
+// With strict types, the published contract, which `strapi.add('auth', …)` checks.
+type Authentication = Core.IsStrict extends true
+  ? Modules.Auth.AuthenticationService
+  : LegacyAuthentication;
+type Strategy = Parameters<Authentication['register']>[1];
 
 const INVALID_STRATEGY_MSG =
   'Invalid auth strategy. Expecting an object with properties {name: string, authenticate: function, verify: function}';

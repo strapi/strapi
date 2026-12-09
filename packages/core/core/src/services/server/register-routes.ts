@@ -133,7 +133,9 @@ const registerAPIRoutes = (strapi: Core.Strapi) => {
     const routers = instantiateRouterInputs(api.routes, strapi);
     api.routes = routers;
 
-    for (const router of Object.values(routers)) {
+    // An API router file may export an array of routes: it gets the `type` too, reads no `routes`, and
+    // the server registers its routes as they are, on the root router.
+    for (const router of Object.values(routers) as Core.Router[]) {
       // TODO: remove once auth setup
       // pass meta down to compose endpoint
       router.type = 'content-api';
@@ -148,10 +150,16 @@ const registerAPIRoutes = (strapi: Core.Strapi) => {
   }
 };
 
-const instantiateRouterInputs = (
-  routers: Record<string, Core.RouterConfig>,
+/**
+ * Calls the router factories with `{ strapi }`; router objects and arrays of routes stay as they are.
+ *
+ * The routers are typed as built (`Core.Router`): the callers set the `type`, `prefix` and route
+ * `info` it declares before they pass them on. An array of routes stays an array.
+ */
+const instantiateRouterInputs = <TRouter extends Core.ModuleRouter | Core.RouteInput[]>(
+  routers: Record<string, TRouter>,
   strapi: Core.Strapi
-): Record<string, Core.Router> => {
+): Record<string, Core.Router | Extract<TRouter, Core.RouteInput[]>> => {
   const entries = Object.entries(routers);
 
   return entries.reduce((record, [key, inputOrCallback]) => {
