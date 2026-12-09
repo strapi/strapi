@@ -86,7 +86,7 @@ describe('Upload - asset references', () => {
       .findReferencingVersions(names.map((name) => files[name]));
 
     return versions
-      .map(({ documentId, updatedAt, ...version }: any) => version)
+      .map(({ id, documentId, updatedAt, ...version }: any) => version)
       .sort(
         (a: any, b: any) =>
           String(a.title).localeCompare(String(b.title)) ||

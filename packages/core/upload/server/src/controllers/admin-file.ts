@@ -89,9 +89,8 @@ export default {
   /**
    * `GET /upload/files/:id/references`
    *
-   * The documents that use the file through a media field, one item per document. Documents in
-   * content types or locales the user cannot read are counted in `meta.counts.hidden` but never
-   * listed.
+   * The documents that use the file through a media field, one item per document. Documents the
+   * user cannot read in the Content Manager are counted in `meta.counts.hidden` but never listed.
    */
   async findReferences(ctx: Context) {
     if (!strapi.features.future.isEnabled(ASSET_USAGE_FUTURE_FLAG)) {
@@ -99,7 +98,7 @@ export default {
     }
 
     const {
-      state: { userAbility, user, auth },
+      state: { userAbility },
       params: { id },
     } = ctx;
 
@@ -112,16 +111,9 @@ export default {
       id
     );
 
-    // An admin token reads with its own permissions, which can be narrower than its owner's
-    // (`ctx.state.user` is the owner)
-    const permissions =
-      auth?.strategy?.name === 'admin-token'
-        ? (auth.credentials?.adminPermissions ?? [])
-        : await strapi.service('admin::permission').findUserPermissions(user);
-
     ctx.body = await getService('assetReferences').findReferencesPage([file.id], {
       ...query,
-      permissions,
+      userAbility,
     });
   },
 

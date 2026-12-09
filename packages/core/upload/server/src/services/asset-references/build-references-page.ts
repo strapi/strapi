@@ -8,6 +8,7 @@ type ReferenceStatus = 'published' | 'modified' | 'draft';
  */
 type ReferencingVersion = {
   contentTypeUid: UID.ContentType;
+  id: Data.ID;
   documentId: Data.DocumentID;
   locale: string | null;
   isPublished: boolean;
@@ -29,8 +30,8 @@ type ReferencingDocument = {
 };
 
 type BuildReferencesPageOptions = {
-  /** Whether the user can read the content type in this locale (`null` when not localized) */
-  canRead: (uid: UID.ContentType, locale: string | null) => boolean;
+  /** Whether the user can read this version */
+  canRead: (version: ReferencingVersion) => boolean;
   defaultLocale: string | null;
   getDisplayName: (uid: UID.ContentType) => string;
   status?: ReferenceStatus;
@@ -106,9 +107,9 @@ const toDocument = (
  * shows, in this order: group by document → drop what the user cannot read → count → apply
  * `status` and `search` → sort → paginate.
  *
- * Versions in locales the user cannot read are dropped before grouping, so they affect neither
- * the status, title, `requiredField` nor the sort of the document. A document left without any
- * readable version is counted as hidden.
+ * Versions the user cannot read are dropped before grouping, so they affect neither the status,
+ * title, `requiredField` nor the sort of the document. A document left without any readable
+ * version is counted as hidden.
  */
 const buildReferencesPage = (
   versions: ReferencingVersion[],
@@ -121,7 +122,7 @@ const buildReferencesPage = (
   ];
 
   const readable = documents
-    .map((rows) => rows.filter((row) => canRead(row.contentTypeUid, row.locale)))
+    .map((rows) => rows.filter(canRead))
     .filter((rows) => rows.length > 0)
     .map((rows) => toDocument(rows, options));
 

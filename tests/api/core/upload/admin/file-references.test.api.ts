@@ -69,6 +69,8 @@ describe('Upload admin API - file references', () => {
   let rq: any;
   let enOnlyRq: any;
   let creatorOnlyRq: any;
+  let ownArticlesRq: any;
+  let noTitleRq: any;
   let uploadOnlyTokenRq: any;
   let enOnlyTokenRq: any;
   const roles: any[] = [];
@@ -157,6 +159,26 @@ describe('Upload admin API - file references', () => {
       { action: 'plugin::upload.read', subject: null, conditions: ['admin::is-creator'] },
     ]);
 
+    ownArticlesRq = await createRestrictedUser('file-refs-own-articles', [
+      { action: 'plugin::upload.read', subject: null },
+      {
+        action: 'plugin::content-manager.explorer.read',
+        subject: ARTICLE_UID,
+        properties: { locales: ['en', 'fr'] },
+        conditions: ['admin::is-creator'],
+      },
+    ]);
+    const ownArticlesUser = users[users.length - 1];
+
+    noTitleRq = await createRestrictedUser('file-refs-no-title', [
+      { action: 'plugin::upload.read', subject: null },
+      {
+        action: 'plugin::content-manager.explorer.read',
+        subject: ARTICLE_UID,
+        properties: { locales: ['en', 'fr'], fields: ['cover', 'gallery'] },
+      },
+    ]);
+
     const uploadRead = {
       action: 'plugin::upload.read',
       subject: null,
@@ -193,10 +215,15 @@ describe('Upload admin API - file references', () => {
       data: { title: 'Alpha fr', cover: files['filler.jpg'], gallery: [files['shared.jpg']] },
     });
 
-    // A draft using the file in the required field of a component
-    await articles.create({
+    // A draft using the file in the required field of a component, created by the own-articles user
+    const beta = await articles.create({
       locale: 'en',
       data: { title: 'Beta', cover: files['filler.jpg'], seo: { image: files['shared.jpg'] } },
+    });
+    // Beta only has an en draft, so this is its only row
+    await strapi.db.query(ARTICLE_UID).update({
+      where: { documentId: beta.documentId },
+      data: { createdBy: ownArticlesUser.id },
     });
 
     // Published without the file, which only its draft uses afterwards
@@ -351,6 +378,33 @@ describe('Upload admin API - file references', () => {
       'Gamma',
     ]);
     expect(byTitle(res, 'Alpha').versions).toEqual([{ locale: 'en', status: 'published' }]);
+  });
+
+  test('applies the conditions of the read permission, like the Content Manager', async () => {
+    const res = await findReferences(ownArticlesRq, 'shared.jpg');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.map(({ title }: any) => title)).toEqual(['Beta']);
+    expect(res.body.meta.counts).toEqual({
+      total: 6,
+      published: 0,
+      modified: 0,
+      draft: 1,
+      hidden: 5,
+    });
+  });
+
+  test('returns no title when the user cannot read the main field', async () => {
+    const res = await findReferences(noTitleRq, 'shared.jpg');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toHaveLength(4);
+    expect(res.body.data.every(({ title }: any) => title === null)).toBe(true);
+    expect(res.body.meta.counts.hidden).toBe(2);
+
+    const search = await findReferences(noTitleRq, 'shared.jpg', { search: 'Alpha' });
+
+    expect(search.body.data).toEqual([]);
   });
 
   test("reads with the permissions of an admin token, not its super admin owner's", async () => {
