@@ -100,6 +100,7 @@
   "devDependencies": {
     "@casl/ability": "6.7.5",
     "@strapi/admin": "5.67.0",
+    "@strapi/content-manager": "5.67.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
@@ -123,6 +124,7 @@
   },
   "peerDependencies": {
     "@strapi/admin": "^5.0.0",
+    "@strapi/content-manager": "^5.0.0",
     "react": "^18.0.0",
     "react-dom": "^18.0.0",
     "react-router-dom": "^6.30.3",
@@ -130,6 +132,9 @@
   },
   "peerDependenciesMeta": {
     "@strapi/admin": {
+      "optional": true
+    },
+    "@strapi/content-manager": {
       "optional": true
     }
   },
