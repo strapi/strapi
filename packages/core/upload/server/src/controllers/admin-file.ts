@@ -8,6 +8,7 @@ import { ACTIONS, ASSET_USAGE_FUTURE_FLAG, FILE_MODEL_UID } from '../constants';
 import { findEntityAndCheckPermissions } from './utils/find-entity-and-check-permissions';
 import { extractIsUsedFilter } from './utils/is-used-filter';
 import { validateGenerateAIMetadataBody } from './validation/admin/ai-metadata';
+import { validateFindReferencesQuery } from './validation/admin/asset-references';
 
 const addUsageFilter = <TQuery extends { filters?: object }>(query: TQuery, isUsed: boolean) => {
   const usageFilter = {
@@ -83,6 +84,45 @@ export default {
 
     const signedFile = await getService('file').signFileUrls(file);
     ctx.body = await pm.sanitizeOutput(signedFile);
+  },
+
+  /**
+   * `GET /upload/files/:id/references`
+   *
+   * The documents that use the file through a media field, one item per document. Documents in
+   * content types or locales the user cannot read are counted in `meta.counts.hidden` but never
+   * listed.
+   */
+  async findReferences(ctx: Context) {
+    if (!strapi.features.future.isEnabled(ASSET_USAGE_FUTURE_FLAG)) {
+      return ctx.notFound();
+    }
+
+    const {
+      state: { userAbility, user, auth },
+      params: { id },
+    } = ctx;
+
+    const query = await validateFindReferencesQuery(ctx.query);
+
+    const { file } = await findEntityAndCheckPermissions(
+      userAbility,
+      ACTIONS.read,
+      FILE_MODEL_UID,
+      id
+    );
+
+    // An admin token reads with its own permissions, which can be narrower than its owner's
+    // (`ctx.state.user` is the owner)
+    const permissions =
+      auth?.strategy?.name === 'admin-token'
+        ? (auth.credentials?.adminPermissions ?? [])
+        : await strapi.service('admin::permission').findUserPermissions(user);
+
+    ctx.body = await getService('assetReferences').findReferencesPage([file.id], {
+      ...query,
+      permissions,
+    });
   },
 
   async destroy(ctx: Context) {

@@ -1,5 +1,7 @@
 import { errors } from '@strapi/utils';
 
+import type { Data, UID } from '@strapi/types';
+
 type SortOrder = 'ASC' | 'DESC';
 
 type SortKey = 'createdAt' | 'name' | 'updatedAt';
@@ -184,6 +186,46 @@ export declare namespace GetFile {
   export interface Response {
     data: File;
     error?: errors.ApplicationError | errors.NotFoundError;
+  }
+}
+
+export type ReferenceStatus = 'published' | 'modified' | 'draft';
+
+/**
+ * A document that uses an asset. `versions` has one item per locale using the asset; `locale` is
+ * `null` for content types that are not localized.
+ */
+export interface FileReference {
+  documentId: Data.DocumentID;
+  contentType: { uid: UID.ContentType; displayName: string };
+  title: string | null;
+  status: ReferenceStatus;
+  requiredField: boolean;
+  versions: { locale: string | null; status: ReferenceStatus }[];
+}
+
+/**
+ * GET /upload/files/:id/references - Get the documents that use a file
+ */
+export declare namespace GetFileReferences {
+  export interface Request {
+    params: { id: Data.ID };
+    query: {
+      page?: number;
+      pageSize?: number;
+      status?: ReferenceStatus;
+      search?: string;
+    };
+  }
+
+  export interface Response {
+    data: FileReference[];
+    meta: {
+      pagination: Pagination;
+      /** Computed before `status` and `search`: published + modified + draft + hidden = total */
+      counts: Record<'total' | ReferenceStatus | 'hidden', number>;
+    };
+    error?: errors.ApplicationError | errors.NotFoundError | errors.ForbiddenError;
   }
 }
 
