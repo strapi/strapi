@@ -69,10 +69,10 @@ From `@strapi/tests-shared`, for state no route exposes (setup, cleanup, interna
 server (`findOne`, `findMany`, `count`, `create`, `createMany`, `update`, `updateMany`, `delete`,
 `deleteMany`), `await documents(server, uid, method, params)` runs
 `strapi.documents(uid)[method](params)` (`findOne`, `findFirst`, `findMany`, `count`, `create`,
-`update`, `delete`, `publish`, `unpublish`, `discardDraft`). Other methods are rejected: add them
-to `shared/test-plugin/lib/data.js` when a test needs one. `uid` is a content type, a component or
-a database-only model (`strapi::core-store`, `strapi::webhook`), not a join table: read relation
-state through `populate`.
+`update`, `delete`, `publish`, `unpublish`, `discardDraft`, `clone`). Other methods are rejected:
+add them to `shared/test-plugin/lib/data.js` when a test needs one. `uid` is a content type, a
+component or a database-only model (`strapi::core-store`, `strapi::webhook`), not a join table:
+read relation state through `populate`.
 Check what a test is about through the API it tests. Server errors come back as `TestDataError`
 with Strapi's error name.
 
@@ -132,6 +132,10 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
 - `scaffoldContentType` refuses a content type routed at `/api/tests` (`pluralName: 'tests'`):
   its `GET /api/tests/:id` would answer instead of the test plugin, and the server fails its
   edition check with a 403.
+- `scaffoldContentType` writes the schema `options` other than `draftAndPublish`
+  (`{ noStageAttribute: true }`) and the schema `config`
+  (`{ attributes: { title: { hidden: true } } }` hides a field in the Content Manager), as the
+  old builder did.
 
 ## Coming from `tests/api`
 
