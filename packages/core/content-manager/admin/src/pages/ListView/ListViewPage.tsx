@@ -78,7 +78,9 @@ import {
   applyAttributeRenamesToSort,
 } from './utils/applyAttributeRenames';
 
-import type { Modules } from '@strapi/types';
+import type { MutateSelectionLabelArgs } from '../../constants/hooks';
+import type { Document } from '../../hooks/useDocument';
+import type { Modules, UID } from '@strapi/types';
 
 const { INJECT_COLUMN_IN_TABLE } = HOOKS;
 const NON_LINKABLE_TYPES = new Set(['media', 'relation', 'component', 'dynamiczone']);
@@ -674,7 +676,7 @@ const ListViewPage = () => {
                   headers={tableHeaders}
                   isLoading={isFetching && !customOrder.isMoving}
                 >
-                  <TableActionsBar />
+                  <TableActionsBar model={model as UID.ContentType} />
                   <Table.Content>
                     <Table.Head>
                       <Table.HeaderCheckboxCell />
@@ -700,13 +702,11 @@ const ListViewPage = () => {
                                 return (
                                   <CustomOrder.PositionCell
                                     key={header.name}
-                                    documentId={row.documentId}
                                     position={
                                       ((pagination?.page ?? 1) - 1) * (pagination?.pageSize ?? 0) +
                                       index +
                                       1
                                     }
-                                    total={pagination?.total ?? customOrder.rows.length}
                                   />
                                 );
                               }
@@ -842,8 +842,16 @@ const ActionsCell = styled(Table.Cell)`
  * TableActionsBar
  * -----------------------------------------------------------------------------------------------*/
 
-const TableActionsBar = () => {
+interface TableActionsBarProps {
+  /** The list view's model, from the URL */
+  model: UID.ContentType;
+}
+
+const TableActionsBar = ({ model }: TableActionsBarProps) => {
+  const { formatMessage } = useIntl();
+  const runHookWaterfall = useStrapiApp('TableActionsBar', (state) => state.runHookWaterfall);
   const selectRow = useTable('TableActionsBar', (state) => state.selectRow);
+  const selectedRows = useTable('TableActionsBar', (state) => state.selectedRows) as Document[];
   const [{ query }] = useQueryParams<{ plugins: { i18n: { locale: string } } }>();
   const locale = query?.plugins?.i18n?.locale;
   const prevLocale = usePrev(locale);
@@ -855,8 +863,26 @@ const TableActionsBar = () => {
     }
   }, [selectRow, prevLocale, locale]);
 
+  const label = React.useMemo(() => {
+    if (selectedRows.length === 0) return undefined;
+
+    const defaultLabel = formatMessage(
+      {
+        id: 'content-manager.components.TableDelete.label',
+        defaultMessage: '{number, plural, one {# row} other {# rows}} selected',
+      },
+      { number: selectedRows.length }
+    );
+
+    return runHookWaterfall<MutateSelectionLabelArgs>(HOOKS.MUTATE_SELECTION_LABEL, {
+      label: defaultLabel,
+      documents: selectedRows,
+      model,
+    }).label;
+  }, [selectedRows, model, formatMessage, runHookWaterfall]);
+
   return (
-    <Table.ActionBar>
+    <Table.ActionBar label={label}>
       <BulkActionsRenderer />
     </Table.ActionBar>
   );
@@ -935,4 +961,4 @@ const ProtectedListViewPage = () => {
   );
 };
 
-export { ListViewPage, ProtectedListViewPage };
+export { ListViewPage, ProtectedListViewPage, TableActionsBar };

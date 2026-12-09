@@ -930,7 +930,7 @@ describe('API Token', () => {
 
       expect(mockedFindOne).toHaveBeenCalledWith({
         where: { id: token.id },
-        select: ['id'],
+        select: ['id', 'kind'],
         populate: ['adminPermissions'],
       });
       expect(emitAuditMock).toHaveBeenCalledWith(
@@ -1034,6 +1034,9 @@ describe('API Token', () => {
       const res = await revoke(adminToken.id);
 
       expect(res).not.toBeNull();
+      if (!res) {
+        throw new Error('Expected admin token response');
+      }
       expect(res.kind).toBe('admin');
       if (res.kind !== 'admin') {
         throw new Error('Expected admin token response');
@@ -1417,6 +1420,62 @@ describe('API Token', () => {
 
       expect(res).not.toBeNull();
       expect(res?.kind).toBe('content-api');
+    });
+
+    test('revoke should only match content-api and legacy null-kind tokens', async () => {
+      const service = createTokenService('content-api');
+      const findOne = vi.fn().mockResolvedValue(null);
+      const deleteToken = vi.fn().mockResolvedValue(null);
+
+      global.strapi = {
+        db: {
+          query() {
+            return { findOne, delete: deleteToken };
+          },
+        },
+      } as any;
+
+      const res = await service.revoke(42);
+
+      expect(res).toBeNull();
+      expect(findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 42, $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
+          select: ['id', 'kind'],
+        })
+      );
+      expect(deleteToken).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 42, $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
+        })
+      );
+    });
+
+    test('revoke should not delete an admin token', async () => {
+      const service = createTokenService('content-api');
+      const adminToken = { id: 7, kind: 'admin', adminPermissions: [{ id: 101 }] };
+      const findOne = vi.fn().mockResolvedValue(adminToken);
+      const deleteToken = vi.fn();
+      const deleteByIds = vi.fn();
+
+      global.strapi = {
+        db: {
+          query() {
+            return { findOne, delete: deleteToken };
+          },
+        },
+        admin: {
+          services: {
+            permission: { deleteByIds },
+          },
+        },
+      } as any;
+
+      const res = await service.revoke(7);
+
+      expect(res).toBeNull();
+      expect(deleteByIds).not.toHaveBeenCalled();
+      expect(deleteToken).not.toHaveBeenCalled();
     });
   });
 
@@ -3141,7 +3200,7 @@ describe('API Token', () => {
         await syncApiTokenPermissionsForUser(1);
 
         expect(deleteByIdsMock).toHaveBeenCalledWith([101]);
-        expect(warnMock).toHaveBeenCalledWith(expect.stringContaining(`101 ${PUBLISH}`));
+        expect(warnMock).toHaveBeenCalledWith(expect.stringContaining(`101 "${PUBLISH}"`));
       });
 
       test('Keeps one the owner holds with the same action, subject and parameters', async () => {
@@ -3201,7 +3260,7 @@ describe('API Token', () => {
       expect(deleteByIdsMock).toHaveBeenCalledWith([102]);
       expect(updateMock).not.toHaveBeenCalled();
       expect(warnMock).toHaveBeenCalledTimes(1);
-      expect(warnMock).toHaveBeenCalledWith(expect.stringContaining('102 plugin::cm.delete'));
+      expect(warnMock).toHaveBeenCalledWith(expect.stringContaining('102 "plugin::cm.delete"'));
     });
 
     test('Updates conditions on token permissions whose conditions have drifted', async () => {
@@ -3243,7 +3302,56 @@ describe('API Token', () => {
         data: { conditions: ['admin::is-creator'] },
       });
       expect(warnMock).toHaveBeenCalledTimes(1);
-      expect(warnMock).toHaveBeenCalledWith(expect.stringContaining('101 plugin::cm.read'));
+      expect(warnMock).toHaveBeenCalledWith(expect.stringContaining('101 "plugin::cm.read"'));
+    });
+
+    test('Escapes the token name and actions in each warning, so a warning stays on one line', async () => {
+      const user = { id: 1, roles: [{ code: 'strapi-editor' }] };
+      const userPermissions = [
+        {
+          action: 'plugin::cm.read',
+          subject: 'api::article.article',
+          conditions: ['admin::is-creator'],
+          properties: {},
+        },
+      ];
+      const tokens = [
+        {
+          id: 10,
+          name: 'QA clamp\ntoken\r"quoted"\u2028\u2029\u0085\u007f\u009b\u202eend',
+          adminPermissions: [
+            {
+              id: 101,
+              action: 'plugin::cm.read',
+              subject: 'api::article.article',
+              conditions: [],
+              properties: {},
+            },
+            {
+              id: 102,
+              action: 'plugin::cm.delete\u001b[2J',
+              subject: 'api::article.article',
+              conditions: [],
+              properties: {},
+            },
+          ],
+        },
+      ];
+
+      const { warnMock } = buildStrapi({ user, userPermissions, tokens });
+
+      await syncApiTokenPermissionsForUser(1);
+
+      expect(warnMock).toHaveBeenCalledTimes(2);
+      for (const [message] of warnMock.mock.calls) {
+        expect(message).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+        expect(message).toContain(
+          'Admin token 10 ("QA clamp\\ntoken\\r\\"quoted\\"\\u2028\\u2029\\u0085\\u007f\\u009b\\u202eend") of user 1'
+        );
+      }
+      expect(warnMock).toHaveBeenCalledWith(
+        expect.stringContaining('102 "plugin::cm.delete\\u001b[2J"')
+      );
     });
 
     test('Does nothing when token permissions are already in sync', async () => {

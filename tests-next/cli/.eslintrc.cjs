@@ -11,8 +11,21 @@ const config = {
     // Private test workspace: every dependency is a devDependency.
     'node/no-unpublished-import': 'off',
     'import/no-extraneous-dependencies': ['error', { devDependencies: true }],
+    // The shared lint config targets old Node versions; the repo requires Node >= 22.
+    'node/no-unsupported-features/node-builtins': 'off',
+    'node/no-unsupported-features/es-builtins': 'off',
   },
-  ignorePatterns: ['node_modules/', '.eslintrc.cjs', 'lint-staged.config.mjs', 'jest.config.js'],
+  ignorePatterns: ['node_modules/', '.eslintrc.cjs', 'lint-staged.config.mjs'],
+  overrides: [
+    {
+      // CommonJS run by plain Node: tests/create-strapi-app/create-strapi.cjs.
+      files: ['*.cjs'],
+      rules: {
+        '@typescript-eslint/no-var-requires': 'off',
+        strict: 'off',
+      },
+    },
+  ],
 };
 
 module.exports = config;

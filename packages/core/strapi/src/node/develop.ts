@@ -1,12 +1,11 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import cluster from 'node:cluster';
 
 import type chokidarType from 'chokidar';
 import type { createStrapi as CreateStrapi } from '@strapi/core';
 import type { CLIContext } from '../cli/types';
+import { cleanupDistDirectory } from './core/clean-dist';
 import { handleAdminDependencies } from './core/ensure-admin-dependencies';
-import { getTimer, prettyTime, type TimeMeasurer } from './core/timer';
+import { getTimer, prettyTime } from './core/timer';
 import type { WebpackWatcher } from './webpack/watch';
 import type { ViteWatcher } from './vite/watch';
 import type { Logger } from '../cli/utils/logger';
@@ -16,7 +15,6 @@ const lazy = <T>(spec: string): (() => T) => {
   let cached: T | undefined;
   return (): T => {
     if (cached === undefined) {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
       cached = require(spec);
     }
     return cached as T;
@@ -37,6 +35,11 @@ interface DevelopOptions extends CLIContext {
    */
   bundler?: 'webpack' | 'vite';
   polling?: boolean;
+  /**
+   * Open the admin in a browser after the server listens. `true` opens it on the first start of
+   * the session, `false` never opens it, `undefined` keeps the default (only when no admin user
+   * exists and `admin.autoOpen` is not `false`).
+   */
   open?: boolean;
   watchAdmin?: boolean;
   buildAdmin?: boolean;
@@ -48,47 +51,16 @@ interface DevelopOptions extends CLIContext {
   installDeps?: boolean;
 }
 
-// This method removes all non-admin build files from the dist directory
-const cleanupDistDirectory = async ({
-  tsconfig,
-  logger,
-  timer,
-}: Pick<DevelopOptions, 'tsconfig' | 'logger'> & { timer: TimeMeasurer }) => {
-  const distDir = tsconfig?.config?.options?.outDir;
+// Set by the primary on workers it forks after a worker has started, so they know they are not the
+// first start. A worker that failed before its server listened does not count.
+const RESTART_ENV = 'STRAPI_DEVELOP_RESTART';
 
-  if (
-    !distDir || // we don't have a dist dir
-    (await fs
-      .access(distDir)
-      .then(() => false)
-      .catch(() => true)) // it doesn't exist -- if it does but no access, that will be caught later
-  ) {
-    return;
-  }
-
-  const timerName = `cleaningDist${Date.now()}`;
-  timer.start(timerName);
-  const cleaningSpinner = logger.spinner(`Cleaning dist dir ${distDir}`).start();
-
-  try {
-    const dirContent = await fs.readdir(distDir);
-    const validFilenames = dirContent
-      // Ignore the admin build folder and the TypeScript incremental cache
-      .filter((filename) => filename !== 'build' && !filename.endsWith('.tsbuildinfo'));
-    for (const filename of validFilenames) {
-      await fs.rm(path.resolve(distDir, filename), { recursive: true });
-    }
-  } catch (err: unknown) {
-    const generatingDuration = timer.end(timerName);
-    cleaningSpinner.text = `Error cleaning dist dir: ${err} (${prettyTime(generatingDuration)})`;
-    cleaningSpinner?.fail();
-    return;
-  }
-
-  const generatingDuration = timer.end(timerName);
-  cleaningSpinner.text = `Cleaning dist dir (${prettyTime(generatingDuration)})`;
-  cleaningSpinner?.succeed();
-};
+/**
+ * `--open` opens the admin once per `strapi develop` session: restarted workers fall back to the
+ * default behaviour. `--no-open` applies to every start.
+ */
+const getWorkerOpenOption = (open: boolean | undefined, isRestart: boolean) =>
+  isRestart && open === true ? undefined : open;
 
 const develop = async ({
   cwd,
@@ -115,7 +87,12 @@ const develop = async ({
 
     if (tsconfig?.config) {
       // Build without diagnostics in case schemas have changed
-      await cleanupDistDirectory({ tsconfig, logger, timer });
+      await cleanupDistDirectory({
+        appDir: cwd,
+        distDir: tsconfig?.config?.options?.outDir,
+        logger,
+        timer,
+      });
       try {
         await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: true } });
       } catch (err: unknown) {
@@ -162,13 +139,26 @@ const develop = async ({
       adminSpinner.succeed();
     }
 
+    // Only a worker whose server listened opened the admin, so only that makes the next worker a
+    // restart. A worker that failed before start() leaves `--open` for the one that replaces it.
+    let hasStarted = false;
+
     cluster.on('message', async (worker, message) => {
       switch (message) {
+        case 'started': {
+          hasStarted = true;
+          break;
+        }
         case 'reload': {
           if (tsconfig?.config) {
             try {
               // Build without diagnostics in case schemas have changed
-              await cleanupDistDirectory({ tsconfig, logger, timer });
+              await cleanupDistDirectory({
+                appDir: cwd,
+                distDir: tsconfig?.config?.options?.outDir,
+                logger,
+                timer,
+              });
               await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: true } });
             } catch (err: unknown) {
               const message = err instanceof Error ? err.message : String(err);
@@ -182,7 +172,11 @@ const develop = async ({
         }
         case 'killed': {
           logger.debug('cluster has the killed message, forking the cluster');
-          cluster.fork();
+          if (hasStarted) {
+            cluster.fork({ [RESTART_ENV]: 'true' });
+          } else {
+            cluster.fork();
+          }
           break;
         }
         case 'stop': {
@@ -206,6 +200,7 @@ const develop = async ({
       distDir: tsconfig?.config.options.outDir ?? '',
       autoReload: true,
       serveAdminPanel: !watchAdmin,
+      open: getWorkerOpenOption(options.open, process.env[RESTART_ENV] === 'true'),
     });
 
     /**
@@ -291,24 +286,49 @@ const develop = async ({
         timer.start('generatingTS');
         generatingTsSpinner.start();
 
-        await tsUtils().generators.generate({
-          strapi: strapiInstance,
-          pwd: cwd,
-          rootDir: undefined,
-          logger: { silent: true, debug: false },
-          artifacts: { contentTypes: true, components: true },
-        });
+        try {
+          const reports = await tsUtils().generators.generate({
+            strapi: strapiInstance,
+            pwd: cwd,
+            rootDir: undefined,
+            logger: { silent: true, debug: false },
+            artifacts: { contentTypes: true, components: true },
+          });
 
-        const generatingDuration = timer.end('generatingTS');
-        generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
-        generatingTsSpinner.succeed();
+          const generatingDuration = timer.end('generatingTS');
+          generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
+          generatingTsSpinner.succeed();
+
+          // The generators run silently, so their formatting warnings are summed up in one line.
+          // Each artifact is saved as `<artifact>.d.ts`.
+          const unformattedFiles = Object.keys(reports)
+            .filter((artifact) => reports[artifact].formatted === false)
+            .map((artifact) => `${artifact}.d.ts`);
+
+          if (unformattedFiles.length > 0) {
+            logger.warn(
+              `Prettier could not format ${unformattedFiles.join(', ')}, so the types were written unformatted. Run "strapi ts:generate-types" to see the error.`
+            );
+          }
+        } catch (err: unknown) {
+          // A type generation failure is reported, and develop goes on to the next step.
+          // The type files can be stale, or partly updated when a save failed midway.
+          timer.end('generatingTS');
+          generatingTsSpinner.fail();
+          logger.error(err instanceof Error ? err.message : String(err));
+        }
       }
 
       if (tsconfig?.config) {
         timer.start('compilingTS');
         compilingTsSpinner.start();
 
-        await cleanupDistDirectory({ tsconfig, logger, timer });
+        await cleanupDistDirectory({
+          appDir: cwd,
+          distDir: tsconfig?.config?.options?.outDir,
+          logger,
+          timer,
+        });
         await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: false } });
 
         const compilingDuration = timer.end('compilingTS');
@@ -318,7 +338,14 @@ const develop = async ({
 
       ensureWatcher();
 
-      strapiInstance.start();
+      const starting = strapiInstance.start();
+      // start() resolves after the server listens. Tell the primary, so the worker it forks after
+      // the next reload counts as a restart and drops `--open`.
+      if (starting instanceof Promise) {
+        starting.then(() => {
+          process.send?.('started');
+        });
+      }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       logger.error(`Error during development: ${message}`);
@@ -458,5 +485,5 @@ function startWatcher(
   });
 }
 
-export { develop };
+export { develop, getWorkerOpenOption };
 export type { DevelopOptions };

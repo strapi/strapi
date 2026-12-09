@@ -1,19 +1,25 @@
 {
   "name": "@strapi/tests-api",
   "private": true,
-  "description": "API integration test suite, run with Jest.",
+  "description": "API integration test suite, run with Vitest.",
   "scripts": {
     "lint": "run -T eslint . --max-warnings=0",
-    "test": "run -T jest --config jest.config.js",
+    "test": "run -T vitest run --config vitest.config.ts",
     "test:ts": "run -T tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@sinonjs/fake-timers": "10.0.2",
+    "@strapi/content-releases": "workspace:*",
+    "@strapi/data-transfer": "workspace:*",
+    "@strapi/database": "workspace:*",
     "@strapi/tests-shared": "workspace:*",
-    "@swc/jest": "0.2.39",
-    "@types/jest": "29.5.2",
+    "@strapi/types": "workspace:*",
+    "@strapi/utils": "workspace:*",
     "@types/node": "22.20.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
     "eslint-config-custom": "workspace:*",
-    "jest": "29.6.0",
-    "tsconfig": "workspace:*"
+    "tsconfig": "workspace:*",
+    "vitest": "catalog:"
   }
 }

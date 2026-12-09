@@ -22,7 +22,7 @@ The package has one entry point per runtime. `./strapi-admin` is the React code,
 
 ### `StrapiApp`
 
-`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook` and `registerHook`. The app also holds the `router`, the `widgets` and the `customFields` APIs.
+`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. Plugins add columns and filters to the API tokens, roles, users and audit logs lists, and to the Media Library, with hooks. Read [List columns and filters](./list-extensions.md). The app also holds the `router`, the `widgets`, the `customFields`, the `formFields` and the `unstable_mainNav` APIs. With `formFields`, plugins add fields to the role, user and API token forms: read [Admin form extensions](./form-extensions.md). Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests. Plugins add a menu at the bottom of the main navigation with `unstable_addMainNavMenu` and tint it with `unstable_addMainNavTint`: read [Main navigation extensions](./main-nav.md).
 
 ### Shared UI and state
 
@@ -34,7 +34,7 @@ Admin permissions are role based. On the server, the `permission` service holds 
 
 ### Server part
 
-The server part exposes one `admin` router. It holds the routes for authentication, users, roles, permissions, webhooks, API tokens, admin tokens, transfer tokens and the homepage. Its `register` also adds the route that serves the built panel when `admin.serveAdminPanel` is on. It defines the `admin::` content types: `user`, `role`, `permission`, `api-token`, `api-token-permission`, `transfer-token`, `transfer-token-permission` and `session`. Its `register` sets up passport and adds three auth strategies: an admin strategy, an admin token strategy and a content API token strategy. The `data-transfer` strategy authorizes the transfer routes. Read [Authentication](../../../architecture/08-authentication.md). Code: [`server/src`](https://github.com/strapi/strapi/tree/develop/packages/core/admin/server/src).
+The server part exposes one `admin` router. It holds the routes for authentication, users, roles, permissions, webhooks, API tokens, admin tokens, transfer tokens and the homepage. Its `register` also adds the route that serves the built panel when `admin.serveAdminPanel` is on. It defines the `admin::` content types: `user`, `role`, `permission`, `api-token`, `api-token-permission`, `transfer-token`, `transfer-token-permission` and `session`. Its `register` sets up passport and adds three auth strategies: an admin strategy, an admin token strategy and a content API token strategy. The `data-transfer` strategy authorizes the transfer routes. Read [Authentication](../../../architecture/08-authentication.md). Plugins send their own values with the role, user and API token forms through `admin::form-extensions`: read [Admin form extensions](./form-extensions.md). Code: [`server/src`](https://github.com/strapi/strapi/tree/develop/packages/core/admin/server/src).
 
 ### Enterprise code
 
@@ -42,7 +42,7 @@ The `ee/admin` and `ee/server` folders hold the Enterprise code, with their own 
 
 ### Built-in features
 
-The admin part ships features that plugins can use or extend. The [guided tour](./guided-tour.md) teaches new users the panel. The [NPS survey](./features/nps.md) collects feedback. The [admin telemetry](./features/telemetry.md) sends usage events from the browser with `useTracking`. The home page shows widgets, and plugins add their own with `app.widgets.register`.
+The admin part ships features that plugins can use or extend. The [guided tour](./guided-tour.md) teaches new users the panel. The [NPS survey](./features/nps.md) collects feedback. The [admin telemetry](./features/telemetry.md) sends usage events from the browser with `useTracking`. The home page shows widgets, and plugins add their own with `app.widgets.register`. A widget can declare `roles` (role codes, such as `strapi-super-admin`) and `permissions`. The home page shows it only when the user has at least one of its `roles` and all of its `permissions`. A widget without `roles` or `permissions` skips that check. [`pages/Home/HomePage.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/pages/Home/HomePage.tsx) applies both checks, with the role check in [`utils/widgetVisibility.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/utils/widgetVisibility.ts).
 
 ## Related
 

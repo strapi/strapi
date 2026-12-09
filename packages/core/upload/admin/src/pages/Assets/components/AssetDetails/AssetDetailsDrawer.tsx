@@ -43,6 +43,7 @@ import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
 import { Drawer } from '../../../../components/Drawer';
+import { UploadTooLargeMessage } from '../../../../components/UploadTooLargeMessage';
 import { ASSET_TYPES } from '../../../../enums';
 import { useAIMetadataEnabled } from '../../../../hooks/useAIMetadataEnabled';
 import { useApiErrorMessage } from '../../../../hooks/useApiErrorMessage';
@@ -63,13 +64,15 @@ import {
   prefixFileUrlWithBackendUrl,
 } from '../../../../utils/files';
 import { getAssetIcon } from '../../../../utils/getAssetIcon';
+import { getUploadTooLargeError } from '../../../../utils/getUploadTooLargeError';
 import { getTranslationKey } from '../../../../utils/translations';
 import { ASSET_DETAILS_TRIGGER_SELECTOR, ASSET_ITEM_CONTROL_SELECTOR } from '../../constants';
 import { useFolderInfo } from '../../hooks/useFolderInfo';
 import { ASSET_DETAILS_URL_PARAM, parseAssetDetailsId } from '../../hooks/useIsAssetDetailsOpen';
 import { BusyOverlay } from '../BusyOverlay';
+import { ReadOnlyIndicator } from '../ReadOnlyIndicator';
 
-import { AssetCropEditor } from './AssetCropEditor';
+import { AssetCropEditor, CROP_EDITOR_SELECTOR } from './AssetCropEditor';
 import { AssetPreview } from './AssetPreview';
 
 import type {
@@ -79,7 +82,9 @@ import type {
 
 interface DrawerToast {
   type: 'success' | 'danger';
-  message: string;
+  message: React.ReactNode;
+  /** Stays until dismissed instead of clearing after a few seconds. */
+  persistent?: boolean;
 }
 
 /* -------------------------------------------------------------------------------------------------
@@ -373,11 +378,19 @@ const DetailField = ({ name, label, required, disabled }: DetailFieldProps) => {
 interface LocationFieldProps {
   label: string;
   rootLabel: string;
-  folders: Array<{ id: number; name: string }>;
+  folders: Array<{ id: number; name: string; readOnly?: boolean }>;
+  /** The saved folder of the file: listed even when read-only, so the select can show it */
+  savedFolderId: number | null;
   disabled?: boolean;
 }
 
-const LocationField = ({ label, rootLabel, folders, disabled }: LocationFieldProps) => {
+const LocationField = ({
+  label,
+  rootLabel,
+  folders,
+  savedFolderId,
+  disabled,
+}: LocationFieldProps) => {
   const field = useField<number | null>('folder');
   const isSubmitting = useForm('LocationField', (state) => state.isSubmitting);
 
@@ -397,11 +410,14 @@ const LocationField = ({ label, rootLabel, folders, disabled }: LocationFieldPro
         disabled={isSubmitting || disabled}
       >
         <SingleSelectOption value="">{rootLabel}</SingleSelectOption>
-        {folders.map((folder) => (
-          <SingleSelectOption key={folder.id} value={String(folder.id)}>
-            {folder.name}
-          </SingleSelectOption>
-        ))}
+        {/* Nothing can be moved into a read-only folder; the one the file is in stays listed */}
+        {folders
+          .filter((folder) => !folder.readOnly || folder.id === savedFolderId)
+          .map((folder) => (
+            <SingleSelectOption key={folder.id} value={String(folder.id)}>
+              {folder.name}
+            </SingleSelectOption>
+          ))}
       </SingleSelect>
     </Field.Root>
   );
@@ -765,7 +781,14 @@ export const AssetDetails = ({
 }: AssetDetailsProps) => {
   const { formatMessage, formatDate } = useIntl();
   const getErrorMessage = useApiErrorMessage();
-  const { canCreate, canUpdate, canDownload, canCopyLink } = useMediaLibraryPermissions();
+  const {
+    canCreate,
+    canUpdate: canUpdateAny,
+    canDownload,
+    canCopyLink,
+  } = useMediaLibraryPermissions();
+  // A read-only file is seen but not changed, like everywhere else in the list
+  const canUpdate = canUpdateAny && !asset.readOnly;
   const { data: folders = [] } = useGetAllFoldersQuery();
   const { toggleNotification } = useNotification();
   const [updateAsset] = useUpdateAssetMutation();
@@ -779,10 +802,13 @@ export const AssetDetails = ({
   // In-drawer toast slot
   const [drawerToast, setDrawerToast] = React.useState<DrawerToast | null>(null);
   React.useEffect(() => {
-    if (!drawerToast) return;
+    if (!drawerToast || drawerToast.persistent) return;
     const timer = window.setTimeout(() => setDrawerToast(null), 5000);
     return () => window.clearTimeout(timer);
   }, [drawerToast]);
+  React.useEffect(() => {
+    setDrawerToast(null);
+  }, [asset.id]);
 
   // Local alias matching the DrawerNotifyContext signature, so the drawer's
   // own handlers (replace, update) read like the consumers do.
@@ -855,17 +881,22 @@ export const AssetDetails = ({
     });
   };
 
-  const { title: folderName } = useFolderInfo(
-    typeof asset.folder === 'object' && asset.folder !== null
-      ? ((asset.folder as { id: number }).id ?? null)
-      : ((asset.folder as number | null | undefined) ?? null)
-  );
+  const { title: folderName, isReadOnly: isFolderReadOnly } = useFolderInfo(initialValues.folder);
 
   // Owns the replace upload so isReplacing can drive the busy overlay.
   const handleReplace = React.useCallback(
     async (file: globalThis.File) => {
       const res = await replaceMutation({ id: asset.id, file, fileInfo: { name: asset.name } });
       if ('error' in res) {
+        const tooLarge = getUploadTooLargeError(res.error);
+        if (tooLarge) {
+          notify({
+            type: 'danger',
+            message: <UploadTooLargeMessage error={tooLarge} />,
+            persistent: true,
+          });
+          return;
+        }
         notify({
           type: 'danger',
           message: getErrorMessage(
@@ -1051,7 +1082,7 @@ export const AssetDetails = ({
                       onClose={() => setIsCropOpen(false)}
                       onApply={handleCropApply}
                       onSaveAsCopy={handleCropSaveAsCopy}
-                      canSaveAsCopy={canCreate}
+                      canSaveAsCopy={canCreate && !isFolderReadOnly}
                     />
                   ) : null}
                   {busyMessage ? <BusyOverlay>{formatMessage(busyMessage)}</BusyOverlay> : null}
@@ -1084,6 +1115,21 @@ export const AssetDetails = ({
                       paddingLeft={5}
                       paddingRight={5}
                     >
+                      {/* In plain text, not only in the lock's tooltip: keyboard and touch
+                          users read it too, and it says why the fields below are disabled */}
+                      {asset.readOnly ? (
+                        <Typography
+                          variant="pi"
+                          textColor="neutral600"
+                          data-testid="asset-read-only-reason"
+                        >
+                          {asset.readOnlyReason ||
+                            formatMessage({
+                              id: getTranslationKey('asset-details.read-only'),
+                              defaultMessage: 'This file is read-only.',
+                            })}
+                        </Typography>
+                      ) : null}
                       <Typography variant="beta" fontWeight="semiBold" tag="h3">
                         {formatMessage({
                           id: getTranslationKey('asset-details.fileInfo'),
@@ -1198,6 +1244,7 @@ export const AssetDetails = ({
                           defaultMessage: 'Home',
                         })}
                         folders={folders}
+                        savedFolderId={initialValues.folder}
                         disabled={!canUpdate}
                       />
                       {/* Caption and alternative text apply to every file type
@@ -1244,7 +1291,7 @@ export const AssetDetails = ({
                           type="submit"
                           variant="default"
                           loading={isSubmitting}
-                          // File name is required; block submit when it's empty or whitespace so the API can't 400 on a blank value.
+                          // The update route saves a blank name, so this is the only guard against an empty or whitespace name.
                           disabled={!modified || isSubmitting || nameIsEmpty}
                         >
                           {formatMessage({
@@ -1308,6 +1355,7 @@ const DrawerHeader = ({ asset, closeDetails }: DrawerHeaderProps) => {
           {asset.name}
         </HeaderTitle>
       </Drawer.Title>
+      <ReadOnlyIndicator readOnly={asset.readOnly} reason={asset.readOnlyReason} />
       <Box marginLeft="auto">
         <Drawer.CloseButton onClose={closeDetails}>
           <ArrowLineRight />
@@ -1541,6 +1589,12 @@ export const AssetDetailsDrawer = ({
         // like the header's close button, so unsaved edits are still guarded.
         onPointerDownOutside={(event) => {
           if (shouldKeepDrawerOpen(event, isVisible)) {
+            event.preventDefault();
+          }
+        }}
+        // The crop editor takes Escape for itself: it closes the editor, not the drawer
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof Element && event.target.closest(CROP_EDITOR_SELECTOR)) {
             event.preventDefault();
           }
         }}
