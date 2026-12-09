@@ -142,12 +142,34 @@ describe('relation-filtered query builder writes', () => {
     expect(positions.map((row) => row.position)).toEqual([2, 3, 4]);
   });
 
-  test.each<[string, Chain]>([
-    ['increment', [['increment', 'views', 5]]],
-    ['update', [['update', { title: 'changed' }]]],
-    ['delete', [['delete']]],
-  ])('%s rolls back with an explicit transaction', async (_label, chain) => {
-    await run('writeAndRollback', { uid: ARTICLE_UID, init: { where: inCategoryA }, chain });
+  test.each<[string, Chain, Row[]]>([
+    [
+      'increment',
+      [['increment', 'views', 5]],
+      [
+        { title: 'a1', views: 15 },
+        { title: 'a2', views: 15 },
+        { title: 'b1', views: 10 },
+      ],
+    ],
+    [
+      'update',
+      [['update', { title: 'changed' }]],
+      [
+        { title: 'b1', views: 10 },
+        { title: 'changed', views: 10 },
+        { title: 'changed', views: 10 },
+      ],
+    ],
+    ['delete', [['delete']], [{ title: 'b1', views: 10 }]],
+  ])('%s rolls back with an explicit transaction', async (_label, chain, inTransaction) => {
+    const seen = await run('writeAndRollback', {
+      uid: ARTICLE_UID,
+      init: { where: inCategoryA },
+      chain,
+    });
+
+    expect(seen).toEqual(inTransaction);
 
     expect(await readArticles()).toEqual([
       { title: 'a1', views: 10, likes: 10 },

@@ -22,12 +22,15 @@ module.exports = {
       });
     },
 
-    // Same write on an explicit knex transaction that is rolled back
+    // Same write on an explicit knex transaction that is rolled back. Returns the rows as the
+    // transaction saw them before the rollback, so a test can tell a write that did nothing.
     async writeAndRollback({ strapi }, request) {
       const trx = await strapi.db.connection.transaction();
 
       try {
         await build(strapi, request).transacting(trx).execute();
+
+        return await trx(slotTable(strapi, request.uid)).select('title', 'views').orderBy('title');
       } finally {
         await trx.rollback();
       }
