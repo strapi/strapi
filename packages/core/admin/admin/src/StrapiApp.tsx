@@ -15,6 +15,7 @@ import Logo from './assets/images/logo-strapi-2022.svg';
 import { ADMIN_PERMISSIONS_CE, HOOKS } from './constants';
 import { CustomFields } from './core/apis/CustomFields';
 import { FormFields } from './core/apis/FormFields';
+import { MainNav, type MainNavMenuArgs, type MainNavTintArgs } from './core/apis/MainNav';
 import { Plugin, PluginConfig } from './core/apis/Plugin';
 import { RBAC, RBACMiddleware } from './core/apis/rbac';
 import { Router, StrapiAppSetting, UnloadedSettingsLink } from './core/apis/router';
@@ -141,6 +142,7 @@ class StrapiApp {
   store: Store | null = null;
   customFields = new CustomFields();
   widgets = new Widgets();
+  unstable_mainNav = new MainNav();
   formFields = new FormFields();
 
   constructor({ config, appPlugins }: StrapiAppConstructorArgs = {}) {
@@ -219,6 +221,18 @@ class StrapiApp {
 
   addMenuLink = (link: Parameters<typeof this.router.addMenuLink>[0]) =>
     this.router.addMenuLink(link);
+
+  /**
+   * Adds a menu at the bottom of the main navigation, above the profile menu. Core renders the
+   * trigger and the menu, the plugin renders the items
+   */
+  unstable_addMainNavMenu = (menu: MainNavMenuArgs) => this.unstable_mainNav.addMenu(menu);
+
+  /**
+   * Tints the main navigation with the colour a component renders with `unstable_MainNavTint`, for
+   * example the colour of the space the user works in. The first tint with a colour wins
+   */
+  unstable_addMainNavTint = (tint: MainNavTintArgs) => this.unstable_mainNav.addTint(tint);
 
   /**
    * @deprecated use `addSettingsLink` instead, it internally supports
@@ -597,6 +611,8 @@ class StrapiApp {
   runHookParallel = (name: string) => this.hooksDict[name].runParallel();
 
   render() {
+    this.unstable_mainNav.lock();
+
     const localeNames = pick(languageNativeNames, this.configurations.locales || []);
     const storedLocale = localStorage.getItem(LANGUAGE_LOCAL_STORAGE_KEY) || 'en';
     const locale = normalizeAdminLocale(storedLocale) as keyof typeof localeNames;

@@ -36,6 +36,22 @@ export class Navigation {
       .getByRole('link', { name, exact: true });
   }
 
+  /** A folder of the Content Manager menu (Content-Type Builder folders): its toggle button. */
+  contentManagerFolder(name: string) {
+    return this.page
+      .getByRole('navigation', { name: 'Content Manager' })
+      .getByRole('button', { name, exact: true });
+  }
+
+  /** A link of the Content Manager menu inside a folder: the folder's list item holds both. */
+  contentManagerFolderLink(folder: string, name: string) {
+    return this.page
+      .getByRole('navigation', { name: 'Content Manager' })
+      .getByRole('listitem')
+      .filter({ has: this.page.getByRole('button', { name: folder, exact: true }) })
+      .getByRole('link', { name, exact: true });
+  }
+
   /**
    * The button of the logged-in user, at the bottom of the main navigation, by the user's full
    * name (`Admin Tests`). Its accessible name starts with the user's initials.
