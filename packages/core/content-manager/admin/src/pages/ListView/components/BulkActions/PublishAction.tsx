@@ -41,6 +41,7 @@ import {
   usePublishManyDocumentsMutation,
 } from '../../../../services/documents';
 import { buildValidParams } from '../../../../utils/api';
+import { openLinkInNewTab } from '../../../../utils/newTab';
 import { getTranslation } from '../../../../utils/translations';
 import { createYupSchema } from '../../../../utils/validation';
 import { DocumentStatus } from '../../../EditView/components/DocumentStatus';
@@ -355,8 +356,7 @@ const SelectedEntriesTableContent = ({
                     defaultMessage: 'Edit',
                   })}
                   target="_blank"
-                  // So the new tab gets a copy of this tab's sessionStorage
-                  rel="opener"
+                  onClick={openLinkInNewTab}
                   marginLeft="auto"
                   variant="ghost"
                 >

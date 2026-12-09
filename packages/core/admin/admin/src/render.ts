@@ -23,9 +23,6 @@ const renderAdmin = async (
     throw new Error('[@strapi/admin]: Could not find the root element to mount the admin app');
   }
 
-  // A tab opened with an opener keeps its sessionStorage copy but needs no handle on that tab
-  window.opener = null;
-
   const browserStrapi = await createBrowserStrapi(features);
 
   // @ts-expect-error - conflicting global.Strapi with window.BrowserStrapi

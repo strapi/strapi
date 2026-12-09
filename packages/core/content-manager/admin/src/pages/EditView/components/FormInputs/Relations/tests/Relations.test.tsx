@@ -874,7 +874,7 @@ describe('Relations', () => {
         )
       );
 
-      renderRelationNavigation(
+      const { user } = renderRelationNavigation(
         { documentId: 'localized-intermediate', locale: 'fr', name: 'Localized intermediate' },
         pluginsSearch
       );
@@ -883,10 +883,19 @@ describe('Relations', () => {
         'href',
         '/content-manager/collection-types/api::category.category/localized-intermediate?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
       );
-      expect(screen.getByRole('link', { name: /Localized intermediate/ })).toHaveAttribute(
-        'rel',
-        'opener'
+
+      const tab = { opener: window } as unknown as Window;
+      const open = jest.spyOn(window, 'open').mockReturnValue(tab);
+
+      await user.click(screen.getByRole('link', { name: /Localized intermediate/ }));
+
+      // Opened without `noopener`, so the new tab gets a copy of this tab's sessionStorage
+      expect(open).toHaveBeenCalledWith(
+        expect.stringContaining('/localized-intermediate?plugins[i18n][locale]=fr'),
+        '_blank'
       );
+      expect(tab.opener).toBeNull();
+      open.mockRestore();
     });
 
     it('adds no query to the full page URL when there is no locale or plugin param', async () => {

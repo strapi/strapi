@@ -32,7 +32,8 @@ const Action = () => {
 
 describe('OpenInNewTabAction', () => {
   it('opens the entry in a new tab that gets a copy of this tab sessionStorage', async () => {
-    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    const tab = { opener: window } as unknown as Window;
+    const open = jest.spyOn(window, 'open').mockReturnValue(tab);
     const { user } = render(<Action />, {
       initialEntries: ['/content-manager/collection-types/api::article.article'],
     });
@@ -41,6 +42,7 @@ describe('OpenInNewTabAction', () => {
 
     // `noreferrer` would imply `noopener` too
     expect(open).toHaveBeenCalledWith(expect.stringContaining('doc-a'), '_blank');
+    expect(tab.opener).toBeNull();
     open.mockRestore();
   });
 });
