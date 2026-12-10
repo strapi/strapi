@@ -154,6 +154,19 @@ describe('assertRouteRequest', () => {
     );
   });
 
+  test.each([
+    ['a multipart body', { 'multipart/form-data': z.object({ file: z.file() }) }],
+    [
+      'a nested optional list',
+      { 'multipart/form-data': z.object({ files: z.array(z.file()).optional() }) },
+    ],
+    ['a JSON body', { 'application/json': z.object({ file: z.file() }) }],
+  ])('rejects z.file() in %s, since files are not in the body', (_, body) => {
+    expect(() => assertRouteRequest({ body })).toThrow(
+      'koa-body puts uploaded files on ctx.request.files, not in the body, so z.file() never matches'
+    );
+  });
+
   test('accepts a recursive schema written with getters', () => {
     const Filter = z.object({
       name: z.string().optional(),

@@ -40,6 +40,7 @@ type SchemaDef = {
   coerce?: boolean;
   innerType?: z.ZodType;
   in?: z.ZodType;
+  out?: z.ZodType;
   element?: z.ZodType;
   shape?: Record<string, z.ZodType>;
   options?: z.ZodType[];
@@ -122,6 +123,35 @@ const findStringIssue = (
 };
 
 /**
+ * Whether a schema holds a `z.file()`. koa-body puts uploaded files on `ctx.request.files`, so the
+ * parser, which reads `ctx.request.body`, never receives one. Walks like `findStringIssue`.
+ */
+const containsFile = (schema: z.ZodType, visited = new Set<z.ZodType>()): boolean => {
+  if (visited.has(schema)) {
+    return false;
+  }
+
+  visited.add(schema);
+
+  const def = schema._zod.def as unknown as SchemaDef;
+
+  if (def.type === 'file') {
+    return true;
+  }
+
+  const children = [
+    def.innerType,
+    def.in,
+    def.out,
+    def.element,
+    ...Object.values(def.shape ?? {}),
+    ...(def.options ?? []),
+  ];
+
+  return children.some((child) => child !== undefined && containsFile(child, visited));
+};
+
+/**
  * The media type a body schema key stands for, without parameters and in lower case. Throws for keys
  * that cannot match exactly.
  */
@@ -149,11 +179,18 @@ const toMediaType = (key: string) => {
  *   media type without parameters, and `addInputParams` merges its params into the
  *   `application/json` key only;
  * - a body media type that the `strapi::body` middleware does not parse, such as `application/xml`;
+ * - a `z.file()`: koa-body puts uploaded files on `ctx.request.files`, not in the body;
  * - a schema that cannot be converted to the JSON Schema of the OpenAPI document, such as
  *   `.transform()`. One such schema fails the generation of the whole document.
  */
 export const assertRouteRequest = (request: Core.RouteRequest) => {
   const check = (location: string, part: InputPart, schema: z.ZodType, strings: boolean) => {
+    if (containsFile(schema)) {
+      throw new TypeError(
+        `${location}: koa-body puts uploaded files on ctx.request.files, not in the body, so z.file() never matches. Read the files from ctx.request.files in the handler.`
+      );
+    }
+
     const issue = strings === true ? findStringIssue(schema, part) : undefined;
 
     if (issue !== undefined) {
