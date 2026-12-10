@@ -307,6 +307,7 @@ export default {
     if (required && (await mfa.isTotpLastFactor(userId))) {
       await assertMayRemoveLastFactor(mfa, user);
     }
+    await mfa.assertTotpRemovable(userId);
 
     await validateMfaPasswordAndCodeInput(ctx.request.body ?? {});
     const { password, code } = ctx.request.body as RemoveTotp.Request['body'];

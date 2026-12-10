@@ -564,6 +564,7 @@ describe('mfa controller', () => {
         isEnabled: vi.fn(() => true),
         isMfaRequiredFor,
         isTotpLastFactor: vi.fn(() => Promise.resolve(false)),
+        assertTotpRemovable: vi.fn(() => Promise.resolve()),
         assertPasswordAndFactor,
         removeTotp,
         recordEvent,
@@ -615,6 +616,25 @@ describe('mfa controller', () => {
       expect(invalidateRefreshToken).toHaveBeenCalledWith('7');
       expect(recordEvent).toHaveBeenCalledWith('7', 'disabled', expect.any(Object));
       expect(notify).toHaveBeenCalledWith('7', 'disabled');
+    });
+
+    test('passkeys that cannot be used are refused before a code is spent', async () => {
+      const { assertPasswordAndFactor, removeTotp } = setup({
+        assertTotpRemovable: vi.fn(() =>
+          Promise.reject(
+            new errors.ValidationError('Your passkeys cannot be used to log in right now.', {
+              code: 'MFA_TOTP_ONLY_USABLE_FACTOR',
+            })
+          )
+        ),
+      });
+      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+
+      await expect(mfaController.removeTotp(ctx)).rejects.toMatchObject({
+        details: { code: 'MFA_TOTP_ONLY_USABLE_FACTOR' },
+      });
+      expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(removeTotp).not.toHaveBeenCalled();
     });
 
     test('a body without the code never reaches the service', async () => {

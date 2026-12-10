@@ -2069,6 +2069,20 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   const isTotpLastFactor = async (userId: string): Promise<boolean> =>
     (await passkeys.countStoredPasskeys(userId)) === 0;
 
+  /** The refusals of `removeTotp` that need no credential, so the controller can run them before
+   * a code is spent on a request that cannot succeed. */
+  const assertTotpRemovable = async (userId: string): Promise<void> => {
+    if (!(await findTotp(userId, 'active'))) {
+      throw new ValidationError('Two-factor authentication is not set up for this account');
+    }
+    if (!(await isTotpLastFactor(userId)) && !(await passkeysUsable())) {
+      throw new ValidationError(
+        'Your passkeys cannot be used to log in right now, so your authenticator app cannot be removed.',
+        { code: MFA_ERROR_CODES.TOTP_ONLY_USABLE_FACTOR }
+      );
+    }
+  };
+
   /**
    * Removes the authenticator app, active and pending, and nothing else: the passkeys stay. When it
    * was the last factor the account is left exactly as `disable` leaves it, and refused when
@@ -2080,15 +2094,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     userId: string,
     { required }: { required: boolean }
   ): Promise<RemoveTotpResult> => {
-    if (!(await findTotp(userId, 'active'))) {
-      throw new ValidationError('Two-factor authentication is not set up for this account');
-    }
-    if (!(await isTotpLastFactor(userId)) && !(await passkeysUsable())) {
-      throw new ValidationError(
-        'Your passkeys cannot be used to log in right now, so your authenticator app cannot be removed.',
-        { code: MFA_ERROR_CODES.TOTP_ONLY_USABLE_FACTOR }
-      );
-    }
+    await assertTotpRemovable(userId);
     // Outside the transaction: a racing first insert fails on the unique index, which would abort
     // a Postgres transaction
     await ensureState(userId);
@@ -2287,6 +2293,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     assertActorReauth,
     disable,
     removeTotp,
+    assertTotpRemovable,
     isTotpLastFactor,
     isPasskeyLastFactor,
     sweepExpiredChallenges,
