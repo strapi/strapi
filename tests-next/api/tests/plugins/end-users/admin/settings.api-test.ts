@@ -1,46 +1,36 @@
-import { createAuthRequest } from 'api-tests/request';
-import { createUtils } from 'api-tests/utils';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { stopAllServers } from '@strapi/tests-shared';
 
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
+import { createAdminClient, SUPER_ADMIN, type Client, type TestApp } from '../../../helpers';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
 
-const PASSWORD = 'Password123';
 const SETTINGS = '/end-users/settings';
 
+// An Author does not hold any of the end-users actions
+const AUTHOR = {
+  email: 'end-users-settings-author@example.com',
+  password: ['Password', '123'].join(''),
+  firstname: 'End users',
+  lastname: 'Author',
+  roles: ['strapi-author'],
+};
+
 describe('end-users: admin settings API', () => {
-  let strapi;
-  let utils;
-  let rqAdmin;
-  let rqAuthor;
-  let authorId: number;
+  let ctx: TestApp;
+  let rqAdmin: Client;
+  let rqAuthor: Client;
 
   beforeAll(async () => {
-    strapi = await createEndUsersInstance();
-    utils = createUtils(strapi);
-
-    rqAdmin = await createAuthRequest({ strapi });
-
-    // An Author does not hold any of the end-users actions
-    const [authorRole] = await utils.getRole({ code: 'strapi-author' });
-    const author = await utils.createUser({
-      email: 'end-users-settings-author@example.com',
-      firstname: 'End users',
-      lastname: 'Author',
-      password: PASSWORD,
-      isActive: true,
-      roles: [authorRole.id],
+    ctx = await setupEndUsersApp({
+      name: 'end-users-admin-settings',
+      seed: { adminUsers: [SUPER_ADMIN, AUTHOR] },
     });
 
-    authorId = author.id;
-    rqAuthor = await createAuthRequest({
-      strapi,
-      userInfo: { email: 'end-users-settings-author@example.com', password: PASSWORD },
-    });
+    rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
+    rqAuthor = await createAdminClient(ctx.server, AUTHOR);
   });
 
-  afterAll(async () => {
-    await utils.deleteUsersById([authorId]);
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('PUT then GET round-trips, and the answer carries what the page draws from', async () => {
     const put = await rqAdmin.put(SETTINGS, {
