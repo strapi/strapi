@@ -47,6 +47,8 @@ Team reviews PR → leaves feedback → manually adds "waiting on author" label
                 Syncs Linear ticket → "Canceled"
 ```
 
+The first step runs on `workflow_run` after `pr-event.yml` records the label. GitHub does not run `pr-event.yml` for a PR with a merge conflict, and a run for a fork PR waits until a maintainer approves it, so an hourly job also posts the comment for the "waiting on author" labels of the last 2 days that have none. The comment job runs one at a time per PR and checks the PR again first, so a PR never gets it twice for the same label. The stale and close steps stay on the daily cron.
+
 ## Thresholds
 
 Configurable via **GitHub repository variables** (Settings → Secrets and variables → Variables) without any code change. Falls back to the defaults below if not set.

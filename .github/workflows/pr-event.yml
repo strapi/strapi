@@ -4,12 +4,14 @@
 # The workflows that act on the event run on `workflow_run` from the default branch, and they
 # trust nothing in the run name: .github/actions/read-pr-event checks it against the PR itself.
 #
-# GitHub does not run `pull_request` workflows for a PR with a merge conflict, so this workflow
-# misses the events of those PRs. The handlers catch up on them:
-#   - needs-qa-checklist.yml, community-label.yml and community-pr-lifecycle.yml have a daily
-#     scheduled job that finds conflicted PRs whose label event was not handled.
-#   - invalidate-qa-done.yml needs none: a conflicted PR gets a new commit before it can merge,
-#     and that `synchronize` event removes `qa-done`.
+# This workflow misses some events: GitHub does not run `pull_request` workflows for a PR with a
+# merge conflict, and a run for a fork PR waits until a maintainer approves it. The handlers catch
+# up on them:
+#   - needs-qa-checklist.yml, community-label.yml and community-pr-lifecycle.yml have an hourly
+#     scheduled job that finds the open PRs whose event was not handled, conflicted or not. Each
+#     acting job runs one at a time per PR and checks the PR again, so an event is handled once.
+#   - invalidate-qa-done.yml has none: a conflicted PR gets a new commit before it can merge, and
+#     that `synchronize` event removes `qa-done`. A fork PR that edits this file can skip it.
 #
 # It replaces `pull_request_target`. Workflows that use it:
 #   - invalidate-qa-done.yml      synchronize (only when the PR has `qa-done`)

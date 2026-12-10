@@ -72,16 +72,19 @@ Only PRs that went through this pipeline are auto-closed. Activity-based stale P
 
 ## Workflows
 
-`community-label.yml` and the label job of `community-pr-lifecycle.yml` run on `workflow_run`, not `pull_request_target`. `pr-event.yml` records each PR event in its run name, and `.github/actions/read-pr-event` checks it against the PR before a job acts on it.
+`community-label.yml` and the "waiting on author" jobs of `community-pr-lifecycle.yml` run on `workflow_run`, not `pull_request_target`. `pr-event.yml` records each PR event in its run name, and `.github/actions/read-pr-event` checks it against the PR, at the commit the run ran for, before a job acts on it.
 
-`pr-event.yml` misses some events. GitHub does not run `pull_request` workflows for a PR with a merge conflict, and a run for a fork PR waits until a maintainer approves it. Hourly scheduled jobs catch up on the events of the last 2 days: the `catch-up` jobs of `community-label.yml` label and sync community PRs that have no triage comment, and the lifecycle job of `community-pr-lifecycle.yml` posts the missed "waiting on author" comment. The catch-up can take up to 90 minutes. A job skips an event that the bot already handled, so a run that a maintainer approves later does nothing twice. After each `sync-pr`, the "Mark the PR as synced" step (`mark-synced.cjs`) edits the bot's triage comment, or posts one when the Linear ticket already existed without one. That comment tells the other jobs that the PR was synced since the label was added.
+`pr-event.yml` misses some events. GitHub does not run `pull_request` workflows for a PR with a merge conflict, and a run for a fork PR waits until a maintainer approves it. Hourly scheduled jobs catch up on the events of the last 2 days: `community-label.yml` labels and syncs community PRs that have no triage comment since the label, and `community-pr-lifecycle.yml` posts the missed "waiting on author" comment. The catch-up can take up to 90 minutes.
 
-**`community-label.yml`** — has four jobs:
+A delayed run and the catch-up can pick the same PR, so the jobs that act run one at a time per PR (a `concurrency` group) and check the PR again before they act: a job skips a label that the bot already handled since it was added. After each `sync-pr`, the "Mark the PR as synced" step (`mark-synced.mjs`) edits the bot's triage comment, or posts one when the Linear ticket already existed without one. That comment tells the other jobs that the PR was synced since the label was added.
 
-- `label`: fires when a PR is **opened** targeting the default branch. Automatically adds the `community` label if the author is not an org member/owner/contributor (bots are skipped). It leaves a PR alone when the label was already added or removed.
-- `triage`: fires when `community` is applied to a PR. Runs `sync-pr` mode.
-- `catch-up-find`: runs hourly. Finds the PRs of the last 2 days that `label` or `triage` missed, and adds `community` where needed.
-- `catch-up-sync`: runs `sync-pr` for each PR that `catch-up-find` returns.
+**`community-label.yml`** — has two jobs:
+
+- `find`: lists the PRs to sync.
+  - When a PR is **opened** targeting the default branch, it adds the `community` label if the author is not an org member/owner/contributor (bots are skipped). It leaves a PR alone when the label was already added or removed.
+  - When `community` is applied to a PR, it lists that PR.
+  - Hourly, it lists the PRs of the last 2 days whose opened or labeled event was missed, and adds `community` where needed.
+- `sync`: for each listed PR, one at a time per PR, checks that the PR still needs a sync, runs `sync-pr` mode, then marks the PR as synced.
 
 **`community-pr-report.yml`** — runs every Monday at 9am UTC with Notion enabled. Manual dispatch supports three options: `weekly-report` (Linear only), `weekly-report-notion` (Linear + Notion), `notion-report` (Notion only).
 
