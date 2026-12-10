@@ -240,22 +240,21 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
    * the permission check both need it
    */
   const createMainFieldReader = () => {
-    const mainFields = new Map<UID.ContentType, Promise<string>>();
+    const mainFields = new Map<UID.ContentType, string>();
 
-    return (uid: UID.ContentType): Promise<string> => {
+    return async (uid: UID.ContentType): Promise<string> => {
       const known = mainFields.get(uid);
 
-      if (known) return known;
+      if (known !== undefined) return known;
 
-      const mainField: Promise<string> = strapi
+      const { settings } = await strapi
         .plugin('content-manager')
         .service('content-types')
-        .findConfiguration({ uid })
-        .then(({ settings }: { settings: { mainField: string } }) => settings.mainField);
+        .findConfiguration({ uid });
 
-      mainFields.set(uid, mainField);
+      mainFields.set(uid, settings.mainField);
 
-      return mainField;
+      return settings.mainField;
     };
   };
 
