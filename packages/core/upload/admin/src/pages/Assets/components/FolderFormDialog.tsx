@@ -70,6 +70,8 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
   // Undefined until a plugin sets a value: without plugins, the body stays `{ name, parent }`
   const [pluginValues, setPluginValues] = useState<PluginValues | undefined>();
   const [pluginErrors, setPluginErrors] = useState<Record<string, unknown> | undefined>();
+  // A refusal from a plugin without a field: shown on the name, cleared by any change
+  const [pluginErrorOnName, setPluginErrorOnName] = useState<string | undefined>();
   const inputRef = useRef<HTMLInputElement>(null);
   const pluginFields = useStrapiApp('FolderFormDialog', (state) =>
     state.formFields.get('upload-folder')
@@ -85,6 +87,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
       setFieldError(undefined);
       setPluginValues(undefined);
       setPluginErrors(undefined);
+      setPluginErrorOnName(undefined);
     }
   }, [open, initialName]);
 
@@ -112,6 +115,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
   const handlePluginChange = useCallback((pluginId: string, value: unknown) => {
     setPluginValues((current) => ({ ...current, [pluginId]: value }));
     setPluginErrors((current) => (current ? { ...current, [pluginId]: undefined } : current));
+    setPluginErrorOnName(undefined);
   }, []);
 
   const plugins = pluginValues ? { plugins: pluginValues } : {};
@@ -178,6 +182,8 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
 
       if (errorsOfPlugins && allShown) {
         setPluginErrors(errorsOfPlugins);
+      } else if (errorsOfPlugins && apiError?.message) {
+        setPluginErrorOnName(apiError.message);
       } else if (apiError?.message) {
         setFieldError(apiError.message);
       } else {
@@ -224,7 +230,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
         <form onSubmit={handleSubmit}>
           <Modal.Body>
             <Flex direction="column" alignItems="stretch" gap={4}>
-              <Field.Root error={fieldError} name="name" required>
+              <Field.Root error={fieldError ?? pluginErrorOnName} name="name" required>
                 <Field.Label>
                   {formatMessage({
                     id: getTranslationKey('folder.form.name.label'),
@@ -237,6 +243,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                     setName(e.target.value);
                     setFieldError(undefined);
+                    setPluginErrorOnName(undefined);
                   }}
                 />
                 <Field.Error />

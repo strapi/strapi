@@ -537,6 +537,26 @@ describe('FolderFormDialog', () => {
       expect(await screen.findByText('A space is required')).toBeInTheDocument();
     });
 
+    it.each([
+      ['clears the error of a plugin without a field', ['plugins', 'other'], false],
+      ['keeps an error of core', undefined, true],
+    ])('on a plugin change, %s on the name', async (_case, path, kept) => {
+      mockUnwrap.mockRejectedValue({
+        name: 'ValidationError',
+        message: 'Refused',
+        details: path ? { errors: [{ path, message: 'Refused' }] } : {},
+      });
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+      expect(await screen.findByText('Refused')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Space of new in home: null' }));
+
+      expect(screen.queryByText('Refused') !== null).toBe(kept);
+    });
+
     it('asks for confirmation on close once a plugin value is set', async () => {
       const onClose = jest.fn();
       const { user } = renderWithFields(

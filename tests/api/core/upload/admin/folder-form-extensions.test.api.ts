@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { createStrapiInstance } from 'api-tests/strapi';
 import { createAuthRequest } from 'api-tests/request';
+import { createUtils } from 'api-tests/utils';
 import { errors, z as zod } from '@strapi/utils';
 import type { Core, Data } from '@strapi/types';
 
@@ -176,6 +177,72 @@ describe('Upload folder form extensions and copies (api)', () => {
       expect(fieldErrors(res)).toEqual([[['fileInfo', 'copyOf'], message]]);
       expect(await strapi.db.query(FILE_UID).count()).toBe(before);
       expect(copyOfRequests).not.toHaveBeenCalled();
+    });
+
+    describe('with read limited to own files', () => {
+      let utils: ReturnType<typeof createUtils>;
+      let role: { id: Data.ID };
+      let user: { id: Data.ID };
+      let rqOwner: Awaited<ReturnType<typeof createAuthRequest>>;
+      const password = 'FolderFormOwner1!';
+
+      const uploadAsOwner = (fileInfo: unknown) =>
+        rqOwner({
+          method: 'POST',
+          url: '/upload/files',
+          formData: { files: fs.createReadStream(imagePath), fileInfo: JSON.stringify(fileInfo) },
+        });
+
+      beforeAll(async () => {
+        utils = createUtils(strapi);
+        role = await utils.createRole({ name: `${prefix}_owner`, description: 'Own files only' });
+        await utils.assignPermissionsToRole(role.id, [
+          {
+            action: 'plugin::upload.read',
+            subject: null,
+            conditions: ['admin::is-creator'],
+            properties: {},
+          },
+          { action: 'plugin::upload.assets.create', subject: null, conditions: [], properties: {} },
+        ]);
+        user = await utils.createUser({
+          firstname: 'folder-form',
+          lastname: 'owner',
+          email: `${prefix}_owner@strapi.io`,
+          password,
+          isActive: true,
+          roles: [role.id],
+        });
+        rqOwner = await createAuthRequest({
+          strapi,
+          userInfo: { email: `${prefix}_owner@strapi.io`, password },
+        });
+      });
+
+      afterAll(async () => {
+        await utils.deleteUsersById([user.id]);
+        await utils.deleteRolesById([role.id]);
+      });
+
+      test('refuses a copy of a file the user cannot read, saves nothing (develop: saved it)', async () => {
+        const before = await strapi.db.query(FILE_UID).count();
+
+        const res = await uploadAsOwner({ name: `${prefix}_foreign_copy.jpg`, copyOf: originalId });
+
+        expect([res.status, res.body.error?.message]).toEqual([403, 'Forbidden']);
+        expect(await strapi.db.query(FILE_UID).count()).toBe(before);
+        expect(copyOfRequests).not.toHaveBeenCalled();
+      });
+
+      test('saves a copy of a file the user created', async () => {
+        const own = await uploadAsOwner({ name: `${prefix}_own.jpg` });
+        copyOfRequests.mockReset();
+
+        const res = await uploadAsOwner({ name: `${prefix}_own_copy.jpg`, copyOf: own.body.id });
+
+        expect(res.status).toBe(201);
+        expect(copyOfRequests).toHaveBeenCalledWith(own.body.id);
+      });
     });
   });
 
