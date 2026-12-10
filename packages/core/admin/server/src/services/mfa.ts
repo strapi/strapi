@@ -58,8 +58,8 @@ const FEATURE_STATE_KEY = 'mfa-feature-state';
 
 const RECOVERY_CODE_LENGTH = 10;
 
-/** Well above anything the attempt caps produce: `pruneEvents`' exemptions, not this cap, are what
- * `isAccountThrottled` relies on. */
+/** The most `admin::mfa-event` rows `pruneEvents` keeps per account. The attempt counter is a
+ * column on `admin::mfa-user-state`, so pruning never changes what the throttle sees. */
 export const MAX_EVENTS_PER_USER = 500;
 
 /** How many rows the profile's "Recent security events" lists. */
@@ -86,23 +86,19 @@ export type VerifyChallengeResult =
   | { ok: false; reason: 'unusable' | 'exhausted' | 'invalid' | 'throttled' };
 
 /**
- * A wrong code typed while setting up 2FA. It counts against the account like `challenge_failed`,
- * so setup cannot be used to guess codes, but it is not a security event: the user is holding the
- * phone and typing the code themselves. So it never reaches the in-app surfaces (the security
- * notice, the events list); the audit log still records it. Server-only, which is why it is not
- * in the shared `MfaEventType`.
+ * Which code check an attempt belongs to. Both charge the account's one counter. A wrong code
+ * during setup is not a security event: the user is holding the phone and typing the code
+ * themselves. So it writes no event row and never reaches the in-app surfaces (the security
+ * notice, the events list); the hub event still fires, so the audit log records it.
  */
-export type MfaStoredEventType = MfaEventType | 'setup_code_failed';
-
-/** The row types `isAccountThrottled` and `reserveAttempt` count, and `pruneEvents` keeps. */
-const ATTEMPT_EVENT_TYPES = ['challenge_failed', 'setup_code_failed'] as const;
-type AttemptEventType = (typeof ATTEMPT_EVENT_TYPES)[number];
+export type AttemptKind = 'challenge' | 'setup';
 
 /** See `reserveAttempt`. */
 export interface AttemptReservation {
-  /** Keep the reserved row as this attempt's failure, and send the notice. */
+  /** Keep the reserved attempt as this check's failure, and send the notice. */
   spend(): void;
-  /** Delete the reserved row unless it was spent. Idempotent. */
+  /** Give the reserved attempt back unless it was spent; record the notice row if it was.
+   * Idempotent. */
   settle(): Promise<void>;
 }
 
@@ -123,6 +119,8 @@ export type MfaUserStateRow = {
   userId: Data.ID;
   graceUntil?: string | Date | null;
   lockedAt?: string | Date | null;
+  failedAttempts?: number | string | null;
+  failedAttemptsWindowStartedAt?: string | Date | null;
   passkeyRegistrationChallenge?: string | null;
   passkeyRegistrationChallengeExpiresAt?: string | Date | null;
 };
@@ -916,9 +914,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   const completeEnrolment = async (userId: string, code: string) => {
     // Charged at the account tier like every other code check, so the bound on guesses against
-    // this account does not depend on how the route limiter happens to key the request. Recorded
-    // as `setup_code_failed`: a typo while scanning the QR code is not a security event.
-    const attempt = await reserveAttempt(userId, 'setup_code_failed');
+    // this account does not depend on how the route limiter happens to key the request. A `setup`
+    // attempt writes no event row: a typo while scanning the QR code is not a security event.
+    const attempt = await reserveAttempt(userId, 'setup');
     if (!attempt) {
       throw new RateLimitError();
     }
@@ -1123,20 +1121,22 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   const challengeQuery = () => mfaQuery(CHALLENGE_UID);
   const eventQuery = () => mfaQuery(EVENT_UID);
 
-  /** A migration problem must surface as an error, not as an UPDATE that affects nothing and so
-   * reads as "cap already reached". */
-  /** The physical attempts column, for the one statement the query engine cannot express as
-   * `updateMany`: an increment. */
-  const attemptsColumnName = () => {
-    const metadata = strapi.db.metadata.get(CHALLENGE_UID);
-    // @ts-expect-error - columnName exists only on scalar attributes; the union type does not
-    // know that.
-    const attemptsColumn: string | undefined = metadata.attributes.attempts?.columnName;
+  /**
+   * The physical column of an attempt counter, for the statements the query engine cannot express
+   * as `updateMany`: an increment and a decrement. The challenge's `attempts` by default, or the
+   * account's `failedAttempts`. A migration problem must surface as an error, not as an UPDATE
+   * that affects nothing and so reads as "cap already reached".
+   */
+  const attemptsColumnName = (
+    uid: typeof CHALLENGE_UID | typeof USER_STATE_UID = CHALLENGE_UID,
+    attribute: 'attempts' | 'failedAttempts' = 'attempts'
+  ) => {
+    const metadata = strapi.db.metadata.get(uid);
+    const attemptsColumn = (metadata.attributes[attribute] as { columnName?: string } | undefined)
+      ?.columnName;
 
     if (!attemptsColumn) {
-      throw new Error(
-        'Could not resolve the physical column name for admin::mfa-challenge.attempts'
-      );
+      throw new Error(`Could not resolve the physical column name for ${uid}.${attribute}`);
     }
 
     return attemptsColumn;
@@ -1188,7 +1188,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * not notified of its own actions. */
   const recordEvent = async (
     userId: string,
-    type: MfaStoredEventType,
+    type: MfaEventType,
     metadata: MfaEventMetadata = {},
     { seen = false }: { seen?: boolean } = {}
   ): Promise<Data.ID | undefined> => {
@@ -1398,9 +1398,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * Caps the `admin::mfa-event` rows one account can accumulate. Two exemptions, at any age:
    *  - the *newest* `recovery_codes_issued` row, the only marker `areCodesAcknowledged` reads.
    *    Exempting every marker instead would let a repeatedly regenerating account grow forever.
-   *  - an attempt row (`challenge_failed`, `setup_code_failed`) inside `userAttemptWindow`, which
-   *    `isAccountThrottled` counts.
-   *    Pruning one early lets an attacker outlast the throttle by generating other traffic.
+   * The attempt counter is a column on the state row, not these rows, so pruning a
+   * `challenge_failed` notice never lets an attacker outlast the throttle.
    */
   const pruneEvents = async (userId: string): Promise<void> => {
     const total = await eventQuery().count({ where: { userId: userIdOf(userId) } });
@@ -1425,26 +1424,15 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
 
-    const { userAttemptWindow } = config();
-    const attemptWindowStart = new Date(Date.now() - userAttemptWindow * 1000);
-
     await eventQuery().deleteMany({
       where: {
         userId: userIdOf(userId),
         createdAt: { $lt: new Date(cutoff.createdAt) },
-        $and: [
-          newestMarker
-            ? {
-                $or: [{ type: { $ne: 'recovery_codes_issued' } }, { id: { $ne: newestMarker.id } }],
-              }
-            : { type: { $ne: 'recovery_codes_issued' } },
-          {
-            $or: [
-              { type: { $notIn: [...ATTEMPT_EVENT_TYPES] } },
-              { createdAt: { $lte: attemptWindowStart } },
-            ],
-          },
-        ],
+        ...(newestMarker
+          ? {
+              $or: [{ type: { $ne: 'recovery_codes_issued' } }, { id: { $ne: newestMarker.id } }],
+            }
+          : { type: { $ne: 'recovery_codes_issued' } }),
       },
     });
   };
@@ -1459,10 +1447,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     notify,
   });
 
-  /** Only `acknowledgeCodes` may ever clear the marker, even if a caller passes its id in `ids`.
-   * `setup_code_failed` rows are throttle bookkeeping, never shown: see `MfaStoredEventType`. */
+  /** Only `acknowledgeCodes` may ever clear the marker, even if a caller passes its id in `ids`. */
   const NOT_ACKNOWLEDGEMENT_MARKER = {
-    $notIn: ['recovery_codes_issued', 'setup_code_failed'] as const,
+    $notIn: ['recovery_codes_issued'] as const,
   };
 
   /** Matches every event except the ones login family `familyId` caused. Spelled with the null
@@ -1624,58 +1611,98 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     });
   };
 
+  /** When the account's current attempt window started, or null when it has expired (or never
+   * started): an expired window counts as no failures. */
+  const liveWindowStart = (state: MfaUserStateRow | null, since: Date): Date | null => {
+    if (!state?.failedAttemptsWindowStartedAt) {
+      return null;
+    }
+    const startedAt = new Date(state.failedAttemptsWindowStartedAt);
+    return startedAt > since ? startedAt : null;
+  };
+
   /**
-   * Approximate under concurrency, deliberately: this is the backstop against sustained challenge
-   * recycling, while the exact per-challenge limit is the conditional increment in `verifyChallenge`.
+   * Whether the account has spent its attempts in the current window. A read, so approximate under
+   * concurrency: this is the check for paths that evaluate no code (creating a challenge, the
+   * passkey options), while every code check reserves through `reserveAttempt`. Reservations in
+   * flight count, as they did when the counter was event rows.
    */
   const isAccountThrottled = async (userId: string): Promise<boolean> => {
     const { maxUserAttempts, userAttemptWindow } = config();
     const since = new Date(Date.now() - userAttemptWindow * 1000);
+    const state = await findState(userId);
 
-    const failures = await eventQuery().count({
-      where: {
-        userId: userIdOf(userId),
-        type: { $in: [...ATTEMPT_EVENT_TYPES] },
-        createdAt: { $gt: since },
-      },
-    });
-
-    return failures >= maxUserAttempts;
+    if (!liveWindowStart(state, since)) {
+      return false;
+    }
+    return Number(state?.failedAttempts ?? 0) >= maxUserAttempts;
   };
 
   /**
    * The exact per-account tier. Checking `isAccountThrottled` and then verifying lets every
    * concurrent request read the same count, so a burst could spend far more than
-   * `maxUserAttempts` guesses. The attempt is recorded *first*, as the `challenge_failed` row a
-   * wrong code would leave anyway, and the count taken afterwards includes it: the k-th concurrent
-   * request sees at least k rows, so no more than `maxUserAttempts` of them ever verify.
+   * `maxUserAttempts` guesses. So the attempt is counted *first*, on the account's state row:
+   *  1. a window that has expired restarts at zero: `UPDATE ... SET failed_attempts = 0,
+   *     window_started_at = now WHERE user_id = ? AND (window_started_at IS NULL OR
+   *     window_started_at <= since)`. Two requests racing here both match only while the window is
+   *     expired; the first restarts it and the second, re-evaluating its WHERE, matches nothing.
+   *  2. one conditional increment, `... SET failed_attempts = failed_attempts + 1 WHERE user_id = ?
+   *     AND failed_attempts < max`, whose affected-row count is the decision. The database
+   *     serialises the increments of one row, so no more than `maxUserAttempts` reservations are
+   *     ever granted in a window.
+   * Each is one autocommit statement on one row, so the row lock lasts only that statement: a
+   * factor removal holding `lockFactors`' lock makes it wait, never deadlock, because neither
+   * statement holds a lock while asking for another.
    *
-   * Every caller must `settle` in a `finally`. A spent attempt keeps its row and sends the notice;
-   * anything else -- a success, a refusal that verified nothing, an error -- deletes the row, so
-   * only wrong codes count against the account.
+   * The window is fixed, not rolling: it starts at the first attempt after the previous one
+   * expired, and the count restarts when it ends.
+   *
+   * Every caller must `settle` in a `finally`. A spent `challenge` attempt keeps its count and
+   * writes one `challenge_failed` notice row (the account holder's "someone has your password"); a
+   * spent `setup` attempt keeps its count and writes nothing. Anything else -- a success, a refusal
+   * that verified nothing, an error -- gives the attempt back, so only wrong codes count against
+   * the account and a successful login writes no row at all.
+   *
+   * The state row is created on first use, outside any transaction (`ensureState`). None of the
+   * callers runs inside one.
    */
   const reserveAttempt = async (
     userId: string,
-    type: AttemptEventType = 'challenge_failed'
+    kind: AttemptKind = 'challenge'
   ): Promise<AttemptReservation | null> => {
     const { maxUserAttempts, userAttemptWindow } = config();
-    const id = await recordEvent(userId, type);
-    const release = async () => {
-      if (id !== undefined) {
-        await eventQuery().deleteMany({ where: { id } });
-      }
+    const owner = { userId: userIdOf(userId) };
+    const column = attemptsColumnName(USER_STATE_UID, 'failedAttempts');
+
+    const tryReserve = async (): Promise<boolean> => {
+      const now = new Date();
+      const since = new Date(now.getTime() - userAttemptWindow * 1000);
+      await stateQuery().updateMany({
+        where: {
+          ...owner,
+          $or: [
+            { failedAttemptsWindowStartedAt: null },
+            { failedAttemptsWindowStartedAt: { $lte: since } },
+            { failedAttempts: null },
+          ],
+        },
+        data: { failedAttempts: 0, failedAttemptsWindowStartedAt: now },
+      });
+      const reserved = await strapi.db
+        .queryBuilder(USER_STATE_UID)
+        .where({ ...owner, failedAttempts: { $lt: maxUserAttempts } })
+        .increment(column, 1)
+        .execute<number>();
+      return reserved === 1;
     };
 
-    const since = new Date(Date.now() - userAttemptWindow * 1000);
-    const failures = await eventQuery().count({
-      where: {
-        userId: userIdOf(userId),
-        type: { $in: [...ATTEMPT_EVENT_TYPES] },
-        createdAt: { $gt: since },
-      },
-    });
-    if (failures > maxUserAttempts) {
-      await release();
+    let reserved = await tryReserve();
+    // Nothing matched: either the cap is reached, or the account has no state row yet
+    if (!reserved && !(await findState(userId))) {
+      await ensureState(userId);
+      reserved = await tryReserve();
+    }
+    if (!reserved) {
       return null;
     }
 
@@ -1684,18 +1711,39 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     return {
       spend() {
         spent = true;
-        // Announced for both types: the hub event is what the EE audit log records, and a setup
+        // Announced for both kinds: the hub event is what the EE audit log records, and a setup
         // attempt against a pending secret belongs in that trail. It is not emailed either way.
         notify(userId, 'challenge_failed');
       },
       async settle() {
-        if (spent || settled) {
+        if (settled) {
           return;
         }
         settled = true;
-        await release();
+        if (spent) {
+          if (kind === 'challenge') {
+            await recordFailureNotice(userId);
+          }
+          return;
+        }
+        // `> 0`, so a window that restarted meanwhile cannot go negative
+        await strapi.db
+          .queryBuilder(USER_STATE_UID)
+          .where({ ...owner, failedAttempts: { $gt: 0 } })
+          .decrement(column, 1)
+          .execute();
       },
     };
+  };
+
+  /** The notice row of a wrong code. The attempt is already counted, so a failed write costs the
+   * account holder a notice, not the caller its response. */
+  const recordFailureNotice = async (userId: string): Promise<void> => {
+    try {
+      await recordEvent(userId, 'challenge_failed');
+    } catch (error) {
+      strapi.log.error('Failed to record a two-factor challenge_failed event', error);
+    }
   };
 
   // --- Passkeys -------------------------------------------------

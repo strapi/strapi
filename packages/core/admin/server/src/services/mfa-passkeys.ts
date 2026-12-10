@@ -397,8 +397,7 @@ export interface PasskeyDeps {
   ) => Promise<unknown>;
   notify: (
     userId: string,
-    // `challenge_failed` too: the verify path charges the same per-account tier the TOTP paths do,
-    // and that notice is how `isAccountThrottled` sees it.
+    // `challenge_failed` too: a wrong passkey on the verify path is announced like a wrong code.
     type: PasskeyNotice | 'challenge_failed',
     extra?: { byUserId?: string; count?: number }
   ) => void;

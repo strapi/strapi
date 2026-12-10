@@ -244,26 +244,83 @@ describe('matchesWhere fixture', () => {
   });
 });
 
+/** The physical column of `admin::mfa-user-state.failedAttempts` the fixture's metadata reports. */
+const STATE_FAILED_ATTEMPTS_COLUMN = 'failed_attempts';
+
 /**
- * `strapi.db.queryBuilder(CHALLENGE_UID)` for the one statement the service cannot express through
- * `strapi.db.query`: the conditional attempts increment. Backed by the same live `rows` array
- * `strapi.db.query(CHALLENGE_UID)` reads and writes, and `where` is evaluated against the **live**
- * row at the moment `execute` runs, so `UPDATE ... SET attempts = attempts + 1 WHERE id = ? AND
- * attempts < ?` really is one conditional statement whose affected-row count is the decision. The
- * body contains no `await` before the write, so each call runs to completion before any racing
- * call resumes -- the single-threaded stand-in for a database's row-level atomicity.
+ * Sets the account's attempt counter directly: `count` failures in a window that started
+ * `startedSecondsAgo` seconds ago. Creates the state row when the account has none.
+ */
+const setAttemptWindow = (
+  stateRows: Array<Record<string, unknown>>,
+  userId: string,
+  count: number,
+  startedSecondsAgo = 0
+) => {
+  const startedAt = new Date(Date.now() - startedSecondsAgo * 1000);
+  const row = stateRows.find((r) => String(r.userId) === userId);
+  if (row) {
+    row.failedAttempts = count;
+    row.failedAttemptsWindowStartedAt = startedAt;
+    return;
+  }
+  stateRows.push({
+    id: 9000 + stateRows.length,
+    userId: Number(userId),
+    failedAttempts: count,
+    failedAttemptsWindowStartedAt: startedAt,
+  });
+};
+
+/** The account's attempt counter as the service left it. */
+const failedAttemptsOf = (stateRows: Array<Record<string, unknown>>, userId: string) =>
+  Number(stateRows.find((r) => String(r.userId) === userId)?.failedAttempts ?? 0);
+
+/**
+ * `strapi.db.queryBuilder` for the statements the service cannot express through
+ * `strapi.db.query`: the conditional increments and decrements of the two attempt counters, the
+ * challenge's `attempts` and the account's `failedAttempts`. Backed by the same live rows
+ * `strapi.db.query` reads and writes, and `where` is evaluated against the **live** row at the
+ * moment `execute` runs, so `UPDATE ... SET attempts = attempts + 1 WHERE id = ? AND attempts < ?`
+ * really is one conditional statement whose affected-row count is the decision. The body contains
+ * no `await` before the write, so each call runs to completion before any racing call resumes --
+ * the single-threaded stand-in for a database's row-level atomicity.
  *
- * `increment` takes the physical column (the real builder hands it to knex untranslated), so
- * `attemptsColumn` is a parameter: a test can prove the service resolves it from metadata.
+ * `increment` takes the physical column (the real builder hands it to knex untranslated), so the
+ * challenge's `attemptsColumn` is a parameter: a test can prove the service resolves it from
+ * metadata.
  */
 const buildChallengeQueryBuilder =
-  (rows: ChallengeRow[], attemptsColumn: string) => (requestedUid: string) => {
-    if (requestedUid !== CHALLENGE_UID) {
+  (rows: ChallengeRow[], attemptsColumn: string, stateRows: Array<Record<string, unknown>> = []) =>
+  (requestedUid: string) => {
+    const targets: Record<
+      string,
+      { rows: Array<Record<string, unknown>>; column: string; key: string }
+    > = {
+      [CHALLENGE_UID]: { rows, column: attemptsColumn, key: 'attempts' },
+      [USER_STATE_UID]: {
+        rows: stateRows,
+        column: STATE_FAILED_ATTEMPTS_COLUMN,
+        key: 'failedAttempts',
+      },
+    };
+    const target = targets[requestedUid];
+    if (!target) {
       throw new Error(`Unexpected uid in mock queryBuilder: ${requestedUid}`);
     }
 
     let where: Record<string, unknown> = {};
-    let increment: { key: string; amount: number } | undefined;
+    let change: { key: string; amount: number } | undefined;
+
+    const changeBy = (column: string, amount: number) => {
+      if (column !== target.column) {
+        throw new Error(
+          `Unexpected column in mock queryBuilder: got "${column}", expected "${target.column}"`
+        );
+      }
+      change = { key: target.key, amount };
+      return builder;
+    };
 
     const builder = {
       where(condition: Record<string, unknown>) {
@@ -271,22 +328,19 @@ const buildChallengeQueryBuilder =
         return builder;
       },
       increment(column: string, amount = 1) {
-        if (column !== attemptsColumn) {
-          throw new Error(
-            `Unexpected column in mock queryBuilder: got "${column}", expected "${attemptsColumn}"`
-          );
-        }
-        increment = { key: 'attempts', amount };
-        return builder;
+        return changeBy(column, amount);
+      },
+      decrement(column: string, amount = 1) {
+        return changeBy(column, -amount);
       },
       async execute() {
-        if (!increment) {
-          throw new Error('Mock queryBuilder only supports increment');
+        if (!change) {
+          throw new Error('Mock queryBuilder only supports increment and decrement');
         }
         let affected = 0;
-        for (const row of rows) {
+        for (const row of target.rows) {
           if (matchesWhere(row, where)) {
-            row[increment.key] = Number(row[increment.key]) + increment.amount;
+            row[change.key] = Number(row[change.key] ?? 0) + change.amount;
             affected += 1;
           }
         }
@@ -518,11 +572,14 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
     password: 'hashed',
   });
 
-  // Only the challenge attempts column is ever resolved: the increment is the one statement the
-  // service runs below `strapi.db.query`, and it needs the physical name.
+  // Only the two attempt counters are ever resolved: their increments and decrements are the
+  // statements the service runs below `strapi.db.query`, and they need the physical name.
   const metadataGet = vi.fn((uid: string) => {
     if (uid === CHALLENGE_UID) {
       return { attributes: { attempts: { columnName: challengeAttemptsColumn } } };
+    }
+    if (uid === USER_STATE_UID) {
+      return { attributes: { failedAttempts: { columnName: STATE_FAILED_ATTEMPTS_COLUMN } } };
     }
     throw new Error(`Unexpected metadata lookup in mock: ${uid}`);
   });
@@ -965,7 +1022,11 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
     ),
   };
 
-  const challengeQueryBuilder = buildChallengeQueryBuilder(challenges, challengeAttemptsColumn);
+  const challengeQueryBuilder = buildChallengeQueryBuilder(
+    challenges,
+    challengeAttemptsColumn,
+    stateRows
+  );
 
   // Depth, not a boolean: `issueRecoveryCodes`' transaction nests inside `completeEnrolment`'s.
   let transactionDepth = 0;
@@ -1541,14 +1602,14 @@ describe('mfa service: enrolment', () => {
      */
     describe('verify is throttled and recorded like every other code check', () => {
       const beginFresh = async () => {
-        const { strapi, users, events } = buildStrapi();
+        const { strapi, users, events, stateRows } = buildStrapi();
         const service = createMfaService(defaultDeps(strapi));
         await service.beginEnrolment('1', 'pw');
-        return { service, users, events };
+        return { service, users, events, stateRows };
       };
 
-      test('a wrong code is recorded against the account, not just rejected', async () => {
-        const { service, users, events } = await beginFresh();
+      test('a wrong code is counted against the account, not just rejected', async () => {
+        const { service, users, events, stateRows } = await beginFresh();
 
         await expect(service.completeEnrolment('1', '000000')).rejects.toThrow(/invalid code/i);
         // The panel translates by this code; the English message is only the fallback.
@@ -1556,35 +1617,25 @@ describe('mfa service: enrolment', () => {
           details: { code: 'MFA_INVALID_CODE' },
         });
 
-        expect(events.filter((e) => e.type === 'setup_code_failed')).toHaveLength(2);
+        expect(failedAttemptsOf(stateRows, '1')).toBe(2);
+        // Counted on the state row only: a setup typo writes no event row of any type
+        expect(events).toHaveLength(0);
         // Still mid-enrolment: a wrong code costs an attempt, not the pending secret.
         expect(users.get('1')!.mfaPendingSecret).not.toBeNull();
         expect(users.get('1')!.mfaEnabledAt).toBeNull();
       });
 
       test('an account already over its window cannot keep guessing', async () => {
-        const { service, events } = await beginFresh();
-
-        for (let i = 0; i < MFA_DEFAULTS.maxUserAttempts; i += 1) {
-          events.push({
-            id: 9000 + i,
-            userId: '1',
-            type: 'challenge_failed',
-            metadata: {},
-            seenAt: null,
-            createdAt: new Date(),
-          } as (typeof events)[number]);
-        }
+        const { service, events, stateRows } = await beginFresh();
+        setAttemptWindow(stateRows, '1', MFA_DEFAULTS.maxUserAttempts);
 
         await expect(service.completeEnrolment('1', '000000')).rejects.toBeInstanceOf(
           errors.RateLimitError
         );
 
         // Refused before anything was spent, so a throttled request cannot itself deepen the hole.
-        expect(events.filter((e) => e.type === 'challenge_failed')).toHaveLength(
-          MFA_DEFAULTS.maxUserAttempts
-        );
-        expect(events.filter((e) => e.type === 'setup_code_failed')).toHaveLength(0);
+        expect(failedAttemptsOf(stateRows, '1')).toBe(MFA_DEFAULTS.maxUserAttempts);
+        expect(events).toHaveLength(0);
       });
 
       // A typo while scanning the QR code is the user's own action, not a security event: it must
@@ -2272,17 +2323,63 @@ describe('mfa service: challenge lifecycle', () => {
     return spent;
   };
 
-  /** Rewinds every recorded event by `seconds`, standing in for the passage of time. */
-  const ageEvents = (events: EventRow[], seconds: number) => {
-    for (const event of events) {
-      event.createdAt = new Date(Date.now() - seconds * 1000);
+  /** Moves the start of every account's attempt window `seconds` into the past, standing in for
+   * the passage of time. */
+  const ageAttemptWindow = (stateRows: Array<Record<string, unknown>>, seconds: number) => {
+    for (const row of stateRows) {
+      row.failedAttemptsWindowStartedAt = new Date(Date.now() - seconds * 1000);
     }
   };
+
+  /**
+   * The window is fixed: it starts at the first attempt after the previous one expired and the
+   * count restarts when it ends. Failures late in one window do not carry into the next.
+   */
+  test('the attempt window is fixed, not rolling', async () => {
+    const { service, stateRows } = setup();
+    const window = MFA_DEFAULTS.userAttemptWindow;
+    const max = MFA_DEFAULTS.maxUserAttempts;
+
+    // One short of the cap, in a window about to end
+    setAttemptWindow(stateRows, '1', max - 1, window - 1);
+    const { token } = await service.createChallenge('1');
+    await expect(service.verifyChallenge(token, '000000')).resolves.toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    expect(failedAttemptsOf(stateRows, '1')).toBe(max);
+    expect(await service.isAccountThrottled('1')).toBe(true);
+
+    // Once it ends, the next attempt opens a new window that counts from zero
+    ageAttemptWindow(stateRows, window + 1);
+    const { token: next } = await service.createChallenge('1');
+    await expect(service.verifyChallenge(next, '000000')).resolves.toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    expect(failedAttemptsOf(stateRows, '1')).toBe(1);
+    const startedAt = new Date(
+      stateRows[0].failedAttemptsWindowStartedAt as string | Date
+    ).getTime();
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+  });
+
+  test('the first attempt creates the state row when the account has none', async () => {
+    const { service, stateRows } = setup();
+    expect(stateRows).toHaveLength(0);
+    expect(await service.isAccountThrottled('1')).toBe(false);
+
+    const attempt = await service.reserveAttempt('1');
+    expect(attempt).not.toBeNull();
+    expect(failedAttemptsOf(stateRows, '1')).toBe(1);
+    await attempt!.settle();
+    expect(failedAttemptsOf(stateRows, '1')).toBe(0);
+  });
 
   test('concurrent wrong codes cannot spend more than the account budget', async () => {
     // Count-then-verify let every request in a burst read the same count. The attempt is now
     // recorded before the count, so the burst is bounded by the budget, not by its own size.
-    const { service, events } = setup();
+    const { service, events, stateRows } = setup();
     const burst = MFA_DEFAULTS.maxUserAttempts * 3;
     const tokens = await Promise.all(
       Array.from({ length: Math.ceil(burst / MFA_DEFAULTS.maxChallengeAttempts) }, () =>
@@ -2301,6 +2398,8 @@ describe('mfa service: challenge lifecycle', () => {
     expect(events.filter((e) => e.type === 'challenge_failed').length).toBeLessThanOrEqual(
       MFA_DEFAULTS.maxUserAttempts
     );
+    // The counter never ran past the cap: every reservation past it matched no row
+    expect(failedAttemptsOf(stateRows, '1')).toBeLessThanOrEqual(MFA_DEFAULTS.maxUserAttempts);
   });
 
   test('a reset staged on a challenge comes back from the factor that consumes it', async () => {
@@ -2315,8 +2414,8 @@ describe('mfa service: challenge lifecycle', () => {
     });
   });
 
-  test('a correct code leaves no attempt behind', async () => {
-    const { service, events, validCode } = setup();
+  test('a correct code leaves no attempt behind and writes no event row', async () => {
+    const { service, events, stateRows, validCode } = setup();
 
     const { token } = await service.createChallenge('1');
     await expect(service.verifyChallenge(token, validCode())).resolves.toEqual({
@@ -2324,7 +2423,41 @@ describe('mfa service: challenge lifecycle', () => {
       userId: '1',
     });
 
-    expect(events.filter((e) => e.type === 'challenge_failed')).toHaveLength(0);
+    // The reservation was given back, and a successful login is not a visible event
+    expect(failedAttemptsOf(stateRows, '1')).toBe(0);
+    expect(events).toHaveLength(0);
+  });
+
+  test('a wrong code keeps its attempt and writes one challenge_failed notice row', async () => {
+    const { service, events, stateRows, validCode } = setup();
+
+    const { token } = await service.createChallenge('1');
+    await expect(service.verifyChallenge(token, '000000')).resolves.toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    expect(failedAttemptsOf(stateRows, '1')).toBe(1);
+    expect(events.map((e) => e.type)).toEqual(['challenge_failed']);
+
+    // The success after it gives back only its own reservation, not the earlier failure
+    await expect(service.verifyChallenge(token, validCode())).resolves.toEqual({
+      ok: true,
+      userId: '1',
+    });
+    expect(failedAttemptsOf(stateRows, '1')).toBe(1);
+    expect(events.map((e) => e.type)).toEqual(['challenge_failed']);
+  });
+
+  test('giving an attempt back never takes the counter below zero', async () => {
+    const { service, stateRows } = setup();
+
+    const attempt = (await service.reserveAttempt('1'))!;
+    expect(failedAttemptsOf(stateRows, '1')).toBe(1);
+    // The window restarted while the reservation was in flight: the row is already at zero
+    setAttemptWindow(stateRows, '1', 0);
+    await attempt.settle();
+
+    expect(failedAttemptsOf(stateRows, '1')).toBe(0);
   });
 
   test('a fresh challenge grants nothing until a code is presented', async () => {
@@ -2524,7 +2657,7 @@ describe('mfa service: challenge lifecycle', () => {
   });
 
   test('the account cap clears once its window passes', async () => {
-    const { service, events, validCode } = setup();
+    const { service, stateRows, validCode } = setup();
     const window = MFA_DEFAULTS.userAttemptWindow;
 
     await burnAccountBudget(service);
@@ -2533,12 +2666,12 @@ describe('mfa service: challenge lifecycle', () => {
     // Still inside the window: the throttle holds. This is the assertion that catches a window
     // applied in the wrong unit — treating userAttemptWindow as milliseconds would drop
     // 14-minute-old failures out of a 15-minute window immediately.
-    ageEvents(events, window - 60);
+    ageAttemptWindow(stateRows, window - 60);
     expect(await service.isAccountThrottled('1')).toBe(true);
 
-    // Past the window it self-clears. This is a rolling window, never a permanent lockout: a
-    // locked-out admin with no way back in is an outage, not a security control.
-    ageEvents(events, window + 60);
+    // Past the window it self-clears, never a permanent lockout: a locked-out admin with no way
+    // back in is an outage, not a security control.
+    ageAttemptWindow(stateRows, window + 60);
     expect(await service.isAccountThrottled('1')).toBe(false);
 
     const { token } = await service.createChallenge('1');
@@ -4023,21 +4156,20 @@ describe('mfa service: event pruning', () => {
     expect(events.find((e) => e.id === oldest.id)).toBeUndefined();
   });
 
-  test("a challenge_failed row beyond the cap survives while it is within the account's attempt window", async () => {
-    const { service, events } = setup();
+  test('pruning a challenge_failed row leaves the throttle as it was', async () => {
+    const { service, events, stateRows } = setup();
     for (let i = 0; i < MAX_EVENTS_PER_USER; i += 1) {
       seedEvent(events, '1', 'enabled', i);
     }
-    // Oldest of all (rank MAX+1, so a deletion candidate by rank alone), but well inside
-    // `userAttemptWindow` -- `isAccountThrottled` still needs to count it.
     const young = seedEvent(events, '1', 'challenge_failed', MAX_EVENTS_PER_USER + 1);
+    setAttemptWindow(stateRows, '1', MFA_DEFAULTS.maxUserAttempts);
 
     await service.pruneEvents('1');
 
-    // Not merely "not yet deleted": this is the only row past the cap, so its survival is the
-    // whole outcome of this prune.
-    expect(events).toHaveLength(MAX_EVENTS_PER_USER + 1);
-    expect(events.find((e) => e.id === young.id)).toBeDefined();
+    // The notice row is pruned like any other; the counter is a column, so it does not move
+    expect(events).toHaveLength(MAX_EVENTS_PER_USER);
+    expect(events.find((e) => e.id === young.id)).toBeUndefined();
+    expect(await service.isAccountThrottled('1')).toBe(true);
   });
 
   test('only the newest recovery_codes_issued marker survives -- an older one is pruned like any other row', async () => {
@@ -6013,19 +6145,12 @@ describe('mfa service: passkey login', () => {
   });
 
   test('options refuses a throttled account with a RateLimitError, before reading any credential', async () => {
-    const { service, passkeyRows, passkeyMocks, events } = setup({
+    const { service, passkeyRows, passkeyMocks, stateRows } = setup({
       mfaConfig: { maxUserAttempts: 1 },
     });
     seedCredential(passkeyRows, '1');
     const { token } = await service.createChallenge('1');
-    events.push({
-      id: 999,
-      userId: '1',
-      type: 'challenge_failed',
-      metadata: {},
-      seenAt: null,
-      createdAt: new Date(),
-    });
+    setAttemptWindow(stateRows, '1', 1);
 
     await expect(service.authenticationOptions(token)).rejects.toThrow(errors.RateLimitError);
     expect(passkeyMocks.findMany).not.toHaveBeenCalled();
@@ -6418,20 +6543,13 @@ describe('mfa service: passkey login', () => {
   });
 
   test('a throttled account is a RateLimitError, before any attempt is charged', async () => {
-    const { service, passkeyRows, challenges, events } = setup({
+    const { service, passkeyRows, challenges, stateRows } = setup({
       mfaConfig: { maxUserAttempts: 1 },
     });
     const row = seedCredential(passkeyRows, '1');
     const { token } = await service.createChallenge('1');
     await service.authenticationOptions(token);
-    events.push({
-      id: 998,
-      userId: '1',
-      type: 'challenge_failed',
-      metadata: {},
-      seenAt: null,
-      createdAt: new Date(),
-    });
+    setAttemptWindow(stateRows, '1', 1);
 
     await expect(
       service.verifyAssertion(token, assertionFor(row.credentialId) as never)

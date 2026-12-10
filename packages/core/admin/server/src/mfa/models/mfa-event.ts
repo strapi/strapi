@@ -4,7 +4,7 @@ export const EVENT_UID = 'admin::mfa-event';
 
 const tableName = 'strapi_admin_mfa_events';
 
-/** Security notices surfaced in-app, and the source of the account-scoped attempt counter. */
+/** Security notices surfaced in-app. The attempt counter is a column on `admin::mfa-user-state`. */
 export const mfaEvent: MfaModel = {
   uid: EVENT_UID,
   tableName,
@@ -20,13 +20,13 @@ export const mfaEvent: MfaModel = {
     createdAt: createdAtAttribute(),
   },
   indexes: [
-    // The attempt count, the prune and the lists all read one user's rows by age
+    // The prune and the lists read one user's rows by age
     {
       name: `${tableName}_user_id_created_at_index`,
       columns: ['user_id', 'created_at'],
       type: null,
     },
-    // The throttle counts one type for one user; the acknowledgement marker is read the same way
+    // The acknowledgement marker is read by type for one user
     { name: `${tableName}_user_id_type_index`, columns: ['user_id', 'type'], type: null },
   ],
   foreignKeys: [userForeignKey(tableName)],
