@@ -136,7 +136,13 @@ const isScopedType = (type: State['type']): type is QueryScopeContext['type'] =>
 
 // Counters are only allowed on numeric attributes. A name that is not an attribute
 // (a raw column name) is passed through to the database.
-const COUNTER_ATTRIBUTE_TYPES = ['integer', 'biginteger', 'float', 'decimal', 'increments'];
+const COUNTER_ATTRIBUTE_TYPES = new Set([
+  'integer',
+  'biginteger',
+  'float',
+  'decimal',
+  'increments',
+]);
 
 const createQueryBuilder = (
   uid: string,
@@ -263,7 +269,7 @@ const createQueryBuilder = (
       const attribute = Object.prototype.hasOwnProperty.call(meta.attributes, column)
         ? meta.attributes[column]
         : undefined;
-      if (attribute && !COUNTER_ATTRIBUTE_TYPES.includes(attribute.type)) {
+      if (attribute && !COUNTER_ATTRIBUTE_TYPES.has(attribute.type)) {
         throw new DatabaseError(
           `Cannot increment or decrement the attribute "${column}" of type "${attribute.type}"`
         );
