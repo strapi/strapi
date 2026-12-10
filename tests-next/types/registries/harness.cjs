@@ -47,6 +47,22 @@ const baseOptions = {
   target: ts.ScriptTarget.ES2022,
 };
 
+// The compiler options of a generated application (its tsconfig), for the programs that compile
+// application code: the strict-off parity fixtures above all.
+const applicationOptions = {
+  noEmit: true,
+  module: ts.ModuleKind.CommonJS,
+  moduleResolution: ts.ModuleResolutionKind.Node10,
+  lib: ['lib.es2020.d.ts'],
+  target: ts.ScriptTarget.ES2019,
+  strict: false,
+  skipLibCheck: true,
+  esModuleInterop: true,
+  resolveJsonModule: true,
+  noImplicitThis: true,
+  types: [],
+};
+
 function permutations(values) {
   if (values.length === 0) return [[]];
   return values.flatMap((value, index) =>
@@ -363,6 +379,27 @@ function plainFixtures() {
     });
 }
 
+// The programs of the strict-off parity fixtures (`parity-<surface>.ts`), as `{ strict, names }`:
+// with the `strict` compiler option off, then on. `*.isolated.ts` fixtures augment registries that
+// affect every file, so each gets its own program. Fixtures starting with
+// `// @parity-settings: strict` expect diagnostics that only the `strict` option reports.
+function parityPrograms(directory = path.join(__dirname, 'fixtures')) {
+  const fixtures = fs
+    .readdirSync(directory)
+    .filter((name) => name.startsWith('parity-') && name.endsWith('.ts'))
+    .sort();
+  const needsStrict = (name) =>
+    fs.readFileSync(path.join(directory, name), 'utf8').startsWith('// @parity-settings: strict');
+
+  return [false, true].flatMap((strict) => {
+    const compiled = fixtures.filter((name) => strict === true || needsStrict(name) === false);
+    const shared = compiled.filter((name) => name.endsWith('.isolated.ts') === false);
+    const isolated = compiled.filter((name) => name.endsWith('.isolated.ts'));
+
+    return [shared, ...isolated.map((name) => [name])].map((names) => ({ strict, names }));
+  });
+}
+
 module.exports = {
   repository,
   fixture,
@@ -370,6 +407,8 @@ module.exports = {
   strictPackages,
   resolutions,
   baseOptions,
+  applicationOptions,
+  parityPrograms,
   permutations,
   generatedSchemas,
   orders,

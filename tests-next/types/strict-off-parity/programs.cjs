@@ -38,10 +38,10 @@ const packageName = (specifier) =>
 /**
  * A program over `files` (a map of absolute file name to text, written nowhere) and the
  * declarations they import. `baseline` is the real path of a baseline folder, or `undefined` for a
- * program over the head checkout only.
+ * program over the head checkout only. `programOptions` replaces the compiler options of the checks.
  */
-function createProgram(files, baseline) {
-  const host = ts.createCompilerHost(compilerOptions);
+function createProgram(files, baseline, programOptions = compilerOptions) {
+  const host = ts.createCompilerHost(programOptions);
   const { fileExists, readFile, getSourceFile } = host;
   // The head checkout can be its own baseline: then no file is told apart.
   const isBaseline = (file) =>
@@ -100,7 +100,7 @@ function createProgram(files, baseline) {
       );
     });
 
-  return ts.createProgram({ rootNames: [...files.keys()], options: compilerOptions, host });
+  return ts.createProgram({ rootNames: [...files.keys()], options: programOptions, host });
 }
 
 // The entry declaration of a surface package in a checkout or baseline folder.
