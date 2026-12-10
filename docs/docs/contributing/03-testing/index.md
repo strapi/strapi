@@ -41,7 +41,7 @@ Each root `test:types:*` script runs a script of the `@strapi/tests-types` works
 yarn test:types:registries                 # registered contracts, from consumer programs
 yarn test:types:example                    # the strict types example application (examples/strict-types)
 yarn test:types:contract-any               # no new any in the registered contracts
-yarn test:types:strict-off --build-base    # strict types off: same types as the merge base
+yarn test:types:strict-off --build-base    # strict types off: no type of the merge base narrows or changes
 ```
 
 ## API integration tests

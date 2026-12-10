@@ -1,11 +1,16 @@
 ---
 name: strict-types-programs
-description: Use when changing a TypeScript type in a Strapi monorepo server package, `@strapi/types` or `@strapi/strapi`, when writing or reading an `IsStrict` / `Core.IsStrict` gate, when code compiles in `yarn test:ts` but fails in `yarn build` (or the reverse), or when `yarn test:types:strict-off`, `test:types:registries`, `test:types:example` or `test:types:contract-any` fails. Explains how strict types on and off check different things and which command catches what.
+description: Use when changing a TypeScript type in a Strapi monorepo server package, `@strapi/types` or `@strapi/strapi`, when writing or reading an `IsStrict` / `Core.IsStrict` gate, when code compiles in `yarn test:ts` but fails in `yarn build` (or the reverse), when adding or fixing a type check or a fixture in `tests-next/types/`, or when `yarn test:types:strict-off`, `test:types:registries`, `test:types:example` or `test:types:contract-any` fails. Explains how strict types on and off check different things and which command catches what.
 ---
 
 # Strict types on and off
 
-Source of truth: [TypeScript guide](../../../docs/docs/contributing/05-typescript.md), sections "Strict mode in the monorepo", "Keeping types unchanged without strict mode" and "Verifying changes". For registry declarations and lookups, also use the `package-server-contracts` skill.
+## Read before you change a type or a type check
+
+- [TypeScript guide](../../../docs/docs/contributing/05-typescript.md): "Strict mode in the monorepo", "Keeping types unchanged without strict mode" and "Verifying changes", with the fixture shape and what each strict-off check compares.
+- [tests-next/README.md](../../../tests-next/README.md#type-checks), "Type checks": the folders of `tests-next/types/` and the script of each check.
+- Registry declarations and lookups: the `package-server-contracts` skill.
+- An API test that records the runtime value behind a type (`tests-next/api/tests/strict-types/`): the `test-suites` skill.
 
 ## Two programs compile the same source
 
@@ -24,16 +29,18 @@ What differs between the two:
 
 So an error that shows in only one program is not noise: fix it in a way both programs accept.
 
-## Gates (all read `dist/`: run `yarn build` first)
+## Gates
 
-| Command                                   | Fails when                                                                                                                                                    | In `yarn test:ts` |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `yarn test:types:registries`              | a published contract breaks for an application (both switch states, Bundler/Node/NodeNext, `tests-next/types/registries/fixtures/*`)                          | yes               |
-| `yarn test:types:example`                 | `examples/strict-types` stops compiling with strict types on                                                                                                  | yes               |
-| `yarn test:types:contract-any`            | an application reads a new `any` in a registered contract (`NEW` / `GONE` / `NO REASON`)                                                                      | yes               |
-| `yarn test:types:strict-off --build-base` | without strict types, `types/generated/*` or a type reached through `@strapi/strapi` / `@strapi/types` prints differently than on the merge base with develop | **no**            |
+The gates are scripts of the `@strapi/tests-types` workspace (`tests-next/types/`); the root `test:types:*` scripts run them. They boot no app and read `dist/`: run `yarn build` first, and again after a change under `packages/`.
 
-`test:types:strict-off` also prints a providers report (other packages' server entries) that never fails. Read it: an entry may widen, never narrow. CI runs all four in the `typescript` job of `.github/workflows/tests.yml`.
+| Command                                   | Fails when                                                                                                                                                                                                              | In `yarn test:ts` |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `yarn test:types:registries`              | a published contract breaks for an application (both switch states, Bundler/Node/NodeNext, `tests-next/types/registries/fixtures/*`)                                                                                    | yes               |
+| `yarn test:types:example`                 | `examples/strict-types` stops compiling with strict types on                                                                                                                                                            | yes               |
+| `yarn test:types:contract-any`            | an application reads a new `any` in a registered contract (`NEW` / `GONE` / `NO REASON`)                                                                                                                                | yes               |
+| `yarn test:types:strict-off --build-base` | without strict types, an exported `any` of the merge base with develop narrows, a type reached through `@strapi/strapi` / `@strapi/types` is removed or changed (additions pass), or type generation writes other files | **no**            |
+
+CI runs all four in the `typescript` job of `.github/workflows/tests.yml`. Once the merge base is built, each strict-off check also runs alone: `yarn test:types:strict-off:any`, `:surface` and `:typegen`.
 
 ## Rules
 
@@ -50,4 +57,5 @@ node_modules/.bin/tsc -p <package>/server/tsconfig.json --noEmit   # strict on
 yarn build                                                          # strict off, and fills dist/
 yarn test:ts                                                        # registries, example, contract-any
 yarn test:types:strict-off --build-base                             # strict-off parity with the merge base
+yarn workspace @strapi/tests-types lint                             # after a change in tests-next/types/ (--max-warnings=0)
 ```
