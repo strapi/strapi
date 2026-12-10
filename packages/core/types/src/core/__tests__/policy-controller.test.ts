@@ -37,6 +37,14 @@ export const throwingPolicy: Core.PolicyHandler = (policyContext) => {
   }
 };
 
+// The router sets `params` on the Koa context before route policies run, so an owner check
+// reads the route param without a cast; other callers may omit it.
+export const isOwner: Core.PolicyHandler = (policyContext) => {
+  const id = policyContext.params?.id;
+
+  return typeof id === 'string' && id === String(policyContext.state?.user?.id);
+};
+
 // @ts-expect-error a policy must return a boolean or nothing, not any other value.
 export const invalidPolicy: Core.PolicyHandler = () => 'allowed';
 
