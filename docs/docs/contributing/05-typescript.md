@@ -117,9 +117,9 @@ The packages of this monorepo declare their contracts by hand (`*Contract` types
 these declared contracts first. A plugin author publishes contracts the same way: read
 [Declaring a package's contracts](#declaring-a-packages-contracts).
 
-Routes are the exception to `unknown`. With strict types, typed route configs
-(`factories.createCoreRouter`, `Core.RouterInputFor`, `Core.RouteConfigFor`) accept registered
-policy and middleware names only, so they reject a name of a plugin without contracts, such as
+Routes are the exception to `unknown`. With strict types, route configs
+(`factories.createCoreRouter`, `Core.RouterInputFor`, `Core.RouteConfigFor`, and `Core.RouterInput`,
+`Core.RouteInput` and `Core.RouteConfig`) accept registered policy and middleware names only, so they reject a name of a plugin without contracts, such as
 `plugin::reviews.has-header`, although the runtime resolves it. This is intended: the types cannot
 tell an undeclared plugin from a typo, such as `plugin::content-manger.hasPermissions`, which fails
 only at startup. Declare the names instead, then routes accept them and check their config.
@@ -913,8 +913,9 @@ outside the contract.
 
 `PackagePolicies` and `PackageMiddlewares` map a full UID to the config the policy or middleware
 accepts: the second parameter of a policy handler, the first parameter of a middleware factory,
-`undefined` when there is none. Typed route configs (`Core.RouterInputFor`, `Core.RouteConfigFor`)
-treat each registry as a complete inventory: once any entry is registered, they reject unregistered
+`undefined` when there is none. With strict types, route configs (`Core.RouterInputFor`,
+`Core.RouteConfigFor`, `Core.RouterInput`, `Core.RouteConfig`) treat each registry as a complete
+inventory: once any entry is registered, they reject unregistered
 names. A package that registers policies or middlewares registers all of them.
 
 With strict types, `factories.createCoreRouter(uid, { config })` checks the config of each core
@@ -932,7 +933,14 @@ config keeps its unchecked type.
   application templates before [#26779](https://github.com/strapi/strapi/pull/26779) compile
   without it.
 - `{ name, config }` checks `config` against the registered contract. Inline handlers and
-  `{ resolve, config }` entries are not checked. `Core.RouteConfig` keeps its unchecked type.
+  `{ resolve, config }` entries are not checked.
+- With strict types, `Core.RouteConfig`, and so `Core.RouteInput` and `Core.RouterInput`, checks
+  its references as `Core.RouteConfigFor` does: a router does not have to be typed
+  `Core.RouterInputFor` to be checked. A middleware takes the `{ name, config }` and
+  `{ resolve, config }` forms, and a loaded route (`Core.Route`) holds them too. Its router does not
+  name its namespace, so a relative policy name is accepted when it is relative to any API or
+  plugin. Without strict types, `Core.RouteConfig` keeps develop's type: any policy name, and a
+  middleware name or an inline handler.
 - `auth.strategies` accepts strategy names and strategy objects, as the runtime does (admin's
   transfer routes pass the data-transfer strategy). `Core.RouteConfig` keeps names only.
 - With strict types, a policy handler returns a boolean or nothing, or a promise of one: the server

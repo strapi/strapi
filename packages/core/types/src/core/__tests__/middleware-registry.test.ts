@@ -93,12 +93,21 @@ declare const inline: MiddlewareHandler;
   middlewares: ['compress'],
 }) satisfies RouteConfigFor<'plugin::middleware-lab'>;
 
-// Untyped route configs keep accepting any middleware name.
+// A route typed `RouteInput` checks its middleware names too.
 ({
   method: 'GET',
   path: '/items',
   handler: 'items.list',
+  // @ts-expect-error `global::unregistered` is not a registered middleware.
   config: { middlewares: ['global::unregistered', inline] },
+}) satisfies RouteInput;
+({
+  method: 'GET',
+  path: '/items',
+  handler: 'items.list',
+  config: {
+    middlewares: [{ name: 'plugin::middleware-lab.compress', config: { level: 1 } }, inline],
+  },
 }) satisfies RouteInput;
 
 declare const strapi: StrapiInstance;

@@ -1405,6 +1405,17 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
     );
   });
 
+  test(`${resolution}: a router typed RouterInput checks its references only in strict mode`, () => {
+    assertClean(
+      compile(['strapi-strict.d.ts', 'router-input.ts']),
+      `${resolution}, RouterInput in strict mode`
+    );
+    assertClean(
+      compile(['router-input-permissive.ts']),
+      `${resolution}, RouterInput without strict types`
+    );
+  });
+
   test(`${resolution}: package schemas are precise without generated schemas, other UIDs stay generic`, () => {
     assertClean(
       compile(['settings.d.ts', 'package-schemas.d.ts', 'package-schemas-open.ts']),

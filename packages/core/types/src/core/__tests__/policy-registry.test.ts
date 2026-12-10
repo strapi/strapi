@@ -95,11 +95,12 @@ type LabRouter = RouterInputFor<typeof controllers>;
   ],
 }) satisfies LabRouter;
 
-// Untyped route configs keep accepting any policy reference.
+// A route typed `RouteInput` checks its policy references too.
 ({
   method: 'GET',
   path: '/items',
   handler: 'items.list',
+  // @ts-expect-error `plugin::unregistered.isOwner` and `anything` are not registered policies.
   config: { policies: ['plugin::unregistered.isOwner', { name: 'anything', config: {} }] },
 }) satisfies RouteInput;
 

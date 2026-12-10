@@ -38,11 +38,3 @@ type Router = Core.RouterInputFor<typeof controllers, 'plugin::i18n'>;
     { method: 'GET', path: '/locales', handler: 'plugin::other.locales.listLocales' },
   ],
 }) satisfies Router;
-
-// Existing untyped routes retain their permissive policy inventory.
-({
-  method: 'GET',
-  path: '/locales',
-  handler: 'locales.listLocales',
-  config: { policies: ['global::unregistered'] },
-}) satisfies Core.RouteInput;

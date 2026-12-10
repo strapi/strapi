@@ -104,7 +104,8 @@ declare const inline: Core.MiddlewareHandler;
   middlewares: [{ name: 'admin::rateLimit', resolve: './src/middlewares/custom' }],
 }) satisfies Core.RouteConfigFor;
 
-// `Core.RouteConfig` keeps develop's type: names are not checked.
+// With strict types, `Core.RouteConfig` checks middleware names too.
+// @ts-expect-error `global::unregistered` is not a registered middleware.
 ({ middlewares: ['global::unregistered', inline] }) satisfies Core.RouteConfig;
 
 // Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)
