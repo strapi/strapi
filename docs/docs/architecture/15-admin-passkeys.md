@@ -6,6 +6,7 @@ review_notes:
   - Corrected on 2026-10-16 after a code review (refusal messages, public-suffix check, counter, removal route). The rest of the page has not been re-verified claim by claim.
   - 2026-12-10, data model and pending ceremony updated for the factor table and the user state; checked against the code.
   - 2026-12-10, separate factors (non-destructive setting, user handle, authenticator details, registration beside any factor, last-factor removal) checked against the code. The e2e paths still name the old runner.
+  - 2026-12-10, registration, removal and the settings exemption rewritten for the step-up token, and the passkey step-up ceremony added. Checked against the server code. The admin panel still collects the inline credentials until its step-up client lands.
 ---
 
 A passkey is a WebAuthn credential registered as a second factor. The private key never leaves the
@@ -141,18 +142,16 @@ passkeys: {
 **Turning it off deletes nothing.** The passkeys are kept and stop being offered and accepted:
 `GET /admin/mfa/passkeys` reads empty, the challenge says `factors.passkey: false`, and the
 assertion route refuses. Turning the setting back on restores them. It still turns off the factor
-that cannot be phished, so the `PUT` treats it like a downgrade and demands re-authentication.
-Turning them **on** requires nothing extra.
+that cannot be phished, so the `PUT` treats it like a downgrade and spends a step-up for
+`security-settings.downgrade`. Turning them **on** requires nothing extra.
 
 An account whose only factor is a passkey stays enrolled while the setting is off, so its login
 still challenges, and only a recovery code can answer. Enforcement counts a passkey only while it
 is usable (`hasUsableFactor`), so a required account in that state gets a grace period to set up
 an authenticator app (see [Enforcement](./13-admin-mfa-enforcement.md)).
 
-The one exemption: a caller with no local password (SSO-only) may turn passkeys off on session
-authority alone, when that is the **only** relaxing term in the save. Otherwise, in an SSO-only
-organisation, nobody could ever reach the setting. The Security page still shows that caller the
-"Disable passkeys?" dialog, without credential fields.
+There is no exemption: a caller with no local password (SSO-only) steps up with a recent login,
+so an SSO-only organisation can still reach the setting without acting on session authority alone.
 
 Before the off-transition is confirmed, the dialog reads `GET /admin/security-settings/passkeys-impact`
 (`admin::security-settings.read`), which returns `{ count, passkeyOnlyUsers }`: every stored
@@ -162,18 +161,21 @@ only with a recovery code until they set up an app.
 
 ## Registration
 
-Two calls. The gate is on the first one.
+Two calls, both carrying the same step-up token for `mfa.passkeys.add` in the `X-Strapi-Reauth`
+header.
 
 | Endpoint                           | Body                     | Returns                                  |
 | ---------------------------------- | ------------------------ | ---------------------------------------- |
-| `POST /admin/mfa/passkeys/options` | `{ password, code }`     | `PublicKeyCredentialCreationOptionsJSON` |
+| `POST /admin/mfa/passkeys/options` | none                     | `PublicKeyCredentialCreationOptionsJSON` |
 | `POST /admin/mfa/passkeys`         | `{ name, registration }` | The created `Passkey`                    |
 
-The options call costs the current password **and** a live second factor
-(`assertPasswordAndFactor`). Under this factor model the new credential satisfies every future
-challenge on its own, so a password-only gate would be a weaker check on a stronger operation.
-The completion call needs neither: the ceremony it finishes was already authorised, and it is
-single-use.
+The account is enrolled, so it obtains the token only with a second factor (see
+[Step-up re-authentication](./12-admin-two-factor.md#step-up-re-authentication)). Under this
+factor model the new credential satisfies every future challenge on its own, so a password-only
+gate would be a weaker check on a stronger operation. The options call **checks** the token without
+spending it, and the completion call spends it: a cancelled browser prompt costs nothing and can
+be retried with the same token while it lives, and a code is no longer spent before the browser
+prompt.
 
 Refusals before the ceremony starts:
 
@@ -183,8 +185,7 @@ Refusals before the ceremony starts:
 - The user already holds `MAX_PASSKEYS_PER_USER` (10): `You can register at most 10 passkeys.`
 
 The cap is a **contract constant**, exported from `shared/contracts/mfa.ts`, precisely so the admin
-panel can stop offering "Add a passkey" rather than spend a password and a live code on a
-guaranteed rejection.
+panel can stop offering "Add a passkey" rather than spend a step-up on a guaranteed rejection.
 
 The pending ceremony lives on the user's `admin::mfa-user-state` row
 (`passkeyRegistrationChallenge`, with its own `passkeyRegistrationChallengeExpiresAt`), created
@@ -241,6 +242,18 @@ returned as a 400 and never deleted. Without that filter, one corrupt row would 
 throw a bare `Error` on an unauthenticated route, surfacing as a 500 that echoes the stored id
 back and bricks passkey login for that account.
 
+### Step-up with a passkey
+
+A passkey also proves the account holder for a step-up (see
+[Step-up re-authentication](./12-admin-two-factor.md#step-up-re-authentication)).
+`POST /admin/mfa/reauth/options` creates a challenge with `purpose: 'reauth'`, bound to the caller
+and their login family, and returns `{ challengeToken, options }`; the assertion goes to
+`POST /admin/mfa/reauth` with `method: 'passkey'` and that challenge token. The same checks and
+attempt accounting as the login ceremony run (`verifyReauthAssertion`), on a challenge looked up by
+purpose, user and family: a login ceremony never accepts a `reauth` challenge, a step-up never
+accepts a `login` one, and one login cannot finish another's step-up. An account whose only factor
+is a passkey therefore steps up with it, not only with a recovery code.
+
 ## Managing passkeys
 
 The caller's own:
@@ -248,13 +261,11 @@ The caller's own:
 | Endpoint                          | Effect                                                                                                              |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `GET /admin/mfa/passkeys`         | Newest first. An **empty list** when the organisation has passkeys off; the rows are kept and `/mfa/me` counts them |
-| `POST /admin/mfa/passkeys/remove` | Body `{ id, password, code }`. 204, or 404 when the row is not theirs                                               |
+| `POST /admin/mfa/passkeys/remove` | Body `{ id }`, step-up `mfa.passkeys.remove`. 204, or 404 when the row is not theirs                                |
 
-Removal asks for the password and a code, like every other change to the account's factors: the
-session may be the thing an attacker holds, and a removed passkey takes the owner's strongest
-factor with it. It works even while the policy is off. It is a `POST` with the id in the body,
-not a `DELETE` with the id in the path, so the rate limiter's key (account and route pattern)
-gives one bucket per account rather than one per id.
+Removal spends a step-up, like every other change to the account's factors: the session may be the
+thing that was taken, and a removed passkey takes the owner's strongest factor with it. It works
+even while the policy is off. It stays a `POST` with the id in the body.
 
 Removing the account's last factor (its only passkey, with no authenticator app) is
 `/mfa/disable`: refused with `MFA_REQUIRED` while enforcement requires the account, and otherwise
@@ -266,10 +277,10 @@ required account with no factor.
 
 An administrator's view of another user:
 
-| Endpoint                                    | Permission            | Returns                                                                                                                                                          |
-| ------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /admin/mfa/users/:id/passkeys`         | `admin::users.read`   | `{ count }` of the stored passkeys, whatever the policy says                                                                                                     |
-| `POST /admin/mfa/users/:id/passkeys/remove` | `admin::users.update` | 204. Body: the acting administrator's `{ password?, code? }`, and only a super admin may act on a super admin (see [Enforcement](./13-admin-mfa-enforcement.md)) |
+| Endpoint                                    | Permission            | Returns                                                                                                                                                      |
+| ------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /admin/mfa/users/:id/passkeys`         | `admin::users.read`   | `{ count }` of the stored passkeys, whatever the policy says                                                                                                 |
+| `POST /admin/mfa/users/:id/passkeys/remove` | `admin::users.update` | 204. Step-up `mfa.users.passkeys.remove` naming the user, and only a super admin may act on a super admin (see [Enforcement](./13-admin-mfa-enforcement.md)) |
 
 The administrator removal refuses the acting administrator's own account, as a reset does: the
 profile is the way. When the passkeys were the user's last factor, the user is left as a reset

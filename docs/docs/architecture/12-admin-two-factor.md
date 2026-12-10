@@ -9,6 +9,7 @@ review_notes:
   - 2026-12-10, separate factors (enrolled and usable, removing the authenticator app, the challenge `factors`, `/mfa/me` `factors`, recovery codes and the last factor) checked against the code.
   - 2026-12-10, data transfer paragraph added for the restore exclusions and the security settings in the configuration stage. Checked against the code.
   - 2026-12-10, throttling rewritten for the attempt counter column on `admin::mfa-user-state` (fixed window, refunds bound to their window, no row for a success or a setup typo). Checked against the code.
+  - 2026-12-10, step-up re-authentication section added and the enrolment, disabling, removal, recovery-code, status and data model sections updated for the step-up token that replaced the inline password and code. Checked against the code. The admin panel still sends the inline credentials until its step-up client lands.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -122,21 +123,121 @@ In the admin panel every two-factor query and UI is gated on
 without the flag makes no two-factor request. With the flag on, a 404 from a two-factor endpoint
 means the server's kill switch (`admin.auth.mfa.enabled: false`) has the feature off.
 
+## Step-up re-authentication
+
+A sensitive request does not take a password and a code in its body. The caller first proves it is
+still the account holder with `POST /admin/mfa/reauth`, and gets a short-lived token for one
+action. The sensitive request carries that token in the `X-Strapi-Reauth` header and spends it.
+The logic lives in `server/src/services/mfa-step-up.ts`, composed into the `admin::mfa` service
+like the trusted devices.
+
+| Endpoint                         | Body                                                                               | Returns                          |
+| -------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------- |
+| `POST /admin/mfa/reauth/options` | none                                                                               | `{ challengeToken, options }`    |
+| `POST /admin/mfa/reauth`         | `{ action, subjectId?, method, code? \| password? \| challengeToken + assertion }` | `{ reauthToken, expiresIn: 90 }` |
+
+Both are rate limited per account and route, like the login, and refused to an admin API token:
+a step-up proves an interactive login.
+
+**Which proof is accepted** depends on the account, never on the caller's choice. `/mfa/me`
+reports the methods as `reauthMethods`:
+
+- An account with an active factor steps up with a **second factor only**: a TOTP code
+  (`method: 'totp'`), a recovery code (`'recovery'`) or a passkey (`'passkey'`). The password is
+  refused with 400 `MFA_REAUTH_METHOD_NOT_ALLOWED`: a password-only step-up would be the stolen
+  session plus a phished password that the second factor exists to stop.
+- An account with no factor and a local password steps up with its **password** (`'password'`).
+  This covers the first enrolment, a downgrade by an unenrolled administrator and actions on other
+  users.
+- An account with neither (SSO only) steps up with a **recent login** (`'recent-login'`): the login
+  family began under five minutes ago (`RECENT_LOGIN_SECONDS`), the identity provider having just
+  authenticated it. `/mfa/me` reports the deadline as `recentLoginUntil`. Later, the step-up answers
+  403 `MFA_REAUTH_STALE_LOGIN` and the user signs in again. This replaces the old dead ends where an
+  SSO-only organisation could not relax its settings or act on another user's factor.
+
+A code is charged to the account's attempt counter like any other code check (see
+[Throttling](#throttling)); a wrong password charges nothing, and the route limiter bounds it. A
+passkey step-up first calls `/mfa/reauth/options`, which creates a `purpose: 'reauth'` challenge
+bound to the user and the login family, then sends the assertion with that challenge token. A
+login ceremony never accepts a `reauth` challenge, and a step-up never accepts a `login` one. This
+is what makes passkeys work for step-up, and gives a passkey-only account a way to step up other
+than a recovery code.
+
+**The token** is 32 random bytes, base64url. Only its sha256 is stored, in an
+`admin::mfa-step-up` row, with:
+
+- the user, and the **login family** (`familyId`, see [Notices and events](#notices-and-events)),
+  not the session row: a refresh rotates the session id inside the 90 seconds, and the token
+  survives it;
+- the `action` it authorises, one of the `StepUpAction` union in `shared/contracts/mfa.ts`;
+- the `subjectId` of the user an action on another user targets. The actions on another user
+  (`mfa.users.unlock`, `mfa.users.reset`, `mfa.users.passkeys.remove`, `users.credentials`)
+  require it and the others refuse it;
+- the `method`, for the audit trail, and an `expiresAt` 90 seconds out (`STEP_UP_TTL_SECONDS`).
+
+**Spending** is one conditional `deleteMany` on the hash, user, family, action, subject and
+`expiresAt > now`, whose affected-row count must be 1, so two requests cannot both spend a token.
+A missing header is 400 `MFA_REAUTH_REQUIRED`; a token that is expired, spent or issued for
+another user, login, action or subject is 403 `MFA_REAUTH_INVALID`. Both refusals carrying a code
+are `PolicyError`s: the route's authorize step turns any other `ForbiddenError` thrown below it
+into a bare 403 without the code. Controllers spend the token after the body is validated and
+after every refusal that needs no proof, and before any change, so a malformed request does not
+burn a token and a refused one changes nothing. `peekStepUp` checks a token without spending it.
+
+The step-up is announced on the hub as `admin.mfa.reauth` with the method, action and subject, and
+recorded by the EE audit log. It writes no notice row: a step-up changes nothing. Expired rows go
+with the nightly sweep, and with their user through the foreign key.
+
+**The actions and the routes that spend them:**
+
+| Action                          | Route                                                                  |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| `mfa.enrol`                     | `POST /mfa/enrol`                                                      |
+| `mfa.recovery-codes.regenerate` | `POST /mfa/recovery-codes`                                             |
+| `mfa.disable`                   | `POST /mfa/disable`                                                    |
+| `mfa.totp.remove`               | `POST /mfa/totp/remove`                                                |
+| `mfa.passkeys.add`              | checked by `POST /mfa/passkeys/options`, spent by `POST /mfa/passkeys` |
+| `mfa.passkeys.remove`           | `POST /mfa/passkeys/remove`                                            |
+| `mfa.users.unlock`              | `POST /mfa/users/:id/unlock`                                           |
+| `mfa.users.reset`               | `POST /mfa/users/:id/reset`                                            |
+| `mfa.users.passkeys.remove`     | `POST /mfa/users/:id/passkeys/remove`                                  |
+| `security-settings.downgrade`   | `PUT /security-settings`, only when the save relaxes protection        |
+| `users.me.credentials`          | `PUT /users/me` changing the email or password of an enrolled account  |
+| `users.credentials`             | `PUT /users/:id` changing an email or password, see below              |
+
+The passkey options route only checks the token, so a cancelled browser prompt can be retried
+with the same token while it lives; the register route spends it. The routes that spend a token
+take no body of their own (the passkey routes take theirs), and a body that still carries a
+`password` or a `code` is refused rather than ignored.
+
+The credential changes keep the current password. `PUT /users/me` asks for `currentPassword` to
+change the email or the password, and with two-factor authentication on, an enrolled account also
+spends `users.me.credentials`. `PUT /users/:id` asks for the acting admin's `currentPassword`
+(`utils/user-credential-change.ts`), and with the feature on it also spends `users.credentials`
+naming the target when the acting admin has a second factor, on their own account as on anyone
+else's. An acting admin with no local password spends it too, with a recent login, instead of
+acting on the session alone. With the feature off neither route asks for a step-up. See
+[Authentication](./08-authentication.md).
+
+**CORS.** `X-Strapi-Reauth` is in the default allowed headers of `strapi::cors`. A deployment that
+serves the admin from another origin and sets its own `headers` list must add it.
+
 ## Enrolment
 
 Three calls, in order. `secret`/`otpauthUri` and the recovery codes are each returned **exactly
 once** and never again.
 
-| Endpoint                             | Body                  | Returns                       |
-| ------------------------------------ | --------------------- | ----------------------------- |
-| `POST /admin/mfa/enrol`              | `{ password, code? }` | `{ secret, otpauthUri }`      |
-| `POST /admin/mfa/enrol/verify`       | `{ code }`            | `{ recoveryCodes, replaced }` |
-| `POST /admin/mfa/recovery-codes/ack` | none                  | 204                           |
+| Endpoint                             | Body or header                    | Returns                       |
+| ------------------------------------ | --------------------------------- | ----------------------------- |
+| `POST /admin/mfa/enrol`              | step-up `mfa.enrol` in the header | `{ secret, otpauthUri }`      |
+| `POST /admin/mfa/enrol/verify`       | `{ code }`                        | `{ recoveryCodes, replaced }` |
+| `POST /admin/mfa/recovery-codes/ack` | none                              | 204                           |
 
-`code` on `/mfa/enrol` is **required when the account already holds a factor**: that call then
-replaces the authenticator, or adds one beside a passkey, and the current factor has to be proved.
-An account whose only factor is a passkey proves it with a recovery code for now (step-up with a
-passkey is not built yet). It is ignored on a fresh enrolment, where there is no factor yet.
+The step-up's method matrix decides what `/mfa/enrol` costs: an account with no factor steps up
+with its password, and an account that already holds a factor (replacing the authenticator, or
+adding one beside a passkey) steps up with a second factor, a passkey included. Before the token
+is spent, `/mfa/enrol` refuses an account with no local password (`MFA_NO_LOCAL_PASSWORD`: its
+identity provider owns its second factor) and a deployment without the encryption key.
 
 The secret lands in a `pending` TOTP factor and is activated only by a successful
 `/mfa/enrol/verify`, so an abandoned enrolment never leaves a half-enabled account. A new
@@ -212,11 +313,11 @@ reads both from that request body, so omitting them loses the user's "remember m
 
 ## Disabling
 
-`POST /admin/mfa/disable` takes `{ password, code }`, the same gate as regenerating recovery codes:
-the session may be the thing an attacker holds. In order:
+`POST /admin/mfa/disable` spends a step-up for `mfa.disable`, which an enrolled account obtains only
+with a second factor: the session may be the thing that was taken. In order:
 
-- It is refused with 403 `MFA_REQUIRED` while the policy requires the account, before any
-  attempt is spent.
+- It is refused with 403 `MFA_REQUIRED` while the policy requires the account, before any token
+  is spent.
 - It needs the session manager, and answers 500 without it.
 - On success it removes every factor (the authenticator app and the passkeys), the recovery codes
   and every trusted device, evicts the user's sessions on other devices while keeping the
@@ -224,13 +325,13 @@ the session may be the thing an attacker holds. In order:
 
 ### Removing the authenticator app
 
-`POST /admin/mfa/totp/remove` takes `{ password, code }` (the same inline check as `/mfa/disable`
-for now) and removes the authenticator app, active and pending, and nothing else: the passkeys and
-recovery codes stay, `authenticator_removed` is recorded and announced (and emailed). In order:
+`POST /admin/mfa/totp/remove` spends a step-up for `mfa.totp.remove` and removes the authenticator
+app, active and pending, and nothing else: the passkeys and recovery codes stay,
+`authenticator_removed` is recorded and announced (and emailed). In order:
 
 - Refused with 400 when there is no active app, or with `MFA_TOTP_ONLY_USABLE_FACTOR` while the
   passkeys left behind cannot be used to log in (passkeys off, or no relying party). Both run
-  before any code is checked (`assertTotpRemovable`).
+  before the token is spent (`assertTotpRemovable`).
 - When the app is the account's **last** factor it is `/mfa/disable`: refused with
   `MFA_REQUIRED` while the policy requires the account, and on success the recovery codes and
   trusted devices go, other devices are signed out and `disabled` is recorded.
@@ -244,15 +345,16 @@ waits, sees the first's delete, and rolls back.
 
 An administrator resets somebody else's factor through `POST /admin/mfa/users/:id/reset`. That
 route refuses the caller's own id: on yourself it would be a cheaper `/mfa/disable`, with no
-password, no code and no `MFA_REQUIRED` check.
+second factor and no `MFA_REQUIRED` check.
 
 ## Recovery codes
 
 One row per code (`admin::mfa-recovery-code`), so consuming one is a row update rather than a
 rewrite of a set. Codes are 10 Crockford base32 characters, bcrypt-hashed, single use.
 
-`POST /admin/mfa/recovery-codes` replaces the whole set. It requires the current password **and** a
-live second factor, the same gate as `/mfa/disable`.
+`POST /admin/mfa/recovery-codes` replaces the whole set. It spends a step-up for
+`mfa.recovery-codes.regenerate`, which an enrolled account obtains only with a second factor, and
+is refused before the step-up for an account with no factor.
 
 Recovery-code verification is deliberately independent of the encryption key: rotating
 `ENCRYPTION_KEY` breaks TOTP (the secret can no longer be decrypted) but leaves recovery codes
@@ -270,9 +372,9 @@ after a few guesses, which is why the account tier exists (NIST SP 800-63B).
 
 The account tier is a counter on the account's `admin::mfa-user-state` row: `failedAttempts` and
 `failedAttemptsWindowStartedAt`. It is durable across process restarts and shared by every
-replica. A wrong **password** never charges it: `assertPasswordAndFactor` throws before
-`assertFactor` runs, so a password guess cannot burn a victim's factor attempts. Enrolment
-verification (`/mfa/enrol/verify`) charges the same counter.
+replica. A wrong **password** never charges it: a password step-up checks no factor, so a
+password guess cannot burn the account holder's factor attempts. Enrolment verification
+(`/mfa/enrol/verify`) and a code or passkey step-up charge the same counter.
 
 Every path that verifies a factor (`verifyChallenge`, `assertFactor`, `completeEnrolment` and the
 passkey `verifyAssertion`) goes through `reserveAttempt`, which counts the attempt before any code
@@ -345,7 +447,7 @@ with an explicit error rather than storing a plaintext secret.
 
 ## Data model
 
-The feature stores everything in seven **internal models** (`server/src/mfa/models/`), not content
+The feature stores everything in eight **internal models** (`server/src/mfa/models/`), not content
 types: they are never exposed through the Content Manager, the Content-Type Builder or the content
 APIs, and they get no `documentId`, locale or publication columns. They are registered only with
 the future flag on (see [Feature gating](#feature-gating)). `admin::user` and `admin::role` carry
@@ -360,6 +462,7 @@ no two-factor column.
 | `admin::mfa-challenge`        | `strapi_admin_mfa_challenges`        | Pending challenges. Grants no access on its own                                              |
 | `admin::mfa-event`            | `strapi_admin_mfa_events`            | In-app notices                                                                               |
 | `admin::mfa-trusted-device`   | `strapi_admin_mfa_trusted_devices`   | See [Trusted devices](./14-admin-trusted-devices.md)                                         |
+| `admin::mfa-step-up`          | `strapi_admin_mfa_step_ups`          | Step-up tokens, sha256 only. See [Step-up re-authentication](#step-up-re-authentication)     |
 
 The `admin::` uid prefix keeps every model in the data transfer's protected set, and the
 `strapi_admin_mfa_` table prefix keeps every table in the persisted tables (below).
@@ -575,6 +678,8 @@ otpauth URI or a recovery code:
     "trustedDevicesEnabled": true,
     "passkeysEnabled": true,
     "hasLocalPassword": true, // false for an SSO-only administrator
+    "reauthMethods": ["passkey", "totp", "recovery"], // how this login can step up now
+    "recentLoginUntil": null, // ISO deadline of `recent-login`, for an SSO-only account
     "factors": {
       "totp": { "enabledAt": "..." }, // null when the account has no authenticator app
       "passkeys": 2, // stored, whatever the policy says
@@ -593,8 +698,9 @@ turns passkeys back on.
 
 Server:
 
-- Service: `packages/core/admin/server/src/services/mfa.ts` (the hub; the other three modules are
-  composed into it so policy and enrolment invariants hold for every caller)
+- Service: `packages/core/admin/server/src/services/mfa.ts` (the hub; the trusted-device, passkey
+  and step-up modules, `mfa-step-up.ts`, are composed into it so policy and enrolment invariants
+  hold for every caller)
 - TOTP and recovery-code primitives: `packages/core/admin/server/src/utils/totp.ts`, internal to
   the admin server
 - Config validation: `packages/core/admin/server/src/config/mfa.ts`
@@ -618,13 +724,13 @@ Admin panel:
 
 ## Tests
 
-| Kind           | Location                                                                                                                                                                                     |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                           |
-| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                              |
-| API            | `tests-next/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, flag off and flag switch |
-| E2E            | `tests/e2e/tests/admin/mfa{,-enforcement,-trusted-devices,-passkeys}.spec.ts` (legacy runner, not run in CI since the e2e suites moved to `tests-next/ui`)                                   |
-| Shared helpers | `tests/utils/totp.ts` (independent TOTP generation, e2e), `tests/utils/mfa.ts` (e2e journeys), `tests-next/api/tests/core/admin/utils/{mfa,totp,software-authenticator}.ts` (API)            |
+| Kind           | Location                                                                                                                                                                                                                                       |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `mfa-step-up.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                                               |
+| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                                                                                |
+| API            | `tests-next/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, step-up (`admin-mfa-reauth`), enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, credential changes, flag off and flag switch |
+| E2E            | `tests/e2e/tests/admin/mfa{,-enforcement,-trusted-devices,-passkeys}.spec.ts` (legacy runner, not run in CI since the e2e suites moved to `tests-next/ui`)                                                                                     |
+| Shared helpers | `tests/utils/totp.ts` (independent TOTP generation, e2e), `tests/utils/mfa.ts` (e2e journeys), `tests-next/api/tests/core/admin/utils/{mfa,totp,software-authenticator}.ts` (API)                                                              |
 
 The e2e app is generated from `tests/app-template/`, whose config sets a WebAuthn relying party and
 leaves the future flag off unless `UNSTABLE_ADMIN_MFA` is set. The flag is baked into the admin

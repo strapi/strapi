@@ -5,6 +5,7 @@ status: needs-review
 review_notes:
   - Corrected on 2026-10-16 after a code review (sweep schedule, cascades). The rest of the page has not been re-verified claim by claim.
   - 2026-12-10, password binding and the foreign key cascade added; checked against the code.
+  - 2026-12-10, the settings relaxation now spends a step-up instead of inline credentials; checked against the code.
 ---
 
 A trusted device is a browser allowed to skip the second factor until an absolute expiry. It
@@ -21,8 +22,9 @@ trustedDevices: { enabled: boolean, days: number }   // default { enabled: true,
 ```
 
 `days` is an integer 1..90. Because it is a security relaxation, **enabling trust or raising
-`days` while enabled requires re-authentication** on the `PUT`; lowering `days` or disabling does
-not, since both only ever cut trust short.
+`days` while enabled spends a step-up** for `security-settings.downgrade` on the `PUT` (see
+[Step-up re-authentication](./12-admin-two-factor.md#step-up-re-authentication)); lowering `days`
+or disabling does not, since both only ever cut trust short.
 
 `trustedDeviceDays` on the login challenge response carries the current value, or `null` when the
 organisation does not offer trust. It is read per challenge and never cached, so a settings change

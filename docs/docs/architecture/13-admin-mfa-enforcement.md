@@ -6,6 +6,7 @@ review_notes:
   - Corrected on 2026-10-16 after a code review (lock mail, refresh status, line anchors, users list, the save path). The rest of the page has not been re-verified claim by claim.
   - 2026-12-10, storage updated for the internal models (role requirements, user state, `summariseUsers`). The rest of the page was not re-checked in that pass.
   - 2026-12-10, a usable factor (not any stored one) now satisfies enforcement; the impact counts, the last-factor refusal and the users pages updated and checked against the code.
+  - 2026-12-10, administrator actions and downgrades rewritten for the step-up token (no inline credentials, no password-less exemptions, recent login for SSO-only admins). Checked against the server code. The admin panel paragraphs still describe the inline-credential dialogs until the step-up client lands.
 ---
 
 Enrolment on its own is opt-in. Enforcement is the policy that makes it mandatory, runs a grace
@@ -144,21 +145,23 @@ the target is found and before anything is spent:
 
 - **Only a super admin may do it to a super admin**, or `admin::users.update` alone would let a
   lesser administrator strip a super admin's factor and hand that account a fresh, password-only
-  grace window. Otherwise 403 with code `MFA_SUPER_ADMIN_TARGET`, before any credential is checked.
-- **The acting administrator re-authenticates** (`assertActorReauth` in `services/mfa.ts`), with
-  their own `password` and `code` in the body: the password, plus a TOTP or recovery code when they
-  have a second factor. An administrator with no local password (SSO only) has nothing to present
-  and acts on session authority, as for the passkeys toggle. A missing credential is 400 with code
-  `MFA_REAUTH_REQUIRED`. A wrong password charges no throttle; a wrong code charges both tiers.
+  grace window. Otherwise 403 with code `MFA_SUPER_ADMIN_TARGET`, before any token is spent.
+- **The acting administrator spends a step-up** naming the target (`mfa.users.unlock`,
+  `mfa.users.reset` or `mfa.users.passkeys.remove`, with `subjectId` the user), in the
+  `X-Strapi-Reauth` header. They obtain it from `POST /admin/mfa/reauth` with a second factor when
+  they have one, else their password, else (SSO only) a login under five minutes old. See
+  [Step-up re-authentication](./12-admin-two-factor.md#step-up-re-authentication). A missing token
+  is 400 `MFA_REAUTH_REQUIRED`; a token for another action or user is 403 `MFA_REAUTH_INVALID`.
 
-The three routes carry `admin::rateLimit`, keyed per account and route pattern. In the panel,
-`TwoFactorPanel` collects what `/mfa/me` says the viewer owes through `ConfirmDowngradeDialog`.
-The CLI commands need none of this: whoever runs them already has the server.
+The routes take no body. The rate limiter sits on `/mfa/reauth`, which checks the secrets. In the
+panel, `TwoFactorPanel` collects the acting administrator's credentials through
+`ConfirmDowngradeDialog`. The CLI commands need none of this: whoever runs them already has the
+server.
 
 ## Unlocking
 
 ```
-POST /admin/mfa/users/:id/unlock     # requires admin::users.update, body { password?, code? }
+POST /admin/mfa/users/:id/unlock     # requires admin::users.update, step-up mfa.users.unlock
 ```
 
 204 on success, 404 for an unknown user, 400 when the account is not locked. It clears both the
@@ -177,7 +180,7 @@ deliberately separate operations.
 ## Resetting another user's factor
 
 ```
-POST /admin/mfa/users/:id/reset      # requires admin::users.update, body { password?, code? }
+POST /admin/mfa/users/:id/reset      # requires admin::users.update, step-up mfa.users.reset
 ```
 
 Strips the account's second factor entirely (authenticator, recovery codes, passkeys and
@@ -195,7 +198,7 @@ compromised.
 all.
 
 The route refuses the caller's own id with 400. Resetting yourself goes through
-`/mfa/disable`, which asks for your password and a code.
+`/mfa/disable`, which takes a step-up with your second factor.
 
 ## The security-settings endpoint
 
@@ -245,12 +248,11 @@ an added role under `optional`) is refused with code `NO_ENCRYPTION_KEY` while
 `canEncryptSecrets()` is false. Lowering enforcement still works. Bootstrap also logs an error when
 the feature is on and the key is missing.
 
-### Downgrades need re-authentication
+### Downgrades need a step-up
 
-Session authority alone is not enough when the session may be the thing an attacker holds, so any
-save that **relaxes** protection requires the current password (and a code, when the caller is
-enrolled), through the same `assertActorReauth` the administrator actions use (400
-`MFA_REAUTH_REQUIRED` when missing). The relaxing changes are:
+Session authority alone is not enough when the session may be the thing that was taken, so any
+save that **relaxes** protection spends a step-up token for `security-settings.downgrade`, sent in
+the `X-Strapi-Reauth` header (400 `MFA_REAUTH_REQUIRED` when missing). The relaxing changes are:
 
 - A lower `mode`
 - A role removed from `requiredRoles`, **while the resulting mode is not `required`** and the
@@ -259,32 +261,29 @@ enrolled), through the same `assertActorReauth` the administrator actions use (4
   under `off` the flags required nobody to begin with
 - A longer `graceDays`
 - Enabling trusted devices, or a longer trust `days` while enabled
-- Disabling passkeys, which deletes every registered passkey in the same transaction
+- Disabling passkeys. The passkeys are kept and stop being accepted, but it turns off the factor
+  that cannot be phished
 
-Raising protection needs nothing extra.
+Raising protection needs nothing extra, and a save refused for a reason of its own (the
+self-lockout guard, an unknown role, no encryption key) is refused before the token is spent.
 
-The credentials are checked before the transaction opens, and the relaxing terms are computed
-again inside it against the fresh read. If a concurrent save changed what this one relaxes so
-that it now needs credentials it was not given, it is refused with `SETTINGS_CONFLICT` rather than
-applied. The transaction first takes `SELECT ... FOR UPDATE` on the Super Admin role row, so on
+The token is spent before the transaction opens, and the relaxing terms are computed again inside
+it against the fresh read. If a concurrent save turned a save that spent no token into a
+relaxation, it is refused with `SETTINGS_CONFLICT` rather than applied, and the caller retries with
+a token. The transaction first takes `SELECT ... FOR UPDATE` on the Super Admin role row, so on
 PostgreSQL and MySQL two saves cannot both make that fresh read before either commits. The settings
 document itself may not exist yet, which is why a role row that always exists is locked. SQLite
 ignores the clause and has a single writer.
 
-Two exemption rules apply to a **password-less** (SSO-only) caller:
-
-- For lowering enforcement or widening trust, they are refused with an explicit message telling
-  them to ask an administrator who signs in with a password
-- For a save whose **only** triggering term is disabling passkeys, they proceed on session
-  authority. In an SSO-only organisation every administrator is password-less, so the strict rule
-  would make the setting permanently unreachable. Combined with either of the other terms it is
-  refused as normal
+No caller is exempt. A **password-less** (SSO-only) administrator steps up with a recent login like
+any other step-up, so an SSO-only organisation can relax its settings without the old dead ends:
+there is no refusal for lowering enforcement and no session-authority pass for turning passkeys
+off.
 
 The server and the admin panel import the same downgrade rules from
-`packages/core/admin/shared/utils/security-downgrade.ts`, so the UI never demands a credential the
-server would not have asked for. The password-less exemption is mirrored client-side in
-`pages/Settings/pages/Security/utils/isSecurityDowngrade.ts`, so the UI never routes a
-password-less administrator into a dialog they cannot complete.
+`packages/core/admin/shared/utils/security-downgrade.ts`, so the UI never asks for a step-up the
+server would not have asked for. The panel's own password-less exemption in
+`pages/Settings/pages/Security/utils/isSecurityDowngrade.ts` goes with its step-up client.
 
 ## What the UI shows
 

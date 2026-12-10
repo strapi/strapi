@@ -120,9 +120,9 @@ The request fails instead of going out without the header, because the server co
 
 ## CORS
 
-When the admin is hosted on another origin than the server, the browser sends a preflight request before a request with a custom header. The `strapi::cors` middleware only allows `Content-Type`, `Authorization`, `Origin` and `Accept` by default ([`cors.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/middlewares/cors.ts)). Core does not add the provider headers to this list. The project adds the header names to the `headers` option of `strapi::cors`, or the browser blocks the requests.
+When the admin is hosted on another origin than the server, the browser sends a preflight request before a request with a custom header. The `strapi::cors` middleware only allows `Content-Type`, `Authorization`, `Origin`, `Accept` and `X-Strapi-Reauth` by default ([`cors.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/middlewares/cors.ts)). Core does not add the provider headers to this list. The project adds the header names to the `headers` option of `strapi::cors`, or the browser blocks the requests.
 
-The middleware merges the options with `{ ...defaults, ...config }`, so a `headers` option replaces the default list. It does not add to it. Keep the default headers in the list. The object entry replaces the `'strapi::cors'` string entry in `config/middlewares.js`. Keep one entry: Strapi mounts the entries in order, and `@koa/cors` ends an `OPTIONS` preflight, so the first cors entry answers the preflight and a second one never runs for it.
+The middleware merges the options with `{ ...defaults, ...config }`, so a `headers` option replaces the default list. It does not add to it. Keep the default headers in the list, `X-Strapi-Reauth` included: it carries the step-up token of the admin's sensitive requests (see [Step-up re-authentication](../../../architecture/12-admin-two-factor.md#step-up-re-authentication)), and without it those requests fail from another origin. The object entry replaces the `'strapi::cors'` string entry in `config/middlewares.js`. Keep one entry: Strapi mounts the entries in order, and `@koa/cors` ends an `OPTIONS` preflight, so the first cors entry answers the preflight and a second one never runs for it.
 
 ```js title="config/middlewares.js"
 module.exports = [
@@ -130,7 +130,14 @@ module.exports = [
   {
     name: 'strapi::cors',
     config: {
-      headers: ['Content-Type', 'Authorization', 'Origin', 'Accept', 'x-strapi-space'],
+      headers: [
+        'Content-Type',
+        'Authorization',
+        'Origin',
+        'Accept',
+        'X-Strapi-Reauth',
+        'x-strapi-space',
+      ],
     },
   },
   // ...

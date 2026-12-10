@@ -144,16 +144,16 @@ An admin account signs in with its email and password, so both endpoints that up
 
 `PUT /admin/users/me` (`controllers/authenticated-user.ts`):
 
-- Changing the email or the password needs `currentPassword`, checked against the user's own password. With the `unstableAdminMfa` future flag on and the account enrolled in two-factor authentication, it also needs a second-factor `code` (see [Second factor](#second-factor)).
+- Changing the email or the password needs `currentPassword`, checked against the user's own password. With the `unstableAdminMfa` future flag on and the account enrolled in two-factor authentication, it also spends a step-up token for `users.me.credentials` in the `X-Strapi-Reauth` header, which the account obtains with its second factor (see [Second factor](#second-factor)). A `code` in the body is refused.
 - An account with no local password signs in through its identity provider, which matches it by email. It cannot change its email from the profile (400 on `email`).
 - `GET` and `PUT /admin/users/me` return `hasLocalPassword`, so the profile shows the email as read-only for such an account.
 
 `PUT /admin/users/:id` (`controllers/user.ts`, and the EE controller that replaces it):
 
-- Changing a user's email or password needs the acting admin's `currentPassword`. An acting admin with no local password has none to give and acts on the session's authority.
+- Changing a user's email or password needs the acting admin's `currentPassword`. An acting admin with no local password has none to give.
+- With two-factor authentication on (the `unstableAdminMfa` future flag and `admin.auth.mfa.enabled`), an acting admin who has a second factor also spends a step-up token for `users.credentials` naming the target user, in the `X-Strapi-Reauth` header. This applies on their own account as on anyone else's, so this route is no way around the profile's second factor. An acting admin with no local password spends the same token, obtained with a login under five minutes old, instead of acting on the session's authority. An acting admin with a password and no factor needs the password only. With the feature off this endpoint asks for no step-up.
 - On their own account, an admin follows the profile's rules: an account with no local password cannot change its email.
 - Only a super admin can change a super admin's email or password (403).
-- These rules do not depend on the two-factor future flag, and this endpoint asks for no second-factor code.
 
 Both endpoints:
 
@@ -178,3 +178,12 @@ it:
 - [Admin 2FA enforcement](./13-admin-mfa-enforcement.md): enforcement modes, grace periods, locks
 - [Admin trusted devices](./14-admin-trusted-devices.md): skipping the code on a known browser
 - [Admin passkeys](./15-admin-passkeys.md): WebAuthn credentials as an additional second factor
+
+Sensitive admin requests (factor changes, actions on another user's factor, security settings
+downgrades and, with the feature on, email and password changes) spend a **step-up token**: a
+single-use, 90-second token from `POST /admin/mfa/reauth`, sent in the `X-Strapi-Reauth` request
+header and bound to the user, the login family, the action and the target user. See
+[Step-up re-authentication](./12-admin-two-factor.md#step-up-re-authentication). The header is in
+the default allowed headers of `strapi::cors` (`packages/core/core/src/middlewares/cors.ts`); a
+deployment that serves the admin from another origin with its own `headers` list must add it. An
+admin API token cannot obtain a step-up token.
