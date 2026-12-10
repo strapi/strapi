@@ -220,7 +220,7 @@ Validation runs first, so a client gets a clear 400 for bad input. Sanitization 
 
 The Zod schemas in `route.request` and `route.response` document a route. `createCoreRouter` builds them with `CoreContentTypeRouteValidator` from the content type schema, and `@strapi/openapi` uses them to generate the OpenAPI document. Strapi does not parse a request with them, except for two uses:
 
-- The content API validators and sanitizers check the extra params added with `addQueryParams` and `addInputParams`, and accept those keys in strict mode.
+- The content API validators and sanitizers check the extra params added with `addQueryParams` and `addInputParams`, and accept those keys in strict mode. On a route created with `factories.createRoute`, they also check its declared query keys and JSON root body keys, because they cannot tell them from extra params.
 - A route created with `factories.createRoute` parses its request with the schemas it declares (see [Routes created with `factories.createRoute`](#routes-created-with-factoriescreateroute)).
 
 The query schemas check shapes only and leave attribute names to `validateQuery`. The body schemas check the type of each attribute and the rules the entity validator applies to drafts too: `max`, `maxLength` and enumeration values. The rules it applies on publish only stay with it: `min`, `minLength`, entry counts of repeatable components and dynamic zones, and the email format. `required` is the exception: the body schemas still apply it (see below). `fields`, `populate`, `sort` and `filters` accept `null`, which a bare `?populate` parses to. `fields`, `populate` and `sort` accept a string, a comma-separated list, an array, or an object for `populate` and `sort`. Sort directions are case-insensitive. `filters` accepts an object with any key, including relations, `id`, `documentId` and logical operators.
@@ -252,12 +252,15 @@ Both parse inside the handler, so after the policies and the route middlewares (
 
 The parsed request is validated, not sanitized. A value the schema accepts can still be one that `sanitizeInput` removes, such as `id` in a loose object. Sanitize it before it reaches the Document Service, for example with `this.sanitizeInput` in a core controller action.
 
+Pass the content API sanitize and validate helpers the raw values (`ctx.query`, `ctx.request.body`) or the parsed `data` object, never a parsed flat body or query. The helpers parse the route's declared query keys and JSON root body keys again. A key whose schema transforms its value, such as `z.stringbool()` or a pipe from a string, does not accept its own output, so it fails that second parse: `sanitizeInput` and `sanitizeQuery` drop it without an error, and `validateInput` rejects it. A body wrapped in `data` is not affected, because the helpers skip the `data` key.
+
 `createRoute` also throws when:
 
 - a `params`, `query` or form body schema can never parse a string, such as `z.number()`, `z.coerce.boolean()` or `z.bigint()`;
 - a part is not a record of zod 4 schemas, such as a `z.object()` in place of `params`, or a zod 3 schema;
 - a body media type is not exact (such as `application/*`), or `strapi::body` does not parse it (such as `application/xml`). It parses JSON types, forms, multipart and `text/*`;
 - a `params` key has no `:name` parameter in the route path;
+- a schema holds a `z.file()`: koa-body puts uploaded files on `ctx.request.files`, not in the body;
 - OpenAPI cannot convert a schema (such as `.transform()`).
 
 The check walks recursive schemas written with getters once per schema.
