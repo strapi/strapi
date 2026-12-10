@@ -23,6 +23,7 @@ describe('two-factor internal models', () => {
       'admin::mfa-factor',
       'admin::mfa-recovery-code',
       'admin::mfa-role-requirement',
+      'admin::mfa-step-up',
       'admin::mfa-trusted-device',
       'admin::mfa-user-state',
     ]);
@@ -65,6 +66,7 @@ describe('two-factor internal models', () => {
     ['admin::mfa-factor', 'credentialId'],
     ['admin::mfa-challenge', 'token'],
     ['admin::mfa-trusted-device', 'tokenHash'],
+    ['admin::mfa-step-up', 'tokenHash'],
     ['admin::mfa-user-state', 'userId'],
     ['admin::mfa-user-state', 'webauthnUserHandle'],
   ])('%s.%s is unique at the column, which is what creates the index', (uid, name) => {
