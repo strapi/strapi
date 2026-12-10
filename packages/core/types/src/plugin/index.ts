@@ -65,23 +65,47 @@ export type LoadedPlugin = {
 export type ContentApiRoutesFactory = UtilsContentApiRoutesFactory<RouteInput[]>;
 
 /**
+ * The type options of `Extension`. Each one is optional and has a default.
+ */
+type ExtensionOptions = {
+  /**
+   * The controllers of the plugin. Default: each controller is an object of actions or a factory
+   * that returns one.
+   */
+  controllers?: Record<string, Factory<Controller>>;
+  /**
+   * The routes of the plugin. Default: each router is a router object or a
+   * `ContentApiRoutesFactory`.
+   */
+  routes?: Record<string, RouterConfig> | RouteInput[];
+};
+
+/**
+ * A content type schema as the plugin declares it: Strapi sets `uid`, `modelType` and `modelName`
+ * when it registers the content type, after the extension.
+ */
+type ExtensionContentTypeSchema = Omit<ContentTypeSchema, 'uid' | 'modelType' | 'modelName'> &
+  Partial<Pick<ContentTypeSchema, 'uid' | 'modelType' | 'modelName'>>;
+
+/**
  * The plugin that Strapi passes to an application extension, `src/extensions/<plugin>/strapi-server`,
  * and that the extension returns. Strapi replaces the plugin with the return value, so the
  * extension must return it. The extension can be sync or async.
  *
- * It differs from `LoadedPlugin` in two members, and takes the controllers and routes types as
- * type parameters:
+ * It differs from `LoadedPlugin` in three members, and takes the controllers and routes types of
+ * the plugin as options (`Plugin.Extension<{ controllers?: …; routes?: … }>`):
  * - `config` is the merged plugin config: Strapi applies and validates the user config before it
  *   runs the extension, and does not validate it again. Set keys on `plugin.config` itself.
  * - each router holds input routes (`info` optional). By default a router is a router object or a
  *   `ContentApiRoutesFactory`, so `plugin.routes['content-api'].routes.push(route)` compiles.
- * - `controllers` is a type parameter. By default each controller is an object of actions or a
- *   factory that returns one, as in `LoadedPlugin`: a plugin can mix both (e.g. in
- *   users-permissions, `user` is an object and `auth` is a factory). Pass the controllers type of
- *   the plugin to read or change an action without narrowing.
+ * - `contentTypes` holds the content types as the plugin declares them: `schema.uid`,
+ *   `schema.modelType` and `schema.modelName` are optional, because Strapi sets them when it
+ *   registers the content types, after the extension.
  *
- * `contentTypes` holds the content types as the plugin declares them: Strapi sets `schema.uid`,
- * `schema.modelType` and `schema.modelName` after the extension.
+ * `controllers` keeps the `LoadedPlugin` type by default: each controller is an object of actions or
+ * a factory that returns one, and a plugin can mix both (e.g. in users-permissions, `user` is an
+ * object and `auth` is a factory). Pass the controllers type of the plugin to read or change an
+ * action without narrowing.
  *
  * Pass the routes type of the plugin too. The default routes type does not describe three shapes,
  * for which `.routes.push` compiles and Strapi then fails at startup: a plugin without routes holds
@@ -98,19 +122,18 @@ export type ContentApiRoutesFactory = UtilsContentApiRoutesFactory<RouteInput[]>
  * ```ts
  * import type { Core, Plugin } from '@strapi/strapi';
  *
- * type UsersPermissionsControllers = {
- *   user: Core.Controller;
- *   auth: (params: { strapi: Core.Strapi }) => Core.Controller;
- * };
+ * type UsersPermissionsExtension = Plugin.Extension<{
+ *   controllers: {
+ *     user: Core.Controller;
+ *     auth: (params: { strapi: Core.Strapi }) => Core.Controller;
+ *   };
+ *   routes: {
+ *     admin: Core.RouterInput;
+ *     'content-api': Plugin.ContentApiRoutesFactory;
+ *   };
+ * }>;
  *
- * type UsersPermissionsRoutes = {
- *   admin: Core.RouterInput;
- *   'content-api': Plugin.ContentApiRoutesFactory;
- * };
- *
- * export default (
- *   plugin: Plugin.Extension<UsersPermissionsControllers, UsersPermissionsRoutes>
- * ) => {
+ * export default (plugin: UsersPermissionsExtension) => {
  *   // `user` is an object: add or replace an action on it
  *   plugin.controllers.user.myRegistrations = async (ctx) => {
  *     ctx.body = [];
@@ -141,16 +164,18 @@ export type ContentApiRoutesFactory = UtilsContentApiRoutesFactory<RouteInput[]>
  * };
  * ```
  */
-export type Extension<
-  TControllers extends Record<string, Factory<Controller>> = Record<string, Factory<Controller>>,
-  TRoutes extends Record<string, RouterConfig> | RouteInput[] = Record<
-    string,
-    RouterInput | ContentApiRoutesFactory
-  >,
-> = Omit<LoadedPlugin, 'config' | 'controllers' | 'routes'> & {
+export type Extension<TOptions extends ExtensionOptions = ExtensionOptions> = Omit<
+  LoadedPlugin,
+  'config' | 'controllers' | 'routes' | 'contentTypes'
+> & {
   config: Record<string, unknown>;
-  controllers: TControllers;
-  routes: TRoutes;
+  controllers: TOptions extends { controllers: infer TControllers }
+    ? TControllers
+    : Record<string, Factory<Controller>>;
+  routes: TOptions extends { routes: infer TRoutes }
+    ? TRoutes
+    : Record<string, RouterInput | ContentApiRoutesFactory>;
+  contentTypes: Record<string, { schema: ExtensionContentTypeSchema }>;
 };
 
 export * as Config from './config';

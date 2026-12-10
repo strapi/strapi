@@ -52,22 +52,23 @@ Because the override runs before module creation, every later step sees the chan
 
 ### Typing the server override
 
-In TypeScript, type the argument of `src/extensions/<plugin>/strapi-server.ts` with `Plugin.Extension` from `@strapi/strapi`, not `Plugin.LoadedPlugin`. Pass the controllers type and the routes type of the plugin as type arguments:
+In TypeScript, type the argument of `src/extensions/<plugin>/strapi-server.ts` with `Plugin.Extension` from `@strapi/strapi`, not `Plugin.LoadedPlugin`. Pass the controllers type and the routes type of the plugin as options, `Plugin.Extension<{ controllers?: …; routes?: … }>`. Each option is optional and has a default:
 
 ```ts
 import type { Core, Plugin } from '@strapi/strapi';
 
-type UsersPermissionsControllers = {
-  user: Core.Controller;
-  auth: (params: { strapi: Core.Strapi }) => Core.Controller;
-};
+type UsersPermissionsExtension = Plugin.Extension<{
+  controllers: {
+    user: Core.Controller;
+    auth: (params: { strapi: Core.Strapi }) => Core.Controller;
+  };
+  routes: {
+    admin: Core.RouterInput;
+    'content-api': Plugin.ContentApiRoutesFactory;
+  };
+}>;
 
-type UsersPermissionsRoutes = {
-  admin: Core.RouterInput;
-  'content-api': Plugin.ContentApiRoutesFactory;
-};
-
-export default (plugin: Plugin.Extension<UsersPermissionsControllers, UsersPermissionsRoutes>) => {
+export default (plugin: UsersPermissionsExtension) => {
   // `user` is an object: add or replace an action on it
   plugin.controllers.user.myRegistrations = async (ctx) => {
     ctx.body = [];
@@ -98,13 +99,15 @@ export default (plugin: Plugin.Extension<UsersPermissionsControllers, UsersPermi
 };
 ```
 
-`Plugin.LoadedPlugin` describes what a plugin declares. Each router can be an object or a factory, so reading `plugin.routes['content-api'].routes` fails to compile. Its routes also require `info`, which Strapi fills when it registers them. `Plugin.Extension` differs from it in two members, and takes the controllers and the routes types as type parameters:
+`Plugin.LoadedPlugin` describes what a plugin declares. Each router can be an object or a factory, so reading `plugin.routes['content-api'].routes` fails to compile. Its routes also require `info`, which Strapi fills when it registers them. `Plugin.Extension` differs from it in three members:
 
 - `config`: the merged plugin config object. Strapi applies and validates the user config before it runs the extension, and does not validate it again. Set keys on `plugin.config` itself, not on `plugin.config.default`.
-- `routes`: each router holds input routes, whose `info` is optional. By default a router is a router object or a `Plugin.ContentApiRoutesFactory`, so `.routes.push` compiles. Pass the routes type of the plugin as the second type argument (see the limits below).
-- `controllers`: a type parameter. By default each controller is an object of actions or a factory that returns one, as in `LoadedPlugin`. A plugin can mix both: in users-permissions, `user` is an object and `auth` is a factory. Strapi never reads an action set on a factory, such as `plugin.controllers.auth.register = …`. With the controllers type of the plugin, that assignment fails to compile.
+- `routes`: each router holds input routes, whose `info` is optional. By default a router is a router object or a `Plugin.ContentApiRoutesFactory`, so `.routes.push` compiles. Pass the routes type of the plugin in the `routes` option (see the limits below).
+- `contentTypes`: the content types as the plugin declares them. `schema.uid`, `schema.modelType` and `schema.modelName` are optional, because Strapi sets them when it registers the content types, after the extension.
 
-The other members keep their `LoadedPlugin` types. `contentTypes` holds the content types as the plugin declares them: Strapi sets `schema.uid`, `schema.modelType` and `schema.modelName` after the extension.
+`controllers` keeps the `LoadedPlugin` type by default: each controller is an object of actions or a factory that returns one. A plugin can mix both: in users-permissions, `user` is an object and `auth` is a factory. Strapi never reads an action set on a factory, such as `plugin.controllers.auth.register = …`. With the controllers type of the plugin in the `controllers` option, that assignment fails to compile.
+
+The other members keep their `LoadedPlugin` types.
 
 The extension function must return the plugin, because Strapi replaces the plugin with the return value. It can be sync or async: the loader awaits it.
 
@@ -113,7 +116,7 @@ The content API router of users-permissions, upload, i18n, email and content-typ
 The default routes type does not describe three shapes that a plugin can hold at extension time. In each case `.routes.push` compiles with the default, then Strapi fails at startup:
 
 - A plugin without routes holds `[]`, so `plugin.routes['content-api']` is `undefined`.
-- A plain router factory, `() => ({ type: 'content-api', routes: [...] })`, as the plugin generator writes it, has no `.routes`. Wrap the factory instead, and pass its type as the second type argument.
+- A plain router factory, `() => ({ type: 'content-api', routes: [...] })`, as the plugin generator writes it, has no `.routes`. Wrap the factory instead, and pass its type in the `routes` option.
 - A router made with `createCoreRouter` has a `routes` getter that reads the content type from the registry. Strapi registers plugin content types after the extension, so the getter throws.
 
 ## Registry replacement
