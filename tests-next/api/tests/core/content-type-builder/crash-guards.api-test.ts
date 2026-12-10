@@ -3,23 +3,27 @@
  * content-type.update listener that throws after a kind change
  */
 
-'use strict';
+import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
-const { createStrapiInstance } = require('api-tests/strapi');
-const { createAuthRequest } = require('api-tests/request');
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+import type { UID } from '@strapi/types';
 
-const UID = 'api::crash-guard.crash-guard';
+import { setupApp, type TestApp } from '../../helpers';
+import type { Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
-let strapi;
-let rq;
+const CT_UID: UID.ContentType = 'api::crash-guard.crash-guard';
+const COMPONENT_UID: UID.Component = 'crashguard.level';
 
-const restart = async () => {
-  await strapi.destroy();
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
-};
+let ctx: TestApp;
+let rq: Rq;
 
-const contentType = (kind, attributes) => ({
+const contentType = (
+  kind: 'collectionType' | 'singleType',
+  attributes: Record<string, unknown>
+) => ({
   displayName: 'Crash Guard',
   singularName: 'crash-guard',
   pluralName: 'crash-guards',
@@ -28,19 +32,25 @@ const contentType = (kind, attributes) => ({
   attributes,
 });
 
+const getContentType = (uid: UID.ContentType) =>
+  rq({ method: 'GET', url: `/content-type-builder/content-types/${uid}` });
+
+const getComponent = (uid: UID.Component) =>
+  rq({ method: 'GET', url: `/content-type-builder/components/${uid}` });
+
 describe('Content Type Builder - crash guards', () => {
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
+    ctx = await setupApp({
+      name: 'ctb-crash-guards',
+      scaffold(app) {
+        ignoreSchemaFileChanges(app);
+        scaffoldServerScript(app, path.join(__dirname, 'server/crash-guards.js'));
+      },
+    });
+    rq = await createAdminRq(ctx.server);
   });
 
-  afterAll(async () => {
-    if (strapi.contentTypes[UID] !== undefined) {
-      await rq({ method: 'DELETE', url: `/content-type-builder/content-types/${UID}` });
-    }
-
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   describe('enumeration without values', () => {
     test.each([
@@ -62,7 +72,7 @@ describe('Content Type Builder - crash guards', () => {
           ]),
         },
       });
-      expect(strapi.contentTypes[UID]).toBeUndefined();
+      expect((await getContentType(CT_UID)).statusCode).toBe(404);
     });
 
     test('POST /components answers a validation error when enum is missing', async () => {
@@ -88,12 +98,14 @@ describe('Content Type Builder - crash guards', () => {
           ]),
         },
       });
-      expect(strapi.components['crashguard.level']).toBeUndefined();
+      expect((await getComponent(COMPONENT_UID)).statusCode).toBe(404);
     });
   });
 
   describe('kind change with a throwing content-type.update listener', () => {
     beforeAll(async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/content-types',
@@ -101,32 +113,33 @@ describe('Content Type Builder - crash guards', () => {
       });
       expect(res.statusCode).toBe(201);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('PUT /content-types/:uid saves the kind change and logs the listener error', async () => {
-      strapi.eventHub.on('content-type.update', () => {
-        throw new Error('crash guard listener failed');
-      });
-      const logError = jest.spyOn(strapi.log, 'error');
+      await runInServer(ctx.server, 'crash-guards', 'addThrowingListener');
+      const logMark = ctx.server.logMark();
+      const previousBootId = await bootId(ctx.server);
 
       const res = await rq({
         method: 'PUT',
-        url: `/content-type-builder/content-types/${UID}`,
+        url: `/content-type-builder/content-types/${CT_UID}`,
         body: { contentType: contentType('singleType', { title: { type: 'string' } }) },
       });
 
       expect(res.statusCode).toBe(201);
-      expect(res.body).toEqual({ data: { uid: UID } });
-      expect(logError).toHaveBeenCalledWith(
-        'A content-type.update listener failed: crash guard listener failed'
-      );
+      expect(res.body).toEqual({ data: { uid: CT_UID } });
+      await vi.waitFor(() => {
+        expect(stripVTControlCharacters(ctx.server.logs(logMark))).toMatch(
+          /\] error: A content-type\.update listener failed: crash guard listener failed$/m
+        );
+      });
 
-      // The core router memoizes its routes per module, so reload the app modules as a new process would
-      jest.resetModules();
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
-      expect(strapi.contentTypes[UID].kind).toBe('singleType');
+      const saved = await getContentType(CT_UID);
+      expect(saved.statusCode).toBe(200);
+      expect(saved.body.data.schema.kind).toBe('singleType');
     });
   });
 });

@@ -1,30 +1,26 @@
 /**
  * Integration test for the content-type-builder content types management apis
  */
+import fs from 'node:fs';
+import path from 'node:path';
 
-'use strict';
+import type { UID } from '@strapi/types';
+import { strings } from '@strapi/utils';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import {
+  scaffoldContentType,
+  stopAllServers,
+  type ContentTypeDefinition,
+} from '@strapi/tests-shared';
 
-const fs = require('fs');
-const path = require('path');
+import { setupApp, type TestApp } from '../../helpers';
+import type { Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
-const { createStrapiInstance } = require('api-tests/strapi');
-const { createAuthRequest } = require('api-tests/request');
-const modelsUtils = require('api-tests/models');
-const { createTestBuilder } = require('api-tests/builder');
-const { kebabCase } = require('lodash');
+let ctx: TestApp;
+let rq: Rq;
 
-let strapi;
-let rq;
-
-const restart = async () => {
-  await strapi.destroy();
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
-};
-
-const builder = createTestBuilder();
-
-const localTestData = {
+const localTestData: { models: { dog: ContentTypeDefinition } } = {
   models: {
     dog: {
       singularName: 'dog',
@@ -41,39 +37,29 @@ const localTestData = {
   },
 };
 
+type NameField = 'singularName' | 'pluralName' | 'collectionName';
+
 describe('Content Type Builder - Content types', () => {
   beforeAll(async () => {
-    await builder.addContentType(localTestData.models.dog).build();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
+    ctx = await setupApp({
+      name: 'ctb-collection-type',
+      scaffold(app) {
+        ignoreSchemaFileChanges(app);
+        scaffoldContentType(app, localTestData.models.dog);
+      },
+    });
+    rq = await createAdminRq(ctx.server);
   });
 
-  afterEach(async () => {
-    await restart();
-  });
-
-  // TODO FIXME: this depends on all tests to run or else it throws an error
-  afterAll(async () => {
-    const modelsUIDs = [
-      'api::test-collection-type.test-collection-type',
-      'api::ct-with-dp.ct-with-dp',
-      'api::kebab-case.kebab-case',
-      'api::my2space.my2space',
-      'api::my-3-space.my-3-space',
-    ];
-
-    await modelsUtils.cleanupModels(modelsUIDs, { strapi });
-    await modelsUtils.deleteContentTypes(modelsUIDs, { strapi });
-
-    await strapi.destroy();
-    await builder.cleanup();
-  });
+  afterAll(stopAllServers);
 
   describe('Collection Types', () => {
-    const testCollectionTypeUID = 'api::test-collection-type.test-collection-type';
-    const ctWithDpUID = 'api::ct-with-dp.ct-with-dp';
+    const testCollectionTypeUID: UID.ContentType = 'api::test-collection-type.test-collection-type';
+    const ctWithDpUID: UID.ContentType = 'api::ct-with-dp.ct-with-dp';
 
     test('Successful creation of a collection type', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/content-types',
@@ -108,6 +94,8 @@ describe('Content Type Builder - Content types', () => {
           uid: testCollectionTypeUID,
         },
       });
+
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Get collection type returns full schema and information', async () => {
@@ -121,6 +109,8 @@ describe('Content Type Builder - Content types', () => {
     });
 
     test('Successful creation of a collection type', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/content-types',
@@ -145,6 +135,8 @@ describe('Content Type Builder - Content types', () => {
           uid: ctWithDpUID,
         },
       });
+
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Get collection type returns full schema and informations', async () => {
@@ -157,16 +149,16 @@ describe('Content Type Builder - Content types', () => {
       expect(res.body).toMatchSnapshot();
     });
 
-    test.each([
+    test.each<[NameField, NameField, string]>([
       ['singularName', 'singularName', 'dog'],
       ['singularName', 'pluralName', 'dogs'],
       ['pluralName', 'singularName', 'dog'],
       ['pluralName', 'pluralName', 'dogs'],
       ['pluralName', 'collectionName', 'dogs-collection'],
     ])(
-      `Cannot use %p that exists as another type's %p`,
+      `Cannot use %j that exists as another type's %j`,
       async (sourceField, matchField, sourceValue) => {
-        const body = {
+        const body: { contentType: Record<string, unknown> } = {
           contentType: {
             displayName: 'Frogs Frogs Frogs',
             pluralName: 'safe-plural-name',
@@ -181,7 +173,8 @@ describe('Content Type Builder - Content types', () => {
         };
 
         // set the conflicting name in the given field
-        body.contentType[sourceField] = localTestData.models.dog[matchField];
+        const conflictingName = localTestData.models.dog[matchField];
+        body.contentType[sourceField] = conflictingName;
 
         const res = await rq({
           method: 'POST',
@@ -195,14 +188,14 @@ describe('Content Type Builder - Content types', () => {
             details: {
               errors: [
                 {
-                  message: `contentType: name \`${body.contentType[sourceField]}\` is already being used by another content type.`,
+                  message: `contentType: name \`${conflictingName}\` is already being used by another content type.`,
                   name: 'ValidationError',
                   path: ['contentType', sourceField],
                   value: sourceValue,
                 },
               ],
             },
-            message: `contentType: name \`${body.contentType[sourceField]}\` is already being used by another content type.`,
+            message: `contentType: name \`${conflictingName}\` is already being used by another content type.`,
             name: 'ValidationError',
           },
         });
@@ -218,8 +211,8 @@ describe('Content Type Builder - Content types', () => {
           body: {
             contentType: {
               displayName: 'unique string',
-              singularName: `${kebabCase(prefix)}-singular`,
-              pluralName: `${kebabCase(prefix)}-plural`,
+              singularName: `${strings.toKebabCase(prefix)}-singular`,
+              pluralName: `${strings.toKebabCase(prefix)}-plural`,
               attributes: {
                 [prefix]: {
                   type: 'string',
@@ -426,7 +419,9 @@ describe('Content Type Builder - Content types', () => {
     });
 
     test('Can edit displayName but singularName and pluralName are ignored', async () => {
-      const uid = 'api::ct-with-dp.ct-with-dp';
+      const uid: UID.ContentType = 'api::ct-with-dp.ct-with-dp';
+      const previousBootId = await bootId(ctx.server);
+
       let res = await rq({
         method: 'PUT',
         url: `/content-type-builder/content-types/${uid}`,
@@ -446,7 +441,7 @@ describe('Content Type Builder - Content types', () => {
       });
       expect(res.statusCode).toBe(201);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       res = await rq({
         method: 'GET',
@@ -499,7 +494,7 @@ describe('Content Type Builder - Content types', () => {
 
       // A directory where the file of the new nested component must go makes its write fail
       // with EISDIR, and the builder rolls the files back
-      const blockedCategory = path.join(strapi.dirs.app.components, 'ctfail');
+      const blockedCategory = path.join(ctx.app.dir, 'src', 'components', 'ctfail');
       fs.mkdirSync(path.join(blockedCategory, 'blocked.json'), { recursive: true });
 
       try {
@@ -534,7 +529,8 @@ describe('Content Type Builder - Content types', () => {
         fs.rmSync(blockedCategory, { recursive: true, force: true });
       }
 
-      await restart();
+      await ctx.server.restart();
+      rq = await createAdminRq(ctx.server);
 
       const after = await rq({
         method: 'GET',
@@ -545,7 +541,9 @@ describe('Content Type Builder - Content types', () => {
     });
 
     test('Keeps draftAndPublish when the update payload does not set it', async () => {
-      const uid = 'api::ct-with-dp.ct-with-dp';
+      const uid: UID.ContentType = 'api::ct-with-dp.ct-with-dp';
+      const previousBootId = await bootId(ctx.server);
+
       let res = await rq({
         method: 'PUT',
         url: `/content-type-builder/content-types/${uid}`,
@@ -564,7 +562,7 @@ describe('Content Type Builder - Content types', () => {
       });
       expect(res.statusCode).toBe(201);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       res = await rq({
         method: 'GET',
@@ -592,6 +590,8 @@ describe('Content Type Builder - Content types', () => {
       ['2myspace', '2myspaces', false],
       ['my-3-space', 'my-3-spaces', true],
     ])('Are "%s" and "%s" valid: %s', async (singularName, pluralName, isExpectedValid) => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/content-types',
@@ -611,6 +611,7 @@ describe('Content Type Builder - Content types', () => {
 
       if (isExpectedValid) {
         expect(res.statusCode).toBe(201);
+        rq = await waitForRestart(ctx.server, previousBootId);
       } else {
         expect(res.statusCode).toBe(400);
         expect(res.body).toEqual({

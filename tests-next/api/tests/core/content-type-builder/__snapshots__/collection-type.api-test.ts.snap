@@ -1,6 +1,6 @@
-// Jest Snapshot v1, https://goo.gl/fbAQLP
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Content Type Builder - Content types Collection Types Get collection type returns full schema and information 1`] = `
+exports[`Content Type Builder - Content types > Collection Types > Get collection type returns full schema and information 1`] = `
 {
   "data": {
     "apiID": "test-collection-type",
@@ -35,7 +35,7 @@ exports[`Content Type Builder - Content types Collection Types Get collection ty
 }
 `;
 
-exports[`Content Type Builder - Content types Collection Types Get collection type returns full schema and informations 1`] = `
+exports[`Content Type Builder - Content types > Collection Types > Get collection type returns full schema and informations 1`] = `
 {
   "data": {
     "apiID": "ct-with-dp",

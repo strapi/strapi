@@ -3,49 +3,60 @@
  * name and its counterpart name writes a valid owner and inverse pair, the app boots on it, and
  * attributes of the old target type that are not the other side keep their schema and links.
  */
-import path from 'path';
-import fse from 'fs-extra';
-import type { Core } from '@strapi/types';
+import fs from 'node:fs';
+import path from 'node:path';
 
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest, createContentAPIRequest } from 'api-tests/request';
-import { createTestBuilder } from 'api-tests/builder';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { documents, runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+import type { Data, UID } from '@strapi/types';
 
-const SHELF_UID = 'api::rt-shelf.rt-shelf';
-const BOOKCASE_UID = 'api::rt-bookcase.rt-bookcase';
-const BOOK_UID = 'api::rt-book.rt-book';
-const MAGAZINE_UID = 'api::rt-magazine.rt-magazine';
+import { createContentAPIClient, setupApp, SUPER_ADMIN, type TestApp } from '../../helpers';
+import { asRq, type Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
+
+const SHELF_UID: UID.ContentType = 'api::rt-shelf.rt-shelf';
+const BOOKCASE_UID: UID.ContentType = 'api::rt-bookcase.rt-bookcase';
+const BOOK_UID: UID.ContentType = 'api::rt-book.rt-book';
+const MAGAZINE_UID: UID.ContentType = 'api::rt-magazine.rt-magazine';
 const TYPE_FOLDERS = ['rt-book', 'rt-bookcase', 'rt-shelf', 'rt-magazine'];
 
-type Request = (options: {
-  method: string;
-  url: string;
-  body?: Record<string, unknown>;
-}) => Promise<{ statusCode: number; body: Record<string, any> }>;
+const SCRIPT = 'relation-retarget';
 
-let strapi: Core.Strapi;
-let rq: Request;
-let contentAPI: Request;
-let apiDir: string;
+type Attributes = Record<string, Record<string, unknown>>;
 
-const builder = createTestBuilder();
+interface Schema {
+  attributes: Attributes;
+  [key: string]: unknown;
+}
 
-const boot = async () => {
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
-  contentAPI = createContentAPIRequest({ strapi });
-  apiDir = strapi.dirs.app.api;
+interface Doc {
+  documentId: Data.DocumentID;
+  [key: string]: unknown;
+}
+
+let ctx: TestApp;
+let rq: Rq;
+let contentAPI: Rq;
+let bootBeforeWrite: string | undefined;
+
+/** Boots a new instance, after `beforeStart` ran on the stopped app. */
+const restart = async (beforeStart?: () => void) => {
+  await ctx.server.restart({ beforeStart });
+  rq = await createAdminRq(ctx.server);
 };
 
-const restart = async () => {
-  await strapi.destroy();
-  await boot();
+/** Waits for the restart of a Content-Type Builder write that was saved. */
+const waitForSave = async () => {
+  rq = await waitForRestart(ctx.server, bootBeforeWrite);
 };
 
-const updateSchema = (data: Record<string, unknown>) =>
-  rq({ method: 'POST', url: '/content-type-builder/update-schema', body: { data } });
+const updateSchema = async (data: Record<string, unknown>) => {
+  bootBeforeWrite = await bootId(ctx.server);
 
-const relation = (relationKind: string, target: string, targetAttribute?: string) => ({
+  return rq({ method: 'POST', url: '/content-type-builder/update-schema', body: { data } });
+};
+
+const relation = (relationKind: string, target: UID.ContentType, targetAttribute?: string) => ({
   type: 'relation',
   relation: relationKind,
   target,
@@ -75,11 +86,22 @@ const attribute = (action: string, name: string, properties: Record<string, unkn
 
 const nameAttribute = (action: string, name: string) => attribute(action, name, { type: 'string' });
 
-const attributesOf = (uid: string) =>
-  strapi.contentTypes[uid as keyof typeof strapi.contentTypes].attributes as Record<
-    string,
-    Record<string, unknown>
-  >;
+const loadedContentType = async (uid: UID.ContentType) =>
+  (
+    await runInServer<{ value?: { attributes: Attributes } }>(ctx.server, SCRIPT, 'contentType', {
+      uid,
+    })
+  ).value;
+
+const attributesOf = async (uid: UID.ContentType) => {
+  const loaded = await loadedContentType(uid);
+
+  if (!loaded) {
+    throw new Error(`${uid} is not loaded`);
+  }
+
+  return loaded.attributes;
+};
 
 /** Creates Book (`shelf` owns Shelf.books), Bookcase and Shelf, then restarts. */
 const createTypes = async (shelfBooksOptions: Record<string, unknown> = {}) => {
@@ -102,34 +124,16 @@ const createTypes = async (shelfBooksOptions: Record<string, unknown> = {}) => {
   });
   expect(created.statusCode).toBe(200);
 
-  await restart();
+  await waitForSave();
 };
 
-/**
- * Deletes the types of this file and boots a new instance. The type folders are also removed
- * from the disk, so that a schema that failed to boot cannot break the suites that run after.
- */
-const resetTypes = async () => {
-  try {
-    await updateSchema({
-      contentTypes: [BOOK_UID, BOOKCASE_UID, SHELF_UID]
-        .filter((uid) => strapi.contentTypes[uid as keyof typeof strapi.contentTypes] !== undefined)
-        .map((uid) => ({ action: 'delete', uid })),
-      components: [],
-    });
-  } catch {
-    // The instance did not boot: the folders are removed below
-  }
-
-  try {
-    await strapi.destroy();
-  } catch {
-    // Already destroyed by a restart that failed
-  }
-
-  await Promise.all(TYPE_FOLDERS.map((folder) => fse.remove(path.join(apiDir, folder))));
-  await boot();
-};
+/** Deletes the types of this file and boots a new instance. */
+const resetTypes = () =>
+  restart(() => {
+    for (const folder of TYPE_FOLDERS) {
+      fs.rmSync(path.join(ctx.app.dir, 'src', 'api', folder), { recursive: true, force: true });
+    }
+  });
 
 /** The save of the retarget of Book.shelf from Shelf to Bookcase, with only Book in it. */
 const bookOnlyRetarget = (extraAttributes: Array<Record<string, unknown>> = []) =>
@@ -140,50 +144,51 @@ const bookOnlyRetarget = (extraAttributes: Array<Record<string, unknown>> = []) 
   ]);
 
 const schemaFile = (folder: string) =>
-  path.join(apiDir, folder, 'content-types', folder, 'schema.json');
+  path.join(ctx.app.dir, 'src', 'api', folder, 'content-types', folder, 'schema.json');
 
-/** Sends the GET response of the single-type route back, after `change` edits its schema. */
-const putBookFromGet = async (change: (schema: Record<string, any>) => void) => {
-  const url = `/content-type-builder/content-types/${BOOK_UID}`;
-  const { body } = await rq({ method: 'GET', url });
-  change(body.data.schema);
+const readSchemaFile = (folder: string): Schema =>
+  JSON.parse(fs.readFileSync(schemaFile(folder), 'utf8'));
 
-  return rq({ method: 'PUT', url, body: { contentType: body.data.schema } });
-};
+const writeSchemaFile = (folder: string, schema: Schema) =>
+  fs.writeFileSync(schemaFile(folder), JSON.stringify(schema, null, 2));
 
 /** Sends the GET response of the single-type route of `uid` back, after `change` edits it. */
-const putFromGet = async (uid: string, change: (schema: Record<string, any>) => void) => {
+const putFromGet = async (uid: UID.ContentType, change: (schema: Schema) => void) => {
   const url = `/content-type-builder/content-types/${uid}`;
   const { body } = await rq({ method: 'GET', url });
   change(body.data.schema);
 
+  bootBeforeWrite = await bootId(ctx.server);
   return rq({ method: 'PUT', url, body: { contentType: body.data.schema } });
 };
+
+/** Sends the GET response of the single-type route back, after `change` edits its schema. */
+const putBookFromGet = (change: (schema: Schema) => void) => putFromGet(BOOK_UID, change);
 
 /**
  * Checks the result of a retarget of Shelf.books from Book to Bookcase: the old owner Book.shelf
  * is deleted with its link table, Bookcase.shelf owns Shelf.books, and the relation works.
  */
-const expectInverseSideRetargeted = async (oldLinkTable: string, shelfId: string) => {
-  expect(attributesOf(BOOK_UID)).not.toHaveProperty('shelf');
-  expect(attributesOf(BOOKCASE_UID).shelf).toMatchObject({
+const expectInverseSideRetargeted = async (oldLinkTable: string, shelfId: Data.DocumentID) => {
+  expect(await attributesOf(BOOK_UID)).not.toHaveProperty('shelf');
+  expect((await attributesOf(BOOKCASE_UID)).shelf).toMatchObject({
     type: 'relation',
     relation: 'manyToOne',
     target: SHELF_UID,
     inversedBy: 'books',
   });
-  expect(attributesOf(SHELF_UID).books).toMatchObject({
+  expect((await attributesOf(SHELF_UID)).books).toMatchObject({
     type: 'relation',
     relation: 'oneToMany',
     target: BOOKCASE_UID,
     mappedBy: 'shelf',
   });
-  expect(await strapi.db.connection.schema.hasTable(oldLinkTable)).toBe(false);
+  expect(await runInServer(ctx.server, SCRIPT, 'hasTable', { name: oldLinkTable })).toBe(false);
 
-  const bookcase = await strapi.documents(BOOKCASE_UID).create({
+  const bookcase = await documents<Doc>(ctx.server, BOOKCASE_UID, 'create', {
     data: { name: 'Bookcase 1', shelf: shelfId },
   });
-  const shelfWithBooks = await strapi.documents(SHELF_UID).findOne({
+  const shelfWithBooks = await documents<Doc | null>(ctx.server, SHELF_UID, 'findOne', {
     documentId: shelfId,
     populate: ['books'],
   });
@@ -192,14 +197,20 @@ const expectInverseSideRetargeted = async (oldLinkTable: string, shelfId: string
 
 /** Creates a shelf with one book, and returns the link table of Book.shelf. */
 const seedLinkedBook = async () => {
-  const shelf = await strapi.documents(SHELF_UID).create({ data: { name: 'Shelf 1' } });
-  await strapi.documents(BOOK_UID).create({ data: { title: 'Book 1', shelf: shelf.documentId } });
+  const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
+    data: { name: 'Shelf 1' },
+  });
+  await documents(ctx.server, BOOK_UID, 'create', {
+    data: { title: 'Book 1', shelf: shelf.documentId },
+  });
 
-  const { joinTable } = strapi.db.metadata.get(BOOK_UID).attributes.shelf as {
-    joinTable: { name: string };
-  };
-  const [{ count }] = await strapi.db.connection(joinTable.name).count({ count: '*' });
-  expect(Number(count)).toBe(1);
+  const joinTable = await runInServer<{ name: string; count: number }>(
+    ctx.server,
+    SCRIPT,
+    'linkTable',
+    { uid: BOOK_UID, attribute: 'shelf' }
+  );
+  expect(joinTable.count).toBe(1);
 
   return { shelfId: shelf.documentId, oldLinkTable: joinTable.name };
 };
@@ -216,29 +227,41 @@ const permutations = <T>(items: T[]): T[][] =>
       );
 
 /** Reads a schema file of this file's types from the disk (written by a save, before a restart). */
-const readSchemaAttributes = async (folder: string) =>
-  (await fse.readJSON(schemaFile(folder))).attributes as Record<string, Record<string, unknown>>;
+const readSchemaAttributes = (folder: string) => readSchemaFile(folder).attributes;
 
 describe('Content Type Builder - retarget a relation under its own name', () => {
   beforeAll(async () => {
-    await boot();
+    ctx = await setupApp({
+      name: 'ctb-relation-retarget',
+      scaffold(app) {
+        ignoreSchemaFileChanges(app);
+        scaffoldServerScript(app, path.join(__dirname, 'server/relation-retarget.js'));
+      },
+      seed: {
+        adminUsers: [SUPER_ADMIN],
+        apiTokens: [{ name: 'full-access', type: 'full-access' }],
+      },
+    });
+    rq = await createAdminRq(ctx.server);
+    contentAPI = asRq(
+      createContentAPIClient(ctx.server, { token: ctx.seeded.apiTokens[0].accessKey })
+    );
   });
 
   afterEach(async () => {
     await resetTypes();
   });
 
-  afterAll(async () => {
-    await strapi.destroy();
-    await builder.cleanup();
-  });
+  afterAll(stopAllServers);
 
   test('moves Book.shelf to Bookcase and keeps a valid pair after the restart', async () => {
     await createTypes();
 
     // A link that exists before the retarget
-    const shelf = await strapi.documents(SHELF_UID).create({ data: { name: 'Shelf 1' } });
-    const linkedBook = await strapi.documents(BOOK_UID).create({
+    const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
+      data: { name: 'Shelf 1' },
+    });
+    const linkedBook = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
       data: { title: 'Linked book', shelf: shelf.documentId },
     });
 
@@ -260,50 +283,52 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     expect(res.statusCode).toBe(200);
 
     // Boot runs the database check that every inverse side has an owner pointing back
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
       type: 'relation',
       relation: 'manyToOne',
       target: BOOKCASE_UID,
       inversedBy: 'books',
     });
-    expect(attributesOf(BOOKCASE_UID).books).toMatchObject({
+    expect((await attributesOf(BOOKCASE_UID)).books).toMatchObject({
       type: 'relation',
       relation: 'oneToMany',
       target: BOOK_UID,
       mappedBy: 'shelf',
     });
-    expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
+    expect(await attributesOf(SHELF_UID)).not.toHaveProperty('books');
 
     // The link to the old target does not point to a bookcase
-    const bookcase = await strapi.documents(BOOKCASE_UID).create({ data: { name: 'Bookcase 1' } });
-    const unlinked = await strapi.documents(BOOK_UID).findOne({
+    const bookcase = await documents<Doc>(ctx.server, BOOKCASE_UID, 'create', {
+      data: { name: 'Bookcase 1' },
+    });
+    const unlinked = await documents<Doc | null>(ctx.server, BOOK_UID, 'findOne', {
       documentId: linkedBook.documentId,
       populate: ['shelf'],
     });
     expect(unlinked?.shelf).toBeNull();
 
     // The relation stores and reads back from both sides, for a new and for the old book
-    const newBook = await strapi.documents(BOOK_UID).create({
+    const newBook = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
       data: { title: 'New book', shelf: bookcase.documentId },
     });
-    await strapi.documents(BOOK_UID).update({
+    await documents(ctx.server, BOOK_UID, 'update', {
       documentId: linkedBook.documentId,
       data: { shelf: bookcase.documentId },
     });
 
-    const bookcaseWithBooks = await strapi.documents(BOOKCASE_UID).findOne({
+    const bookcaseWithBooks = await documents<Doc>(ctx.server, BOOKCASE_UID, 'findOne', {
       documentId: bookcase.documentId,
       populate: ['books'],
     });
-    const newBookWithShelf = await strapi.documents(BOOK_UID).findOne({
+    const newBookWithShelf = await documents<Doc | null>(ctx.server, BOOK_UID, 'findOne', {
       documentId: newBook.documentId,
       populate: ['shelf'],
     });
 
     expect(
-      (bookcaseWithBooks?.books as Array<{ documentId: string }>)
+      (bookcaseWithBooks.books as Array<{ documentId: Data.DocumentID }>)
         .map((book) => book.documentId)
         .sort()
     ).toEqual([linkedBook.documentId, newBook.documentId].sort());
@@ -324,27 +349,29 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       });
       expect(res.statusCode).toBe(201);
 
-      await restart();
+      await waitForSave();
 
-      expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+      expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
         relation: kind,
         target: SHELF_UID,
         inversedBy: 'books',
       });
-      expect(attributesOf(SHELF_UID).books).toMatchObject({
+      expect((await attributesOf(SHELF_UID)).books).toMatchObject({
         relation: kind,
         target: BOOK_UID,
         mappedBy: 'shelf',
       });
 
-      const shelf = await strapi.documents(SHELF_UID).create({ data: { name: 'Shelf 1' } });
-      const book = await strapi.documents(BOOK_UID).create({
+      const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
+        data: { name: 'Shelf 1' },
+      });
+      const book = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
         data: {
           title: 'Book 1',
           shelf: kind === 'oneToOne' ? shelf.documentId : [shelf.documentId],
         },
       });
-      const shelfWithBooks = await strapi.documents(SHELF_UID).findOne({
+      const shelfWithBooks = await documents<Doc | null>(ctx.server, SHELF_UID, 'findOne', {
         documentId: shelf.documentId,
         populate: ['books'],
       });
@@ -369,13 +396,13 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
       relation: 'manyToMany',
       inversedBy: 'books',
     });
-    expect(attributesOf(SHELF_UID).books).toMatchObject({
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({
       relation: 'manyToMany',
       mappedBy: 'shelf',
     });
@@ -385,10 +412,9 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     await createTypes();
 
     // Shelf.books is not visible: the GET response of the route does not have it
-    const shelfSchema = await fse.readJSON(schemaFile('rt-shelf'));
+    const shelfSchema = readSchemaFile('rt-shelf');
     shelfSchema.attributes.books.visible = false;
-    await fse.writeJSON(schemaFile('rt-shelf'), shelfSchema, { spaces: 2 });
-    await restart();
+    await restart(() => writeSchemaFile('rt-shelf', shelfSchema));
 
     const res = await putFromGet(SHELF_UID, (schema) => {
       expect(schema.attributes).not.toHaveProperty('books');
@@ -398,10 +424,13 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(201);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({ target: SHELF_UID, inversedBy: 'books' });
-    expect(attributesOf(SHELF_UID).books).toMatchObject({
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
+      target: SHELF_UID,
+      inversedBy: 'books',
+    });
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({
       target: BOOK_UID,
       mappedBy: 'shelf',
       visible: false,
@@ -433,7 +462,7 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
     await expectInverseSideRetargeted(oldLinkTable, shelfId);
   });
@@ -453,7 +482,7 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
     await expectInverseSideRetargeted(oldLinkTable, shelfId);
   });
@@ -462,29 +491,29 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     await createTypes();
 
     // Shelf.books is a one-way relation to Book: not the other side of Book.shelf
-    const shelfSchemaPath = schemaFile('rt-shelf');
-    const shelfSchema = await fse.readJSON(shelfSchemaPath);
+    const shelfSchema = readSchemaFile('rt-shelf');
     shelfSchema.attributes.books = { type: 'relation', relation: 'oneToMany', target: BOOK_UID };
-    await fse.writeJSON(shelfSchemaPath, shelfSchema, { spaces: 2 });
-    await restart();
+    await restart(() => writeSchemaFile('rt-shelf', shelfSchema));
 
-    const book = await strapi.documents(BOOK_UID).create({ data: { title: 'Book 1' } });
-    const shelf = await strapi.documents(SHELF_UID).create({
+    const book = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
+      data: { title: 'Book 1' },
+    });
+    const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
       data: { name: 'Shelf 1', books: [book.documentId] },
     });
 
     const res = await updateSchema({ contentTypes: [bookOnlyRetarget()], components: [] });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID).books).toEqual({
+    expect((await attributesOf(SHELF_UID)).books).toEqual({
       type: 'relation',
       relation: 'oneToMany',
       target: BOOK_UID,
     });
 
-    const shelfWithBooks = await strapi.documents(SHELF_UID).findOne({
+    const shelfWithBooks = await documents<Doc | null>(ctx.server, SHELF_UID, 'findOne', {
       documentId: shelf.documentId,
       populate: ['books'],
     });
@@ -505,19 +534,21 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID).books).toMatchObject({
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({
       type: 'relation',
       relation: 'oneToMany',
       target: BOOK_UID,
       mappedBy: 'mainShelf',
       private: true,
     });
-    expect(attributesOf(BOOKCASE_UID).books).toMatchObject({ mappedBy: 'shelf' });
+    expect((await attributesOf(BOOKCASE_UID)).books).toMatchObject({ mappedBy: 'shelf' });
 
-    const shelf = await strapi.documents(SHELF_UID).create({ data: { name: 'Shelf 1' } });
-    await strapi.documents(BOOK_UID).create({
+    const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
+      data: { name: 'Shelf 1' },
+    });
+    await documents(ctx.server, BOOK_UID, 'create', {
       data: { title: 'Book 1', mainShelf: shelf.documentId },
     });
 
@@ -539,11 +570,11 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(201);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
-    expect(attributesOf(SHELF_UID).tomes).toMatchObject({ mappedBy: 'shelf' });
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({ inversedBy: 'tomes' });
+    expect(await attributesOf(SHELF_UID)).not.toHaveProperty('books');
+    expect((await attributesOf(SHELF_UID)).tomes).toMatchObject({ mappedBy: 'shelf' });
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({ inversedBy: 'tomes' });
   });
 
   test('changes the owner to a oneToMany through the single-type route', async () => {
@@ -555,15 +586,15 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(201);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
       relation: 'oneToMany',
       target: SHELF_UID,
       mappedBy: 'books',
     });
-    expect(attributesOf(BOOK_UID).shelf).not.toHaveProperty('inversedBy');
-    expect(attributesOf(SHELF_UID).books).toMatchObject({
+    expect((await attributesOf(BOOK_UID)).shelf).not.toHaveProperty('inversedBy');
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({
       relation: 'manyToOne',
       target: BOOK_UID,
       inversedBy: 'shelf',
@@ -580,14 +611,14 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(201);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
       relation: 'manyToOne',
       target: SHELF_UID,
     });
-    expect(attributesOf(BOOK_UID).shelf).not.toHaveProperty('inversedBy');
-    expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
+    expect((await attributesOf(BOOK_UID)).shelf).not.toHaveProperty('inversedBy');
+    expect(await attributesOf(SHELF_UID)).not.toHaveProperty('books');
   });
 
   test('rejects a save of Shelf alone that moves one side of a self relation and keeps the other side', async () => {
@@ -606,8 +637,8 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       components: [],
     });
     expect(selfPair.statusCode).toBe(200);
-    await restart();
-    const shelfFile = await fse.readJSON(schemaFile('rt-shelf'));
+    await waitForSave();
+    const shelfFile = readSchemaFile('rt-shelf');
 
     // parent moves to Book, and children stays as it was
     const res = await updateSchema({
@@ -623,15 +654,15 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(400);
     expect(res.body.error).toContain('parent is not a relation that points back to children');
-    expect(await fse.readJSON(schemaFile('rt-shelf'))).toEqual(shelfFile);
+    expect(readSchemaFile('rt-shelf')).toEqual(shelfFile);
 
     await restart();
 
-    expect(attributesOf(SHELF_UID).parent).toMatchObject({
+    expect((await attributesOf(SHELF_UID)).parent).toMatchObject({
       target: SHELF_UID,
       inversedBy: 'children',
     });
-    expect(attributesOf(SHELF_UID).children).toMatchObject({
+    expect((await attributesOf(SHELF_UID)).children).toMatchObject({
       target: SHELF_UID,
       mappedBy: 'parent',
     });
@@ -641,7 +672,7 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     await createTypes();
 
     // Book.mainShelf, not configurable, is the owner of Shelf.books
-    const bookSchema = await fse.readJSON(schemaFile('rt-book'));
+    const bookSchema = readSchemaFile('rt-book');
     bookSchema.attributes.mainShelf = {
       type: 'relation',
       relation: 'manyToOne',
@@ -649,29 +680,30 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       inversedBy: 'books',
       configurable: false,
     };
-    await fse.writeJSON(schemaFile('rt-book'), bookSchema, { spaces: 2 });
-    const shelfSchema = await fse.readJSON(schemaFile('rt-shelf'));
+    const shelfSchema = readSchemaFile('rt-shelf');
     shelfSchema.attributes.books.mappedBy = 'mainShelf';
-    await fse.writeJSON(schemaFile('rt-shelf'), shelfSchema, { spaces: 2 });
-    await restart();
+    await restart(() => {
+      writeSchemaFile('rt-book', bookSchema);
+      writeSchemaFile('rt-shelf', shelfSchema);
+    });
 
     const res = await putBookFromGet((schema) => {
       schema.attributes.shelf.target = BOOKCASE_UID;
     });
     expect(res.statusCode).toBe(201);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID).books).toMatchObject({ mappedBy: 'mainShelf' });
-    expect(attributesOf(BOOK_UID).mainShelf).toMatchObject({
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({ mappedBy: 'mainShelf' });
+    expect((await attributesOf(BOOK_UID)).mainShelf).toMatchObject({
       target: SHELF_UID,
       inversedBy: 'books',
     });
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
       target: BOOKCASE_UID,
       inversedBy: 'books',
     });
-    expect(attributesOf(BOOKCASE_UID).books).toMatchObject({ mappedBy: 'shelf' });
+    expect((await attributesOf(BOOKCASE_UID)).books).toMatchObject({ mappedBy: 'shelf' });
   });
   test('retargets in a save with only Book, and removes the inverse side on the old target', async () => {
     await createTypes();
@@ -679,14 +711,14 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     const res = await updateSchema({ contentTypes: [bookOnlyRetarget()], components: [] });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+    expect(await attributesOf(SHELF_UID)).not.toHaveProperty('books');
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
       target: BOOKCASE_UID,
       inversedBy: 'books',
     });
-    expect(attributesOf(BOOKCASE_UID).books).toMatchObject({ mappedBy: 'shelf' });
+    expect((await attributesOf(BOOKCASE_UID)).books).toMatchObject({ mappedBy: 'shelf' });
   });
 
   test('retargets with Bookcase before Book and no Shelf in the save', async () => {
@@ -704,27 +736,28 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+    expect(await attributesOf(SHELF_UID)).not.toHaveProperty('books');
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
       target: BOOKCASE_UID,
       inversedBy: 'books',
     });
-    expect(attributesOf(BOOKCASE_UID).books).toMatchObject({ mappedBy: 'shelf' });
+    expect((await attributesOf(BOOKCASE_UID)).books).toMatchObject({ mappedBy: 'shelf' });
   });
 
   test('keeps a one-way relation that an owner names when a save of Book does not change it', async () => {
     await createTypes();
 
     // Book.shelf names Shelf.books, which is a one-way relation to Book
-    const shelfSchema = await fse.readJSON(schemaFile('rt-shelf'));
+    const shelfSchema = readSchemaFile('rt-shelf');
     shelfSchema.attributes.books = { type: 'relation', relation: 'oneToMany', target: BOOK_UID };
-    await fse.writeJSON(schemaFile('rt-shelf'), shelfSchema, { spaces: 2 });
-    await restart();
+    await restart(() => writeSchemaFile('rt-shelf', shelfSchema));
 
-    const book = await strapi.documents(BOOK_UID).create({ data: { title: 'Book 1' } });
-    const shelf = await strapi.documents(SHELF_UID).create({
+    const book = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
+      data: { title: 'Book 1' },
+    });
+    const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
       data: { name: 'Shelf 1', books: [book.documentId] },
     });
 
@@ -741,14 +774,14 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID).books).toEqual({
+    expect((await attributesOf(SHELF_UID)).books).toEqual({
       type: 'relation',
       relation: 'oneToMany',
       target: BOOK_UID,
     });
-    const shelfWithBooks = await strapi.documents(SHELF_UID).findOne({
+    const shelfWithBooks = await documents<Doc | null>(ctx.server, SHELF_UID, 'findOne', {
       documentId: shelf.documentId,
       populate: ['books'],
     });
@@ -757,7 +790,9 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
   test('rejects a new relation whose counterpart name is a scalar attribute of the target', async () => {
     await createTypes();
-    const bookcase = await strapi.documents(BOOKCASE_UID).create({ data: { name: 'Bookcase 1' } });
+    const bookcase = await documents<Doc>(ctx.server, BOOKCASE_UID, 'create', {
+      data: { name: 'Bookcase 1' },
+    });
 
     const res = await updateSchema({
       contentTypes: [
@@ -773,9 +808,9 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
     await restart();
 
-    expect(attributesOf(BOOK_UID)).not.toHaveProperty('bookcase');
-    expect(attributesOf(BOOKCASE_UID).name).toEqual({ type: 'string' });
-    const stored = await strapi.documents(BOOKCASE_UID).findOne({
+    expect(await attributesOf(BOOK_UID)).not.toHaveProperty('bookcase');
+    expect((await attributesOf(BOOKCASE_UID)).name).toEqual({ type: 'string' });
+    const stored = await documents<Doc | null>(ctx.server, BOOKCASE_UID, 'findOne', {
       documentId: bookcase.documentId,
     });
     expect(stored?.name).toBe('Bookcase 1');
@@ -795,10 +830,12 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       components: [],
     });
     expect(created.statusCode).toBe(200);
-    await restart();
+    await waitForSave();
 
-    const book = await strapi.documents(BOOK_UID).create({ data: { title: 'Book 1' } });
-    const bookcase = await strapi.documents(BOOKCASE_UID).create({
+    const book = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
+      data: { title: 'Book 1' },
+    });
+    const bookcase = await documents<Doc>(ctx.server, BOOKCASE_UID, 'create', {
       data: { name: 'Bookcase 1', items: [book.documentId] },
     });
 
@@ -816,12 +853,12 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
     await restart();
 
-    expect(attributesOf(BOOKCASE_UID).items).toEqual({
+    expect((await attributesOf(BOOKCASE_UID)).items).toEqual({
       type: 'relation',
       relation: 'oneToMany',
       target: BOOK_UID,
     });
-    const bookcaseWithItems = await strapi.documents(BOOKCASE_UID).findOne({
+    const bookcaseWithItems = await documents<Doc | null>(ctx.server, BOOKCASE_UID, 'findOne', {
       documentId: bookcase.documentId,
       populate: ['items'],
     });
@@ -841,10 +878,10 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
-    expect(attributesOf(SHELF_UID).tomes).toMatchObject({
+    expect(await attributesOf(SHELF_UID)).not.toHaveProperty('books');
+    expect((await attributesOf(SHELF_UID)).tomes).toMatchObject({
       type: 'relation',
       relation: 'oneToMany',
       target: BOOK_UID,
@@ -852,7 +889,7 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       private: true,
       required: true,
     });
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({ inversedBy: 'tomes' });
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({ inversedBy: 'tomes' });
   });
   test.each(permutations(['rt-book', 'rt-bookcase', 'rt-shelf']))(
     'retargets Book.shelf as the admin form sends it, with the types in the order %s, %s, %s',
@@ -877,14 +914,14 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      await waitForSave();
 
-      expect(attributesOf(SHELF_UID)).not.toHaveProperty('books');
-      expect(attributesOf(BOOK_UID).shelf).toMatchObject({
+      expect(await attributesOf(SHELF_UID)).not.toHaveProperty('books');
+      expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
         target: BOOKCASE_UID,
         inversedBy: 'books',
       });
-      expect(attributesOf(BOOKCASE_UID).books).toMatchObject({
+      expect((await attributesOf(BOOKCASE_UID)).books).toMatchObject({
         target: BOOK_UID,
         mappedBy: 'shelf',
       });
@@ -897,13 +934,14 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       await createTypes();
 
       // Book.shelf is a one-way relation to Shelf
-      const bookSchema = await fse.readJSON(schemaFile('rt-book'));
+      const bookSchema = readSchemaFile('rt-book');
       delete bookSchema.attributes.shelf.inversedBy;
-      await fse.writeJSON(schemaFile('rt-book'), bookSchema, { spaces: 2 });
-      const shelfSchema = await fse.readJSON(schemaFile('rt-shelf'));
+      const shelfSchema = readSchemaFile('rt-shelf');
       delete shelfSchema.attributes.books;
-      await fse.writeJSON(schemaFile('rt-shelf'), shelfSchema, { spaces: 2 });
-      await restart();
+      await restart(() => {
+        writeSchemaFile('rt-book', bookSchema);
+        writeSchemaFile('rt-shelf', shelfSchema);
+      });
 
       const payloads: Record<string, Record<string, unknown>> = {
         'rt-book': contentType('update', 'rt-book', [
@@ -922,10 +960,10 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      await waitForSave();
 
-      expect(attributesOf(BOOK_UID).shelf).toMatchObject({ inversedBy: 'books' });
-      expect(attributesOf(SHELF_UID).books).toMatchObject({ mappedBy: 'shelf' });
+      expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({ inversedBy: 'books' });
+      expect((await attributesOf(SHELF_UID)).books).toMatchObject({ mappedBy: 'shelf' });
     }
   );
 
@@ -955,11 +993,11 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      await waitForSave();
 
-      expect(attributesOf(BOOKCASE_UID).label).toMatchObject({ type: 'string' });
-      expect(attributesOf(BOOK_UID).bookcase).toMatchObject({ inversedBy: 'name' });
-      expect(attributesOf(BOOKCASE_UID).name).toMatchObject({ mappedBy: 'bookcase' });
+      expect((await attributesOf(BOOKCASE_UID)).label).toMatchObject({ type: 'string' });
+      expect((await attributesOf(BOOK_UID)).bookcase).toMatchObject({ inversedBy: 'name' });
+      expect((await attributesOf(BOOKCASE_UID)).name).toMatchObject({ mappedBy: 'bookcase' });
     }
   );
 
@@ -977,7 +1015,7 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       components: [],
     });
     expect(added.statusCode).toBe(200);
-    await restart();
+    await waitForSave();
 
     const res = await updateSchema({
       contentTypes: [
@@ -996,15 +1034,16 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(BOOK_UID).kids).toMatchObject({ type: 'string' });
-    expect(attributesOf(BOOK_UID).parent).toMatchObject({ inversedBy: 'children' });
-    expect(attributesOf(BOOK_UID).children).toMatchObject({ mappedBy: 'parent' });
+    expect((await attributesOf(BOOK_UID)).kids).toMatchObject({ type: 'string' });
+    expect((await attributesOf(BOOK_UID)).parent).toMatchObject({ inversedBy: 'children' });
+    expect((await attributesOf(BOOK_UID)).children).toMatchObject({ mappedBy: 'parent' });
   });
 
   test('removes the old counterpart when a new relation in the stored format names it', async () => {
     await createTypes();
+    await runInServer(ctx.server, SCRIPT, 'holdReloads');
 
     // Book drops shelf and adds rack, in the stored format, with the other side of shelf
     const res = await putFromGet(BOOK_UID, (schema) => {
@@ -1019,7 +1058,7 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     expect(res.statusCode).toBe(201);
 
     // A later save of Shelf cannot rebuild a second owner from a stale Shelf.books
-    expect(await readSchemaAttributes('rt-shelf')).not.toHaveProperty('books');
+    expect(readSchemaAttributes('rt-shelf')).not.toHaveProperty('books');
 
     // The second save of the pair, in the stored format, completes it
     const completed = await putFromGet(SHELF_UID, (schema) => {
@@ -1034,14 +1073,16 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
     await restart();
 
-    expect(attributesOf(BOOK_UID)).not.toHaveProperty('shelf');
-    expect(attributesOf(BOOK_UID).rack).toMatchObject({ inversedBy: 'books' });
-    expect(attributesOf(SHELF_UID).books).toMatchObject({ mappedBy: 'rack' });
+    expect(await attributesOf(BOOK_UID)).not.toHaveProperty('shelf');
+    expect((await attributesOf(BOOK_UID)).rack).toMatchObject({ inversedBy: 'books' });
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({ mappedBy: 'rack' });
   });
 
   test('rejects a relation whose other side in the stored format is a scalar attribute', async () => {
     await createTypes();
-    const shelf = await strapi.documents(SHELF_UID).create({ data: { name: 'Shelf 1' } });
+    const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
+      data: { name: 'Shelf 1' },
+    });
 
     const res = await putFromGet(BOOK_UID, (schema) => {
       delete schema.attributes.shelf.targetAttribute;
@@ -1051,9 +1092,11 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
     await restart();
 
-    expect(attributesOf(SHELF_UID).name).toMatchObject({ type: 'string' });
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({ inversedBy: 'books' });
-    const stored = await strapi.documents(SHELF_UID).findOne({ documentId: shelf.documentId });
+    expect((await attributesOf(SHELF_UID)).name).toMatchObject({ type: 'string' });
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({ inversedBy: 'books' });
+    const stored = await documents<Doc | null>(ctx.server, SHELF_UID, 'findOne', {
+      documentId: shelf.documentId,
+    });
     expect(stored?.name).toBe('Shelf 1');
   });
 
@@ -1073,8 +1116,8 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
     await restart();
 
-    expect(strapi.contentTypes[MAGAZINE_UID as keyof typeof strapi.contentTypes]).toBeUndefined();
-    expect(attributesOf(BOOKCASE_UID).name).toMatchObject({ type: 'string' });
+    expect(await loadedContentType(MAGAZINE_UID)).toBeUndefined();
+    expect((await attributesOf(BOOKCASE_UID)).name).toMatchObject({ type: 'string' });
   });
   test('renames the owner of a self relation with the rename:field command', async () => {
     await createTypes();
@@ -1091,26 +1134,29 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       components: [],
     });
     expect(added.statusCode).toBe(200);
-    await restart();
+    await waitForSave();
 
-    const parent = await strapi.documents(BOOK_UID).create({ data: { title: 'Parent' } });
-    const child = await strapi.documents(BOOK_UID).create({
+    const parent = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
+      data: { title: 'Parent' },
+    });
+    const child = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
       data: { title: 'Child', parent: parent.documentId },
     });
 
     // The service of `strapi rename:field`
-    await strapi
-      .plugin('content-type-builder')
-      .service('schema')
-      .renameAttribute(BOOK_UID, 'parent', 'mother');
+    await runInServer(ctx.server, SCRIPT, 'renameAttribute', {
+      uid: BOOK_UID,
+      oldName: 'parent',
+      newName: 'mother',
+    });
 
     await restart();
 
-    expect(attributesOf(BOOK_UID)).not.toHaveProperty('parent');
-    expect(attributesOf(BOOK_UID).mother).toMatchObject({ inversedBy: 'children' });
-    expect(attributesOf(BOOK_UID).children).toMatchObject({ mappedBy: 'mother' });
+    expect(await attributesOf(BOOK_UID)).not.toHaveProperty('parent');
+    expect((await attributesOf(BOOK_UID)).mother).toMatchObject({ inversedBy: 'children' });
+    expect((await attributesOf(BOOK_UID)).children).toMatchObject({ mappedBy: 'mother' });
 
-    const childWithMother = await strapi.documents(BOOK_UID).findOne({
+    const childWithMother = await documents<Doc | null>(ctx.server, BOOK_UID, 'findOne', {
       documentId: child.documentId,
       populate: ['mother'],
     });
@@ -1133,10 +1179,10 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(strapi.contentTypes[SHELF_UID as keyof typeof strapi.contentTypes]).toBeUndefined();
-    expect(attributesOf(BOOK_UID)).not.toHaveProperty('shelf');
+    expect(await loadedContentType(SHELF_UID)).toBeUndefined();
+    expect(await attributesOf(BOOK_UID)).not.toHaveProperty('shelf');
   });
 
   test('rejects a rename of an inverse side whose mappedBy names another attribute, when the save keeps its owner', async () => {
@@ -1144,10 +1190,9 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
     // Shelf.books names oldShelf, which Book does not have: the database pairs it with
     // Book.shelf (inversedBy books), and the app boots
-    const shelfSchema = await fse.readJSON(schemaFile('rt-shelf'));
+    const shelfSchema = readSchemaFile('rt-shelf');
     shelfSchema.attributes.books.mappedBy = 'oldShelf';
-    await fse.writeJSON(schemaFile('rt-shelf'), shelfSchema, { spaces: 2 });
-    await restart();
+    await restart(() => writeSchemaFile('rt-shelf', shelfSchema));
 
     // Rename of Shelf.books to tomes, as the admin form sends it from that state
     const res = await updateSchema({
@@ -1171,8 +1216,8 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
 
     await restart();
 
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({ inversedBy: 'books' });
-    expect(attributesOf(SHELF_UID).books).toMatchObject({ mappedBy: 'oldShelf' });
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({ inversedBy: 'books' });
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({ mappedBy: 'oldShelf' });
   });
   test.each([
     ['the deletion first', true],
@@ -1194,11 +1239,11 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      await waitForSave();
 
-      expect(strapi.contentTypes[BOOK_UID as keyof typeof strapi.contentTypes]).toBeUndefined();
-      expect(attributesOf(BOOKCASE_UID).rack).toMatchObject({ inversedBy: 'books' });
-      expect(attributesOf(SHELF_UID).books).toMatchObject({
+      expect(await loadedContentType(BOOK_UID)).toBeUndefined();
+      expect((await attributesOf(BOOKCASE_UID)).rack).toMatchObject({ inversedBy: 'books' });
+      expect((await attributesOf(SHELF_UID)).books).toMatchObject({
         target: BOOKCASE_UID,
         mappedBy: 'rack',
       });
@@ -1208,16 +1253,19 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     await createTypes();
 
     // Book.shelf is a one-way manyToMany to Shelf, with one link
-    const bookSchema = await fse.readJSON(schemaFile('rt-book'));
+    const bookSchema = readSchemaFile('rt-book');
     bookSchema.attributes.shelf = { type: 'relation', relation: 'manyToMany', target: SHELF_UID };
-    await fse.writeJSON(schemaFile('rt-book'), bookSchema, { spaces: 2 });
-    const shelfSchema = await fse.readJSON(schemaFile('rt-shelf'));
+    const shelfSchema = readSchemaFile('rt-shelf');
     delete shelfSchema.attributes.books;
-    await fse.writeJSON(schemaFile('rt-shelf'), shelfSchema, { spaces: 2 });
-    await restart();
+    await restart(() => {
+      writeSchemaFile('rt-book', bookSchema);
+      writeSchemaFile('rt-shelf', shelfSchema);
+    });
 
-    const shelf = await strapi.documents(SHELF_UID).create({ data: { name: 'Shelf 1' } });
-    const book = await strapi.documents(BOOK_UID).create({
+    const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
+      data: { name: 'Shelf 1' },
+    });
+    const book = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
       data: { title: 'Book 1', shelf: [shelf.documentId] },
     });
 
@@ -1237,17 +1285,17 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
     // Book.shelf, which held the links, stays the owner
-    expect(attributesOf(BOOK_UID).shelf).toMatchObject({ inversedBy: 'books' });
-    expect(attributesOf(SHELF_UID).books).toMatchObject({ mappedBy: 'shelf' });
+    expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({ inversedBy: 'books' });
+    expect((await attributesOf(SHELF_UID)).books).toMatchObject({ mappedBy: 'shelf' });
 
-    const bookWithShelf = await strapi.documents(BOOK_UID).findOne({
+    const bookWithShelf = await documents<Doc | null>(ctx.server, BOOK_UID, 'findOne', {
       documentId: book.documentId,
       populate: ['shelf'],
     });
-    const shelfWithBooks = await strapi.documents(SHELF_UID).findOne({
+    const shelfWithBooks = await documents<Doc | null>(ctx.server, SHELF_UID, 'findOne', {
       documentId: shelf.documentId,
       populate: ['books'],
     });
@@ -1258,17 +1306,18 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     await createTypes();
 
     // Shelf.alias is a one-way manyToMany to Bookcase, with one link
-    const shelfSchema = await fse.readJSON(schemaFile('rt-shelf'));
+    const shelfSchema = readSchemaFile('rt-shelf');
     shelfSchema.attributes.alias = {
       type: 'relation',
       relation: 'manyToMany',
       target: BOOKCASE_UID,
     };
-    await fse.writeJSON(schemaFile('rt-shelf'), shelfSchema, { spaces: 2 });
-    await restart();
+    await restart(() => writeSchemaFile('rt-shelf', shelfSchema));
 
-    const bookcase = await strapi.documents(BOOKCASE_UID).create({ data: { name: 'Bookcase 1' } });
-    const shelf = await strapi.documents(SHELF_UID).create({
+    const bookcase = await documents<Doc>(ctx.server, BOOKCASE_UID, 'create', {
+      data: { name: 'Bookcase 1' },
+    });
+    const shelf = await documents<Doc>(ctx.server, SHELF_UID, 'create', {
       data: { name: 'Shelf 1', alias: [bookcase.documentId] },
     });
 
@@ -1286,15 +1335,18 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    expect(attributesOf(BOOK_UID).rack).toMatchObject({ inversedBy: 'alias' });
-    expect(attributesOf(SHELF_UID).alias).toMatchObject({ target: BOOK_UID, mappedBy: 'rack' });
+    expect((await attributesOf(BOOK_UID)).rack).toMatchObject({ inversedBy: 'alias' });
+    expect((await attributesOf(SHELF_UID)).alias).toMatchObject({
+      target: BOOK_UID,
+      mappedBy: 'rack',
+    });
 
-    const book = await strapi.documents(BOOK_UID).create({
+    const book = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
       data: { title: 'Book 1', rack: [shelf.documentId] },
     });
-    const shelfWithAlias = await strapi.documents(SHELF_UID).findOne({
+    const shelfWithAlias = await documents<Doc | null>(ctx.server, SHELF_UID, 'findOne', {
       documentId: shelf.documentId,
       populate: ['alias'],
     });
@@ -1319,9 +1371,9 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await waitForSave();
 
-    const { books, mates } = attributesOf(SHELF_UID);
+    const { books, mates } = await attributesOf(SHELF_UID);
     expect([books.inversedBy, mates.inversedBy].filter((name) => name !== undefined)).toHaveLength(
       1
     );
