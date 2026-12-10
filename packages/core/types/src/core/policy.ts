@@ -14,6 +14,11 @@ import type { Strapi } from '.';
 export type PolicyContext = Omit<ExtendableContext, 'is'> & {
   type: string;
   state?: DefaultState;
+  /**
+   * Raw route path params from the router (unvalidated strings; a key may be missing), set before
+   * route policies run. Absent when the caller is not a Koa route (e.g. GraphQL).
+   */
+  params?: Record<string, string | undefined>;
   is(name: string): boolean;
 };
 
