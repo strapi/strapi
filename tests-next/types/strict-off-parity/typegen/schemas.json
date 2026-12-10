@@ -1,0 +1,2264 @@
+{
+  "contentTypes": {
+    "admin::api-token": {
+      "collectionName": "strapi_api_tokens",
+      "info": {
+        "name": "Api Token",
+        "singularName": "api-token",
+        "pluralName": "api-tokens",
+        "displayName": "Api Token",
+        "description": ""
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": true,
+          "unique": true
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": false,
+          "default": ""
+        },
+        "kind": {
+          "type": "enumeration",
+          "enum": ["content-api", "admin"],
+          "configurable": false,
+          "required": true,
+          "default": "content-api"
+        },
+        "type": {
+          "type": "enumeration",
+          "enum": ["read-only", "full-access", "custom"],
+          "configurable": false,
+          "required": false,
+          "default": "read-only"
+        },
+        "accessKey": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": true,
+          "searchable": false
+        },
+        "encryptedKey": {
+          "type": "text",
+          "minLength": 1,
+          "configurable": false,
+          "required": false,
+          "searchable": false
+        },
+        "lastUsedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "required": false
+        },
+        "permissions": {
+          "type": "relation",
+          "target": "admin::api-token-permission",
+          "relation": "oneToMany",
+          "mappedBy": "token",
+          "configurable": false,
+          "required": false
+        },
+        "adminPermissions": {
+          "type": "relation",
+          "target": "admin::permission",
+          "relation": "oneToMany",
+          "mappedBy": "apiToken",
+          "configurable": false,
+          "required": false
+        },
+        "adminUserOwner": {
+          "type": "relation",
+          "target": "admin::user",
+          "relation": "manyToOne",
+          "inversedBy": "apiTokens",
+          "configurable": false,
+          "required": false
+        },
+        "expiresAt": {
+          "type": "datetime",
+          "configurable": false,
+          "required": false
+        },
+        "lifespan": {
+          "type": "biginteger",
+          "configurable": false,
+          "required": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::api-token",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_api_tokens"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminApiToken",
+      "uid": "admin::api-token",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "api-token"
+    },
+    "admin::api-token-permission": {
+      "collectionName": "strapi_api_token_permissions",
+      "info": {
+        "name": "API Token Permission",
+        "description": "",
+        "singularName": "api-token-permission",
+        "pluralName": "api-token-permissions",
+        "displayName": "API Token Permission"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": true
+        },
+        "token": {
+          "configurable": false,
+          "type": "relation",
+          "relation": "manyToOne",
+          "inversedBy": "permissions",
+          "target": "admin::api-token"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::api-token-permission",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_api_token_permissions"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminApiTokenPermission",
+      "uid": "admin::api-token-permission",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "api-token-permission"
+    },
+    "admin::audit-log": {
+      "kind": "collectionType",
+      "collectionName": "strapi_audit_logs",
+      "info": {
+        "singularName": "audit-log",
+        "pluralName": "audit-logs",
+        "displayName": "Audit Log"
+      },
+      "options": {
+        "timestamps": false,
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "action": {
+          "type": "string",
+          "required": true
+        },
+        "date": {
+          "type": "datetime",
+          "required": true
+        },
+        "user": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user"
+        },
+        "payload": {
+          "type": "json"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::audit-log",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_audit_logs"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminAuditLog",
+      "uid": "admin::audit-log",
+      "modelType": "contentType",
+      "modelName": "audit-log"
+    },
+    "admin::permission": {
+      "collectionName": "admin_permissions",
+      "info": {
+        "name": "Permission",
+        "description": "",
+        "singularName": "permission",
+        "pluralName": "permissions",
+        "displayName": "Permission"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": true
+        },
+        "actionParameters": {
+          "type": "json",
+          "configurable": false,
+          "required": false,
+          "default": {}
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": false
+        },
+        "properties": {
+          "type": "json",
+          "configurable": false,
+          "required": false,
+          "default": {}
+        },
+        "conditions": {
+          "type": "json",
+          "configurable": false,
+          "required": false,
+          "default": []
+        },
+        "role": {
+          "configurable": false,
+          "type": "relation",
+          "relation": "manyToOne",
+          "inversedBy": "permissions",
+          "target": "admin::role",
+          "required": false
+        },
+        "apiToken": {
+          "configurable": false,
+          "type": "relation",
+          "relation": "manyToOne",
+          "inversedBy": "adminPermissions",
+          "target": "admin::api-token",
+          "required": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::permission",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "admin_permissions"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminPermission",
+      "uid": "admin::permission",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "permission"
+    },
+    "admin::role": {
+      "collectionName": "admin_roles",
+      "info": {
+        "name": "Role",
+        "description": "",
+        "singularName": "role",
+        "pluralName": "roles",
+        "displayName": "Role"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "unique": true,
+          "configurable": false,
+          "required": true
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "unique": true,
+          "configurable": false,
+          "required": true
+        },
+        "description": {
+          "type": "string",
+          "configurable": false
+        },
+        "users": {
+          "configurable": false,
+          "type": "relation",
+          "relation": "manyToMany",
+          "mappedBy": "roles",
+          "target": "admin::user"
+        },
+        "permissions": {
+          "configurable": false,
+          "type": "relation",
+          "relation": "oneToMany",
+          "mappedBy": "role",
+          "target": "admin::permission"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::role",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "admin_roles"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminRole",
+      "uid": "admin::role",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "role"
+    },
+    "admin::session": {
+      "collectionName": "strapi_sessions",
+      "info": {
+        "name": "Session",
+        "description": "Session Manager storage",
+        "singularName": "session",
+        "pluralName": "sessions",
+        "displayName": "Session"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        },
+        "i18n": {
+          "localized": false
+        }
+      },
+      "attributes": {
+        "userId": {
+          "type": "string",
+          "required": true,
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "sessionId": {
+          "type": "string",
+          "unique": true,
+          "required": true,
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "childId": {
+          "type": "string",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "deviceId": {
+          "type": "string",
+          "required": true,
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "origin": {
+          "type": "string",
+          "required": true,
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "expiresAt": {
+          "type": "datetime",
+          "required": true,
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "absoluteExpiresAt": {
+          "type": "datetime",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "status": {
+          "type": "string",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "type": {
+          "type": "string",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "metadata": {
+          "type": "json",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::session",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_sessions"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminSession",
+      "uid": "admin::session",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "session"
+    },
+    "admin::transfer-token": {
+      "collectionName": "strapi_transfer_tokens",
+      "info": {
+        "name": "Transfer Token",
+        "singularName": "transfer-token",
+        "pluralName": "transfer-tokens",
+        "displayName": "Transfer Token",
+        "description": ""
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": true,
+          "unique": true
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": false,
+          "default": ""
+        },
+        "accessKey": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": true
+        },
+        "lastUsedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "required": false
+        },
+        "permissions": {
+          "type": "relation",
+          "target": "admin::transfer-token-permission",
+          "relation": "oneToMany",
+          "mappedBy": "token",
+          "configurable": false,
+          "required": false
+        },
+        "expiresAt": {
+          "type": "datetime",
+          "configurable": false,
+          "required": false
+        },
+        "lifespan": {
+          "type": "biginteger",
+          "configurable": false,
+          "required": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::transfer-token",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_transfer_tokens"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminTransferToken",
+      "uid": "admin::transfer-token",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "transfer-token"
+    },
+    "admin::transfer-token-permission": {
+      "collectionName": "strapi_transfer_token_permissions",
+      "info": {
+        "name": "Transfer Token Permission",
+        "description": "",
+        "singularName": "transfer-token-permission",
+        "pluralName": "transfer-token-permissions",
+        "displayName": "Transfer Token Permission"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "configurable": false,
+          "required": true
+        },
+        "token": {
+          "configurable": false,
+          "type": "relation",
+          "relation": "manyToOne",
+          "inversedBy": "permissions",
+          "target": "admin::transfer-token"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::transfer-token-permission",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_transfer_token_permissions"
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminTransferTokenPermission",
+      "uid": "admin::transfer-token-permission",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "transfer-token-permission"
+    },
+    "admin::user": {
+      "collectionName": "admin_users",
+      "info": {
+        "name": "User",
+        "description": "",
+        "singularName": "user",
+        "pluralName": "users",
+        "displayName": "User"
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "firstname": {
+          "type": "string",
+          "unique": false,
+          "minLength": 1,
+          "configurable": false,
+          "required": false
+        },
+        "lastname": {
+          "type": "string",
+          "unique": false,
+          "minLength": 1,
+          "configurable": false,
+          "required": false
+        },
+        "username": {
+          "type": "string",
+          "unique": false,
+          "configurable": false,
+          "required": false
+        },
+        "email": {
+          "type": "email",
+          "minLength": 6,
+          "configurable": false,
+          "required": true,
+          "unique": true,
+          "private": true
+        },
+        "password": {
+          "type": "password",
+          "minLength": 6,
+          "configurable": false,
+          "required": false,
+          "private": true,
+          "searchable": false
+        },
+        "resetPasswordToken": {
+          "type": "string",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "resetPasswordTokenExpiresAt": {
+          "type": "datetime",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "registrationToken": {
+          "type": "string",
+          "configurable": false,
+          "private": true,
+          "searchable": false
+        },
+        "isActive": {
+          "type": "boolean",
+          "default": false,
+          "configurable": false,
+          "private": true
+        },
+        "roles": {
+          "configurable": false,
+          "private": true,
+          "type": "relation",
+          "relation": "manyToMany",
+          "inversedBy": "users",
+          "target": "admin::role",
+          "collectionName": "strapi_users_roles"
+        },
+        "apiTokens": {
+          "configurable": false,
+          "private": true,
+          "type": "relation",
+          "relation": "oneToMany",
+          "mappedBy": "adminUserOwner",
+          "target": "admin::api-token"
+        },
+        "blocked": {
+          "type": "boolean",
+          "default": false,
+          "configurable": false,
+          "private": true
+        },
+        "preferedLanguage": {
+          "type": "string",
+          "configurable": false,
+          "required": false,
+          "searchable": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "admin::user",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "admin_users"
+          }
+        }
+      },
+      "config": {
+        "attributes": {
+          "resetPasswordToken": {
+            "hidden": true
+          },
+          "registrationToken": {
+            "hidden": true
+          }
+        }
+      },
+      "plugin": "admin",
+      "globalId": "AdminUser",
+      "uid": "admin::user",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "user",
+      "options": {
+        "draftAndPublish": false
+      }
+    },
+    "api::article.article": {
+      "kind": "collectionType",
+      "collectionName": "articles",
+      "info": {
+        "singularName": "article",
+        "pluralName": "articles",
+        "displayName": "Article"
+      },
+      "options": {
+        "draftAndPublish": true
+      },
+      "attributes": {
+        "title": {
+          "type": "string",
+          "required": true
+        },
+        "slug": {
+          "type": "uid",
+          "targetField": "title"
+        },
+        "body": {
+          "type": "blocks"
+        },
+        "views": {
+          "type": "integer",
+          "default": 0
+        },
+        "category": {
+          "type": "enumeration",
+          "enum": ["news", "guide"]
+        },
+        "cover": {
+          "type": "media",
+          "multiple": false,
+          "allowedTypes": ["images"]
+        },
+        "seo": {
+          "type": "component",
+          "repeatable": false,
+          "component": "shared.seo"
+        },
+        "author": {
+          "type": "relation",
+          "relation": "manyToOne",
+          "target": "api::author.author",
+          "inversedBy": "articles"
+        },
+        "teaser": {
+          "type": "text",
+          "required": true,
+          "conditions": {
+            "visible": {
+              "==": [
+                {
+                  "var": "category"
+                },
+                "guide"
+              ]
+            }
+          }
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "api::article.article",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "articles"
+          }
+        }
+      },
+      "apiName": "article",
+      "globalId": "Article",
+      "uid": "api::article.article",
+      "modelType": "contentType",
+      "modelName": "article"
+    },
+    "api::author.author": {
+      "kind": "collectionType",
+      "collectionName": "authors",
+      "info": {
+        "singularName": "author",
+        "pluralName": "authors",
+        "displayName": "Author"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "required": true
+        },
+        "email": {
+          "type": "email"
+        },
+        "articles": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "api::article.article",
+          "mappedBy": "author"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "api::author.author",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "authors"
+          }
+        }
+      },
+      "apiName": "author",
+      "globalId": "Author",
+      "uid": "api::author.author",
+      "modelType": "contentType",
+      "modelName": "author"
+    },
+    "plugin::content-releases.release": {
+      "collectionName": "strapi_releases",
+      "info": {
+        "singularName": "release",
+        "pluralName": "releases",
+        "displayName": "Release"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "required": true
+        },
+        "releasedAt": {
+          "type": "datetime"
+        },
+        "scheduledAt": {
+          "type": "datetime"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "status": {
+          "type": "enumeration",
+          "enum": ["ready", "blocked", "failed", "done", "partial", "empty"],
+          "required": true
+        },
+        "releaseCondition": {
+          "type": "enumeration",
+          "enum": ["all_or_nothing", "allow_partial"],
+          "default": "all_or_nothing",
+          "required": true
+        },
+        "totalPublishedEntries": {
+          "type": "integer"
+        },
+        "totalUnpublishedEntries": {
+          "type": "integer"
+        },
+        "totalSkippedEntries": {
+          "type": "integer"
+        },
+        "failureReason": {
+          "type": "enumeration",
+          "enum": ["missed_schedule", "failed_before_upgrade"]
+        },
+        "actions": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::content-releases.release-action",
+          "mappedBy": "release"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::content-releases.release",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_releases"
+          }
+        }
+      },
+      "plugin": "content-releases",
+      "globalId": "ContentReleasesRelease",
+      "uid": "plugin::content-releases.release",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "release"
+    },
+    "plugin::content-releases.release-action": {
+      "collectionName": "strapi_release_actions",
+      "info": {
+        "singularName": "release-action",
+        "pluralName": "release-actions",
+        "displayName": "Release Action"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "type": {
+          "type": "enumeration",
+          "enum": ["publish", "unpublish"],
+          "required": true
+        },
+        "contentType": {
+          "type": "string",
+          "required": true
+        },
+        "entryDocumentId": {
+          "type": "string"
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "release": {
+          "type": "relation",
+          "relation": "manyToOne",
+          "target": "plugin::content-releases.release",
+          "inversedBy": "actions"
+        },
+        "isEntryValid": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "type": "enumeration",
+          "enum": [
+            "published",
+            "unpublished",
+            "skipped_invalid",
+            "skipped_not_approved",
+            "skipped_error",
+            "skipped_held",
+            "skipped_missed"
+          ]
+        },
+        "reason": {
+          "type": "json"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::content-releases.release-action",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_release_actions"
+          }
+        }
+      },
+      "plugin": "content-releases",
+      "globalId": "ContentReleasesReleaseAction",
+      "uid": "plugin::content-releases.release-action",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "release-action"
+    },
+    "plugin::i18n.locale": {
+      "info": {
+        "singularName": "locale",
+        "pluralName": "locales",
+        "collectionName": "locales",
+        "displayName": "Locale",
+        "description": ""
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "min": 1,
+          "max": 50,
+          "configurable": false
+        },
+        "code": {
+          "type": "string",
+          "unique": true,
+          "configurable": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::i18n.locale",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "i18n_locale"
+          }
+        }
+      },
+      "plugin": "i18n",
+      "collectionName": "i18n_locale",
+      "globalId": "I18NLocale",
+      "uid": "plugin::i18n.locale",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "locale"
+    },
+    "plugin::review-workflows.workflow": {
+      "collectionName": "strapi_workflows",
+      "info": {
+        "name": "Workflow",
+        "description": "",
+        "singularName": "workflow",
+        "pluralName": "workflows",
+        "displayName": "Workflow"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "unique": true
+        },
+        "stages": {
+          "type": "relation",
+          "target": "plugin::review-workflows.workflow-stage",
+          "relation": "oneToMany",
+          "mappedBy": "workflow"
+        },
+        "stageRequiredToPublish": {
+          "type": "relation",
+          "target": "plugin::review-workflows.workflow-stage",
+          "relation": "oneToOne",
+          "required": false
+        },
+        "contentTypes": {
+          "type": "json",
+          "required": true,
+          "default": "[]"
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::review-workflows.workflow",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_workflows"
+          }
+        }
+      },
+      "plugin": "review-workflows",
+      "globalId": "ReviewWorkflowsWorkflow",
+      "uid": "plugin::review-workflows.workflow",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "workflow"
+    },
+    "plugin::review-workflows.workflow-stage": {
+      "collectionName": "strapi_workflows_stages",
+      "info": {
+        "name": "Workflow Stage",
+        "description": "",
+        "singularName": "workflow-stage",
+        "pluralName": "workflow-stages",
+        "displayName": "Stages"
+      },
+      "options": {
+        "version": "1.1.0",
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "configurable": false
+        },
+        "color": {
+          "type": "string",
+          "configurable": false,
+          "default": "#4945FF"
+        },
+        "workflow": {
+          "type": "relation",
+          "target": "plugin::review-workflows.workflow",
+          "relation": "manyToOne",
+          "inversedBy": "stages",
+          "configurable": false
+        },
+        "permissions": {
+          "type": "relation",
+          "target": "admin::permission",
+          "relation": "manyToMany",
+          "configurable": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::review-workflows.workflow-stage",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "strapi_workflows_stages"
+          }
+        }
+      },
+      "plugin": "review-workflows",
+      "globalId": "ReviewWorkflowsWorkflowStage",
+      "uid": "plugin::review-workflows.workflow-stage",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "workflow-stage"
+    },
+    "plugin::upload.file": {
+      "collectionName": "files",
+      "info": {
+        "singularName": "file",
+        "pluralName": "files",
+        "displayName": "File",
+        "description": ""
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "configurable": false,
+          "required": true
+        },
+        "alternativeText": {
+          "type": "text",
+          "configurable": false
+        },
+        "caption": {
+          "type": "text",
+          "configurable": false
+        },
+        "focalPoint": {
+          "type": "json",
+          "configurable": false
+        },
+        "width": {
+          "type": "integer",
+          "configurable": false
+        },
+        "height": {
+          "type": "integer",
+          "configurable": false
+        },
+        "formats": {
+          "type": "json",
+          "configurable": false
+        },
+        "hash": {
+          "type": "string",
+          "configurable": false,
+          "required": true
+        },
+        "ext": {
+          "type": "string",
+          "configurable": false
+        },
+        "mime": {
+          "type": "string",
+          "configurable": false,
+          "required": true
+        },
+        "size": {
+          "type": "decimal",
+          "configurable": false,
+          "required": true
+        },
+        "url": {
+          "type": "text",
+          "configurable": false,
+          "required": true
+        },
+        "previewUrl": {
+          "type": "text",
+          "configurable": false
+        },
+        "provider": {
+          "type": "string",
+          "configurable": false,
+          "required": true
+        },
+        "provider_metadata": {
+          "type": "json",
+          "configurable": false
+        },
+        "related": {
+          "type": "relation",
+          "relation": "morphToMany",
+          "configurable": false
+        },
+        "folder": {
+          "type": "relation",
+          "relation": "manyToOne",
+          "target": "plugin::upload.folder",
+          "inversedBy": "files",
+          "private": true
+        },
+        "folderPath": {
+          "type": "string",
+          "minLength": 1,
+          "required": true,
+          "private": true,
+          "searchable": false
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::upload.file",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "files"
+          }
+        }
+      },
+      "indexes": [
+        {
+          "name": "upload_files_folder_path_index",
+          "columns": ["folder_path"],
+          "type": null
+        },
+        {
+          "name": "upload_files_created_at_index",
+          "columns": ["created_at"],
+          "type": null
+        },
+        {
+          "name": "upload_files_updated_at_index",
+          "columns": ["updated_at"],
+          "type": null
+        },
+        {
+          "name": "upload_files_name_index",
+          "columns": ["name"],
+          "type": null
+        },
+        {
+          "name": "upload_files_size_index",
+          "columns": ["size"],
+          "type": null
+        },
+        {
+          "name": "upload_files_ext_index",
+          "columns": ["ext"],
+          "type": null
+        }
+      ],
+      "plugin": "upload",
+      "globalId": "UploadFile",
+      "uid": "plugin::upload.file",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "file"
+    },
+    "plugin::upload.folder": {
+      "collectionName": "upload_folders",
+      "info": {
+        "singularName": "folder",
+        "pluralName": "folders",
+        "displayName": "Folder"
+      },
+      "options": {
+        "draftAndPublish": false
+      },
+      "pluginOptions": {
+        "content-manager": {
+          "visible": false
+        },
+        "content-type-builder": {
+          "visible": false
+        }
+      },
+      "attributes": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "required": true
+        },
+        "pathId": {
+          "type": "integer",
+          "unique": true,
+          "required": true
+        },
+        "parent": {
+          "type": "relation",
+          "relation": "manyToOne",
+          "target": "plugin::upload.folder",
+          "inversedBy": "children"
+        },
+        "children": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::upload.folder",
+          "mappedBy": "parent"
+        },
+        "files": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::upload.file",
+          "mappedBy": "folder"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "required": true
+        },
+        "createdAt": {
+          "type": "datetime"
+        },
+        "updatedAt": {
+          "type": "datetime"
+        },
+        "publishedAt": {
+          "type": "datetime",
+          "configurable": false,
+          "writable": true,
+          "visible": true
+        },
+        "createdBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "updatedBy": {
+          "type": "relation",
+          "relation": "oneToOne",
+          "target": "admin::user",
+          "configurable": false,
+          "writable": false,
+          "visible": false,
+          "useJoinTable": false,
+          "private": true
+        },
+        "locale": {
+          "writable": true,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "type": "string"
+        },
+        "localizations": {
+          "type": "relation",
+          "relation": "oneToMany",
+          "target": "plugin::upload.folder",
+          "writable": false,
+          "private": true,
+          "configurable": false,
+          "visible": false,
+          "unstable_virtual": true,
+          "joinColumn": {
+            "name": "document_id",
+            "referencedColumn": "document_id",
+            "referencedTable": "upload_folders"
+          }
+        }
+      },
+      "indexes": [
+        {
+          "name": "upload_folders_path_id_index",
+          "columns": ["path_id"],
+          "type": "unique"
+        },
+        {
+          "name": "upload_folders_path_index",
+          "columns": ["path"],
+          "type": "unique"
+        }
+      ],
+      "plugin": "upload",
+      "globalId": "UploadFolder",
+      "uid": "plugin::upload.folder",
+      "modelType": "contentType",
+      "kind": "collectionType",
+      "modelName": "folder"
+    }
+  },
+  "components": {
+    "shared.seo": {
+      "collectionName": "components_shared_seos",
+      "info": {
+        "displayName": "seo"
+      },
+      "attributes": {
+        "metaTitle": {
+          "type": "string",
+          "required": true
+        },
+        "metaDescription": {
+          "type": "text"
+        }
+      },
+      "__filename__": "seo.json",
+      "uid": "shared.seo",
+      "category": "shared",
+      "modelType": "component",
+      "modelName": "seo",
+      "globalId": "ComponentSharedSeo"
+    }
+  }
+}
