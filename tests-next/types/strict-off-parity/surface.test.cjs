@@ -17,6 +17,9 @@ const {
   rewrite,
   sameText,
   surfaceOf,
+  trimDefaults,
+  unwrap,
+  wrap,
 } = require('./surface.cjs');
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'strict-off-surface-test-')));
@@ -36,6 +39,35 @@ describe('rewrite', () => {
     assert.equal(rewrite('Config<A, Base<A>, Base<A>>', 'type', { generics }), 'Config<A>');
     assert.equal(rewrite('Config<A, B, B>', 'type', { generics }), 'Config<A, B>');
     assert.equal(rewrite('Config<A, B, C>', 'type', { generics }), 'Config<A, B, C>');
+  });
+});
+
+describe('wrap', () => {
+  test('parenthesizes a type that is not a single reference', () => {
+    assert.equal(wrap('A<X> | B<Y>'), '(A<X> | B<Y>)');
+    assert.equal(wrap('A<X> & B'), '(A<X> & B)');
+    assert.equal(wrap('keyof A'), '(keyof A)');
+    assert.equal(wrap('(a: A) => B<C>'), '((a: A) => B<C>)');
+  });
+
+  test('keeps a reference, an array, a keyword and a literal as they are', () => {
+    assert.equal(wrap('Core.Config<A | B, C>'), 'Core.Config<A | B, C>');
+    assert.equal(wrap('A<X>[]'), 'A<X>[]');
+    assert.equal(wrap('string'), 'string');
+    assert.equal(wrap("'a'"), "'a'");
+  });
+
+  test('unwrap removes only the parentheses around the whole type', () => {
+    assert.equal(unwrap('(A<X> | B<Y>)'), 'A<X> | B<Y>');
+    assert.equal(unwrap('(A) | (B)'), '(A) | (B)');
+  });
+
+  test('a union argument keeps its meaning in a substituted default', () => {
+    // `U` defaults to `keyof T`: with `T` bound to a union, the default reads `keyof (A | B)`.
+    const parameters = [{ name: 'T' }, { name: 'U', default: 'keyof T' }];
+
+    assert.deepEqual(trimDefaults(['A | B', 'keyof (A | B)'], parameters), ['A | B']);
+    assert.deepEqual(trimDefaults(['A | B', 'keyof A | B'], parameters), ['A | B', 'keyof A | B']);
   });
 });
 
