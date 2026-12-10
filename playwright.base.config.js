@@ -124,8 +124,7 @@ const createConfig = ({ port, testDir, appDir, reportFileName, domain }) => {
       // Only record trace when retrying a test to optimize test performance
       trace: {
         mode: process.env.CI ? 'on-first-retry' : 'retain-on-failure',
-        // Without snapshots, a trace holds no network responses and no DOM. The
-        // enterprise-plugins job turns them off, so its public traces cannot hold plugin code.
+        // Without snapshots, a trace holds no network responses and no DOM.
         snapshots: getEnvBool(process.env.PLAYWRIGHT_TRACE_SNAPSHOTS, true),
       },
       video: getEnvBool(process.env.PLAYWRIGHT_VIDEO, false)

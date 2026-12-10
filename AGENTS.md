@@ -16,7 +16,7 @@ packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-c
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
-tests/               # Integration and E2E test infrastructure
+tests/               # Legacy test infrastructure: API integration (tests/api), migration, unit-test helpers; its E2E suite has no tests left
 tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
                      #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
                      #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
@@ -171,18 +171,20 @@ TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 
 ### E2E tests (Playwright)
 
-E2E tests live in `tests/e2e/tests/` organized by domain (e.g. `admin`, `content-manager`, `i18n`).
+E2E tests live in `tests-next/ui/tests/`, one folder per domain (`*.ui-test.ts`). Run `yarn build` first. CI runs them in the `tests_next_ui` job. See [tests-next/ui/README.md](tests-next/ui/README.md) for the rest.
 
 ```bash
-yarn playwright install chromium webkit          # one-time browser install
-yarn test:e2e --setup --concurrency=1            # run all domains sequentially
-yarn test:e2e --domains content-manager admin    # run specific domains only
-yarn test:e2e --concurrency=3                    # run 3 domains in parallel
+yarn playwright install chromium webkit                                   # once per Playwright version
+yarn nx run @strapi/tests-e2e:test                                        # all tests, Chromium
+yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/app        # one folder
+TESTS_WEBKIT=true yarn nx run @strapi/tests-e2e:test -- --project=webkit  # WebKit
+STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # EE: @ee and @smoke tests
 ```
 
 ### EE toggles
 
-- `RUN_EE=true` — enables Enterprise features in E2E tests
+- `STRAPI_TEST_EDITION=ee` with `STRAPI_LICENSE`: runs the `tests-next` suites as Enterprise
+- `RUN_EE=true`: CI input of the legacy API jobs (`.github/actions/run-api-tests`)
 
 ### Pre-PR checklist
 
@@ -192,7 +194,7 @@ All tests must pass before merging. Run at minimum:
 yarn test:unit && yarn test:front && yarn test:ts && yarn lint && yarn prettier:check
 ```
 
-E2E (`yarn test:e2e`) is required per CONTRIBUTING.md but slow — CI enforces it on every PR.
+E2E (`yarn nx run @strapi/tests-e2e:test`) is slow; CI runs it (`tests_next_ui`) on every PR that changes packages, tests or CI files.
 
 **When to add or update tests:** Always for bug fixes (reproduce the bug first). For features, add tests when they cover meaningful behaviour — not just to hit coverage numbers. When changing existing behaviour, update the affected tests to match.
 
