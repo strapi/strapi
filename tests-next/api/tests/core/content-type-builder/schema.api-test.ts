@@ -1,9 +1,11 @@
 /**
  * Integration test for the content-type-builder schema management apis
  */
+import path from 'node:path';
+
 import type { UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { stopAllServers } from '@strapi/tests-shared';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
 import { setupApp, type TestApp } from '../../helpers';
 import type { Rq } from '../content-manager/utils/rq';
@@ -14,7 +16,13 @@ let rq: Rq;
 
 describe('Content Type Builder - Schema', () => {
   beforeAll(async () => {
-    ctx = await setupApp({ name: 'ctb-schema', scaffold: ignoreSchemaFileChanges });
+    ctx = await setupApp({
+      name: 'ctb-schema',
+      scaffold(app) {
+        ignoreSchemaFileChanges(app);
+        scaffoldServerScript(app, path.join(__dirname, 'server/reload.js'));
+      },
+    });
     rq = await createAdminRq(ctx.server);
   });
 
@@ -702,8 +710,6 @@ describe('Content Type Builder - Schema', () => {
     });
 
     test('Cannot update schema while already updating', async () => {
-      const previousBootId = await bootId(ctx.server);
-
       const reqBody = {
         method: 'POST' as const,
         url: '/content-type-builder/update-schema',
@@ -734,6 +740,9 @@ describe('Content Type Builder - Schema', () => {
         },
       };
 
+      // A restart after the first save would close the socket of the second request
+      await runInServer(ctx.server, 'reload', 'skipNextReload');
+
       // Either request may acquire the lock first; the invariant is one success and one conflict.
       const [resA, resB] = await Promise.all([rq(reqBody), rq(reqBody)]);
       const responses = [resA, resB];
@@ -748,7 +757,8 @@ describe('Content Type Builder - Schema', () => {
         },
       });
 
-      rq = await waitForRestart(ctx.server, previousBootId);
+      await ctx.server.restart();
+      rq = await createAdminRq(ctx.server);
     });
   });
 });

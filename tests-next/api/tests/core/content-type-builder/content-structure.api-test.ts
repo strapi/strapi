@@ -114,6 +114,7 @@ describe('Content Type Builder - Content Structure (folders)', () => {
         ignoreSchemaFileChanges(app);
         scaffoldContentType(app, widget);
         scaffoldServerScript(app, path.join(__dirname, 'server/content-structure.js'));
+        scaffoldServerScript(app, path.join(__dirname, 'server/reload.js'));
       },
     });
     rq = await createAdminRq(ctx.server);
@@ -166,7 +167,7 @@ describe('Content Type Builder - Content Structure (folders)', () => {
     });
 
     test('a folder-only save proceeds like a schema save', async () => {
-      await runInServer(ctx.server, 'content-structure', 'skipNextReload');
+      await runInServer(ctx.server, 'reload', 'skipNextReload');
 
       const res = await folderSave(
         structureWith([{ id: 'grp_only', name: 'Only Folders', parent: null, children: [] }])
@@ -204,8 +205,6 @@ describe('Content Type Builder - Content Structure (folders)', () => {
 
   describe('concurrency', () => {
     test('returns 409 when a folder save is already in progress', async () => {
-      const previousBootId = await bootId(ctx.server);
-
       const body = {
         method: 'POST' as const,
         url: '/content-type-builder/update-schema',
@@ -220,6 +219,9 @@ describe('Content Type Builder - Content Structure (folders)', () => {
         },
       };
 
+      // A restart after the first save would close the socket of the second request
+      await runInServer(ctx.server, 'reload', 'skipNextReload');
+
       const [resA, resB] = await Promise.all([rq(body), rq(body)]);
 
       expect([resA.statusCode, resB.statusCode].sort()).toEqual([200, 409]);
@@ -228,8 +230,6 @@ describe('Content Type Builder - Content Structure (folders)', () => {
       expect(conflict?.body).toMatchObject({
         error: { name: 'ConflictError', message: 'Schema update is already in progress.' },
       });
-
-      rq = await waitForRestart(ctx.server, previousBootId);
     });
   });
 
