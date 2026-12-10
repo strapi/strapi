@@ -66,8 +66,8 @@ export const validateZodSchemaAsync =
     } catch (error) {
       // A refinement that throws a `ZodError`, as `validateZodSchema` converts it.
       if (error instanceof z.ZodError) {
-        const { message, errors } = formatZodErrors(error);
-        throw toError(message, { errors });
+        const { message, details } = formatCappedZodErrors(error);
+        throw toError(message, details);
       }
 
       if (error instanceof RangeError && error.message.includes('call stack')) {
@@ -82,23 +82,15 @@ export const validateZodSchemaAsync =
     }
 
     if (result.success === false) {
-      const { message, errors } = formatZodErrors(result.error);
-
-      if (errors.length > MAX_REPORTED_ISSUES) {
-        throw toError(message, {
-          errors: errors.slice(0, MAX_REPORTED_ISSUES),
-          total: errors.length,
-        });
-      }
-
-      throw toError(message, { errors });
+      const { message, details } = formatCappedZodErrors(result.error);
+      throw toError(message, details);
     }
 
     return result.data;
   };
 
-const formatZodErrors = (zodError: z.ZodError) => ({
-  errors: zodError.issues.map((issue) => {
+const formatZodErrors = (zodError: z.ZodError, limit = zodError.issues.length) => ({
+  errors: zodError.issues.slice(0, limit).map((issue) => {
     return {
       path: issue.path.map(String),
       message: issue.message,
@@ -108,6 +100,17 @@ const formatZodErrors = (zodError: z.ZodError) => ({
   }),
   message: zodError.issues[0]?.message ?? 'Validation error',
 });
+
+/**
+ * The details of a `validateZodSchemaAsync` error: the first `MAX_REPORTED_ISSUES` issues, sliced
+ * before they are formatted, and their total when there are more.
+ */
+const formatCappedZodErrors = (zodError: z.ZodError) => {
+  const { message, errors } = formatZodErrors(zodError, MAX_REPORTED_ISSUES);
+  const total = zodError.issues.length;
+
+  return { message, details: total > MAX_REPORTED_ISSUES ? { errors, total } : { errors } };
+};
 
 type FormErrors = Record<string, string>;
 

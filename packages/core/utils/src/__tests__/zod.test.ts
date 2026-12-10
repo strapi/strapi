@@ -111,3 +111,23 @@ describe('validateZodSchemaAsync and a ZodError thrown by a refinement', () => {
     expect(asyncError.details).toEqual(syncError.details);
   });
 });
+
+describe('validateZodSchemaAsync and many issues from a throwing refinement', () => {
+  test('reports the first 100 issues and the total, as for a failed parse', async () => {
+    const schema = z.object({
+      items: z.unknown().refine((value) => {
+        z.array(z.number()).parse(value);
+
+        return true;
+      }),
+    });
+
+    const error = await validateZodSchemaAsync(schema)({
+      items: Array.from({ length: 1000 }, () => 'x'),
+    }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error.details.errors).toHaveLength(100);
+    expect(error.details.total).toBe(1000);
+  });
+});
