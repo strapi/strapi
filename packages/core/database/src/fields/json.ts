@@ -6,14 +6,6 @@ export default class JSONField extends Field {
       return null;
     }
 
-    // Text that reads back as null (`'null'`, which the admin JSON editor sends when you type
-    // `null`) is stored as SQL NULL. Stored as text, `$null` / `$notNull` filters would count it as
-    // a value while every read returns null, so RBAC `$exists` would answer differently for a
-    // list and for a single document.
-    if (typeof value === 'string' && this.fromDB(value) === null) {
-      return null;
-    }
-
     if (typeof value === 'object') {
       return JSON.stringify(value);
     }

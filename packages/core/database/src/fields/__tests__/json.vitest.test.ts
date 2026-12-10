@@ -16,15 +16,6 @@ describe('JSONField', () => {
     ])('converts %p appropriately', (input, expected) => {
       expect(field.toDB(input)).toBe(expected);
     });
-
-    // Reads return null for these, so storing them as text would hide them from `$null` filters.
-    it.each(['null', ' null ', JSON.stringify('null')])(
-      'stores %p, which reads back as null, as SQL NULL',
-      (input) => {
-        expect(field.fromDB(input)).toBeNull();
-        expect(field.toDB(input)).toBeNull();
-      }
-    );
   });
 
   describe('fromDB', () => {
