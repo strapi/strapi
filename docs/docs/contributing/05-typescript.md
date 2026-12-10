@@ -833,6 +833,10 @@ declare global {
   router, `satisfies Core.RouteInputFor<Controllers, 'plugin::documentation'>[]` for an array of
   routes. A string handler must name an action of a contract, and policies and middlewares are
   checked as described in [Policy and middleware contracts](#policy-and-middleware-contracts).
+  The router's `type` follows the namespace, with and without strict types, as Strapi sets it
+  when it registers the router (`register-routes.ts`): an API router (`'api::<name>'`) takes no
+  `type`, because Strapi always registers it as `content-api`; a plugin router (`'plugin::<name>'`)
+  is `admin` unless it declares `type: 'content-api'`; without a namespace, `type` is optional.
 - Keep the published route type. `satisfies` on an unannotated literal keeps its literal types,
   which changes the emitted declaration. Annotate the variable with the widened type that develop
   infers, then add `satisfies`.

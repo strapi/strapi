@@ -31,7 +31,6 @@ app.policies['api::article.has-role'] satisfies Core.Policy<{ roles: string[] }>
 type Controllers = { article: { find: Core.ControllerHandler } };
 
 ({
-  type: 'content-api',
   routes: [
     {
       method: 'GET',

@@ -35,7 +35,6 @@ app.middlewares['global::timer'] satisfies Core.MiddlewareFactory<undefined>;
 type Controllers = { article: { find: Core.ControllerHandler } };
 
 ({
-  type: 'content-api',
   routes: [
     {
       method: 'GET',

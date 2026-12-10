@@ -120,3 +120,32 @@ for (const middleware of loaded.config?.middlewares ?? []) {
     void middleware({} as never, async () => undefined);
   }
 }
+
+// `Core.RouterInputFor`: its `type` follows the namespace, with and without strict types.
+type WidgetControllers = { widget: { agenda: Core.ControllerHandler } };
+const agenda = [{ method: 'GET', path: '/widgets/agenda', handler: 'widget.agenda' }] as const;
+// An API router takes no `type`: Strapi always registers it as `content-api`.
+({ routes: [...agenda] }) satisfies Core.RouterInputFor<WidgetControllers, 'api::widget'>;
+({
+  // @ts-expect-error An API router is always `content-api`: Strapi overwrites its `type`.
+  type: 'admin',
+  routes: [...agenda],
+}) satisfies Core.RouterInputFor<WidgetControllers, 'api::widget'>;
+({
+  // @ts-expect-error Even `content-api`: the router takes no `type`.
+  type: 'content-api',
+  routes: [...agenda],
+}) satisfies Core.RouterInputFor<WidgetControllers, 'api::widget'>;
+// A plugin router is `admin` unless it declares `content-api`.
+({ routes: [...agenda] }) satisfies Core.RouterInputFor<WidgetControllers, 'plugin::widget'>;
+({
+  type: 'content-api',
+  routes: [...agenda],
+}) satisfies Core.RouterInputFor<WidgetControllers, 'plugin::widget'>;
+({
+  // @ts-expect-error `type` is a router type.
+  type: 'public',
+  routes: [...agenda],
+}) satisfies Core.RouterInputFor<WidgetControllers, 'plugin::widget'>;
+// Without a namespace, `type` is optional.
+({ routes: [...agenda] }) satisfies Core.RouterInputFor<WidgetControllers>;
