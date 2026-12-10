@@ -823,6 +823,7 @@ describe('User controller | plugin list filters', () => {
       admin: {
         services: {
           user: { findPage, sanitizeUser: vi.fn() },
+          mfa: { isEnabled: () => false },
           permission: {
             createPermissionsManager: () => ({
               validateQuery,
