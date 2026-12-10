@@ -516,8 +516,7 @@ export const FilterBadges = ({ listFilters, compact = false }: FilterBadgesProps
           <Typography variant="pi" textColor="neutral600">
             {formatMessage({
               id: getTranslationKey('list.filters.usage.rich-text-note'),
-              defaultMessage:
-                "Rich text isn't checked yet, so assets used only in rich text count as unused.",
+              defaultMessage: 'Assets placed inside formatted text aren’t detected yet.',
             })}
           </Typography>
         </Flex>

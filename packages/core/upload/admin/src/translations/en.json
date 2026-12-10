@@ -233,7 +233,7 @@
   "list.filters.select-date-range": "Select date range",
   "list.filters.usage.used": "Used",
   "list.filters.usage.unused": "Unused",
-  "list.filters.usage.rich-text-note": "Rich text isn't checked yet, so assets used only in rich text count as unused.",
+  "list.filters.usage.rich-text-note": "Assets placed inside formatted text aren’t detected yet.",
   "list.filters.condition.is": "is",
   "list.filters.condition.is-not": "is not",
   "list.filters.condition.is-exactly": "is exactly",

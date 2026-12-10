@@ -14,8 +14,7 @@ jest.mock('../../../hooks/useTracking', () => ({
   useTracking: () => ({ trackUsage: mockTrackUsage }),
 }));
 
-const RICH_TEXT_NOTE =
-  "Rich text isn't checked yet, so assets used only in rich text count as unused.";
+const RICH_TEXT_NOTE = 'Assets placed inside formatted text aren’t detected yet.';
 
 const makeListFilters = (filters: ListFilter[]): ListFilters => ({
   filters,

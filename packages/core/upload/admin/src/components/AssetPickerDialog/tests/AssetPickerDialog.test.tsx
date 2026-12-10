@@ -288,9 +288,7 @@ describe('AssetPickerDialog', () => {
       );
       expect(screen.getByTestId('filter-badge')).toHaveTextContent('Usage statusisUnused');
       expect(
-        screen.getByText(
-          "Rich text isn't checked yet, so assets used only in rich text count as unused."
-        )
+        screen.getByText('Assets placed inside formatted text aren’t detected yet.')
       ).toBeInTheDocument();
       await waitFor(() => expect(screen.queryByText('Blog content')).not.toBeInTheDocument());
       expect(screen.getByTestId('location')).toHaveTextContent(ENTRY_URL);
