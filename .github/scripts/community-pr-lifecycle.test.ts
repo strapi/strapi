@@ -5,6 +5,7 @@ import {
   CATCH_UP_GRACE_MS,
   CATCH_UP_WINDOW_MS,
   WAITING_ON_AUTHOR_COMMENT,
+  findMissedWaitingOnAuthor,
   missedWaitingOnAuthor,
   processLifecycle,
 } from './community-pr-lifecycle.ts';
@@ -94,7 +95,7 @@ describe('missedWaitingOnAuthor', () => {
   });
 });
 
-describe('processLifecycle', () => {
+describe('processLifecycle and findMissedWaitingOnAuthor', () => {
   const DAY = 24 * HOUR;
 
   interface FakePR {
@@ -102,12 +103,15 @@ describe('processLifecycle', () => {
     labels: string[];
     labeledAt: Record<string, number>;
     comments?: Comment[];
+    /** Makes every comment posted on the PR fail, like a 5xx of the GitHub API. */
+    failComments?: boolean;
   }
 
-  /** Runs processLifecycle over fake PRs and records the calls that change them. */
-  const run = async (prs: FakePR[], env: Record<string, string> = {}) => {
+  /** Builds fake actions/github-script arguments over fake PRs, recording the calls that change them. */
+  const fake = (prs: FakePR[]) => {
     const calls: string[] = [];
     const infos: string[] = [];
+    const failures: string[] = [];
     const byNumber = new Map(prs.map((pr) => [pr.number, pr]));
     const github = {
       rest: {
@@ -124,10 +128,14 @@ describe('processLifecycle', () => {
             })),
           }),
           listComments: async () => [],
-          createComment: async ({ issue_number, body }: any) =>
+          createComment: async ({ issue_number, body }: any) => {
+            if (byNumber.get(issue_number)!.failComments) {
+              throw Object.assign(new Error('Server Error'), { status: 502 });
+            }
             calls.push(
               `comment #${issue_number}: ${body.includes(WAITING_ON_AUTHOR_COMMENT) ? 'waiting' : 'other'}`
-            ),
+            );
+          },
           addLabels: async ({ issue_number, labels }: any) =>
             calls.push(`label #${issue_number}: ${labels.join()}`),
           removeLabel: async ({ issue_number, name }: any) =>
@@ -147,9 +155,19 @@ describe('processLifecycle', () => {
         );
       },
     };
-    const core = { info: (m: string) => infos.push(m), warning: () => {} };
+    const core = {
+      info: (m: string) => infos.push(m),
+      warning: () => {},
+      error: (m: string) => failures.push(m),
+      setFailed: (m: string) => failures.push(m),
+    };
     const context = { repo: { owner: 'strapi', repo: 'strapi' } };
+    return { args: { github, context, core } as any, calls, infos, failures };
+  };
 
+  /** Runs processLifecycle over fake PRs. */
+  const run = async (prs: FakePR[], env: Record<string, string> = {}) => {
+    const { args, calls, infos, failures } = fake(prs);
     const saved = { ...process.env };
     Object.assign(
       process.env,
@@ -158,11 +176,11 @@ describe('processLifecycle', () => {
     );
     delete process.env.LINEAR_API_KEY;
     try {
-      await processLifecycle({ github, context, core } as any);
+      await processLifecycle(args);
     } finally {
       process.env = saved;
     }
-    return { calls, summary: infos.at(-1) };
+    return { calls, summary: infos.at(-1), failures };
   };
 
   const now = Date.now();
@@ -172,7 +190,7 @@ describe('processLifecycle', () => {
       { number: 1, labels: ['community', 'stale'], labeledAt: { stale: now - 31 * DAY } },
     ]);
     assert.deepEqual(calls, ['comment #1: other', 'close #1']);
-    assert.match(summary!, /0 promoted to stale, 1 closed, 0/);
+    assert.match(summary!, /0 promoted to stale, 1 closed$/);
   });
 
   it('leaves a PR that has been stale for a short time', async () => {
@@ -199,19 +217,62 @@ describe('processLifecycle', () => {
       'label #2: stale',
       'comment #2: other',
     ]);
-    assert.match(summary!, /1 promoted to stale, 0 closed, 0/);
+    assert.match(summary!, /1 promoted to stale, 0 closed$/);
   });
 
-  it('catches up on a missed "waiting on author" event', async () => {
-    const { calls, summary } = await run([
+  it('leaves a recent "waiting on author" event to the catch-up', async () => {
+    const { calls } = await run([
       {
         number: 3,
         labels: ['community', 'waiting on author'],
         labeledAt: { 'waiting on author': now - 3 * HOUR },
       },
     ]);
-    assert.deepEqual(calls, ['comment #3: waiting']);
-    assert.match(summary!, /1 "waiting on author" caught up/);
+    assert.deepEqual(calls, []);
+  });
+
+  it('keeps going after a PR fails, then fails the run', async () => {
+    const { calls, failures } = await run([
+      {
+        number: 1,
+        labels: ['community', 'waiting on author'],
+        labeledAt: { 'waiting on author': now - 15 * DAY },
+        failComments: true,
+      },
+      { number: 2, labels: ['community', 'stale'], labeledAt: { stale: now - 31 * DAY } },
+    ]);
+    assert.ok(calls.includes('close #2'));
+    assert.match(failures.at(-1)!, /PR #1/);
+    assert.doesNotMatch(failures.at(-1)!, /PR #2/);
+  });
+
+  it('lists the community PRs whose "waiting on author" event was missed', async () => {
+    const { args } = fake([
+      {
+        number: 3,
+        labels: ['community', 'waiting on author'],
+        labeledAt: { 'waiting on author': now - 3 * HOUR },
+      },
+      {
+        number: 4,
+        labels: ['community', 'waiting on author'],
+        labeledAt: { 'waiting on author': now - 3 * HOUR },
+        comments: [
+          { user: { login: BOT }, body: WAITING_ON_AUTHOR_COMMENT, updated_at: at(now - 2 * HOUR) },
+        ],
+      },
+      {
+        number: 5,
+        labels: ['waiting on author'],
+        labeledAt: { 'waiting on author': now - 3 * HOUR },
+      },
+      {
+        number: 6,
+        labels: ['community', 'waiting on author'],
+        labeledAt: { 'waiting on author': now - 10 * 60_000 },
+      },
+    ]);
+    assert.deepEqual(await findMissedWaitingOnAuthor(args, now), [3]);
   });
 
   it('changes nothing in a dry run, but counts what it would change', async () => {
@@ -228,6 +289,6 @@ describe('processLifecycle', () => {
       { DRY_RUN: 'true' }
     );
     assert.deepEqual(calls, []);
-    assert.match(summary!, /1 promoted to stale, 1 closed, 0 .* \(dry run\)/);
+    assert.match(summary!, /1 promoted to stale, 1 closed \(dry run\)/);
   });
 });

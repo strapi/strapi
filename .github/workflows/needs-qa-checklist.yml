@@ -6,7 +6,10 @@ name: Needs QA Checklist
 # run name.
 # pr-event.yml misses some events: GitHub does not run it for a PR with a merge conflict, and a
 # run for a fork PR waits until a maintainer approves it. So an hourly run catches up on every PR
-# that got `needs-qa` in the last 2 days and has no checklist since.
+# that got `needs-qa` and has no checklist since. Each run of Claude is paid, so the catch-up tries
+# a PR during 3 hours only (about 3 hourly runs), not until the checklist appears.
+# The checklist job runs one at a time per PR and checks the PR again first, so a delayed run and
+# the catch-up never both generate a checklist for the same label.
 on:
   workflow_run:
     workflows: ['PR event']
@@ -56,12 +59,12 @@ jobs:
           script: |
             const { owner, repo } = context.repo;
             const marker = '<!-- ai-generated-qa-checklist -->';
-            // Events older than this are left alone, so that the catch-up does not generate
-            // checklists for every old PR at once. Events newer than the grace period are left to
-            // the `workflow_run` path.
+            // Events newer than the grace period are left to the `workflow_run` path. Events
+            // older than the window are left alone: the catch-up already tried them about 3
+            // times, and each try runs Claude.
             const now = Date.now();
-            const windowStart = now - 2 * 24 * 60 * 60 * 1000;
             const graceEnd = now - 30 * 60 * 1000;
+            const windowStart = graceEnd - 3 * 60 * 60 * 1000;
 
             const prs = await github.paginate(github.rest.pulls.list, {
               owner,
@@ -121,6 +124,11 @@ jobs:
       max-parallel: 2
       matrix:
         pr: ${{ fromJSON(needs.find-prs.outputs.prs) }}
+    # One checklist job at a time per PR: a delayed `workflow_run` run and the catch-up can pick the
+    # same PR. The second one waits, then sees the checklist of the first in the next step.
+    concurrency:
+      group: needs-qa-checklist-${{ matrix.pr }}
+      cancel-in-progress: false
 
     steps:
       - name: Checkout base branch
@@ -131,7 +139,22 @@ jobs:
           # fetches every branch and tag, which has taken up to 7.6 of the job's 10 minutes.
           fetch-depth: 1
 
+      - name: Check that the PR still needs a checklist
+        id: pending
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ matrix.pr }}
+        with:
+          script: |
+            const { pendingLabel } = await import(`${process.env.GITHUB_WORKSPACE}/.github/actions/read-pr-event/check.mjs`);
+            const pr = await pendingLabel(
+              { github, context, core },
+              { prNumber: Number(process.env.PR_NUMBER), label: 'needs-qa', marker: '<!-- ai-generated-qa-checklist -->' }
+            );
+            core.setOutput('ok', pr ? 'true' : 'false');
+
       - name: Generate QA checklist
+        if: steps.pending.outputs.ok == 'true'
         uses: anthropics/claude-code-action@fa2b2666b747000bf42767d1f332065b375e3c8f # v1.0.214
         env:
           GH_TOKEN: ${{ github.token }}

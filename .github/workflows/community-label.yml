@@ -7,8 +7,10 @@
 # Triggered automatically when a PR is labeled "community".
 # Creates a Linear ticket in the CPR team and links it back to the PR.
 # pr-event.yml misses some events: GitHub does not run it for a PR with a merge conflict, and a
-# run for a fork PR waits until a maintainer approves it. So the `catch-up` jobs run hourly: they
-# label and sync the PRs of the last 2 days that the `label` and `triage` jobs missed.
+# run for a fork PR waits until a maintainer approves it. So the `find` job also runs hourly: it
+# labels and lists the PRs of the last 2 days that were not synced.
+# The `sync` job runs one at a time per PR and checks the PR again first, so a delayed run and the
+# catch-up never both sync the same PR (sync-pr looks for a ticket, then creates one).
 
 name: Community PR — Create Linear Ticket
 
@@ -25,36 +27,50 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  label:
+  find:
     runs-on: ubuntu-latest
     if: >-
-      github.event_name == 'workflow_run'
-      && github.event.workflow_run.conclusion == 'success'
-      && startsWith(github.event.workflow_run.display_title, 'opened/')
+      github.event_name == 'schedule'
+      || (github.event.workflow_run.conclusion == 'success'
+      && (startsWith(github.event.workflow_run.display_title, 'opened/')
+      || startsWith(github.event.workflow_run.display_title, 'labeled/community (')))
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
+    outputs:
+      prs: >-
+        ${{ steps.missed.outputs.prs
+        || steps.check-label.outputs.prs
+        || (steps.labeled.outputs.ok == 'true'
+        && steps.labeled.outputs.base-ref == github.event.repository.default_branch
+        && format('[{0}]', steps.labeled.outputs.pr-number))
+        || '[]' }}
     steps:
       - name: Checkout base branch
+        if: github.event_name == 'workflow_run'
         # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: .github/actions
 
-      - name: Read the PR event
-        id: event
+      # A PR was opened: label it when its author is not part of the team.
+      - name: Read the opened event
+        id: opened
+        if: github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.display_title, 'opened/')
         uses: ./.github/actions/read-pr-event
         with:
           actions: opened
 
       - name: Check org membership and label
         id: check-label
-        if: steps.event.outputs.ok == 'true' && steps.event.outputs.base-ref == github.event.repository.default_branch
+        if: steps.opened.outputs.ok == 'true' && steps.opened.outputs.base-ref == github.event.repository.default_branch
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          PR_NUMBER: ${{ steps.event.outputs.pr-number }}
-          LOGIN: ${{ steps.event.outputs.author-login }}
-          ASSOCIATION: ${{ steps.event.outputs.author-association }}
+          PR_NUMBER: ${{ steps.opened.outputs.pr-number }}
+          LOGIN: ${{ steps.opened.outputs.author-login }}
+          ASSOCIATION: ${{ steps.opened.outputs.author-association }}
         with:
           script: |
             const { LOGIN: login, ASSOCIATION: association } = process.env;
@@ -71,73 +87,30 @@ jobs:
             });
             if (events.some((event) => event.label?.name === 'community')) {
               core.info(`Skipped — PR #${issue_number} already had the "community" label`);
-              core.setOutput('labeled', 'false');
               return;
             }
 
             // Skip bot users
             if (login && login.includes('[bot]')) {
               core.info(`Skipped — ${login} is a bot`);
-              core.setOutput('labeled', 'false');
               return;
             }
 
-            if (!['MEMBER', 'OWNER', 'FIRST_TIME_CONTRIBUTOR', 'CONTRIBUTOR'].includes(association)) {
-              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['community'] });
-              core.info(`Added "community" label — ${login} has association "${association}"`);
-              core.setOutput('labeled', 'true');
-            } else {
+            if (['MEMBER', 'OWNER', 'FIRST_TIME_CONTRIBUTOR', 'CONTRIBUTOR'].includes(association)) {
               core.info(`Skipped — ${login} is a ${association.toLowerCase()}`);
-              core.setOutput('labeled', 'false');
+              return;
             }
 
-      # GITHUB_TOKEN cannot trigger new workflow runs, so when the label job adds
-      # the community label it won't fire a separate labeled event. Run triage here
-      # immediately after auto-labeling instead.
-      - name: Sync PR to Linear
-        if: steps.check-label.outputs.labeled == 'true'
-        uses: ./.github/actions/community-pr-triage
-        with:
-          mode: sync-pr
-          pr-number: ${{ steps.event.outputs.pr-number }}
-          trigger-label: community
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          linear-api-key: ${{ secrets.LINEAR_API_KEY }}
-          linear-cpr-team-id: ${{ vars.LINEAR_CPR_TEAM_ID }}
-          linear-cms-team-id: ${{ vars.LINEAR_CMS_TEAM_ID }}
-          linear-project-id: ${{ vars.LINEAR_PROJECT_ID }}
-          linear-labels: ${{ vars.LINEAR_LABELS }}
-          linear-triage-state-id: ${{ vars.LINEAR_TRIAGE_STATE_ID }}
+            await github.rest.issues.addLabels({ owner, repo, issue_number, labels: ['community'] });
+            core.info(`Added "community" label — ${login} has association "${association}"`);
+            // GITHUB_TOKEN cannot trigger new workflow runs, so adding the label fires no
+            // `labeled` run. The `sync` job syncs the PR now instead.
+            core.setOutput('prs', JSON.stringify([issue_number]));
 
-      # Leaves a marker after every sync, so that the PR is not synced again for the same label.
-      - name: Mark the PR as synced
-        if: steps.check-label.outputs.labeled == 'true'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          PR_NUMBER: ${{ steps.event.outputs.pr-number }}
-        with:
-          script: |
-            const { markSynced } = require(`${process.env.GITHUB_WORKSPACE}/.github/actions/community-pr-triage/mark-synced.cjs`);
-            await markSynced({ github, context, core }, Number(process.env.PR_NUMBER));
-
-  triage:
-    runs-on: ubuntu-latest
-    if: >-
-      github.event_name == 'workflow_run'
-      && github.event.workflow_run.conclusion == 'success'
-      && startsWith(github.event.workflow_run.display_title, 'labeled/community (')
-    permissions:
-      contents: read
-      pull-requests: write
-    steps:
-      - name: Checkout base branch
-        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Read the PR event
-        id: event
+      # A PR got the `community` label.
+      - name: Read the labeled event
+        id: labeled
+        if: github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.display_title, 'labeled/community (')
         uses: ./.github/actions/read-pr-event
         with:
           actions: labeled
@@ -145,50 +118,16 @@ jobs:
           # The "Mark the PR as synced" step keeps this comment up to date after each sync.
           handled-marker: community triage board
 
-      - name: Sync PR to Linear
-        if: steps.event.outputs.ok == 'true' && steps.event.outputs.base-ref == github.event.repository.default_branch
-        uses: ./.github/actions/community-pr-triage
-        with:
-          mode: sync-pr
-          pr-number: ${{ steps.event.outputs.pr-number }}
-          trigger-label: community
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          linear-api-key: ${{ secrets.LINEAR_API_KEY }}
-          linear-cpr-team-id: ${{ vars.LINEAR_CPR_TEAM_ID }}
-          linear-cms-team-id: ${{ vars.LINEAR_CMS_TEAM_ID }}
-          linear-project-id: ${{ vars.LINEAR_PROJECT_ID }}
-          linear-labels: ${{ vars.LINEAR_LABELS }}
-          linear-triage-state-id: ${{ vars.LINEAR_TRIAGE_STATE_ID }}
-
-      # Leaves a marker after every sync, so that the PR is not synced again for the same label.
-      - name: Mark the PR as synced
-        if: steps.event.outputs.ok == 'true' && steps.event.outputs.base-ref == github.event.repository.default_branch
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          PR_NUMBER: ${{ steps.event.outputs.pr-number }}
-        with:
-          script: |
-            const { markSynced } = require(`${process.env.GITHUB_WORKSPACE}/.github/actions/community-pr-triage/mark-synced.cjs`);
-            await markSynced({ github, context, core }, Number(process.env.PR_NUMBER));
-
-  catch-up-find:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'schedule'
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-    outputs:
-      prs: ${{ steps.find.outputs.prs }}
-    steps:
+      # Hourly: the PRs whose event pr-event.yml missed.
       - name: Find and label community PRs that were not synced
-        id: find
+        id: missed
+        if: github.event_name == 'schedule'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { owner, repo } = context.repo;
             const { data: { default_branch: defaultBranch } } = await github.rest.repos.get({ owner, repo });
-            // The `label` job leaves these authors alone.
+            // The opened path leaves these authors alone.
             const internal = ['MEMBER', 'OWNER', 'FIRST_TIME_CONTRIBUTOR', 'CONTRIBUTOR'];
             // The "Mark the PR as synced" step keeps this comment up to date after each sync.
             const syncedComment = 'community triage board';
@@ -228,14 +167,14 @@ jobs:
               });
               let since;
               if (hasLabel) {
-                // The `triage` job missed the label.
+                // The labeled event was missed.
                 since = events
                   .filter((event) => event.event === 'labeled' && event.label?.name === 'community')
                   .map((event) => event.created_at)
                   .pop();
                 if (!since || !inWindow(since)) continue;
               } else {
-                // The `label` job missed the PR. A maintainer removed the label: leave it alone.
+                // The opened event was missed. A maintainer removed the label: leave it alone.
                 if (events.some((event) => event.label?.name === 'community')) continue;
                 if (!inWindow(createdAt)) continue;
                 since = createdAt;
@@ -266,10 +205,11 @@ jobs:
             }
             core.setOutput('prs', JSON.stringify(missed));
 
-  catch-up-sync:
-    needs: catch-up-find
-    if: needs.catch-up-find.outputs.prs != '[]'
+  sync:
+    needs: find
+    if: needs.find.outputs.prs != '[]'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
@@ -277,14 +217,36 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        pr: ${{ fromJSON(needs.catch-up-find.outputs.prs) }}
+        pr: ${{ fromJSON(needs.find.outputs.prs) }}
+    # One sync at a time per PR: a delayed `workflow_run` run and the catch-up can pick the same PR.
+    # The second one waits, then sees the triage comment of the first in the next step.
+    concurrency:
+      group: community-label-sync-${{ matrix.pr }}
+      cancel-in-progress: false
     steps:
       - name: Checkout base branch
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Check that the PR still needs a sync
+        id: pending
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ matrix.pr }}
+        with:
+          script: |
+            const { pendingLabel } = await import(`${process.env.GITHUB_WORKSPACE}/.github/actions/read-pr-event/check.mjs`);
+            const { data: { default_branch: baseRef } } = await github.rest.repos.get(context.repo);
+            const pr = await pendingLabel(
+              { github, context, core },
+              { prNumber: Number(process.env.PR_NUMBER), label: 'community', marker: 'community triage board', baseRef }
+            );
+            core.setOutput('ok', pr ? 'true' : 'false');
+
       - name: Sync PR to Linear
+        if: steps.pending.outputs.ok == 'true'
         uses: ./.github/actions/community-pr-triage
         with:
           mode: sync-pr
@@ -300,10 +262,11 @@ jobs:
 
       # Leaves a marker after every sync, so that the PR is not synced again for the same label.
       - name: Mark the PR as synced
+        if: steps.pending.outputs.ok == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           PR_NUMBER: ${{ matrix.pr }}
         with:
           script: |
-            const { markSynced } = require(`${process.env.GITHUB_WORKSPACE}/.github/actions/community-pr-triage/mark-synced.cjs`);
+            const { markSynced } = await import(`${process.env.GITHUB_WORKSPACE}/.github/actions/community-pr-triage/mark-synced.mjs`);
             await markSynced({ github, context, core }, Number(process.env.PR_NUMBER));

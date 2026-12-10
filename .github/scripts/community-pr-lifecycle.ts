@@ -199,8 +199,39 @@ export async function missedWaitingOnAuthor(
 }
 
 /**
- * Triggered when "waiting on author" label is added to a PR.
- * Syncs the Linear ticket to "Waiting on Author" and posts a comment.
+ * Runs hourly. Lists the open community PRs whose "waiting on author" event was missed, because
+ * GitHub did not run pr-event.yml for it. The `notify` job of community-pr-lifecycle.yml then
+ * handles each of them, one at a time per PR.
+ */
+export async function findMissedWaitingOnAuthor(
+  { github, context, core }: ScriptArgs,
+  now = Date.now()
+): Promise<number[]> {
+  const { owner, repo } = context.repo;
+  const prs = (await github.paginate(github.rest.pulls.list, {
+    owner,
+    repo,
+    state: 'open',
+    per_page: 100,
+  })) as PR[];
+
+  const missed: number[] = [];
+  for (const pr of prs) {
+    const labelNames = pr.labels.map((label) => label.name);
+    if (!labelNames.includes('community') || !labelNames.includes('waiting on author')) continue;
+    // One PR at a time, to stay under the GitHub rate limit.
+    const labeledAt = await getLabelAddedAt(github, owner, repo, pr.number, 'waiting on author'); // NOSONAR: sequential on purpose
+    if (!labeledAt) continue;
+    if (!(await missedWaitingOnAuthor(github, owner, repo, pr.number, labeledAt, now))) continue;
+    core.info(`PR #${pr.number}: its "waiting on author" event was missed`);
+    missed.push(pr.number);
+  }
+  return missed;
+}
+
+/**
+ * Syncs the Linear ticket to "Waiting on Author" and posts a comment, after the
+ * "waiting on author" label was added to a PR.
  *
  * Reads the PR from PR_NUMBER, PR_AUTHOR and PR_LABELS (a JSON array of names), which
  * .github/actions/read-pr-event checks against the PR.
@@ -230,7 +261,7 @@ interface LifecycleOptions {
   linear: { apiKey?: string; teamId?: string; canceledStateId?: string };
 }
 
-type LifecycleOutcome = 'closed' | 'promoted' | 'caughtUp' | null;
+type LifecycleOutcome = 'closed' | 'promoted' | null;
 
 const DAY_MS = 86_400_000;
 
@@ -305,10 +336,7 @@ async function markStale(args: ScriptArgs, pr: PR, options: LifecycleOptions): P
   });
 }
 
-/**
- * Handles a PR that is waiting on its author: moves it to "stale" when it waited long enough, or
- * catches up on its "waiting on author" event when the event was missed.
- */
+/** Moves a PR that is waiting on its author to "stale" when it waited long enough. */
 async function processWaitingOnAuthor(
   args: ScriptArgs,
   pr: PR,
@@ -325,14 +353,9 @@ async function processWaitingOnAuthor(
     `PR #${pr.number}: waiting on author for ${Math.floor(daysWaiting)}d (threshold: ${waitingOnAuthorDays}d)`
   );
 
-  if (daysWaiting >= waitingOnAuthorDays) {
-    if (!isDryRun) await markStale(args, pr, options);
-    return 'promoted';
-  }
-  if (!(await missedWaitingOnAuthor(github, owner, repo, pr.number, labeledAt, now))) return null;
-  core.info(`PR #${pr.number}: its "waiting on author" event was missed`);
-  if (!isDryRun) await notifyWaitingOnAuthor(args, pr.number, pr.user.login);
-  return 'caughtUp';
+  if (daysWaiting < waitingOnAuthorDays) return null;
+  if (!isDryRun) await markStale(args, pr, options);
+  return 'promoted';
 }
 
 /** Advances the lifecycle of one community PR. */
@@ -353,11 +376,10 @@ async function processPR(
 }
 
 /**
- * Runs on an hourly schedule. Advances the lifecycle of community PRs:
+ * Runs daily. Advances the lifecycle of community PRs:
  *   "waiting on author" (≥ WAITING_ON_AUTHOR_DAYS) → stale
  *   "stale"            (≥ STALE_DAYS)              → closed + Linear canceled
- * It also catches up on "waiting on author" events that syncWaitingOnAuthor missed because GitHub
- * did not run pr-event.yml for them.
+ * A PR that fails does not stop the others: the run fails at the end and names it.
  */
 export async function processLifecycle(args: ScriptArgs): Promise<void> {
   const { github, context, core } = args;
@@ -388,14 +410,23 @@ export async function processLifecycle(args: ScriptArgs): Promise<void> {
   );
   core.info(`Found ${communityPRs.length} open community PRs`);
 
-  const counts = { closed: 0, promoted: 0, caughtUp: 0 };
+  const counts = { closed: 0, promoted: 0 };
+  const failed: number[] = [];
   // One PR at a time, to stay under the GitHub and Linear rate limits.
   for (const pr of communityPRs) {
-    const outcome = await processPR(args, pr, options); // NOSONAR: sequential on purpose
-    if (outcome) counts[outcome]++;
+    try {
+      const outcome = await processPR(args, pr, options); // NOSONAR: sequential on purpose
+      if (outcome) counts[outcome]++;
+    } catch (error) {
+      failed.push(pr.number);
+      core.error(`PR #${pr.number}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   core.info(
-    `Done: ${counts.promoted} promoted to stale, ${counts.closed} closed, ${counts.caughtUp} "waiting on author" caught up${options.isDryRun ? ' (dry run)' : ''}`
+    `Done: ${counts.promoted} promoted to stale, ${counts.closed} closed${options.isDryRun ? ' (dry run)' : ''}`
   );
+  if (failed.length > 0) {
+    core.setFailed(`The lifecycle failed for ${failed.map((n) => `PR #${n}`).join(', ')}`);
+  }
 }
