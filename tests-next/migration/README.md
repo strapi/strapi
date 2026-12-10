@@ -4,9 +4,9 @@ End-to-end **v4 seed → workspace** checks on the monorepo migration test fixtu
 
 ## Test fixture
 
-The **Strapi app, schemas, seeds, validators, and DB tooling** live in [`examples/complex/`](../../examples/complex/README.md) (workspace name `complex`). This directory (`tests/migration/`) owns the **runner and CI wiring** only.
+The **Strapi app, schemas, seeds, validators, and DB tooling** live in [`examples/complex/`](../../examples/complex/README.md) (workspace name `complex`). This directory (`tests-next/migration/`) owns the **runner and CI wiring** only.
 
-The fixture path is historical; we may relocate it under `tests/migration/` later. Until then, CI watches both trees — see [When `migration_v5` runs](#when-migration_v5-runs) and [`.github/filters.yaml`](../../.github/filters.yaml).
+The fixture path is historical; we may relocate it under `tests-next/migration/` later. Until then, CI watches both trees — see [When `migration_v5` runs](#when-migration_v5-runs) and [`.github/filters.yaml`](../../.github/filters.yaml).
 
 ## Requirements
 
@@ -28,7 +28,7 @@ yarn test:migrations:plan --initial legacy
 yarn test:migrations --initial legacy --database sqlite --skip-build
 
 # Same as CI path (named scenario)
-yarn test:migrations --scenario tests/migration/scenarios/v4-to-head.json
+yarn test:migrations --scenario tests-next/migration/scenarios/v4-to-head.json
 ```
 
 Fixture unit tests (fast guards for spec/validators and v4 scaffold templates).
@@ -61,7 +61,7 @@ on **sqlite**, **postgres**, **mysql**, and **mariadb** (Node **20**). **`legacy
 
 Job **`migration_v5`** runs when the **`migrations`** path filter matches the PR/push diff. Exact globs are defined only in [`.github/filters.yaml`](../../.github/filters.yaml) (that file’s other groups, e.g. **`global:`**, are independent).
 
-The filter includes `packages/core/database/**`. The upgrade boots workspace database code, and this job is the only MariaDB run. A database change that does not touch `tests/migration` still runs the matrix.
+The filter includes `packages/core/database/**`. The upgrade boots workspace database code, and this job is the only MariaDB run. A database change that does not touch `tests-next/migration` still runs the matrix.
 
 ## Implementation
 

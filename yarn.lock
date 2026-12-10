@@ -11033,6 +11033,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@strapi/tests-migration@workspace:tests-next/migration":
+  version: 0.0.0-use.local
+  resolution: "@strapi/tests-migration@workspace:tests-next/migration"
+  languageName: unknown
+  linkType: soft
+
 "@strapi/tests-shared@workspace:*, @strapi/tests-shared@workspace:tests-next/shared":
   version: 0.0.0-use.local
   resolution: "@strapi/tests-shared@workspace:tests-next/shared"
