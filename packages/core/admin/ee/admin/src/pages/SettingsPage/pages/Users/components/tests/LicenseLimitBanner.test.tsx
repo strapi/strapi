@@ -138,6 +138,40 @@ describe('<LicenseLimitBanner />', () => {
     ).toBeInTheDocument();
   });
 
+  test('lets the admin close the banner at the limit', async () => {
+    mockLicense(across(10));
+
+    const { getByRole, queryByText, user } = render(<LicenseLimitBanner />);
+
+    await user.click(getByRole('button', { name: 'Close' }));
+
+    expect(
+      queryByText("You're using all the users included in your license")
+    ).not.toBeInTheDocument();
+  });
+
+  test("doesn't let the admin close the banner over the limit", () => {
+    mockLicense(across(14));
+
+    const { getByText, queryByRole } = render(<LicenseLimitBanner />);
+
+    expect(getByText("You're using more users than your license includes")).toBeInTheDocument();
+    expect(queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+  });
+
+  test('shows the banner again when the admin closed it at the limit and then goes over', async () => {
+    mockLicense(across(10));
+
+    const { getByRole, getByText, rerender, user } = render(<LicenseLimitBanner />);
+
+    await user.click(getByRole('button', { name: 'Close' }));
+
+    mockLicense(across(11));
+    rerender(<LicenseLimitBanner />);
+
+    expect(getByText("You're using more users than your license includes")).toBeInTheDocument();
+  });
+
   test('renders nothing when the license sets no limit', () => {
     mockLicense({ permittedSeats: null, ...across(40, null) });
 
