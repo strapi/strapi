@@ -18,6 +18,7 @@ jest.mock('../../../utils/data-transfer', () => {
         send: jest.fn(),
       },
       contentTypes: {},
+      get: jest.fn(() => ({ get: () => [{ uid: 'admin::mfa-factor' }] })),
     })),
     getDefaultExportName: jest.fn(() => 'default'),
     buildTransferTable: jest.fn(() => {
@@ -118,6 +119,7 @@ describe('Transfer', () => {
         send: jest.fn(),
       },
       contentTypes: {},
+      get: jest.fn(() => ({ get: () => [{ uid: 'admin::mfa-factor' }] })),
     }));
   });
 
@@ -316,6 +318,7 @@ describe('Transfer', () => {
           send: jest.fn(),
         },
         contentTypes: {},
+        get: jest.fn(() => ({ get: () => [{ uid: 'admin::mfa-factor' }] })),
       }));
 
       await expectExit(0, async () => {
@@ -368,6 +371,28 @@ describe('Transfer', () => {
     ).toHaveBeenCalledWith(
       expect.objectContaining({
         strategy: 'restore',
+      })
+    );
+  });
+
+  it('keeps protected admin models out of the local restore deletion', async () => {
+    await expectExit(0, async () => {
+      await transferAction({
+        to: undefined,
+        from: sourceUrl,
+        fromToken: sourceToken,
+      } as any);
+    });
+
+    expect(
+      mockDataTransfer.strapi.providers.createLocalStrapiDestinationProvider
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        restore: expect.objectContaining({
+          entities: expect.objectContaining({
+            exclude: expect.arrayContaining(['admin::mfa-factor']),
+          }),
+        }),
       })
     );
   });
