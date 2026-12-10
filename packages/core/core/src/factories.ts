@@ -1,5 +1,6 @@
 import { omit, pick } from 'lodash';
 import type { Core, Providers, UID, Utils } from '@strapi/types';
+import { markRequestAsParsed } from '@strapi/utils';
 
 import { createController } from './core-api/controller';
 import { CoreContentTypeRouteValidator } from './core-api/routes/validation';
@@ -198,9 +199,10 @@ type CreatedRoute<
    * typed from the schemas' output. Rejects with a `ValidationError` (400) when the request does not
    * match. Not enumerable: route listings, serialization and copies of the route do not carry it.
    *
-   * Pass the content API sanitize and validate helpers the raw values (`ctx.query`,
-   * `ctx.request.body`) or the parsed `data` object, not a parsed flat body or query: they parse the
-   * route's declared keys again, and a key whose schema transforms its value fails that second parse.
+   * Once it resolved, the content API sanitize and validate helpers accept the keys the route
+   * declares and leave their values as they are: they do not parse them a second time. This holds
+   * for the request, not for one value: the helpers skip these keys in any object they receive for
+   * this request.
    */
   readonly parseInput: (ctx: RouteContext) => Promise<Core.ValidatedRouteInput<TRequest>>;
 };
@@ -236,12 +238,13 @@ type CreatedRoute<
  *   `addInputParams` add at registration are documented, but they are not parsed and not in the
  *   parsed request: read them from `ctx.query` and `ctx.request.body`.
  * - The parsed request is validated, not sanitized. Sanitize it before it reaches the Document
- *   Service, for example with `this.sanitizeInput` in a core controller action. Pass the content API
- *   sanitize and validate helpers the raw values (`ctx.query`, `ctx.request.body`) or the parsed
- *   `data` object, never a parsed flat body or query. They parse the route's declared query keys and
- *   JSON root body keys again, so a key whose schema transforms its value, such as `z.stringbool()`
- *   or a pipe, fails that second parse: `sanitizeInput` and `sanitizeQuery` drop it without an
- *   error, and `validateInput` rejects it.
+ *   Service, for example with `this.sanitizeInput` in a core controller action. Once the route parsed
+ *   a request, the content API sanitize and validate helpers accept its declared query keys and JSON
+ *   root body keys and leave their values as they are: they do not parse them a second time. This
+ *   holds for the request, not for one value: the helpers also skip these keys in an object that the
+ *   action builds itself. They still check the params that `addQueryParams` and `addInputParams`
+ *   add. A request that a controller action does not parse with `parseInput` is not parsed: the
+ *   helpers then check the declared keys, as on any route.
  * - Import `z` from `@strapi/utils`: Strapi parses and documents the schemas with the same zod. With
  *   pnpm, add `@strapi/utils` to the app's dependencies, at the version of `@strapi/strapi`.
  *
@@ -336,7 +339,16 @@ function createRoute(
 
   // Built from the declared `request`. Registration replaces `createdRoute.request` to add the params
   // of `addQueryParams` and `addInputParams`: they are documented, not parsed.
-  const parse = (ctx: RouteContext) => parser(ctx);
+  const parse = async (ctx: RouteContext) => {
+    const input = await parser(ctx);
+
+    // The content API sanitizers and validators do not parse the declared keys a second time.
+    if (ctx.state?.route !== undefined) {
+      markRequestAsParsed(ctx.state.route, request);
+    }
+
+    return input;
+  };
 
   Object.defineProperty(createdRoute, 'parseInput', { value: parse, enumerable: false });
 
