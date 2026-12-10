@@ -64,21 +64,33 @@ export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
 
 /**
  * The plugin that Strapi passes to an application extension, `src/extensions/<plugin>/strapi-server`,
- * and that the extension returns.
+ * and that the extension returns. Strapi replaces the plugin with the return value, so the
+ * extension must return it. The extension can be sync or async.
  *
- * It differs from `LoadedPlugin` in three members:
- * - `config` is the merged plugin config: Strapi applies the user config before it runs the
- *   extension.
+ * It differs from `LoadedPlugin` in two members, and takes the controllers and routes types as
+ * type parameters:
+ * - `config` is the merged plugin config: Strapi applies and validates the user config before it
+ *   runs the extension, and does not validate it again. Set keys on `plugin.config` itself.
  * - each router holds input routes (`info` optional). By default a router is a router object or a
  *   `ContentApiRouterFactory`, so `plugin.routes['content-api'].routes.push(route)` compiles.
- * - `controllers` is a type argument. By default each controller is an object of actions or a
+ * - `controllers` is a type parameter. By default each controller is an object of actions or a
  *   factory that returns one, as in `LoadedPlugin`: a plugin can mix both (e.g. in
  *   users-permissions, `user` is an object and `auth` is a factory). Pass the controllers type of
  *   the plugin to read or change an action without narrowing.
  *
+ * `contentTypes` holds the content types as the plugin declares them: Strapi sets `schema.uid`,
+ * `schema.modelType` and `schema.modelName` after the extension.
+ *
+ * Pass the routes type of the plugin too. The default routes type does not describe three shapes,
+ * for which `.routes.push` compiles and Strapi then fails at startup: a plugin without routes holds
+ * `[]`; a plain router factory (as the plugin generator writes it) has no `.routes`; the `routes`
+ * getter of a `createCoreRouter` router throws, because Strapi registers plugin content types after
+ * the extension.
+ *
  * Do not narrow a router with `typeof router !== 'function'` before you push a route: the content
  * API router of a core plugin is a function (`ContentApiRouterFactory`), so that branch never runs
- * and the route is not added.
+ * and the route is not added. With the routes type of the plugin, as in the example, that narrowing
+ * fails to compile.
  *
  * @example
  * ```ts
@@ -89,12 +101,20 @@ export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
  *   auth: (params: { strapi: Core.Strapi }) => Core.Controller;
  * };
  *
- * export default (plugin: Plugin.Extension<UsersPermissionsControllers>) => {
+ * type UsersPermissionsRoutes = {
+ *   admin: Core.RouterInput;
+ *   'content-api': Plugin.ContentApiRouterFactory;
+ * };
+ *
+ * export default (
+ *   plugin: Plugin.Extension<UsersPermissionsControllers, UsersPermissionsRoutes>
+ * ) => {
  *   // `user` is an object: add or replace an action on it
  *   plugin.controllers.user.myRegistrations = async (ctx) => {
  *     ctx.body = [];
  *   };
  *
+ *   // `prefix: ''` serves the route at /api/users/me/registrations, not under /api/users-permissions
  *   plugin.routes['content-api'].routes.push({
  *     method: 'GET',
  *     path: '/users/me/registrations',
@@ -114,6 +134,7 @@ export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
  *     };
  *   };
  *
+ *   // Strapi replaces the plugin with the return value
  *   return plugin;
  * };
  * ```

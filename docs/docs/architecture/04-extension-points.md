@@ -52,7 +52,7 @@ Because the override runs before module creation, every later step sees the chan
 
 ### Typing the server override
 
-In TypeScript, type the argument of `src/extensions/<plugin>/strapi-server.ts` with `Plugin.Extension` from `@strapi/strapi`, not `Plugin.LoadedPlugin`. Pass the controllers type of the plugin as the first type argument:
+In TypeScript, type the argument of `src/extensions/<plugin>/strapi-server.ts` with `Plugin.Extension` from `@strapi/strapi`, not `Plugin.LoadedPlugin`. Pass the controllers type and the routes type of the plugin as type arguments:
 
 ```ts
 import type { Core, Plugin } from '@strapi/strapi';
@@ -62,12 +62,18 @@ type UsersPermissionsControllers = {
   auth: (params: { strapi: Core.Strapi }) => Core.Controller;
 };
 
-export default (plugin: Plugin.Extension<UsersPermissionsControllers>) => {
+type UsersPermissionsRoutes = {
+  admin: Core.RouterInput;
+  'content-api': Plugin.ContentApiRouterFactory;
+};
+
+export default (plugin: Plugin.Extension<UsersPermissionsControllers, UsersPermissionsRoutes>) => {
   // `user` is an object: add or replace an action on it
   plugin.controllers.user.myRegistrations = async (ctx) => {
     ctx.body = [];
   };
 
+  // `prefix: ''` serves the route at /api/users/me/registrations, not under /api/users-permissions
   plugin.routes['content-api'].routes.push({
     method: 'GET',
     path: '/users/me/registrations',
@@ -87,17 +93,28 @@ export default (plugin: Plugin.Extension<UsersPermissionsControllers>) => {
     };
   };
 
+  // Strapi replaces the plugin with the return value
   return plugin;
 };
 ```
 
-`Plugin.LoadedPlugin` describes what a plugin declares. Each router can be an object or a factory, so reading `plugin.routes['content-api'].routes` fails to compile. Its routes also require `info`, which Strapi fills when it registers them. `Plugin.Extension` differs from it in three members:
+`Plugin.LoadedPlugin` describes what a plugin declares. Each router can be an object or a factory, so reading `plugin.routes['content-api'].routes` fails to compile. Its routes also require `info`, which Strapi fills when it registers them. `Plugin.Extension` differs from it in two members, and takes the controllers and the routes types as type parameters:
 
-- `routes`: each router holds input routes, whose `info` is optional. By default a router is a router object or a `Plugin.ContentApiRouterFactory`, so `.routes.push` compiles. For a plugin whose routers are plain factories, as the plugin generator writes them, or whose routes are one array, pass the routes type as the second type argument.
-- `controllers`: by default each controller is an object of actions or a factory that returns one, as in `LoadedPlugin`. A plugin can mix both: in users-permissions, `user` is an object and `auth` is a factory. Strapi never reads an action set on a factory, such as `plugin.controllers.auth.register = …`. With the controllers type of the plugin, that assignment fails to compile.
-- `config`: the merged plugin config object. Strapi applies the user config before it runs the extension.
+- `config`: the merged plugin config object. Strapi applies and validates the user config before it runs the extension, and does not validate it again. Set keys on `plugin.config` itself, not on `plugin.config.default`.
+- `routes`: each router holds input routes, whose `info` is optional. By default a router is a router object or a `Plugin.ContentApiRouterFactory`, so `.routes.push` compiles. Pass the routes type of the plugin as the second type argument (see the limits below).
+- `controllers`: a type parameter. By default each controller is an object of actions or a factory that returns one, as in `LoadedPlugin`. A plugin can mix both: in users-permissions, `user` is an object and `auth` is a factory. Strapi never reads an action set on a factory, such as `plugin.controllers.auth.register = …`. With the controllers type of the plugin, that assignment fails to compile.
 
-The content API router of users-permissions, upload, i18n, email and content-type-builder comes from `createContentApiRoutesFactory` in [`content-api-router.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/content-api-router.ts). It is a function that also exposes its routes as `.routes` (`Plugin.ContentApiRouterFactory`). Do not narrow it with `typeof router !== 'function'` before you push a route: the check is always false for these routers, so the push never runs and Strapi does not register the route.
+The other members keep their `LoadedPlugin` types. `contentTypes` holds the content types as the plugin declares them: Strapi sets `schema.uid`, `schema.modelType` and `schema.modelName` after the extension.
+
+The extension function must return the plugin, because Strapi replaces the plugin with the return value. It can be sync or async: the loader awaits it.
+
+The content API router of users-permissions, upload, i18n, email and content-type-builder comes from `createContentApiRoutesFactory` in [`content-api-router.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/content-api-router.ts). It is a function that also exposes its routes as `.routes` (`Plugin.ContentApiRouterFactory`). Do not narrow it with `typeof router !== 'function'` before you push a route: the check is always false for these routers, so the push never runs and Strapi does not register the route. With the routes type of the plugin, as in the example, that narrowing fails to compile.
+
+The default routes type does not describe three shapes that a plugin can hold at extension time. In each case `.routes.push` compiles with the default, then Strapi fails at startup:
+
+- A plugin without routes holds `[]`, so `plugin.routes['content-api']` is `undefined`.
+- A plain router factory, `() => ({ type: 'content-api', routes: [...] })`, as the plugin generator writes it, has no `.routes`. Wrap the factory instead, and pass its type as the second type argument.
+- A router made with `createCoreRouter` has a `routes` getter that reads the content type from the registry. Strapi registers plugin content types after the extension, so the getter throws.
 
 ## Registry replacement
 

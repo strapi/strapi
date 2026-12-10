@@ -37,6 +37,34 @@ export const usersPermissionsExtension = (
   return plugin;
 };
 
+// The users-permissions routes, as the docs example types them: the admin router is an object and
+// the content API router is a `ContentApiRouterFactory`.
+type UsersPermissionsRoutes = {
+  admin: Core.RouterInput;
+  'content-api': Plugin.ContentApiRouterFactory;
+};
+
+// With the routes type of the plugin, the push compiles, and the `typeof` narrowing that skips the
+// push at runtime fails to compile.
+export const keyedRoutesExtension = (
+  plugin: Plugin.Extension<UsersPermissionsControllers, UsersPermissionsRoutes>
+) => {
+  plugin.routes['content-api'].routes.push({
+    method: 'GET',
+    path: '/users/me/registrations',
+    handler: 'user.myRegistrations',
+    config: { prefix: '' },
+  });
+  plugin.routes.admin.routes.push({ method: 'GET', path: '/settings', handler: 'settings.get' });
+
+  const router = plugin.routes['content-api'];
+  if (typeof router !== 'function') {
+    // @ts-expect-error the content API router is always a function, so this branch never runs.
+    router.routes.push({ method: 'GET', path: '/never', handler: 'user.me' });
+  }
+  return plugin;
+};
+
 // An action on a factory controller is changed by wrapping the factory.
 export const factoryControllerExtension = (
   plugin: Plugin.Extension<UsersPermissionsControllers>
