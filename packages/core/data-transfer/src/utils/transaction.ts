@@ -5,8 +5,8 @@ import type { Core } from '@strapi/types';
 import { Transaction, TransactionCallback } from '../types/utils';
 
 /**
- * Deprecated: use `commit()` on the transaction. Kept so existing callers of
- * `utils.transaction` keep working.
+ * Deprecated: use `commit()` on the transaction. Settles with the commit like `commit()`, but
+ * does not stop accepting work. Kept so existing callers of `utils.transaction` keep working.
  */
 export const transactionCommit = Symbol('transactionCommit');
 
@@ -153,7 +153,7 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
 
     commit,
 
-    [transactionCommit]: commit,
+    [transactionCommit]: (): Promise<void> => Promise.resolve(settled).then(() => undefined),
 
     rollback() {
       if (failure && !started) {
