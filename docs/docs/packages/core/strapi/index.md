@@ -30,7 +30,7 @@ The `exports` field of `package.json` has three entries.
 
 ### Commands from other packages
 
-Some commands delegate their work. `export`, `import` and `transfer` use `@strapi/data-transfer`. `generate` starts `@strapi/generators`. `ts:generate-types` uses `@strapi/typescript-utils`. The cloud commands come from `@strapi/cloud-cli`. `openapi generate` calls `@strapi/openapi`.
+Some commands delegate their work. `export`, `import` and `transfer` use `@strapi/data-transfer`. `generate` starts `@strapi/generators`. `ts:generate-types` uses `@strapi/typescript-utils`, and exits with code 1 when type generation fails. With `--silent`, it prints nothing on a failure: only the exit code shows it. The cloud commands come from `@strapi/cloud-cli`. `openapi generate` calls `@strapi/openapi`.
 
 ### Admin build tooling
 

@@ -20,6 +20,8 @@ interface GetAssetsParams {
   searchFolderPath?: string;
   /** Extra `filters[$and]` entries (list filters), AND-ed with the folder/search scope. */
   filters?: Record<string, unknown>[];
+  /** Toolbar filter values, already encoded: `plugins[<pluginId>][<name>]` */
+  plugins?: Record<string, Record<string, string>>;
 }
 
 interface GetAssetsResponse {

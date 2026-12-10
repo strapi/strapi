@@ -6,9 +6,13 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import {
   databaseFromEnv,
+  editionFromEnv,
   generateApp,
+  queryDb,
   resetDatabase,
+  runInServer,
   scaffoldContentType,
+  scaffoldServerScript,
   seed,
   seedApp,
   startServer,
@@ -17,6 +21,7 @@ import {
   type SeedResult,
   type Server,
 } from '@strapi/tests-shared';
+import { describeIfFeature } from '@strapi/tests-shared/vitest';
 
 import { adminLogin, port, request, worker } from '../helpers';
 
@@ -24,6 +29,7 @@ const database = databaseFromEnv();
 
 const PASSWORD = 'Testing123!';
 const ARTICLE = 'api::article.article';
+const AUTHOR = 'api::author.author';
 // With i18n, a Content Manager permission without `locales` grants no locale at all.
 const READ_ARTICLES = {
   action: 'plugin::content-manager.explorer.read',
@@ -40,6 +46,7 @@ let app: App;
 let server: Server;
 let seeded: SeedResult;
 let fullAccess: string;
+let image: string;
 // Shell values the test apps must not see (README, Database), set while seedApp runs.
 const SHELL_ENV = {
   STRAPI_TEST_AI_PROVIDER: 'fake',
@@ -60,7 +67,20 @@ beforeAll(async () => {
     },
   });
 
-  const image = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seed-media-')), 'pixel.png');
+  // For refs: a media field, and a relation to an earlier entry.
+  scaffoldContentType(app, {
+    singularName: 'author',
+    attributes: {
+      name: { type: 'string' },
+      photo: { type: 'media', multiple: false, allowedTypes: ['images'] },
+      mentor: { type: 'relation', relation: 'oneToOne', target: 'api::author.author' },
+    },
+  });
+
+  // Captures the events the review-workflows service emits.
+  scaffoldServerScript(app, path.join(__dirname, 'server/workflow-events.js'));
+
+  image = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'seed-media-')), 'pixel.png');
   fs.writeFileSync(image, PNG);
 
   // Before boot, in one Strapi load. With the shell values above reaching the seed process,
@@ -159,6 +179,16 @@ describe('seedApp, before boot', () => {
     expect(users.status).toBe(403);
   });
 
+  test('admin users are registered, with no pending invitation', async () => {
+    const users = await queryDb<Array<{ registrationToken: string | null }>>(
+      server,
+      'admin::user',
+      'findMany',
+      { select: ['registrationToken'] }
+    );
+    expect(users.map((user) => user.registrationToken)).toEqual([null, null]);
+  });
+
   test('end users', async () => {
     const res = await request(server, '/api/auth/local', {
       method: 'POST',
@@ -243,6 +273,43 @@ describe('seed, in the running server', () => {
     expect((await request(server, '/api/tests/boot')).body.bootId).toBe(bootId);
   });
 
+  test('entries point to media and earlier entries by ref', async () => {
+    const result = await seed(server, {
+      media: [{ file: image, name: 'mentor.png', ref: 'mentor-photo' }],
+      entries: [
+        { uid: AUTHOR, data: { name: 'Mentor', photo: { $ref: 'mentor-photo' } }, ref: 'mentor' },
+        { uid: AUTHOR, data: { name: 'Mentee', mentor: { $ref: 'mentor' } }, ref: 'mentee' },
+      ],
+    });
+    expect(result.media).toEqual([expect.objectContaining({ ref: 'mentor-photo' })]);
+    expect(result.entries.map((entry) => entry.ref)).toEqual(['mentor', 'mentee']);
+
+    const [mentor, mentee] = result.entries;
+    const res = await request(server, `/api/authors/${mentee.documentId}?populate=mentor`, {
+      token: fullAccess,
+    });
+    expect(res.body.data.mentor).toMatchObject({ documentId: mentor.documentId, name: 'Mentor' });
+
+    const photo = await request(server, `/api/authors/${mentor.documentId}?populate=photo`, {
+      token: fullAccess,
+    });
+    expect(photo.body.data.photo).toMatchObject({ id: result.media[0].id, name: 'mentor.png' });
+  });
+
+  test('a ref must be known and unique in the plan', async () => {
+    await expect(
+      seed(server, { entries: [{ uid: AUTHOR, data: { mentor: { $ref: 'nobody' } } }] })
+    ).rejects.toThrow('Unknown ref "nobody"');
+    await expect(
+      seed(server, {
+        entries: [
+          { uid: AUTHOR, data: { name: 'A' }, ref: 'same' },
+          { uid: AUTHOR, data: { name: 'B' }, ref: 'same' },
+        ],
+      })
+    ).rejects.toThrow('Duplicate ref "same"');
+  });
+
   test('a mistake in the plan fails with its cause', async () => {
     await expect(seed(server, { nope: [] } as never)).rejects.toThrow('Unknown seed steps: nope');
     await expect(
@@ -261,5 +328,140 @@ describe('seed, in the running server', () => {
     await expect(seed(server, { entries: [{ uid: 'api::nope.nope', data: {} }] })).rejects.toThrow(
       'Unknown content type "api::nope.nope"'
     );
+  });
+});
+
+type StagedEntry = { name?: string; title?: string; strapi_stage: { name: string } | null };
+
+describeIfFeature(
+  'review-workflows',
+  () => server,
+  'seed review workflows',
+  () => {
+    test('points the Default workflow to content types, at its first stage', async () => {
+      const {
+        entries: [before],
+      } = await seed(server, { entries: [{ uid: AUTHOR, data: { name: 'Before' } }] });
+
+      const { reviewWorkflows } = await seed(server, {
+        reviewWorkflows: [{ name: 'Default', contentTypes: [AUTHOR] }],
+      });
+      const [{ name, stages }] = reviewWorkflows;
+      expect(name).toBe('Default');
+      const firstStage = stages[0].name;
+
+      // An entry that exists moves to the first stage, an entry seeded after starts there.
+      const {
+        entries: [after],
+      } = await seed(server, { entries: [{ uid: AUTHOR, data: { name: 'After' } }] });
+      const authors = await queryDb<StagedEntry[]>(server, AUTHOR, 'findMany', {
+        where: { documentId: { $in: [before.documentId, after.documentId] } },
+        populate: ['strapi_stage'],
+      });
+      expect(
+        Object.fromEntries(authors.map((author) => [author.name, author.strapi_stage?.name]))
+      ).toEqual({ Before: firstStage, After: firstStage });
+    });
+
+    test('creates a workflow with its stages and the stage required to publish', async () => {
+      const { reviewWorkflows } = await seed(server, {
+        reviewWorkflows: [
+          {
+            name: 'Articles',
+            contentTypes: [ARTICLE],
+            stages: [{ name: 'Draft', color: '#4945FF' }, { name: 'Done' }],
+            stageRequiredToPublish: 'Done',
+          },
+        ],
+      });
+      expect(reviewWorkflows[0].stages.map((stage) => stage.name)).toEqual(['Draft', 'Done']);
+
+      const workflow = await queryDb<{
+        contentTypes: string[];
+        stageRequiredToPublish: { name: string };
+      }>(server, 'plugin::review-workflows.workflow', 'findOne', {
+        where: { id: reviewWorkflows[0].id },
+        populate: ['stageRequiredToPublish'],
+      });
+      expect(workflow.contentTypes).toEqual([ARTICLE]);
+      expect(workflow.stageRequiredToPublish.name).toBe('Done');
+    });
+
+    test('a workflow is either changed or created, never both', async () => {
+      await expect(
+        seed(server, { reviewWorkflows: [{ name: 'Default', stages: [{ name: 'One' }] }] })
+      ).rejects.toThrow('Workflow "Default" exists');
+      await expect(seed(server, { reviewWorkflows: [{ name: 'Nope' }] })).rejects.toThrow(
+        'Workflow "Nope" doesn\'t exist'
+      );
+    });
+
+    test('fails on content types it cannot assign, and on a missing list', async () => {
+      await expect(
+        seed(server, {
+          reviewWorkflows: [{ name: 'Default', contentTypes: ['api::nope.nope'] }],
+        })
+      ).rejects.toThrow('unknown content type "api::nope.nope"');
+      await expect(
+        seed(server, {
+          reviewWorkflows: [{ name: 'Default', contentTypes: ['plugin::upload.file'] }],
+        })
+      ).rejects.toThrow('"plugin::upload.file" has no review workflow stage');
+      await expect(seed(server, { reviewWorkflows: [{ name: 'Default' }] })).rejects.toThrow(
+        'Workflow "Default" exists: give its content types'
+      );
+    });
+
+    test('fails on a stage color that is not hex, as the admin does', async () => {
+      await expect(
+        seed(server, {
+          reviewWorkflows: [{ name: 'Colors', stages: [{ name: 'Blue', color: 'Blue' }] }],
+        })
+      ).rejects.toThrow('Workflow "Colors": stage "Blue" has color "Blue", not a hex color');
+      const workflows = await queryDb<unknown[]>(
+        server,
+        'plugin::review-workflows.workflow',
+        'findMany',
+        { where: { name: 'Colors' } }
+      );
+      expect(workflows).toEqual([]);
+    });
+
+    // The service reports what an update changes by comparing the workflow it is given with the
+    // updated one: both need their stage permissions, or it reports changes that didn't happen.
+    test('changing the content types of a workflow with stage permissions reports no stage change', async () => {
+      const {
+        reviewWorkflows: [gated],
+      } = await seed(server, {
+        reviewWorkflows: [{ name: 'Gated', stages: [{ name: 'Open' }, { name: 'Closed' }] }],
+      });
+      const permission = await queryDb<{ id: number }>(server, 'admin::permission', 'create', {
+        data: {
+          action: 'admin::review-workflows.stage.transition',
+          actionParameters: { from: gated.stages[0].id },
+          role: seeded.adminRoles[0].id,
+          conditions: [],
+        },
+      });
+      await queryDb(server, 'plugin::review-workflows.workflow-stage', 'update', {
+        where: { id: gated.stages[0].id },
+        data: { permissions: [permission.id] },
+      });
+
+      await seed(server, { reviewWorkflows: [{ name: 'Gated', contentTypes: [AUTHOR] }] });
+
+      const changes = await runInServer<object[]>(server, 'workflow-events', 'workflowChanges', {
+        workflowId: gated.id,
+      });
+      expect(changes.map((change) => Object.keys(change))).toEqual([['contentTypes']]);
+    });
+  }
+);
+
+describe.skipIf(editionFromEnv() === 'ee')('seed review workflows, in CE', () => {
+  test('fails: CE has no review workflows', async () => {
+    await expect(
+      seed(server, { reviewWorkflows: [{ name: 'Default', contentTypes: [AUTHOR] }] })
+    ).rejects.toThrow('Review workflows need an EE instance');
   });
 });

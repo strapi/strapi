@@ -1,6 +1,6 @@
 {
   "name": "@strapi/content-type-builder",
-  "version": "5.64.0",
+  "version": "5.66.0",
   "description": "Create and manage content types",
   "homepage": "https://strapi.io",
   "bugs": {
@@ -71,10 +71,10 @@
     "@dnd-kit/utilities": "3.2.2",
     "@reduxjs/toolkit": "1.9.7",
     "@sindresorhus/slugify": "1.1.0",
-    "@strapi/design-system": "2.3.1",
-    "@strapi/generators": "5.64.0",
-    "@strapi/icons": "2.3.1",
-    "@strapi/utils": "5.64.0",
+    "@strapi/design-system": "2.5.0",
+    "@strapi/generators": "5.66.0",
+    "@strapi/icons": "2.5.0",
+    "@strapi/utils": "5.66.0",
     "ai": "6.0.277",
     "date-fns": "2.30.0",
     "fs-extra": "11.3.4",
@@ -92,12 +92,12 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@strapi/admin": "5.64.0",
-    "@strapi/types": "5.64.0",
-    "@testing-library/dom": "10.4.1",
+    "@strapi/admin": "5.66.0",
+    "@strapi/types": "5.66.0",
+    "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
-    "@testing-library/react": "16.3.2",
-    "@testing-library/user-event": "14.6.1",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.8",
     "@types/fs-extra": "11.0.4",
     "@types/jest": "29.5.2",
     "@types/micromatch": "^4.0.9",
@@ -114,7 +114,7 @@
     "react-router-dom": "6.30.6",
     "styled-components": "6.4.1",
     "vitest": "catalog:",
-    "vitest-config": "5.64.0"
+    "vitest-config": "5.66.0"
   },
   "peerDependencies": {
     "@strapi/admin": "^5.0.0",
