@@ -197,6 +197,10 @@ type CreatedRoute<
    * Parses the request with the `request` schemas the route declares and resolves to the values,
    * typed from the schemas' output. Rejects with a `ValidationError` (400) when the request does not
    * match. Not enumerable: route listings, serialization and copies of the route do not carry it.
+   *
+   * Pass the content API sanitize and validate helpers the raw values (`ctx.query`,
+   * `ctx.request.body`) or the parsed `data` object, not a parsed flat body or query: they parse the
+   * route's declared keys again, and a key whose schema transforms its value fails that second parse.
    */
   readonly parseInput: (ctx: RouteContext) => Promise<Core.ValidatedRouteInput<TRequest>>;
 };
@@ -216,8 +220,9 @@ type CreatedRoute<
  *
  * - `params` and `query` values arrive as strings. Coerce them in the schema: `z.coerce.number()`,
  *   `z.stringbool()` for booleans. Schemas that never accept a string, such as `z.number()`, and
- *   schemas that OpenAPI cannot document, such as `.transform()`, throw here. So does a `params` key
- *   that the path has no `:name` parameter for.
+ *   schemas that OpenAPI cannot document, such as `.transform()`, throw here. So do a `params` key
+ *   that the path has no `:name` parameter for, and a `z.file()`: uploaded files are on
+ *   `ctx.request.files`, not in the body.
  * - Unknown `params` and `query` keys are stripped from the parsed request.
  * - The body schema is the one of the request media type. Another media type answers 415. Write body
  *   keys as the media type alone, such as `application/json`, and only for a media type that the
@@ -231,7 +236,12 @@ type CreatedRoute<
  *   `addInputParams` add at registration are documented, but they are not parsed and not in the
  *   parsed request: read them from `ctx.query` and `ctx.request.body`.
  * - The parsed request is validated, not sanitized. Sanitize it before it reaches the Document
- *   Service, for example with `this.sanitizeInput` in a core controller action.
+ *   Service, for example with `this.sanitizeInput` in a core controller action. Pass the content API
+ *   sanitize and validate helpers the raw values (`ctx.query`, `ctx.request.body`) or the parsed
+ *   `data` object, never a parsed flat body or query. They parse the route's declared query keys and
+ *   JSON root body keys again, so a key whose schema transforms its value, such as `z.stringbool()`
+ *   or a pipe, fails that second parse: `sanitizeInput` and `sanitizeQuery` drop it without an
+ *   error, and `validateInput` rejects it.
  * - Import `z` from `@strapi/utils`: Strapi parses and documents the schemas with the same zod. With
  *   pnpm, add `@strapi/utils` to the app's dependencies, at the version of `@strapi/strapi`.
  *
