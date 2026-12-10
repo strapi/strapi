@@ -1,3 +1,5 @@
+// @program
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/types';
 
 declare global {
@@ -34,4 +36,5 @@ declare const checks: [
 ];
 checks satisfies unknown;
 'plugin::lab.items.raed' satisfies Core.PermissionActionReference;
-dynamicId satisfies Core.PermissionActionReference;
+// Branded: the reference is `'plugin::lab.items.read' | (string & Record<never, never>)`, assignable to and from `string`, not identical to it.
+expectTypeOf(dynamicId).branded.toEqualTypeOf<Core.PermissionActionReference>();

@@ -1,3 +1,4 @@
+// @program strapi-strict.d.ts
 import type { Core } from '@strapi/strapi';
 // Generated `plugins.d.ts` loads the declarations of the JavaScript users-permissions plugin.
 import type {} from '@strapi/plugin-users-permissions/strapi-server';

@@ -1,3 +1,4 @@
+// @program settings.d.ts
 // Database lifecycles in strict mode: the per-model `lifecycles.ts` of a content type, and
 // `strapi.db.lifecycles.subscribe`. Its own program.
 // Runtime evidence: the examples/getstarted event recorder (every event of a scripted set of

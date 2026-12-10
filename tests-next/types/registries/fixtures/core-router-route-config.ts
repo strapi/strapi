@@ -1,3 +1,4 @@
+// @program strapi-strict.d.ts
 // A route config constant typed `Core.RouteConfigFor` is accepted as a core router action config
 // with strict types. The variant without strict types is in `core-router-route-config-permissive.ts`.
 import { factories, type Core } from '@strapi/strapi';

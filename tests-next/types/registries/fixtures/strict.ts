@@ -1,10 +1,11 @@
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
 
 const locales = app.plugin('i18n').service('locales');
 const defaultLocale = locales.getDefaultLocale();
-defaultLocale satisfies Promise<string | null>;
+expectTypeOf(defaultLocale).toEqualTypeOf<Promise<string | null>>();
 // @ts-expect-error The return type includes null.
 defaultLocale satisfies Promise<string>;
 // @ts-expect-error The registered service has no arbitrary members.
@@ -16,31 +17,36 @@ strapi.plugin('i18n').service('locales').missing();
 
 declare const locale: { id: number; code: string; name: string | null; isDefault: 'stale' };
 const withDefault = locales.setIsDefault(locale);
-withDefault satisfies Promise<{
-  id: number;
-  code: string;
-  name: string | null;
-  isDefault: boolean;
-}>;
+// Branded: the result is `Omit<…, 'isDefault'> & { isDefault: boolean }`, with the same members as the object type below, not identical to it.
+expectTypeOf(withDefault).branded.toEqualTypeOf<
+  Promise<{
+    id: number;
+    code: string;
+    name: string | null;
+    isDefault: boolean;
+  }>
+>();
 const updated = locales.update({ id: 1 }, { name: 'French' });
-updated satisfies Promise<{ id: string | number; code: string; name: string | null } | null>;
+expectTypeOf(updated).toEqualTypeOf<
+  Promise<{ id: string | number; code: string; name: string | null } | null>
+>();
 // @ts-expect-error Locale codes cannot change after creation.
 locales.update({ id: 1 }, { code: 'fr' });
 // @ts-expect-error A locale code is required at creation.
 locales.create({ name: 'French' });
 
 const controller = app.plugin('i18n').controller('locales');
-controller.listLocales satisfies Core.ControllerHandler;
+expectTypeOf(controller.listLocales).toEqualTypeOf<Core.ControllerHandler>();
 // @ts-expect-error Registered controllers have no arbitrary actions.
 controller.missing satisfies unknown;
 const isoLocales = app.controller('plugin::i18n.iso-locales');
-isoLocales.listIsoLocales satisfies Core.ControllerHandler;
+expectTypeOf(isoLocales.listIsoLocales).toEqualTypeOf<Core.ControllerHandler>();
 // @ts-expect-error Full UID lookup preserves the controller contract.
 isoLocales.missing satisfies unknown;
 const contentTypes = app.controller('plugin::i18n.content-types');
-contentTypes.getNonLocalizedAttributes satisfies Core.ControllerHandler;
+expectTypeOf(contentTypes.getNonLocalizedAttributes).toEqualTypeOf<Core.ControllerHandler>();
 const jobs = app.plugin('i18n').controller('ai-localization-jobs');
-jobs.getJobForCollectionType satisfies Core.ControllerHandler;
+expectTypeOf(jobs.getJobForCollectionType).toEqualTypeOf<Core.ControllerHandler>();
 
 ({
   policies: [
@@ -73,23 +79,23 @@ declare function exactlyUnknown<T>(
 ): [unknown] extends [T] ? (0 extends 1 & T ? false : true) : false;
 
 // Unregistered literal names resolve to `unknown` in the emitted declarations too.
-exactlyUnknown(app.service('plugin::i18n.unregistered')) satisfies true;
-exactlyUnknown(app.plugin('i18n').service('unregistered')) satisfies true;
-exactlyUnknown(app.plugin('unregistered').service('greeting')) satisfies true;
-exactlyUnknown(app.controller('plugin::i18n.unregistered')) satisfies true;
-exactlyUnknown(app.plugin('i18n').controller('unregistered')) satisfies true;
+expectTypeOf(exactlyUnknown(app.service('plugin::i18n.unregistered'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.plugin('i18n').service('unregistered'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.plugin('unregistered').service('greeting'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.controller('plugin::i18n.unregistered'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.plugin('i18n').controller('unregistered'))).toEqualTypeOf<true>();
 // @ts-expect-error Unregistered literal names expose no members.
 app.plugin('i18n').service('unregistered').anything();
 
 // Explicit generics use the type argument.
 const explicitService = app.plugin('i18n').service<{ greet(): string }>('unregistered');
-explicitService.greet() satisfies string;
+expectTypeOf(explicitService.greet()).toEqualTypeOf<string>();
 const explicitFullUidService = app.service<{ greet(): string }>('plugin::i18n.unregistered');
-explicitFullUidService.greet() satisfies string;
+expectTypeOf(explicitFullUidService.greet()).toEqualTypeOf<string>();
 const explicitFullUidController = app.controller<{ list: Core.ControllerHandler }>(
   'api::unregistered.items'
 );
-explicitFullUidController.list satisfies Core.ControllerHandler;
+expectTypeOf(explicitFullUidController.list).toEqualTypeOf<Core.ControllerHandler>();
 // @ts-expect-error The explicit contract has no arbitrary members.
 explicitFullUidService.anything();
 
@@ -98,36 +104,42 @@ declare const dynamicName: string;
 declare const patternUid: `plugin::i18n.${string}`;
 // Template expressions keep matching the UID patterns next to an explicit contract.
 app.service<{ find(): void }>(`api::${dynamicName}.${dynamicName}`).find();
-app.controller<Core.Controller>(`admin::${dynamicName}`) satisfies Core.Controller;
-exactlyUnknown(app.plugin('i18n').service(dynamicName)) satisfies true;
-exactlyUnknown(app.plugin(dynamicName).service('greeting')) satisfies true;
-exactlyUnknown(app.plugin(dynamicName).service('locales')) satisfies true;
-exactlyUnknown(app.service(patternUid)) satisfies true;
-exactlyUnknown(app.plugin('i18n').controller(dynamicName)) satisfies true;
+expectTypeOf(
+  app.controller<Core.Controller>(`admin::${dynamicName}`)
+).toEqualTypeOf<Core.Controller>();
+expectTypeOf(exactlyUnknown(app.plugin('i18n').service(dynamicName))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.plugin(dynamicName).service('greeting'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.plugin(dynamicName).service('locales'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.service(patternUid))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.plugin('i18n').controller(dynamicName))).toEqualTypeOf<true>();
 
 // Bundled admin contracts cover the permission service.
 const permission = app.service('admin::permission');
-permission.actionProvider.registerMany satisfies (...args: never[]) => unknown;
+// Loose on purpose: the bundled contract resolves to a function, not any; its signature is the admin package's.
+expectTypeOf(permission.actionProvider.registerMany).not.toBeAny();
+expectTypeOf(permission.actionProvider.registerMany).toExtend<(...args: never[]) => unknown>();
 // @ts-expect-error The admin permission contract has no arbitrary members.
 permission.missing();
 
 // Plural accessors resolve registered keys to the same contracts as the singular lookups.
 const pluralLocales = app.services['plugin::i18n.locales'];
 const singularLocales = app.service('plugin::i18n.locales');
-pluralLocales satisfies typeof singularLocales;
-singularLocales satisfies typeof pluralLocales;
-pluralLocales.getDefaultLocale() satisfies Promise<string | null>;
+expectTypeOf(pluralLocales).toEqualTypeOf<typeof singularLocales>();
+expectTypeOf(singularLocales).toEqualTypeOf<typeof pluralLocales>();
+expectTypeOf(pluralLocales.getDefaultLocale()).toEqualTypeOf<Promise<string | null>>();
 // @ts-expect-error Plural lookups use the registered service contract.
 pluralLocales.missing();
 const pluginLocales = app.plugin('i18n').services.locales;
-pluginLocales.getDefaultLocale() satisfies Promise<string | null>;
+expectTypeOf(pluginLocales.getDefaultLocale()).toEqualTypeOf<Promise<string | null>>();
 // @ts-expect-error Plugin maps use the registered service contract.
 pluginLocales.missing();
 // @ts-expect-error The plugins map resolves `PluginOf<'i18n'>` for registered plugins.
 app.plugins.i18n.services.locales.missing();
 // @ts-expect-error The global instance uses the same plural contracts.
 strapi.plugin('i18n').services.locales.missing();
-app.controllers['plugin::i18n.locales'].listLocales satisfies Core.ControllerHandler;
+expectTypeOf(
+  app.controllers['plugin::i18n.locales'].listLocales
+).toEqualTypeOf<Core.ControllerHandler>();
 // @ts-expect-error Plural controller lookups use the registered contract.
 app.plugin('i18n').controllers.locales.missing satisfies unknown;
 // @ts-expect-error Bundled admin contracts cover the plural accessors too.
@@ -145,7 +157,9 @@ app.services[dynamicName]?.anything();
 app.plugin('i18n').services[dynamicName]?.anything();
 // @ts-expect-error Services of a dynamic plugin have no contract.
 app.plugins[dynamicName]?.services.greeting?.anything();
-app.controllers[dynamicName]?.anything satisfies Core.ControllerHandler | undefined;
+expectTypeOf(app.controllers[dynamicName]?.anything).toEqualTypeOf<
+  Core.ControllerHandler | undefined
+>();
 // @ts-expect-error Unregistered keys may be absent.
 app.controllers['plugin::i18n.unregistered'].anything satisfies unknown;
 for (const service of Object.values(app.plugin(dynamicName).services)) {
@@ -156,7 +170,9 @@ for (const service of Object.values(app.plugin(dynamicName).services)) {
 // map holds raw entries, such as factories. The services registry resolves their contracts.
 // @ts-expect-error Raw admin services are `unknown`.
 app.admin.services.permission?.anything();
-app.service('admin::permission').engine satisfies object;
+// Loose on purpose: the bundled contract resolves to an object, not any; its members are the admin package's.
+expectTypeOf(app.service('admin::permission').engine).not.toBeAny();
+expectTypeOf(app.service('admin::permission').engine).toExtend<object>();
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -199,12 +215,18 @@ declare const policyChecks: [
   Expect<Equal<typeof pluginPermissionsPolicy, typeof permissionsPolicy>>,
 ];
 policyChecks satisfies unknown;
-exactlyUnknown(app.policy('global::unregistered')) satisfies true;
-exactlyUnknown(app.policy('hasPermissions')) satisfies true;
-exactlyUnknown(app.policy(dynamicName)) satisfies true;
-exactlyUnknown(app.plugin('content-manager').policy('unregistered')) satisfies true;
-exactlyUnknown(app.plugin('content-manager').policy(dynamicName)) satisfies true;
-exactlyUnknown(app.plugin(dynamicName).policy('hasPermissions')) satisfies true;
+expectTypeOf(exactlyUnknown(app.policy('global::unregistered'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.policy('hasPermissions'))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.policy(dynamicName))).toEqualTypeOf<true>();
+expectTypeOf(
+  exactlyUnknown(app.plugin('content-manager').policy('unregistered'))
+).toEqualTypeOf<true>();
+expectTypeOf(
+  exactlyUnknown(app.plugin('content-manager').policy(dynamicName))
+).toEqualTypeOf<true>();
+expectTypeOf(
+  exactlyUnknown(app.plugin(dynamicName).policy('hasPermissions'))
+).toEqualTypeOf<true>();
 const explicitPolicy = app.policy<FixturePolicy>('global::unregistered');
 const explicitPluginPolicy = app.plugin('i18n').policy<FixturePolicy>('unregistered');
 declare const explicitPolicyChecks: [
@@ -217,19 +239,28 @@ const contextualPolicy: FixturePolicy = app.policy('global::unregistered');
 contextualPolicy satisfies unknown;
 
 // API module lookups resolve registered names relative to the API.
-app.api('strict-fixture').service('items').count() satisfies number;
+expectTypeOf(app.api('strict-fixture').service('items').count()).toEqualTypeOf<number>();
 // @ts-expect-error API service lookups use the registered contract.
 app.api('strict-fixture').service('items').missing();
-app.api('strict-fixture').controller('items').find satisfies Core.ControllerHandler;
+expectTypeOf(
+  app.api('strict-fixture').controller('items').find
+).toEqualTypeOf<Core.ControllerHandler>();
 // @ts-expect-error API controller lookups use the registered contract.
 app.api('strict-fixture').controller('items').missing satisfies unknown;
-exactlyUnknown(app.api('strict-fixture').service('unregistered')) satisfies true;
-exactlyUnknown(app.api('strict-fixture').controller('unregistered')) satisfies true;
-exactlyUnknown(app.api('strict-fixture').service(dynamicName)) satisfies true;
-exactlyUnknown(app.api(dynamicName).controller('items')) satisfies true;
-app.api('strict-fixture').service<{ greet(): string }>('unregistered').greet() satisfies string;
-app.api('unregistered').controller<{ list: Core.ControllerHandler }>('items')
-  .list satisfies Core.ControllerHandler;
+expectTypeOf(
+  exactlyUnknown(app.api('strict-fixture').service('unregistered'))
+).toEqualTypeOf<true>();
+expectTypeOf(
+  exactlyUnknown(app.api('strict-fixture').controller('unregistered'))
+).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.api('strict-fixture').service(dynamicName))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.api(dynamicName).controller('items'))).toEqualTypeOf<true>();
+expectTypeOf(
+  app.api('strict-fixture').service<{ greet(): string }>('unregistered').greet()
+).toEqualTypeOf<string>();
+expectTypeOf(
+  app.api('unregistered').controller<{ list: Core.ControllerHandler }>('items').list
+).toEqualTypeOf<Core.ControllerHandler>();
 // @ts-expect-error A type annotation on the result does not replace the type argument.
 const contextualApiService: { greet(): string } = app.api('strict-fixture').service('unregistered');
 contextualApiService satisfies unknown;
@@ -242,10 +273,14 @@ declare const apiPolicyChecks: [
   Expect<Equal<typeof explicitApiPolicy, FixturePolicy>>,
 ];
 apiPolicyChecks satisfies unknown;
-exactlyUnknown(app.api('strict-fixture').policy('unregistered')) satisfies true;
-exactlyUnknown(app.api('strict-fixture').policy('api::strict-fixture.isOwner')) satisfies true;
-exactlyUnknown(app.api('strict-fixture').policy(dynamicName)) satisfies true;
-exactlyUnknown(app.api(dynamicName).policy('isOwner')) satisfies true;
+expectTypeOf(
+  exactlyUnknown(app.api('strict-fixture').policy('unregistered'))
+).toEqualTypeOf<true>();
+expectTypeOf(
+  exactlyUnknown(app.api('strict-fixture').policy('api::strict-fixture.isOwner'))
+).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.api('strict-fixture').policy(dynamicName))).toEqualTypeOf<true>();
+expectTypeOf(exactlyUnknown(app.api(dynamicName).policy('isOwner'))).toEqualTypeOf<true>();
 // @ts-expect-error A type annotation on the result does not replace the type argument.
 const contextualApiPolicy: FixturePolicy = app.api('strict-fixture').policy('unregistered');
 contextualApiPolicy satisfies unknown;

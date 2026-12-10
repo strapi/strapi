@@ -1,3 +1,5 @@
+// @program strapi-strict.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 declare global {
@@ -126,15 +128,15 @@ actionProvider.unstable_aliases('plugin::example.raed');
 
 // The action provider hooks hand their handlers a typed context.
 actionProvider.hooks.appliesPropertyToSubject.register(({ property, action, subject }) => {
-  property satisfies string;
-  action.actionId satisfies string;
-  subject satisfies string;
+  expectTypeOf(property).toEqualTypeOf<string>();
+  expectTypeOf(action.actionId).toEqualTypeOf<string>();
+  expectTypeOf(subject).toEqualTypeOf<string>();
   return true;
 });
 actionProvider.hooks.willRegister.register(({ key, value }) => {
-  key satisfies string;
+  expectTypeOf(key).toEqualTypeOf<string>();
   // The registration schema accepts `undefined` items, and the provider keeps them.
-  value.options.applyToProperties satisfies (string | undefined)[] | null;
+  expectTypeOf(value.options.applyToProperties).toEqualTypeOf<(string | undefined)[] | null>();
 });
 actionProvider.hooks.didRegister.register(({ value }) => value.actionId satisfies string);
 actionProvider.hooks.willDelete.register(
@@ -162,15 +164,15 @@ actionProvider.hooks.willRegister.register(({ value }) => {
   // @ts-expect-error A `category` exists only on `settings` actions.
   value.category.toUpperCase();
   if (value.section === 'settings') {
-    value.category satisfies string;
-    value.subCategory satisfies string;
+    expectTypeOf(value.category).toEqualTypeOf<string>();
+    expectTypeOf(value.subCategory).toEqualTypeOf<string>();
   }
   if (value.section === 'contentTypes') {
-    value.subjects satisfies (string | undefined)[];
+    expectTypeOf(value.subjects).toEqualTypeOf<(string | undefined)[]>();
   }
   if (value.section === 'plugins') {
-    value.pluginName satisfies string;
-    value.subCategory satisfies string;
+    expectTypeOf(value.pluginName).toEqualTypeOf<string>();
+    expectTypeOf(value.subCategory).toEqualTypeOf<string>();
   }
 });
 actionProvider.hooks.didRegister.register(({ value }) => {
@@ -185,7 +187,7 @@ actionProvider.hooks.didDelete.register(({ value }) => {
   // @ts-expect-error A `category` exists only on `settings` actions.
   value?.category.toUpperCase();
   if (value?.section === 'settings') {
-    value.category satisfies string;
+    expectTypeOf(value.category).toEqualTypeOf<string>();
   }
 });
 actionProvider.hooks.appliesPropertyToSubject.register(({ action }) => {
@@ -197,13 +199,13 @@ const readAction = actionProvider.get(dynamicId);
 // @ts-expect-error A `category` exists only on `settings` actions.
 readAction?.category.toUpperCase();
 if (readAction?.section === 'plugins') {
-  readAction.pluginName satisfies string;
+  expectTypeOf(readAction.pluginName).toEqualTypeOf<string>();
 }
 for (const storedAction of actionProvider.values()) {
   // @ts-expect-error A `category` exists only on `settings` actions.
   storedAction.category.toUpperCase();
   if (storedAction.section === 'contentTypes') {
-    storedAction.subjects satisfies (string | undefined)[];
+    expectTypeOf(storedAction.subjects).toEqualTypeOf<(string | undefined)[]>();
   }
 }
 const { sectionsBuilder } = app.service('admin::permission');
@@ -236,7 +238,7 @@ void app
       // @ts-expect-error A `category` exists only on `settings` actions.
       allowedAction.category.toUpperCase();
       if (allowedAction.section === 'settings') {
-        allowedAction.category satisfies string;
+        expectTypeOf(allowedAction.category).toEqualTypeOf<string>();
       }
     }
   });
@@ -245,9 +247,9 @@ void app
 // the condition fields only, so it has no `name`.
 const { conditionProvider } = app.service('admin::permission');
 conditionProvider.hooks.willRegister.register(({ key, value }) => {
-  key satisfies string;
-  value.id satisfies string;
-  value.displayName satisfies string;
+  expectTypeOf(key).toEqualTypeOf<string>();
+  expectTypeOf(value.id).toEqualTypeOf<string>();
+  expectTypeOf(value.displayName).toEqualTypeOf<string>();
 });
 conditionProvider.hooks.didRegister.register(
   ({ value }) => value.plugin satisfies string | undefined

@@ -1,3 +1,4 @@
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
@@ -8,5 +9,7 @@ declare const name: string;
 app.service(`api::${name}.${name}`) satisfies unknown;
 app.controller(`admin::${name}`) satisfies unknown;
 app.service<{ find(): void }>(`api::${name}.${name}`).find();
-app.controller<Core.Controller>(`admin::${name}`) satisfies Core.Controller;
-app.controller<Core.Controller>(`plugin::${name}.${name}`) satisfies Core.Controller;
+expectTypeOf(app.controller<Core.Controller>(`admin::${name}`)).toEqualTypeOf<Core.Controller>();
+expectTypeOf(
+  app.controller<Core.Controller>(`plugin::${name}.${name}`)
+).toEqualTypeOf<Core.Controller>();

@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/types';
 
 declare global {
@@ -25,7 +27,9 @@ declare const dynamicPlugin: string;
 
 // Once any ID is registered, references accept registered IDs only.
 const reference: Core.PermissionActionReference = 'plugin::lab.items.read';
-reference satisfies Core.RegisteredPermissionAction;
+// Loose on purpose: the reference is the literal action ID; the fixture checks that it is a registered action.
+expectTypeOf(reference).not.toBeAny();
+expectTypeOf(reference).toExtend<Core.RegisteredPermissionAction>();
 // @ts-expect-error A typo is not a registered ID.
 'plugin::lab.items.raed' satisfies Core.PermissionActionReference;
 // @ts-expect-error References are closed: a runtime string can name any action.

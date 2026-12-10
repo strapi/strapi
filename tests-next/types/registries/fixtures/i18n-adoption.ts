@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type {} from '@strapi/admin/strapi-server';
 import type {} from '@strapi/content-manager/strapi-server';
 import type { Core, Schema } from '@strapi/strapi';
@@ -28,7 +30,7 @@ const plugin = app.plugin('i18n');
 
 async function checkServiceContracts() {
   const code = await plugin.service('content-types').getValidLocale();
-  code satisfies string | null;
+  expectTypeOf(code).toEqualTypeOf<string | null>();
   // @ts-expect-error A configured default locale can be missing.
   code satisfies string;
   // @ts-expect-error Locale codes are strings.
@@ -42,18 +44,18 @@ async function checkServiceContracts() {
   fields.title.toUpperCase();
 
   const settings = await app.service('plugin::i18n.settings').getSettings();
-  settings satisfies { aiLocalizations: boolean } | null;
+  expectTypeOf(settings).toEqualTypeOf<{ aiLocalizations: boolean } | null>();
   // @ts-expect-error Settings may not have been saved yet.
   settings.aiLocalizations satisfies boolean;
   // @ts-expect-error Settings accept boolean flags.
   plugin.service('settings').setSettings({ aiLocalizations: 'yes' });
 
   const job = await plugin.service('ai-localization-jobs').getJobByDocument('api::page.page', 'id');
-  job satisfies Services.AILocalizationJob | null;
+  expectTypeOf(job).toEqualTypeOf<Services.AILocalizationJob | null>();
   // @ts-expect-error A document may not have a localization job.
   job.status satisfies 'processing' | 'completed' | 'failed';
   if (job !== null) {
-    job.status satisfies 'processing' | 'completed' | 'failed';
+    expectTypeOf(job.status).toEqualTypeOf<'processing' | 'completed' | 'failed'>();
     // @ts-expect-error Job records do not expose arbitrary fields as any.
     job.unknownField satisfies unknown;
   }
@@ -68,7 +70,7 @@ async function checkServiceContracts() {
     status: 'unknown',
   });
 
-  (await plugin.service('ai-localizations').isEnabled()) satisfies boolean;
+  expectTypeOf(await plugin.service('ai-localizations').isEnabled()).toEqualTypeOf<boolean>();
   const aiLocalizations = plugin.service('ai-localizations');
   aiLocalizations.generateDocumentLocalizations({ model: 'api::page.page', document: null });
   // @ts-expect-error Generation requires a document, not an arbitrary scalar.
@@ -90,7 +92,7 @@ async function checkServiceContracts() {
     .service('iso-locales')
     .getIsoLocales()
     .forEach((locale) => {
-      locale.code satisfies string;
+      expectTypeOf(locale.code).toEqualTypeOf<string>();
       // @ts-expect-error ISO catalog entries are not stored locales.
       locale.id satisfies unknown;
     });
