@@ -1,8 +1,10 @@
 import { env } from '@strapi/utils';
+import type { ContentApiRoutesFactory } from '@strapi/utils';
 
 import type {
   Strapi,
   Router,
+  RouterConfig,
   RouterInput,
   RouteInput,
   Controller,
@@ -54,21 +56,25 @@ export type LoadedPlugin = {
  * e.g. `plugin.routes['content-api']` of users-permissions, upload, i18n, email and
  * content-type-builder.
  *
- * It is a factory function that Strapi calls with `{ strapi }` when it registers the routes. It also
- * exposes the routes it returns as `.routes`, so an extension can add a route with
+ * It is a factory function that Strapi calls when it registers the routes. It also exposes the
+ * routes it returns as `.routes`, so an extension can add a route with
  * `plugin.routes['content-api'].routes.push(route)`. Strapi fills the `info` of each route.
  */
-export type ContentApiRouterFactory = ((params: { strapi: Strapi }) => RouterInput) & {
-  routes: RouteInput[];
-};
+export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
 
 /**
  * The plugin that Strapi passes to an application extension, `src/extensions/<plugin>/strapi-server`,
  * and that the extension returns.
  *
- * Unlike `LoadedPlugin`, `controllers` are objects of actions and each router holds input routes
- * (`info` optional), so an extension can read `plugin.controllers.user.me` and push a route on
- * `plugin.routes['content-api'].routes` without narrowing.
+ * It differs from `LoadedPlugin` in three members:
+ * - `config` is the merged plugin config: Strapi applies the user config before it runs the
+ *   extension.
+ * - each router holds input routes (`info` optional). By default a router is a router object or a
+ *   `ContentApiRouterFactory`, so `plugin.routes['content-api'].routes.push(route)` compiles.
+ * - `controllers` is a type argument. By default each controller is an object of actions or a
+ *   factory that returns one, as in `LoadedPlugin`: a plugin can mix both (e.g. in
+ *   users-permissions, `user` is an object and `auth` is a factory). Pass the controllers type of
+ *   the plugin to read or change an action without narrowing.
  *
  * Do not narrow a router with `typeof router !== 'function'` before you push a route: the content
  * API router of a core plugin is a function (`ContentApiRouterFactory`), so that branch never runs
@@ -76,31 +82,50 @@ export type ContentApiRouterFactory = ((params: { strapi: Strapi }) => RouterInp
  *
  * @example
  * ```ts
- * import type { Plugin } from '@strapi/strapi';
+ * import type { Core, Plugin } from '@strapi/strapi';
  *
- * export default (plugin: Plugin.Extension) => {
+ * type UsersPermissionsControllers = {
+ *   user: Core.Controller;
+ *   auth: (params: { strapi: Core.Strapi }) => Core.Controller;
+ * };
+ *
+ * export default (plugin: Plugin.Extension<UsersPermissionsControllers>) => {
+ *   // `user` is an object: add or replace an action on it
+ *   plugin.controllers.user.myRegistrations = async (ctx) => {
+ *     ctx.body = [];
+ *   };
+ *
  *   plugin.routes['content-api'].routes.push({
  *     method: 'GET',
  *     path: '/users/me/registrations',
  *     handler: 'user.myRegistrations',
+ *     config: { prefix: '' },
  *   });
+ *
+ *   // `auth` is a factory: wrap it, and change the action on the object it returns
+ *   const createAuth = plugin.controllers.auth;
+ *   plugin.controllers.auth = ({ strapi }) => {
+ *     const auth = createAuth({ strapi });
+ *     return {
+ *       ...auth,
+ *       async register(ctx, next) {
+ *         return auth.register(ctx, next);
+ *       },
+ *     };
+ *   };
  *
  *   return plugin;
  * };
  * ```
- *
- * The default `controllers` type matches plugins whose controllers are all objects (e.g.
- * users-permissions, email). For a plugin with factory controllers (e.g. upload,
- * content-type-builder, i18n's `ai-localization-jobs`), pass the controllers type, e.g.
- * `Plugin.Extension<Record<string, (params: { strapi: Core.Strapi }) => Core.Controller>>`.
  */
 export type Extension<
-  TControllers extends Record<string, Factory<Controller>> = Record<string, Controller>,
-  TRoutes extends Record<string, RouterInput | ContentApiRouterFactory> = Record<
+  TControllers extends Record<string, Factory<Controller>> = Record<string, Factory<Controller>>,
+  TRoutes extends Record<string, RouterConfig> | RouteInput[] = Record<
     string,
     RouterInput | ContentApiRouterFactory
   >,
-> = Omit<LoadedPlugin, 'controllers' | 'routes'> & {
+> = Omit<LoadedPlugin, 'config' | 'controllers' | 'routes'> & {
+  config: Record<string, unknown>;
   controllers: TControllers;
   routes: TRoutes;
 };
