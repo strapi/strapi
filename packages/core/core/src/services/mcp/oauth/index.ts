@@ -30,13 +30,9 @@ export type McpOAuthModule = ReturnType<typeof createMcpOAuthModule>;
  */
 export const createMcpOAuthModule = (strapi: Core.Strapi, config: McpOAuthConfiguration) => {
   const clientStore = createClientStore(strapi, {
-    ...(config.isClientIdMetadataDocumentEnabled()
-      ? {
-          resolveMetadataDocumentClient: createClientMetadataDocumentResolver({
-            logger: strapi.log,
-          }),
-        }
-      : {}),
+    resolveMetadataDocumentClient: config.isClientIdMetadataDocumentEnabled()
+      ? createClientMetadataDocumentResolver({ logger: strapi.log })
+      : undefined,
   });
   const codeStore = createCodeStore(strapi);
 

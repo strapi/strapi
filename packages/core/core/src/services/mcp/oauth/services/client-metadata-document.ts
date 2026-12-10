@@ -183,7 +183,7 @@ export type FetchMetadataDocument = (
 
 /**
  * Fetches a metadata document: GET over https, public addresses only, no redirects, bounded
- * size and time.
+ * size and time. The time limit is both an idle timeout and a deadline for the whole request.
  */
 export const fetchMetadataDocument: FetchMetadataDocument = (
   url,
@@ -228,6 +228,14 @@ export const fetchMetadataDocument: FetchMetadataDocument = (
       }
     );
 
+    // The `timeout` option only fires when the socket sits idle, so a host that trickles one
+    // byte every few seconds would never trip it. This deadline caps the whole exchange
+    // (lookup, connect, headers, body).
+    const deadline = setTimeout(
+      () => request.destroy(new Error('Request timed out')),
+      METADATA_DOCUMENT_FETCH_TIMEOUT_MS
+    );
+    request.on('close', () => clearTimeout(deadline));
     request.on('timeout', () => request.destroy(new Error('Request timed out')));
     request.on('error', reject);
   });

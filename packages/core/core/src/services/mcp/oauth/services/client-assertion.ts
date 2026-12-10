@@ -56,9 +56,31 @@ const parseJwks = (body: string): crypto.JsonWebKey[] | null => {
   }
 };
 
+/** The curve each ECDSA algorithm signs with (RFC 7518 §3.4). */
+const EC_CURVES = new Map([
+  ['ES256', 'P-256'],
+  ['ES384', 'P-384'],
+  ['ES512', 'P-521'],
+]);
+
+/**
+ * True when the key can verify a signature of this algorithm: an EC key on the algorithm's
+ * curve for ES*, an RSA key for RS* and PS*.
+ */
+const keyFitsAlgorithm = (key: crypto.JsonWebKey, alg: string): boolean => {
+  const curve = EC_CURVES.get(alg);
+
+  if (curve !== undefined) {
+    return key.kty === 'EC' && key.crv === curve;
+  }
+
+  return /^(RS|PS)\d+$/.test(alg) && key.kty === 'RSA';
+};
+
 /**
  * Picks the verification key: by `kid` when the assertion names one, otherwise the only
- * signing key of the set. Keys restricted to another use or algorithm never match.
+ * signing key of the set that fits the assertion's algorithm. Keys of another type or curve,
+ * or restricted to another use or algorithm, never match.
  */
 const selectKey = (
   keys: crypto.JsonWebKey[],
@@ -67,7 +89,7 @@ const selectKey = (
 ): crypto.JsonWebKey | undefined => {
   const candidates = keys.filter(
     (key) =>
-      (key.kty === 'RSA' || key.kty === 'EC') &&
+      keyFitsAlgorithm(key, alg) &&
       (key.use === undefined || key.use === 'sig') &&
       (key.alg === undefined || key.alg === alg)
   );

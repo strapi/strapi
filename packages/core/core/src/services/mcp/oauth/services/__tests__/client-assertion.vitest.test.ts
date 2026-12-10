@@ -45,7 +45,8 @@ const sign = (
     key = rsa.privateKey,
     kid = 'rsa-1',
     algorithm = 'RS256',
-  }: { key?: crypto.KeyObject; kid?: string | undefined; algorithm?: jwt.Algorithm } = {}
+    // `null` signs without a kid (`undefined` would fall back to the default)
+  }: { key?: crypto.KeyObject; kid?: string | null; algorithm?: jwt.Algorithm } = {}
 ) =>
   jwt.sign(
     {
@@ -57,7 +58,7 @@ const sign = (
       ...claims,
     },
     key,
-    { algorithm, ...(kid !== undefined ? { keyid: kid } : {}) }
+    { algorithm, ...(kid !== null ? { keyid: kid } : {}) }
   );
 
 const makeVerifier = (
@@ -106,8 +107,51 @@ describe('client assertion verifier', () => {
   test('uses the only key when the assertion has no kid', async () => {
     const { verifier } = makeVerifier([toJwk(rsa.publicKey, 'rsa-1')]);
 
-    await expect(verifier.verify(client, sign({}, { kid: undefined }))).resolves.toEqual({
+    await expect(verifier.verify(client, sign({}, { kid: null }))).resolves.toEqual({
       ok: true,
+    });
+  });
+
+  test('without a kid, picks the only key that fits the algorithm from a mixed key set', async () => {
+    // One RSA key, one P-256 key and one P-384 key, none declaring `alg`
+    const ec384 = crypto.generateKeyPairSync('ec', { namedCurve: 'P-384' });
+    const { verifier } = makeVerifier([
+      toJwk(rsa.publicKey, 'rsa-1'),
+      toJwk(ec.publicKey, 'ec-1'),
+      toJwk(ec384.publicKey, 'ec-384'),
+    ]);
+
+    await expect(verifier.verify(client, sign({}, { kid: null }))).resolves.toEqual({
+      ok: true,
+    });
+    await expect(
+      verifier.verify(client, sign({}, { key: ec.privateKey, kid: null, algorithm: 'ES256' }))
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      verifier.verify(client, sign({}, { key: ec384.privateKey, kid: null, algorithm: 'ES384' }))
+    ).resolves.toEqual({ ok: true });
+  });
+
+  test('without a kid, rejects when two keys fit the algorithm', async () => {
+    const { verifier } = makeVerifier([
+      toJwk(rsa.publicKey, 'rsa-1'),
+      toJwk(other.publicKey, 'rsa-2'),
+    ]);
+
+    await expect(verifier.verify(client, sign({}, { kid: null }))).resolves.toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('no signing key'),
+    });
+  });
+
+  test('rejects a kid that names a key of another type than the algorithm needs', async () => {
+    const { verifier } = makeVerifier();
+
+    // An RS256 assertion pointing at the EC key: no key is selected, so nothing reaches the
+    // signature check with a mismatched key.
+    await expect(verifier.verify(client, sign({}, { kid: 'ec-1' }))).resolves.toEqual({
+      ok: false,
+      reason: `no signing key ec-1 in ${JWKS_URI}`,
     });
   });
 
