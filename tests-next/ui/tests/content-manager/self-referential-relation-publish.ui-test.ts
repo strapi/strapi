@@ -6,7 +6,7 @@ import { EditViewPage, ListViewPage, RelationField } from '../../pages';
  * view immediately after publishing, without a manual page refresh.
  *
  * Server-side persistence of self-referential relations on publish is covered by the API
- * integration tests (self-referential-relations.test.api.ts). This complements them at the UI
+ * integration tests (self-referential-relations.api-test.ts). This complements them at the UI
  * layer: the explicit reload at the end distinguishes a front-end cache/invalidation problem
  * (chip missing before reload, present after) from actual server-side data loss (missing in
  * both).

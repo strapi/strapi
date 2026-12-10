@@ -78,8 +78,12 @@ export function createAssetsDestinationWritable(
         const canUploadStream = typeof uploadProvider.uploadStream === 'function';
 
         // Build uploadData here so the stream is fully populated before the provider reads it.
-        const uploadData = {
-          ...chunk.metadata,
+        // The source's `provider_metadata` describes the asset where the source stored it, so it is
+        // left out: the destination row gets what the destination provider sets, or none, as a
+        // replace or delete reads it to find the asset.
+        const { provider_metadata: _sourceProviderMetadata, ...metadata } = chunk.metadata;
+        const uploadData: typeof metadata & { provider_metadata?: Record<string, unknown> } = {
+          ...metadata,
           ...(canUploadStream
             ? { stream: Readable.from(bufferedChunks) }
             : { buffer: Buffer.concat(bufferedChunks) }),
@@ -109,6 +113,11 @@ export function createAssetsDestinationWritable(
                 const specificFormat = entry?.formats?.[uploadData.type];
                 if (specificFormat) {
                   specificFormat.url = uploadData.url;
+                  if (uploadData.provider_metadata) {
+                    specificFormat.provider_metadata = uploadData.provider_metadata;
+                  } else {
+                    delete specificFormat.provider_metadata;
+                  }
                 }
                 await strapi.db.query('plugin::upload.file').update({
                   where: { id: entry.id },
@@ -132,6 +141,7 @@ export function createAssetsDestinationWritable(
                 data: {
                   url: entry.url,
                   provider,
+                  provider_metadata: uploadData.provider_metadata ?? null,
                 },
               });
             } catch (error) {
