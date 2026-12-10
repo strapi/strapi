@@ -219,9 +219,12 @@ export interface Strapi extends StrapiContainer, Lookups {
   db: IsStrict extends false ? Database : Modules.Lifecycles.StrictDatabase;
   /**
    * The application's `src/index` module, not the Koa application (`server.app`): its `register`,
-   * `bootstrap` and `destroy` lifecycles, any other key failing validation at startup. `undefined`
-   * before loading, when the application has no `src` directory or `src/index` file, and after
-   * `destroy`. Without strict types it stays `any`, as on develop (`app-module.test.ts` pins it).
+   * `bootstrap` and `destroy` lifecycles, any other key failing validation at startup. Set by the
+   * first provider of `register`, before any plugin or application lifecycle runs. `undefined`
+   * before loading, when the application has no `src` directory, no `src/index` file or no default
+   * export in it, and after `destroy`. Values assigned to it after loading are not typed: keep
+   * application state in a service. Without strict types it stays `any`, as on develop
+   * (`app-module.test.ts` pins it).
    */
   app: IsStrict extends false ? any : AppModule | undefined;
   EE?: boolean;

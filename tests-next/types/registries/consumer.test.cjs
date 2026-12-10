@@ -1353,6 +1353,17 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
     assertClean(compile(['media-permissive.ts']), `${resolution}, media without strict types`);
   });
 
+  test(`${resolution}: strapi.app is the src/index module with strict types, and any without`, () => {
+    assertClean(
+      compile(['strapi-strict.d.ts', 'app-module/src/index.ts', 'app-module.ts']),
+      `${resolution}, strapi.app in strict mode`
+    );
+    assertClean(
+      compile(['app-module/src/index.ts']),
+      `${resolution}, src/index without strict types`
+    );
+  });
+
   test(`${resolution}: a required reference config is required with and without strictNullChecks`, () => {
     assertClean(
       compile(['strapi-strict.d.ts', 'reference-config-null-checks.ts']),
