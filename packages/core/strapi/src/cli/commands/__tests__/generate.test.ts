@@ -143,42 +143,57 @@ describe('strapi generate', () => {
     expect(argv).toEqual(['node', 'strapi', 'content-type']);
   });
 
-  test.each([
-    ['without a terminal', NO_TTY],
-    ['in CI', { interactive: false, reason: 'ci' } as const],
-    ['in a terminal', INTERACTIVE],
-  ])('%s, passes positional answers to the prompts', async (_, mode) => {
-    mockPromptMode(mode);
-
-    const argv = await run(['migration', 'add-default-categories']);
-
-    expect(generators.runCLI).toHaveBeenCalled();
-    expect(generators.generate).not.toHaveBeenCalled();
-    expect(argv).toEqual(['node', 'strapi', 'migration', 'add-default-categories']);
-  });
-
-  test('passes several positional answers to the prompts', async () => {
-    mockPromptMode(NO_TTY);
+  test('in a terminal, passes positional answers to the prompts', async () => {
+    mockPromptMode(INTERACTIVE);
 
     const argv = await run(['api', 'newsletter', 'false']);
 
     expect(generators.runCLI).toHaveBeenCalled();
+    expect(generators.generate).not.toHaveBeenCalled();
     expect(argv).toEqual(['node', 'strapi', 'api', 'newsletter', 'false']);
   });
 
-  test('rejects positional answers with --non-interactive or with answer flags', async () => {
+  test.each([
+    ['without a terminal', NO_TTY],
+    ['in CI', { interactive: false, reason: 'ci' } as const],
+    ['with --non-interactive', INTERACTIVE, ['--non-interactive']],
+  ])(
+    '%s, uses one positional answer as --name without prompting',
+    async (_, mode, extraArgs: string[] = []) => {
+      mockPromptMode(mode);
+
+      await run(['migration', 'add-default-categories', ...extraArgs]);
+
+      expect(generators.runCLI).not.toHaveBeenCalled();
+      expect(generators.generate).toHaveBeenCalledWith(
+        'migration',
+        expect.objectContaining({ name: 'add-default-categories' }),
+        { dir: cwd, overwrite: false }
+      );
+    }
+  );
+
+  test('without a terminal, rejects a second positional answer', async () => {
+    mockPromptMode(NO_TTY);
+
+    await expectExit(1, () => run(['controller', 'newsletter', 'api']));
+
+    expect(generators.runCLI).not.toHaveBeenCalled();
+    expect(generators.generate).not.toHaveBeenCalled();
+    expect(ctx.logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/^Unexpected argument "api": The input or the output is not a terminal/)
+    );
+  });
+
+  test('rejects positional answers with answer flags', async () => {
     mockPromptMode(INTERACTIVE);
 
-    await expectExit(1, () => run(['migration', 'add-x', '--non-interactive']));
     await expectExit(1, () => run(['service', 'mailer', '--api', 'mail']));
 
     expect(generators.runCLI).not.toHaveBeenCalled();
     expect(generators.generate).not.toHaveBeenCalled();
     expect(ctx.logger.error).toHaveBeenCalledWith(
-      expect.stringMatching(/^Unexpected argument "add-x"/)
-    );
-    expect(ctx.logger.error).toHaveBeenCalledWith(
-      expect.stringMatching(/^Unexpected argument "mailer"/)
+      expect.stringMatching(/^Unexpected argument "mailer": flags and positional answers/)
     );
   });
 
