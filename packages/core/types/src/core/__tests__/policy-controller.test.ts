@@ -45,6 +45,18 @@ export const isOwner: Core.PolicyHandler = (policyContext) => {
   return typeof id === 'string' && id === String(policyContext.state?.user?.id);
 };
 
+// A param is a raw router value that may be missing, so it must be checked before string use.
+export const uncheckedParam: Core.PolicyHandler = (policyContext) => {
+  if (policyContext.params === undefined) {
+    return false;
+  }
+
+  // @ts-expect-error `params.id` is `string | undefined` until it is checked.
+  const id: string = policyContext.params.id;
+
+  return id.length > 0;
+};
+
 // @ts-expect-error a policy must return a boolean or nothing, not any other value.
 export const invalidPolicy: Core.PolicyHandler = () => 'allowed';
 
