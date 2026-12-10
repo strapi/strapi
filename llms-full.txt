@@ -6255,7 +6255,7 @@ The package has one entry point per runtime. `./strapi-admin` is the React code,
 
 #### `StrapiApp`
 
-`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. Plugins add columns and filters to the API tokens, roles, users and audit logs lists, and to the Media Library, with hooks. Read [List columns and filters](./list-extensions.md). The app also holds the `router`, the `widgets`, the `customFields`, the `formFields` and the `unstable_mainNav` APIs. With `formFields`, plugins add fields to the role, user and API token forms: read [Admin form extensions](./form-extensions.md). Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests. Plugins add a menu at the bottom of the main navigation with `unstable_addMainNavMenu` and tint it with `unstable_addMainNavTint`: read [Main navigation extensions](./main-nav.md).
+`StrapiApp` in [`admin/src/StrapiApp.tsx`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/StrapiApp.tsx) is the admin application object. `renderAdmin` creates it with the plugins that the admin build collects. It runs each plugin `register` and then `bootstrap`, loads the translations, and renders. During `register`, plugins call methods such as `registerPlugin`, `addMenuLink`, `addSettingsLink`, `addReducers`, `addMiddlewares`, `createHook`, `registerHook` and `unstable_addRequestHeaders`. Plugins add columns and filters to the API tokens, roles, users and audit logs lists, and to the Media Library, with hooks. Read [List columns and filters](./list-extensions.md). The app also holds the `router`, the `widgets`, the `customFields`, the `formFields` and the `unstable_mainNav` APIs. With `formFields`, plugins add fields to the role, user and API token forms: read [Admin form extensions](./form-extensions.md). Read [Request headers](./request-headers.md) for the headers that plugins add to admin requests, and for `unstable_useClearAdminCache`, which clears the cached data when the context of these headers changes. Plugins add a menu at the bottom of the main navigation with `unstable_addMainNavMenu` and tint it with `unstable_addMainNavTint`: read [Main navigation extensions](./main-nav.md).
 
 #### Shared UI and state
 
@@ -6986,6 +6986,66 @@ A value that is `undefined` or `null` only skips the entry of that provider. If 
 A call reads the providers once, when it starts. The retry after a 401 sends the same values as the first attempt. Without this, a write sent while the tab worked in one space could be replayed in another space if the tab switched while the token refreshed. `uploadFileViaXHR` also reads the providers once and reuses them for its retry.
 
 A new Media Library drop reads the providers once, when the user drops the files. All files of the drop and all retries of these files send the same values, also when the tab switches space while the drop uploads. If the read fails, every file of the drop shows an upload error and no file is sent. A retry then reads the providers again, once for the whole drop, and all later retries of the drop send these values. In a media field, when the failed row is no longer in the upload store, Retry starts a new drop with the same file, so it reads the providers again. `uploadFileViaXHR` reads the providers itself only when its caller does not give it the headers. The legacy Media Library (`useLegacyMediaLibrary`) does not give them, so it reads the providers once per file.
+
+### When the context changes
+
+When the tab switches to another context, for example another space, the data that the admin cached for the old one must go, without a page reload. Call the function that `unstable_useClearAdminCache()` returns, from `@strapi/admin/strapi-admin`, right after the provider starts returning the new value. Ask the user first when a form has unsaved edits: see [Before the switch](#before-the-switch). Code: [`admin/src/hooks/useClearAdminCache.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/useClearAdminCache.ts) and `clearAdminApiCache` in [`admin/src/services/admin.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/services/admin.ts).
+
+```tsx
+const clearAdminCache = unstable_useClearAdminCache();
+
+const onSpaceChange = (space: string) => {
+  sessionStorage.setItem('my-plugin:space', space);
+  clearAdminCache();
+};
+```
+
+The function:
+
+- Resets the RTK Query `adminApi` cache, as `adminApi.util.resetApiState()` does, so every query starts again and an answer to a request sent before the call is dropped.
+- Keeps the last value of `init`, `information`, the current user and their permissions while they refetch, so the admin layout does not show its loading screen. `adminApi.util.resetApiState()` alone drops them, and the layout unmounts the page until they come back. A page with its own queries still shows its loading state and mounts again, so its unsaved edits are lost: see [Before the switch](#before-the-switch).
+- Resets the react-query cache, which the legacy Media Library, the Users & Permissions plugin and the Email plugin use: its queries on screen refetch and the others lose their data. A query with `initialData` goes back to it, and one with `enabled: false` stays there until it runs again.
+
+Limits:
+
+- The user stays the same. Until the new permissions come back, the admin checks the previous ones; the server still checks each request. When the user changes, the admin resets everything itself and shows its loading screen.
+- If one of the kept queries fails to refetch (for example a 403 in the new context), it keeps its previous value and gets the error: the plugin handles that case.
+- The reset also drops the state of mutations in flight, so a Save button can turn active again before its request ends. Call the function when no save is pending.
+- The Content Manager shows its own loading screen until it has the content types of the new context, and then mounts its page again. Its side menu never shows the old links (`adminApi.util.resetApiState()` also resets them).
+- The Content Manager waits for the new permissions before it checks the new content types against them (`isFetchingPermissions` of `useAuth`). Otherwise the previous permissions could hide every new content type, and it would send the user to its 403 page, which does not send them back.
+- The Content Manager list view keeps its filters, sort and page size per model in `localStorage` (keys that start with `STRAPI_LIST_VIEW_SETTINGS:<model>`), and the function does not clear them. A relation filter chosen in the previous context can point to entries that do not exist in the new one.
+- Data that a plugin keeps outside these two caches, in its own state or store, is the plugin's to clear.
+- Calling it again before the previous call has restored its values (two listeners, or a fast switch through several contexts) is safe: the values kept by the first call are restored, and each query refetches once.
+
+#### Before the switch
+
+The Content Manager edit view mounts again after the reset, and so do the pages that load their own data, such as the Settings edit pages. The URL does not change, so no navigation prompt runs and unsaved edits are lost. Ask the user before the provider starts returning the new value: `unstable_hasUnsavedChanges()`, from `@strapi/admin/strapi-admin`, returns `true` while a form that renders the admin's `Blocker` has unsaved edits. Session-expiry logout uses the same check before it signs the user out.
+
+```tsx
+const clearAdminCache = unstable_useClearAdminCache();
+const [pendingSpace, setPendingSpace] = React.useState<string | null>(null);
+
+const switchSpace = (space: string) => {
+  sessionStorage.setItem('my-plugin:space', space);
+  clearAdminCache();
+};
+
+const onSpaceChange = (space: string) => {
+  if (unstable_hasUnsavedChanges()) {
+    // Opens a ConfirmDialog whose confirm button calls switchSpace(pendingSpace)
+    setPendingSpace(space);
+    return;
+  }
+
+  switchSpace(space);
+};
+```
+
+The forms that render `Blocker` are the Content Manager edit view and preview, and the Media Library asset details. The Settings edit pages do not render it: they have no prompt when the user navigates away either, so their edits are lost without a warning. A plugin form registers its own edits with the `Blocker` of the admin's `Form`.
+
+#### A new tab keeps the tab's context
+
+A plugin can keep the context of a tab in `sessionStorage`, which each tab has its own copy of. The browser copies it only to a tab opened with an opener. The Content Manager opens these admin links in a new tab with an opener: "Open in new tab" in the list view, a relation opened in a new tab, and Edit in the bulk publish dialog. They open the tab with `window.open` and then set its `opener` to `null`: the copy is made when the tab opens, so the new tab keeps it but has no handle on the tab that opened it (`openInNewTab` in the Content Manager's `utils/newTab.ts`). The relation link and the bulk publish Edit link do it on a plain click. With a Ctrl, Cmd or Shift click, a middle click, or from the address bar, the browser opens the tab itself and it starts without a copy. "Open in new tab" in the list view is a menu item that always copies it. So the plugin needs a fallback, for example the last context chosen in any tab.
 
 ### When a provider fails
 
