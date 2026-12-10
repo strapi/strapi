@@ -60,17 +60,37 @@ const createCoreController = <
 };
 
 /**
+ * The members that the contract registered for `TUID` adds to the core service of its content type,
+ * e.g. `total` of `ServiceContract = Core.CoreAPI.Service.ContentType<uid> & { total(): … }`.
+ * `unknown` when `TUID` has no contract, or only the type its module provides (see
+ * `Core.ServiceFactoryUID`).
+ */
+type ContractMembers<TUID extends UID.ContentType> = TUID extends Core.ServiceFactoryUID
+  ? Omit<Core.ServiceFor<TUID>, keyof Core.CoreAPI.Service.ContentType<TUID>>
+  : unknown;
+
+/**
  * A core service config with strict types: `this` is the service. The overrides in `this` come
  * from `TThis`, which defaults to `TService` and has no inference site, so a method that returns a
  * value computed from `this` does not fix `TService` before the config's type is known (see
  * `Core.CoreAPI.Controller.FactoryConfig`).
+ *
+ * When `TUID` has a registered contract, the config must define the members the contract adds
+ * ({@link ContractMembers}), and their parameters take the contract's types. The conditional
+ * resolves the config before TypeScript reads the contextual type of a member: the generic
+ * `Partial<…>` would otherwise give every member the `any` parameters of the service `Generic`.
  */
 type StrictCoreServiceConfig<
   TUID extends UID.ContentType,
   TService extends Core.CoreAPI.Service.Extendable<TUID>,
   TThis,
-> = Partial<Core.CoreAPI.Service.Extendable<TUID> & TService> &
-  ThisType<StrictCoreServiceThis<Core.CoreAPI.Service.Extendable<TUID> & TThis>>;
+> = [TUID] extends [unknown]
+  ? Partial<Core.CoreAPI.Service.Extendable<TUID> & TService> &
+      ContractMembers<TUID> &
+      ThisType<
+        StrictCoreServiceThis<Core.CoreAPI.Service.Extendable<TUID> & ContractMembers<TUID> & TThis>
+      >
+  : never;
 
 /**
  * `this` in a core service config with strict types: the members of `TService`, and any other

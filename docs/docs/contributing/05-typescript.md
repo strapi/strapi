@@ -644,13 +644,14 @@ declare global {
   returns through `this`, annotate the method's return type. The factories type `this` from a type
   parameter that TypeScript does not infer (`TThis`, see
   `Core.CoreAPI.Controller.FactoryConfig`). Do not pass it.
-- Known gap: a service's `ServiceContract` export and `satisfies Core.ServiceFactory<uid>` check
-  the factory's result, but they do not type `this`. In a strict `createCoreService` method whose
-  returned value reads `this`, a value that another custom method returns through `this` stays
-  `unknown`, even when the service exports its contract. The error shows where the value is used,
-  not where it comes from: `const cart = await this.openCartOf(userId)` compiles, and
-  `cart.documentId` fails with `'cart' is of type 'unknown'` (TS18046). Annotate the return type of
-  the method that makes the call, e.g. `addItem(id: number): Promise<Cart>`.
+- With strict types, a `createCoreService` config whose UID has a registered contract (a
+  `ServiceContract` export) must define the members the contract adds to the core service, and
+  their unannotated parameters take the contract's types: `async total({ boxId, factor })` is
+  checked against `total(input: { boxId: string; factor: number })`. A missing member, or a
+  parameter type that does not accept the contract's, is an error at the config. In `this`, the
+  contract's members keep their types, also in a method whose returned value reads `this`. Other
+  members of the config keep the types of `Core.CoreAPI.Service.Extendable`: their unannotated
+  parameters are `any`, and a call to them through `this` returns `unknown`.
 - In an application, type generation registers the `ServiceContract` or `ControllerContract` type
   that a service or controller module exports. Check the module's factory against its own UID only
   with that export: without it, the registered type is inferred from the factory itself, so type
