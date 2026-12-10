@@ -2,9 +2,9 @@ import { env } from '@strapi/utils';
 import type { ContentApiRoutesFactory as UtilsContentApiRoutesFactory } from '@strapi/utils';
 
 import type {
+  CoreAPI,
   Strapi,
   Router,
-  RouterConfig,
   RouterInput,
   RouteInput,
   Controller,
@@ -65,7 +65,29 @@ export type LoadedPlugin = {
 export type ContentApiRoutesFactory = UtilsContentApiRoutesFactory<RouteInput[]>;
 
 /**
- * The type options of `Extension`. Each one is optional and has a default.
+ * A router as a plugin holds it when its extension runs, before Strapi registers the routes: a
+ * router object, a `ContentApiRoutesFactory`, a plain router factory, an array of routes, or a
+ * router made with `createCoreRouter`.
+ *
+ * Only the router object and the `ContentApiRoutesFactory` expose their routes as `.routes`. A plain
+ * factory has no `.routes`, and the `routes` getter of a `createCoreRouter` router throws until
+ * Strapi registers the plugin content types, after the extension.
+ */
+type ExtensionRouter =
+  | RouterInput
+  | ContentApiRoutesFactory
+  | ((params: { strapi: Strapi }) => RouterInput)
+  | RouteInput[]
+  | CoreAPI.Router.Router;
+
+/**
+ * The routes of a plugin when its extension runs: routers by name, or one array of routes. A plugin
+ * without routes holds an empty array.
+ */
+type ExtensionRoutes = Record<string, ExtensionRouter> | RouteInput[];
+
+/**
+ * The type options of `Extension` and `ExtensionPlugin`. Each one is optional and has a default.
  */
 type ExtensionOptions = {
   /**
@@ -74,44 +96,62 @@ type ExtensionOptions = {
    */
   controllers?: Record<string, Factory<Controller>>;
   /**
-   * The routes of the plugin. Default: each router is a router object or a
-   * `ContentApiRoutesFactory`.
+   * The routes of the plugin. Default: any shape a plugin can hold (`ExtensionRoutes`), so a route
+   * can be pushed only after a check, or with this option.
    */
-  routes?: Record<string, RouterConfig> | RouteInput[];
+  routes?: ExtensionRoutes;
 };
 
 /**
- * A content type schema as the plugin declares it: Strapi sets `uid`, `modelType` and `modelName`
- * when it registers the content type, after the extension.
+ * A content type schema as the plugin declares it: Strapi sets `uid`, `modelType` and `modelName`,
+ * and defaults `kind` to `collectionType`, when it registers the content type, after the
+ * extension.
  */
-type ExtensionContentTypeSchema = Omit<ContentTypeSchema, 'uid' | 'modelType' | 'modelName'> &
-  Partial<Pick<ContentTypeSchema, 'uid' | 'modelType' | 'modelName'>>;
+type ExtensionContentTypeSchema = Omit<
+  ContentTypeSchema,
+  'uid' | 'modelType' | 'modelName' | 'kind'
+> &
+  Partial<Pick<ContentTypeSchema, 'uid' | 'modelType' | 'modelName' | 'kind'>>;
 
 /**
  * The plugin that Strapi passes to an application extension, `src/extensions/<plugin>/strapi-server`,
- * and that the extension returns. Strapi replaces the plugin with the return value, so the
- * extension must return it. The extension can be sync or async.
+ * and that the extension returns. Type the extension itself with `Extension`.
  *
- * It differs from `LoadedPlugin` in three members, and takes the controllers and routes types of
- * the plugin as options (`Plugin.Extension<{ controllers?: …; routes?: … }>`):
+ * It differs from `LoadedPlugin` in four members, and takes the controllers and routes types of the
+ * plugin as options (`Plugin.ExtensionPlugin<{ controllers?: …; routes?: … }>`):
  * - `config` is the merged plugin config: Strapi applies and validates the user config before it
  *   runs the extension, and does not validate it again. Set keys on `plugin.config` itself.
- * - each router holds input routes (`info` optional). By default a router is a router object or a
- *   `ContentApiRoutesFactory`, so `plugin.routes['content-api'].routes.push(route)` compiles.
+ * - `routes` holds the routers as the plugin declares them, with input routes (`info` optional).
+ *   By default it is any shape a plugin can hold: routers by name (router objects,
+ *   `ContentApiRoutesFactory`, plain router factories, arrays of routes, `createCoreRouter`
+ *   routers), or one array of routes (a plugin without routes holds `[]`). Only some of them expose
+ *   `.routes`, so `plugin.routes['content-api'].routes.push(route)` compiles only with the routes
+ *   type of the plugin in the `routes` option.
+ * - `controllers` keeps the `LoadedPlugin` type by default: each controller is an object of actions
+ *   or a factory that returns one, and a plugin can mix both (e.g. in users-permissions, `user` is
+ *   an object and `auth` is a factory). Pass the controllers type of the plugin in the
+ *   `controllers` option to read or change an action without narrowing.
  * - `contentTypes` holds the content types as the plugin declares them: `schema.uid`,
- *   `schema.modelType` and `schema.modelName` are optional, because Strapi sets them when it
- *   registers the content types, after the extension.
- *
- * `controllers` keeps the `LoadedPlugin` type by default: each controller is an object of actions or
- * a factory that returns one, and a plugin can mix both (e.g. in users-permissions, `user` is an
- * object and `auth` is a factory). Pass the controllers type of the plugin to read or change an
- * action without narrowing.
- *
- * Pass the routes type of the plugin too. The default routes type does not describe three shapes,
- * for which `.routes.push` compiles and Strapi then fails at startup: a plugin without routes holds
- * `[]`; a plain router factory (as the plugin generator writes it) has no `.routes`; the `routes`
- * getter of a `createCoreRouter` router throws, because Strapi registers plugin content types after
- * the extension.
+ *   `schema.modelType`, `schema.modelName` and `schema.kind` are optional, because Strapi sets them
+ *   when it registers the content types, after the extension.
+ */
+export type ExtensionPlugin<TOptions extends ExtensionOptions = ExtensionOptions> = Omit<
+  LoadedPlugin,
+  'config' | 'controllers' | 'routes' | 'contentTypes'
+> & {
+  config: Record<string, unknown>;
+  controllers: TOptions extends { controllers: infer TControllers }
+    ? TControllers
+    : Record<string, Factory<Controller>>;
+  routes: TOptions extends { routes: infer TRoutes } ? TRoutes : ExtensionRoutes;
+  contentTypes: Record<string, { schema: ExtensionContentTypeSchema }>;
+};
+
+/**
+ * An application extension of a plugin, the default export of
+ * `src/extensions/<plugin>/strapi-server`. Strapi calls it with the plugin (`ExtensionPlugin`) and
+ * replaces the plugin with the return value, so the extension must return the plugin. It can be
+ * sync or async: the loader awaits it.
  *
  * Do not narrow a router with `typeof router !== 'function'` before you push a route: the content
  * API router of a core plugin is a function (`ContentApiRoutesFactory`), so that branch never runs
@@ -122,7 +162,7 @@ type ExtensionContentTypeSchema = Omit<ContentTypeSchema, 'uid' | 'modelType' | 
  * ```ts
  * import type { Core, Plugin } from '@strapi/strapi';
  *
- * type UsersPermissionsExtension = Plugin.Extension<{
+ * const extension: Plugin.Extension<{
  *   controllers: {
  *     user: Core.Controller;
  *     auth: (params: { strapi: Core.Strapi }) => Core.Controller;
@@ -131,9 +171,7 @@ type ExtensionContentTypeSchema = Omit<ContentTypeSchema, 'uid' | 'modelType' | 
  *     admin: Core.RouterInput;
  *     'content-api': Plugin.ContentApiRoutesFactory;
  *   };
- * }>;
- *
- * export default (plugin: UsersPermissionsExtension) => {
+ * }> = (plugin) => {
  *   // `user` is an object: add or replace an action on it
  *   plugin.controllers.user.myRegistrations = async (ctx) => {
  *     ctx.body = [];
@@ -162,20 +200,12 @@ type ExtensionContentTypeSchema = Omit<ContentTypeSchema, 'uid' | 'modelType' | 
  *   // Strapi replaces the plugin with the return value
  *   return plugin;
  * };
+ *
+ * export default extension;
  * ```
  */
-export type Extension<TOptions extends ExtensionOptions = ExtensionOptions> = Omit<
-  LoadedPlugin,
-  'config' | 'controllers' | 'routes' | 'contentTypes'
-> & {
-  config: Record<string, unknown>;
-  controllers: TOptions extends { controllers: infer TControllers }
-    ? TControllers
-    : Record<string, Factory<Controller>>;
-  routes: TOptions extends { routes: infer TRoutes }
-    ? TRoutes
-    : Record<string, RouterInput | ContentApiRoutesFactory>;
-  contentTypes: Record<string, { schema: ExtensionContentTypeSchema }>;
-};
+export type Extension<TOptions extends ExtensionOptions = ExtensionOptions> = (
+  plugin: ExtensionPlugin<TOptions>
+) => ExtensionPlugin<TOptions> | Promise<ExtensionPlugin<TOptions>>;
 
 export * as Config from './config';
