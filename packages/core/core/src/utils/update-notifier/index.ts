@@ -3,7 +3,6 @@ import Configstore from 'configstore';
 import semver from 'semver';
 import boxen from 'boxen';
 import chalk from 'chalk';
-import { env } from '@strapi/utils';
 import type { Core } from '@strapi/types';
 
 import pkg from '../../../package.json';
@@ -87,13 +86,6 @@ export const createUpdateNotifier = (strapi: Core.Strapi) => {
     config.set('lastNotification', now);
     console.log(message);
   };
-
-  // TODO v6: Remove this warning
-  if (env.bool('STRAPI_DISABLE_UPDATE_NOTIFICATION', false)) {
-    strapi.log.warn(
-      'STRAPI_DISABLE_UPDATE_NOTIFICATION is no longer supported. Instead, set logger.updates.enabled to false in your server configuration.'
-    );
-  }
 
   if (!strapi.config.get('server.logger.updates.enabled') || !config) {
     return;
