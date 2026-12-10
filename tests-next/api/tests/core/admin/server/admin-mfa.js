@@ -82,10 +82,10 @@ module.exports = {
       await strapi.service('admin::user').updateById(id, data);
     },
 
-    /** Columns of a table, by name. */
+    /** Columns of a table, by name. Through knex: not every dialect's schema inspector has
+     * `getColumns` (PostgreSQL's reads columns in bulk only). */
     async columns({ strapi }, { table }) {
-      const columns = await strapi.db.dialect.schemaInspector.getColumns(table);
-      return columns.map((column) => column.name);
+      return Object.keys(await strapi.db.connection(table).columnInfo());
     },
 
     /** Foreign keys of a table, as the schema inspector reports them. */
