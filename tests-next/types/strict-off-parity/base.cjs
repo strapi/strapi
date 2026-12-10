@@ -135,20 +135,25 @@ function copySlim(checkout, directory) {
 // Extracts the merge base with `git archive` (never a worktree: it stays outside the repository and
 // its refs), installs it, builds the declarations of the surface packages and their dependencies and
 // the generators, then keeps the slim copy in `directory`.
-function buildBase(sha, directory) {
+// A baseline folder sits outside the repository, and only a folder this helper created (a stale or
+// interrupted build) is replaced.
+function assertBaselineFolder(directory) {
   const inRepository = path.relative(repository, directory).startsWith('..') === false;
 
   assert.ok(
     inRepository === false,
     `The merge base must be built outside the repository: ${directory}`
   );
-  // Only a folder this helper created (a stale or interrupted build) is replaced.
   assert.ok(
     fs.existsSync(directory) === false ||
       fs.readdirSync(directory).length === 0 ||
       fs.existsSync(path.join(directory, BUILT_MARKER)) === true,
     `${directory} is not empty and holds no merge base build: remove it or pick another --base-dir`
   );
+}
+
+function buildBase(sha, directory) {
+  assertBaselineFolder(directory);
 
   const checkout = `${directory}.checkout`;
   const roots = [...SURFACE, GENERATORS].map(({ name }) => name);
@@ -233,7 +238,22 @@ function resolveBaseline(values) {
     `Cannot find the merge base of ${ref} and HEAD in ${repository}, fetch ${ref} first:\n${base.error}`
   );
 
+  const given = values['base-dir'] ?? process.env.STRAPI_STRICT_OFF_BASE_DIR;
+
   if (base.output === git(['rev-parse', 'HEAD']).output) {
+    // On develop, HEAD is the merge base of the next pull requests: with a baseline folder to
+    // build, it is filled from the head build, so that CI caches it for them.
+    if (values['build-base'] === true && given !== undefined) {
+      const directory = path.resolve(given);
+
+      if (isBuilt(directory, base.output) === false) {
+        assertBaselineFolder(directory);
+        fs.rmSync(directory, { recursive: true, force: true });
+        copySlim(repository, directory);
+        fs.writeFileSync(path.join(directory, BUILT_MARKER), `${base.output}\n`);
+      }
+    }
+
     return {
       directory: repository,
       description: `HEAD, the merge base of ${ref} (${base.output}), as its own baseline`,
@@ -241,9 +261,7 @@ function resolveBaseline(values) {
   }
 
   const directory = path.resolve(
-    values['base-dir'] ??
-      process.env.STRAPI_STRICT_OFF_BASE_DIR ??
-      path.join(os.tmpdir(), 'strapi-strict-off-base', base.output)
+    given ?? path.join(os.tmpdir(), 'strapi-strict-off-base', base.output)
   );
 
   if (isBuilt(directory, base.output) === false) {

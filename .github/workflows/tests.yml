@@ -197,18 +197,10 @@ jobs:
         run: yarn nx affected --target=test:ts:front --nx-ignore-cycles
       - name: Published registry contracts
         run: yarn test:types:registries
-      # Builds the merge base with develop outside the workspace and compares with it. Once: the
-      # types do not depend on the Node.js version.
-      - name: Strict-off type generation and surface parity with the merge base
-        if: matrix.node == 22
-        run: yarn test:types:strict-off --build-base
-        env:
-          # The merge base installs from the archives the monorepo install downloaded
-          YARN_ENABLE_GLOBAL_CACHE: 'false'
-          YARN_CACHE_FOLDER: ${{ github.workspace }}/.yarn/cache
-          YARN_NM_MODE: 'hardlinks-local'
-      # The strict-off parity checks compare with the merge base with develop. Its build (manifests,
-      # declarations and type generators, a few megabytes) only changes with the merge base.
+      # The strict-off parity checks compare with the merge base with develop, once: the types do not
+      # depend on the Node.js version. Its build (manifests, declarations and type generators, a few
+      # megabytes) only changes with the merge base. On develop, HEAD is the merge base of the next
+      # pull requests: the first check fills the folder from the head build, and the cache keeps it.
       - name: Merge base of the strict-off parity checks
         if: matrix.node == 22
         id: strict-off-base
