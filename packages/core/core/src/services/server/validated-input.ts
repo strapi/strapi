@@ -15,6 +15,23 @@ type Parser = (ctx: RequestContext) => Promise<Record<string, unknown>>;
 // Request bodies whose values arrive as strings, like params and query values.
 const FORM_MEDIA_TYPES = new Set(['multipart/form-data', 'application/x-www-form-urlencoded']);
 
+// The media types that koa-body, the `strapi::body` middleware, parses, besides `text/*`. For another
+// media type, the schema never receives the body.
+const PARSED_MEDIA_TYPES = [
+  'application/json',
+  'application/json-patch+json',
+  'application/vnd.api+json',
+  'application/csp-report',
+  'application/reports+json',
+  ...FORM_MEDIA_TYPES,
+];
+
+const isParsedMediaType = (mediaType: string) =>
+  PARSED_MEDIA_TYPES.includes(mediaType) || mediaType.startsWith('text/');
+
+const isZodSchema = (value: unknown): value is z.ZodType =>
+  typeof value === 'object' && value !== null && '_zod' in value;
+
 // Mirrors `OPENAPI_SCHEMA_CONVERSION_OPTIONS` in @strapi/openapi, which converts request schemas.
 const OPENAPI_CONVERSION = { target: 'draft-2020-12', io: 'output' } as const;
 
@@ -41,25 +58,36 @@ const WRAPPER_TYPES = new Set([
 
 /**
  * Returns why a schema can never parse the string values of a request correctly, or `undefined`.
- * Walks wrappers, pipes, arrays, objects and unions (a union passes when one option passes).
+ * Walks wrappers, pipes, arrays, objects and unions (a union passes when one option passes). A schema
+ * already visited passes, so a recursive schema written with getters ends the walk.
  *
  * `z.lazy`, records, tuples and intersections are not walked.
  */
-const findStringIssue = (schema: z.ZodType, part: InputPart): string | undefined => {
+const findStringIssue = (
+  schema: z.ZodType,
+  part: InputPart,
+  visited = new Set<z.ZodType>()
+): string | undefined => {
+  if (visited.has(schema)) {
+    return undefined;
+  }
+
+  visited.add(schema);
+
   const def = schema._zod.def as unknown as SchemaDef;
 
   if (WRAPPER_TYPES.has(def.type) && def.innerType !== undefined) {
-    return findStringIssue(def.innerType, part);
+    return findStringIssue(def.innerType, part, visited);
   }
 
   switch (def.type) {
     case 'pipe':
-      return def.in === undefined ? undefined : findStringIssue(def.in, part);
+      return def.in === undefined ? undefined : findStringIssue(def.in, part, visited);
     case 'array':
-      return def.element === undefined ? undefined : findStringIssue(def.element, part);
+      return def.element === undefined ? undefined : findStringIssue(def.element, part, visited);
     case 'object':
       for (const value of Object.values(def.shape ?? {})) {
-        const issue = findStringIssue(value, part);
+        const issue = findStringIssue(value, part, visited);
 
         if (issue !== undefined) {
           return issue;
@@ -68,7 +96,7 @@ const findStringIssue = (schema: z.ZodType, part: InputPart): string | undefined
 
       return undefined;
     case 'union': {
-      const issues = (def.options ?? []).map((option) => findStringIssue(option, part));
+      const issues = (def.options ?? []).map((option) => findStringIssue(option, part, visited));
 
       return issues.every((issue) => issue !== undefined) ? issues[0] : undefined;
     }
@@ -77,10 +105,11 @@ const findStringIssue = (schema: z.ZodType, part: InputPart): string | undefined
         ? `z.coerce.boolean() turns 'false' into true. Use z.stringbool() instead.`
         : `${part} values are strings, so z.boolean() fails on every value. Use z.stringbool() instead.`;
     case 'number':
-    case 'bigint':
       return def.coerce === true
         ? undefined
-        : `${part} values are strings, so z.${def.type}() fails on every value. Use z.coerce.${def.type}() instead.`;
+        : `${part} values are strings, so z.number() fails on every value. Use z.coerce.number() instead.`;
+    case 'bigint':
+      return `${part} values are strings, and a bigint cannot be documented in OpenAPI. Use a string schema, such as z.string().regex(/^-?\\d+$/), and convert the value in the handler.`;
     case 'date':
       return `${part} values are strings, and z.${def.coerce === true ? 'coerce.' : ''}date() cannot be documented in OpenAPI. Use z.iso.date() or z.iso.datetime() instead.`;
     case 'literal':
@@ -113,10 +142,13 @@ const toMediaType = (key: string) => {
  *
  * - a `params`, `query` or form body schema that can never accept the strings a request carries,
  *   such as `z.number()` or `z.coerce.boolean()`;
+ * - a part that is not a record of zod 4 schemas, such as a `z.object()` in place of `params`, or a
+ *   zod 3 schema;
  * - a body media type that cannot match a request exactly, such as `application/*`, or that is not
  *   written as the media type alone, such as `application/json; charset=utf-8`. A request matches its
  *   media type without parameters, and `addInputParams` merges its params into the
  *   `application/json` key only;
+ * - a body media type that the `strapi::body` middleware does not parse, such as `application/xml`;
  * - a schema that cannot be converted to the JSON Schema of the OpenAPI document, such as
  *   `.transform()`. One such schema fails the generation of the whole document.
  */
@@ -137,9 +169,25 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
   };
 
   for (const part of ['params', 'query'] as const) {
+    if (isZodSchema(request[part])) {
+      throw new TypeError(
+        `request.${part} must be a record of zod schemas, such as { id: z.coerce.number() }, not a zod schema.`
+      );
+    }
+
     for (const [key, schema] of Object.entries(request[part] ?? {})) {
+      if (isZodSchema(schema) === false) {
+        throw new TypeError(`request.${part}.${key} must be a zod 4 schema.`);
+      }
+
       check(`request.${part}.${key}`, part, schema, true);
     }
+  }
+
+  if (isZodSchema(request.body)) {
+    throw new TypeError(
+      "request.body must be a record of media types to zod schemas, such as { 'application/json': z.object({ ... }) }, not a zod schema."
+    );
   }
 
   for (const [key, schema] of Object.entries(request.body ?? {})) {
@@ -151,7 +199,31 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
       );
     }
 
+    if (isParsedMediaType(mediaType) === false) {
+      throw new TypeError(
+        `request.body: Strapi's body middleware does not parse "${mediaType}" requests, so the schema would never receive the body. Declare one of ${PARSED_MEDIA_TYPES.join(', ')} or text/*.`
+      );
+    }
+
+    if (isZodSchema(schema) === false) {
+      throw new TypeError(`request.body["${key}"] must be a zod 4 schema.`);
+    }
+
     check(`request.body["${key}"]`, 'body', schema, FORM_MEDIA_TYPES.has(mediaType));
+  }
+};
+
+/**
+ * Throws when `params` declares a key that the route path has no `:name` parameter for: every
+ * request would fail on it, and the OpenAPI document would list a parameter the path does not have.
+ */
+export const assertParamsInPath = (path: string, params: Core.RouteRequest['params']) => {
+  const names = new Set([...path.matchAll(/:(\w+)/g)].map(([, name]) => name));
+
+  for (const key of Object.keys(params ?? {})) {
+    if (names.has(key) === false) {
+      throw new TypeError(`request.params.${key}: the path ${path} has no :${key} parameter.`);
+    }
   }
 };
 
@@ -167,8 +239,9 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
  * - Runs asynchronous refinements. On failure, rejects with a `ValidationError` (400) whose
  *   `details.errors[].path` starts with the part.
  *
- * koa-body parses no body for GET, HEAD and DELETE by default, so a body declared on these methods
- * always parses `undefined`.
+ * The `strapi::body` middleware (koa-body) parses the bodies of POST, PUT and PATCH requests only,
+ * unless its `parsedMethods` config adds other methods. On another method, a request that sends a
+ * body reaches the schema as `{}`, and a request without a body as `undefined`.
  */
 export const createValidatedInputParser = (request: Core.RouteRequest): Parser => {
   const shape: Record<string, z.ZodType> = {};

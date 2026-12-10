@@ -5,7 +5,11 @@ import { createController } from './core-api/controller';
 import { CoreContentTypeRouteValidator } from './core-api/routes/validation';
 import { createService } from './core-api/service';
 import { createRoutes } from './core-api/routes';
-import { assertRouteRequest, createValidatedInputParser } from './services/server/validated-input';
+import {
+  assertParamsInPath,
+  assertRouteRequest,
+  createValidatedInputParser,
+} from './services/server/validated-input';
 
 const symbols = {
   CustomController: Symbol('StrapiCustomCoreController'),
@@ -173,21 +177,22 @@ type RouteContext = Parameters<Core.MiddlewareHandler>[0];
 type CreateRouteConfig<
   TRequest extends Core.RouteRequest,
   TConfig extends Core.RouteConfig,
-  THandler extends Core.HandlerReference,
+  THandler,
 > = Omit<Core.RouteInput, 'handler' | 'request' | 'config'> & {
   request?: TRequest;
   config?: TConfig;
-  handler: THandler | Core.ValidatedRouteHandler<TRequest>;
+  handler: THandler;
 };
 
+// `THandler` is the action name of a string handler, or the middleware that wraps a function handler.
 type CreatedRoute<
   TRequest extends Core.RouteRequest,
   TConfig extends Core.RouteConfig,
-  THandler extends Core.HandlerReference,
+  THandler extends Core.HandlerReference | Core.MiddlewareHandler,
 > = Omit<Core.RouteInput, 'handler' | 'request' | 'config'> & {
   request: TRequest;
   config?: TConfig;
-  handler: [THandler] extends [never] ? Core.MiddlewareHandler : THandler;
+  handler: THandler;
   /**
    * Parses the request with the `request` schemas the route declares and resolves to the values,
    * typed from the schemas' output. Rejects with a `ValidationError` (400) when the request does not
@@ -211,14 +216,17 @@ type CreatedRoute<
  *
  * - `params` and `query` values arrive as strings. Coerce them in the schema: `z.coerce.number()`,
  *   `z.stringbool()` for booleans. Schemas that never accept a string, such as `z.number()`, and
- *   schemas that OpenAPI cannot document, such as `.transform()`, throw here.
+ *   schemas that OpenAPI cannot document, such as `.transform()`, throw here. So does a `params` key
+ *   that the path has no `:name` parameter for.
  * - Unknown `params` and `query` keys are stripped from the parsed request.
  * - The body schema is the one of the request media type. Another media type answers 415. Write body
- *   keys as the media type alone, such as `application/json`.
+ *   keys as the media type alone, such as `application/json`, and only for a media type that the
+ *   `strapi::body` middleware parses: JSON, form, multipart or `text/*`. That middleware parses the
+ *   bodies of POST, PUT and PATCH requests only, unless its `parsedMethods` config adds others: on
+ *   another method, a body the request sends reaches the schema as `{}`.
  * - A request that does not match answers 400 with a `ValidationError`, after authentication,
- *   policies and route middlewares ran. Asynchronous refinements run. Do not put one on a query param,
- *   or on a root key of a body passed to `sanitizeInput` or `validateInput`: the content API sanitize
- *   and validate helpers parse these keys synchronously, and the request answers 500.
+ *   policies and route middlewares ran. Its `details.errors` lists the first 100 issues. Bound arrays
+ *   with `.max()`: zod checks the length before it parses the items. Asynchronous refinements run.
  * - The parse uses the schemas the route declares. The params that `addQueryParams` and
  *   `addInputParams` add at registration are documented, but they are not parsed and not in the
  *   parsed request: read them from `ctx.query` and `ctx.request.body`.
@@ -261,15 +269,34 @@ type CreatedRoute<
  *   },
  * });
  */
-const createRoute = <
+function createRoute<
   const TRequest extends Core.RouteRequest = Record<never, never>,
   const TConfig extends Core.RouteConfig = Core.RouteConfig,
-  const THandler extends Core.HandlerReference = never,
 >(
-  route: CreateRouteConfig<TRequest, TConfig, THandler>
-): CreatedRoute<TRequest, TConfig, THandler> => {
+  route: CreateRouteConfig<TRequest, TConfig, Core.ValidatedRouteHandler<TRequest>>
+): CreatedRoute<TRequest, TConfig, Core.MiddlewareHandler>;
+/**
+ * Creates a route whose controller action parses the request with `await route.parseInput(ctx)`.
+ * See the signature with a function handler for the rules.
+ */
+function createRoute<
+  const TRequest extends Core.RouteRequest = Record<never, never>,
+  const TConfig extends Core.RouteConfig = Core.RouteConfig,
+  const THandler extends Core.HandlerReference = Core.HandlerReference,
+>(route: CreateRouteConfig<TRequest, TConfig, THandler>): CreatedRoute<TRequest, TConfig, THandler>;
+function createRoute(
+  route: CreateRouteConfig<
+    Core.RouteRequest,
+    Core.RouteConfig,
+    Core.HandlerReference | Core.ValidatedRouteHandler<Core.RouteRequest>
+  >
+): CreatedRoute<
+  Core.RouteRequest,
+  Core.RouteConfig,
+  Core.HandlerReference | Core.MiddlewareHandler
+> {
   const { handler } = route;
-  const request = (route.request ?? {}) as TRequest;
+  const request = route.request ?? {};
   const label = `createRoute ${route.method} ${route.path}`;
 
   if (typeof handler !== 'function' && typeof handler !== 'string') {
@@ -280,6 +307,7 @@ const createRoute = <
 
   try {
     assertRouteRequest(request);
+    assertParamsInPath(route.path, request.params);
     parser = createValidatedInputParser(request);
   } catch (error) {
     if (error instanceof Error) {
@@ -289,11 +317,15 @@ const createRoute = <
     throw error;
   }
 
-  const createdRoute = { ...route, request } as CreatedRoute<TRequest, TConfig, THandler>;
+  const createdRoute = { ...route, request } as CreatedRoute<
+    Core.RouteRequest,
+    Core.RouteConfig,
+    Core.HandlerReference | Core.MiddlewareHandler
+  >;
 
   // Built from the declared `request`. Registration replaces `createdRoute.request` to add the params
   // of `addQueryParams` and `addInputParams`: they are documented, not parsed.
-  const parse = (ctx: RouteContext) => parser(ctx) as Promise<Core.ValidatedRouteInput<TRequest>>;
+  const parse = (ctx: RouteContext) => parser(ctx);
 
   Object.defineProperty(createdRoute, 'parseInput', { value: parse, enumerable: false });
 
@@ -301,14 +333,14 @@ const createRoute = <
     const validatedHandler: Core.MiddlewareHandler = async (ctx, next) => {
       ctx.input = await parse(ctx);
 
-      return handler(ctx as Core.ValidatedRouteContext<TRequest>, next);
+      return handler(ctx as Core.ValidatedRouteContext<Core.RouteRequest>, next);
     };
 
     Object.assign(createdRoute, { handler: validatedHandler });
   }
 
   return createdRoute;
-};
+}
 
 export {
   createCoreController,

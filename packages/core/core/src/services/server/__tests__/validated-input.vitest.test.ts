@@ -1,7 +1,11 @@
 import { errors, z } from '@strapi/utils';
 import { describe, expect, test } from 'vitest';
 
-import { assertRouteRequest, createValidatedInputParser } from '../validated-input';
+import {
+  assertParamsInPath,
+  assertRouteRequest,
+  createValidatedInputParser,
+} from '../validated-input';
 
 type FakeRequest = {
   params?: Record<string, string>;
@@ -46,7 +50,8 @@ describe('assertRouteRequest', () => {
   test.each([
     ['z.number()', z.number(), 'Use z.coerce.number() instead'],
     ['z.number().optional()', z.number().optional(), 'Use z.coerce.number() instead'],
-    ['z.bigint()', z.bigint(), 'Use z.coerce.bigint() instead'],
+    ['z.bigint()', z.bigint(), 'Use a string schema, such as z.string().regex(/^-?\\d+$/)'],
+    ['z.coerce.bigint()', z.coerce.bigint(), 'a bigint cannot be documented in OpenAPI'],
     ['z.boolean()', z.boolean(), 'Use z.stringbool() instead'],
     ['z.coerce.boolean()', z.coerce.boolean(), `turns 'false' into true`],
     ['z.coerce.boolean().default(false)', z.coerce.boolean().default(false), 'z.stringbool()'],
@@ -106,6 +111,75 @@ describe('assertRouteRequest', () => {
   ])('rejects the media type %j, to be written %j', (key, mediaType) => {
     expect(() => assertRouteRequest({ body: { [key]: z.string() } })).toThrow(
       `request.body: write "${key}" as "${mediaType}". A request matches its media type without parameters.`
+    );
+  });
+  test.each([
+    'application/json',
+    'application/vnd.api+json',
+    'application/x-www-form-urlencoded',
+    'multipart/form-data',
+    'text/plain',
+    'text/csv',
+  ])('accepts the media type %s, which the body middleware parses', (mediaType) => {
+    expect(() => assertRouteRequest({ body: { [mediaType]: z.string() } })).not.toThrow();
+  });
+
+  test.each(['application/xml', 'application/merge-patch+json', 'image/png'])(
+    'rejects the media type %s, which the body middleware does not parse',
+    (mediaType) => {
+      expect(() => assertRouteRequest({ body: { [mediaType]: z.object({}) } })).toThrow(
+        `request.body: Strapi's body middleware does not parse "${mediaType}"`
+      );
+    }
+  );
+
+  test('rejects a value that is not a zod 4 schema', () => {
+    // A zod 3 schema has no `_zod`.
+    const zod3Like = { _def: { typeName: 'ZodString' } };
+
+    expect(() => assertRouteRequest({ query: { page: zod3Like as never } })).toThrow(
+      'request.query.page must be a zod 4 schema'
+    );
+    expect(() => assertRouteRequest({ body: { 'application/json': zod3Like as never } })).toThrow(
+      'request.body["application/json"] must be a zod 4 schema'
+    );
+  });
+
+  test('rejects a zod schema in place of the record of a part', () => {
+    expect(() =>
+      assertRouteRequest({ params: z.object({ id: z.coerce.number() }) as never })
+    ).toThrow('request.params must be a record of zod schemas, such as { id: z.coerce.number() }');
+    expect(() => assertRouteRequest({ body: z.object({ a: z.string() }) as never })).toThrow(
+      "request.body must be a record of media types to zod schemas, such as { 'application/json': z.object({ ... }) }"
+    );
+  });
+
+  test('accepts a recursive schema written with getters', () => {
+    const Filter = z.object({
+      name: z.string().optional(),
+      get and() {
+        return z.array(Filter).optional();
+      },
+    });
+
+    expect(() => assertRouteRequest({ query: { filters: Filter.optional() } })).not.toThrow();
+    expect(() =>
+      assertRouteRequest({ body: { 'application/x-www-form-urlencoded': Filter } })
+    ).not.toThrow();
+  });
+});
+
+describe('assertParamsInPath', () => {
+  test('accepts params that the path declares', () => {
+    expect(() =>
+      assertParamsInPath('/orders/:orderId/items/:id', { orderId: z.string(), id: z.string() })
+    ).not.toThrow();
+    expect(() => assertParamsInPath('/orders', undefined)).not.toThrow();
+  });
+
+  test('rejects a param that the path does not declare', () => {
+    expect(() => assertParamsInPath('/orders/:id', { orderId: z.string() })).toThrow(
+      'request.params.orderId: the path /orders/:id has no :orderId parameter'
     );
   });
 });

@@ -43,6 +43,11 @@ export const refundRoute = createRoute({
   },
 });
 
+// A function handler is wrapped: the route's handler is a middleware, not a string.
+true satisfies Assert<IsEqual<(typeof refundRoute)['handler'], Core.MiddlewareHandler>>;
+// @ts-expect-error the handler of a function-handler route is not a string
+refundRoute.handler.split('.') satisfies unknown;
+
 // A part the route does not declare is not a key of `ctx.input`.
 export const listRoute = createRoute({
   method: 'GET',
