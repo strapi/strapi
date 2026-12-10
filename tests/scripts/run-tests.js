@@ -55,10 +55,7 @@ const buildForwardedRunnerArgs = (testYargs) => {
  * starting the heaviest domains first keeps parallel test apps finishing close together.
  * Unknown domains go last.
  */
-const DOMAIN_WEIGHTS = {
-  'content-manager': 102,
-  'content-releases': 13,
-};
+const DOMAIN_WEIGHTS = {};
 
 const sortDomainsByExpectedDuration = (domains) =>
   [...domains].sort((a, b) => (DOMAIN_WEIGHTS[b] ?? 0) - (DOMAIN_WEIGHTS[a] ?? 0));
@@ -140,6 +137,19 @@ yargs
       const templateDir = path.join(cwd, 'tests', 'app-template');
 
       try {
+        // Every legacy e2e domain moved to the ui suite, so `tests/e2e/tests` is gone. The cutover
+        // removes this runner.
+        if (
+          !(await pathExists(testDomainRoot)) ||
+          (await fs.readdir(testDomainRoot)).length === 0
+        ) {
+          console.log(
+            'The legacy e2e suite has no tests left: they moved to tests-next/ui.\n' +
+              'Run them with `yarn nx run @strapi/tests-e2e:test` (see tests-next/ui/README.md).'
+          );
+          return;
+        }
+
         if (await pathExists(path.join(testRoot, '.env'))) {
           dotenv.config({ path: path.join(testRoot, '.env') });
         }
