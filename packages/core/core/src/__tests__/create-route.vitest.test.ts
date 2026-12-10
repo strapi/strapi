@@ -259,6 +259,16 @@ describe('factories.createRoute', () => {
             },
             handler: echo,
           }),
+          // The body middleware parses DELETE bodies only when `parsedMethods` lists DELETE.
+          createRoute({
+            method: 'DELETE',
+            path: '/notes/:id',
+            request: {
+              params: { id: z.coerce.number().int() },
+              body: { 'application/json': z.object({ reason: z.string() }) },
+            },
+            handler: echo,
+          }),
           // A route with the same schemas, not created with the helper: nothing is parsed.
           {
             method: 'GET',
@@ -579,6 +589,98 @@ describe('factories.createRoute', () => {
     const res = await request(app).get('/legacy/abc').set('Authorization', 'Bearer ok').expect(200);
 
     expect(res.body).toEqual({ raw: { params: { id: 'abc' }, query: {}, body: {} } });
+  });
+
+  describe('with a body that has many issues', () => {
+    const sendItems = (count: number) =>
+      request(app)
+        .post('/batches')
+        .set('Authorization', 'Bearer ok')
+        .set('Content-Type', 'application/json')
+        .send(`[${Array.from({ length: count }, () => '0').join(',')}]`);
+
+    test('lists the first 100 issues and their total', async () => {
+      const res = await sendItems(1000).expect(400);
+
+      expect(res.body.error.details.errors).toHaveLength(100);
+      expect(res.body.error.details.total).toBe(1000);
+    });
+
+    test('answers 400, not 500, when zod overflows the stack collecting the issues', async () => {
+      const res = await sendItems(130_000).expect(400);
+
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        message: 'Too many validation errors',
+      });
+    });
+  });
+
+  test('parses `{}` for a body sent with a DELETE request, which the body middleware skips', async () => {
+    const res = await request(app)
+      .delete('/notes/7')
+      .set('Authorization', 'Bearer ok')
+      .send({ reason: 'duplicate' })
+      .expect(400);
+
+    expect(res.body.error.details.errors).toMatchObject([
+      { path: ['body', 'reason'], message: 'Invalid input: expected string, received undefined' },
+    ]);
+  });
+
+  test('rejects a params key that the path has no parameter for', () => {
+    expect(() =>
+      createRoute({
+        method: 'GET',
+        path: '/orders/:id',
+        request: { params: { orderId: z.string() } },
+        handler: echo,
+      })
+    ).toThrow(
+      'createRoute GET /orders/:id: request.params.orderId: the path /orders/:id has no :orderId parameter.'
+    );
+  });
+
+  test('rejects a body media type that the body middleware does not parse', () => {
+    expect(() =>
+      createRoute({
+        method: 'POST',
+        path: '/orders',
+        request: { body: { 'application/xml': z.object({ amount: z.number() }) } },
+        handler: echo,
+      })
+    ).toThrow(
+      `createRoute POST /orders: request.body: Strapi's body middleware does not parse "application/xml"`
+    );
+  });
+
+  test('names the part of a declaration that is not a zod 4 schema', () => {
+    expect(() =>
+      createRoute({
+        method: 'GET',
+        path: '/orders',
+        request: { query: { page: { _def: {} } as never } },
+        handler: echo,
+      })
+    ).toThrow('createRoute GET /orders: request.query.page must be a zod 4 schema.');
+  });
+
+  test('accepts a recursive query schema written with getters', () => {
+    const Filter = z.object({
+      name: z.string().optional(),
+      get and() {
+        return z.array(Filter).optional();
+      },
+    });
+
+    expect(() =>
+      createRoute({
+        method: 'GET',
+        path: '/orders',
+        request: { query: { filters: Filter.optional() } },
+        handler: echo,
+      })
+    ).not.toThrow();
   });
 
   test('rejects a schema that can never accept a query string value', () => {
