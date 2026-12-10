@@ -207,24 +207,42 @@ jobs:
           YARN_ENABLE_GLOBAL_CACHE: 'false'
           YARN_CACHE_FOLDER: ${{ github.workspace }}/.yarn/cache
           YARN_NM_MODE: 'hardlinks-local'
-      # Builds the declarations of the merge base outside the workspace, then checks that every
+      # The strict-off parity checks compare with the merge base with develop. Its build (manifests,
+      # declarations and type generators, a few megabytes) only changes with the merge base.
+      - name: Merge base of the strict-off parity checks
+        if: matrix.node == 22
+        id: strict-off-base
+        run: echo "sha=$(git merge-base origin/develop HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Restore the merge base build
+        if: matrix.node == 22
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/strict-off-base
+          key: strict-off-base-v1-${{ steps.strict-off-base.outputs.sha }}
+      # Builds the merge base outside the workspace when the cache missed, then checks that every
       # exported any of the merge base is still any with strict types off
       - name: Strict-off any parity with the merge base
         if: matrix.node == 22
         run: yarn test:types:strict-off:any --build-base
         env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
+          # The merge base installs from the archives the monorepo install downloaded
           YARN_ENABLE_GLOBAL_CACHE: 'false'
           YARN_CACHE_FOLDER: ${{ github.workspace }}/.yarn/cache
           YARN_NM_MODE: 'hardlinks-local'
       # The exported types of the merge base may only gain exports, optional members and
-      # defaulted type parameters with strict types off (reuses the merge base build above)
+      # defaulted type parameters with strict types off
       - name: Strict-off surface parity with the merge base
         if: matrix.node == 22
         run: yarn test:types:strict-off:surface
+        env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
       # The merge base's and the head's type generators write the same files for fixed schemas
       - name: Strict-off type generation parity with the merge base
         if: matrix.node == 22
         run: yarn test:types:strict-off:typegen
+        env:
+          STRAPI_STRICT_OFF_BASE_DIR: ${{ runner.temp }}/strict-off-base
       # nx ignores examples (.nxignore), so the affected targets above never run this one
       - name: Strict types example application
         run: yarn test:types:example
