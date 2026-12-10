@@ -1,5 +1,5 @@
 import { env } from '@strapi/utils';
-import type { ContentApiRoutesFactory } from '@strapi/utils';
+import type { ContentApiRoutesFactory as UtilsContentApiRoutesFactory } from '@strapi/utils';
 
 import type {
   Strapi,
@@ -59,8 +59,10 @@ export type LoadedPlugin = {
  * It is a factory function that Strapi calls when it registers the routes. It also exposes the
  * routes it returns as `.routes`, so an extension can add a route with
  * `plugin.routes['content-api'].routes.push(route)`. Strapi fills the `info` of each route.
+ *
+ * Same type as `ContentApiRoutesFactory<RouteInput[]>` from `@strapi/utils`.
  */
-export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
+export type ContentApiRoutesFactory = UtilsContentApiRoutesFactory<RouteInput[]>;
 
 /**
  * The plugin that Strapi passes to an application extension, `src/extensions/<plugin>/strapi-server`,
@@ -72,7 +74,7 @@ export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
  * - `config` is the merged plugin config: Strapi applies and validates the user config before it
  *   runs the extension, and does not validate it again. Set keys on `plugin.config` itself.
  * - each router holds input routes (`info` optional). By default a router is a router object or a
- *   `ContentApiRouterFactory`, so `plugin.routes['content-api'].routes.push(route)` compiles.
+ *   `ContentApiRoutesFactory`, so `plugin.routes['content-api'].routes.push(route)` compiles.
  * - `controllers` is a type parameter. By default each controller is an object of actions or a
  *   factory that returns one, as in `LoadedPlugin`: a plugin can mix both (e.g. in
  *   users-permissions, `user` is an object and `auth` is a factory). Pass the controllers type of
@@ -88,7 +90,7 @@ export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
  * the extension.
  *
  * Do not narrow a router with `typeof router !== 'function'` before you push a route: the content
- * API router of a core plugin is a function (`ContentApiRouterFactory`), so that branch never runs
+ * API router of a core plugin is a function (`ContentApiRoutesFactory`), so that branch never runs
  * and the route is not added. With the routes type of the plugin, as in the example, that narrowing
  * fails to compile.
  *
@@ -103,7 +105,7 @@ export type ContentApiRouterFactory = ContentApiRoutesFactory<RouteInput[]>;
  *
  * type UsersPermissionsRoutes = {
  *   admin: Core.RouterInput;
- *   'content-api': Plugin.ContentApiRouterFactory;
+ *   'content-api': Plugin.ContentApiRoutesFactory;
  * };
  *
  * export default (
@@ -143,7 +145,7 @@ export type Extension<
   TControllers extends Record<string, Factory<Controller>> = Record<string, Factory<Controller>>,
   TRoutes extends Record<string, RouterConfig> | RouteInput[] = Record<
     string,
-    RouterInput | ContentApiRouterFactory
+    RouterInput | ContentApiRoutesFactory
   >,
 > = Omit<LoadedPlugin, 'config' | 'controllers' | 'routes'> & {
   config: Record<string, unknown>;
