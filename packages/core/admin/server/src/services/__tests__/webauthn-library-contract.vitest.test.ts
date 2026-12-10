@@ -140,7 +140,7 @@ describe('@simplewebauthn/server call contract', () => {
   });
 
   test('the four functions this module calls are exported from the root', () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const root = require('@simplewebauthn/server');
 
     for (const name of [
