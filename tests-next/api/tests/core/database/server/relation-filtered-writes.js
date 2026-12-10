@@ -40,6 +40,41 @@ module.exports = {
       }
     },
 
+    // A select that sorts on a relation (a deep sort) with `.transacting(trx)`, after a write in
+    // `trx`. Returns the titles in the order the transaction sees, then rolls back.
+    async deepSortInTransaction({ strapi }, { articleUid, categoryUid, mode }) {
+      const trx = await strapi.db.connection.transaction();
+
+      try {
+        await strapi.db
+          .queryBuilder(categoryUid)
+          .update({ name: 'Z' })
+          .where({ name: 'A' })
+          .transacting(trx)
+          .execute();
+
+        const select = strapi.db
+          .queryBuilder(articleUid)
+          .select(['title'])
+          .orderBy({ category: { name: 'asc' } })
+          .transacting(trx);
+
+        if (mode === 'stream') {
+          const titles = [];
+
+          for await (const row of select.stream()) {
+            titles.push(row.title);
+          }
+
+          return titles;
+        }
+
+        return (await select.execute()).map((row) => row.title);
+      } finally {
+        await trx.rollback();
+      }
+    },
+
     // The `unique: true` of an attribute creates no index, so a test that needs one adds it
     async addUniqueIndex({ strapi }, { uid, column }) {
       const table = slotTable(strapi, uid);

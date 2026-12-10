@@ -52,6 +52,8 @@ describe('relation-filtered query builder writes', () => {
           displayName: 'rfw-article',
           singularName: 'rfw-article',
           pluralName: 'rfw-articles',
+          // The virtual `status` sort needs publishedAt and documentId
+          draftAndPublish: true,
           attributes: {
             title: { type: 'string' },
             views: { type: 'integer' },
@@ -173,6 +175,152 @@ describe('relation-filtered query builder writes', () => {
 
     expect(positions.map((row) => row.position)).toEqual([2, 3, 4]);
   });
+
+  test.each<[string, Record<string, unknown>, number[]]>([
+    ['title desc', { title: 'desc' }, [10, 11, 10]],
+    ['title asc', { title: 'asc' }, [11, 10, 10]],
+    ['id desc', { id: 'desc' }, [10, 11, 10]],
+  ])('first() ordered by %s writes only the row it picks', async (_label, orderBy, views) => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: { where: inCategoryA, orderBy },
+      chain: [['first'], ['increment', 'views', 1]],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual(views);
+  });
+
+  test.each<[string, Record<string, unknown>, number[]]>([
+    ['limit 1', { limit: 1 }, [10, 11, 10]],
+    ['offset 1, limit 1', { offset: 1, limit: 1 }, [11, 10, 10]],
+  ])('title desc with %s writes only the rows it picks', async (_label, page, views) => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: { where: inCategoryA, orderBy: { title: 'desc' }, ...page },
+      chain: [['increment', 'views', 1]],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual(views);
+  });
+
+  test.each<[string, Chain, number[]]>([
+    ['first()', [['first']], [10, 10, 11]],
+    ['limit 1', [['limit', 1]], [10, 10, 11]],
+    ['offset 1', [['offset', 1]], [11, 11, 10]],
+  ])('category name desc with %s writes only the rows it picks', async (_label, page, views) => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: {
+        where: { category: { name: { $in: ['A', 'B'] } } },
+        orderBy: { category: { name: 'desc' } },
+      },
+      chain: [...page, ['increment', 'views', 1]],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual(views);
+  });
+
+  test('a relation sort followed by id writes the row the sort picks', async () => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: {
+        where: { category: { name: { $in: ['A', 'B'] } } },
+        orderBy: [{ category: { name: 'asc' } }, { id: 'desc' }],
+      },
+      chain: [['first'], ['increment', 'views', 1]],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual([10, 11, 10]);
+  });
+
+  test('limit -1 writes every row of a relation-filtered write', async () => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: { where: inCategoryA, orderBy: { title: 'asc' }, limit: -1 },
+      chain: [['increment', 'views', 1]],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual([11, 11, 10]);
+  });
+
+  test('limit -1 writes every row of a write without a relation filter', async () => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: { where: { title: { $startsWith: 'a' } }, orderBy: { title: 'asc' }, limit: -1 },
+      chain: [['increment', 'views', 1]],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual([11, 11, 10]);
+  });
+
+  test('an unbounded write sorted by status and a relation writes every row', async () => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: {
+        where: { title: { $startsWith: 'a' } },
+        orderBy: { status: 'asc', category: { name: 'asc' } },
+      },
+      chain: [['increment', 'views', 1]],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual([11, 11, 10]);
+  });
+
+  test.each<[string, Record<string, unknown> | Array<Record<string, unknown>>]>([
+    ['status once', { status: 'asc' }],
+    ['status twice', [{ status: 'asc' }, { status: 'desc' }]],
+    ['status and a relation', [{ status: 'asc' }, { category: { name: 'asc' } }]],
+  ])('first() sorted by %s writes one row', async (_label, orderBy) => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: { where: inCategoryA, orderBy },
+      chain: [['first'], ['increment', 'views', 1]],
+    });
+
+    const views = (await readArticles()).map((row) => row.views);
+    expect(views.reduce((sum, value) => sum + value, 0)).toBe(31);
+  });
+
+  test('rows that tie on the sort are written lowest id first', async () => {
+    // The three articles tie on likes. Without a tie-breaker the database picks the row.
+    for (const [limit, expected] of [
+      [1, [11, 10, 10]],
+      [2, [11, 11, 10]],
+    ] as const) {
+      await queryDb(ctx.server, ARTICLE_UID, 'updateMany', {
+        where: {},
+        data: { views: 10 },
+      });
+
+      await run('write', {
+        uid: ARTICLE_UID,
+        init: {
+          where: { category: { name: { $in: ['A', 'B'] } } },
+          orderBy: { likes: 'desc' },
+          limit,
+        },
+        chain: [['increment', 'views', 1]],
+      });
+
+      expect((await readArticles()).map((row) => row.views)).toEqual(expected);
+    }
+  });
+
+  // Category A is renamed to Z inside the transaction, so the rows sort by b1 first only if the
+  // deep-sort query runs on the transaction. On SQLite a query on a pool connection waits for the
+  // connection that the transaction holds and times out.
+  test.each(['execute', 'stream'])(
+    'a deep-sorted select with an explicit transaction reads it (%s)',
+    async (mode) => {
+      const titles = await run<string[]>('deepSortInTransaction', {
+        articleUid: ARTICLE_UID,
+        categoryUid: CATEGORY_UID,
+        mode,
+      });
+
+      expect(titles).toEqual(['b1', 'a1', 'a2']);
+    }
+  );
 
   test.each<[string, Chain, Row[]]>([
     [

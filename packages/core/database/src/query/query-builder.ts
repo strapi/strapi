@@ -134,6 +134,19 @@ export interface QueryBuilder {
 const isScopedType = (type: State['type']): type is QueryScopeContext['type'] =>
   ['select', 'count', 'update', 'delete'].includes(type);
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => _.isPlainObject(value);
+
+/**
+ * An update or delete that does not use ORDER BY to choose rows. `limit: -1` counts as no page,
+ * as `ensurePaginationOrderStability` does, and the write leaves it out of the SQL. A limit or
+ * an offset of 0 emits no clause either, so it does not make the write bounded.
+ */
+const isUnboundedWrite = (state: Pick<State, 'type' | 'limit' | 'offset' | 'first'>) =>
+  (state.type === 'update' || state.type === 'delete') &&
+  (!state.limit || state.limit === -1) &&
+  !state.offset &&
+  !state.first;
+
 // Counters are only allowed on numeric attributes. A name that is not an attribute
 // (a raw column name) is passed through to the database.
 const COUNTER_ATTRIBUTE_TYPES = new Set([
@@ -151,6 +164,41 @@ const createQueryBuilder = (
 ): QueryBuilder => {
   const meta = db.metadata.get(uid);
   const { tableName } = meta;
+
+  /**
+   * Drop relation sorts before processOrderBy. Those sorts add joins, and the joins pull a
+   * scalar-filtered write onto the subquery path even though an unbounded write does not use
+   * the order to choose rows. Scalar sorts stay, so MySQL can still emit UPDATE ... ORDER BY.
+   */
+  const omitRelationOrder = (orderBy: unknown): unknown => {
+    const { attributes } = meta;
+
+    if (typeof orderBy === 'string') {
+      return attributes[orderBy]?.type === 'relation' || orderBy === 'status' ? [] : orderBy;
+    }
+
+    if (Array.isArray(orderBy)) {
+      return orderBy.flatMap((entry) => {
+        const next = omitRelationOrder(entry);
+
+        if (isPlainRecord(next) && _.isEmpty(next)) {
+          return [];
+        }
+
+        return [next];
+      });
+    }
+
+    if (isPlainRecord(orderBy)) {
+      return Object.fromEntries(
+        Object.entries(orderBy).filter(
+          ([key]) => attributes[key]?.type !== 'relation' && key !== 'status'
+        )
+      );
+    }
+
+    return orderBy;
+  };
 
   const state: State = _.defaults({}, initialState, {
     type: 'select',
@@ -581,21 +629,77 @@ const createQueryBuilder = (
       if (db.dialect.client === 'postgres') {
         sub.state.forUpdate = false;
       }
-      // Postgres and MySQL reject ORDER BY on a column that is missing from the DISTINCT
-      // select list. Ordering only picks rows when the write has a limit, an offset or first().
-      // Scalar ORDER BY on a write with no joins stays on the outer query: MySQL uses
-      // UPDATE ... ORDER BY to shift a unique column. A write with joins runs here, and its outer
-      // UPDATE ... WHERE id IN (...) never has an ORDER BY, so orderBy has no effect on an
-      // unbounded write with joins.
-      // orderBy has no effect on an unbounded write with joins, including MySQL unique-column
-      // shifts through a relation filter, so it is cleared here.
-      if (state.limit == null && state.offset == null && !state.first) {
-        sub.state.orderBy = [];
-      }
       // The inner SELECT must not carry counters meant for the outer write.
       sub.state.increments = [];
       sub.state.decrements = [];
-      const subQB = sub.select('id').getKnexQuery();
+
+      const selected: Array<string | Knex.Raw> = [`${this.alias}.id`];
+
+      // `limit: -1` means no limit, and Postgres, MySQL and MariaDB reject `LIMIT -1`.
+      if (state.limit === -1) {
+        sub.state.limit = null;
+      }
+
+      // Ordering only matters when it picks which rows are written: with a limit, an offset or
+      // first(). Otherwise drop it, as Postgres and MySQL reject an ORDER BY on a column missing
+      // from the DISTINCT select list. A write with joins runs here, and its outer
+      // UPDATE ... WHERE id IN (...) never has an ORDER BY, so orderBy has no effect on an
+      // unbounded write with joins. (A write without joins keeps a scalar ORDER BY: MySQL uses
+      // UPDATE ... ORDER BY to shift a unique column.)
+      if (isUnboundedWrite(state)) {
+        sub.state.orderBy = [];
+      } else {
+        // processOrderBy ran while the type was update/delete, so root columns are still bare:
+        // qualify them (a bare `id` is ambiguous next to the joined tables), then list every
+        // ORDER BY expression in the DISTINCT select, as processSelect does for a select.
+        sub.state.orderBy = state.orderBy.map((order) =>
+          'column' in order && !order.column.includes('.')
+            ? { ...order, column: `${this.alias}.${order.column}` }
+            : order
+        );
+
+        // The deep sort wraps the select and orders it with its own id tie-breaker and status
+        // expression, and it needs the bare id. Anything else is ordered here.
+        if (!sub.shouldUseDeepSort()) {
+          let statusCount = 0;
+
+          sub.state.orderBy = sub.state.orderBy.map((order) => {
+            if ('column' in order) {
+              selected.push(order.column);
+
+              return order;
+            }
+
+            // Give the `status` expression a name of its own, one per entry. A bare CASE twice in a
+            // derived table is a duplicate column on MariaDB, and MySQL does not match an unnamed
+            // CASE in the select list with the one in ORDER BY. ORDER BY then reads the name.
+            const name = `__strapi_status_order_${statusCount}`;
+            statusCount += 1;
+
+            selected.push(
+              db.connection.raw('? as ??', [
+                helpers.buildStatusSortExpression(db, tableName, this.alias, order.isI18n),
+                name,
+              ])
+            );
+
+            return { column: name, order: order.order };
+          });
+
+          // Rows that tie on the sort are written in the order the database picks, which differs
+          // between databases and between runs. A select with a limit gets the same id tie-breaker
+          // from ensurePaginationOrderStability.
+          const idColumn = `${this.alias}.${helpers.toColumnName(meta, 'id')}`;
+          const lastOrder = sub.state.orderBy[sub.state.orderBy.length - 1];
+
+          if (meta.attributes.id && !(lastOrder && lastOrder.column === idColumn)) {
+            sub.state.orderBy = [...sub.state.orderBy, { column: idColumn, order: 'asc' }];
+          }
+        }
+      }
+
+      // wrapWithDeepSort prefixes the select with its own alias, so it needs the bare id.
+      const subQB = sub.select(sub.shouldUseDeepSort() ? ['id'] : selected).getKnexQuery();
 
       const nestedSubQuery = db.getConnection().select('id').from(subQB.as('subQuery'));
       const qb = db.getConnection(tableName).whereIn('id', nestedSubQuery);
@@ -616,6 +720,10 @@ const createQueryBuilder = (
     processState() {
       if (this.state.processed) {
         return;
+      }
+
+      if (isUnboundedWrite(state)) {
+        state.orderBy = omitRelationOrder(state.orderBy) as State['orderBy'];
       }
 
       state.orderBy = helpers.processOrderBy(state.orderBy, { qb: this, uid, db });
@@ -865,7 +973,8 @@ const createQueryBuilder = (
         }
       }
 
-      if (state.limit) {
+      // `limit: -1` means no limit on a write: MySQL and MariaDB reject `UPDATE ... LIMIT -1`
+      if (state.limit && !(state.limit === -1 && ['update', 'delete'].includes(state.type))) {
         qb.limit(state.limit);
       }
 
