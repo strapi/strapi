@@ -785,15 +785,16 @@ jobs:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: 'tests-next api (${{ matrix.edition }}, ${{ matrix.database }})'
+    name: 'tests-next api (${{ matrix.edition }}, ${{ matrix.database }}, shard: ${{ matrix.shard }}/3)'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        edition: [ce]
+        # `ee` only where the license secret is available (see tests_next_ui).
+        edition: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '["ce","ee"]' || '["ce"]') }}
         database: [sqlite, postgres, mysql]
-        # The EE legs, one per database, where the license secret is available (see tests_next_ui).
-        include: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '[{"edition":"ee","database":"sqlite"},{"edition":"ee","database":"postgres"},{"edition":"ee","database":"mysql"}]' || '[]') }}
+        # Vitest splits the test files across the shards (`--shard`).
+        shard: [1, 2, 3]
     # Same images as the API integration jobs. A service whose image is empty doesn't start, so
     # each matrix entry starts only its own database. Credentials match the TESTS_DATABASE_*
     # defaults (tests-next/shared/src/db/database.ts): the suites create and drop a database per
@@ -836,7 +837,7 @@ jobs:
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run tests-next api
-        run: yarn nx run @strapi/tests-api:test --skip-nx-cache
+        run: yarn nx run @strapi/tests-api:test --skip-nx-cache -- --shard=${{ matrix.shard }}/3
         env:
           TESTS_DATABASE: ${{ matrix.database }}
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
@@ -844,7 +845,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
         with:
-          name: tests-next-api-${{ matrix.edition }}-${{ matrix.database }}-reports
+          name: tests-next-api-${{ matrix.edition }}-${{ matrix.database }}-${{ matrix.shard }}-reports
           path: test-apps/next/reports/junit/
           retention-days: 7
           if-no-files-found: ignore
