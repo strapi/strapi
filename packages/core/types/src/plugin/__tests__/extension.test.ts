@@ -38,10 +38,10 @@ export const usersPermissionsExtension = (
 };
 
 // The users-permissions routes, as the docs example types them: the admin router is an object and
-// the content API router is a `ContentApiRouterFactory`.
+// the content API router is a `ContentApiRoutesFactory`.
 type UsersPermissionsRoutes = {
   admin: Core.RouterInput;
-  'content-api': Plugin.ContentApiRouterFactory;
+  'content-api': Plugin.ContentApiRoutesFactory;
 };
 
 // With the routes type of the plugin, the push compiles, and the `typeof` narrowing that skips the
@@ -136,7 +136,7 @@ export const adminRouterExtension = (plugin: Plugin.Extension) => {
 // The content API router type is the type of what `createContentApiRoutesFactory` builds at
 // runtime: a factory function that also exposes its routes.
 true satisfies Assert<
-  IsEqual<Plugin.ContentApiRouterFactory, ContentApiRoutesFactory<Core.RouteInput[]>>
+  IsEqual<Plugin.ContentApiRoutesFactory, ContentApiRoutesFactory<Core.RouteInput[]>>
 >;
 
 // A plugin whose routers are plain factories, as the plugin generator template writes them, or
