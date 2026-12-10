@@ -222,6 +222,11 @@ const matchesWhere = (row: Record<string, unknown>, where: Record<string, unknow
       });
     }
 
+    // Dates by instant: `String(date)` drops the milliseconds
+    if (condition instanceof Date) {
+      return row[field] instanceof Date && asComparable(row[field]) === asComparable(condition);
+    }
+
     return String(row[field]) === String(condition);
   });
 
@@ -2362,6 +2367,30 @@ describe('mfa service: challenge lifecycle', () => {
       stateRows[0].failedAttemptsWindowStartedAt as string | Date
     ).getTime();
     expect(Date.now() - startedAt).toBeLessThan(5_000);
+  });
+
+  test('a refund after the window restarted leaves the count of the new window alone', async () => {
+    const { service, stateRows } = setup();
+    const window = MFA_DEFAULTS.userAttemptWindow;
+    const start = Date.now();
+
+    // Reserved in window A, still in flight when A ends
+    vi.useFakeTimers({ now: start, toFake: ['Date'] });
+    const inA = (await service.reserveAttempt('1'))!;
+    vi.setSystemTime(start + (window + 1) * 1000);
+
+    // Window B opens with its own reservation
+    const inB = (await service.reserveAttempt('1'))!;
+    expect(failedAttemptsOf(stateRows, '1')).toBe(1);
+
+    // A's refund belongs to A: lowering B would let a burst past the cap
+    await inA.settle();
+    expect(failedAttemptsOf(stateRows, '1')).toBe(1);
+
+    // B's own refund still applies
+    await inB.settle();
+    expect(failedAttemptsOf(stateRows, '1')).toBe(0);
+    vi.useRealTimers();
   });
 
   test('the first attempt creates the state row when the account has none', async () => {

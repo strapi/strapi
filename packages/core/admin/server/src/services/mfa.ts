@@ -1646,12 +1646,14 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    *     window_started_at = now WHERE user_id = ? AND (window_started_at IS NULL OR
    *     window_started_at <= since)`. Two requests racing here both match only while the window is
    *     expired; the first restarts it and the second, re-evaluating its WHERE, matches nothing.
-   *  2. one conditional increment, `... SET failed_attempts = failed_attempts + 1 WHERE user_id = ?
-   *     AND failed_attempts < max`, whose affected-row count is the decision. The database
-   *     serialises the increments of one row, so no more than `maxUserAttempts` reservations are
-   *     ever granted in a window.
+   *  2. the window start is read back, then one conditional increment, `... SET failed_attempts =
+   *     failed_attempts + 1 WHERE user_id = ? AND window_started_at = <read> AND failed_attempts <
+   *     max`, whose affected-row count is the decision. The database serialises the increments of
+   *     one row, so no more than `maxUserAttempts` reservations are ever granted in a window. The
+   *     reservation keeps the window it was counted in, and a refund applies only to that window:
+   *     a refund landing after a restart must not lower the new window's count.
    * Each is one autocommit statement on one row, so the row lock lasts only that statement: a
-   * factor removal holding `lockFactors`' lock makes it wait, never deadlock, because neither
+   * factor removal holding `lockFactors`' lock makes it wait, never deadlock, because no
    * statement holds a lock while asking for another.
    *
    * The window is fixed, not rolling: it starts at the first attempt after the previous one
@@ -1674,7 +1676,14 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const owner = { userId: userIdOf(userId) };
     const column = attemptsColumnName(USER_STATE_UID, 'failedAttempts');
 
-    const tryReserve = async (): Promise<boolean> => {
+    /**
+     * The window start this attempt was counted under, `throttled`, `missing` (no state row) or
+     * `retry`. The increment is bound to the window it read, so a reset landing between the read
+     * and the increment makes it match nothing and the caller reads again.
+     */
+    const tryReserve = async (): Promise<
+      { countedIn: Date | string } | 'throttled' | 'missing' | 'retry'
+    > => {
       const now = new Date();
       const since = new Date(now.getTime() - userAttemptWindow * 1000);
       await stateQuery().updateMany({
@@ -1688,23 +1697,51 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
         },
         data: { failedAttempts: 0, failedAttemptsWindowStartedAt: now },
       });
+      const state = await findState(userId);
+      if (!state) {
+        return 'missing';
+      }
+      const windowStartedAt = state.failedAttemptsWindowStartedAt;
+      if (!windowStartedAt) {
+        return 'throttled';
+      }
       const reserved = await strapi.db
         .queryBuilder(USER_STATE_UID)
-        .where({ ...owner, failedAttempts: { $lt: maxUserAttempts } })
+        .where({
+          ...owner,
+          failedAttemptsWindowStartedAt: windowStartedAt,
+          failedAttempts: { $lt: maxUserAttempts },
+        })
         .increment(column, 1)
         .execute<number>();
-      return reserved === 1;
+      if (reserved === 1) {
+        return { countedIn: windowStartedAt };
+      }
+      // The cap is reached, unless the window moved since the read: then try again
+      const after = await findState(userId);
+      return after &&
+        String(after.failedAttemptsWindowStartedAt) !== String(windowStartedAt) &&
+        Number(after.failedAttempts ?? 0) < maxUserAttempts
+        ? 'retry'
+        : 'throttled';
     };
 
-    let reserved = await tryReserve();
-    // Nothing matched: either the cap is reached, or the account has no state row yet
-    if (!reserved && !(await findState(userId))) {
-      await ensureState(userId);
-      reserved = await tryReserve();
+    let countedIn: Date | string | null = null;
+    // Bounded: each retry needs a window to have restarted in between, which takes a full window
+    for (let tries = 0; tries < 3 && countedIn === null; tries += 1) {
+      const outcome = await tryReserve();
+      if (outcome === 'missing') {
+        await ensureState(userId);
+      } else if (outcome === 'throttled') {
+        return null;
+      } else if (outcome !== 'retry') {
+        countedIn = outcome.countedIn;
+      }
     }
-    if (!reserved) {
+    if (countedIn === null) {
       return null;
     }
+    const windowStartedAt = countedIn;
 
     let spent = false;
     let settled = false;
@@ -1726,10 +1763,15 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
           }
           return;
         }
-        // `> 0`, so a window that restarted meanwhile cannot go negative
+        // Only in the window it was counted in: a refund after the window restarted would lower
+        // the new window's count and let a burst past the cap. `> 0` keeps it from going negative.
         await strapi.db
           .queryBuilder(USER_STATE_UID)
-          .where({ ...owner, failedAttempts: { $gt: 0 } })
+          .where({
+            ...owner,
+            failedAttemptsWindowStartedAt: windowStartedAt,
+            failedAttempts: { $gt: 0 },
+          })
           .decrement(column, 1)
           .execute();
       },
