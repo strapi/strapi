@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Core, UID } from '@strapi/types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Core, Data, UID } from '@strapi/types';
 
 import { createContentTypeRepository } from '../repository';
 
@@ -15,7 +15,7 @@ vi.mock('../entries', () => ({
   }),
 }));
 
-const uid = 'api::article.article' satisfies UID.ContentType;
+const uid: UID.ContentType = 'api::article.article';
 
 const contentType = {
   uid,
@@ -28,13 +28,17 @@ const contentType = {
   },
 };
 
+const locales = ['en', 'fr', 'de'];
+
 describe('document service clone', () => {
-  const locales = ['en', 'fr', 'de'];
+  const globalWithStrapi = global as unknown as { strapi?: unknown };
+  let previousStrapi: unknown;
 
   beforeEach(() => {
     entryCreate.mockReset();
+    previousStrapi = globalWithStrapi.strapi;
 
-    global.strapi = {
+    globalWithStrapi.strapi = {
       contentType: () => contentType,
       getModel: () => contentType,
       config: { get: () => undefined },
@@ -48,26 +52,24 @@ describe('document service clone', () => {
         savepoint: (fn: () => unknown) => fn(),
         query: () => ({
           findMany: async () =>
-            locales.map((locale, index) => ({
-              id: index + 1,
-              documentId: 'doc-1',
-              locale,
-              title: `title-${locale}`,
-            })),
-          findOne: async ({ where }: { where: { id: number } }) => ({
-            id: where.id,
-            documentId: 'new-doc',
-          }),
+            locales.map((locale, index) => {
+              const id: Data.ID = index + 1;
+              return { id, documentId: 'doc-1', locale, title: `title-${locale}` };
+            }),
         }),
       },
     } as unknown as Core.Strapi;
   });
 
-  it('creates the locale copies one at a time on the transaction connection', async () => {
+  afterEach(() => {
+    globalWithStrapi.strapi = previousStrapi;
+  });
+
+  it('creates the locale copies one at a time, in order, each in its own locale', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
 
-    entryCreate.mockImplementation(async (params: { data: { locale: string } }) => {
+    entryCreate.mockImplementation(async (params: { locale: string; data: { locale: string } }) => {
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       // Yield so overlapping calls would be observed as concurrent
@@ -82,8 +84,20 @@ describe('document service clone', () => {
     const repository = createContentTypeRepository(uid);
     const result = await repository.clone({ documentId: 'doc-1' });
 
-    expect(entryCreate).toHaveBeenCalledTimes(locales.length);
     expect(maxInFlight).toBe(1);
+    expect(entryCreate.mock.calls.map(([params]) => params.locale)).toEqual(locales);
+    expect(entryCreate.mock.calls.map(([params]) => params.data.locale)).toEqual(locales);
     expect(result.entries).toHaveLength(locales.length);
+  });
+
+  it('stops at the first failing copy and does not create the remaining locales', async () => {
+    entryCreate
+      .mockResolvedValueOnce({ id: 100, documentId: 'new-doc', locale: 'en' })
+      .mockRejectedValueOnce(new Error('copy failed'));
+
+    const repository = createContentTypeRepository(uid);
+
+    await expect(repository.clone({ documentId: 'doc-1' })).rejects.toThrow('copy failed');
+    expect(entryCreate).toHaveBeenCalledTimes(2);
   });
 });

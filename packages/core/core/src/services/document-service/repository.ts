@@ -503,6 +503,8 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         const dataWithDocumentId = { ...data, documentId: newDocumentId };
         const doc = await entries.create({
           ...queryParams,
+          // Each copy checks uniqueness within its own locale, not the whole requested list
+          locale: (entryToClone.locale as string | undefined) ?? queryParams.locale,
           data: dataWithDocumentId,
           status: 'draft',
         });
