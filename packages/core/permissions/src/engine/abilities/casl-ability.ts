@@ -55,8 +55,8 @@ const toExistsFlag = (value: unknown): boolean | undefined => {
  * is present. So:
  * - null and undefined count as absent: `{ price: null }` does not match `$exists: true`;
  * - a field's array value is judged as a whole: `[1, null]` and `[]` are present (sift would
- *   otherwise also test each element), except inside `$elemMatch`, which judges each element.
- *   This matches the list for a JSON field only. The list LEFT JOINs a relation, component or
+ *   otherwise also test each element), except inside `$elemMatch`, which judges each element by
+ *   whether its index is present, so a null element is present there. This matches the list for a JSON field only. The list LEFT JOINs a relation, component or
  *   media collection, so there an empty one is absent and `{ items: { $exists: true } }` still
  *   disagrees, as it did before;
  * - a nested path through a relation, component or media collection (`items.price` with
@@ -82,8 +82,18 @@ class ExistsOperation extends sift.EqualsOperation<unknown> {
 
     if (Array.isArray(owner)) {
       // One element of a field's array value: the whole array is judged in a later call.
-      // `$elemMatch` also calls with a numeric key, but with root = true: judge those elements.
       if (typeof key === 'number' && !root) return;
+
+      // `$elemMatch` calls with a numeric key and root = true. Judge the element by whether its
+      // index is present, as sift does, so a null element is present, as on `develop`.
+      if (typeof key === 'number') {
+        if (Object.prototype.hasOwnProperty.call(owner, key) === this.flag) {
+          this.done = true;
+          this.keep = true;
+        }
+
+        return;
+      }
 
       // `items.price` read off the collection itself, after its elements were walked.
       const readOffCollection = typeof key === 'string' && Number.isNaN(Number(key));

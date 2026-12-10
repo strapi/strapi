@@ -558,6 +558,16 @@ describe('Permissions Engine', () => {
       expect(ability.can('read', subject('article', { tags: [1, 2] }))).toBe(true);
     });
 
+    // An element is present because its index is, as sift and `develop` judge it: a null element
+    // must not count as absent.
+    it('counts a null element as present inside $elemMatch', async () => {
+      const existsTrue = await abilityForQuery({ tags: { $elemMatch: { $exists: true } } });
+      const existsFalse = await abilityForQuery({ tags: { $elemMatch: { $exists: false } } });
+
+      expect(existsTrue.can('read', subject('article', { tags: [null] }))).toBe(true);
+      expect(existsFalse.can('read', subject('article', { tags: [1, null] }))).toBe(false);
+    });
+
     // Lists read the flag through `toNullOperand` (@strapi/database), so `'false'` is false.
     describe('reads the flag the way list queries do', () => {
       const can = async (flag: unknown, entity: object) => {
