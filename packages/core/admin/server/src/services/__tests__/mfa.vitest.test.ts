@@ -619,6 +619,11 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
       Object.assign(row, data);
       return { ...row };
     }),
+    updateMany: vi.fn(async ({ where, data }: any) => {
+      const rows = trustedRows.filter((r) => matchesWhere(r, where));
+      for (const row of rows) Object.assign(row, data);
+      return { count: rows.length };
+    }),
     deleteMany: vi.fn(async ({ where }: any) => {
       let count = 0;
       for (let i = trustedRows.length - 1; i >= 0; i -= 1) {
@@ -4337,6 +4342,25 @@ describe('mfa service: trusted devices', () => {
 
     expect(trustedRows).toHaveLength(1);
     expect(trustedRows[0].lastUsedAt).toBeNull();
+  });
+
+  test('a token whose row a concurrent revoke deleted after the read is refused, with no notice', async () => {
+    const { service, trustedRows, trustedMocks, strapi } = setup();
+    const { token } = (await service.trustDevice('1', {}))!;
+    vi.mocked(strapi.eventHub.emit).mockClear();
+
+    // The revoke lands between the read and the stamp.
+    const realFindOne = trustedMocks.findOne.getMockImplementation()!;
+    trustedMocks.findOne.mockImplementationOnce(async (args: any) => {
+      const row = await realFindOne(args);
+      trustedRows.splice(0, trustedRows.length);
+      return row;
+    });
+
+    await expect(service.consumeTrustedDevice('1', token)).resolves.toBe(false);
+    expect(strapi.eventHub.emit).not.toHaveBeenCalledWith('admin.mfa.trusted.device.used', {
+      userId: '1',
+    });
   });
 
   test('a token past its stored expiry is refused and its row deleted by that read', async () => {

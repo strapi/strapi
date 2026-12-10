@@ -153,7 +153,16 @@ export const createTrustedDevices = ({
       return false;
     }
 
-    await query().update({ where: { id: row.id }, data: { lastUsedAt: new Date() } });
+    // The count comes from the UPDATE itself: a revoke landing after the read above leaves it at
+    // zero, and a revoked trust must not be honoured.
+    const { count } = await query().updateMany({
+      where: { id: row.id },
+      data: { lastUsedAt: new Date() },
+    });
+    if (count !== 1) {
+      return false;
+    }
+
     notify(userId, 'trusted_device_used');
     return true;
   };
