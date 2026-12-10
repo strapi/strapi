@@ -19,6 +19,18 @@ const customConditions = [
     plugin: 'test',
     handler: () => ({ 'items.price': { $exists: false } }),
   },
+  {
+    displayName: 'Has meta',
+    name: 'has-meta',
+    plugin: 'test',
+    handler: () => ({ meta: { $exists: true } }),
+  },
+  {
+    displayName: 'Has no meta',
+    name: 'has-no-meta',
+    plugin: 'test',
+    handler: () => ({ meta: { $exists: false } }),
+  },
 ];
 
 module.exports = {

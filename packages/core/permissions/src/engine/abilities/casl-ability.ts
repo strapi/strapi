@@ -30,10 +30,10 @@ type SiftKey = Parameters<sift.EqualsOperation<unknown>['next']>[1];
 
 /**
  * Read a `$exists` flag the way list queries read `$notNull` (`toNullOperand` in
- * @strapi/database `query/helpers/where.ts`, which this package cannot import), and throw on
- * the values it throws on, so single-entity checks and lists agree on what the flag means.
+ * @strapi/database `query/helpers/where.ts`, which this package cannot import), so single-entity
+ * checks and lists agree on what the flag means. Returns `undefined` for the values it rejects.
  */
-const toExistsFlag = (value: unknown): boolean => {
+const toExistsFlag = (value: unknown): boolean | undefined => {
   if (typeof value === 'boolean') return value;
   if (value === null || value === undefined) return false;
   if (value === 1) return true;
@@ -46,7 +46,7 @@ const toExistsFlag = (value: unknown): boolean => {
     if (['false', 'f', '0'].includes(lowerCased)) return false;
   }
 
-  throw new Error(`RBAC condition uses an invalid $exists value: ${JSON.stringify(value)}`);
+  return undefined;
 };
 
 /**
@@ -55,15 +55,20 @@ const toExistsFlag = (value: unknown): boolean => {
  * is present. So:
  * - null and undefined count as absent: `{ price: null }` does not match `$exists: true`;
  * - a field's array value is judged as a whole: `[1, null]` and `[]` are present (sift would
- *   otherwise also test each element), except inside `$elemMatch`, which judges each element;
- * - a nested path through an empty collection (`items.price` with `items: []`) counts as absent,
- *   like the NULL row the SQL LEFT JOIN gives;
- * - the flag is read like `$notNull` reads it (`'false'` is false), and invalid values throw.
+ *   otherwise also test each element), except inside `$elemMatch`, which judges each element.
+ *   This matches the list for a JSON field only. The list LEFT JOINs a relation, component or
+ *   media collection, so there an empty one is absent and `{ items: { $exists: true } }` still
+ *   disagrees, as it did before;
+ * - a nested path through a relation, component or media collection (`items.price` with
+ *   `items: []`) counts as absent, like the NULL row the list's LEFT JOIN gives for an empty one;
+ * - the flag is read like `$notNull` reads it (`'false'` is false). An invalid flag never
+ *   matches. Throwing would fail the whole rule, which holds every condition of the permission,
+ *   so its valid sibling conditions would stop granting too. The list rejects the query instead.
  */
 class ExistsOperation extends sift.EqualsOperation<unknown> {
   // Set in the constructor, not in `init()`: `init()` runs inside the base constructor, before
   // this class's field definitions, which would reset it.
-  private readonly flag: boolean;
+  private readonly flag: boolean | undefined;
 
   constructor(params: unknown, ownerQuery: unknown, options: SiftOptions) {
     super(params, ownerQuery, options);
@@ -71,6 +76,8 @@ class ExistsOperation extends sift.EqualsOperation<unknown> {
   }
 
   next(value: unknown, key: SiftKey, owner: unknown, root?: boolean) {
+    if (this.flag === undefined) return;
+
     let judged = value;
 
     if (Array.isArray(owner)) {

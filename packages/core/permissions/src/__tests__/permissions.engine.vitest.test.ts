@@ -494,8 +494,10 @@ describe('Permissions Engine', () => {
       expect(existsFalse.can('read', subject('article', { items: [missingField] }))).toBe(true);
     });
 
-    // An array is one value: a null element must not make the field count as absent.
-    it('judges an array value as a whole, not by its elements', async () => {
+    // An array is one value: a null element must not make the field count as absent. This matches
+    // the list for a JSON field. For a relation, component or media collection the list counts an
+    // empty one as absent (LEFT JOIN), so `[]` still disagrees there, as it did before.
+    it('judges a JSON array value as a whole, not by its elements', async () => {
       const existsTrue = await abilityForQuery({ tags: { $exists: true } });
       const existsFalse = await abilityForQuery({ tags: { $exists: false } });
 
@@ -515,9 +517,11 @@ describe('Permissions Engine', () => {
       expect(secondAbsent.can('read', subject('article', { tags: [1, 2] }))).toBe(false);
     });
 
-    // Lists LEFT JOIN the collection, so a nested path through it matches "any element", and an
-    // empty collection gives one row where the nested field is NULL.
-    describe('a nested path through a collection', () => {
+    // Lists LEFT JOIN a relation, component or media collection, so a nested path through it
+    // matches "any element", and an empty collection gives one row where the nested field is NULL.
+    // The API test `permissions-conditions-exists` checks this against the list for a repeatable
+    // component.
+    describe('a nested path through a relation, component or media collection', () => {
       const can = async (exists: boolean, entity: object) => {
         const ability = await abilityForQuery({ 'items.price': { $exists: exists } });
 
@@ -576,12 +580,20 @@ describe('Permissions Engine', () => {
       });
 
       // Rows wrapped in arrays so `[]` is passed as the flag, not read as an empty row.
-      it.each([['maybe'], [2], [{}], [[]]])('throws on %j', async (flag) => {
-        const ability = await abilityForQuery({ price: { $exists: flag } });
+      it.each([['maybe'], [2], [{}], [[]]])('never matches on %j', async (flag) => {
+        expect(await can(flag, present)).toBe(false);
+        expect(await can(flag, nullField)).toBe(false);
+      });
 
-        expect(() => ability.can('read', subject('article', present))).toThrow(
-          /invalid \$exists value/
-        );
+      // All of a permission's conditions share one rule: an invalid flag must not stop the
+      // other conditions from granting.
+      it('lets sibling conditions still grant when one flag is invalid', async () => {
+        const ability = await abilityForQuery({
+          $and: [{ $or: [{ price: { $exists: 'yes' } }, { createdBy: 1 }] }],
+        });
+
+        expect(ability.can('read', subject('article', { createdBy: 1 }))).toBe(true);
+        expect(ability.can('read', subject('article', { createdBy: 2, price: 5 }))).toBe(false);
       });
     });
   });
