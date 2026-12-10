@@ -6,6 +6,7 @@ review_notes:
   - Corrected on 2026-10-16 against a code review of the branch, which found fifteen statements that no longer matched the code. The corrections are checked; the rest of the page has not been re-verified claim by claim, and needs a maintainer pass before the status is removed.
   - 2026-12-10, feature gating rewritten for registration-time gating on the future flag (routes, policy, middleware, actions, lifecycles, persisted tables, audit events, CLI).
   - 2026-12-10, data model rewritten for the move from content types and `admin::user`/`admin::role` columns to internal models (factor table, user state, role requirements, foreign keys, password binding, reconcile). Checked against the code.
+  - 2026-12-10, separate factors (enrolled and usable, removing the authenticator app, the challenge `factors`, `/mfa/me` `factors`, recovery codes and the last factor) checked against the code.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -13,7 +14,25 @@ base factor. Three related pages cover the rest:
 
 - [Enforcement](./13-admin-mfa-enforcement.md): requiring 2FA, grace periods, locks
 - [Trusted devices](./14-admin-trusted-devices.md): skipping the code on a known browser
-- [Passkeys](./15-admin-passkeys.md): WebAuthn credentials as an additional second factor
+- [Passkeys](./15-admin-passkeys.md): WebAuthn credentials as a second factor of their own
+
+## Factors
+
+The authenticator app (TOTP) and each passkey are separate factors, each its own
+`admin::mfa-factor` row. Two notions of "has 2FA" follow:
+
+- **Enrolled** (`isEnrolled`): the account holds at least one active factor of any type. This is
+  the stored state, and it decides whether `/login` answers with a challenge, so turning passkeys
+  off never drops a passkey-only account to password-only logins.
+- **Usable** (`hasUsableFactor`, and `usableFactorUserIds` for a page of users): an active
+  authenticator app, or an active passkey while passkeys are on and the deployment can run a
+  ceremony. This decides whether enforcement is satisfied (see
+  [Enforcement](./13-admin-mfa-enforcement.md)).
+
+Recovery codes are a fallback, not a factor. They are issued with the authenticator app and
+deleted when the account's last active factor goes. The password is always the first step: there
+is no passwordless flow. The v1 profile starts every account with an authenticator app; a passkey
+is added to an enrolled account, never as its first factor.
 
 It is intentionally concise for contributors working in the monorepo.
 
@@ -112,9 +131,10 @@ once** and never again.
 | `POST /admin/mfa/enrol/verify`       | `{ code }`            | `{ recoveryCodes, replaced }` |
 | `POST /admin/mfa/recovery-codes/ack` | none                  | 204                           |
 
-`code` on `/mfa/enrol` is **required when the account is already enrolled**: that call then
-replaces the authenticator, and the current factor has to be proved. It is ignored on a fresh
-enrolment, where there is no factor yet.
+`code` on `/mfa/enrol` is **required when the account already holds a factor**: that call then
+replaces the authenticator, or adds one beside a passkey, and the current factor has to be proved.
+An account whose only factor is a passkey proves it with a recovery code for now (step-up with a
+passkey is not built yet). It is ignored on a fresh enrolment, where there is no factor yet.
 
 The secret lands in a `pending` TOTP factor and is activated only by a successful
 `/mfa/enrol/verify`, so an abandoned enrolment never leaves a half-enabled account. A new
@@ -122,7 +142,8 @@ The secret lands in a `pending` TOTP factor and is activated only by a successfu
 previous active one in one transaction, so a user has at most one active TOTP factor. The replay
 guard (`lastUsedStep`) carries over: the pending factor takes the step of the code that confirmed
 it, which is never below the retired factor's watermark, so a code spent on either is refused on
-the other.
+the other. Every verify issues a fresh set of recovery codes, an app added beside a passkey
+included.
 
 `/mfa/recovery-codes/ack` exists so the UI can stop nagging. `codesAcknowledged` on `/mfa/me`
 reflects it.
@@ -160,10 +181,17 @@ password changed and the account is locked, and drops the form, whose link is sp
     "challengeToken": "...", // authorises exactly one follow-up call
     "expiresIn": 300,
     "trustedDeviceDays": 30, // or null; see Trusted devices
-    "passkeyAvailable": true, // see Passkeys
+    "factors": { "totp": true, "passkey": true, "recoveryCode": true },
   },
 }
 ```
+
+`factors` (from `challengeFactors`, read before the challenge row is created) says which ways
+through the challenge the account has: an active authenticator app, a passkey that is stored and
+usable now (see [Passkeys](./15-admin-passkeys.md)), and unused recovery codes. `totp` is false for
+an account whose only factor is a passkey: the challenge screen then asks for the passkey or a
+recovery code, and only for a recovery code while its passkeys are not accepted. A TOTP-shaped code
+on such an account is a wrong code, never a "secret unreadable" log line.
 
 The caller then completes the challenge:
 
@@ -188,8 +216,29 @@ the session may be the thing an attacker holds. In order:
 - It is refused with 403 `MFA_REQUIRED` while the policy requires the account, before any
   attempt is spent.
 - It needs the session manager, and answers 500 without it.
-- On success it removes the secret, the recovery codes, every trusted device and every passkey,
-  evicts the user's sessions on other devices while keeping the caller's, and answers 204.
+- On success it removes every factor (the authenticator app and the passkeys), the recovery codes
+  and every trusted device, evicts the user's sessions on other devices while keeping the
+  caller's, and answers 204.
+
+### Removing the authenticator app
+
+`POST /admin/mfa/totp/remove` takes `{ password, code }` (the same inline check as `/mfa/disable`
+for now) and removes the authenticator app, active and pending, and nothing else: the passkeys and
+recovery codes stay, `authenticator_removed` is recorded and announced (and emailed). In order:
+
+- Refused with 400 when there is no active app, or with `MFA_TOTP_ONLY_USABLE_FACTOR` while the
+  passkeys left behind cannot be used to log in (passkeys off, or no relying party). Both run
+  before any code is checked (`assertTotpRemovable`).
+- When the app is the account's **last** factor it is `/mfa/disable`: refused with
+  `MFA_REQUIRED` while the policy requires the account, and on success the recovery codes and
+  trusted devices go, other devices are signed out and `disabled` is recorded.
+
+The same last-factor rule applies to the account's own passkey removal. The controller checks it
+before anything is spent; the service decides again inside the removal's transaction
+(`settleAfterFactorRemoval`), whose first statement locks the account's `admin::mfa-user-state` row
+(`lockFactors`; not on SQLite, which runs one write transaction at a time). Two removals at once,
+the app and the only passkey, therefore cannot leave a required account with no factor: the second
+waits, sees the first's delete, and rolls back.
 
 An administrator resets somebody else's factor through `POST /admin/mfa/users/:id/reset`. That
 route refuses the caller's own id: on yourself it would be a cheaper `/mfa/disable`, with no
@@ -290,22 +339,25 @@ The `admin::` uid prefix keeps every model in the data transfer's protected set,
 **`admin::mfa-factor`.** `status` is `pending` or `active`. A TOTP row holds the encrypted secret
 (`secret`) and the replay guard (`lastUsedStep`, a `biginteger` that some dialects read back as a
 string). A passkey row holds `credentialId` (unique across the table), `publicKey`, `counter`,
-`transports` and `name`; the columns for the authenticator's details (`aaguid`, `deviceType`,
-`backupEligible`, `backedUp`) exist but are not written yet. `activatedAt` is when the factor became
-active. An account is **enrolled** (`isEnrolled`) when it has an active factor, which is what makes
-`/login` answer with a challenge. Only a TOTP factor can be the first one: passkey registration
-requires an active TOTP factor (`hasActiveTotp`), so in practice an enrolled account has one.
+`transports`, `name` and the authenticator's details (`aaguid`, `deviceType`, `backupEligible`,
+`backedUp`; see [Passkeys](./15-admin-passkeys.md)). `activatedAt` is when the factor became active.
+An account is **enrolled** (`isEnrolled`) when it has an active factor of any type (see
+[Factors](#factors)). Passkey registration requires an enrolled account (`PASSKEY_NEEDS_ENROLMENT`),
+so a passkey is never the first factor.
 
 **`admin::mfa-user-state`.** `graceUntil` and `lockedAt` are the enforcement stamps. The
 `passkeyRegistrationChallenge` columns hold the one pending passkey registration. The row is created
 the first time something needs it (`ensureState`: an insert, and a re-read when a concurrent first
-use won the unique `user_id`). `webauthnUserHandle`, `failedAttempts` and
-`failedAttemptsWindowStartedAt` exist for later changes and are not read yet.
+use won the unique `user_id`). `webauthnUserHandle` is the account's random WebAuthn user handle
+(see [Passkeys](./15-admin-passkeys.md)). `failedAttempts` and `failedAttemptsWindowStartedAt`
+exist for a later change and are not read yet.
 
 **What the API shows.** `GET /admin/users[/:id]` and `GET /admin/mfa/me` keep their response
 fields. `summariseUsers` computes them for a page of users with two queries: `mfaEnabledAt` (and
 `/mfa/me`'s `enabledAt`) is the `activatedAt` of the earliest active factor, and `mfaGraceUntil`
-and `mfaLockedAt` come from the user state.
+and `mfaLockedAt` come from the user state. `mfaFactors` (`{ totp, passkeys }`, the stored passkeys
+whatever the policy says) goes with the rest of the state to callers holding
+`admin::users.update`; the users list and the user edit page show it.
 
 **User ids and foreign keys.** Every `userId` is an unsigned integer with a foreign key to
 `admin_users(id)` and `ON DELETE CASCADE` (`roleId` references `admin_roles(id)` the same way), so
@@ -324,9 +376,10 @@ rows of a user deleted meanwhile go with the foreign keys.
 At every boot with the feature on, `reconcileOrphanedRows` deletes the factors, user state and
 events of users that no longer exist (for a database where the cascade did not fire), then the
 recovery codes, challenges and trusted devices of users with no active factor. A first enrolment
-also deletes the user's trusted devices, passkeys and challenges, and the recovery codes are
-replaced as a set, so nothing from an earlier enrolment survives into the new one. A replacement of
-the authenticator keeps the passkeys and clears only the trusted devices.
+(no active factor before it) also deletes the user's trusted devices, passkeys and challenges, and
+the recovery codes are replaced as a set, so nothing from an earlier enrolment survives into the new
+one. A replacement of the authenticator keeps the passkeys and clears only the trusted devices. An
+app added beside a passkey keeps both.
 
 **Dev databases from earlier builds of this branch.** Nothing has shipped, so there is no
 migration. A database that ran an earlier build keeps its `strapi_admin_mfa_*` tables (they are
@@ -354,7 +407,8 @@ Two functions in `server/src/services/mfa.ts` record what happens:
   when no transaction is open.
 - `notify` emits `admin.mfa.<type>` on the event hub, with `_` replaced by `.` (so
   `challenge_failed` becomes `admin.mfa.challenge.failed`). It emails the account holder only for
-  `enabled`, `disabled`, `reset` and `authenticator_replaced`. `trusted_device_used` and
+  `enabled`, `disabled`, `reset`, `authenticator_replaced` and `authenticator_removed`.
+  `trusted_device_used` and
   `passkey_used` are emitted with no row.
 
 Each row records, in its `familyId` column, the **login family** of the request that caused it.
@@ -482,9 +536,19 @@ otpauth URI or a recovery code:
     "trustedDevicesEnabled": true,
     "passkeysEnabled": true,
     "hasLocalPassword": true, // false for an SSO-only administrator
+    "factors": {
+      "totp": { "enabledAt": "..." }, // null when the account has no authenticator app
+      "passkeys": 2, // stored, whatever the policy says
+      "passkeysUsable": true, // the policy is on and a ceremony can run
+    },
   },
 }
 ```
+
+`enabled` is "has at least one active factor"; `factors` says which. The profile uses it to offer
+"Remove authenticator app" while usable passkeys remain, "Set up authenticator app" to an account
+whose only factor is a passkey, and a line saying kept passkeys work again once the organisation
+turns passkeys back on.
 
 ## Key files
 

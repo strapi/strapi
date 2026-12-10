@@ -5,6 +5,7 @@ status: needs-review
 review_notes:
   - Corrected on 2026-10-16 after a code review (lock mail, refresh status, line anchors, users list, the save path). The rest of the page has not been re-verified claim by claim.
   - 2026-12-10, storage updated for the internal models (role requirements, user state, `summariseUsers`). The rest of the page was not re-checked in that pass.
+  - 2026-12-10, a usable factor (not any stored one) now satisfies enforcement; the impact counts, the last-factor refusal and the users pages updated and checked against the code.
 ---
 
 Enrolment on its own is opt-in. Enforcement is the policy that makes it mandatory, runs a grace
@@ -73,11 +74,11 @@ actually enforces would exempt a password-holding user from MFA they should be s
 register, register-admin, reset-password) and again on the refresh path (`enforce` calls in
 `controllers/authentication.ts`). Outcomes:
 
-| Outcome   | When                                                 | Effect                                                                                        |
-| --------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `none`    | Feature off, mode `off`, exempt, or already enrolled | Session issued normally                                                                       |
-| `grace`   | Required, not enrolled, deadline in the future       | Session issued, carrying `mfaEnrolmentRequired: true` and `mfaGraceUntil`                     |
-| `refused` | Locked, or the grace deadline has passed             | `MFA_LOCKED` (403, `PolicyError`), after emitting `admin.auth.error` with reason `mfa_locked` |
+| Outcome   | When                                                      | Effect                                                                                        |
+| --------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `none`    | Feature off, mode `off`, exempt, or holds a usable factor | Session issued normally                                                                       |
+| `grace`   | Required, no usable factor, deadline in the future        | Session issued, carrying `mfaEnrolmentRequired: true` and `mfaGraceUntil`                     |
+| `refused` | Locked, or the grace deadline has passed                  | `MFA_LOCKED` (403, `PolicyError`), after emitting `admin.auth.error` with reason `mfa_locked` |
 
 On the refresh path a refusal is not an error page: the refresh answers 401 `Invalid refresh
 token`, the cookie is cleared, and the user lands on the login screen, where the next attempt
@@ -85,7 +86,19 @@ gets the 403. The refresh validates the token, enforces, and only then rotates. 
 never spends the token, and an enforcement error (a 500) leaves the presented token valid for the
 retry instead of signing the browser out.
 
-The first session of a required, unenrolled user stamps `graceUntil` on the user's
+"Holds a usable factor" is `hasUsableFactor`: an active authenticator app, or an active passkey
+while passkeys are on and the deployment can run a ceremony (see
+[Factors](./12-admin-two-factor.md#factors)). A stored factor that cannot be used does not satisfy
+the requirement: an account whose only factor is a passkey, once the organisation turns passkeys
+off, stays enrolled (its login still challenges, and a recovery code answers it) and gets a grace
+period to set up an authenticator app. Turning passkeys back on satisfies it again.
+
+A required account cannot remove its last factor: `/mfa/disable`, `/mfa/totp/remove` when the app
+is the last factor, and the removal of its only passkey answer 403 `MFA_REQUIRED`, decided inside
+the removal's transaction so two removals at once cannot get past it (see
+[Removing the authenticator app](./12-admin-two-factor.md#removing-the-authenticator-app)).
+
+The first session of a required user with no usable factor stamps `graceUntil` on the user's
 `admin::mfa-user-state` row, creating the row if needed. Once that deadline passes, the next
 session attempt sets `lockedAt`, **invalidates every session for the account**, records
 a `locked` event and emits `admin.mfa.locked`, then refuses. A lock is **not** emailed: the
@@ -200,7 +213,8 @@ appear in the RBAC matrix for a page that does not exist.
 `admin.security-settings.update` in the EE audit log with the changed fields.
 
 `mfa-impact?mode=&requiredRoles[]=` answers `{ affected, enrolled }` for a proposed policy:
-how many accounts it would newly require, and how many of those are already enrolled. Accounts the
+how many accounts it would newly require, and how many of those already hold a usable factor
+(`usableFactorUserIds`, one query for every user). Accounts the
 stored settings already require are not counted, so requiring a role with no users while another
 role is required reports zero rather than that other role's users. The UI calls it
 before any save that raises enforcement and shows the count in a confirmation dialog, so a
@@ -280,21 +294,25 @@ password-less administrator into a dialog they cannot complete.
   dialog first; any downgrade in the save (one or several kinds) then opens one
   `ConfirmDowngradeDialog`. When the save combines several kinds, the dialog names each change on
   its own line: the roles no longer required (by name), "no longer required for everyone", the new
-  grace or trust period against the old one, and the number of passkeys deleted. Leaving the page
+  grace or trust period against the old one, and the number of passkeys that stop being accepted
+  (they are kept), with the number of users left with only their recovery codes. Leaving the page
   with unsaved changes asks for confirmation
 - **Settings > Users**, list: with the flag on, the User status column reads Inactive (`neutral`),
   Locked (`danger`) or Active (`success`), in that order of precedence: an inactive account cannot
   log in at all, and a lock only stops password login. With the flag off it is the develop badge
   (Active, or Inactive in `danger`). A two-factor column, shown to holders of
-  `admin::users.update` while the flag is on, reads only Enabled or Not set up, with the requirement
-  as a small line under it: "Required from next login" (required, grace not started), "Required,
+  `admin::users.update` while the flag is on, reads only Enabled or Not set up, with the factors of
+  an enrolled account ("Authenticator app and 2 passkeys", "1 passkey") and the requirement each as
+  a small line under it: "Required from next login" (required, grace not started), "Required,
   {n} days left", or "Required" once locked. No line when it is not required
   (`utils/mfaRequirement.ts` derives it for the list and the user page)
 - **Settings > Users**, per user: the lock and its Unlock action sit with the account status in
   Details (`components/UserLockStatus.tsx`). A viewer without `admin::users.update` sees the lock
   read-only, without Unlock; `TwoFactorPanel.tsx` shows only the two-factor state
-  (Enabled, or Not set up with the same requirement line and the deadline), the reset action, and
-  trusted-device and passkey counts. An unlocked account has no lock and no grace, like one that
+  (Enabled with the factors, or Not set up with the same requirement line and the deadline), the
+  reset action, and trusted-device and passkey counts. Removing the passkeys of a user with no
+  authenticator app warns that it turns two-factor authentication off for them, and the server
+  then ends it as a reset does. An unlocked account has no lock and no grace, like one that
   never started, so right after an unlock made on that page the panel reads "Required from next
   login" even when the viewer cannot read the security settings
 - **Settings > Roles** is read-only for two-factor authentication: the requirement is set only in

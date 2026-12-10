@@ -5,15 +5,18 @@ status: needs-review
 review_notes:
   - Corrected on 2026-10-16 after a code review (refusal messages, public-suffix check, counter, removal route). The rest of the page has not been re-verified claim by claim.
   - 2026-12-10, data model and pending ceremony updated for the factor table and the user state; checked against the code.
+  - 2026-12-10, separate factors (non-destructive setting, user handle, authenticator details, registration beside any factor, last-factor removal) checked against the code. The e2e paths still name the old runner.
 ---
 
 A passkey is a WebAuthn credential registered as a second factor. The private key never leaves the
 authenticator, and the browser binds the credential to an origin, so a passkey cannot be phished
 the way a typed code can. Read [Admin two-factor authentication](./12-admin-two-factor.md) first.
 
-**TOTP stays the required base factor.** A passkey is an additional, stronger way to satisfy a
-challenge, never a replacement for enrolment and never a way to log in without a password. There is
-no passwordless flow here.
+**A passkey is a factor of its own.** An account is enrolled when it holds at least one active
+factor, an authenticator app or a passkey, and removing the app leaves its passkeys alone. A passkey
+is never an account's first factor: it is added to an enrolled account, and the v1 profile starts
+every account with an authenticator app. The password is always the first step: there is no
+passwordless flow here.
 
 ## Dependencies
 
@@ -114,9 +117,10 @@ two.
 `passkeysConfigured()` wraps that resolution in a boolean that cannot throw, so no caller can be
 made to 500 by asking. Two fields compose it with the organisation policy:
 
-- `passkeysEnabled` on `GET /admin/mfa/me`: the setting is on **and** the relying party resolves
-- `passkeyAvailable` on the login challenge response: both of the above **and** this account holds
-  at least one passkey
+- `passkeysEnabled` on `GET /admin/mfa/me` (and `factors.passkeysUsable`): the setting is on
+  **and** the relying party resolves. The service calls this `passkeysUsable()`
+- `factors.passkey` on the login challenge response (`challengeFactors`): both of the above **and**
+  this account holds at least one passkey
 
 Neither ever advertises a button a misconfigured deployment cannot honour.
 
@@ -134,11 +138,16 @@ passkeys: {
 } // default { enabled: true }
 ```
 
-**Turning it off deletes every registered passkey**, organisation-wide, inside the same transaction
-as the settings write. That is why the `PUT` treats it like a downgrade and demands
-re-authentication: a stolen session must not be able to wipe every phishing-resistant credential
-with one request and a dialog the attacker is not looking at. Turning them **on** requires nothing
-extra, since it strengthens the second factor and destroys nothing.
+**Turning it off deletes nothing.** The passkeys are kept and stop being offered and accepted:
+`GET /admin/mfa/passkeys` reads empty, the challenge says `factors.passkey: false`, and the
+assertion route refuses. Turning the setting back on restores them. It still turns off the factor
+that cannot be phished, so the `PUT` treats it like a downgrade and demands re-authentication.
+Turning them **on** requires nothing extra.
+
+An account whose only factor is a passkey stays enrolled while the setting is off, so its login
+still challenges, and only a recovery code can answer. Enforcement counts a passkey only while it
+is usable (`hasUsableFactor`), so a required account in that state gets a grace period to set up
+an authenticator app (see [Enforcement](./13-admin-mfa-enforcement.md)).
 
 The one exemption: a caller with no local password (SSO-only) may turn passkeys off on session
 authority alone, when that is the **only** relaxing term in the save. Otherwise, in an SSO-only
@@ -146,8 +155,10 @@ organisation, nobody could ever reach the setting. The Security page still shows
 "Disable passkeys?" dialog, without credential fields.
 
 Before the off-transition is confirmed, the dialog reads `GET /admin/security-settings/passkeys-impact`
-(`admin::security-settings.read`), which returns `{ count }`: every passkey across all
-administrators, whatever the policy says, since that is what the save would delete.
+(`admin::security-settings.read`), which returns `{ count, passkeyOnlyUsers }`: every stored
+passkey across all administrators, whatever the policy says, and how many accounts hold a passkey
+but no authenticator app. The dialog says the passkeys are kept, and that those accounts can log in
+only with a recovery code until they set up an app.
 
 ## Registration
 
@@ -167,7 +178,8 @@ single-use.
 Refusals before the ceremony starts:
 
 - The organisation has passkeys off: `Passkeys are disabled`
-- The account has no authenticator yet: `Set up an authenticator app before adding a passkey.`
+- The account has no active factor yet: `Set up two-factor authentication before adding a passkey.`
+  (`PASSKEY_NEEDS_ENROLMENT`). Any active factor will do, a passkey included
 - The user already holds `MAX_PASSKEYS_PER_USER` (10): `You can register at most 10 passkeys.`
 
 The cap is a **contract constant**, exported from `shared/contracts/mfa.ts`, precisely so the admin
@@ -180,6 +192,18 @@ when the options are first requested. A new options call overwrites it, as a new
 the pending TOTP factor. Only one registration ceremony can be in flight per account.
 
 `name` is user-supplied, trimmed, 1..50 characters. There is no rename route.
+
+The WebAuthn user handle (`userID`) is the account's `webauthnUserHandle` on its
+`admin::mfa-user-state` row: 32 random bytes, base64url, created at the first options call and
+reused after. Two first calls can race: the write only fills an empty column, and both read back
+the one that won. It is random rather than the database id, so a credential carries nothing about
+the account and the handle does not change meaning when ids are reused across instances.
+
+The verified registration also gives the authenticator details, stored on the row: `aaguid` (the
+authenticator model; some send zeros under `attestationType: 'none'`), `deviceType`
+(`singleDevice` or `multiDevice`), `backupEligible` (the library derives the device type from that
+flag, so it is `deviceType === 'multiDevice'`) and `backedUp`. A successful assertion updates
+`backedUp`, since a synced passkey can be backed up after it was registered.
 
 The response is passed through verbatim to `@simplewebauthn/browser`'s
 `startRegistration({ optionsJSON })`.
@@ -202,6 +226,11 @@ trusted-device row's `deviceId` null. `trustDevice` works exactly as it does for
 [Trusted devices](./14-admin-trusted-devices.md)); the trust-granting function does not know which
 factor passed.
 
+A discoverable credential returns its user handle in the assertion. When it is present it must
+equal the account's stored handle, or the assertion fails like any other bad credential (one spent
+attempt, one generic message). An account with no stored handle refuses any handle. An assertion
+with no handle is checked on the credential alone, as before.
+
 The signature counter is stored and updated on every successful assertion. The library raises on a
 counter that does not advance, which is the clone signal. It skips the check when both the stored
 and the presented counter are 0, which most platform passkeys report forever, so for those the
@@ -216,24 +245,36 @@ back and bricks passkey login for that account.
 
 The caller's own:
 
-| Endpoint                          | Effect                                                                                                                     |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `GET /admin/mfa/passkeys`         | Newest first. An **empty list** when the organisation has passkeys off, so this and the administrator count never disagree |
-| `POST /admin/mfa/passkeys/remove` | Body `{ id, password, code }`. 204, or 404 when the row is not theirs                                                      |
+| Endpoint                          | Effect                                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /admin/mfa/passkeys`         | Newest first. An **empty list** when the organisation has passkeys off; the rows are kept and `/mfa/me` counts them |
+| `POST /admin/mfa/passkeys/remove` | Body `{ id, password, code }`. 204, or 404 when the row is not theirs                                               |
 
 Removal asks for the password and a code, like every other change to the account's factors: the
 session may be the thing an attacker holds, and a removed passkey takes the owner's strongest
 factor with it. It works even while the policy is off. It is a `POST` with the id in the body,
 not a `DELETE` with the id in the path, so the rate limiter's key (account and route pattern)
-gives one bucket per account rather than one per id. TOTP always survives a passkey removal, so
-there is no lockout path.
+gives one bucket per account rather than one per id.
+
+Removing the account's last factor (its only passkey, with no authenticator app) is
+`/mfa/disable`: refused with `MFA_REQUIRED` while enforcement requires the account, and otherwise
+the recovery codes and trusted devices go, the other devices are signed out and `disabled` is
+recorded. The controller checks this before anything is spent; the service decides again inside
+the removal's transaction, which first locks the account's state row (not on SQLite, which runs one
+write transaction at a time). So two removals at once, the app and the only passkey, cannot leave a
+required account with no factor.
 
 An administrator's view of another user:
 
 | Endpoint                                    | Permission            | Returns                                                                                                                                                          |
 | ------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /admin/mfa/users/:id/passkeys`         | `admin::users.read`   | `{ count }`, `{ count: 0 }` while the policy is off                                                                                                              |
+| `GET /admin/mfa/users/:id/passkeys`         | `admin::users.read`   | `{ count }` of the stored passkeys, whatever the policy says                                                                                                     |
 | `POST /admin/mfa/users/:id/passkeys/remove` | `admin::users.update` | 204. Body: the acting administrator's `{ password?, code? }`, and only a super admin may act on a super admin (see [Enforcement](./13-admin-mfa-enforcement.md)) |
+
+The administrator removal refuses the acting administrator's own account, as a reset does: the
+profile is the way. When the passkeys were the user's last factor, the user is left as a reset
+leaves them: recovery codes and trusted devices removed, every session signed out, `disabled`
+recorded and announced.
 
 A count, not an inventory of somebody's hardware.
 
@@ -256,13 +297,13 @@ user, so no statement there can reach the TOTP factor.
 | `transports`                                         | `string`           | Comma-joined                                                                                            |
 | `name`                                               | `string`           |                                                                                                         |
 | `activatedAt`, `lastUsedAt`, `createdAt`             | `datetime`         |                                                                                                         |
-| `aaguid`, `deviceType`, `backupEligible`, `backedUp` | various            | Not written yet                                                                                         |
+| `aaguid`, `deviceType`, `backupEligible`, `backedUp` | various            | From the verified registration; `backedUp` is refreshed at each assertion                               |
 
-A passkey can only be added beside an active TOTP factor (`PASSKEY_NEEDS_TOTP`), so an account's
-first factor is always TOTP.
+A passkey can only be added to an account with an active factor (`PASSKEY_NEEDS_ENROLMENT`), so an
+account's first factor is always the authenticator app the profile sets up.
 
-Passkeys are cascaded away when the user disables 2FA, when their factor is reset, when an
-administrator clears them, and when the organisation turns the setting off.
+Passkeys are removed when the user disables 2FA, when their factor is reset and when an
+administrator clears them. Turning the organisation setting off keeps them.
 
 ## Testing
 
@@ -298,10 +339,10 @@ use `role="gridcell"`, not `cell`.
 ## Key files
 
 - Service: `packages/core/admin/server/src/services/mfa-passkeys.ts` (`resolveWebauthnRp`, both
-  ceremonies, the cascades). Composed into `services/mfa.ts`, which wraps the two registration
+  ceremonies, the user handle). Composed into `services/mfa.ts`, which wraps the two registration
   entry points so the policy and enrolment invariants hold for every caller, not only the
-  controller
-- Content type: `packages/core/admin/server/src/content-types/mfa-passkey.ts`
+  controller, and owns the last-factor rules of the removals
+- Model: `packages/core/admin/server/src/mfa/models/mfa-factor.ts`
 - Contracts: `packages/core/admin/shared/contracts/mfa.ts`
 - Admin panel: `admin/src/utils/webauthn.ts` (browser-support detection and the ceremony wrappers),
   `pages/Profile/{Passkeys,AddPasskeyDialog}.tsx`,
