@@ -38,11 +38,13 @@ export const throwingPolicy: Core.PolicyHandler = (policyContext) => {
 };
 
 // The router sets `params` on the Koa context before route policies run, so an owner check
-// reads the route param without a cast; other callers may omit it.
+// reads the route param without a cast; other callers may omit it. On core content routes
+// `:id` is a documentId, so this self check fits routes such as `/users/:id`.
 export const isOwner: Core.PolicyHandler = (policyContext) => {
   const id = policyContext.params?.id;
+  const userId = policyContext.state?.user?.id;
 
-  return typeof id === 'string' && id === String(policyContext.state?.user?.id);
+  return userId !== undefined && typeof id === 'string' && id === String(userId);
 };
 
 // A param is a raw router value that may be missing, so it must be checked before string use.
