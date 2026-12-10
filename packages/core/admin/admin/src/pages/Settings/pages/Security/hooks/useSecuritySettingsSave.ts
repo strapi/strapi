@@ -63,8 +63,9 @@ interface UseSecuritySettingsSaveResult {
   confirmRaise: () => Promise<void>;
   /** Set while the downgrade confirmation is open. */
   downgrade: (DowngradeKinds & { requiresCredentials: boolean }) | null;
-  /** How many passkeys turning them off deletes; `undefined` while loading or after an error. */
-  passkeysCount?: number;
+  /** What turning passkeys off affects: the stored passkeys, which are kept, and the accounts left
+   * with only their recovery codes. `undefined` while loading or after an error. */
+  passkeysImpact?: { count: number; passkeyOnlyUsers: number };
   closeDowngrade: () => void;
   /** Resolves `undefined` on success, or the message to show -- in which case the dialog stays open
    * with the password kept. */
@@ -110,7 +111,10 @@ const useSecuritySettingsSave = ({
   const [saveError, setSaveError] = React.useState<SaveError>();
   const [impact, setImpact] = React.useState<{ affected: number; enrolled: number } | null>(null);
   const [downgradeOpen, setDowngradeOpen] = React.useState(false);
-  const [passkeysCount, setPasskeysCount] = React.useState<number>();
+  const [passkeysImpact, setPasskeysImpact] = React.useState<{
+    count: number;
+    passkeyOnlyUsers: number;
+  }>();
 
   const changed: Record<SecuritySection, boolean> = {
     mfa: !isEqual(normaliseMfa(next.mfa), normaliseMfa(settings.mfa)),
@@ -161,12 +165,12 @@ const useSecuritySettingsSave = ({
   /** Everything after the raise confirmation: the credential dialog, or the request itself. */
   const proceed = async () => {
     if (isDowngrade) {
-      setPasskeysCount(undefined);
+      setPasskeysImpact(undefined);
       setDowngradeOpen(true);
       if (kinds.disablesPasskeys) {
         const res = await fetchPasskeysImpact();
-        // Left `undefined` on an error: the dialog then says "all passkeys" without a number.
-        setPasskeysCount(res.data?.count);
+        // Left `undefined` on an error: the dialog then speaks of the passkeys without a number.
+        setPasskeysImpact(res.data);
       }
       return;
     }
@@ -221,7 +225,7 @@ const useSecuritySettingsSave = ({
     closeImpact: () => setImpact(null),
     confirmRaise,
     downgrade: downgradeOpen ? { ...kinds, requiresCredentials } : null,
-    passkeysCount,
+    passkeysImpact,
     closeDowngrade: () => setDowngradeOpen(false),
     confirmDowngrade,
   };

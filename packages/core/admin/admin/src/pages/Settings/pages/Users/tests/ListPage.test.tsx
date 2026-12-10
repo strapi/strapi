@@ -104,6 +104,25 @@ describe('Users | ListPage', () => {
       expect((await cellsOf('Never')).twoFactor).toHaveTextContent('Not set up');
     });
 
+    it('names the factors of an enrolled account under Enabled', async () => {
+      rowsOf(
+        row(1, 'Both', {
+          mfaEnabledAt: '2026-09-01T10:00:00.000Z',
+          mfaFactors: { totp: true, passkeys: 1 },
+        }),
+        row(2, 'Keyonly', {
+          mfaEnabledAt: '2026-09-01T10:00:00.000Z',
+          mfaFactors: { totp: false, passkeys: 2 },
+        })
+      );
+      render(<ListPageCE />);
+
+      expect((await cellsOf('Both')).twoFactor).toHaveTextContent(
+        'Authenticator app and 1 passkey'
+      );
+      expect((await cellsOf('Keyonly')).twoFactor).toHaveTextContent('2 passkeys');
+    });
+
     it('gives the user status Active, Inactive or Locked, Inactive taking precedence', async () => {
       rowsOf(
         row(1, 'Alpha', {}),

@@ -17,9 +17,10 @@ interface PasskeysCardProps {
 }
 
 /**
- * The third card on the Security page. Turning passkeys on destroys nothing, while turning them
- * off deletes every passkey every administrator holds, irreversibly; the page's save asks for
- * confirmation (and credentials, see `requiresPasskeysCredentials`) only in that direction.
+ * The third card on the Security page. Turning passkeys off deletes nothing: the passkeys are
+ * kept and stop being accepted at login until passkeys are turned back on. It still turns off the
+ * factor that cannot be phished, so the page's save asks for confirmation (and credentials, see
+ * `requiresPasskeysCredentials`) in that direction only.
  */
 const PasskeysCard = ({ value, onChange, canUpdate, saveError }: PasskeysCardProps) => {
   const { formatMessage } = useIntl();
@@ -61,8 +62,9 @@ const PasskeysCard = ({ value, onChange, canUpdate, saveError }: PasskeysCardPro
           </Checkbox>
           <Typography variant="pi" textColor="neutral600">
             {formatMessage({
-              id: 'Settings.security.passkeys.hint',
-              defaultMessage: 'Disabling passkeys deletes every registered passkey.',
+              id: 'Settings.security.passkeys.hint.kept',
+              defaultMessage:
+                'Disabling passkeys stops accepting them at login. Registered passkeys are kept and work again if you turn passkeys back on.',
             })}
           </Typography>
           <ErrorMessage error={saveError} />

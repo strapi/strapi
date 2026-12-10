@@ -165,7 +165,7 @@ const SecuritySettingsFields = ({
     closeImpact,
     confirmRaise,
     downgrade,
-    passkeysCount,
+    passkeysImpact,
     closeDowngrade,
     confirmDowngrade,
   } = useSecuritySettingsSave({
@@ -296,7 +296,7 @@ const SecuritySettingsFields = ({
         previous={settings}
         next={next}
         roles={roles}
-        passkeysCount={passkeysCount}
+        passkeysImpact={passkeysImpact}
         callerEnrolled={callerEnrolled}
         onClose={closeDowngrade}
         onConfirm={confirmDowngrade}
@@ -314,7 +314,7 @@ interface SecurityDowngradeDialogProps {
   next: SecuritySettings;
   /** Role names for the "no longer required for {roles}" line; an unknown id is shown as is. */
   roles: AdminRole[];
-  passkeysCount?: number;
+  passkeysImpact?: { count: number; passkeyOnlyUsers: number };
   callerEnrolled: boolean;
   onClose: () => void;
   onConfirm: React.ComponentProps<typeof ConfirmDowngradeDialog>['onConfirm'];
@@ -324,34 +324,47 @@ interface SecurityDowngradeDialogProps {
  * Picks the copy of the one credential dialog. A save that contains a single kind of downgrade
  * uses that kind's title and button; one that combines several names each change, one line each:
  * the roles no longer required, a lowered mode, a longer grace period or trust period, and the
- * passkeys deleted.
+ * passkeys no longer accepted.
  */
 const SecurityDowngradeDialog = ({
   downgrade,
   previous,
   next,
   roles,
-  passkeysCount,
+  passkeysImpact,
   callerEnrolled,
   onClose,
   onConfirm,
 }: SecurityDowngradeDialogProps) => {
   const { formatMessage, formatList } = useIntl();
 
-  const passkeysSentence =
-    passkeysCount === undefined
+  // Nothing is deleted: the passkeys are kept and stop being accepted until passkeys are back on
+  const passkeysCountSentence =
+    passkeysImpact === undefined
       ? formatMessage({
-          id: 'Settings.security.passkeys.disable.description',
-          defaultMessage: 'This deletes all passkeys your users registered. This cannot be undone.',
+          id: 'Settings.security.passkeys.disable.kept',
+          defaultMessage:
+            'Passkeys stop being accepted at login. They are kept, and work again if you turn passkeys back on.',
         })
       : formatMessage(
           {
-            id: 'Settings.security.passkeys.disable.count',
+            id: 'Settings.security.passkeys.disable.keptCount',
             defaultMessage:
-              '{count, plural, =0 {No user has registered a passkey yet.} one {This deletes # passkey your users registered. This cannot be undone.} other {This deletes all # passkeys your users registered. This cannot be undone.}}',
+              '{count, plural, =0 {No user has registered a passkey yet.} one {# passkey stops being accepted at login. It is kept, and works again if you turn passkeys back on.} other {# passkeys stop being accepted at login. They are kept, and work again if you turn passkeys back on.}}',
           },
-          { count: passkeysCount }
+          { count: passkeysImpact.count }
         );
+  const passkeysSentence =
+    passkeysImpact && passkeysImpact.passkeyOnlyUsers > 0
+      ? `${passkeysCountSentence} ${formatMessage(
+          {
+            id: 'Settings.security.passkeys.disable.passkeyOnlyUsers',
+            defaultMessage:
+              '{users, plural, one {# user has} other {# users have}} no authenticator app, so they can log in only with a recovery code until they set one up.',
+          },
+          { users: passkeysImpact.passkeyOnlyUsers }
+        )}`
+      : passkeysCountSentence;
 
   const kinds = downgrade
     ? [downgrade.lowersEnforcement, downgrade.widensTrust, downgrade.disablesPasskeys].filter(

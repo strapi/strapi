@@ -37,6 +37,35 @@ const MfaRequirementText = ({ requirement }: { requirement: MfaRequirement }) =>
 };
 
 /**
+ * The factors an enrolled account holds, as one short line, or nothing when the server did not
+ * send them. Shared with `TwoFactorPanel`, so the list and the user page word it the same way.
+ */
+const MfaFactorsText = ({ factors }: { factors: AdminUserMfaState['mfaFactors'] }) => {
+  const { formatMessage } = useIntl();
+
+  if (!factors) {
+    return null;
+  }
+
+  return factors.totp
+    ? formatMessage(
+        {
+          id: 'Settings.permissions.users.mfa.factors.totp',
+          defaultMessage:
+            'Authenticator app{passkeys, plural, =0 {} one { and # passkey} other { and # passkeys}}',
+        },
+        { passkeys: factors.passkeys }
+      )
+    : formatMessage(
+        {
+          id: 'Settings.permissions.users.mfa.factors.passkeys',
+          defaultMessage: '{passkeys, plural, one {# passkey} other {# passkeys}}',
+        },
+        { passkeys: factors.passkeys }
+      );
+};
+
+/**
  * One account's two-factor state in a table cell: Enabled or Not set up, with the requirement as a
  * small line under it. Whether the account is locked is a login state, not a two-factor one, and is
  * shown in the Status column instead. Status text, not colour alone, carries the meaning.
@@ -61,6 +90,11 @@ const TwoFactorStatus = ({ user }: { user: AdminUserMfaState }) => {
               })}
         </Typography>
       </Status>
+      {enabled && user.mfaFactors ? (
+        <Typography variant="pi" textColor="neutral600">
+          <MfaFactorsText factors={user.mfaFactors} />
+        </Typography>
+      ) : null}
       {requirement.kind !== 'none' ? (
         <Typography variant="pi" textColor="neutral600">
           <MfaRequirementText requirement={requirement} />
@@ -70,4 +104,4 @@ const TwoFactorStatus = ({ user }: { user: AdminUserMfaState }) => {
   );
 };
 
-export { TwoFactorStatus, MfaRequirementText };
+export { TwoFactorStatus, MfaRequirementText, MfaFactorsText };

@@ -91,7 +91,7 @@ describe('useSecuritySettingsSave', () => {
     const bodies = captureSave();
     server.use(
       http.get('/admin/security-settings/passkeys-impact', () =>
-        HttpResponse.json({ data: { count: 4 } })
+        HttpResponse.json({ data: { count: 4, passkeyOnlyUsers: 1 } })
       )
     );
     const { result } = renderSave({
@@ -111,7 +111,9 @@ describe('useSecuritySettingsSave', () => {
       disablesPasskeys: true,
       requiresCredentials: true,
     });
-    await waitFor(() => expect(result.current.passkeysCount).toBe(4));
+    await waitFor(() =>
+      expect(result.current.passkeysImpact).toEqual({ count: 4, passkeyOnlyUsers: 1 })
+    );
 
     let message: string | undefined = 'unset';
     await act(async () => {
@@ -144,7 +146,7 @@ describe('useSecuritySettingsSave', () => {
     });
 
     expect(result.current.downgrade).not.toBeNull();
-    expect(result.current.passkeysCount).toBeUndefined();
+    expect(result.current.passkeysImpact).toBeUndefined();
   });
 
   it('asks an SSO-only caller for nothing when turning passkeys off is the only downgrade', async () => {

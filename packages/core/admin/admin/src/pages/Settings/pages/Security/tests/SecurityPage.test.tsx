@@ -49,10 +49,10 @@ const captureSave = () => {
   return bodies;
 };
 
-const passkeysImpact = (count: number) =>
+const passkeysImpact = (count: number, passkeyOnlyUsers = 0) =>
   server.use(
     http.get('/admin/security-settings/passkeys-impact', () =>
-      HttpResponse.json({ data: { count } })
+      HttpResponse.json({ data: { count, passkeyOnlyUsers } })
     )
   );
 
@@ -265,7 +265,7 @@ describe('SecurityPage', () => {
     );
     expect(
       await within(dialog).findByText(
-        'This deletes all 4 passkeys your users registered. This cannot be undone.'
+        '4 passkeys stop being accepted at login. They are kept, and work again if you turn passkeys back on.'
       )
     ).toBeInTheDocument();
     expect(dialog).toHaveTextContent('Confirm your password and a code to continue.');
@@ -314,7 +314,7 @@ describe('SecurityPage', () => {
     );
     expect(
       await within(dialog).findByText(
-        'This deletes all 3 passkeys your users registered. This cannot be undone.'
+        '3 passkeys stop being accepted at login. They are kept, and work again if you turn passkeys back on.'
       )
     ).toBeInTheDocument();
   });
@@ -345,7 +345,7 @@ describe('SecurityPage', () => {
     );
     expect(
       await within(dialog).findByText(
-        'This deletes 1 passkey your users registered. This cannot be undone.'
+        '1 passkey stops being accepted at login. It is kept, and works again if you turn passkeys back on.'
       )
     ).toBeInTheDocument();
   });
@@ -398,7 +398,7 @@ describe('SecurityPage', () => {
     expect(within(dialog).getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
-  it('says how many passkeys turning them off deletes', async () => {
+  it('says how many passkeys turning them off stops accepting, and that they are kept', async () => {
     passkeysImpact(1);
     const { user } = await renderPage(settings(), me(true));
 
@@ -410,13 +410,30 @@ describe('SecurityPage', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Disable passkeys?' });
     expect(
       await within(dialog).findByText(
-        'This deletes 1 passkey your users registered. This cannot be undone.'
+        '1 passkey stops being accepted at login. It is kept, and works again if you turn passkeys back on.'
       )
     ).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Disable passkeys' })).toBeInTheDocument();
   });
 
-  it('falls back to "all passkeys" when the count cannot be read', async () => {
+  it('names the users left with only their recovery codes', async () => {
+    passkeysImpact(3, 2);
+    const { user } = await renderPage(settings(), me(true));
+
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Allow users to log in with a passkey' })
+    );
+    fireEvent.click(saveButton());
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'Disable passkeys?' });
+    expect(
+      await within(dialog).findByText(
+        /2 users have no authenticator app, so they can log in only with a recovery code/
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('speaks of the passkeys without a number when the count cannot be read', async () => {
     server.use(
       http.get(
         '/admin/security-settings/passkeys-impact',
@@ -433,7 +450,7 @@ describe('SecurityPage', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'Disable passkeys?' });
     expect(
       within(dialog).getByText(
-        'This deletes all passkeys your users registered. This cannot be undone.'
+        'Passkeys stop being accepted at login. They are kept, and work again if you turn passkeys back on.'
       )
     ).toBeInTheDocument();
   });

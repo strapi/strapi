@@ -27,14 +27,14 @@ import {
 } from '../../Security/components/ConfirmDowngradeDialog';
 
 import { ReauthDescription, runWithCredentials } from './MfaReauth';
-import { MfaRequirementText } from './TwoFactorStatus';
+import { MfaFactorsText, MfaRequirementText } from './TwoFactorStatus';
 
 import type { AdminUserListItem } from '../../../../../services/users';
 
 interface TwoFactorPanelProps {
   user: Pick<
     AdminUserListItem,
-    'id' | 'mfaEnabledAt' | 'mfaGraceUntil' | 'mfaLockedAt' | 'mfaRequired' | 'roles'
+    'id' | 'mfaEnabledAt' | 'mfaGraceUntil' | 'mfaLockedAt' | 'mfaRequired' | 'mfaFactors' | 'roles'
   >;
   canUpdate: boolean;
   /** The account was just unlocked from this page: its grace period starts at the next login. */
@@ -183,15 +183,22 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
     requiredFallback: requiredBySettings || (justUnlocked && requiredBySettings === undefined),
   });
   const state: React.ReactNode = user.mfaEnabledAt ? (
-    <Typography>
-      {formatMessage(
-        {
-          id: 'Settings.permissions.users.mfa.state.enrolled',
-          defaultMessage: 'Enabled since {date}',
-        },
-        { date: formatDate(user.mfaEnabledAt, { dateStyle: 'medium' }) }
-      )}
-    </Typography>
+    <Flex direction="column" alignItems="flex-start" gap={1}>
+      <Typography>
+        {formatMessage(
+          {
+            id: 'Settings.permissions.users.mfa.state.enrolled',
+            defaultMessage: 'Enabled since {date}',
+          },
+          { date: formatDate(user.mfaEnabledAt, { dateStyle: 'medium' }) }
+        )}
+      </Typography>
+      {user.mfaFactors ? (
+        <Typography variant="pi" textColor="neutral600">
+          <MfaFactorsText factors={user.mfaFactors} />
+        </Typography>
+      ) : null}
+    </Flex>
   ) : (
     <Flex direction="column" alignItems="flex-start" gap={1}>
       <Typography>
@@ -374,11 +381,19 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
                   defaultMessage: 'Remove',
                 })}
                 description={reauthDescription(
-                  formatMessage({
-                    id: 'Settings.permissions.users.mfa.passkeys.remove.body',
-                    defaultMessage:
-                      'Every passkey this user registered will stop working. They keep their authenticator app and recovery codes.',
-                  })
+                  // Without an authenticator app the passkeys are the user's last factor, and
+                  // removing them ends as a reset does
+                  user.mfaFactors && !user.mfaFactors.totp
+                    ? formatMessage({
+                        id: 'Settings.permissions.users.mfa.passkeys.remove.body.last',
+                        defaultMessage:
+                          'This user has no authenticator app, so their passkeys are their only factor. Removing them turns off two-factor authentication for them: their recovery codes and trusted devices are removed, and they are logged out everywhere.',
+                      })
+                    : formatMessage({
+                        id: 'Settings.permissions.users.mfa.passkeys.remove.body',
+                        defaultMessage:
+                          'Every passkey this user registered will stop working. They keep their authenticator app and recovery codes.',
+                      })
                 )}
               />
             </>

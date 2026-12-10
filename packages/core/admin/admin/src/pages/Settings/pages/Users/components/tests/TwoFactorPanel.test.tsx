@@ -409,6 +409,23 @@ describe('TwoFactorPanel', () => {
       expect(await screen.findByText('Passkeys removed.')).toBeInTheDocument();
     });
 
+    it('lists the factors the account holds', async () => {
+      counts({ passkeys: 2 });
+      renderPanel({ mfaFactors: { totp: true, passkeys: 2 } });
+
+      expect(await screen.findByText('Authenticator app and 2 passkeys')).toBeInTheDocument();
+    });
+
+    it('warns that removing the passkeys of an account with no app turns two-factor off', async () => {
+      counts({ passkeys: 1 });
+      const { user } = renderPanel({ mfaFactors: { totp: false, passkeys: 1 } });
+
+      expect(await screen.findByText('1 passkey')).toBeInTheDocument();
+      await user.click(await screen.findByRole('button', { name: 'Remove passkeys' }));
+
+      expect(await screen.findByText(/their passkeys are their only factor/)).toBeInTheDocument();
+    });
+
     it('says why a removal failed', async () => {
       counts({ passkeys: 1 });
       server.use(

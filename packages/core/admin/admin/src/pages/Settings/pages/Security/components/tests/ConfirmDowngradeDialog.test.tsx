@@ -105,14 +105,12 @@ describe('ConfirmDowngradeDialog', () => {
   it('renders the caller-supplied title, description and button instead of the defaults', () => {
     renderDialog({
       title: 'Turn passkeys off?',
-      description: 'This deletes all 4 passkeys your users registered. This cannot be undone.',
+      description: '4 passkeys stop being accepted at login.',
       confirmLabel: 'Disable',
     });
 
     expect(screen.getByRole('alertdialog', { name: 'Turn passkeys off?' })).toBeInTheDocument();
-    expect(
-      screen.getByText('This deletes all 4 passkeys your users registered. This cannot be undone.')
-    ).toBeInTheDocument();
+    expect(screen.getByText('4 passkeys stop being accepted at login.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disable' })).toBeInTheDocument();
     // the credential fields are unaffected by the copy override
     expect(screen.getByLabelText('Current password*')).toBeInTheDocument();

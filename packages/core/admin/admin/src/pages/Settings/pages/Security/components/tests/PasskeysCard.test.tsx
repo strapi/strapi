@@ -38,7 +38,9 @@ describe('PasskeysCard', () => {
       )
     ).toBeInTheDocument();
     expect(
-      screen.getByText('Disabling passkeys deletes every registered passkey.')
+      screen.getByText(
+        'Disabling passkeys stops accepting them at login. Registered passkeys are kept and work again if you turn passkeys back on.'
+      )
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
