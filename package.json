@@ -86,6 +86,7 @@
     "test:types:example": "yarn workspace strict-types run test:ts",
     "test:types:registries": "node --test tests-next/types/registries/consumer.test.cjs",
     "test:types:strict-off": "node --test tests-next/types/strict-off-parity/run.test.cjs && node tests-next/types/strict-off-parity/run.cjs",
+    "test:types:strict-off:any": "node --test tests-next/types/strict-off-parity/any.test.cjs && node tests-next/types/strict-off-parity/any.cjs",
     "test:ts:back": "nx run-many --target=test:ts:back --nx-ignore-cycles",
     "test:ts:front": "nx run-many --target=test:ts:front --nx-ignore-cycles",
     "test:ts:packages": "nx run-many --target=test:ts --nx-ignore-cycles",

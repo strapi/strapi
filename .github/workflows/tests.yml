@@ -207,6 +207,15 @@ jobs:
           YARN_ENABLE_GLOBAL_CACHE: 'false'
           YARN_CACHE_FOLDER: ${{ github.workspace }}/.yarn/cache
           YARN_NM_MODE: 'hardlinks-local'
+      # Builds the declarations of the merge base outside the workspace, then checks that every
+      # exported any of the merge base is still any with strict types off
+      - name: Strict-off any parity with the merge base
+        if: matrix.node == 22
+        run: yarn test:types:strict-off:any --build-base
+        env:
+          YARN_ENABLE_GLOBAL_CACHE: 'false'
+          YARN_CACHE_FOLDER: ${{ github.workspace }}/.yarn/cache
+          YARN_NM_MODE: 'hardlinks-local'
       # nx ignores examples (.nxignore), so the affected targets above never run this one
       - name: Strict types example application
         run: yarn test:types:example
