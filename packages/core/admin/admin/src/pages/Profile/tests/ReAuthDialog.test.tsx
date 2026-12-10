@@ -179,6 +179,56 @@ describe('ReAuthDialog', () => {
     expect(capturedBody?.code).toBe('123456');
   });
 
+  it('removes the authenticator app, shows the success toast, and closes', async () => {
+    let capturedBody: { password?: string; code?: string } | undefined;
+    server.use(
+      http.post('/admin/mfa/totp/remove', async ({ request }) => {
+        capturedBody = (await request.json()) as { password?: string; code?: string };
+        return new HttpResponse(null, { status: 204 });
+      })
+    );
+
+    const onClose = jest.fn();
+    const { user } = renderDialog({ open: true, onClose, intent: 'removeTotp' });
+    expect(screen.getByText(/Your passkeys and recovery codes stay/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(screen.getByLabelText('Authentication code*'), ' 123456 ');
+    await user.click(screen.getByRole('button', { name: 'Remove authenticator app' }));
+
+    expect(await screen.findByText('Authenticator app removed.')).toBeInTheDocument();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(capturedBody).toEqual({ password: 'Testing123!', code: '123456' });
+  });
+
+  it('explains why the app cannot be removed while the passkeys cannot be used', async () => {
+    server.use(
+      http.post('/admin/mfa/totp/remove', () =>
+        HttpResponse.json(
+          {
+            error: {
+              status: 400,
+              name: 'ValidationError',
+              message: 'Your passkeys cannot be used to log in right now.',
+              details: { code: 'MFA_TOTP_ONLY_USABLE_FACTOR' },
+            },
+          },
+          { status: 400 }
+        )
+      )
+    );
+
+    const { user } = renderDialog({ open: true, onClose: jest.fn(), intent: 'removeTotp' });
+    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Remove authenticator app' }));
+
+    expect(
+      await screen.findByText(
+        'Your passkeys cannot be used to log in right now, so your authenticator app cannot be removed.'
+      )
+    ).toBeInTheDocument();
+  });
+
   it('trims surrounding whitespace off the code before sending it to disable', async () => {
     let capturedBody: { password?: string; code?: string } | undefined;
     server.use(

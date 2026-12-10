@@ -75,6 +75,11 @@ const CODE_MESSAGES: Record<MfaErrorCode, MessageDescriptor> = {
     defaultMessage:
       'Two-factor authentication is required for your account and cannot be disabled.',
   },
+  [MFA_ERROR_CODES.TOTP_ONLY_USABLE_FACTOR]: {
+    id: 'Settings.profile.form.section.mfa.removeTotp.passkeysUnusable',
+    defaultMessage:
+      'Your passkeys cannot be used to log in right now, so your authenticator app cannot be removed.',
+  },
 };
 
 const codeOf = (err: BaseQueryError): MfaErrorCode | undefined => {

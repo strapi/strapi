@@ -60,6 +60,10 @@ const NOTICE_COPY: Record<MfaEventNotice['type'], { id: string; defaultMessage: 
     id: 'Settings.profile.form.section.mfa.notice.authenticator_replaced',
     defaultMessage: 'Your authenticator app was replaced',
   },
+  authenticator_removed: {
+    id: 'Settings.profile.form.section.mfa.notice.authenticator_removed',
+    defaultMessage: 'Your authenticator app was removed. You now log in with a passkey',
+  },
   device_trusted: {
     id: 'Settings.profile.form.section.mfa.notice.device_trusted',
     defaultMessage: 'A device was trusted to skip the two-factor code',

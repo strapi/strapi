@@ -33,9 +33,9 @@ import { RemovePasskeyDialog } from './RemovePasskeyDialog';
  *
  * Only four fields ever reach the client (`shared/contracts/mfa.ts` `Passkey`), and there is no
  * rename: the name is captured once in `AddPasskeyDialog`. Removing one costs the same password
- * and live code that adding one does: it is not a lockout path, since the authenticator app
- * always survives it, but a session alone must not be able to strip a factor the holder may be
- * relying on.
+ * and live code that adding one does: a session alone must not be able to strip a factor the
+ * holder may be relying on. Removing the last factor of an account with no authenticator app is a
+ * disable, and `RemovePasskeyDialog` says so.
  *
  * `passkeyAvailability()` gates the Add button only. Existing rows stay listed and removable
  * where a ceremony cannot run: a user who registered a passkey elsewhere must still be able to

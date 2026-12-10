@@ -28,6 +28,16 @@ export const LOW_RECOVERY_CODES_THRESHOLD = 3;
 
 type MfaStatus = Me.Response['data'];
 
+/**
+ * Which factors the account holds. A status without `factors` (an older server) reads as an
+ * authenticator app on an enrolled account, which is all such a server could report.
+ */
+const factorsOf = (status: MfaStatus) => ({
+  totp: status.factors ? status.factors.totp !== null : status.enabled,
+  passkeys: status.factors?.passkeys ?? 0,
+  passkeysUsable: status.factors?.passkeysUsable ?? status.passkeysEnabled,
+});
+
 const TwoFactorStatus = ({ status }: { status: MfaStatus }) => {
   const { formatMessage, formatDate } = useIntl();
 
@@ -62,6 +72,8 @@ const TwoFactorStatus = ({ status }: { status: MfaStatus }) => {
     );
   }
 
+  const factors = factorsOf(status);
+
   return (
     <Flex direction="column" alignItems="flex-start" gap={1}>
       <Typography>
@@ -72,6 +84,24 @@ const TwoFactorStatus = ({ status }: { status: MfaStatus }) => {
           },
           { date: status.enabledAt ? formatDate(status.enabledAt, { dateStyle: 'medium' }) : '' }
         )}
+      </Typography>
+      <Typography textColor="neutral600">
+        {factors.totp
+          ? formatMessage(
+              {
+                id: 'Settings.profile.form.section.mfa.status.factors.totp',
+                defaultMessage:
+                  'Authenticator app{passkeys, plural, =0 {} one { and # passkey} other { and # passkeys}}',
+              },
+              { passkeys: factors.passkeys }
+            )
+          : formatMessage(
+              {
+                id: 'Settings.profile.form.section.mfa.status.factors.passkeys',
+                defaultMessage: '{passkeys, plural, one {# passkey} other {# passkeys}}',
+              },
+              { passkeys: factors.passkeys }
+            )}
       </Typography>
       <Typography textColor="neutral600">
         {formatMessage(
@@ -169,6 +199,8 @@ const TwoFactorSection = () => {
   const [dismissedLowCodes, setDismissedLowCodes] = React.useState(false);
   const [enrolOpen, setEnrolOpen] = React.useState(false);
   const [replaceOpen, setReplaceOpen] = React.useState(false);
+  const [addTotpOpen, setAddTotpOpen] = React.useState(false);
+  const [removeTotpOpen, setRemoveTotpOpen] = React.useState(false);
   const [regenerateOpen, setRegenerateOpen] = React.useState(false);
   const [disableOpen, setDisableOpen] = React.useState(false);
 
@@ -214,6 +246,12 @@ const TwoFactorSection = () => {
     );
   }
 
+  const factors = factorsOf(status);
+  // Removing the app leaves the passkeys as the account's way in, so only while they work
+  const canRemoveTotp = factors.totp && factors.passkeys > 0 && factors.passkeysUsable;
+  // A passkey-only account whose passkeys the organisation turned off: only recovery codes work
+  const passkeysOnlyUnusable = status.enabled && !factors.totp && !factors.passkeysUsable;
+
   const showAckWarning = status.enabled && !status.codesAcknowledged && !dismissedAck;
   const showLowCodesWarning =
     status.enabled &&
@@ -254,6 +292,22 @@ const TwoFactorSection = () => {
               id: 'Settings.profile.form.section.mfa.warning.ack.body',
               defaultMessage:
                 'You have not confirmed that you saved your recovery codes. They cannot be shown again. Generate new ones and store them somewhere safe.',
+            })}
+          </Alert>
+        ) : null}
+        {passkeysOnlyUnusable ? (
+          <Alert
+            variant="warning"
+            closeLabel={formatMessage({ id: 'global.close', defaultMessage: 'Close' })}
+            title={formatMessage({
+              id: 'Settings.profile.form.section.mfa.warning.passkeysOff.title',
+              defaultMessage: 'Set up an authenticator app',
+            })}
+          >
+            {formatMessage({
+              id: 'Settings.profile.form.section.mfa.warning.passkeysOff.body',
+              defaultMessage:
+                'Passkeys are turned off for your organisation, so you can log in only with a recovery code. Set up an authenticator app to keep access to your account.',
             })}
           </Alert>
         ) : null}
@@ -307,12 +361,29 @@ const TwoFactorSection = () => {
                     defaultMessage: 'Generate new recovery codes',
                   })}
                 </Button>
-                <Button variant="secondary" onClick={() => setReplaceOpen(true)}>
-                  {formatMessage({
-                    id: 'Settings.profile.form.section.mfa.replace.title',
-                    defaultMessage: 'Replace authenticator',
-                  })}
-                </Button>
+                {factors.totp ? (
+                  <Button variant="secondary" onClick={() => setReplaceOpen(true)}>
+                    {formatMessage({
+                      id: 'Settings.profile.form.section.mfa.replace.title',
+                      defaultMessage: 'Replace authenticator',
+                    })}
+                  </Button>
+                ) : (
+                  <Button variant="secondary" onClick={() => setAddTotpOpen(true)}>
+                    {formatMessage({
+                      id: 'Settings.profile.form.section.mfa.add.title',
+                      defaultMessage: 'Set up authenticator app',
+                    })}
+                  </Button>
+                )}
+                {canRemoveTotp ? (
+                  <Button variant="danger-light" onClick={() => setRemoveTotpOpen(true)}>
+                    {formatMessage({
+                      id: 'Settings.profile.form.section.mfa.removeTotp.title',
+                      defaultMessage: 'Remove authenticator app',
+                    })}
+                  </Button>
+                ) : null}
                 {!status.required ? (
                   <Button variant="danger-light" onClick={() => setDisableOpen(true)}>
                     {formatMessage({
@@ -342,13 +413,24 @@ const TwoFactorSection = () => {
        */}
       {status.enabled && status.trustedDevicesEnabled ? <TrustedDevices /> : null}
       {/*
-       * Same two gates as the trusted-devices block above and for the same reasons: only
-       * an enrolled account can hold a passkey (a passkey is a second factor, never a replacement
-       * for TOTP), and `passkeysEnabled` comes from `/mfa/me` -- the server deletes every passkey
-       * when the setting is turned off. An SSO-only user never reaches either, because they are
-       * never enrolled.
+       * Only an enrolled account can add a passkey (never as its first factor), and
+       * `passkeysEnabled` comes from `/mfa/me`. Turning the setting off keeps the passkeys but
+       * stops accepting them, so the block gives way to a line saying they are kept. An SSO-only
+       * user never reaches either, because they are never enrolled.
        */}
       {status.enabled && status.passkeysEnabled ? <Passkeys /> : null}
+      {status.enabled && !status.passkeysEnabled && factors.passkeys > 0 ? (
+        <Typography textColor="neutral600">
+          {formatMessage(
+            {
+              id: 'Settings.profile.form.section.mfa.passkeys.off',
+              defaultMessage:
+                'Passkeys are turned off for your organisation. Your {count, plural, one {passkey is} other {# passkeys are}} kept and will work again if passkeys are turned back on.',
+            },
+            { count: factors.passkeys }
+          )}
+        </Typography>
+      ) : null}
       {notices && notices.length > 0 ? (
         <RecentSecurityEvents notices={notices} onMarkAllSeen={handleMarkAllSeen} />
       ) : null}
@@ -368,12 +450,18 @@ const TwoFactorSection = () => {
        * clobber each other's in-flight state.
        */}
       <EnrolDialog
-        open={enrolOpen || replaceOpen}
-        mode={replaceOpen ? 'replace' : 'enrol'}
+        open={enrolOpen || replaceOpen || addTotpOpen}
+        mode={replaceOpen ? 'replace' : addTotpOpen ? 'add' : 'enrol'}
         onClose={() => {
           setEnrolOpen(false);
           setReplaceOpen(false);
+          setAddTotpOpen(false);
         }}
+      />
+      <ReAuthDialog
+        open={removeTotpOpen}
+        onClose={() => setRemoveTotpOpen(false)}
+        intent="removeTotp"
       />
       <ReAuthDialog
         open={regenerateOpen}

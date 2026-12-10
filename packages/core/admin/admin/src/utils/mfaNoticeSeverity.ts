@@ -22,6 +22,7 @@ const MFA_NOTICE_SEVERITY: Record<MfaNoticeType, MfaNoticeSeverity> = {
   recovery_code_used: 'risky',
   passkey_registered: 'risky',
   authenticator_replaced: 'risky',
+  authenticator_removed: 'risky',
   recovery_codes_regenerated: 'risky',
   disabled: 'risky',
   reset: 'risky',

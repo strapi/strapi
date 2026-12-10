@@ -22,8 +22,10 @@ interface EnrolDialogProps {
   open: boolean;
   onClose: () => void;
   /** `replace` also needs a current code on step 1, because `POST /mfa/enrol` demands one while
-   * enrolled. The active secret keeps working until step 2 verifies the new one. */
-  mode?: 'enrol' | 'replace';
+   * enrolled. The active secret keeps working until step 2 verifies the new one. `add` sets up an
+   * app on an account whose only factor is a passkey: enrolled, so it needs a code too, which can
+   * only be a recovery code. */
+  mode?: 'enrol' | 'replace' | 'add';
 }
 
 const ManualKey = styled(Typography)`
@@ -66,6 +68,8 @@ type Step =
  */
 const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
   const isReplace = mode === 'replace';
+  // Every mode but a first enrolment is on an enrolled account, which presents a code
+  const needsCode = mode !== 'enrol';
   const { formatMessage } = useIntl();
   const toMessage = useMfaErrorMessage();
   const [step, setStep] = React.useState<Step>({ name: 'password' });
@@ -153,7 +157,7 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
     onClose();
   };
 
-  const canContinue = password.length > 0 && (!isReplace || code.trim().length >= 6);
+  const canContinue = password.length > 0 && (!needsCode || code.trim().length >= 6);
 
   const handlePassword = async (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -165,7 +169,7 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
     try {
       // A fresh enrolment sends the password alone; the server discards `code` on that path
       // anyway, but the contract documents `code` as replacement-only, so don't send it.
-      const res = await enrol(isReplace ? { password, code: code.trim() } : { password });
+      const res = await enrol(needsCode ? { password, code: code.trim() } : { password });
       if ('error' in res) {
         setError(toMessage(res.error));
         return;
@@ -235,10 +239,15 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
                       id: 'Settings.profile.form.section.mfa.replace.title',
                       defaultMessage: 'Replace authenticator',
                     }
-                  : {
-                      id: 'Settings.profile.form.section.mfa.enrol.title',
-                      defaultMessage: 'Set up two-factor authentication',
-                    }
+                  : mode === 'add'
+                    ? {
+                        id: 'Settings.profile.form.section.mfa.add.title',
+                        defaultMessage: 'Set up authenticator app',
+                      }
+                    : {
+                        id: 'Settings.profile.form.section.mfa.enrol.title',
+                        defaultMessage: 'Set up two-factor authentication',
+                      }
             )}
           </Modal.Title>
         </Modal.Header>
@@ -255,10 +264,16 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
                           defaultMessage:
                             'Confirm your password and a code from your current authenticator app, or an unused recovery code. Your current app keeps working until you verify the new one; your recovery codes will be replaced.',
                         }
-                      : {
-                          id: 'Settings.profile.form.section.mfa.enrol.password.intro',
-                          defaultMessage: 'Confirm your current password to start.',
-                        }
+                      : mode === 'add'
+                        ? {
+                            id: 'Settings.profile.form.section.mfa.add.intro',
+                            defaultMessage:
+                              'Confirm your password and an unused recovery code. Your passkeys keep working; your recovery codes will be replaced.',
+                          }
+                        : {
+                            id: 'Settings.profile.form.section.mfa.enrol.password.intro',
+                            defaultMessage: 'Confirm your current password to start.',
+                          }
                   )}
                 </Typography>
                 <CredentialFields
@@ -266,7 +281,7 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
                   onPasswordChange={setPassword}
                   code={code}
                   onCodeChange={setCode}
-                  requiresCode={isReplace}
+                  requiresCode={needsCode}
                   error={error}
                 />
               </Flex>
@@ -276,7 +291,7 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
                 {formatMessage({ id: 'app.components.Button.cancel', defaultMessage: 'Cancel' })}
               </Button>
               <Button
-                type={isReplace ? 'submit' : 'button'}
+                type={needsCode ? 'submit' : 'button'}
                 onClick={() => handlePassword()}
                 loading={isEnrolling}
                 disabled={!canContinue}

@@ -4,6 +4,7 @@ import type {
   DeletePasskey,
   DeleteUserPasskeys,
   Disable,
+  RemoveTotp,
   Enrol,
   ListPasskeys,
   ListTrustedDevices,
@@ -83,6 +84,11 @@ const mfaService = adminApi
       }),
       disableMfa: builder.mutation<void, Disable.Request['body']>({
         query: (body) => ({ method: 'POST', url: '/admin/mfa/disable', data: body }),
+        invalidatesTags: ['Mfa', 'MfaNotices', 'TrustedDevices', 'Passkeys'],
+      }),
+      /** The authenticator app only; the passkeys stay. As the last factor, a disable. */
+      removeTotp: builder.mutation<void, RemoveTotp.Request['body']>({
+        query: (body) => ({ method: 'POST', url: '/admin/mfa/totp/remove', data: body }),
         invalidatesTags: ['Mfa', 'MfaNotices', 'TrustedDevices', 'Passkeys'],
       }),
       getMfaNotices: builder.query<Notices.Response['data'], void>({
@@ -182,7 +188,8 @@ const mfaService = adminApi
           return res.data;
         },
       }),
-      /** Not `TrustedDevices`: registering a passkey revokes no trust, only a *replacement* does. */
+      /** Not `TrustedDevices`: registering a passkey revokes no trust, only a *replacement* does.
+       * `Mfa`, because `/mfa/me` counts the account's passkeys. */
       registerPasskey: builder.mutation<
         RegisterPasskey.Response['data'],
         RegisterPasskey.Request['body']
@@ -191,16 +198,17 @@ const mfaService = adminApi
         transformResponse(res: RegisterPasskey.Response) {
           return res.data;
         },
-        invalidatesTags: ['Passkeys', 'MfaNotices'],
+        invalidatesTags: ['Mfa', 'Passkeys', 'MfaNotices'],
       }),
-      /** Costs the password and a live code, exactly as registering one does. */
+      /** Costs the password and a live code, exactly as registering one does. Removing the last
+       * factor is a disable, so the status and trusted devices refresh too. */
       deletePasskey: builder.mutation<void, DeletePasskey.Request['body']>({
         query: (body) => ({
           method: 'POST',
           url: '/admin/mfa/passkeys/remove',
           data: body,
         }),
-        invalidatesTags: ['Passkeys', 'MfaNotices'],
+        invalidatesTags: ['Mfa', 'Passkeys', 'MfaNotices', 'TrustedDevices'],
       }),
       /** A count only, never an inventory of somebody's hardware. */
       getUserPasskeys: builder.query<ListUserPasskeys.Response['data'], ListUserPasskeys.Params>({
@@ -224,6 +232,9 @@ const mfaService = adminApi
         }),
         invalidatesTags: (_res, _err, { id }) => [
           { type: 'UserPasskeys', id },
+          // The user's factors, on the edit page and in the list
+          { type: 'User', id },
+          'Mfa',
           'Passkeys',
           'MfaNotices',
         ],
@@ -239,6 +250,7 @@ const {
   useRegenerateRecoveryCodesMutation,
   useAcknowledgeRecoveryCodesMutation,
   useDisableMfaMutation,
+  useRemoveTotpMutation,
   useGetMfaNoticesQuery,
   useGetMfaRecentEventsQuery,
   useMarkMfaNoticesSeenMutation,
@@ -264,6 +276,7 @@ export {
   useRegenerateRecoveryCodesMutation,
   useAcknowledgeRecoveryCodesMutation,
   useDisableMfaMutation,
+  useRemoveTotpMutation,
   useGetMfaNoticesQuery,
   useGetMfaRecentEventsQuery,
   useMarkMfaNoticesSeenMutation,

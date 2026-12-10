@@ -616,9 +616,8 @@ describe('TwoFactorSection', () => {
   });
 
   it('hides the passkeys block for an UNENROLLED account even when the organisation allows them', async () => {
-    // The other half of the gate. TOTP is the mandatory base factor: a passkey is a
-    // second factor, never a replacement for one, so an account with no authenticator must not be
-    // offered a way to add a passkey. Without this case, dropping `status.enabled` from the gate
+    // The other half of the gate. A passkey is never an account's first factor, so an account
+    // with no factor at all must not be offered a way to add one. Without this case, dropping `status.enabled` from the gate
     // passes every other test in this file -- the same blind spot trusted devices left on
     // `trustedDevicesEnabled`.
     server.use(
@@ -664,5 +663,104 @@ describe('TwoFactorSection', () => {
     expect(
       screen.queryByRole('button', { name: 'Set up two-factor authentication' })
     ).not.toBeInTheDocument();
+  });
+
+  describe('separate factors', () => {
+    const ENROLLED = {
+      enabled: true,
+      enabledAt: '2026-09-01T10:14:00.000Z',
+      recoveryCodesRemaining: 10,
+      codesAcknowledged: true,
+    };
+
+    it('lists the factors the account holds', async () => {
+      server.use(
+        status({
+          ...ENROLLED,
+          passkeysEnabled: true,
+          factors: { totp: { enabledAt: ENROLLED.enabledAt }, passkeys: 2, passkeysUsable: true },
+        }),
+        http.get('/admin/mfa/passkeys', () => HttpResponse.json({ data: [] }))
+      );
+      renderSection();
+
+      expect(await screen.findByText('Authenticator app and 2 passkeys')).toBeInTheDocument();
+    });
+
+    it('offers to remove the app while usable passkeys remain', async () => {
+      server.use(
+        status({
+          ...ENROLLED,
+          required: true,
+          passkeysEnabled: true,
+          factors: { totp: { enabledAt: ENROLLED.enabledAt }, passkeys: 1, passkeysUsable: true },
+        }),
+        http.get('/admin/mfa/passkeys', () => HttpResponse.json({ data: [] }))
+      );
+      const { user } = renderSection();
+
+      // Offered on a required account too: the passkey stays as its factor
+      await user.click(await screen.findByRole('button', { name: 'Remove authenticator app' }));
+
+      expect(
+        screen.getByText(/You will log in with a passkey instead of a code/)
+      ).toBeInTheDocument();
+    });
+
+    it('does not offer to remove the app when the passkeys cannot be used', async () => {
+      server.use(
+        status({
+          ...ENROLLED,
+          passkeysEnabled: false,
+          factors: { totp: { enabledAt: ENROLLED.enabledAt }, passkeys: 2, passkeysUsable: false },
+        })
+      );
+      renderSection();
+
+      expect(await screen.findByText(/^Enabled/)).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Remove authenticator app' })
+      ).not.toBeInTheDocument();
+      // The passkeys are kept, and the page says so
+      expect(
+        screen.getByText(/Passkeys are turned off for your organisation\. Your 2 passkeys are kept/)
+      ).toBeInTheDocument();
+    });
+
+    it('offers a passkey-only account to set up an app instead of replacing one', async () => {
+      server.use(
+        status({
+          ...ENROLLED,
+          passkeysEnabled: true,
+          factors: { totp: null, passkeys: 1, passkeysUsable: true },
+        }),
+        http.get('/admin/mfa/passkeys', () => HttpResponse.json({ data: [] }))
+      );
+      const { user } = renderSection();
+
+      expect(await screen.findByText('1 passkey')).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Replace authenticator' })
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Set up authenticator app' }));
+
+      // Enrolled, so the dialog asks for a code: a recovery code is the only one it can have
+      expect(screen.getByRole('dialog', { name: 'Set up authenticator app' })).toBeInTheDocument();
+      expect(screen.getByLabelText('Authentication code*')).toBeInTheDocument();
+    });
+
+    it('warns a passkey-only account whose passkeys are turned off', async () => {
+      server.use(
+        status({
+          ...ENROLLED,
+          passkeysEnabled: false,
+          factors: { totp: null, passkeys: 1, passkeysUsable: false },
+        })
+      );
+      renderSection();
+
+      expect(await screen.findByText('Set up an authenticator app')).toBeInTheDocument();
+      expect(screen.getByText(/you can log in only with a recovery code/)).toBeInTheDocument();
+    });
   });
 });

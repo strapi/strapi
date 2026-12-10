@@ -11,6 +11,7 @@ import {
   useAcknowledgeRecoveryCodesMutation,
   useDisableMfaMutation,
   useRegenerateRecoveryCodesMutation,
+  useRemoveTotpMutation,
 } from '../../services/mfa';
 
 import { CredentialFields } from './CredentialFields';
@@ -19,7 +20,7 @@ import { RecoveryCodes, RecoveryCodesDismissAlert } from './RecoveryCodes';
 interface ReAuthDialogProps {
   open: boolean;
   onClose: () => void;
-  intent: 'regenerate' | 'disable';
+  intent: 'regenerate' | 'disable' | 'removeTotp';
 }
 
 /**
@@ -30,6 +31,7 @@ interface ReAuthDialogProps {
 const MFA_REAUTH_CACHE_KEYS = {
   regenerate: 'mfa-reauth-regenerate',
   disable: 'mfa-reauth-disable',
+  removeTotp: 'mfa-reauth-remove-totp',
   acknowledge: 'mfa-reauth-acknowledge',
 } as const;
 
@@ -66,11 +68,26 @@ const COPY = {
       defaultMessage: 'Disable two-factor authentication',
     },
   },
+  removeTotp: {
+    title: {
+      id: 'Settings.profile.form.section.mfa.removeTotp.title',
+      defaultMessage: 'Remove authenticator app',
+    },
+    intro: {
+      id: 'Settings.profile.form.section.mfa.removeTotp.intro',
+      defaultMessage:
+        'You will log in with a passkey instead of a code. Your passkeys and recovery codes stay. Confirm your password and a code to continue.',
+    },
+    submit: {
+      id: 'Settings.profile.form.section.mfa.removeTotp.submit',
+      defaultMessage: 'Remove authenticator app',
+    },
+  },
 } as const;
 
 /**
  * Re-authenticates with the current password and a second factor, then regenerates the recovery
- * codes or disables two-factor authentication, by `intent`.
+ * codes, disables two-factor authentication or removes the authenticator app, by `intent`.
  *
  * The footer button is `type="submit"` so Enter works with two fields, so a click runs both
  * `onClick` and the native submit in one tick: `inFlightRef` is the synchronous guard, since
@@ -98,6 +115,11 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
   const [disableMfa, { isLoading: isDisabling, reset: resetDisable }] = useDisableMfaMutation({
     fixedCacheKey: MFA_REAUTH_CACHE_KEYS.disable,
   });
+  const [removeTotp, { isLoading: isRemovingTotp, reset: resetRemoveTotp }] = useRemoveTotpMutation(
+    {
+      fixedCacheKey: MFA_REAUTH_CACHE_KEYS.removeTotp,
+    }
+  );
   const [acknowledge, { reset: resetAck }] = useAcknowledgeRecoveryCodesMutation({
     fixedCacheKey: MFA_REAUTH_CACHE_KEYS.acknowledge,
   });
@@ -112,6 +134,7 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
     return () => {
       resetRegenerate();
       resetDisable();
+      resetRemoveTotp();
       resetAck();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally mount-only, see the comment above
@@ -126,6 +149,7 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
     setCodesSaved(false);
     resetRegenerate();
     resetDisable();
+    resetRemoveTotp();
     resetAck();
   };
 
@@ -134,7 +158,11 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
     onClose();
   };
 
-  const isSubmitting = intent === 'regenerate' ? isRegenerating : isDisabling;
+  const isSubmitting = {
+    regenerate: isRegenerating,
+    disable: isDisabling,
+    removeTotp: isRemovingTotp,
+  }[intent];
 
   const handleSubmit = async (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -161,17 +189,26 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
         return;
       }
 
-      const res = await disableMfa({ password, code: trimmedCode });
+      const res =
+        intent === 'removeTotp'
+          ? await removeTotp({ password, code: trimmedCode })
+          : await disableMfa({ password, code: trimmedCode });
       if ('error' in res) {
         setError(toMessage(res.error));
         return;
       }
       toggleNotification({
         type: 'success',
-        message: formatMessage({
-          id: 'Settings.profile.form.section.mfa.disable.success',
-          defaultMessage: 'Two-factor authentication disabled.',
-        }),
+        message:
+          intent === 'removeTotp'
+            ? formatMessage({
+                id: 'Settings.profile.form.section.mfa.removeTotp.success',
+                defaultMessage: 'Authenticator app removed.',
+              })
+            : formatMessage({
+                id: 'Settings.profile.form.section.mfa.disable.success',
+                defaultMessage: 'Two-factor authentication disabled.',
+              }),
       });
       close();
     } finally {
@@ -191,9 +228,9 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
 
   const copy = COPY[intent];
 
-  // Disabling is the destructive one: it reads as the admin `ConfirmDialog`. Regenerating goes on
-  // to a second step (the new codes), so it keeps the modal.
-  if (intent === 'disable') {
+  // Disabling and removing the app are the destructive ones: they read as the admin
+  // `ConfirmDialog`. Regenerating goes on to a second step (the new codes), so it keeps the modal.
+  if (intent !== 'regenerate') {
     return (
       <FormConfirmDialog
         open={open}

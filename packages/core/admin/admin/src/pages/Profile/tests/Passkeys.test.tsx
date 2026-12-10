@@ -198,6 +198,46 @@ describe('Passkeys', () => {
     expect(screen.getByText('YubiKey 5C')).toBeInTheDocument();
   });
 
+  const meWith = (factors: object) =>
+    http.get('/admin/mfa/me', () =>
+      HttpResponse.json({
+        data: {
+          enabled: true,
+          enabledAt: '2026-09-01T10:14:00.000Z',
+          recoveryCodesRemaining: 10,
+          codesAcknowledged: true,
+          required: false,
+          graceUntil: null,
+          trustedDevicesEnabled: false,
+          passkeysEnabled: true,
+          hasLocalPassword: true,
+          factors,
+        },
+      })
+    );
+
+  it('warns that removing the only factor disables two-factor authentication', async () => {
+    server.use(list([PASSKEYS[0]]), meWith({ totp: null, passkeys: 1, passkeysUsable: true }));
+    const { user } = render(<Passkeys />);
+    await screen.findByText('MacBook Touch ID');
+
+    await user.click(screen.getByRole('button', { name: 'Remove MacBook Touch ID' }));
+
+    expect(
+      await screen.findByText(/is your only passkey, so removing it disables two-factor/)
+    ).toBeInTheDocument();
+  });
+
+  it('tells a passkey-only account its other passkeys are unaffected', async () => {
+    server.use(list(PASSKEYS), meWith({ totp: null, passkeys: 2, passkeysUsable: true }));
+    const { user } = render(<Passkeys />);
+    await screen.findByText('MacBook Touch ID');
+
+    await user.click(screen.getByRole('button', { name: 'Remove MacBook Touch ID' }));
+
+    expect(await screen.findByText(/Your other passkeys are unaffected/)).toBeInTheDocument();
+  });
+
   it('will not submit a removal until both credentials are entered', async () => {
     let called = false;
     server.use(
