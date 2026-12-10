@@ -24,7 +24,7 @@ type UsersPermissionsControllers = {
 // controllers type: read a controller action and push a route on the content API router, with no
 // narrowing and no `info`.
 export const usersPermissionsExtension = (
-  plugin: Plugin.Extension<UsersPermissionsControllers>
+  plugin: Plugin.Extension<{ controllers: UsersPermissionsControllers }>
 ) => {
   const me = plugin.controllers.user.me;
   plugin.routes['content-api'].routes.push({
@@ -47,7 +47,7 @@ type UsersPermissionsRoutes = {
 // With the routes type of the plugin, the push compiles, and the `typeof` narrowing that skips the
 // push at runtime fails to compile.
 export const keyedRoutesExtension = (
-  plugin: Plugin.Extension<UsersPermissionsControllers, UsersPermissionsRoutes>
+  plugin: Plugin.Extension<{ routes: UsersPermissionsRoutes }>
 ) => {
   plugin.routes['content-api'].routes.push({
     method: 'GET',
@@ -67,7 +67,7 @@ export const keyedRoutesExtension = (
 
 // An action on a factory controller is changed by wrapping the factory.
 export const factoryControllerExtension = (
-  plugin: Plugin.Extension<UsersPermissionsControllers>
+  plugin: Plugin.Extension<{ controllers: UsersPermissionsControllers }>
 ) => {
   plugin.controllers.user.myRegistrations = async (ctx) => {
     ctx.body = [];
@@ -140,12 +140,11 @@ true satisfies Assert<
 >;
 
 // A plugin whose routers are plain factories, as the plugin generator template writes them, or
-// whose routes are one array, passes its routes type.
+// whose routes are one array, passes its routes type alone.
 export const plainFactoryRoutesExtension = (
-  plugin: Plugin.Extension<
-    Record<string, ControllerFactory>,
-    Record<string, (params: { strapi: Core.Strapi }) => Core.RouterInput>
-  >
+  plugin: Plugin.Extension<{
+    routes: Record<string, (params: { strapi: Core.Strapi }) => Core.RouterInput>;
+  }>
 ) => {
   const createContentApi = plugin.routes['content-api'];
   plugin.routes['content-api'] = ({ strapi }) => {
@@ -154,15 +153,43 @@ export const plainFactoryRoutesExtension = (
   };
   return plugin;
 };
-export const routeArrayExtension = (
-  plugin: Plugin.Extension<Record<string, Core.Controller>, Core.RouteInput[]>
-) => {
+export const routeArrayExtension = (plugin: Plugin.Extension<{ routes: Core.RouteInput[] }>) => {
   plugin.routes.push({ method: 'GET', path: '/', handler: 'a.b' });
   return plugin;
 };
 
+// Both options together, and a shape that is not an option fails.
+export const bothOptionsExtension = (
+  plugin: Plugin.Extension<{
+    controllers: UsersPermissionsControllers;
+    routes: UsersPermissionsRoutes;
+  }>
+) => {
+  plugin.controllers.user.myRegistrations = async () => {};
+  plugin.routes.admin.routes.push({ method: 'GET', path: '/settings', handler: 'settings.get' });
+  return plugin;
+};
+// @ts-expect-error the controllers type goes in the `controllers` option, not as the options.
+export type ControllersAsOptions = Plugin.Extension<UsersPermissionsControllers>;
+// @ts-expect-error a controller must be an object of actions or a factory.
+export type WrongControllers = Plugin.Extension<{ controllers: { user: string } }>;
+
 // The extension runs after Strapi merged the user config, so `config` is the config object.
 true satisfies Assert<IsEqual<Plugin.Extension['config'], Record<string, unknown>>>;
+
+// The content types are as the plugin declares them: Strapi sets `uid`, `modelType` and
+// `modelName` after the extension, so they are optional. The other schema members are kept.
+export const contentTypesExtension = (plugin: Plugin.Extension) => {
+  const schema = plugin.contentTypes.user.schema;
+  // @ts-expect-error `uid` is not set yet when the extension runs.
+  schema.uid satisfies string;
+  schema.uid satisfies string | undefined;
+  schema.modelType satisfies 'contentType' | undefined;
+  schema.modelName satisfies string | undefined;
+  schema.info.singularName satisfies string;
+  schema.attributes satisfies object;
+  return plugin;
+};
 
 // `Extension` keeps the other `LoadedPlugin` members.
 true satisfies Assert<IsEqual<Plugin.Extension['services'], Plugin.LoadedPlugin['services']>>;
