@@ -44,7 +44,7 @@ describe('metadata handlers', () => {
 
   test('describes the authorization server (RFC 8414)', async () => {
     const handler = createAuthorizationServerMetadataHandler({
-      config: makeConfig(),
+      config: makeConfig({ 'server.mcp.oauth.dynamicClientRegistration': true }),
     } as unknown as McpOAuthHandlerDependencies);
     const ctx = makeCtx();
 
@@ -65,9 +65,9 @@ describe('metadata handlers', () => {
     });
   });
 
-  test('omits the registration endpoint when dynamic client registration is off', async () => {
+  test('omits the registration endpoint by default (dynamic client registration is opt-in)', async () => {
     const handler = createAuthorizationServerMetadataHandler({
-      config: makeConfig({ 'server.mcp.oauth.dynamicClientRegistration': false }),
+      config: makeConfig(),
     } as unknown as McpOAuthHandlerDependencies);
     const ctx = makeCtx();
 

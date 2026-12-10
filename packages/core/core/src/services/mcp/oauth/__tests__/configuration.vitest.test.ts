@@ -29,16 +29,16 @@ describe('McpOAuthConfiguration', () => {
     ).toBe(true);
   });
 
-  test('dynamic client registration defaults to enabled', () => {
+  test('dynamic client registration defaults to disabled', () => {
     expect(
       new McpOAuthConfiguration(makeStrapi(), '/mcp').isDynamicClientRegistrationEnabled()
-    ).toBe(true);
+    ).toBe(false);
     expect(
       new McpOAuthConfiguration(
-        makeStrapi({ 'server.mcp.oauth.dynamicClientRegistration': false }),
+        makeStrapi({ 'server.mcp.oauth.dynamicClientRegistration': true }),
         '/mcp'
       ).isDynamicClientRegistrationEnabled()
-    ).toBe(false);
+    ).toBe(true);
   });
 
   test('client ID metadata documents default to enabled', () => {

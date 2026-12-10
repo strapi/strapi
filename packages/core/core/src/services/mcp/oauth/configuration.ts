@@ -79,9 +79,13 @@ export class McpOAuthConfiguration {
     return this.#strapi.config.get<boolean>('server.mcp.oauth.enabled', false) === true;
   }
 
+  /**
+   * RFC 7591 dynamic client registration. Off by default: the MCP spec now prefers client ID
+   * metadata documents, and open registration is an unauthenticated write endpoint.
+   */
   isDynamicClientRegistrationEnabled(): boolean {
     return (
-      this.#strapi.config.get<boolean>('server.mcp.oauth.dynamicClientRegistration', true) !== false
+      this.#strapi.config.get<boolean>('server.mcp.oauth.dynamicClientRegistration', false) === true
     );
   }
 

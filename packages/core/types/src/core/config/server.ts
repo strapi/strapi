@@ -86,7 +86,7 @@ export interface Http {
 export interface McpOAuthConfig {
   /** Enables the OAuth 2.1 authorization server for MCP clients. Defaults to false. */
   enabled?: boolean;
-  /** Allows MCP clients to self-register (RFC 7591). Defaults to true. */
+  /** Allows MCP clients to self-register (RFC 7591). Defaults to false. */
   dynamicClientRegistration?: boolean;
   /**
    * Accepts https URLs as client_id and fetches the client's metadata from them (OAuth Client

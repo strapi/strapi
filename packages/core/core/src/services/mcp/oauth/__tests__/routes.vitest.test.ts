@@ -25,7 +25,10 @@ const makeHandlers = (): McpOAuthRouteHandlers => ({
 
 describe('createMcpOAuthRoutes', () => {
   test('exposes the discovery, authorize, token, revoke, and register endpoints', () => {
-    const config = new McpOAuthConfiguration(makeStrapi(), '/mcp');
+    const config = new McpOAuthConfiguration(
+      makeStrapi({ 'server.mcp.oauth.dynamicClientRegistration': true }),
+      '/mcp'
+    );
     const routes = createMcpOAuthRoutes(config, '/mcp', makeHandlers());
 
     expect(routes.map(({ method, path }) => `${method} ${path}`)).toEqual([
@@ -41,7 +44,10 @@ describe('createMcpOAuthRoutes', () => {
   });
 
   test('disables Strapi route auth on every endpoint', () => {
-    const config = new McpOAuthConfiguration(makeStrapi(), '/mcp');
+    const config = new McpOAuthConfiguration(
+      makeStrapi({ 'server.mcp.oauth.dynamicClientRegistration': true }),
+      '/mcp'
+    );
     const routes = createMcpOAuthRoutes(config, '/mcp', makeHandlers());
 
     for (const route of routes) {
@@ -50,7 +56,10 @@ describe('createMcpOAuthRoutes', () => {
   });
 
   test('rate limits the registration endpoint', () => {
-    const config = new McpOAuthConfiguration(makeStrapi(), '/mcp');
+    const config = new McpOAuthConfiguration(
+      makeStrapi({ 'server.mcp.oauth.dynamicClientRegistration': true }),
+      '/mcp'
+    );
     const routes = createMcpOAuthRoutes(config, '/mcp', makeHandlers());
 
     const register = routes.find(({ path }) => path === '/mcp/oauth/register');
@@ -64,7 +73,10 @@ describe('createMcpOAuthRoutes', () => {
 
   test('merges server.mcp.oauth.registrationRateLimit into the register rate limit', () => {
     const config = new McpOAuthConfiguration(
-      makeStrapi({ 'server.mcp.oauth.registrationRateLimit': { max: 50, interval: { min: 1 } } }),
+      makeStrapi({
+        'server.mcp.oauth.dynamicClientRegistration': true,
+        'server.mcp.oauth.registrationRateLimit': { max: 50, interval: { min: 1 } },
+      }),
       '/mcp'
     );
     const routes = createMcpOAuthRoutes(config, '/mcp', makeHandlers());
@@ -80,7 +92,10 @@ describe('createMcpOAuthRoutes', () => {
 
   test('registrationRateLimit.enabled: false is forwarded to the middleware', () => {
     const config = new McpOAuthConfiguration(
-      makeStrapi({ 'server.mcp.oauth.registrationRateLimit': { enabled: false } }),
+      makeStrapi({
+        'server.mcp.oauth.dynamicClientRegistration': true,
+        'server.mcp.oauth.registrationRateLimit': { enabled: false },
+      }),
       '/mcp'
     );
     const routes = createMcpOAuthRoutes(config, '/mcp', makeHandlers());
@@ -91,11 +106,8 @@ describe('createMcpOAuthRoutes', () => {
     ]);
   });
 
-  test('omits the registration endpoint when dynamic client registration is disabled', () => {
-    const config = new McpOAuthConfiguration(
-      makeStrapi({ 'server.mcp.oauth.dynamicClientRegistration': false }),
-      '/mcp'
-    );
+  test('omits the registration endpoint by default (dynamic client registration is opt-in)', () => {
+    const config = new McpOAuthConfiguration(makeStrapi(), '/mcp');
     const routes = createMcpOAuthRoutes(config, '/mcp', makeHandlers());
 
     expect(routes.some(({ path }) => path === '/mcp/oauth/register')).toBe(false);

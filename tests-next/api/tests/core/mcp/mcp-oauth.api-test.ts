@@ -33,7 +33,10 @@ describe('MCP OAuth authentication (api)', () => {
       name: 'mcp-oauth',
       scaffold(app) {
         scaffoldConfig(app, 'features', { future: { adminTokens: true } });
-        scaffoldConfig(app, 'server', { mcp: { enabled: true, oauth: { enabled: true } } });
+        // Dynamic client registration is off by default; this suite registers its client with it.
+        scaffoldConfig(app, 'server', {
+          mcp: { enabled: true, oauth: { enabled: true, dynamicClientRegistration: true } },
+        });
         scaffoldConfig(app, 'admin', { secrets: { encryptionKey: 'test-encryption-key' } });
         scaffoldServerScript(app, path.join(__dirname, 'server/mcp-test-tool.js'));
       },
