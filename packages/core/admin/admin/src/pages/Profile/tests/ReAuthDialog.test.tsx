@@ -1,33 +1,18 @@
 import { render, server, screen, waitFor, fireEvent } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
+import { mfaRefusal, mockStepUp } from '../../../components/StepUp/tests/stepUpHandlers';
 import { ReAuthDialog } from '../ReAuthDialog';
 
 import { MfaStoreProbe, resetMfaStoreProbe, hasLeakedMfaSecrets } from './MfaStoreProbe';
 
 const CODES = ['ABCDE12345', 'FGHJK67890'];
 
+/** A sensitive route that answers `ok()` only with a step-up token in its header. */
 const gate = (path: string, ok: () => Response) =>
-  http.post(path, async ({ request }) => {
-    const body = (await request.json()) as { password?: string; code?: string };
-    if (body.password !== 'Testing123!') {
-      return HttpResponse.json(
-        {
-          error: {
-            status: 400,
-            name: 'ValidationError',
-            message: 'Invalid credentials',
-            details: {},
-          },
-        },
-        { status: 400 }
-      );
-    }
-    if (body.code !== '123456') {
-      return HttpResponse.json(
-        { error: { status: 400, name: 'ValidationError', message: 'Invalid code', details: {} } },
-        { status: 400 }
-      );
+  http.post(path, ({ request }) => {
+    if (!request.headers.get('X-Strapi-Reauth')?.startsWith('step-up-token-')) {
+      return mfaRefusal('MFA_REAUTH_REQUIRED', 'Step-up required');
     }
     return ok();
   });
@@ -46,9 +31,14 @@ const renderDialog = (props: Parameters<typeof ReAuthDialog>[0]) =>
   );
 
 describe('ReAuthDialog', () => {
+  let stepUp: ReturnType<typeof mockStepUp>['record'];
+
   beforeEach(() => {
     resetMfaStoreProbe();
+    const mock = mockStepUp();
+    stepUp = mock.record;
     server.use(
+      ...mock.handlers,
       gate('/admin/mfa/recovery-codes', () =>
         HttpResponse.json({ data: { recoveryCodes: CODES } })
       ),
@@ -57,23 +47,40 @@ describe('ReAuthDialog', () => {
     );
   });
 
-  it('requires both the password and a code before submitting', async () => {
+  it('requires a code before submitting, and never asks an enrolled account for its password', async () => {
     const { user } = renderDialog({ open: true, onClose: jest.fn(), intent: 'disable' });
 
     const submit = screen.getByRole('button', { name: 'Disable two-factor authentication' });
     expect(submit).toBeDisabled();
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    expect(submit).toBeDisabled();
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     expect(submit).toBeEnabled();
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+  });
+
+  it('steps up for the intent it performs and spends the token on it', async () => {
+    let header: string | null = null;
+    server.use(
+      http.post('/admin/mfa/disable', ({ request }) => {
+        header = request.headers.get('X-Strapi-Reauth');
+        return new HttpResponse(null, { status: 204 });
+      })
+    );
+    const onClose = jest.fn();
+    const { user } = renderDialog({ open: true, onClose, intent: 'disable' });
+
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Disable two-factor authentication' }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(stepUp.bodies).toEqual([{ action: 'mfa.disable', method: 'totp', code: '123456' }]);
+    expect(header).toBe('step-up-token-1');
   });
 
   it('regenerates, shows the new codes once, and acknowledges', async () => {
     const onClose = jest.fn();
     const { user } = renderDialog({ open: true, onClose, intent: 'regenerate' });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Generate new recovery codes' }));
 
     for (const code of CODES) expect(await screen.findByText(code)).toBeInTheDocument();
@@ -84,7 +91,7 @@ describe('ReAuthDialog', () => {
     // the freshly issued recovery codes must not outlive the dialog in the Redux store (RTK
     // Query keeps a mutation's `data` around for as long as the hook stays subscribed, and this
     // dialog stays mounted for the whole profile-page session -- see ReAuthDialog.tsx).
-    expect(hasLeakedMfaSecrets('Testing123!', ...CODES)).toBe(false);
+    expect(hasLeakedMfaSecrets('step-up-token-1', ...CODES)).toBe(false);
   });
 
   /** The old set stops working the moment the new one is issued, so closing before the user says
@@ -93,8 +100,7 @@ describe('ReAuthDialog', () => {
     const onClose = jest.fn();
     const { user } = renderDialog({ open: true, onClose, intent: 'regenerate' });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Generate new recovery codes' }));
 
     expect(await screen.findByRole('heading', { name: 'Save your recovery codes' })).toBeVisible();
@@ -116,8 +122,7 @@ describe('ReAuthDialog', () => {
       screen.getByText(/Your passkeys, recovery codes and trusted devices will be removed/)
     ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Disable two-factor authentication' }));
 
     expect(await screen.findByText('Two-factor authentication disabled.')).toBeInTheDocument();
@@ -127,16 +132,16 @@ describe('ReAuthDialog', () => {
   it('shows the server error and keeps the form on a wrong code', async () => {
     const { user } = renderDialog({ open: true, onClose: jest.fn(), intent: 'disable' });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '000000');
+    await user.type(await screen.findByLabelText('Authentication code*'), '000000');
     await user.click(screen.getByRole('button', { name: 'Disable two-factor authentication' }));
 
-    expect(await screen.findByText('Invalid code')).toBeInTheDocument();
-    expect(screen.getByLabelText('Authentication code*')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Disable two-factor authentication' })).toBeEnabled();
-    // In the code field's own error slot, with focus on the field the user retypes.
+    expect(await screen.findByText(/That code was not accepted/)).toBeInTheDocument();
+    // In the code field's own error slot, emptied for a fresh code, with focus on it.
     const codeInput = screen.getByLabelText('Authentication code*');
-    expect(codeInput).toHaveAccessibleDescription(expect.stringContaining('Invalid code'));
+    expect(codeInput).toHaveValue('');
+    expect(codeInput).toHaveAccessibleDescription(
+      expect.stringContaining('That code was not accepted')
+    );
     await waitFor(() => expect(codeInput).toHaveFocus());
   });
 
@@ -151,39 +156,37 @@ describe('ReAuthDialog', () => {
     );
     const { user } = renderDialog({ open: true, onClose: jest.fn(), intent: 'regenerate' });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '000000');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Generate new recovery codes' }));
 
     expect(await screen.findByText('Invalid code')).toBeInTheDocument();
     expect(screen.queryByTestId('mfa-recovery-code')).not.toBeInTheDocument();
+    // The token is spent: the next try takes a fresh code
+    await user.type(screen.getByLabelText('Authentication code*'), '123456');
     expect(screen.getByRole('button', { name: 'Generate new recovery codes' })).toBeEnabled();
   });
 
-  it('trims surrounding whitespace off the code before sending it to regenerate recovery codes', async () => {
-    let capturedBody: { password?: string; code?: string } | undefined;
-    server.use(
-      http.post('/admin/mfa/recovery-codes', async ({ request }) => {
-        capturedBody = (await request.json()) as { password?: string; code?: string };
-        return HttpResponse.json({ data: { recoveryCodes: CODES } });
-      })
-    );
-
+  it('trims surrounding whitespace off the code before stepping up to regenerate recovery codes', async () => {
     const { user } = renderDialog({ open: true, onClose: jest.fn(), intent: 'regenerate' });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
     // A pasted TOTP or recovery code commonly picks up a stray leading/trailing space.
-    await user.type(screen.getByLabelText('Authentication code*'), ' 123456 ');
+    await user.type(await screen.findByLabelText('Authentication code*'), ' 123456 ');
     await user.click(screen.getByRole('button', { name: 'Generate new recovery codes' }));
 
     await screen.findByText(CODES[0]);
-    expect(capturedBody?.code).toBe('123456');
+    expect(stepUp.bodies[0]).toEqual({
+      action: 'mfa.recovery-codes.regenerate',
+      method: 'totp',
+      code: '123456',
+    });
   });
 
   it('removes the authenticator app, shows the success toast, and closes', async () => {
-    let capturedBody: { password?: string; code?: string } | undefined;
+    let capturedBody: unknown;
+    let header: string | null = null;
     server.use(
       http.post('/admin/mfa/totp/remove', async ({ request }) => {
-        capturedBody = (await request.json()) as { password?: string; code?: string };
+        capturedBody = await request.json();
+        header = request.headers.get('X-Strapi-Reauth');
         return new HttpResponse(null, { status: 204 });
       })
     );
@@ -191,13 +194,14 @@ describe('ReAuthDialog', () => {
     const onClose = jest.fn();
     const { user } = renderDialog({ open: true, onClose, intent: 'removeTotp' });
     expect(screen.getByText(/Your passkeys and recovery codes stay/)).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), ' 123456 ');
+    await user.type(await screen.findByLabelText('Authentication code*'), ' 123456 ');
     await user.click(screen.getByRole('button', { name: 'Remove authenticator app' }));
 
     expect(await screen.findByText('Authenticator app removed.')).toBeInTheDocument();
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(capturedBody).toEqual({ password: 'Testing123!', code: '123456' });
+    expect(stepUp.bodies[0]).toMatchObject({ action: 'mfa.totp.remove', code: '123456' });
+    expect(header).toBe('step-up-token-1');
+    expect(capturedBody).toEqual({});
   });
 
   it('explains why the app cannot be removed while the passkeys cannot be used', async () => {
@@ -218,8 +222,7 @@ describe('ReAuthDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose: jest.fn(), intent: 'removeTotp' });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Remove authenticator app' }));
 
     expect(
@@ -229,23 +232,14 @@ describe('ReAuthDialog', () => {
     ).toBeInTheDocument();
   });
 
-  it('trims surrounding whitespace off the code before sending it to disable', async () => {
-    let capturedBody: { password?: string; code?: string } | undefined;
-    server.use(
-      http.post('/admin/mfa/disable', async ({ request }) => {
-        capturedBody = (await request.json()) as { password?: string; code?: string };
-        return new HttpResponse(null, { status: 204 });
-      })
-    );
-
+  it('trims surrounding whitespace off the code before stepping up to disable', async () => {
     const onClose = jest.fn();
     const { user } = renderDialog({ open: true, onClose, intent: 'disable' });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), ' 123456 ');
+    await user.type(await screen.findByLabelText('Authentication code*'), ' 123456 ');
     await user.click(screen.getByRole('button', { name: 'Disable two-factor authentication' }));
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(capturedBody?.code).toBe('123456');
+    expect(stepUp.bodies[0]?.code).toBe('123456');
   });
 
   it('shows the acknowledge error and stays on the codes step when saving fails, then closes once it succeeds', async () => {
@@ -270,8 +264,7 @@ describe('ReAuthDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose, intent: 'regenerate' });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Generate new recovery codes' }));
 
     for (const code of CODES) expect(await screen.findByText(code)).toBeInTheDocument();
@@ -298,22 +291,19 @@ describe('ReAuthDialog', () => {
       intent: 'regenerate',
     });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Generate new recovery codes' }));
 
     for (const code of CODES) expect(await screen.findByText(code)).toBeInTheDocument();
 
     unmount();
 
-    expect(hasLeakedMfaSecrets('Testing123!', ...CODES)).toBe(false);
+    expect(hasLeakedMfaSecrets('step-up-token-1', ...CODES)).toBe(false);
   });
 
   it('submits once when Enter is pressed in the code field', async () => {
-    // This form has two blocking fields (password and code) and, unlike EnrolDialog's
-    // single-field forms, needs the submit button's `type="submit"` for Enter to do anything at
-    // all -- see ReAuthDialog.tsx's comment on the HTML implicit-submission algorithm. Regression
-    // test for that: before the fix, this Enter press submitted nothing.
+    // The submit button is `type="submit"` so Enter submits; the click handler and the native
+    // submit both fire, and the synchronous guard keeps it to one request.
     let disableRequestCount = 0;
     server.use(
       http.post('/admin/mfa/disable', async () => {
@@ -324,8 +314,7 @@ describe('ReAuthDialog', () => {
 
     const onClose = jest.fn();
     const { user } = renderDialog({ open: true, onClose, intent: 'disable' });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456{Enter}');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456{Enter}');
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(disableRequestCount).toBe(1);
@@ -349,8 +338,7 @@ describe('ReAuthDialog', () => {
 
     const onClose = jest.fn();
     const { user } = renderDialog({ open: true, onClose, intent: 'disable' });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
 
     const submit = screen.getByRole('button', { name: 'Disable two-factor authentication' });
     fireEvent.click(submit);

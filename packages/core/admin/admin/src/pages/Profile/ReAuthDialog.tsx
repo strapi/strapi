@@ -5,6 +5,8 @@ import { useIntl } from 'react-intl';
 
 import { ErrorMessage } from '../../components/ErrorMessage';
 import { FormConfirmDialog } from '../../components/FormConfirmDialog';
+import { StepUpFields } from '../../components/StepUp/StepUpFields';
+import { useStepUp } from '../../components/StepUp/useStepUp';
 import { useNotification } from '../../features/Notifications';
 import { useMfaErrorMessage } from '../../hooks/useMfaErrorMessage';
 import {
@@ -14,7 +16,6 @@ import {
   useRemoveTotpMutation,
 } from '../../services/mfa';
 
-import { CredentialFields } from './CredentialFields';
 import { RecoveryCodes, RecoveryCodesDismissAlert } from './RecoveryCodes';
 
 interface ReAuthDialogProps {
@@ -46,7 +47,7 @@ const COPY = {
     intro: {
       id: 'Settings.profile.form.section.mfa.regenerate.intro',
       defaultMessage:
-        'Your current recovery codes stop working as soon as new ones are generated. Confirm your password and a code from your authenticator app or an unused recovery code.',
+        'Your current recovery codes stop working as soon as new ones are generated. Confirm it is you to continue.',
     },
     submit: {
       id: 'Settings.profile.form.section.mfa.regenerate.submit',
@@ -61,7 +62,7 @@ const COPY = {
     intro: {
       id: 'Settings.profile.form.section.mfa.disable.intro',
       defaultMessage:
-        'Your passkeys, recovery codes and trusted devices will be removed, and every other device logged in to this account will be logged out. Confirm your password and a code to continue.',
+        'Your passkeys, recovery codes and trusted devices will be removed, and every other device logged in to this account will be logged out. Confirm it is you to continue.',
     },
     submit: {
       id: 'Settings.profile.form.section.mfa.disable.submit',
@@ -76,7 +77,7 @@ const COPY = {
     intro: {
       id: 'Settings.profile.form.section.mfa.removeTotp.intro',
       defaultMessage:
-        'You will log in with a passkey instead of a code. Your passkeys and recovery codes stay. Confirm your password and a code to continue.',
+        'You will log in with a passkey instead of a code. Your passkeys and recovery codes stay. Confirm it is you to continue.',
     },
     submit: {
       id: 'Settings.profile.form.section.mfa.removeTotp.submit',
@@ -85,21 +86,27 @@ const COPY = {
   },
 } as const;
 
+const STEP_UP_ACTIONS = {
+  regenerate: 'mfa.recovery-codes.regenerate',
+  disable: 'mfa.disable',
+  removeTotp: 'mfa.totp.remove',
+} as const;
+
 /**
- * Re-authenticates with the current password and a second factor, then regenerates the recovery
- * codes, disables two-factor authentication or removes the authenticator app, by `intent`.
+ * Steps up (a second factor, see `useStepUp`), then regenerates the recovery codes, disables
+ * two-factor authentication or removes the authenticator app, by `intent`.
  *
- * The footer button is `type="submit"` so Enter works with two fields, so a click runs both
- * `onClick` and the native submit in one tick: `inFlightRef` is the synchronous guard, since
- * `isLoading` is still stale for the second call.
+ * The footer button is `type="submit"` so Enter works, so a click runs both `onClick` and the
+ * native submit in one tick: `inFlightRef` is the synchronous guard, since `isLoading` is still
+ * stale for the second call.
  */
 const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
   const { formatMessage } = useIntl();
   const { toggleNotification } = useNotification();
   const toMessage = useMfaErrorMessage();
   const [step, setStep] = React.useState<Step>({ name: 'form' });
-  const [password, setPassword] = React.useState('');
-  const [code, setCode] = React.useState('');
+  const stepUp = useStepUp(STEP_UP_ACTIONS[intent]);
+  // The codes step's own refusals (the acknowledge request)
   const [error, setError] = React.useState<string>();
   // The regenerated codes replace the old set the moment they are issued, so the codes step guards
   // dismissal exactly as `EnrolDialog` does: closing before the box is ticked is refused.
@@ -142,8 +149,7 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
 
   const reset = () => {
     setStep({ name: 'form' });
-    setPassword('');
-    setCode('');
+    stepUp.reset();
     setError(undefined);
     setDismissBlocked(false);
     setCodesSaved(false);
@@ -166,35 +172,33 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
 
   const handleSubmit = async (event?: React.FormEvent) => {
     event?.preventDefault();
-    if (inFlightRef.current || password.length === 0 || code.trim().length < 6) {
+    if (inFlightRef.current || !stepUp.canSubmit) {
       return;
     }
     inFlightRef.current = true;
-    setError(undefined);
 
     try {
-      // The server treats a code with surrounding whitespace as wrong rather than trimming it
-      // itself (a pasted TOTP or recovery code commonly picks up a trailing space/newline).
-      const trimmedCode = code.trim();
+      const reauthToken = await stepUp.requestToken();
+      if (!reauthToken) {
+        return;
+      }
 
       if (intent === 'regenerate') {
-        const res = await regenerateRecoveryCodes({ password, code: trimmedCode });
+        const res = await regenerateRecoveryCodes({ reauthToken });
         if ('error' in res) {
-          setError(toMessage(res.error));
+          stepUp.setError(toMessage(res.error));
           return;
         }
-        setPassword('');
-        setCode('');
         setStep({ name: 'codes', recoveryCodes: res.data.recoveryCodes });
         return;
       }
 
       const res =
         intent === 'removeTotp'
-          ? await removeTotp({ password, code: trimmedCode })
-          : await disableMfa({ password, code: trimmedCode });
+          ? await removeTotp({ reauthToken })
+          : await disableMfa({ reauthToken });
       if ('error' in res) {
-        setError(toMessage(res.error));
+        stepUp.setError(toMessage(res.error));
         return;
       }
       toggleNotification({
@@ -237,18 +241,10 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
         onClose={close}
         title={formatMessage(copy.title)}
         confirmLabel={formatMessage(copy.submit)}
-        canSubmit={password.length > 0 && code.trim().length >= 6}
-        loading={isSubmitting}
+        canSubmit={stepUp.canSubmit}
+        loading={isSubmitting || stepUp.isBusy}
         onSubmit={handleSubmit}
-        fields={
-          <CredentialFields
-            password={password}
-            onPasswordChange={setPassword}
-            code={code}
-            onCodeChange={setCode}
-            error={error}
-          />
-        }
+        fields={<StepUpFields stepUp={stepUp} />}
       >
         <Typography>{formatMessage(copy.intro)}</Typography>
       </FormConfirmDialog>
@@ -288,13 +284,7 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
             <Modal.Body>
               <Flex direction="column" alignItems="stretch" gap={4}>
                 <Typography>{formatMessage(copy.intro)}</Typography>
-                <CredentialFields
-                  password={password}
-                  onPasswordChange={setPassword}
-                  code={code}
-                  onCodeChange={setCode}
-                  error={error}
-                />
+                <StepUpFields stepUp={stepUp} />
               </Flex>
             </Modal.Body>
             <Modal.Footer>
@@ -304,8 +294,8 @@ const ReAuthDialog = ({ open, onClose, intent }: ReAuthDialogProps) => {
               <Button
                 type="submit"
                 onClick={() => handleSubmit()}
-                loading={isSubmitting}
-                disabled={password.length === 0 || code.trim().length < 6}
+                loading={isSubmitting || stepUp.isBusy}
+                disabled={!stepUp.canSubmit}
               >
                 {formatMessage(copy.submit)}
               </Button>

@@ -334,8 +334,8 @@ const TwoFactorSection = () => {
         <Flex justifyContent="space-between" alignItems="center" gap={4} wrap="wrap">
           <TwoFactorStatus status={status} />
           {!status.enabled && !status.hasLocalPassword ? (
-            // The dialog's first and only field is the current password, which this account does not
-            // have: the button was a dead end. `hasLocalPassword` was already on the wire.
+            // The server refuses to enrol an account with no local password (`MFA_NO_LOCAL_PASSWORD`),
+            // so the button would be a dead end. `hasLocalPassword` is already on the wire.
             <Typography variant="pi" textColor="neutral600">
               {formatMessage({
                 id: 'Settings.profile.form.section.mfa.noPassword',

@@ -1,6 +1,7 @@
 import { render, server, screen, waitFor, fireEvent } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
+import { mockStepUp } from '../../../components/StepUp/tests/stepUpHandlers';
 import { EnrolDialog } from '../EnrolDialog';
 
 import {
@@ -23,25 +24,31 @@ const renderDialog = (props: Parameters<typeof EnrolDialog>[0]) =>
     </>
   );
 
-/** True if any cached mutation result still carries the secret, the otpauth URI, or a code. */
-/** The password too: it is what `originalArgs` carries for `/mfa/enrol`, and the probe stringifies
- * whole mutation entries precisely so `originalArgs` is covered. */
-const hasLeakedMfaSecrets = () => hasLeakedSecrets(SECRET, URI, 'Testing123!', ...CODES);
+/** True if any cached mutation result still carries the secret, the otpauth URI, a code, the
+ * password or a step-up token. The probe stringifies whole mutation entries, so `originalArgs`
+ * (which holds the token of `/mfa/enrol`) is covered too. */
+const hasLeakedMfaSecrets = () =>
+  hasLeakedSecrets(SECRET, URI, 'Testing123!', 'step-up-token-1', ...CODES);
 
 describe('EnrolDialog', () => {
+  let stepUp: ReturnType<typeof mockStepUp>['record'];
+
   beforeEach(() => {
     resetMfaStoreProbe();
+    // A first enrolment: an account with no factor steps up with its password
+    const mock = mockStepUp({ methods: ['password'] });
+    stepUp = mock.record;
     server.use(
+      ...mock.handlers,
       http.post('/admin/mfa/enrol', async ({ request }) => {
-        const body = (await request.json()) as { password?: string };
-        if (body.password !== 'Testing123!') {
+        if (!request.headers.get('X-Strapi-Reauth')) {
           return HttpResponse.json(
             {
               error: {
                 status: 400,
                 name: 'ValidationError',
-                message: 'Invalid credentials',
-                details: {},
+                message: 'Step-up required',
+                details: { code: 'MFA_REAUTH_REQUIRED' },
               },
             },
             { status: 400 }
@@ -73,7 +80,7 @@ describe('EnrolDialog', () => {
       screen.getByRole('dialog', { name: 'Set up two-factor authentication' })
     ).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     // step 2: the QR code and the manual key, never the raw URI as plain text or in an attribute
@@ -103,21 +110,27 @@ describe('EnrolDialog', () => {
     expect(hasLeakedMfaSecrets()).toBe(false);
   });
 
-  it('posts only the password on a fresh enrolment, never a code key', async () => {
+  it('steps up with the password on a fresh enrolment and sends only the token to /mfa/enrol', async () => {
     let enrolBody: unknown;
+    let header: string | null = null;
     server.use(
       http.post('/admin/mfa/enrol', async ({ request }) => {
         enrolBody = await request.json();
+        header = request.headers.get('X-Strapi-Reauth');
         return HttpResponse.json({ data: { secret: SECRET, otpauthUri: URI } });
       })
     );
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     await screen.findByText(SHOWN_SECRET);
-    expect(enrolBody).toEqual({ password: 'Testing123!' });
+    expect(stepUp.bodies).toEqual([
+      { action: 'mfa.enrol', method: 'password', password: 'Testing123!' },
+    ]);
+    expect(header).toBe('step-up-token-1');
+    expect(enrolBody).toEqual({});
   });
 
   /** A 16-to-32 character key typed by hand needs groups to keep one's place, and a way to copy
@@ -129,7 +142,7 @@ describe('EnrolDialog', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 
     try {
-      await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+      await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
       expect(await screen.findByTestId('mfa-manual-key')).toHaveTextContent(SHOWN_SECRET);
@@ -151,7 +164,7 @@ describe('EnrolDialog', () => {
   it('renders the QR code with a scannable quiet zone and a larger size', async () => {
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     const svg = await screen.findByRole('img', { name: /scan this qr code/i });
@@ -178,11 +191,11 @@ describe('EnrolDialog', () => {
   it('shows the credentials error on a wrong password and stays on step 1', async () => {
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
 
-    await user.type(screen.getByLabelText('Current password*'), 'wrong');
+    await user.type(await screen.findByLabelText('Your password*'), 'wrong');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
-    expect(screen.getByLabelText('Current password*')).toBeInTheDocument();
+    expect(screen.getByLabelText('Your password*')).toBeInTheDocument();
     // The in-flight guard must clear on the error path too, or the dialog is dead from here on.
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
   });
@@ -190,7 +203,7 @@ describe('EnrolDialog', () => {
   it('shows the generic error on a wrong code and stays on the scan step with the same secret', async () => {
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.type(await screen.findByLabelText('Authentication code*'), '000000');
     await user.click(screen.getByRole('button', { name: 'Verify' }));
@@ -218,7 +231,7 @@ describe('EnrolDialog', () => {
     );
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.type(await screen.findByLabelText('Authentication code*'), '000000');
     await user.click(screen.getByRole('button', { name: 'Verify' }));
@@ -241,7 +254,7 @@ describe('EnrolDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     // A pasted TOTP or recovery code commonly picks up a stray leading/trailing space.
     await user.type(await screen.findByLabelText('Authentication code*'), ' 123456 ');
@@ -262,7 +275,7 @@ describe('EnrolDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
-    const passwordInput = screen.getByLabelText('Current password*');
+    const passwordInput = await screen.findByLabelText('Your password*');
     await user.type(passwordInput, 'Testing123!');
     const form = passwordInput.closest('form');
     if (!form) {
@@ -286,7 +299,7 @@ describe('EnrolDialog', () => {
     );
 
     renderDialog({ open: true, onClose: jest.fn() });
-    const passwordInput = screen.getByLabelText('Current password*');
+    const passwordInput = await screen.findByLabelText('Your password*');
     const form = passwordInput.closest('form');
     if (!form) {
       throw new Error('expected the password field to live inside a <form>');
@@ -298,7 +311,8 @@ describe('EnrolDialog', () => {
     // immediate assertion.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(enrolRequestCount).toBe(0);
-    expect(screen.getByLabelText('Current password*')).toBeInTheDocument();
+    expect(stepUp.bodies).toHaveLength(0);
+    expect(screen.getByLabelText('Your password*')).toBeInTheDocument();
   });
 
   it('does not post the verify request twice when Enter is pressed again while one is pending', async () => {
@@ -312,7 +326,7 @@ describe('EnrolDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     const codeInput = await screen.findByLabelText('Authentication code*');
@@ -342,7 +356,7 @@ describe('EnrolDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose: jest.fn() });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
 
     const codeInput = await screen.findByLabelText('Authentication code*');
@@ -384,7 +398,7 @@ describe('EnrolDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Verify' }));
@@ -407,7 +421,7 @@ describe('EnrolDialog', () => {
     const onClose = jest.fn();
     const { user, rerender } = renderDialog({ open: true, onClose });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByText(SHOWN_SECRET);
 
@@ -431,7 +445,7 @@ describe('EnrolDialog', () => {
         <EnrolDialog open onClose={onClose} />
       </>
     );
-    expect(screen.getByLabelText('Current password*')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Your password*')).toHaveValue('');
     expect(screen.queryByText(SHOWN_SECRET)).not.toBeInTheDocument();
   });
 
@@ -441,7 +455,7 @@ describe('EnrolDialog', () => {
     // captured store outlives the unmounted component tree, so this reads it after `unmount()`.
     const { user, unmount } = renderDialog({ open: true, onClose: jest.fn() });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await screen.findByText(SHOWN_SECRET);
 
@@ -451,20 +465,27 @@ describe('EnrolDialog', () => {
   });
 
   describe('replace mode', () => {
-    it('titles itself Replace authenticator and asks for password and a code on the first step', () => {
+    // An enrolled account steps up with a second factor, never its password
+    beforeEach(() => {
+      const mock = mockStepUp({ methods: ['totp', 'recovery'] });
+      stepUp = mock.record;
+      server.use(...mock.handlers);
+    });
+
+    it('titles itself Replace authenticator and asks for a code on the first step', async () => {
       renderDialog({ open: true, onClose: jest.fn(), mode: 'replace' });
 
       expect(screen.getByRole('dialog', { name: 'Replace authenticator' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Current password*')).toBeInTheDocument();
-      expect(screen.getByLabelText('Authentication code*')).toHaveAttribute(
+      expect(await screen.findByLabelText('Authentication code*')).toHaveAttribute(
         'autocomplete',
         'one-time-code'
       );
+      expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
       expect(screen.getByText(/keeps working until you verify the new one/i)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     });
 
-    it('posts password and trimmed code to /mfa/enrol, then verifies and shows the new codes', async () => {
+    it('steps up with the trimmed code, then verifies and shows the new codes', async () => {
       let enrolBody: unknown;
       server.use(
         http.post('/admin/mfa/enrol', async ({ request }) => {
@@ -477,12 +498,12 @@ describe('EnrolDialog', () => {
       );
       const { user } = renderDialog({ open: true, onClose: jest.fn(), mode: 'replace' });
 
-      await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-      await user.type(screen.getByLabelText('Authentication code*'), ' 654321 ');
+      await user.type(await screen.findByLabelText('Authentication code*'), ' 123456 ');
       fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 
       await screen.findByTestId('mfa-manual-key');
-      expect(enrolBody).toEqual({ password: 'Testing123!', code: '654321' });
+      expect(stepUp.bodies).toEqual([{ action: 'mfa.enrol', method: 'totp', code: '123456' }]);
+      expect(enrolBody).toEqual({});
 
       await user.type(screen.getByLabelText('Authentication code*'), '123456');
       fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
@@ -490,12 +511,12 @@ describe('EnrolDialog', () => {
       expect(await screen.findByTestId('mfa-recovery-code')).toHaveTextContent('AAAAA-BBBBB');
     });
 
-    it('keeps the Continue button disabled until both password and a 6+ character code are present', async () => {
+    it('keeps the Continue button disabled until a 6+ character code is present', async () => {
       const { user } = renderDialog({ open: true, onClose: jest.fn(), mode: 'replace' });
 
-      await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+      await user.type(await screen.findByLabelText('Authentication code*'), '12345');
       expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-      await user.type(screen.getByLabelText('Authentication code*'), '123456');
+      await user.type(screen.getByLabelText('Authentication code*'), '6');
       expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
     });
   });
@@ -512,7 +533,7 @@ describe('EnrolDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Verify' }));
@@ -541,7 +562,7 @@ describe('EnrolDialog', () => {
     );
 
     const reachCodes = async (user: ReturnType<typeof renderDialog>['user']) => {
-      await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+      await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
       await user.click(screen.getByRole('button', { name: 'Continue' }));
       await user.type(await screen.findByLabelText('Authentication code*'), '123456');
       await user.click(screen.getByRole('button', { name: 'Verify' }));
@@ -593,7 +614,7 @@ describe('EnrolDialog', () => {
     );
 
     const { user } = renderDialog({ open: true, onClose });
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     await user.click(screen.getByRole('button', { name: 'Continue' }));
     await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Verify' }));

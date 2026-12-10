@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
+import { mockStepUp } from '../../components/StepUp/tests/stepUpHandlers';
 import { ProfilePage } from '../ProfilePage';
 
-const MFA_STATUS = {
+import type { Me } from '../../../../shared/contracts/mfa';
+
+const MFA_STATUS: Partial<Me.Response['data']> = {
   enabled: false,
   enabledAt: null,
   recoveryCodesRemaining: 0,
@@ -13,7 +16,21 @@ const MFA_STATUS = {
   trustedDevicesEnabled: false,
   passkeysEnabled: false,
   hasLocalPassword: true,
+  reauthMethods: ['password'],
+  recentLoginUntil: null,
 };
+
+/** An account with an authenticator app, which steps up with a code. */
+const enrolledStepUp = () =>
+  mockStepUp({
+    methods: ['totp', 'recovery'],
+    status: {
+      ...MFA_STATUS,
+      enabled: true,
+      recoveryCodesRemaining: 10,
+      reauthMethods: ['totp', 'recovery'],
+    },
+  });
 
 describe('Profile page', () => {
   const originalIsEnabled = window.strapi.features.isEnabled;
@@ -127,7 +144,7 @@ describe('Profile page', () => {
     let enrolRequested = false;
     let profileSaved = false;
     server.use(
-      http.get('/admin/mfa/me', () => HttpResponse.json({ data: MFA_STATUS })),
+      ...mockStepUp({ methods: ['password'], status: MFA_STATUS }).handlers,
       http.post('/admin/mfa/enrol', () => {
         enrolRequested = true;
         return HttpResponse.json({
@@ -149,7 +166,7 @@ describe('Profile page', () => {
       await screen.findByRole('button', { name: 'Set up two-factor authentication' })
     );
     // Enter in the field submits the dialog's own form.
-    await user.type(await screen.findByLabelText('Current password*'), 'Password123{Enter}');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!{Enter}');
 
     await waitFor(() => expect(enrolRequested).toBe(true));
     // Give a stray profile save the same chance to reach the network.
@@ -202,7 +219,7 @@ describe('Profile page', () => {
       server.use(
         http.put('/admin/users/me', async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
-          bodies.push(body);
+          bodies.push({ ...body, header: request.headers.get('X-Strapi-Reauth') });
           return HttpResponse.json({
             data: {
               id: 1,
@@ -247,14 +264,13 @@ describe('Profile page', () => {
 
       await waitFor(() => expect(bodies).toHaveLength(1));
       expect(bodies[0]).toMatchObject({ email: 'new@michka.fr', currentPassword: 'Secret123' });
+      // Without two-factor authentication there is no step-up
+      expect(bodies[0].header).toBeNull();
     });
 
-    it('also asks for a code when two-factor authentication is set up', async () => {
-      server.use(
-        http.get('/admin/mfa/me', () =>
-          HttpResponse.json({ data: { ...MFA_STATUS, enabled: true, recoveryCodesRemaining: 10 } })
-        )
-      );
+    it('also steps up when two-factor authentication is set up', async () => {
+      const { handlers, record } = enrolledStepUp();
+      server.use(...handlers);
       const bodies = capturePut();
       const { user } = render(<ProfilePage />);
       await screen.findByText('Interface language');
@@ -271,15 +287,60 @@ describe('Profile page', () => {
         }),
         'Secret123'
       );
-      await user.type(screen.getByLabelText(/authentication code/i), ' 123456 ');
+      await user.type(await screen.findByLabelText(/authentication code/i), ' 123456 ');
       await user.click(screen.getByRole('button', { name: 'Change email' }));
 
       await waitFor(() => expect(bodies).toHaveLength(1));
+      // The current password stays in the body; the step-up travels in the header, never a code
+      expect(record.bodies).toEqual([
+        { action: 'users.me.credentials', method: 'totp', code: '123456' },
+      ]);
       expect(bodies[0]).toMatchObject({
         email: 'new@michka.fr',
         currentPassword: 'Secret123',
-        code: '123456',
+        header: 'step-up-token-1',
       });
+      expect(bodies[0]).not.toHaveProperty('code');
+    });
+
+    it('asks for a new step-up in the dialog when the server refuses the token', async () => {
+      const { handlers } = enrolledStepUp();
+      server.use(
+        ...handlers,
+        http.put('/admin/users/me', () =>
+          HttpResponse.json(
+            {
+              error: {
+                status: 403,
+                name: 'PolicyError',
+                message: 'Step-up expired',
+                details: { code: 'MFA_REAUTH_INVALID' },
+              },
+            },
+            { status: 403 }
+          )
+        )
+      );
+      const { user } = render(<ProfilePage />);
+      await screen.findByText('Interface language');
+
+      await user.tripleClick(screen.getByLabelText(/^email/i));
+      await user.keyboard('new@michka.fr');
+      await clickSave();
+
+      await user.type(
+        await screen.findByLabelText(/^current password/i, {
+          selector: 'input[autocomplete="current-password"]',
+        }),
+        'Secret123'
+      );
+      await user.type(await screen.findByLabelText(/authentication code/i), '123456');
+      await user.click(screen.getByRole('button', { name: 'Change email' }));
+
+      expect(
+        await screen.findByText(/Your confirmation expired or was already used/)
+      ).toBeInTheDocument();
+      expect(screen.getByText('Confirm your email change')).toBeInTheDocument();
     });
 
     const typeNewPassword = async (user: ReturnType<typeof render>['user']) => {
@@ -288,12 +349,8 @@ describe('Profile page', () => {
       await user.type(screen.getByLabelText(/confirm password/i), 'NewSecret123');
     };
 
-    it('asks for a code before saving a new password when two-factor authentication is set up', async () => {
-      server.use(
-        http.get('/admin/mfa/me', () =>
-          HttpResponse.json({ data: { ...MFA_STATUS, enabled: true, recoveryCodesRemaining: 10 } })
-        )
-      );
+    it('steps up before saving a new password when two-factor authentication is set up', async () => {
+      server.use(...enrolledStepUp().handlers);
       const bodies = capturePut();
       const { user } = render(<ProfilePage />);
       await screen.findByText('Interface language');
@@ -303,15 +360,16 @@ describe('Profile page', () => {
 
       expect(await screen.findByText('Confirm your password change')).toBeInTheDocument();
       expect(bodies).toHaveLength(0);
-      await user.type(screen.getByLabelText(/authentication code/i), '123456');
+      await user.type(await screen.findByLabelText(/authentication code/i), '123456');
       await user.click(screen.getByRole('button', { name: 'Change password' }));
 
       await waitFor(() => expect(bodies).toHaveLength(1));
       expect(bodies[0]).toMatchObject({
         password: 'NewSecret123',
         currentPassword: 'Secret123',
-        code: '123456',
+        header: 'step-up-token-1',
       });
+      expect(bodies[0]).not.toHaveProperty('code');
     });
 
     it('saves a new password with the current one alone without two-factor authentication', async () => {

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { MAX_PASSKEYS_PER_USER, type Passkey } from '../../../../../shared/contracts/mfa';
+import { mfaRefusal, mockStepUp } from '../../../components/StepUp/tests/stepUpHandlers';
 import { Passkeys } from '../Passkeys';
 
 // Hoisted above every import by `babel-plugin-jest-hoist`, despite sitting below them: jsdom
@@ -42,9 +43,15 @@ const list = (passkeys: Passkey[]) =>
   http.get('/admin/mfa/passkeys', () => HttpResponse.json({ data: passkeys }));
 
 describe('Passkeys', () => {
+  let stepUp: ReturnType<typeof mockStepUp>['record'];
+
   beforeEach(() => {
     jest.mocked(browserSupportsWebAuthn).mockReturnValue(true);
     jest.mocked(startRegistration).mockReset();
+    // An account with an authenticator app: it steps up with a code
+    const mock = mockStepUp({ methods: ['totp', 'recovery'] });
+    stepUp = mock.record;
+    server.use(...mock.handlers);
   });
 
   // `browserSupportsWebAuthn()` is only `PublicKeyCredential !== undefined`, and browsers do not
@@ -127,9 +134,8 @@ describe('Passkeys', () => {
     expect(screen.getAllByRole('button', { name: /^Remove .+/ })).toHaveLength(2);
   });
 
-  // The server spends the password AND a live TOTP code
-  // (`assertPasswordAndFactor`) before it ever checks the per-user cap, so offering a button that
-  // can only be refused burns a factor attempt on a guaranteed rejection.
+  // Adding one starts with a step-up, which spends a code before the server checks the per-user
+  // cap, so offering a button that can only be refused burns a code on a guaranteed rejection.
   it('replaces the Add button with a note at the passkey cap, without spending a factor attempt', async () => {
     const atCap: Passkey[] = Array.from({ length: MAX_PASSKEYS_PER_USER }, (_, index) => ({
       id: String(index),
@@ -165,22 +171,23 @@ describe('Passkeys', () => {
     expect(screen.queryByText(/reached the limit of 10 passkeys/)).not.toBeInTheDocument();
   });
 
-  /** Fills the removal dialog's two credential fields and submits it. */
+  /** Fills the removal dialog's step-up and submits it. */
   const confirmRemoval = async (user: ReturnType<typeof render>['user']) => {
     await user.click(screen.getAllByRole('button', { name: /^Remove .+/ })[0]);
     await screen.findByRole('alertdialog', { name: 'Remove this passkey?' });
-    await user.type(screen.getByLabelText('Current password*'), 'pw');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
   };
 
   it('removes one passkey after re-authentication, toasts, and the list refreshes', async () => {
     let passkeys = PASSKEYS;
     let body: Record<string, unknown> | undefined;
+    let header: string | null = null;
     server.use(
       http.get('/admin/mfa/passkeys', () => HttpResponse.json({ data: passkeys })),
       http.post('/admin/mfa/passkeys/remove', async ({ request }) => {
         body = (await request.json()) as Record<string, unknown>;
+        header = request.headers.get('X-Strapi-Reauth');
         passkeys = passkeys.filter((passkey) => passkey.id !== '3');
         return new HttpResponse(null, { status: 204 });
       })
@@ -191,14 +198,17 @@ describe('Passkeys', () => {
     await confirmRemoval(user);
 
     expect(await screen.findByText('Passkey removed.')).toBeInTheDocument();
-    // Removing a credential costs what adding one does, so the credentials must actually reach
-    // the server rather than the dialog merely collecting them.
-    expect(body).toEqual({ id: '3', password: 'pw', code: '123456' });
+    // Removing a credential costs what adding one does: a step-up for this action, spent on it.
+    expect(stepUp.bodies).toEqual([
+      { action: 'mfa.passkeys.remove', method: 'totp', code: '123456' },
+    ]);
+    expect(header).toBe('step-up-token-1');
+    expect(body).toEqual({ id: '3' });
     await waitFor(() => expect(screen.queryByText('MacBook Touch ID')).not.toBeInTheDocument());
     expect(screen.getByText('YubiKey 5C')).toBeInTheDocument();
   });
 
-  const meWith = (factors: object) =>
+  const meWith = (factors: { totp: object | null; passkeys: number; passkeysUsable: boolean }) =>
     http.get('/admin/mfa/me', () =>
       HttpResponse.json({
         data: {
@@ -211,6 +221,8 @@ describe('Passkeys', () => {
           trustedDevicesEnabled: false,
           passkeysEnabled: true,
           hasLocalPassword: true,
+          reauthMethods: factors.totp ? ['totp', 'recovery'] : ['passkey', 'recovery'],
+          recentLoginUntil: null,
           factors,
         },
       })
@@ -238,7 +250,7 @@ describe('Passkeys', () => {
     expect(await screen.findByText(/Your other passkeys are unaffected/)).toBeInTheDocument();
   });
 
-  it('will not submit a removal until both credentials are entered', async () => {
+  it('will not submit a removal until the step-up is filled in', async () => {
     let called = false;
     server.use(
       list(PASSKEYS),
@@ -252,7 +264,7 @@ describe('Passkeys', () => {
 
     await user.click(screen.getAllByRole('button', { name: /^Remove .+/ })[0]);
     await screen.findByRole('alertdialog', { name: 'Remove this passkey?' });
-    await user.type(screen.getByLabelText('Current password*'), 'pw');
+    await user.type(await screen.findByLabelText('Authentication code*'), '12345');
 
     expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled();
     expect(called).toBe(false);
@@ -262,17 +274,7 @@ describe('Passkeys', () => {
     server.use(
       list(PASSKEYS),
       http.post('/admin/mfa/passkeys/remove', () =>
-        HttpResponse.json(
-          {
-            error: {
-              status: 400,
-              name: 'ValidationError',
-              message: 'Invalid credentials',
-              details: {},
-            },
-          },
-          { status: 400 }
-        )
+        mfaRefusal('MFA_REAUTH_INVALID', 'Step-up expired', 403)
       )
     );
     const { user } = render(<Passkeys />);
@@ -280,8 +282,10 @@ describe('Passkeys', () => {
 
     await confirmRemoval(user);
 
-    expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
-    // The row must survive, and so must the dialog: a wrong password is a retry, not a dead end.
+    expect(
+      await screen.findByText(/Your confirmation expired or was already used/)
+    ).toBeInTheDocument();
+    // The row must survive, and so must the dialog: a refused step-up is a retry, not a dead end.
     expect(screen.getByText('MacBook Touch ID')).toBeInTheDocument();
     expect(screen.getByRole('alertdialog', { name: 'Remove this passkey?' })).toBeInTheDocument();
   });
@@ -305,15 +309,19 @@ describe('Passkeys', () => {
   it('registers a passkey: options, ceremony, then the name and the response', async () => {
     let passkeys: Passkey[] = [];
     const optionBodies: Array<Record<string, unknown>> = [];
+    const optionHeaders: Array<string | null> = [];
     const registerBodies: Array<Record<string, unknown>> = [];
+    const registerHeaders: Array<string | null> = [];
     server.use(
       http.get('/admin/mfa/passkeys', () => HttpResponse.json({ data: passkeys })),
       http.post('/admin/mfa/passkeys/options', async ({ request }) => {
         optionBodies.push((await request.json()) as Record<string, unknown>);
+        optionHeaders.push(request.headers.get('X-Strapi-Reauth'));
         return HttpResponse.json({ data: OPTIONS });
       }),
       http.post('/admin/mfa/passkeys', async ({ request }) => {
         registerBodies.push((await request.json()) as Record<string, unknown>);
+        registerHeaders.push(request.headers.get('X-Strapi-Reauth'));
         passkeys = [
           {
             id: '9',
@@ -333,12 +341,15 @@ describe('Passkeys', () => {
     await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
     const dialog = screen.getByRole('dialog', { name: 'Add a passkey' });
     await user.type(screen.getByLabelText('Passkey name*'), 'MacBook Touch ID');
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }));
 
     await waitFor(() => expect(registerBodies).toHaveLength(1));
-    expect(optionBodies[0]).toEqual({ password: 'Testing123!', code: '123456' });
+    expect(stepUp.bodies).toEqual([{ action: 'mfa.passkeys.add', method: 'totp', code: '123456' }]);
+    // The options route checks the token and the registration spends the same one
+    expect(optionBodies[0]).toEqual({});
+    expect(optionHeaders).toEqual(['step-up-token-1']);
+    expect(registerHeaders).toEqual(['step-up-token-1']);
     expect(jest.mocked(startRegistration)).toHaveBeenCalledWith({ optionsJSON: OPTIONS });
     expect(registerBodies[0]).toEqual({ name: 'MacBook Touch ID', registration: REGISTRATION });
     expect(await screen.findByText('Passkey added.')).toBeInTheDocument();
@@ -368,9 +379,7 @@ describe('Passkeys', () => {
     expect(submit).toBeDisabled();
     await user.type(screen.getByLabelText('Passkey name*'), '  Phone  ');
     expect(submit).toBeDisabled();
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    expect(submit).toBeDisabled();
-    await user.type(screen.getByLabelText('Authentication code*'), '12345');
+    await user.type(await screen.findByLabelText('Authentication code*'), '12345');
     expect(submit).toBeDisabled();
     await user.type(screen.getByLabelText('Authentication code*'), '6');
     expect(submit).toBeEnabled();
@@ -384,17 +393,7 @@ describe('Passkeys', () => {
     server.use(
       list([]),
       http.post('/admin/mfa/passkeys/options', () =>
-        HttpResponse.json(
-          {
-            error: {
-              status: 400,
-              name: 'ValidationError',
-              message: 'Invalid credentials',
-              details: {},
-            },
-          },
-          { status: 400 }
-        )
+        mfaRefusal('MFA_REAUTH_INVALID', 'Step-up expired', 403)
       )
     );
 
@@ -402,11 +401,12 @@ describe('Passkeys', () => {
     await screen.findByText(/^No passkeys\./);
     await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
     await user.type(screen.getByLabelText('Passkey name*'), 'Phone');
-    await user.type(screen.getByLabelText('Current password*'), 'wrong-password');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }));
 
-    expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Your confirmation expired or was already used/)
+    ).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Add a passkey' })).toBeInTheDocument();
     expect(jest.mocked(startRegistration)).not.toHaveBeenCalled();
   });
@@ -439,45 +439,53 @@ describe('Passkeys', () => {
     await screen.findByText(/^No passkeys\./);
     await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
     await user.type(screen.getByLabelText('Passkey name*'), 'Phone');
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }));
 
     expect(await screen.findByText('The passkey could not be verified')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Add a passkey' })).toBeInTheDocument();
     expect(screen.queryByText('Passkey added.')).not.toBeInTheDocument();
-    // The options request spent the code, so it is cleared for a fresh one.
-    expect(screen.getByLabelText('Authentication code*')).toHaveValue('');
+    // The registration spent the token, so a retry steps up again with a fresh code.
+    expect(await screen.findByLabelText('Authentication code*')).toHaveValue('');
   });
 
-  it('asks for a fresh code when the user dismisses the prompt, because the first is spent', async () => {
+  it('retries a dismissed prompt with the same unspent step-up, without asking for another code', async () => {
+    const optionHeaders: Array<string | null> = [];
     server.use(
       list([]),
-      http.post('/admin/mfa/passkeys/options', () => HttpResponse.json({ data: OPTIONS }))
+      http.post('/admin/mfa/passkeys/options', ({ request }) => {
+        optionHeaders.push(request.headers.get('X-Strapi-Reauth'));
+        return HttpResponse.json({ data: OPTIONS });
+      }),
+      http.post('/admin/mfa/passkeys', () =>
+        HttpResponse.json({
+          data: { id: '9', name: 'Phone', createdAt: '2026-09-09T10:00:00.000Z', lastUsedAt: null },
+        })
+      )
     );
     jest
       .mocked(startRegistration)
-      .mockRejectedValue(Object.assign(new Error('dismissed'), { name: 'NotAllowedError' }));
+      .mockRejectedValueOnce(Object.assign(new Error('dismissed'), { name: 'NotAllowedError' }))
+      .mockResolvedValueOnce(REGISTRATION as never);
 
     const { user } = render(<Passkeys />);
     await screen.findByText(/^No passkeys\./);
     await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
     await user.type(screen.getByLabelText('Passkey name*'), 'Phone');
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }));
 
-    // The options request succeeded, so the server has consumed that code. Leaving it in the field
-    // would make the retry a credentials refusal that reads as a wrong password.
-    expect(
-      await screen.findByText(
-        'Your device did not finish. Enter a new code from your authenticator app and try again.'
-      )
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('Authentication code*')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Add passkey' })).toBeDisabled();
-    expect(screen.getByRole('dialog', { name: 'Add a passkey' })).toBeInTheDocument();
+    // The options route only checked the token, so the retry needs nothing typed
+    expect(await screen.findByText('Your device did not finish. Try again.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Authentication code*')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add passkey' })).toBeEnabled();
     expect(screen.queryByText(/could not create a passkey/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }));
+
+    expect(await screen.findByText('Passkey added.')).toBeInTheDocument();
+    expect(stepUp.bodies).toHaveLength(1);
+    expect(optionHeaders).toEqual(['step-up-token-1', 'step-up-token-1']);
   });
 
   it('says so when the authenticator is already registered, and generically otherwise', async () => {
@@ -497,8 +505,7 @@ describe('Passkeys', () => {
     await screen.findByText(/^No passkeys\./);
     await user.click(screen.getByRole('button', { name: 'Add a passkey' }));
     await user.type(screen.getByLabelText('Passkey name*'), 'Phone');
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }));
 
     expect(
@@ -508,9 +515,7 @@ describe('Passkeys', () => {
     jest
       .mocked(startRegistration)
       .mockRejectedValue(Object.assign(new Error('boom'), { name: 'UnknownError' }));
-    // The failed ceremony spent the first code and cleared the field, so a retry takes a new one.
-    expect(screen.getByLabelText('Authentication code*')).toHaveValue('');
-    await user.type(screen.getByLabelText('Authentication code*'), '654321');
+    // The step-up is still unspent, so the retry reuses it
     fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }));
 
     expect(

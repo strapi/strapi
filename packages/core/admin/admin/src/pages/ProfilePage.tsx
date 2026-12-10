@@ -27,7 +27,7 @@ import { isMfaFeatureEnabled } from '../utils/mfaFeature';
 import { translatedErrors } from '../utils/translatedErrors';
 import { getDisplayName } from '../utils/users';
 
-import { EmailChangeDialog } from './Profile/EmailChangeDialog';
+import { EmailChangeDialog, type ConfirmError } from './Profile/EmailChangeDialog';
 import { TwoFactorSection } from './Profile/TwoFactorSection';
 import { COMMON_USER_SCHEMA } from './Settings/pages/Users/utils/validation';
 
@@ -121,7 +121,9 @@ const ProfilePage = () => {
   const { data: mfaStatus } = useGetMfaStatusQuery(undefined, {
     skip: !mfaFeature || isLoading || (dataSSO?.isSSOLocked ?? false),
   });
-  const credentialChangeNeedsCode = mfaFeature && Boolean(mfaStatus?.enabled);
+  // With two-factor authentication set up, an email or password change also takes a step-up. Off,
+  // it takes the current password alone.
+  const credentialChangeNeedsStepUp = mfaFeature && Boolean(mfaStatus?.enabled);
 
   const [pendingEmailChange, setPendingEmailChange] = React.useState<{
     change: 'email' | 'password';
@@ -130,14 +132,17 @@ const ProfilePage = () => {
     setErrors: FormHelpers<UpdateUsersMeBody>['setErrors'];
   } | null>(null);
 
-  /** Resolves to a message for the email confirmation dialog, or `undefined` when there is none. */
+  /** Resolves to a refusal for the email confirmation dialog, or `undefined` when there is none. */
   const save = async (
     dataToSend: UpdateMe.Request['body'],
     currentTheme: AppState['theme']['currentTheme'],
     setErrors: FormHelpers<UpdateUsersMeBody>['setErrors'],
-    { fromEmailDialog = false }: { fromEmailDialog?: boolean } = {}
-  ): Promise<string | undefined> => {
-    const res = await updateMe(dataToSend);
+    {
+      fromEmailDialog = false,
+      reauthToken,
+    }: { fromEmailDialog?: boolean; reauthToken?: string } = {}
+  ): Promise<ConfirmError | undefined> => {
+    const res = await updateMe(reauthToken ? { ...dataToSend, reauthToken } : dataToSend);
 
     if ('data' in res) {
       setPendingEmailChange(null);
@@ -159,11 +164,12 @@ const ProfilePage = () => {
         const fieldErrors =
           res.error.name === 'ValidationError' ? formatValidationErrors(res.error) : {};
         if (typeof fieldErrors.currentPassword === 'string') {
-          return fieldErrors.currentPassword;
+          return { field: 'currentPassword', message: fieldErrors.currentPassword };
         }
+        // A refused or expired step-up: the dialog asks for a new one
         const details = res.error.details as { code?: string } | undefined;
         if (details?.code) {
-          return toMfaMessage(res.error);
+          return { field: 'stepUp', message: toMfaMessage(res.error) };
         }
         setPendingEmailChange(null);
       }
@@ -207,16 +213,16 @@ const ProfilePage = () => {
       dataToSend = withoutCurrentPassword;
     }
 
-    // A new email is confirmed with the current password (and a code with two-factor
+    // A new email is confirmed with the current password (and a step-up with two-factor
     // authentication) first. Resending the stored address is not a change. A new password already
-    // carries the current one from the form, so it only needs the dialog for the code.
+    // carries the current one from the form, so it only needs the dialog for the step-up.
     const isChangingEmail =
       hasLocalPassword &&
       typeof dataToSend.email === 'string' &&
       dataToSend.email.toLowerCase() !== (user?.email ?? '').toLowerCase();
     const isChangingPassword = typeof dataToSend.password === 'string';
 
-    if (isChangingEmail || (isChangingPassword && credentialChangeNeedsCode)) {
+    if (isChangingEmail || (isChangingPassword && credentialChangeNeedsStepUp)) {
       setPendingEmailChange({
         change: isChangingEmail ? 'email' : 'password',
         data: dataToSend,
@@ -302,18 +308,18 @@ const ProfilePage = () => {
           open={pendingEmailChange !== null}
           onClose={() => setPendingEmailChange(null)}
           change={pendingEmailChange?.change}
-          requiresCode={credentialChangeNeedsCode}
+          requiresStepUp={credentialChangeNeedsStepUp}
           initialPassword={pendingEmailChange?.data.currentPassword ?? ''}
           loading={isSubmittingForm}
-          onConfirm={async (credentials) => {
+          onConfirm={async ({ currentPassword, reauthToken }) => {
             if (!pendingEmailChange) {
               return undefined;
             }
             return save(
-              { ...pendingEmailChange.data, ...credentials },
+              { ...pendingEmailChange.data, currentPassword },
               pendingEmailChange.currentTheme,
               pendingEmailChange.setErrors,
-              { fromEmailDialog: true }
+              { fromEmailDialog: true, reauthToken }
             );
           }}
         />

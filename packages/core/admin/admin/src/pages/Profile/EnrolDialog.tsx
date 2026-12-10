@@ -7,6 +7,8 @@ import { styled } from 'styled-components';
 
 import { MFA_ERROR_CODES } from '../../../../shared/utils/mfa-error-codes';
 import { ErrorMessage } from '../../components/ErrorMessage';
+import { StepUpFields } from '../../components/StepUp/StepUpFields';
+import { useStepUp } from '../../components/StepUp/useStepUp';
 import { useNotification } from '../../features/Notifications';
 import { useMfaErrorMessage } from '../../hooks/useMfaErrorMessage';
 import {
@@ -15,16 +17,15 @@ import {
   useVerifyMfaEnrolmentMutation,
 } from '../../services/mfa';
 
-import { CredentialFields } from './CredentialFields';
 import { RecoveryCodes, RecoveryCodesDismissAlert } from './RecoveryCodes';
 
 interface EnrolDialogProps {
   open: boolean;
   onClose: () => void;
-  /** `replace` also needs a current code on step 1, because `POST /mfa/enrol` demands one while
-   * enrolled. The active secret keeps working until step 2 verifies the new one. `add` sets up an
-   * app on an account whose only factor is a passkey: enrolled, so it needs a code too, which can
-   * only be a recovery code. */
+  /** `enrol` is a first setup, which steps up with the password. `replace` swaps the app of an
+   * enrolled account, which steps up with a second factor; the active secret keeps working until
+   * step 2 verifies the new one. `add` sets up an app on an account whose only factor is a
+   * passkey, which steps up with that passkey or a recovery code. */
   mode?: 'enrol' | 'replace' | 'add';
 }
 
@@ -48,41 +49,41 @@ const SETUP_CODE_MESSAGES = {
 };
 
 const MFA_ENROL_CACHE_KEYS = {
-  password: 'mfa-enrol-password',
+  stepUp: 'mfa-enrol-step-up',
   verify: 'mfa-enrol-verify',
   acknowledge: 'mfa-enrol-acknowledge',
 } as const;
 
 type Step =
-  | { name: 'password' }
+  | { name: 'stepUp' }
   | { name: 'scan'; secret: string; otpauthUri: string }
   | { name: 'codes'; recoveryCodes: string[] };
 
 /**
- * Three steps: current password, scan the QR and confirm with a code, then save the recovery codes.
+ * Three steps: step up (`useStepUp`, action `mfa.enrol`), scan the QR and confirm with a code, then
+ * save the recovery codes.
  *
  * The secret and codes sit in the RTK Query store while the dialog is mounted, so each mutation
  * has a `fixedCacheKey` (`MFA_ENROL_CACHE_KEYS`) that `reset()` clears on close, and an unmount
- * effect clears them when the page goes away with the dialog open. `handlePassword` guards
+ * effect clears them when the page goes away with the dialog open. `handleStepUp` guards
  * re-entrancy as `ReAuthDialog` does.
  */
 const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
   const isReplace = mode === 'replace';
-  // Every mode but a first enrolment is on an enrolled account, which presents a code
-  const needsCode = mode !== 'enrol';
   const { formatMessage } = useIntl();
   const toMessage = useMfaErrorMessage();
-  const [step, setStep] = React.useState<Step>({ name: 'password' });
+  const [step, setStep] = React.useState<Step>({ name: 'stepUp' });
   /** The codes are shown exactly once and are the only way back into a locked-out account, so a
    * dismissal must not silently destroy them. Refused with an explanation instead. */
   const [dismissBlocked, setDismissBlocked] = React.useState(false);
   // The checkbox is the user's assertion that they saved the codes; the acknowledge request is
   // bookkeeping. Once ticked, a failed request must cost them a profile warning, not their way out.
   const [codesSaved, setCodesSaved] = React.useState(false);
-  const [password, setPassword] = React.useState('');
+  const stepUp = useStepUp('mfa.enrol');
+  // The scan step's code
   const [code, setCode] = React.useState('');
   const [error, setError] = React.useState<string>();
-  // Synchronous re-entrancy guard for `handlePassword` in replace mode
+  // Synchronous re-entrancy guard for `handleStepUp`
   const inFlightRef = React.useRef(false);
   const scanCodeRef = React.useRef<HTMLInputElement>(null);
   const scanIntroRef = React.useRef<HTMLParagraphElement>(null);
@@ -117,7 +118,7 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
   };
 
   const [enrol, { isLoading: isEnrolling, reset: resetEnrol }] = useEnrolMfaMutation({
-    fixedCacheKey: MFA_ENROL_CACHE_KEYS.password,
+    fixedCacheKey: MFA_ENROL_CACHE_KEYS.stepUp,
   });
   const [verify, { isLoading: isVerifying, reset: resetVerify }] = useVerifyMfaEnrolmentMutation({
     fixedCacheKey: MFA_ENROL_CACHE_KEYS.verify,
@@ -139,8 +140,8 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
   }, []);
 
   const reset = () => {
-    setStep({ name: 'password' });
-    setPassword('');
+    setStep({ name: 'stepUp' });
+    stepUp.reset();
     setCode('');
     setError(undefined);
     resetEnrol();
@@ -157,25 +158,23 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
     onClose();
   };
 
-  const canContinue = password.length > 0 && (!needsCode || code.trim().length >= 6);
-
-  const handlePassword = async (event?: React.FormEvent) => {
+  const handleStepUp = async (event?: React.FormEvent) => {
     event?.preventDefault();
-    if (inFlightRef.current || isEnrolling || !canContinue) {
+    if (inFlightRef.current || isEnrolling || !stepUp.canSubmit) {
       return;
     }
     inFlightRef.current = true;
     setError(undefined);
     try {
-      // A fresh enrolment sends the password alone; the server discards `code` on that path
-      // anyway, but the contract documents `code` as replacement-only, so don't send it.
-      const res = await enrol(needsCode ? { password, code: code.trim() } : { password });
-      if ('error' in res) {
-        setError(toMessage(res.error));
+      const reauthToken = await stepUp.requestToken();
+      if (!reauthToken) {
         return;
       }
-      setPassword('');
-      setCode('');
+      const res = await enrol({ reauthToken });
+      if ('error' in res) {
+        stepUp.setError(toMessage(res.error));
+        return;
+      }
       setStep({ name: 'scan', secret: res.data.secret, otpauthUri: res.data.otpauthUri });
     } finally {
       inFlightRef.current = false;
@@ -252,8 +251,8 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
           </Modal.Title>
         </Modal.Header>
 
-        {step.name === 'password' ? (
-          <form onSubmit={handlePassword}>
+        {step.name === 'stepUp' ? (
+          <form onSubmit={handleStepUp}>
             <Modal.Body>
               <Flex direction="column" alignItems="stretch" gap={4}>
                 <Typography>
@@ -262,28 +261,21 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
                       ? {
                           id: 'Settings.profile.form.section.mfa.replace.intro',
                           defaultMessage:
-                            'Confirm your password and a code from your current authenticator app, or an unused recovery code. Your current app keeps working until you verify the new one; your recovery codes will be replaced.',
+                            'Confirm it is you to start. Your current app keeps working until you verify the new one; your recovery codes will be replaced.',
                         }
                       : mode === 'add'
                         ? {
                             id: 'Settings.profile.form.section.mfa.add.intro',
                             defaultMessage:
-                              'Confirm your password and an unused recovery code. Your passkeys keep working; your recovery codes will be replaced.',
+                              'Confirm it is you to start. Your passkeys keep working; your recovery codes will be replaced.',
                           }
                         : {
                             id: 'Settings.profile.form.section.mfa.enrol.password.intro',
-                            defaultMessage: 'Confirm your current password to start.',
+                            defaultMessage: 'Confirm it is you to start.',
                           }
                   )}
                 </Typography>
-                <CredentialFields
-                  password={password}
-                  onPasswordChange={setPassword}
-                  code={code}
-                  onCodeChange={setCode}
-                  requiresCode={needsCode}
-                  error={error}
-                />
+                <StepUpFields stepUp={stepUp} />
               </Flex>
             </Modal.Body>
             <Modal.Footer>
@@ -291,10 +283,10 @@ const EnrolDialog = ({ open, onClose, mode = 'enrol' }: EnrolDialogProps) => {
                 {formatMessage({ id: 'app.components.Button.cancel', defaultMessage: 'Cancel' })}
               </Button>
               <Button
-                type={needsCode ? 'submit' : 'button'}
-                onClick={() => handlePassword()}
-                loading={isEnrolling}
-                disabled={!canContinue}
+                type="submit"
+                onClick={() => handleStepUp()}
+                loading={isEnrolling || stepUp.isBusy}
+                disabled={!stepUp.canSubmit}
               >
                 {formatMessage({
                   id: 'Settings.profile.form.section.mfa.enrol.continue',

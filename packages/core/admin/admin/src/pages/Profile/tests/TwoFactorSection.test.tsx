@@ -32,6 +32,8 @@ const status = (overrides = {}) =>
         passkeysEnabled: false,
         // Always on the wire from `/mfa/me`; the fixture omitted it.
         hasLocalPassword: true,
+        reauthMethods: ['totp', 'recovery'],
+        recentLoginUntil: null,
         ...overrides,
       },
     })
@@ -564,7 +566,7 @@ describe('TwoFactorSection', () => {
     await user.click(await screen.findByRole('button', { name: 'Replace authenticator' }));
 
     expect(screen.getByRole('dialog', { name: 'Replace authenticator' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Authentication code*')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Authentication code*')).toBeInTheDocument();
   });
 
   it('lists trusted devices when enrolled and the organisation offers trust', async () => {
@@ -652,7 +654,7 @@ describe('TwoFactorSection', () => {
     expect(screen.queryByRole('heading', { name: 'Passkeys' })).not.toBeInTheDocument();
   });
 
-  /** The enrol dialog's first and only field is the current password, which this account lacks. */
+  /** The server refuses to enrol an account with no local password (`MFA_NO_LOCAL_PASSWORD`). */
   it('explains instead of offering enrolment to an account that signs in only through SSO', async () => {
     server.use(status({ hasLocalPassword: false }));
     renderSection();
@@ -733,6 +735,7 @@ describe('TwoFactorSection', () => {
           ...ENROLLED,
           passkeysEnabled: true,
           factors: { totp: null, passkeys: 1, passkeysUsable: true },
+          reauthMethods: ['recovery'],
         }),
         http.get('/admin/mfa/passkeys', () => HttpResponse.json({ data: [] }))
       );
@@ -744,9 +747,10 @@ describe('TwoFactorSection', () => {
       ).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Set up authenticator app' }));
 
-      // Enrolled, so the dialog asks for a code: a recovery code is the only one it can have
+      // Enrolled, so the step-up asks for a factor: here a recovery code is the only one it can have
       expect(screen.getByRole('dialog', { name: 'Set up authenticator app' })).toBeInTheDocument();
-      expect(screen.getByLabelText('Authentication code*')).toBeInTheDocument();
+      expect(await screen.findByLabelText('Authentication code*')).toBeInTheDocument();
+      expect(screen.getByText('An unused recovery code.')).toBeInTheDocument();
     });
 
     it('warns a passkey-only account whose passkeys are turned off', async () => {
