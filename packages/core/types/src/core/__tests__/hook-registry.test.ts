@@ -55,8 +55,8 @@ declare const lookups: [
 lookups satisfies unknown;
 
 // An explicit type argument wins over the registries, including for unregistered names, unlike
-// `strapi.service<T>(uid)`, which refuses one on a registered UID. A registered literal without one
-// still resolves to its contract.
+// `strapi.service<T>(uid)`, where it must extend the contract of a registered UID. A registered
+// literal without one still resolves to its contract.
 type ExplicitHook = AsyncSeriesHook<{ explicit: true }>;
 const explicitUnregistered = strapi.hook<ExplicitHook>('plugin::hook-lab.unregistered');
 const explicitRegistered = strapi.hook<ExplicitHook>('plugin::hook-lab.created');

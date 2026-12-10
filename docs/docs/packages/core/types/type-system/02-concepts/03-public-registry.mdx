@@ -474,7 +474,7 @@ A frontend or a types-only package that also includes `strict.d.ts` is typed wit
 The application program, in turn, must load every generated file. With `strictTypes: true`, type generation warns when the application tsconfig leaves the strict files out, and still writes them ([typescript-utils, strict opt-in](../../../../utils/typescript/index.md#strict-opt-in)).
 
 :::caution
-Strict mode is closed: a lookup without a registered contract resolves to `unknown`, including services of plugins that publish no contracts. Pass an explicit type argument (`strapi.plugin('x').service<MyService>('y')`) for those. A type argument on a name with a registered contract cannot replace it: the result is `Core.TypeArgumentOnRegisteredName<name>`, whose first use fails.
+Strict mode is closed: a lookup without a registered contract resolves to `unknown`, including services of plugins that publish no contracts. Pass an explicit type argument (`strapi.plugin('x').service<MyService>('y')`) for those. On a name with a registered contract, a type argument must extend that contract: otherwise the result is `Core.TypeArgumentOnRegisteredName<name>`, whose first use fails.
 
 A `createCoreService` service whose method returns the result of a lookup of the service itself is circular, because `TService` is inferred from the object literal that contains the lookup. The compiler reports `TS7022` on the default export and the whole service becomes `any`; annotate that method's return type to break the cycle.
 :::

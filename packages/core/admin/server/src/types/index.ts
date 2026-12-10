@@ -72,8 +72,9 @@ type EditionService<TCE, TEE> = Core.LicensedExtension<TCE, TEE>;
 /**
  * The EE runtime shape of a service the EE edition deep-merges over its CE implementation: EE members
  * replace CE members with the same name. EE-only code paths cast the lookup to it, e.g.
- * `strapi.service('admin::role') as EnterpriseServices['role']`: a type argument cannot replace the
- * registered contract with strict types.
+ * `strapi.service('admin::role') as EnterpriseServices['role']`. With strict types, a type argument
+ * must extend the registered contract, which the EE shape does not always do: the EE role
+ * `create` returns a role without `documentId`.
  */
 type EnterpriseService<TCE, TEE> = Omit<TCE, keyof TEE> & TEE;
 

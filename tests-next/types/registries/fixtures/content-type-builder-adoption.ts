@@ -106,11 +106,12 @@ schema.updateSchema({ components: [], contentTypes: [tagCreate] });
 type PluginSchemaService = {
   updateSchema(schema: { components: []; contentTypes: PluginContentType[] }): Promise<void>;
 };
-// A type argument cannot replace the registered contract: fill in the defaults instead.
+// A type argument must extend the registered contract, which this one does not: fill in the
+// defaults instead.
 app
   .plugin('content-type-builder')
   .service<PluginSchemaService>('schema')
-  // @ts-expect-error `plugin::content-type-builder.schema` has a registered contract: remove the type argument.
+  // @ts-expect-error The type argument must extend the registered contract of `plugin::content-type-builder.schema`.
   .updateSchema({ components: [], contentTypes: [tagCreate] });
 app
   .service<PluginSchemaService>('plugin::content-type-builder.schema')

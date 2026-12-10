@@ -129,12 +129,20 @@ type LegacyPluginConfigPath<TName extends string> = [PluginConfigNamespace<TName
 type StrictPluginPolicyGetter<TName extends string> = {
   /**
    * Resolves the registered policy of the relative name `name`, i.e. `plugin::<plugin>.<name>` as
-   * at runtime, which receives its config contract, `unknown` for a name without one. Pass a type
-   * argument (`policy<MyPolicy>(name)`) only for a name without a registered contract: on a
-   * registered name, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is
-   * used. Registered names are listed for completion.
+   * at runtime, which receives its config contract, `unknown` for a name without one. A type
+   * argument (`policy<MyPolicy>(name)`) on a name without a registered contract is returned as is.
+   * On a registered name, it must extend the registered contract, and is then returned as is;
+   * otherwise the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is used.
+   * Registered names are listed for completion.
    */
-  policy: RegisteredNameSignatures<PolicyNames<TName>, `plugin::${TName}.`> & {
+  policy: RegisteredNameSignatures<
+    {
+      [TPolicyName in PolicyNames<TName>]: Policy<
+        PolicyConfigFor<Extract<`plugin::${TName}.${TPolicyName}`, RegisteredPolicyName>>
+      >;
+    },
+    `plugin::${TName}.`
+  > & {
     <
       T = unknown,
       TPolicyName extends SuggestedString<PolicyNames<TName>> = SuggestedString<PolicyNames<TName>>,
@@ -151,12 +159,22 @@ type StrictPluginPolicyGetter<TName extends string> = {
 type StrictPluginMiddlewareGetter<TName extends string> = {
   /**
    * Resolves the registered middleware of the relative name `name`, i.e. `plugin::<plugin>.<name>`
-   * as at runtime, a factory that receives its config contract, `unknown` for a name without one.
-   * Pass a type argument (`middleware<MyFactory>(name)`) only for a name without a registered
-   * contract: on a registered name, the result is `Core.TypeArgumentOnRegisteredName`, which fails
-   * where it is used. Registered names are listed for completion.
+   * as at runtime, a factory that receives its config contract, `unknown` for a name without one. A
+   * type argument (`middleware<MyFactory>(name)`) on a name without a registered contract is
+   * returned as is. On a registered name, it must extend the registered contract, and is then
+   * returned as is; otherwise the result is `Core.TypeArgumentOnRegisteredName`, which fails where
+   * it is used. Registered names are listed for completion.
    */
-  middleware: RegisteredNameSignatures<MiddlewareNames<TName>, `plugin::${TName}.`> & {
+  middleware: RegisteredNameSignatures<
+    {
+      [TMiddlewareName in MiddlewareNames<TName>]: MiddlewareFactory<
+        MiddlewareConfigFor<
+          Extract<`plugin::${TName}.${TMiddlewareName}`, RegisteredMiddlewareName>
+        >
+      >;
+    },
+    `plugin::${TName}.`
+  > & {
     <
       T = unknown,
       TMiddlewareName extends SuggestedString<MiddlewareNames<TName>> = SuggestedString<
@@ -228,12 +246,18 @@ type PluginMembers<TName extends string> = IsStrict extends false
       routes: PluginRoutes;
       /**
        * Resolves the registered contract of the service `name`, i.e. `plugin::<plugin>.<name>`,
-       * `unknown` for a name without one. Pass a type argument (`service<MyService>(name)`) only
-       * for a name without a registered contract: on a registered name, the result is
+       * `unknown` for a name without one. A type argument (`service<MyService>(name)`) on a name
+       * without a registered contract is returned as is. On a registered name, it must extend the
+       * registered contract, and is then returned as is; otherwise the result is
        * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are
        * listed for completion.
        */
-      service: RegisteredNameSignatures<ServiceNames<TName>, `plugin::${TName}.`> & {
+      service: RegisteredNameSignatures<
+        {
+          [TServiceName in ServiceNames<TName>]: ServiceFor<`plugin::${TName}.${TServiceName}`>;
+        },
+        `plugin::${TName}.`
+      > & {
         <
           T = unknown,
           TServiceName extends SuggestedString<ServiceNames<TName>> = SuggestedString<
@@ -245,12 +269,20 @@ type PluginMembers<TName extends string> = IsStrict extends false
       };
       /**
        * Resolves the registered contract of the controller `name`, i.e. `plugin::<plugin>.<name>`,
-       * `unknown` for a name without one. Pass a type argument (`controller<MyController>(name)`)
-       * only for a name without a registered contract: on a registered name, the result is
+       * `unknown` for a name without one. A type argument (`controller<MyController>(name)`) on a
+       * name without a registered contract is returned as is. On a registered name, it must extend
+       * the registered contract, and is then returned as is; otherwise the result is
        * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are
        * listed for completion.
        */
-      controller: RegisteredNameSignatures<ControllerNames<TName>, `plugin::${TName}.`> & {
+      controller: RegisteredNameSignatures<
+        {
+          [
+            TControllerName in ControllerNames<TName>
+          ]: ControllerFor<`plugin::${TName}.${TControllerName}`>;
+        },
+        `plugin::${TName}.`
+      > & {
         <
           T = unknown,
           TControllerName extends SuggestedString<ControllerNames<TName>> = SuggestedString<

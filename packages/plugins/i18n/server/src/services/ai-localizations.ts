@@ -324,10 +324,9 @@ const createAILocalizationsService = ({ strapi }: { strapi: Core.Strapi }) => {
       }
 
       // Use populate-builder service for deep populate to fetch all nested fields
-      // Plugin lookups are untyped without strict types: bind the result to the owner's contract.
       const populateBuilderService = strapi
         .plugin('content-manager')
-        .service('populate-builder') as ContentManagerServices.PopulateBuilderService;
+        .service<ContentManagerServices.PopulateBuilderService>('populate-builder');
       const deepPopulate = await populateBuilderService(model).populateDeep(Infinity).build();
       const getModelBound = strapi.getModel.bind(strapi);
 

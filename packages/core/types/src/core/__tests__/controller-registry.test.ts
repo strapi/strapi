@@ -86,11 +86,14 @@ strapi.plugin('controller-lab').controller<LabController>('unregistered')
 strapi.plugin('unregistered').controller<LabController>('items').list satisfies ControllerHandler;
 strapi.controller<LabController>('plugin::unregistered.items').list satisfies ControllerHandler;
 strapi.controller<LabController>('api::unregistered.items').create satisfies ControllerHandler;
-// A type argument cannot replace a registered contract: the result names the UID.
-// @ts-expect-error `plugin::controller-lab.items` has a registered contract: remove the type argument.
+// On a registered name, a type argument must extend the registered contract.
 strapi.controller<LabController>('plugin::controller-lab.items').create satisfies ControllerHandler;
-// @ts-expect-error The plugin lookup refuses it too.
 strapi.plugin('controller-lab').controller<LabController>('items').list satisfies ControllerHandler;
+type OtherController = { other: ControllerHandler };
+// @ts-expect-error The type argument must extend the registered contract of `plugin::controller-lab.items`.
+strapi.controller<OtherController>('plugin::controller-lab.items').other satisfies unknown;
+// @ts-expect-error The plugin lookup refuses it too.
+strapi.plugin('controller-lab').controller<OtherController>('items').other satisfies unknown;
 // @ts-expect-error The explicit contract is not widened by the permissive controller index signature.
 strapi.controller<LabController>('plugin::unregistered.items').missing satisfies unknown;
 const legacyPlugin: Plugin = strapi.plugin('controller-lab');

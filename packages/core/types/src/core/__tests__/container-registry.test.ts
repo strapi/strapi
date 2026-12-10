@@ -101,7 +101,7 @@ declare const unregisteredLookups: [
 unregisteredLookups satisfies unknown;
 
 // An explicit type argument wins over the registry, including for unregistered names, unlike
-// `strapi.service<T>(uid)`, which refuses one on a registered UID.
+// `strapi.service<T>(uid)`, where it must extend the contract of a registered UID.
 type Explicit = { run(): void };
 const explicitUnregistered = strapi.get<Explicit>('container-lab.unregistered');
 const explicitRegistered = strapi.get<Explicit>('container-lab.greeter');

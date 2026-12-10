@@ -4,8 +4,7 @@ import type { Constants } from '../../constants';
 
 export default ({ strapi }: Context) =>
   () => {
-    // Plugin lookups are untyped without strict types: bind the result to the owner's contract.
-    const { GRAPHQL_SCALAR_OPERATORS } = strapi.plugin('graphql').service('constants') as Constants;
+    const { GRAPHQL_SCALAR_OPERATORS } = strapi.plugin('graphql').service<Constants>('constants');
 
     return (
       Object.entries(GRAPHQL_SCALAR_OPERATORS)

@@ -549,10 +549,9 @@ const createReleaseActionService = ({ strapi }: { strapi: Core.Strapi }) => {
         });
 
       // For each contentType on the release, we create a custom populate object for nested relations
-      // Plugin lookups are untyped without strict types: bind the result to the owner's contract.
       const populateBuilderService = strapi
         .plugin('content-manager')
-        .service('populate-builder') as ContentManagerServices.PopulateBuilderService;
+        .service<ContentManagerServices.PopulateBuilderService>('populate-builder');
 
       const actionsWithEntry = await async.map(actions, async (action: ReleaseAction) => {
         // Deleted after its release froze

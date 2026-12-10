@@ -113,15 +113,23 @@ strapi
 strapi
   .service<GreetingService>('api::unregistered.greeting')
   .greet('Nico') satisfies Promise<string>;
-// A type argument cannot replace a registered contract: the result names the UID.
+// On a registered name, a type argument must extend the registered contract: the contract itself
+// or a subtype is returned as passed.
+strapi.plugin('type-lab').service<GreetingService>('greeting').greet('Nico');
+const extended = strapi
+  .plugin('type-lab')
+  .service<GreetingService & { extra(): number }>('greeting');
+extended.extra() satisfies number;
+strapi.service<{ count(): 1 }>('plugin::type-lab.counter').count() satisfies 1;
+// Another type is refused: the result names the UID.
 const replaced = strapi.service<GreetingService>('plugin::type-lab.counter');
 replaced satisfies TypeArgumentOnRegisteredName<'plugin::type-lab.counter'>;
-// @ts-expect-error `plugin::type-lab.counter` has a registered contract: remove the type argument.
+// @ts-expect-error The type argument must extend the registered contract of `plugin::type-lab.counter`.
 replaced.greet('Nico');
 // @ts-expect-error The result is not the type argument either.
 replaced satisfies GreetingService;
-// @ts-expect-error The plugin lookup refuses it too.
-strapi.plugin('type-lab').service<GreetingService>('greeting').greet('Nico');
+// @ts-expect-error The plugin lookup refuses it too, here for a partial contract.
+strapi.plugin('type-lab').service<{ count(): number; missing(): void }>('greeting').missing();
 // Without the type argument, the registered contract applies.
 strapi.plugin('type-lab').service('greeting').greet('Nico') satisfies Promise<string>;
 // @ts-expect-error The explicit contract is not widened by the permissive service index signature.
@@ -228,8 +236,8 @@ exactlyUnknown(strapi.api('unregistered').service('greeting')) satisfies true;
 exactlyUnknown(strapi.api('type-lab').service(dynamicService)) satisfies true;
 exactlyUnknown(strapi.api(dynamicPlugin).service('greeting')) satisfies true;
 strapi.api('type-lab').service<LabServices['greeting']>('unregistered').greet('Nico');
-// A type argument cannot replace a registered contract of an API either.
-// @ts-expect-error `api::type-lab.greeting` has a registered contract: remove the type argument.
+// An API lookup refuses a type argument that does not extend the registered contract either.
+// @ts-expect-error The type argument must extend the registered contract of `api::type-lab.greeting`.
 strapi.api('type-lab').service<{ count(): number }>('greeting').count() satisfies number;
 // @ts-expect-error `T` is not inferred from the annotation, for API lookups either.
 const contextualApi: GreetingService = strapi.api('type-lab').service('unregistered');
@@ -261,8 +269,8 @@ inferredFactoryUID satisfies never;
 (() => ({ ping: () => 'pong' as const })) satisfies ServiceFactory<'api::type-lab.inferred'>;
 
 // A generic name constrained to a single registered name is that name: a type argument that does
-// not depend on it is refused.
-const getGreeting = <TName extends 'greeting'>(name: TName): GreetingService =>
-  // @ts-expect-error `plugin::type-lab.greeting` has a registered contract: remove the type argument.
-  strapi.plugin('type-lab').service<GreetingService>(name);
+// not depend on it must extend the registered contract.
+const getGreeting = <TName extends 'greeting'>(name: TName): { other(): void } =>
+  // @ts-expect-error The type argument must extend the registered contract of `plugin::type-lab.greeting`.
+  strapi.plugin('type-lab').service<{ other(): void }>(name);
 getGreeting satisfies unknown;

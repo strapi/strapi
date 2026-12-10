@@ -52,47 +52,55 @@ type LegacyLookups = {
 /** Root lookups with strict mode: registered names resolve to their contracts. */
 type StrictLookups = {
   /**
-   * Resolves the registered contract of `uid`, `unknown` for a UID without one. Pass a type
-   * argument (`service<MyService>(uid)`) only for a UID without a registered contract: on a
-   * registered UID, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is
-   * used.
+   * Resolves the registered contract of `uid`, `unknown` for a UID without one. A type argument
+   * (`service<MyService>(uid)`) on a UID without a registered contract is returned as is. On a
+   * registered UID, it must extend the registered contract, and is then returned as is; otherwise
+   * the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is used.
    */
-  service: RegisteredNameSignatures<RegisteredServiceUID> & {
+  service: RegisteredNameSignatures<{ [TUID in RegisteredServiceUID]: Core.ServiceFor<TUID> }> & {
     <T = unknown, TUID extends ServiceLookupName = ServiceLookupName>(
       uid: TUID
     ): ServiceLookup<TUID, NoInfer<T>>;
   };
   /**
-   * Resolves the registered contract of `uid`, `unknown` for a UID without one. Pass a type
-   * argument (`controller<MyController>(uid)`) only for a UID without a registered contract: on a
-   * registered UID, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is
-   * used.
+   * Resolves the registered contract of `uid`, `unknown` for a UID without one. A type argument
+   * (`controller<MyController>(uid)`) on a UID without a registered contract is returned as is. On
+   * a registered UID, it must extend the registered contract, and is then returned as is; otherwise
+   * the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is used.
    */
-  controller: RegisteredNameSignatures<RegisteredControllerUID> & {
+  controller: RegisteredNameSignatures<{
+    [TUID in RegisteredControllerUID]: Core.ControllerFor<TUID>;
+  }> & {
     <T = unknown, TUID extends ControllerLookupName = ControllerLookupName>(
       uid: TUID
     ): ControllerLookup<TUID, NoInfer<T>>;
   };
   /**
    * Resolves the registered policy of the full name `name`, which receives its config contract,
-   * `unknown` for a name without one. Pass a type argument (`policy<MyPolicy>(name)`) only for a
-   * name without a registered contract: on a registered name, the result is
+   * `unknown` for a name without one. A type argument (`policy<MyPolicy>(name)`) on a name without
+   * a registered contract is returned as is. On a registered name, it must extend the registered
+   * contract, and is then returned as is; otherwise the result is
    * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are listed
    * for completion.
    */
-  policy: RegisteredNameSignatures<RegisteredPolicyName> & {
+  policy: RegisteredNameSignatures<{
+    [TName in RegisteredPolicyName]: Core.Policy<Core.PolicyConfigFor<TName>>;
+  }> & {
     <T = unknown, TName extends PolicyLookupName = PolicyLookupName>(
       name: TName
     ): PolicyLookup<TName, NoInfer<T>>;
   };
   /**
    * Resolves the registered middleware of the full name `name`, a factory that receives its config
-   * contract, `unknown` for a name without one. Pass a type argument
-   * (`middleware<MyFactory>(name)`) only for a name without a registered contract: on a registered
-   * name, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is used.
-   * Registered names are listed for completion.
+   * contract, `unknown` for a name without one. A type argument (`middleware<MyFactory>(name)`) on
+   * a name without a registered contract is returned as is. On a registered name, it must extend
+   * the registered contract, and is then returned as is; otherwise the result is
+   * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are listed
+   * for completion.
    */
-  middleware: RegisteredNameSignatures<RegisteredMiddlewareName> & {
+  middleware: RegisteredNameSignatures<{
+    [TName in RegisteredMiddlewareName]: Core.MiddlewareFactory<Core.MiddlewareConfigFor<TName>>;
+  }> & {
     <T = unknown, TName extends MiddlewareLookupName = MiddlewareLookupName>(
       name: TName
     ): MiddlewareLookup<TName, NoInfer<T>>;
