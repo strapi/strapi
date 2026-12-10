@@ -97,7 +97,12 @@ export declare namespace FindOne {
  */
 export declare namespace Update {
   export interface Request {
-    body: AdminUserUpdatePayload & { plugins?: PluginInputValues | null };
+    body: AdminUserUpdatePayload & {
+      plugins?: PluginInputValues | null;
+      /** The password of the admin making the request: required to change a user's email or
+       * password, unless that admin has no local password. */
+      currentPassword?: string;
+    };
     query: {};
   }
 

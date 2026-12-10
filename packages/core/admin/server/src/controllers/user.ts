@@ -11,6 +11,10 @@ import { parseRouteId } from '../utils/route-id';
 import { getService } from '../utils';
 import { normalizeEmail } from '../utils/normalize-email';
 import {
+  afterUserCredentialChange,
+  checkUserCredentialChange,
+} from '../utils/user-credential-change';
+import {
   Create,
   DeleteMany,
   DeleteOne,
@@ -172,9 +176,21 @@ export default {
       ability: ctx.state.userAbility,
       entityId: id,
     });
-    const data = normalizeEmail(body);
+    const normalized = normalizeEmail(body);
 
-    await validateUserUpdateInput(data);
+    await validateUserUpdateInput(normalized);
+
+    const { currentPassword, ...data } = normalized;
+    const { refuse, ...credentialChange } = await checkUserCredentialChange(
+      ctx,
+      id,
+      data,
+      currentPassword
+    );
+
+    if (refuse !== null) {
+      return refuse();
+    }
 
     if (has(data, 'email')) {
       const uniqueEmailCheck = await getService('user').exists({
@@ -192,6 +208,8 @@ export default {
     if (!updatedUser) {
       return ctx.notFound('User does not exist');
     }
+
+    await afterUserCredentialChange(id, credentialChange, data.email);
 
     ctx.body = {
       data: getService('user').sanitizeUser(updatedUser),

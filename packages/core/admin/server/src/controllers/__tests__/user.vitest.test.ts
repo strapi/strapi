@@ -576,11 +576,13 @@ describe('User Controller', () => {
       const sanitizeUser = vi.fn((user) => user);
       const body = { email: 'UPPER@EXAMPLE.COM' };
       const ctx = createContext({ params: { id: user.id }, body }) as any;
+      // The stored address, so the request is a resend that needs no confirmation
+      const findOne = vi.fn(() => Promise.resolve({ ...user, email: 'upper@example.com' }));
 
       global.strapi = {
         admin: {
           services: {
-            user: { exists, updateById, sanitizeUser },
+            user: { exists, updateById, sanitizeUser, findOne },
           },
         },
       } as any;
@@ -595,6 +597,306 @@ describe('User Controller', () => {
         email: 'upper@example.com',
       });
       expect(ctx.body).toStrictEqual({ data: { ...user, email: 'upper@example.com' } });
+    });
+  });
+
+  describe('Update user: credential changes', () => {
+    const superAdminRole = { id: 1, code: 'strapi-super-admin' };
+    const editorRole = { id: 2, code: 'strapi-editor' };
+
+    const actor = {
+      id: 7,
+      email: 'actor@example.com',
+      password: 'actor-hash',
+      roles: [superAdminRole],
+    };
+    const target = {
+      id: 9,
+      email: 'target@example.com',
+      firstname: 'Tess',
+      password: 'target-hash',
+      roles: [editorRole],
+    };
+
+    const setup = ({
+      passwordValid = true,
+      stored = target as object,
+    }: { passwordValid?: boolean; stored?: object } = {}) => {
+      const updateById = vi.fn((id, data) => Promise.resolve({ ...stored, ...data, id }));
+      const validatePassword = vi.fn(() => Promise.resolve(passwordValid));
+      const sendTemplatedEmail = vi.fn(() => Promise.resolve());
+      const invalidateRefreshToken = vi.fn(() => Promise.resolve());
+      const sessionManager = Object.assign(
+        vi.fn(() => ({ invalidateRefreshToken })),
+        {
+          hasOrigin: vi.fn(() => true),
+        }
+      );
+
+      global.strapi = {
+        admin: {
+          services: {
+            user: {
+              exists: vi.fn(({ id }) => Promise.resolve(typeof id !== 'object')),
+              findOne: vi.fn(() => Promise.resolve(stored)),
+              updateById,
+              sanitizeUser: vi.fn(({ password: _p, ...rest }) => rest),
+            },
+            auth: { validatePassword },
+          },
+        },
+        plugins: { email: { services: { email: { sendTemplatedEmail } } } },
+        config: { get: vi.fn() },
+        log: { error: vi.fn() },
+        sessionManager,
+      } as any;
+
+      return { updateById, validatePassword, sendTemplatedEmail, invalidateRefreshToken };
+    };
+
+    const call = async (
+      body: object,
+      {
+        as = actor as object,
+        id = target.id,
+        state = {} as object,
+      }: { as?: object; id?: number; state?: object } = {}
+    ) => {
+      const badRequest = vi.fn();
+      const forbidden = vi.fn();
+      const ctx = createContext(
+        { params: { id }, body },
+        { badRequest, forbidden, state: { user: as, ...state } }
+      ) as any;
+      await userController.update(ctx);
+      return { ctx, badRequest, forbidden };
+    };
+
+    describe('another user', () => {
+      test("changing the email needs the acting admin's current password", async () => {
+        const { updateById } = setup();
+
+        const { badRequest } = await call({ email: 'new@example.com' });
+
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          currentPassword: [
+            "Your current password is required to change a user's email or password",
+          ],
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test("changing the password needs the acting admin's current password", async () => {
+        const { updateById } = setup();
+
+        const { badRequest } = await call({ password: 'NewPassword1' });
+
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          currentPassword: [
+            "Your current password is required to change a user's email or password",
+          ],
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('a wrong current password stops the change', async () => {
+        const { updateById, validatePassword } = setup({ passwordValid: false });
+
+        const { badRequest } = await call({ email: 'new@example.com', currentPassword: 'nope' });
+
+        expect(validatePassword).toHaveBeenCalledWith('nope', 'actor-hash');
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          currentPassword: ['Invalid credentials'],
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test("the acting admin's password applies an email change and notifies the old address", async () => {
+        const { updateById, validatePassword, sendTemplatedEmail } = setup();
+
+        const { ctx } = await call({ email: 'new@example.com', currentPassword: 'right' });
+
+        expect(validatePassword).toHaveBeenCalledWith('right', 'actor-hash');
+        expect(updateById).toHaveBeenCalledWith(target.id, { email: 'new@example.com' });
+        expect(ctx.body.data.email).toBe('new@example.com');
+        await vi.waitFor(() => expect(sendTemplatedEmail).toHaveBeenCalledTimes(1));
+        expect(sendTemplatedEmail).toHaveBeenCalledWith(
+          expect.objectContaining({ to: 'target@example.com' }),
+          expect.anything(),
+          expect.objectContaining({ newEmail: 'new@example.com' })
+        );
+      });
+
+      test('a password change signs the user out of every session', async () => {
+        const { updateById, invalidateRefreshToken, sendTemplatedEmail } = setup();
+
+        await call({ password: 'NewPassword1', currentPassword: 'right' });
+
+        expect(updateById).toHaveBeenCalledWith(target.id, { password: 'NewPassword1' });
+        expect(invalidateRefreshToken).toHaveBeenCalledWith(String(target.id));
+        expect(sendTemplatedEmail).not.toHaveBeenCalled();
+      });
+
+      test('no session is revoked when the update is refused', async () => {
+        const { invalidateRefreshToken } = setup({ passwordValid: false });
+
+        await call({ password: 'NewPassword1', currentPassword: 'nope' });
+
+        expect(invalidateRefreshToken).not.toHaveBeenCalled();
+      });
+
+      test('resending the stored email needs no password', async () => {
+        const { updateById, validatePassword, sendTemplatedEmail } = setup();
+
+        const { badRequest } = await call({ email: 'TARGET@example.com', firstname: 'Tia' });
+
+        expect(badRequest).not.toHaveBeenCalled();
+        expect(validatePassword).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(target.id, {
+          email: 'target@example.com',
+          firstname: 'Tia',
+        });
+        expect(sendTemplatedEmail).not.toHaveBeenCalled();
+      });
+
+      test('other fields need no password', async () => {
+        const { updateById, validatePassword } = setup();
+
+        await call({ firstname: 'Tia', isActive: false });
+
+        expect(validatePassword).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(target.id, { firstname: 'Tia', isActive: false });
+      });
+
+      test('an acting admin with no local password acts on the session', async () => {
+        const { updateById, validatePassword } = setup();
+
+        await call({ email: 'new@example.com' }, { as: { ...actor, password: null } });
+
+        expect(validatePassword).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(target.id, { email: 'new@example.com' });
+      });
+    });
+
+    describe('a super admin target', () => {
+      const superTarget = { ...target, roles: [superAdminRole] };
+      const editor = { ...actor, roles: [editorRole] };
+
+      test('cannot have its email changed by an admin who is not a super admin', async () => {
+        const { updateById } = setup({ stored: superTarget });
+
+        const { forbidden } = await call(
+          { email: 'new@example.com', currentPassword: 'right' },
+          { as: editor }
+        );
+
+        expect(forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('cannot have its password changed by an admin who is not a super admin', async () => {
+        const { updateById } = setup({ stored: superTarget });
+
+        const { forbidden } = await call(
+          { password: 'NewPassword1', currentPassword: 'right' },
+          { as: editor }
+        );
+
+        expect(forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('can have its other fields changed by an admin who is not a super admin', async () => {
+        const { updateById } = setup({ stored: superTarget });
+
+        const { forbidden } = await call({ firstname: 'Tia' }, { as: editor });
+
+        expect(forbidden).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(target.id, { firstname: 'Tia' });
+      });
+
+      test('can have its email changed by another super admin', async () => {
+        const { updateById } = setup({ stored: superTarget });
+
+        await call({ email: 'new@example.com', currentPassword: 'right' });
+
+        expect(updateById).toHaveBeenCalledWith(target.id, { email: 'new@example.com' });
+      });
+    });
+
+    describe('the acting admin themselves', () => {
+      test('changing their own email needs their current password', async () => {
+        const { updateById } = setup({ stored: actor });
+
+        const { badRequest } = await call({ email: 'new@example.com' }, { id: actor.id });
+
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          currentPassword: [
+            "Your current password is required to change a user's email or password",
+          ],
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('an account with no local password cannot change its own email', async () => {
+        const ssoActor = { ...actor, password: null };
+        const { updateById } = setup({ stored: ssoActor });
+
+        const { badRequest } = await call(
+          { email: 'new@example.com' },
+          { as: ssoActor, id: actor.id }
+        );
+
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          email: ['Your email is managed by your identity provider'],
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('a request authenticated by an admin API token', () => {
+      const tokenState = {
+        auth: { strategy: { name: 'admin-token' }, credentials: { id: 5 } },
+      };
+
+      test("cannot change a user's email", async () => {
+        const { updateById } = setup();
+
+        const { forbidden } = await call(
+          { email: 'new@example.com', currentPassword: 'right' },
+          { state: tokenState }
+        );
+
+        expect(forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test("cannot change a user's password", async () => {
+        const { updateById } = setup();
+
+        const { forbidden } = await call(
+          { password: 'NewPassword1', currentPassword: 'right' },
+          { state: tokenState }
+        );
+
+        expect(forbidden).toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('can still change other fields', async () => {
+        const { updateById } = setup();
+
+        const { forbidden } = await call(
+          { email: 'target@example.com', firstname: 'Tia' },
+          { state: tokenState }
+        );
+
+        expect(forbidden).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(target.id, {
+          email: 'target@example.com',
+          firstname: 'Tia',
+        });
+      });
     });
   });
 
