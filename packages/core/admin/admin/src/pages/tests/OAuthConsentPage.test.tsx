@@ -100,8 +100,30 @@ describe('OAuthConsentPage', () => {
     expect(getByText(/as Kai Doe/)).toBeInTheDocument();
     expect(getByText(/sent back to example.com/)).toBeInTheDocument();
     expect(queryByText(/not a secure https address/)).not.toBeInTheDocument();
+    expect(queryByText(/client information is published by/)).not.toBeInTheDocument();
     expect(await findByRole('button', { name: 'Approve' })).toBeInTheDocument();
     expect(await findByRole('button', { name: 'Deny' })).toBeInTheDocument();
+  });
+
+  it('shows the verified host of a client ID metadata document client', async () => {
+    server.use(
+      http.get('/admin/mcp/oauth/authorization-request', () =>
+        HttpResponse.json({
+          data: {
+            ...authorizationRequest.data,
+            client: { name: 'Claude', verifiedHost: 'claude.ai' },
+          },
+        })
+      )
+    );
+
+    const { findByText } = render(<OAuthConsentPage />, {
+      initialEntries: ['/mcp/oauth/consent?ticket=abc'],
+    });
+
+    expect(
+      await findByText('Its client information is published by claude.ai.')
+    ).toBeInTheDocument();
   });
 
   it('shows the full redirect URI and a warning for a non-https redirect', async () => {

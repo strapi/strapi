@@ -276,7 +276,10 @@ export const parseMetadataDocument = (clientId: string, body: string): ParsedMet
     return { ok: false, reason: 'the document must not contain a client secret' };
   }
 
-  const parsed = parseClientMetadata(metadata, { defaultAuthMethod: 'none' });
+  const parsed = parseClientMetadata(metadata, {
+    defaultAuthMethod: 'none',
+    ignoreUnsupportedTypes: true,
+  });
 
   if (!parsed.ok) {
     return { ok: false, reason: parsed.description };

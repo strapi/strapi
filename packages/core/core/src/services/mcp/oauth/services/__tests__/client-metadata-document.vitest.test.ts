@@ -175,6 +175,25 @@ describe('client ID metadata documents', () => {
       });
     });
 
+    test('ignores grant types this server does not support (VS Code lists device_code)', () => {
+      const result = parseMetadataDocument(
+        CLIENT_ID,
+        makeDocument({
+          grant_types: [
+            'authorization_code',
+            'refresh_token',
+            'urn:ietf:params:oauth:grant-type:device_code',
+          ],
+          application_type: 'native',
+        })
+      );
+
+      expect(result).toMatchObject({
+        ok: true,
+        client: { grantTypes: ['authorization_code', 'refresh_token'] },
+      });
+    });
+
     test('defaults token_endpoint_auth_method to none', () => {
       const result = parseMetadataDocument(
         CLIENT_ID,
@@ -193,7 +212,8 @@ describe('client ID metadata documents', () => {
       ['no redirect URIs', makeDocument({ redirect_uris: [] })],
       // eslint-disable-next-line no-script-url
       ['a dangerous redirect URI', makeDocument({ redirect_uris: ['javascript:alert(1)'] })],
-      ['an unsupported grant type', makeDocument({ grant_types: ['client_credentials'] })],
+      ['grant types without authorization_code', makeDocument({ grant_types: ['refresh_token'] })],
+      ['response types without code', makeDocument({ response_types: ['token'] })],
     ])('rejects %s', (_label, body) => {
       expect(parseMetadataDocument(CLIENT_ID, body).ok).toBe(false);
     });

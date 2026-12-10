@@ -74,15 +74,29 @@ const isSupportedResponseTypeList = (value: unknown): boolean =>
     value.every((type) => (SUPPORTED_RESPONSE_TYPES as readonly string[]).includes(type)));
 
 /**
+ * A list that, when present, includes the given value. Used for metadata documents, which
+ * describe everything a client can do across servers (VS Code also lists the device_code
+ * grant): unsupported entries are ignored, only the flow this server uses must be listed.
+ */
+const isListIncluding = (value: unknown, required: string): boolean =>
+  value === undefined ||
+  (Array.isArray(value) &&
+    value.every((type) => typeof type === 'string') &&
+    value.includes(required));
+
+/**
  * Validates RFC 7591 client metadata, shared by dynamic client registration and client ID
  * metadata documents. `defaultAuthMethod` applies when `token_endpoint_auth_method` is absent:
  * RFC 7591 defaults to client_secret_basic, a metadata document client is always public.
+ * `ignoreUnsupportedTypes` accepts grant and response type lists that contain types this
+ * server does not support, as long as they include authorization_code and code.
  */
 export const parseClientMetadata = (
   body: Record<string, unknown>,
   {
     defaultAuthMethod = 'client_secret_basic',
-  }: { defaultAuthMethod?: TokenEndpointAuthMethod } = {}
+    ignoreUnsupportedTypes = false,
+  }: { defaultAuthMethod?: TokenEndpointAuthMethod; ignoreUnsupportedTypes?: boolean } = {}
 ): MetadataResult => {
   const redirectUris = parseRedirectUris(body.redirect_uris);
 
@@ -104,12 +118,22 @@ export const parseClientMetadata = (
     return invalidMetadata('Unsupported token_endpoint_auth_method');
   }
 
-  if (!isSupportedGrantTypeList(body.grant_types)) {
-    return invalidMetadata('grant_types may only contain authorization_code and refresh_token');
-  }
+  if (ignoreUnsupportedTypes) {
+    if (!isListIncluding(body.grant_types, 'authorization_code')) {
+      return invalidMetadata('grant_types must include authorization_code');
+    }
 
-  if (!isSupportedResponseTypeList(body.response_types)) {
-    return invalidMetadata('response_types may only contain code');
+    if (!isListIncluding(body.response_types, 'code')) {
+      return invalidMetadata('response_types must include code');
+    }
+  } else {
+    if (!isSupportedGrantTypeList(body.grant_types)) {
+      return invalidMetadata('grant_types may only contain authorization_code and refresh_token');
+    }
+
+    if (!isSupportedResponseTypeList(body.response_types)) {
+      return invalidMetadata('response_types may only contain code');
+    }
   }
 
   // 255: the client name is stored in a varchar(255) column.
