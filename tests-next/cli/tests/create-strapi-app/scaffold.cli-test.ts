@@ -42,10 +42,12 @@ const tempDir = () => {
 /**
  * Variables the runner's shell can set that change what the CLI does:
  * - `STRAPI_INITIAL_ADMIN_PASSWORD` would give a password to the rows that test a missing one.
- * - `STRAPI_AGENT` and the coding-agent markers (read by `@vercel/detect-agent` and by
- *   `AGENT_SESSION_MARKERS` in create-strapi-app) switch off the prompts with the agent reason. A
- *   run inside Claude Code, Cursor or Codex would otherwise fail the rows that expect the CI or
- *   terminal reason.
+ * - `STRAPI_AGENT` and the markers in `AGENT_SESSION_MARKERS` (create-strapi-app) switch off the
+ *   prompts with the agent reason. A run inside Claude Code, Cursor or Codex would otherwise fail
+ *   the rows that expect the CI or terminal reason.
+ * - The other markers that `@vercel/detect-agent` reads (`CURSOR_TRACE_ID`, `REPL_ID`, the
+ *   `COPILOT_*` settings) keep the prompts. They only change the invocation label, and removing them
+ *   keeps that label the same on every machine.
  */
 const shellOnlyVariables = [
   'STRAPI_INITIAL_ADMIN_PASSWORD',

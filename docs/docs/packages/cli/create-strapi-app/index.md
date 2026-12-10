@@ -6,6 +6,7 @@ package: 'create-strapi-app'
 status: draft
 review_notes:
   - Written from the package source on develop. It needs a maintainer review.
+  - Prompt mode rule 3 (agent sessions) and the split between `AGENT_SESSION_MARKERS` and the weak `@vercel/detect-agent` markers were added in #29133. Check them against `src/utils/invocation.ts`.
 ---
 
 ## Purpose
@@ -80,7 +81,7 @@ The CLI sends project-creation events through `src/utils/usage.ts`. Each event c
 `src/utils/invocation.ts` sets these two values. `invocation` is one of `agent`, `ci`, `human`, or `unknown`. The CLI uses the first signal that matches:
 
 1. The `--agent <name>` flag, or the `STRAPI_AGENT` environment variable. The flag wins. An empty value does not count.
-2. Environment markers that coding agents set. The `@vercel/detect-agent` package reads them.
+2. Environment markers that coding agents set. The `@vercel/detect-agent` package reads them. Some of these markers are also in a person's terminal: see the weak markers in [Prompt mode](#prompt-mode) rule 3.
 3. If no agent signal is present, a CI environment, which the `ci-info` package detects. An agent signal still wins in CI.
 4. A terminal on both stdin and stdout means `human`. Without a terminal, the value is `unknown`, because a missing terminal alone does not prove that an agent ran the command.
 
