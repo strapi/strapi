@@ -81,8 +81,8 @@ type SessionManager = NonNullable<ReturnType<typeof getSessionManager>>;
  *
  * By *device*, not by session row. `listSessions` returns only active rows, but a rotation leaves
  * the superseded row behind with its original `expiresAt`, and the auth strategy's
- * `isSessionActive` does not consult status -- so evicting only the active row would leave an
- * attacker's pre-rotation access token working until it expired on its own.
+ * `isSessionActive` does not consult status -- so evicting only the active row would leave another
+ * device's pre-rotation access token working until it expired on its own.
  * `invalidateRefreshToken(userId, deviceId)` deletes every row for the device instead.
  *
  * If `ctx.state.session` is absent or no longer in `listSessions`, fail closed and evict every

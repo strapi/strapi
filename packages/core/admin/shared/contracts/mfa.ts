@@ -252,8 +252,8 @@ export declare namespace RegisterPasskey {
 /**
  * POST /mfa/passkeys/remove - 204, or 404 when the row is not theirs.
  *
- * Costs the same password and live code that registering one does: a session-only attacker could
- * otherwise destroy every hardware key the holder owns, one request at a time. Removing the last
+ * Costs the same password and live code that registering one does: a session alone could
+ * otherwise remove every hardware key the holder owns, one request at a time. Removing the last
  * factor of the account is `/mfa/disable`, including the `MFA_REQUIRED` refusal. A POST rather
  * than a DELETE because of that body: the admin fetch client sends none on a DELETE.
  *
