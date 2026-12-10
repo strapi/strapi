@@ -263,7 +263,7 @@ Pass the content API sanitize and validate helpers the raw values (`ctx.query`, 
 - a schema holds a `z.file()`: koa-body puts uploaded files on `ctx.request.files`, not in the body;
 - OpenAPI cannot convert a schema (such as `.transform()`).
 
-The check walks recursive schemas written with getters once per schema.
+The check stops at the cycle of a recursive schema written with getters, and checks every option of a union, even when options share a schema.
 
 `ctx.params`, `ctx.query` and `ctx.request.body` keep their raw values. Routes not created with the helper are not parsed.
 
