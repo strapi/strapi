@@ -1,24 +1,33 @@
-import { createAuthRequest, createRequest } from 'api-tests/request';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { documents, scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+
+import {
+  createAdminClient,
+  createClient,
+  SUPER_ADMIN,
+  type Client,
+  type TestApp,
+} from '../../../helpers';
+import { bearer, TEST_ORIGIN, USER_UID } from '../utils/constants';
+import {
+  createSignedInUser,
+  scaffoldEndUsersFixtures,
+  setRolePermissions,
+} from '../utils/end-users-fixtures';
 import {
   ARTICLE_UID,
   FOLDER_UID,
   NOTE_UID,
+  scaffoldFixtureTypes,
   TAG_UID,
-  USER_UID,
-  createFixturesInstance,
 } from '../utils/fixtures';
 import {
-  ENGINE_UIDS,
-  PROFILE_UID,
-  bearer,
-  createSignedInUser,
-  emptyTables,
+  DEFAULT_AUTHENTICATED_PERMISSIONS,
   owned,
-  resetRoles,
-  setRolePermissions,
   unconditioned,
+  type PermissionRow,
 } from '../utils/permissions';
-import { DEFAULT_AUTHENTICATED_PERMISSIONS } from '../../../../../packages/plugins/end-users/server/src/bootstrap';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
 
 const TOKEN_NAME = 'end-users-graphql-test';
 const NOTE_FIELDS = ['title', 'body', 'owner'];
@@ -45,8 +54,8 @@ const GRANTS = [
 ];
 
 describe('end-users: the content api permissions on GraphQL', () => {
-  let strapi;
-  let rq;
+  let ctx: TestApp;
+  let rq: Client;
   let a: { token: string; documentId: string };
   let b: { token: string; documentId: string };
   let noteA: { documentId: string };
@@ -55,22 +64,27 @@ describe('end-users: the content api permissions on GraphQL', () => {
   const gql = (token: string, query: string) =>
     rq.post('/graphql', { headers: bearer(token), body: { query } });
 
-  const grant = (rows: unknown[]) => setRolePermissions(strapi, 'authenticated', rows as never);
+  const grant = (rows: ReadonlyArray<PermissionRow>) =>
+    setRolePermissions(ctx.server, 'authenticated', rows);
 
   const createNote = (title: string, owner: string) =>
-    strapi.documents(NOTE_UID).create({
+    documents<{ documentId: string }>(ctx.server, NOTE_UID, 'create', {
       data: { title, body: 'text', secret: 'hidden', owner: { connect: [{ documentId: owner }] } },
     });
 
-  const emptyAll = () =>
-    emptyTables(strapi, [NOTE_UID, FOLDER_UID, ARTICLE_UID, TAG_UID, PROFILE_UID, ...ENGINE_UIDS]);
-
   beforeAll(async () => {
-    strapi = await createFixturesInstance();
-    rq = createRequest({ strapi });
+    ctx = await setupEndUsersApp({
+      name: 'end-users-graphql-permissions',
+      pluginConfig: { trustedOrigins: [TEST_ORIGIN] },
+      seed: { adminUsers: [SUPER_ADMIN] },
+      scaffold(app) {
+        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldEndUsersFixtures(app);
+        scaffoldFixtureTypes(app);
+      },
+    });
+    rq = createClient(ctx.server);
 
-    await emptyAll();
-    await resetRoles(strapi);
     await grant(GRANTS);
 
     a = await createSignedInUser(rq, 'graphql-a@example.com');
@@ -80,20 +94,13 @@ describe('end-users: the content api permissions on GraphQL', () => {
     noteB = await createNote('b note', b.documentId);
   });
 
-  afterAll(async () => {
-    await emptyAll();
-    await resetRoles(strapi);
-    await strapi.db
-      .query('admin::api-token')
-      .deleteMany({ where: { name: { $startsWith: TOKEN_NAME } } });
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   describe('queries', () => {
     it("returns null for a field the role cannot read on every row, lists only the caller's notes, and answers note(documentId) for their own note only", async () => {
       const list = await gql(a.token, '{ notes { documentId title secret } }');
 
-      expect(list.statusCode).toBe(200);
+      expect(list.status).toBe(200);
       expect(list.body.errors).toBeUndefined();
       expect(list.body.data.notes).toEqual([
         { documentId: noteA.documentId, title: 'a note', secret: null },
@@ -114,9 +121,11 @@ describe('end-users: the content api permissions on GraphQL', () => {
     });
 
     it('refuses a nested relation that inherits DRAFT without read-drafts on its target, and reads it on a published query', async () => {
-      const tag = await strapi.documents(TAG_UID).create({ data: { name: 'draft tag' } });
+      const tag = await documents<{ documentId: string }>(ctx.server, TAG_UID, 'create', {
+        data: { name: 'draft tag' },
+      });
 
-      await strapi.documents(ARTICLE_UID).create({
+      await documents(ctx.server, ARTICLE_UID, 'create', {
         data: { title: 'with a draft tag', tags: { connect: [{ documentId: tag.documentId }] } },
       });
 
@@ -136,7 +145,7 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
     describe('nested fields of a parent the role cannot read', () => {
       const WITHOUT_ARTICLE_FIND = GRANTS.filter(
-        (grant_) => grant_.action !== `${ARTICLE_UID}.find`
+        (grant_: PermissionRow) => grant_.action !== `${ARTICLE_UID}.find`
       );
 
       afterAll(() => grant(GRANTS));
@@ -146,9 +155,11 @@ describe('end-users: the content api permissions on GraphQL', () => {
         // find on the folders, the field's own scope check answers FORBIDDEN before any field rule
         await grant([...GRANTS, unconditioned(`${FOLDER_UID}.find`, FOLDER_UID)]);
 
-        const folder = await strapi.documents(FOLDER_UID).create({ data: { name: 'private' } });
+        const folder = await documents<{ documentId: string }>(ctx.server, FOLDER_UID, 'create', {
+          data: { name: 'private' },
+        });
 
-        await strapi.documents(NOTE_UID).update({
+        await documents(ctx.server, NOTE_UID, 'update', {
           documentId: noteA.documentId,
           data: { folder: { connect: [{ documentId: folder.documentId }] } },
         });
@@ -156,11 +167,14 @@ describe('end-users: the content api permissions on GraphQL', () => {
         const res = await gql(a.token, '{ notes { documentId folder { name } } }');
 
         expect(res.body.errors).toBeUndefined();
-        expect(res.body.data.notes.every((note) => note.folder === null)).toBe(true);
+        expect(res.body.data.notes.length).toBeGreaterThan(0);
+        expect(res.body.data.notes.every((note: { folder: unknown }) => note.folder === null)).toBe(
+          true
+        );
       });
 
       it('resolves a component missing from the find list to null, and cuts the rows of one it lists to the listed sub-fields', async () => {
-        await strapi.documents(ARTICLE_UID).create({
+        await documents(ctx.server, ARTICLE_UID, 'create', {
           status: 'published',
           data: { title: 'with seo', seo: { metaTitle: 'meta', metaDescription: 'hidden' } },
         });
@@ -174,7 +188,9 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
         expect(hidden.body.errors).toBeUndefined();
         expect(hidden.body.data.articles.length).toBeGreaterThan(0);
-        expect(hidden.body.data.articles.every((article) => article.seo === null)).toBe(true);
+        expect(
+          hidden.body.data.articles.every((article: { seo: unknown }) => article.seo === null)
+        ).toBe(true);
 
         await grant([
           ...WITHOUT_ARTICLE_FIND,
@@ -188,7 +204,9 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
         expect(partial.body.errors).toBeUndefined();
 
-        const withSeo = partial.body.data.articles.find((article) => article.title === 'with seo');
+        const withSeo = partial.body.data.articles.find(
+          (article: { title: string }) => article.title === 'with seo'
+        );
 
         expect(withSeo.seo).toMatchObject({ metaTitle: 'meta', metaDescription: null });
       });
@@ -196,7 +214,7 @@ describe('end-users: the content api permissions on GraphQL', () => {
   });
 
   describe('the schema', () => {
-    const namesOf = async (query: string, pick: (data) => Array<{ name: string }>) => {
+    const namesOf = async (query: string, pick: (data: any) => Array<{ name: string }>) => {
       const res = await gql(a.token, query);
 
       return pick(res.body.data).map(({ name }) => name);
@@ -231,12 +249,12 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
     it('returns a hidden required field as null without nulling its parent', async () => {
       await grant([
-        ...GRANTS.filter((grant_) => grant_.action !== `${ARTICLE_UID}.find`),
+        ...GRANTS.filter((grant_: PermissionRow) => grant_.action !== `${ARTICLE_UID}.find`),
         unconditioned(`${ARTICLE_UID}.find`, ARTICLE_UID, { fields: ['body'] }),
       ]);
 
       try {
-        await strapi.documents(ARTICLE_UID).create({
+        await documents(ctx.server, ARTICLE_UID, 'create', {
           status: 'published',
           data: { title: 'a required title', body: 'visible' },
         });
@@ -245,9 +263,13 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
         expect(res.body.errors).toBeUndefined();
         expect(res.body.data.articles.length).toBeGreaterThan(0);
-        expect(res.body.data.articles.every((article) => article.title === null)).toBe(true);
         expect(
-          res.body.data.articles.every((article) => typeof article.documentId === 'string')
+          res.body.data.articles.every((article: { title: string }) => article.title === null)
+        ).toBe(true);
+        expect(
+          res.body.data.articles.every(
+            (article: { documentId: unknown }) => typeof article.documentId === 'string'
+          )
         ).toBe(true);
       } finally {
         await grant(GRANTS);
@@ -271,7 +293,11 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
       expect(del.body.errors[0].extensions.error.name).toBe('NotFoundError');
       expect(
-        (await strapi.documents(NOTE_UID).findOne({ documentId: noteB.documentId })).title
+        (
+          await documents<{ title: string }>(ctx.server, NOTE_UID, 'findOne', {
+            documentId: noteB.documentId,
+          })
+        ).title
       ).toBe('b note');
 
       const own = await gql(
@@ -290,7 +316,7 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
       expect(deleted.body.errors).toBeUndefined();
       expect(
-        await strapi.documents(NOTE_UID).findOne({ documentId: toDelete.documentId })
+        await documents(ctx.server, NOTE_UID, 'findOne', { documentId: toDelete.documentId })
       ).toBeNull();
     });
 
@@ -304,10 +330,12 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
       expect(res.body.errors).toBeUndefined();
 
-      const stored = await strapi.documents(NOTE_UID).findOne({
-        documentId: res.body.data.createNote.documentId,
-        populate: ['owner'],
-      });
+      const stored = await documents<{ owner: { documentId: string } }>(
+        ctx.server,
+        NOTE_UID,
+        'findOne',
+        { documentId: res.body.data.createNote.documentId, populate: ['owner'] }
+      );
 
       expect(stored.owner.documentId).toBe(a.documentId);
     });
@@ -324,14 +352,16 @@ describe('end-users: the content api permissions on GraphQL', () => {
       const { documentId } = res.body.data.createArticle;
 
       expect(
-        await strapi
-          .documents(ARTICLE_UID)
-          .count({ filters: { documentId } as any, status: 'draft' })
+        await documents(ctx.server, ARTICLE_UID, 'count', {
+          filters: { documentId },
+          status: 'draft',
+        })
       ).toBe(1);
       expect(
-        await strapi
-          .documents(ARTICLE_UID)
-          .count({ filters: { documentId } as any, status: 'published' })
+        await documents(ctx.server, ARTICLE_UID, 'count', {
+          filters: { documentId },
+          status: 'published',
+        })
       ).toBe(0);
 
       const outside = await gql(
@@ -356,11 +386,9 @@ describe('end-users: the content api permissions on GraphQL', () => {
 
   describe('API tokens', () => {
     it('lets a read-only token read drafts and every field, and leaves a full-access token unfiltered on writes, as before', async () => {
-      const admin = await createAuthRequest({ strapi });
+      const admin = await createAdminClient(ctx.server, SUPER_ADMIN);
       const createToken = async (type: string) => {
-        const res = await admin({
-          method: 'POST',
-          url: '/admin/api-tokens',
+        const res = await admin.post('/admin/api-tokens', {
           body: { name: `${TOKEN_NAME}-${type}-${Date.now()}`, description: 'test', type },
         });
 
@@ -371,7 +399,7 @@ describe('end-users: the content api permissions on GraphQL', () => {
       const readOnly = await createToken('read-only');
       const fullAccess = await createToken('full-access');
 
-      await strapi.documents(ARTICLE_UID).create({
+      await documents(ctx.server, ARTICLE_UID, 'create', {
         status: 'draft',
         data: { title: 'token draft', internalNotes: 'private notes' },
       });
@@ -381,7 +409,7 @@ describe('end-users: the content api permissions on GraphQL', () => {
         '{ articles(status: DRAFT) { documentId title internalNotes } }'
       );
 
-      expect(drafts.statusCode).toBe(200);
+      expect(drafts.status).toBe(200);
       expect(drafts.body.errors).toBeUndefined();
       // The drafts of every article, private fields included
       expect(drafts.body.data.articles).toEqual(

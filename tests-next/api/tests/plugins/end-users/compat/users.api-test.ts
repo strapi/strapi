@@ -3,38 +3,46 @@
  * compatibility mode is on: a bare list, numeric ids next to the `documentId`s, the profile merged
  * into the user, and a `role` only where one is asked for.
  */
-import { createAuthRequest, createRequest } from 'api-tests/request';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { documents, queryDb, stopAllServers } from '@strapi/tests-shared';
 
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
-import { compatConfig, seedUpUser } from '../utils/compat';
-import { createFixtureBuilder, NOTE_UID } from '../utils/fixtures';
-import { DEFAULT_AUTHENTICATED_PERMISSIONS } from '../../../../../packages/plugins/end-users/server/src/bootstrap';
 import {
-  ENGINE_UIDS,
-  PROFILE_UID,
-  TEST_ORIGIN,
-  bearer,
+  createAdminClient,
+  createClient,
+  SUPER_ADMIN,
+  type Client,
+  type TestApp,
+} from '../../../helpers';
+import { bearer, PROFILE_UID, TEST_ORIGIN, USER_UID } from '../utils/constants';
+import {
   createSignedInUser,
   emptyTables,
   resetRoles,
+  scaffoldEndUsersFixtures,
+  seedUpUser,
   setRolePermissions,
+} from '../utils/end-users-fixtures';
+import { NOTE_UID, scaffoldFixtureTypes } from '../utils/fixtures';
+import {
+  DEFAULT_AUTHENTICATED_PERMISSIONS,
+  ENGINE_UIDS,
   unconditioned,
 } from '../utils/permissions';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
 
 const SETTINGS = '/end-users/settings';
 const ROLES = '/end-users/roles';
-const USER_UID = 'plugin::end-users.user';
 const ROLE_UID = 'plugin::end-users.role';
 const ALL_USER_ACTIONS = ['find', 'findOne', 'create', 'update', 'delete', 'count'];
 
 describe('end-users compat: users', () => {
-  let strapi;
-  let rq;
-  let rqAdmin;
+  let ctx: TestApp;
+  let rq: Client;
+  let rqAdmin: Client;
 
   /** Authenticated keeps its defaults and is granted these actions on the user type. */
   const grant = (actions: string[], extra: ReturnType<typeof unconditioned>[] = []) =>
-    setRolePermissions(strapi, 'authenticated', [
+    setRolePermissions(ctx.server, 'authenticated', [
       ...DEFAULT_AUTHENTICATED_PERMISSIONS,
       ...actions.map((action) => unconditioned(`${USER_UID}.${action}`, USER_UID)),
       ...extra,
@@ -48,37 +56,39 @@ describe('end-users compat: users', () => {
   };
 
   const numericIdOf = async (documentId: string) =>
-    (await strapi.db.query(USER_UID).findOne({ where: { documentId } })).id as number;
+    (await queryDb<{ id: number }>(ctx.server, USER_UID, 'findOne', { where: { documentId } })).id;
 
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
-      pluginConfig: { ...compatConfig(), trustedOrigins: [TEST_ORIGIN] },
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-users',
+      pluginConfig: { compat: { usersPermissions: true }, trustedOrigins: [TEST_ORIGIN] },
       // `api::note.note`, whose `owner` is a relation to the user
-      builder: createFixtureBuilder(),
       profileAttributes: { company: { type: 'string' } },
+      seed: { adminUsers: [SUPER_ADMIN] },
+      scaffold(app) {
+        scaffoldEndUsersFixtures(app);
+        scaffoldFixtureTypes(app);
+      },
     });
-    rq = createRequest({ strapi });
-    rqAdmin = await createAuthRequest({ strapi });
+    rq = createClient(ctx.server);
+    rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
 
-    await strapi
-      .plugin('end-users')
-      .service('settings')
-      .set({
+    const settings = await rqAdmin.put(SETTINGS, {
+      body: {
         methods: { emailPassword: true, username: true },
         signUp: { enabled: true, requireEmailVerification: false, registrationFields: [] },
-      });
+      },
+    });
+
+    expect(settings.status).toBe(200);
   });
 
   beforeEach(async () => {
-    await emptyTables(strapi, [NOTE_UID, PROFILE_UID, ...ENGINE_UIDS]);
-    await resetRoles(strapi);
+    await emptyTables(ctx.server, [NOTE_UID, PROFILE_UID, ...ENGINE_UIDS]);
+    await resetRoles(ctx.server);
   });
 
-  afterAll(async () => {
-    await emptyTables(strapi, [NOTE_UID, PROFILE_UID, ...ENGINE_UIDS]);
-    await resetRoles(strapi);
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('shows the compat summary to an admin, without a secret', async () => {
     const res = await rqAdmin.get(SETTINGS);
@@ -100,7 +110,7 @@ describe('end-users compat: users', () => {
 
   it('lists users as a bare array with numeric id and documentId and strips private fields', async () => {
     const caller = await signUp('lister@example.com');
-    const seeded = await seedUpUser(strapi, { email: 'other@example.com', username: 'other' });
+    const seeded = await seedUpUser(ctx.server, { email: 'other@example.com', username: 'other' });
 
     await grant(['find']);
 
@@ -110,7 +120,9 @@ describe('end-users compat: users', () => {
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body).toHaveLength(2);
 
-    const other = res.body.find((user) => user.email === 'other@example.com');
+    const other = res.body.find(
+      (user: { email: string; documentId: string }) => user.email === 'other@example.com'
+    );
 
     expect(other).toMatchObject({
       id: seeded.id,
@@ -131,7 +143,7 @@ describe('end-users compat: users', () => {
   it('answers a bare number on /users/count', async () => {
     const caller = await signUp('counter@example.com');
 
-    await seedUpUser(strapi, { email: 'counted@example.com' });
+    await seedUpUser(ctx.server, { email: 'counted@example.com' });
     await grant(['count']);
 
     const res = await rq.get('/api/users/count', { headers: caller.headers });
@@ -178,25 +190,29 @@ describe('end-users compat: users', () => {
   it('filters and populates by role on /users when the role is granted Find on the role type', async () => {
     const caller = await signUp('granted@example.com');
 
-    await seedUpUser(strapi, { email: 'plain@example.com', username: 'plain' });
+    await seedUpUser(ctx.server, { email: 'plain@example.com', username: 'plain' });
     await grant(['find'], [unconditioned(`${ROLE_UID}.find`, ROLE_UID)]);
 
     const populated = await rq.get('/api/users?populate=role', { headers: caller.headers });
 
     expect(populated.status).toBe(200);
-    expect(populated.body.find((user) => user.documentId === caller.documentId).role).toMatchObject(
-      {
-        name: 'Authenticated',
-        type: 'authenticated',
-      }
-    );
+    expect(
+      populated.body.find(
+        (user: { email: string; documentId: string }) => user.documentId === caller.documentId
+      ).role
+    ).toMatchObject({
+      name: 'Authenticated',
+      type: 'authenticated',
+    });
 
     const filtered = await rq.get('/api/users?filters[role][type]=authenticated', {
       headers: caller.headers,
     });
 
     expect(filtered.status).toBe(200);
-    expect(filtered.body.map((user) => user.documentId)).toContain(caller.documentId);
+    expect(
+      filtered.body.map((user: { email: string; documentId: string }) => user.documentId)
+    ).toContain(caller.documentId);
 
     const none = await rq.get('/api/users?filters[role][type]=public', { headers: caller.headers });
 
@@ -244,7 +260,7 @@ describe('end-users compat: users', () => {
 
     expect(read.body.company).toBe('Acme');
 
-    const profile = await strapi.db.query(PROFILE_UID).findOne({
+    const profile = await queryDb<{ company: string }>(ctx.server, PROFILE_UID, 'findOne', {
       where: { user: { documentId: caller.documentId } },
     });
 
@@ -303,7 +319,6 @@ describe('end-users compat: users', () => {
     await grant(['update']);
 
     for (const field of ['role', 'confirmed', 'blocked', 'provider']) {
-      // eslint-disable-next-line no-await-in-loop
       const res = await rq.put(`/api/users/${caller.documentId}`, {
         headers: caller.headers,
         body: { [field]: field === 'provider' ? 'github' : 1 },
@@ -357,7 +372,7 @@ describe('end-users compat: users', () => {
   it('counts the users that match the filters, under the count rules', async () => {
     const caller = await signUp('countfilter@example.com');
 
-    await seedUpUser(strapi, { email: 'findme@example.com', username: 'findme' });
+    await seedUpUser(ctx.server, { email: 'findme@example.com', username: 'findme' });
     await grant(['count']);
 
     const res = await rq.get('/api/users/count?filters[username][$eq]=findme', {
@@ -371,7 +386,7 @@ describe('end-users compat: users', () => {
   it('refuses to count by a field the caller cannot read through find', async () => {
     const caller = await signUp('oracle@example.com');
 
-    await seedUpUser(strapi, { email: 'secret@example.com' });
+    await seedUpUser(ctx.server, { email: 'secret@example.com' });
     await grant(['count'], [unconditioned(`${USER_UID}.find`, USER_UID, { fields: ['username'] })]);
 
     const byEmail = await rq.get('/api/users/count?filters[email][$eq]=secret@example.com', {
@@ -401,7 +416,7 @@ describe('end-users compat: users', () => {
 
   it('a relation from an app type to the user resolves', async () => {
     const caller = await signUp('related@example.com');
-    const note = await strapi.documents(NOTE_UID).create({
+    const note = await documents<{ documentId: string }>(ctx.server, NOTE_UID, 'create', {
       data: { title: 'owned', owner: { connect: [{ documentId: caller.documentId }] } },
     });
 
@@ -424,14 +439,14 @@ describe('end-users compat: users', () => {
 
   it('derives confirmed, blocked and provider from the stored fields', async () => {
     const caller = await signUp('deriver@example.com');
-    const unconfirmed = await seedUpUser(strapi, {
+    const unconfirmed = await seedUpUser(ctx.server, {
       email: 'unconfirmed@example.com',
       confirmed: false,
     });
-    const banned = await seedUpUser(strapi, { email: 'banned@example.com', blocked: true });
-    const social = await seedUpUser(strapi, { email: 'social@example.com', credential: false });
+    const banned = await seedUpUser(ctx.server, { email: 'banned@example.com', blocked: true });
+    const social = await seedUpUser(ctx.server, { email: 'social@example.com', credential: false });
 
-    await strapi.db.query('plugin::end-users.account').create({
+    await queryDb(ctx.server, 'plugin::end-users.account', 'create', {
       data: {
         userId: social.documentId,
         providerId: 'github',
@@ -441,7 +456,8 @@ describe('end-users compat: users', () => {
     await grant(['find']);
 
     const res = await rq.get('/api/users', { headers: caller.headers });
-    const byEmail = (email: string) => res.body.find((user) => user.email === email);
+    const byEmail = (email: string) =>
+      res.body.find((user: { email: string; documentId: string }) => user.email === email);
 
     expect(byEmail(unconfirmed.email)).toMatchObject({ confirmed: false, blocked: false });
     expect(byEmail(banned.email)).toMatchObject({ confirmed: true, blocked: true });
@@ -451,16 +467,20 @@ describe('end-users compat: users', () => {
 
   it('derives provider from the carried column for a user without an account', async () => {
     const caller = await signUp('carrier@example.com');
-    const migrated = await seedUpUser(strapi, { email: 'migrated@example.com', credential: false });
+    const migrated = await seedUpUser(ctx.server, {
+      email: 'migrated@example.com',
+      credential: false,
+    });
 
-    await strapi.db.query('plugin::end-users.user').update({
+    await queryDb(ctx.server, USER_UID, 'update', {
       where: { documentId: migrated.documentId },
       data: { provider: 'google' },
     });
     await grant(['find']);
 
     const res = await rq.get('/api/users', { headers: caller.headers });
-    const byEmail = (email: string) => res.body.find((user) => user.email === email);
+    const byEmail = (email: string) =>
+      res.body.find((user: { email: string; documentId: string }) => user.email === email);
 
     expect(byEmail(migrated.email)).toMatchObject({ provider: 'google' });
     expect(byEmail('carrier@example.com')).toMatchObject({ provider: 'local' });
@@ -470,7 +490,6 @@ describe('end-users compat: users', () => {
     const caller = await signUp('absent@example.com');
 
     for (const path of ['/api/users-permissions/roles', '/api/users-permissions/permissions']) {
-      // eslint-disable-next-line no-await-in-loop
       const res = await rq.get(path, { headers: caller.headers });
 
       expect(res.status).toBe(404);

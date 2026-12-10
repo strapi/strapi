@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createAuthRequest } from 'api-tests/request';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
+import { createAdminClient, SUPER_ADMIN, type Client, type TestApp } from '../../../helpers';
 import { row } from '../utils/permissions';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
 
 const USER_UID = 'plugin::end-users.user';
 
@@ -31,66 +33,46 @@ const builderFile = (slug: string, displayName: string) => ({
 
 /**
  * Changing and deleting a builder condition, over HTTP. A write ends in a restart, which the
- * harness stands in for, so the service goes on refusing writes after the first one: each case
- * that needs a write that goes through starts its own instance.
+ * server script stands in for, so the service goes on refusing writes after the first one: each
+ * case that needs a write that goes through starts its own app.
  */
 describe('end-users: admin API, builder conditions', () => {
-  const conditionsDir = path.join(
-    path.dirname(process.env.ENV_PATH as string),
-    'src',
-    'end-users',
-    'conditions'
-  );
-  const fileOf = (slug: string) => path.join(conditionsDir, `${slug}.json`);
+  let ctx: TestApp;
+  let rqAdmin: Client;
+
+  const conditionsDir = () => path.join(ctx.app.dir, 'src', 'end-users', 'conditions');
+  const fileOf = (slug: string) => path.join(conditionsDir(), `${slug}.json`);
   const readFile = (slug: string) => JSON.parse(fs.readFileSync(fileOf(slug), 'utf8'));
 
-  let strapi;
-  let rqAdmin;
-  let reloadSpy: jest.SpyInstance;
+  /** An app whose registry holds `used`, which a role uses, and `spare`, which none does */
+  const start = async (name: string) => {
+    ctx = await setupEndUsersApp({
+      name,
+      scaffold(app) {
+        // The conditions are read at boot: their files are in place before it
+        const dir = path.join(app.dir, 'src', 'end-users', 'conditions');
 
-  /** An instance whose registry holds `used`, which a role uses, and `spare`, which none does */
-  const start = async () => {
-    fs.mkdirSync(conditionsDir, { recursive: true });
-    fs.writeFileSync(fileOf('used'), JSON.stringify(builderFile('used', 'Used')));
-    fs.writeFileSync(fileOf('spare'), JSON.stringify(builderFile('spare', 'Spare')));
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'used.json'), JSON.stringify(builderFile('used', 'Used')));
+        fs.writeFileSync(
+          path.join(dir, 'spare.json'),
+          JSON.stringify(builderFile('spare', 'Spare'))
+        );
+        scaffoldServerScript(app, path.join(__dirname, 'server/conditions.js'));
+      },
+    });
 
-    strapi = await createEndUsersInstance();
+    await runInServer(ctx.server, 'conditions', 'createRole', {
+      name: 'Uses a condition',
+      permissions: [row('plugin::end-users.user.find', null, {}, [{ name: 'api::used' }])],
+    });
 
-    await strapi
-      .plugin('end-users')
-      .service('role')
-      .create({
-        name: 'Uses a condition',
-        permissions: [row('plugin::end-users.user.find', null, {}, [{ name: 'api::used' }])],
-      });
-
-    // A write asks the server to restart, which the harness must not do
-    reloadSpy = jest.spyOn(strapi, 'reload', 'get').mockReturnValue(
-      Object.assign(jest.fn(), {
-        isWatching: true,
-        isReloading: false,
-        resumeWatching: jest.fn(),
-      }) as never
-    );
-    rqAdmin = await createAuthRequest({ strapi });
-  };
-
-  const stop = async () => {
-    reloadSpy?.mockRestore();
-
-    // The database outlives the instance, and the next one makes the same role
-    await strapi?.db
-      .query('plugin::end-users.permission')
-      .deleteMany({ where: { role: { type: 'custom' } } });
-    await strapi?.db.query('plugin::end-users.role').deleteMany({ where: { type: 'custom' } });
-    await strapi?.destroy();
-    strapi = undefined;
-    fs.rmSync(conditionsDir, { recursive: true, force: true });
+    rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
   };
 
   describe('a change, and a second write while the restart is waited for', () => {
-    beforeAll(start);
-    afterAll(stop);
+    beforeAll(() => start('end-users-admin-conditions-change'));
+    afterAll(stopAllServers);
 
     it('refuses to delete a condition a role uses, and leaves its file', async () => {
       const res = await rqAdmin.delete('/end-users/conditions/used');
@@ -127,8 +109,8 @@ describe('end-users: admin API, builder conditions', () => {
   });
 
   describe('a delete of a condition no role uses', () => {
-    beforeAll(start);
-    afterAll(stop);
+    beforeAll(() => start('end-users-admin-conditions-delete'));
+    afterAll(stopAllServers);
 
     it('answers 200 and removes the file', async () => {
       const res = await rqAdmin.delete('/end-users/conditions/spare');

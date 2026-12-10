@@ -1,10 +1,17 @@
-import { createAuthRequest } from 'api-tests/request';
-import { createUtils } from 'api-tests/utils';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
-import { resetDatabase } from '../utils/reset-database';
+import { createAdminClient, SUPER_ADMIN, type Client, type TestApp } from '../../../helpers';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
 
-const PASSWORD = 'Password123';
+const AUTHOR = {
+  email: 'end-users-migration-author@example.com',
+  password: ['Password', '123'].join(''),
+  firstname: 'End users',
+  lastname: 'Author',
+  roles: ['strapi-author'],
+};
 const MIGRATION = '/end-users/migration';
 const ITEM = 'api-token:all';
 
@@ -33,44 +40,27 @@ const report = () => ({
 });
 
 describe('end-users: admin migration API', () => {
-  let strapi;
-  let utils;
-  let rqAdmin;
-  let rqAuthor;
-  let authorId: number;
+  let ctx: TestApp;
+  let rqAdmin: Client;
+  let rqAuthor: Client;
 
-  const store = () => strapi.store({ type: 'plugin', name: 'end-users' });
+  const setStore = (key: string, value: unknown) =>
+    runInServer(ctx.server, 'migration-store', 'set', { key, value });
 
   beforeAll(async () => {
-    strapi = await createEndUsersInstance();
-    utils = createUtils(strapi);
-
-    rqAdmin = await createAuthRequest({ strapi });
-
-    const [authorRole] = await utils.getRole({ code: 'strapi-author' });
-    const author = await utils.createUser({
-      email: 'end-users-migration-author@example.com',
-      firstname: 'End users',
-      lastname: 'Author',
-      password: PASSWORD,
-      isActive: true,
-      roles: [authorRole.id],
+    ctx = await setupEndUsersApp({
+      name: 'end-users-admin-migration',
+      seed: { adminUsers: [SUPER_ADMIN, AUTHOR] },
+      scaffold(app) {
+        scaffoldServerScript(app, path.join(__dirname, 'server/migration-store.js'));
+      },
     });
 
-    authorId = author.id;
-    rqAuthor = await createAuthRequest({
-      strapi,
-      userInfo: { email: 'end-users-migration-author@example.com', password: PASSWORD },
-    });
+    rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
+    rqAuthor = await createAdminClient(ctx.server, AUTHOR);
   });
 
-  afterAll(async () => {
-    await store().delete({ key: 'migration' });
-    await store().delete({ key: 'migration-report' });
-    await utils.deleteUsersById([authorId]);
-    await strapi.destroy();
-    await resetDatabase();
-  });
+  afterAll(stopAllServers);
 
   it('answers the empty status with no record', async () => {
     const res = await rqAdmin.get(MIGRATION);
@@ -86,11 +76,12 @@ describe('end-users: admin migration API', () => {
   });
 
   it('returns the record, the report, the unresolved count and the hits to an admin with settings read', async () => {
-    await store().set({
-      key: 'migration',
-      value: { status: 'completed', cutoverAt: '2026-11-01T00:00:00.000Z', attempt: 1 },
+    await setStore('migration', {
+      status: 'completed',
+      cutoverAt: '2026-11-01T00:00:00.000Z',
+      attempt: 1,
     });
-    await store().set({ key: 'migration-report', value: report() });
+    await setStore('migration-report', report());
 
     const res = await rqAdmin.get(MIGRATION);
 

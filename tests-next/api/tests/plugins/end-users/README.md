@@ -77,6 +77,10 @@ Decisions:
 ## The suites
 
 Pilot, migrated: `admin/settings`, `migration/seed`, and `tests/core/email/template-table`.
+Batch 1, migrated: `admin/migration`, `admin/user-security`, `admin/conditions`,
+`content-api/banned-otp-reset`, `content-api/reset-race`, `graphql/permissions`, `compat/users`,
+`compat/legacy-tokens`, `graphql/email-templates` and `core/email/templates`. Their rows are gone
+from the table below.
 
 - `migration/seed`: the first test is moved as is. The second checked that the old harness put
   the shared app's files back; with one app per file there is nothing to put back, so it now
@@ -85,42 +89,38 @@ Pilot, migrated: `admin/settings`, `migration/seed`, and `tests/core/email/templ
 
 The rest, by what they need (instances = boots in the old file):
 
-| Suite                          | Lines | Instances | Needs                                                                                  | Class                |
-| ------------------------------ | ----: | --------: | -------------------------------------------------------------------------------------- | -------------------- |
-| `admin/migration`              |   133 |         1 | Admin client only                                                                      | straightforward      |
-| `admin/user-security`          |   408 |         1 | Emails, `totp`                                                                         | straightforward      |
-| `admin/roles`                  |   974 |         1 | Builder types, profile, `jest.spyOn(strapi.reload)`                                    | server script        |
-| `admin/conditions`             |   141 |         1 | Condition files before boot, `jest.spyOn(strapi.reload)`                               | server script        |
-| `acceptance/condition-matrix`  |   868 |         1 | Fixture types, condition files before boot, bootstrap                                  | straightforward      |
-| `content-api/banned-otp-reset` |   201 |         1 | Emails                                                                                 | straightforward      |
-| `content-api/reset-race`       |    99 |         1 | Concurrent requests: passes on SQLite only says so much (see the suite README)         | straightforward      |
-| `content-api/policies`         |   238 |         2 | Project routes and policies (scaffold), a boot that must fail                          | per describe         |
-| `content-api/providers`        |   667 |         5 | Fake OIDC, provider package fixture, profile                                           | per describe         |
-| `content-api/auth`             |  2639 |         5 | Emails (39), register, profile, `NODE_ENV` (see below)                                 | per describe, split  |
-| `content-api/permissions`      |  3119 |         1 | Fixture types, `jest.fn`, `jest.spyOn(strapi.log.debug)`, 84 `strapi.*` calls          | server script, split |
-| `graphql/permissions`          |   414 |         1 | Fixture types, GraphQL dependency                                                      | straightforward      |
-| `compat/auth`                  |   900 |         2 | `eventHub.on` (server script subscriber), register, emails                             | per describe         |
-| `compat/connect`               |   312 |         2 | Fake OIDC, provider fixture; `jest.resetModules()` goes (each boot is a new process)   | per describe         |
-| `compat/graphql`               |   505 |         3 | GraphQL dependency, emails                                                             | per describe         |
-| `compat/legacy-tokens`         |   255 |         1 | register hook                                                                          | server script        |
-| `compat/sessions`              |   417 |         2 | `mintOldRefreshToken` (server script), emails                                          | per describe         |
-| `compat/users`                 |   497 |         1 | Builder types, profile, bootstrap                                                      | straightforward      |
-| `migration/after-migration`    |   551 |         1 | U&P project, fake OIDC, emails                                                         | restart              |
-| `migration/check`              |   230 |         3 | U&P project, both plugins on (check mode)                                              | restart              |
-| `migration/self-relation`      |    86 |         2 | U&P project with `friends`                                                             | restart              |
-| `migration/stores`             |   303 |         1 | U&P project, `jest.spyOn(strapi.log.info)` (server script)                             | restart              |
-| `migration/provider-link`      |   559 |         4 | U&P project, fake OIDC, fetch mock, raw database reads                                 | restart + db         |
-| `migration/migrate`            |   857 |        13 | U&P project, raw database reads (18), `forgetMigration`                                | restart + db         |
-| `migration/rollback`           |   411 |        10 | U&P project, raw database reads, migrate then roll back then U&P again                 | restart + db         |
-| `migration/rehearsal`          |   195 |         2 | 2,000 users inserted with knex, timed; sized by `END_USERS_REHEARSAL_USERS`            | restart + db         |
-| `core/email/templates`         |   250 |         1 | Plain app: templates registered in bootstrap, `jest.fn` send, `jest.spyOn(strapi.log)` | server script        |
-| `graphql/email-templates`      |    74 |         1 | Plain app with the GraphQL dependency                                                  | straightforward      |
+| Suite                         | Lines | Instances | Needs                                                                                | Class                |
+| ----------------------------- | ----: | --------: | ------------------------------------------------------------------------------------ | -------------------- |
+| `admin/roles`                 |   974 |         1 | Builder types, profile, `jest.spyOn(strapi.reload)`                                  | server script        |
+| `acceptance/condition-matrix` |   868 |         1 | Fixture types, condition files before boot, bootstrap                                | straightforward      |
+| `content-api/policies`        |   238 |         2 | Project routes and policies (scaffold), a boot that must fail                        | per describe         |
+| `content-api/providers`       |   667 |         5 | Fake OIDC, provider package fixture, profile                                         | per describe         |
+| `content-api/auth`            |  2639 |         5 | Emails (39), register, profile, `NODE_ENV` (see below)                               | per describe, split  |
+| `content-api/permissions`     |  3119 |         1 | Fixture types, `jest.fn`, `jest.spyOn(strapi.log.debug)`, 84 `strapi.*` calls        | server script, split |
+| `compat/auth`                 |   900 |         2 | `eventHub.on` (server script subscriber), register, emails                           | per describe         |
+| `compat/connect`              |   312 |         2 | Fake OIDC, provider fixture; `jest.resetModules()` goes (each boot is a new process) | per describe         |
+| `compat/graphql`              |   505 |         3 | GraphQL dependency, emails                                                           | per describe         |
+| `compat/sessions`             |   417 |         2 | `mintOldRefreshToken` (server script), emails                                        | per describe         |
+| `migration/after-migration`   |   551 |         1 | U&P project, fake OIDC, emails                                                       | restart              |
+| `migration/check`             |   230 |         3 | U&P project, both plugins on (check mode)                                            | restart              |
+| `migration/self-relation`     |    86 |         2 | U&P project with `friends`                                                           | restart              |
+| `migration/stores`            |   303 |         1 | U&P project, `jest.spyOn(strapi.log.info)` (server script)                           | restart              |
+| `migration/provider-link`     |   559 |         4 | U&P project, fake OIDC, fetch mock, raw database reads                               | restart + db         |
+| `migration/migrate`           |   857 |        13 | U&P project, raw database reads (18), `forgetMigration`                              | restart + db         |
+| `migration/rollback`          |   411 |        10 | U&P project, raw database reads, migrate then roll back then U&P again               | restart + db         |
+| `migration/rehearsal`         |   195 |         2 | 2,000 users inserted with knex, timed; sized by `END_USERS_REHEARSAL_USERS`          | restart + db         |
 
-Counts: 8 straightforward, 5 need a server script (spies, hooks), 7 boot once per `describe`
-(two of them long enough to split), 8 build on the Users & Permissions project and restart (4 of
-them also read the database directly). No suite is without an equivalent, but three need care:
+No suite is without an equivalent, but three need care:
 
+- **Helpers batch 1 added** (`utils/`): `permissions.ts` (rows, `ENGINE_UIDS`, the default
+  Authenticated grants, copied from the plugin), `end-users-fixtures.ts` with its server script
+  (`setRolePermissions`, `resetRoles`, `seedUpUser`, `visibleFields`, `createSignedInUser`,
+  `emptyTables`), `fixtures.ts` (`scaffoldFixtureTypes`: note, folder, article, tag, organization,
+  `shared.seo`), and `totp.ts`. Roles an admin test needs are made with `seed(server, plan)` after
+  boot.
 - **`NODE_ENV`.** The old instances ran under `NODE_ENV=test`; these servers run `development`.
+  Found in batch 1: Better Auth answers 403 to a sign-in or reset without an `Origin` header here,
+  so the requests that stand for a front end send `TEST_ORIGIN` (it was never sent before).
   Better Auth skips its origin and CSRF checks under `test`, and `content-api/auth` asserts
   `NODE_ENV === 'test'` to explain a check. Those tests have to be read again: the checks are now
   on, which is closer to production, and the assertion about the environment goes.
@@ -146,12 +146,24 @@ them also read the database directly). No suite is without an equivalent, but th
 
 Local, SQLite, one file at a time (the old suite runs files one after the other in one process):
 
-| Suite                       | `tests/api` | here |
-| --------------------------- | ----------: | ---: |
-| `admin/settings`            |      11.4 s | 15 s |
-| `migration/seed`            |      20.4 s | 32 s |
-| `core/email/template-table` |      10.2 s | 14 s |
+| Suite                          | `tests/api` | here |
+| ------------------------------ | ----------: | ---: |
+| `admin/settings`               |      11.4 s | 15 s |
+| `migration/seed`               |      20.4 s | 32 s |
+| `core/email/template-table`    |      10.2 s | 14 s |
+| `admin/migration`              |      14.6 s | 16 s |
+| `admin/user-security`          |      21.1 s | 24 s |
+| `admin/conditions`             |       5.1 s | 31 s |
+| `content-api/banned-otp-reset` |       6.7 s | 18 s |
+| `content-api/reset-race`       |      10.8 s | 21 s |
+| `graphql/permissions`          |       9.4 s | 21 s |
+| `compat/users`                 |      17.0 s | 33 s |
+| `compat/legacy-tokens`         |      10.4 s | 21 s |
+| `graphql/email-templates`      |      10.9 s | 15 s |
+| `core/email/templates`         |       4.4 s | 15 s |
 
 Each file here generates its own app and boots in its own process, which costs a few seconds per
 file, and the seed file boots three times (seed, Users & Permissions, end-users). The files run in
-parallel, so the three together took 40 s against 42 s.
+parallel, so the three together took 40 s against 42 s. Batch 1 (the ten suites above plus the
+pilots, 14 files, 120 tests) took 48 s together here; the old runtimes were measured one file at a
+time while another test run shared the machine.
