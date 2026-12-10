@@ -620,7 +620,13 @@ const providerModule = {
        * — and if the key changed, we delete the old object afterwards so we
        * never leave the bucket in a state where the asset is missing.
        */
-      async replaceStream(newFile: File, oldFile: File, customParams = {}) {
+      async replaceStream(
+        newFile: File,
+        oldFile: File,
+        options: Partial<PutObjectCommandInput> | null = {}
+      ) {
+        // A `null` options argument counts as no options.
+        const customParams = options ?? {};
         const newKey = getFileKey(newFile);
         const oldKey = getFileKey(oldFile);
 
@@ -638,7 +644,13 @@ const providerModule = {
         }
       },
 
-      async replace(newFile: File, oldFile: File, customParams = {}) {
+      async replace(
+        newFile: File,
+        oldFile: File,
+        options: Partial<PutObjectCommandInput> | null = {}
+      ) {
+        // A `null` options argument counts as no options.
+        const customParams = options ?? {};
         const newKey = getFileKey(newFile);
         const oldKey = getFileKey(oldFile);
 

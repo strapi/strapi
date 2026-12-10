@@ -93,34 +93,46 @@ const isHealthy = async (url: string) => {
   }
 };
 
-/** The develop worker can outlive the group leader for a moment. */
-const waitForPortFree = async (port: number) => {
-  for (let i = 0; i < 100 && !(await isPortFree(port)); i += 1) {
-    await sleep(50);
-  }
-};
-
 const hasExited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
-const exited = (child: ChildProcess) =>
-  new Promise<void>((resolve) => {
-    if (hasExited(child)) {
-      resolve();
-    } else {
-      child.once('exit', () => resolve());
-    }
-  });
-
-/** Signal the whole process group: `strapi develop` runs a primary and a worker process. */
-const signalGroup = (child: ChildProcess, signal: NodeJS.Signals) => {
+/**
+ * Signal the whole process group: `strapi develop` runs a primary and a worker process. Signal 0
+ * only checks that a process of the group is left.
+ */
+const signalGroup = (child: ChildProcess, signal: NodeJS.Signals | 0) => {
   if (child.pid === undefined) {
-    return;
+    return false;
   }
   try {
     process.kill(-child.pid, signal);
+    return true;
   } catch {
     // already gone
+    return false;
   }
+};
+
+const waitForGroupExit = async (child: ChildProcess, timeout: number) => {
+  const deadline = Date.now() + timeout;
+  while (signalGroup(child, 0)) {
+    if (Date.now() > deadline) {
+      return false;
+    }
+    await sleep(10);
+  }
+  return true;
+};
+
+/**
+ * The leader exits with the develop primary, which also holds the port, before the worker is done
+ * shutting Strapi down in the app directory: check the group, not the leader.
+ */
+const stopGroup = async (child: ChildProcess) => {
+  if (signalGroup(child, 'SIGINT') && !(await waitForGroupExit(child, 10_000))) {
+    signalGroup(child, 'SIGKILL');
+    await waitForGroupExit(child, 5_000);
+  }
+  liveServers.delete(child);
 };
 
 /**
@@ -128,10 +140,10 @@ const signalGroup = (child: ChildProcess, signal: NodeJS.Signals) => {
  * detached, so a Ctrl-C in the terminal doesn't reach them: they are killed when the runner
  * process exits or is interrupted, even if a test or hook timed out before it could stop them.
  */
-const liveServers = new Map<ChildProcess, number>();
+const liveServers = new Set<ChildProcess>();
 
 const killAllServers = () => {
-  for (const child of liveServers.keys()) {
+  for (const child of liveServers) {
     signalGroup(child, 'SIGKILL');
   }
   liveServers.clear();
@@ -158,15 +170,7 @@ const installCleanup = () => {
 
 /** Stop every server this runner started. Use it in a final hook, after a possible timeout. */
 export const stopAllServers = async () => {
-  await Promise.all(
-    [...liveServers].map(async ([child, port]) => {
-      signalGroup(child, 'SIGINT');
-      const timer = setTimeout(() => signalGroup(child, 'SIGKILL'), 10_000);
-      await exited(child);
-      clearTimeout(timer);
-      await waitForPortFree(port);
-    })
-  );
+  await Promise.all([...liveServers].map(stopGroup));
 };
 
 /**
@@ -221,18 +225,6 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     output = (output + text).slice(-MAX_LOG_LENGTH);
   };
 
-  const stopProcess = async (child: ChildProcess) => {
-    if (child.pid === undefined || hasExited(child)) {
-      return;
-    }
-    signalGroup(child, 'SIGINT');
-    const timer = setTimeout(() => signalGroup(child, 'SIGKILL'), 10_000);
-    await exited(child);
-    clearTimeout(timer);
-
-    await waitForPortFree(port);
-  };
-
   /** Spawn the server and wait until it is ready, or fail with the cause and its output. */
   const launch = async (server: Server) => {
     // serve.cjs leads the group and kills it when this runner goes away (see the file).
@@ -256,9 +248,13 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
       spawnError = error;
     });
     if (child.pid !== undefined) {
-      liveServers.set(child, port);
+      liveServers.add(child);
     }
-    child.once('exit', () => liveServers.delete(child));
+    child.once('exit', () => {
+      if (!signalGroup(child, 0)) {
+        liveServers.delete(child);
+      }
+    });
 
     // The runner must be able to exit while the server runs (for example after a hook timeout):
     // the exit handler above, or serve.cjs on disconnect, kills the group then.
@@ -282,7 +278,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
         throw new Error(`Strapi (${app.name}) exited before it was ready:\n${output.slice(-4000)}`);
       }
       if (Date.now() - start > timeout) {
-        await stopProcess(child);
+        await stopGroup(child);
         throw new Error(
           `Strapi (${app.name}) was not ready after ${timeout} ms:\n${output.slice(-4000)}`
         );
@@ -295,7 +291,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
       try {
         assertEdition(await getInstanceFeatures(server), edition);
       } catch (error) {
-        await stopProcess(child);
+        await stopGroup(child);
         // Strapi says why it switched to CE early in the boot: the output tail can miss it.
         const reasons = output.split('\n').filter((line) => line.includes('Switching to CE.'));
         throw new Error([(error as Error).message, ...reasons, output.slice(-4000)].join('\n'), {
@@ -322,7 +318,7 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     logMark: () => printed,
     async stop() {
       if (current) {
-        await stopProcess(current);
+        await stopGroup(current);
       }
     },
     async restart({ beforeStart } = {}) {

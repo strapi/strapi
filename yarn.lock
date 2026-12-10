@@ -10993,12 +10993,18 @@ __metadata:
     "@strapi/tests-shared": "workspace:*"
     "@strapi/types": "workspace:*"
     "@strapi/utils": "workspace:*"
+    "@types/bcryptjs": "npm:2.4.3"
+    "@types/jsonwebtoken": "npm:9.0.3"
     "@types/node": "npm:22.20.0"
+    "@types/ws": "npm:^8.18.1"
     ajv: "npm:8.20.0"
     ajv-formats: "npm:3.0.1"
+    bcryptjs: "npm:2.4.3"
     eslint-config-custom: "workspace:*"
+    jsonwebtoken: "npm:9.0.3"
     tsconfig: "workspace:*"
     vitest: "catalog:"
+    ws: "npm:8.23.0"
   languageName: unknown
   linkType: soft
 

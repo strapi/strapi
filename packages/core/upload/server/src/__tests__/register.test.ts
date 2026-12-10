@@ -13,6 +13,7 @@ jest.mock('sharp', () => {
 
 /* eslint-disable import/first -- mock runs before `sharp` import */
 import sharp from 'sharp';
+import { errors } from '@strapi/utils';
 import { register } from '../register';
 import createProviderService from '../services/provider';
 import { getProviderName, isProviderFile } from '../utils/provider-name';
@@ -35,16 +36,20 @@ const exampleMiddlewaresConfig = [
   },
 ];
 
+let mockProviderInstance: Record<string, unknown> | undefined;
+
 jest.mock('@strapi/provider-upload-local', () => ({
   name: 'local',
   init() {
     global.strapi.config.set('middlewares', exampleMiddlewaresConfig);
 
-    return {
-      uploadStream: jest.fn(),
-      upload: jest.fn(),
-      delete: jest.fn(),
-    };
+    return (
+      mockProviderInstance ?? {
+        uploadStream: jest.fn(),
+        upload: jest.fn(),
+        delete: jest.fn(),
+      }
+    );
   },
 }));
 
@@ -69,18 +74,19 @@ jest.mock(
   { virtual: true }
 );
 
-const createStrapiMock = (uploadConfig: unknown): any => ({
-  dirs: { app: { root: process.cwd() }, static: { public: join(process.cwd(), 'public') } },
-  plugins: { upload: {} },
-  db: { migrations: { providers: { internal: { register: jest.fn() } } } },
-  server: { app: { on: jest.fn() }, routes: jest.fn() },
-  admin: { services: { permission: { actionProvider: { registerMany: jest.fn() } } } },
-  config: {
-    get: jest.fn().mockReturnValue(uploadConfig),
-    set: jest.fn(),
-  },
-  get: jest.fn().mockReturnValue({ add: jest.fn() }),
-});
+const mockStrapi = (uploadConfig: Record<string, unknown>, uploadPlugin: Record<string, unknown>) =>
+  ({
+    dirs: { app: { root: process.cwd() }, static: { public: join(process.cwd(), 'public') } },
+    plugins: { upload: uploadPlugin },
+    db: { migrations: { providers: { internal: { register: jest.fn() } } } },
+    server: { app: { on: jest.fn() }, routes: jest.fn() },
+    admin: { services: { permission: { actionProvider: { registerMany: jest.fn() } } } },
+    config: {
+      get: jest.fn().mockReturnValue(uploadConfig),
+      set: jest.fn(),
+    },
+    get: jest.fn().mockReturnValue({ add: jest.fn() }),
+  }) as any;
 
 describe('Upload plugin register', () => {
   describe('routes and provider middlewares', () => {
@@ -275,7 +281,7 @@ describe('Upload plugin register', () => {
   describe('provider methods', () => {
     test('a method the provider declares as undefined is not exposed as a function', async () => {
       const emitWarning = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
-      global.strapi = createStrapiMock({ provider: 'upload-only-with-undefined-stream' });
+      global.strapi = mockStrapi({ provider: 'upload-only-with-undefined-stream' }, {});
 
       await register({ strapi });
 
@@ -302,7 +308,7 @@ describe('Upload plugin register', () => {
   describe('provider name', () => {
     test('a configured name in another case resolves the package, and files store the module name', async () => {
       // Resolved as `@strapi/provider-upload-local`: register lowercases the configured name.
-      global.strapi = createStrapiMock({ provider: 'Local' });
+      global.strapi = mockStrapi({ provider: 'Local' }, {});
 
       await register({ strapi });
 
@@ -318,7 +324,7 @@ describe('Upload plugin register', () => {
     test('a module without a name keeps the configured name', async () => {
       // This module has no `uploadStream`, which register warns about.
       const emitWarning = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
-      global.strapi = createStrapiMock({ provider: 'upload-only-with-undefined-stream' });
+      global.strapi = mockStrapi({ provider: 'upload-only-with-undefined-stream' }, {});
 
       await register({ strapi });
 
@@ -326,6 +332,369 @@ describe('Upload plugin register', () => {
       expect(isProviderFile(strapi, { provider: 'upload-only-with-undefined-stream' })).toBe(true);
 
       emitWarning.mockRestore();
+    });
+  });
+
+  describe('provider wrapper', () => {
+    const file = { name: 'a.png' } as any;
+    const oldFile = { name: 'old.png' } as any;
+
+    const registerWithProvider = async (
+      instance: Record<string, unknown>,
+      actionOptions: Record<string, unknown> = {}
+    ) => {
+      mockProviderInstance = instance;
+      const uploadPlugin: Record<string, any> = {};
+      global.strapi = mockStrapi({ provider: 'local', actionOptions }, uploadPlugin);
+
+      await register({ strapi });
+
+      return uploadPlugin.provider;
+    };
+
+    afterEach(() => {
+      mockProviderInstance = undefined;
+    });
+
+    test.each(['upload', 'uploadStream', 'delete', 'checkFileSize', 'getSignedUrl'])(
+      '%s(file, options) defaults options to its actionOptions',
+      async (name) => {
+        const method = jest.fn().mockReturnValue('result');
+        const instance = { upload: jest.fn(), delete: jest.fn(), [name]: method };
+
+        const provider = await registerWithProvider(instance, {
+          [name]: { fromConfig: true },
+          other: { shouldNotBeUsed: true },
+        });
+
+        const result = provider[name](file);
+        expect(result).toBeInstanceOf(Promise);
+        await expect(result).resolves.toBe('result');
+        expect(method).toHaveBeenLastCalledWith(file, { fromConfig: true });
+        expect(method.mock.contexts[0]).toBe(instance);
+
+        await provider[name](file, { custom: true });
+        expect(method).toHaveBeenLastCalledWith(file, { custom: true });
+
+        await provider[name](file, { custom: true }, 'extra', 1);
+        expect(method).toHaveBeenLastCalledWith(file, { custom: true }, 'extra', 1);
+      }
+    );
+
+    test.each(['replace', 'replaceStream'])(
+      '%s(newFile, oldFile, options) defaults options to its actionOptions',
+      async (name) => {
+        const method = jest.fn().mockReturnValue('result');
+        const instance = { upload: jest.fn(), delete: jest.fn(), [name]: method };
+
+        const provider = await registerWithProvider(instance, { [name]: { fromConfig: true } });
+
+        const result = provider[name](file, oldFile);
+        expect(result).toBeInstanceOf(Promise);
+        await expect(result).resolves.toBe('result');
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, { fromConfig: true });
+        expect(method.mock.contexts[0]).toBe(instance);
+
+        await provider[name](file, oldFile, { custom: true });
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, { custom: true });
+
+        await provider[name](file, oldFile, { custom: true }, 'extra');
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, { custom: true }, 'extra');
+      }
+    );
+
+    test.each(['replace', 'replaceStream'])(
+      '%s gets undefined options without an actionOptions entry',
+      async (name) => {
+        const method = jest.fn();
+        const instance = { upload: jest.fn(), delete: jest.fn(), [name]: method };
+
+        const provider = await registerWithProvider(instance, { upload: { fromUpload: true } });
+
+        await provider[name](file, oldFile);
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, undefined);
+      }
+    );
+
+    test.each(['replace', 'replaceStream'])(
+      '%s treats a null actionOptions entry or argument as missing',
+      async (name) => {
+        const method = jest.fn();
+        const instance = { upload: jest.fn(), delete: jest.fn(), [name]: method };
+
+        const nullEntry = await registerWithProvider(instance, { [name]: null });
+        await nullEntry[name](file, oldFile);
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, undefined);
+
+        const withEntry = await registerWithProvider(instance, { [name]: { fromConfig: true } });
+        await withEntry[name](file, oldFile, null);
+        expect(method).toHaveBeenLastCalledWith(file, oldFile, { fromConfig: true });
+      }
+    );
+
+    test('isPrivate() is wrapped like the other methods', async () => {
+      const isPrivate = jest.fn().mockReturnValue(true);
+      const instance = { upload: jest.fn(), delete: jest.fn(), isPrivate };
+
+      const provider = await registerWithProvider(instance, { isPrivate: { fromConfig: true } });
+
+      const result = provider.isPrivate();
+      expect(result).toBeInstanceOf(Promise);
+      await expect(result).resolves.toBe(true);
+      expect(isPrivate).toHaveBeenCalledWith(undefined, { fromConfig: true });
+      expect(isPrivate.mock.contexts[0]).toBe(instance);
+    });
+
+    test('a sync throw from a wrapped method becomes a rejection', async () => {
+      const error = new Error('too large');
+      const provider = await registerWithProvider({
+        upload: jest.fn(),
+        delete: jest.fn(),
+        checkFileSize() {
+          throw error;
+        },
+      });
+
+      await expect(provider.checkFileSize(file, { sizeLimit: 1 })).rejects.toBe(error);
+    });
+
+    test.each([
+      ['delete', { upload: jest.fn() }, 'delete method'],
+      [
+        'upload and uploadStream',
+        { delete: jest.fn() },
+        "doesn't implement the uploadStream nor the upload method",
+      ],
+    ])('a provider without %s fails register', async (_name, instance, message) => {
+      await expect(registerWithProvider(instance)).rejects.toThrow(message);
+    });
+
+    test('reads contract methods from the prototype of a class-based provider', async () => {
+      const upload = jest.fn();
+      const del = jest.fn();
+      class ClassProvider {
+        upload(...args: unknown[]) {
+          return upload(this, ...args);
+        }
+
+        delete(...args: unknown[]) {
+          return del(this, ...args);
+        }
+
+        isPrivate() {
+          return true;
+        }
+      }
+      const instance = new ClassProvider();
+
+      const provider = await registerWithProvider(instance as any, {
+        upload: { fromUpload: true },
+        delete: { fromDelete: true },
+      });
+
+      await provider.upload(file);
+      expect(upload).toHaveBeenCalledWith(instance, file, { fromUpload: true });
+      await provider.delete(file);
+      expect(del).toHaveBeenCalledWith(instance, file, { fromDelete: true });
+      await expect(provider.isPrivate()).resolves.toBe(true);
+    });
+
+    test('a provider-specific member set to undefined is absent', async () => {
+      const provider = await registerWithProvider({
+        upload: jest.fn(),
+        delete: jest.fn(),
+        helper: undefined,
+      });
+
+      expect(provider).not.toHaveProperty('helper');
+    });
+
+    test('optional contract methods the provider does not implement stay undefined', async () => {
+      const provider = await registerWithProvider({ uploadStream: jest.fn(), delete: jest.fn() });
+
+      expect(provider.upload).toBeUndefined();
+      expect(provider.replace).toBeUndefined();
+      expect(provider.replaceStream).toBeUndefined();
+    });
+
+    test('wraps provider-specific methods like the contract methods', async () => {
+      const providerConfig = { bucket: 'b' };
+      const uploadIfMatch = jest.fn();
+      const getProviderConfig = jest.fn().mockReturnValue(providerConfig);
+      const instance = {
+        upload: jest.fn(),
+        delete: jest.fn(),
+        getProviderConfig,
+        uploadIfMatch,
+        version: 2,
+      };
+
+      const provider = await registerWithProvider(instance, {
+        uploadIfMatch: { fromConfig: true },
+      });
+
+      const result = provider.getProviderConfig();
+      expect(result).toBeInstanceOf(Promise);
+      await expect(result).resolves.toBe(providerConfig);
+      expect(getProviderConfig.mock.contexts[0]).toBe(instance);
+      // Data members are not exposed, as functions only are wrapped.
+      expect(provider.version).toBeUndefined();
+
+      await provider.uploadIfMatch(file);
+      expect(uploadIfMatch).toHaveBeenLastCalledWith(file, { fromConfig: true });
+      expect(uploadIfMatch.mock.contexts[0]).toBe(instance);
+
+      // As aws-s3 `uploadIfMatch(file, etag, customParams)`: arguments after the second one are
+      // forwarded.
+      const customParams = { ACL: 'private' };
+      await provider.uploadIfMatch(file, 'etag', customParams);
+      expect(uploadIfMatch).toHaveBeenLastCalledWith(file, 'etag', customParams);
+    });
+
+    test("wraps the provider's own extend over the base one", async () => {
+      const extend = jest.fn();
+      const instance = { upload: jest.fn(), delete: jest.fn(), extend };
+
+      const provider = await registerWithProvider(instance, { extend: { fromConfig: true } });
+
+      await expect(provider.extend({ extra: true })).resolves.toBeUndefined();
+      expect(extend).toHaveBeenCalledWith({ extra: true }, { fromConfig: true });
+      expect(provider.extra).toBeUndefined();
+    });
+
+    test('calls the method the provider holds at call time, not the one it had at register', async () => {
+      const instance: Record<string, unknown> = {
+        upload: jest.fn(),
+        delete: jest.fn(),
+        replace: jest.fn(),
+        isPrivate: () => false,
+        helper: jest.fn(),
+      };
+      const provider = await registerWithProvider(instance, {
+        upload: { fromUpload: true },
+        replace: { fromReplace: true },
+      });
+
+      const late = {
+        upload: jest.fn(),
+        replace: jest.fn(),
+        isPrivate: jest.fn().mockReturnValue(true),
+        helper: jest.fn().mockReturnValue('late'),
+      };
+      Object.assign(instance, late);
+
+      await provider.upload(file);
+      expect(late.upload).toHaveBeenCalledWith(file, { fromUpload: true });
+      expect(late.upload.mock.contexts[0]).toBe(instance);
+      await provider.replace(file, oldFile);
+      expect(late.replace).toHaveBeenCalledWith(file, oldFile, { fromReplace: true });
+      await expect(provider.isPrivate()).resolves.toBe(true);
+      await expect(provider.helper(file)).resolves.toBe('late');
+      expect(late.helper).toHaveBeenCalledWith(file, undefined);
+      expect(late.helper.mock.contexts[0]).toBe(instance);
+    });
+
+    test('provider methods calling this.upload get the raw method, without actionOptions', async () => {
+      const upload = jest.fn();
+      const provider = await registerWithProvider(
+        {
+          upload,
+          delete: jest.fn(),
+          uploadTwice(this: { upload: (f: unknown) => unknown }, f: unknown) {
+            return this.upload(f);
+          },
+        },
+        { upload: { fromConfig: true } }
+      );
+
+      await provider.uploadTwice(file);
+
+      expect(upload).toHaveBeenCalledWith(file);
+    });
+
+    describe('base provider defaults', () => {
+      test('isPrivate returns false', async () => {
+        const provider = await registerWithProvider({ upload: jest.fn(), delete: jest.fn() });
+
+        expect(provider.isPrivate()).toBe(false);
+      });
+
+      test('getSignedUrl returns the file', async () => {
+        const provider = await registerWithProvider({ upload: jest.fn(), delete: jest.fn() });
+
+        expect(provider.getSignedUrl(file)).toBe(file);
+      });
+
+      test('checkFileSize throws only when the file exceeds sizeLimit', async () => {
+        const provider = await registerWithProvider({ upload: jest.fn(), delete: jest.fn() });
+        // file.size is in KB, sizeLimit in bytes
+        const bigFile = { name: 'big.png', size: 2 } as any;
+
+        expect(() => provider.checkFileSize(bigFile, { sizeLimit: 1000 })).toThrow(
+          errors.PayloadTooLargeError
+        );
+        expect(() => provider.checkFileSize(bigFile, { sizeLimit: 4000 })).not.toThrow();
+        expect(() => provider.checkFileSize(bigFile, { sizeLimit: 0 })).not.toThrow();
+      });
+
+      test('extend adds properties to the provider', async () => {
+        const provider = await registerWithProvider({ upload: jest.fn(), delete: jest.fn() });
+        const extra = jest.fn();
+
+        provider.extend({ extra });
+
+        expect(provider.extra).toBe(extra);
+      });
+
+      test('apply when the provider declares the method as undefined', async () => {
+        const provider = await registerWithProvider({
+          upload: jest.fn(),
+          delete: jest.fn(),
+          isPrivate: undefined,
+          checkFileSize: undefined,
+          getSignedUrl: undefined,
+        });
+        const bigFile = { name: 'big.png', size: 2 } as any;
+
+        expect(provider.isPrivate()).toBe(false);
+        expect(provider.getSignedUrl(file)).toBe(file);
+        expect(() => provider.checkFileSize(bigFile, { sizeLimit: 1000 })).toThrow(
+          errors.PayloadTooLargeError
+        );
+        expect(Object.keys(provider)).not.toContain('isPrivate');
+      });
+
+      test('apply when the provider declares the method as null or false', async () => {
+        const provider = await registerWithProvider({
+          upload: jest.fn(),
+          delete: jest.fn(),
+          isPrivate: false,
+          checkFileSize: null,
+          getSignedUrl: null,
+        });
+        const bigFile = { name: 'big.png', size: 2 } as any;
+
+        expect(provider.isPrivate()).toBe(false);
+        expect(provider.getSignedUrl(file)).toBe(file);
+        expect(() => provider.checkFileSize(bigFile, { sizeLimit: 1000 })).toThrow(
+          errors.PayloadTooLargeError
+        );
+        expect(Object.keys(provider)).not.toContain('isPrivate');
+      });
+
+      test('optional contract methods declared as null stay missing', async () => {
+        const provider = await registerWithProvider({
+          upload: jest.fn(),
+          uploadStream: null,
+          delete: jest.fn(),
+          replace: false,
+          replaceStream: null,
+        });
+
+        expect(provider.uploadStream).toBeUndefined();
+        expect(provider.replace).toBeUndefined();
+        expect(provider.replaceStream).toBeUndefined();
+      });
     });
   });
 });

@@ -1,3 +1,5 @@
+import { runScheduledRelease } from '@strapi/tests-shared';
+
 import { BASE_SEED, expect, test } from '../../fixtures';
 import {
   AddToReleaseDialog,
@@ -118,6 +120,38 @@ test.describe('Releases page', { tag: '@ee' }, () => {
     await expect(done).toContainText('Done');
     await expect(done).toContainText(/1\s+entry/);
     await expect(done).toContainText('Not scheduled');
+  });
+
+  test('a scheduled release that could not go out shows as failed', async ({
+    page,
+    storageStates,
+    seed,
+    server,
+  }) => {
+    const api = adminApi(page, storageStates);
+    const releases = new ReleasesPage(page);
+    // Entries that can't be published: nothing goes out when it runs. Only the scheduler's run
+    // records a failed run (a manual publish of a blocked release is refused before it runs), so
+    // the test plugin runs the release's scheduled job now instead of waiting for its date.
+    const scheduledAt = tomorrowAtUTC(12, 0);
+    const releaseId = await createReleaseOfMatches(api, seed, {
+      name: 'Away game',
+      releaseCondition: 'all_or_nothing',
+      matches: [READY_MATCH, ...NOT_READY_MATCHES],
+      schedule: { scheduledAt, timezone: BROWSER_TIMEZONE },
+    });
+    expect((await runScheduledRelease(server, releaseId)).outcome).toBe('failed');
+
+    await releases.goto();
+
+    const row = releases.row('Away game');
+    await expect(row).toContainText('Failed');
+    await expect(row).toContainText('All required');
+    await expect(row).toContainText(/3\s+entries/);
+    // The schedule column shows the release's date. The legacy test ran the release seconds after
+    // that date, and checked the time it ran: the same minute.
+    await expect(row).toContainText(formatScheduleTime(scheduledAt, BROWSER_TIMEZONE));
+    await expect(row).not.toContainText(/of\s+\d+\s+ready/);
   });
 
   test('a scheduled release shows its date and time in its own timezone', async ({

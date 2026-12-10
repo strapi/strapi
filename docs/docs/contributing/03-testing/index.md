@@ -49,7 +49,7 @@ Set `API_TEST_PROFILE` to a file path to get one JSON line per timed step (each 
 
 [CONTRIBUTING.md](https://github.com/strapi/strapi/blob/develop/CONTRIBUTING.md) describes how to generate the app for each database and how to run the suite for the Enterprise Edition with `STRAPI_LICENSE`.
 
-The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/database`, `core/review-workflows`, `core/content-releases`, `core/mcp`, `core/data-transfer`, `core/strapi`, `plugins/content-releases`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
+The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/admin`, `core/database`, `core/review-workflows`, `core/content-releases`, `core/mcp`, `core/data-transfer`, `core/strapi`, `core/content-manager`, `core/upload`, `plugins/content-releases`, `plugins/graphql`, `plugins/i18n`, `plugins/users-permissions`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
 
 ```bash
 yarn workspace @strapi/tests-api test                                   # SQLite, CE
