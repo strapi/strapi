@@ -1,6 +1,7 @@
 // The content API helpers (`this.sanitizeInput`, `this.validateInput`, `this.sanitizeQuery`,
 // `this.validateQuery`, `strapi.contentAPI.sanitize` and `validate`) on a route created with
-// `factories.createRoute`, after the route parsed the request, and on routes that are not parsed.
+// `factories.createRoute`, after the action read the parsed request, and on routes whose action
+// hands them raw values.
 import path from 'node:path';
 import fs from 'node:fs/promises';
 
@@ -10,9 +11,11 @@ import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests
 import { createContentAPIClient, setupApp, type Client, type TestApp } from '../../helpers';
 
 /**
- * - `parsed` is created with `createRoute`, and its action parses with `parseInput`;
- * - `unparsed` is created with `createRoute`, and its action never calls `parseInput`;
- * - `plain` declares the same `request` without `createRoute`.
+ * - `parsed` is created with `createRoute`, and its action reads the parsed request with
+ *   `parseInput`;
+ * - `unparsed` is created with `createRoute`, and its action never calls `parseInput`: the route
+ *   chain parses the request, and the action hands the helpers the raw values;
+ * - `plain` declares the same `request` without `createRoute`: nothing parses the request.
  *
  * `amount` and `urgent` (body) and `dryRun` (query) do not accept their own output. The app adds
  * the query param `search` and the input param `clientMutationId` at registration.
@@ -122,7 +125,7 @@ const files = {
         };
       },
 
-      // Hands the helpers the raw values: nothing parsed the request.
+      // Hands the helpers the raw values.
       async raw(ctx) {
         return {
           sanitizeInput: await attempt(() => this.sanitizeInput(ctx.request.body, ctx)),
@@ -247,10 +250,11 @@ describe.each([true, false])('with api.rest.strictParams: %s', (strictParams) =>
   });
 
   /**
-   * Not parsed: a created route whose action never calls `parseInput`, and a route that declares
-   * the same request without `createRoute`. The helpers check the declared keys, as on develop.
+   * The action hands the raw values: a created route whose action never calls `parseInput`, and a
+   * route that declares the same request without `createRoute`. The helpers check the declared
+   * keys, as on develop.
    */
-  describe.each(['unparsed', 'plain'])('on the %s route, which nothing parses', (name) => {
+  describe.each(['unparsed', 'plain'])('on the %s route, with raw values', (name) => {
     test('the helpers coerce valid declared values', async () => {
       const res = await post(
         `${mode} | ${name}: valid`,
@@ -264,26 +268,36 @@ describe.each([true, false])('with api.rest.strictParams: %s', (strictParams) =>
       expect(res.body.sanitizeQuery).toEqual({ value: { dryRun: false, ids: [1] } });
       expect(res.body.validateQuery).toEqual({ value: 'no error' });
     });
+  });
 
-    test('the helpers remove or reject invalid declared values', async () => {
-      const res = await post(`${mode} | ${name}: invalid`, `/probe-orders/${name}?dryRun=maybe`, {
-        title: 't',
-        amount: 'five',
-      });
-
-      expect(res.status).toBe(200);
-      expect(res.body.sanitizeInput).toEqual({ value: { title: 't' } });
-      expect(res.body.validateInput.error).toMatchObject({ details: { key: 'amount' } });
-      expect(res.body.sanitizeQuery).toEqual({ value: {} });
-
-      if (strictParams) {
-        expect(res.body.validateQuery.error).toMatchObject({
-          name: 'ValidationError',
-          details: { key: 'dryRun', source: 'query' },
-        });
-      } else {
-        expect(res.body.validateQuery).toEqual({ value: 'no error' });
-      }
+  test('the unparsed route answers 400 to invalid declared values before the action runs', async () => {
+    const res = await post(`${mode} | unparsed: invalid`, '/probe-orders/unparsed?dryRun=maybe', {
+      title: 't',
+      amount: 'five',
     });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.name).toBe('ValidationError');
+  });
+
+  test('on the plain route, the helpers remove or reject invalid declared values', async () => {
+    const res = await post(`${mode} | plain: invalid`, '/probe-orders/plain?dryRun=maybe', {
+      title: 't',
+      amount: 'five',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.sanitizeInput).toEqual({ value: { title: 't' } });
+    expect(res.body.validateInput.error).toMatchObject({ details: { key: 'amount' } });
+    expect(res.body.sanitizeQuery).toEqual({ value: {} });
+
+    if (strictParams) {
+      expect(res.body.validateQuery.error).toMatchObject({
+        name: 'ValidationError',
+        details: { key: 'dryRun', source: 'query' },
+      });
+    } else {
+      expect(res.body.validateQuery).toEqual({ value: 'no error' });
+    }
   });
 });

@@ -43,7 +43,8 @@ type ParsedRoute = RouteLike & { [PARSED_REQUEST]?: RouteRequestLike };
 
 /**
  * Records on the route of the current request (`ctx.state.route`) that the `request` schemas
- * parsed this request. A route created with `factories.createRoute` calls it after its parse.
+ * parsed this request. A route created with `factories.createRoute` calls it when its handler reads
+ * the parsed request (`ctx.input` or `route.parseInput(ctx)`).
  *
  * The content API sanitizers and validators then accept the keys of `request` and do not parse
  * them again. A second parse fails on a value that its schema already transformed, such as the
