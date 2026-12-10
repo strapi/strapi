@@ -4,6 +4,7 @@ description: 'How TOTP second-factor authentication works for the admin panel: e
 status: needs-review
 review_notes:
   - Corrected on 2026-10-16 against a code review of the branch, which found fifteen statements that no longer matched the code. The corrections are checked; the rest of the page has not been re-verified claim by claim, and needs a maintainer pass before the status is removed.
+  - 2026-12-10, feature gating rewritten for registration-time gating on the future flag (routes, policy, middleware, actions, lifecycles, persisted tables, audit events, CLI). The data model section still describes the content types; it changes when they move to internal models.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -31,15 +32,56 @@ export default {
 };
 ```
 
-Every MFA route returns **404 before body validation** when the feature is off, so a disabled
-deployment does not advertise the endpoints or leak validation messages. That is one registered
-policy, `admin::isMfaEnabled` (`server/src/policies/isMfaEnabled.ts`), carried by every MFA route
+The two switches work at different times.
+
+**The future flag gates registration.** `server/src/mfa/index.ts` follows the Content Manager's
+custom order (`content-manager/server/src/custom-order/index.ts`): its `register` and `bootstrap`
+return early when `strapi.features.future.isEnabled('unstableAdminMfa')` is false
+(`isMfaFlagOn`, `server/src/mfa/flag.ts`). With the flag off, the feature registers nothing:
+
+- no route: the `/mfa/*`, `/security-settings*` and `/login/mfa*` routes live in a separate `mfa`
+  router callback in `server/src/routes/index.ts`, which returns no route with the flag off. It is
+  a separate key rather than a callback on the `admin` router, because `server/src/index.ts`
+  deep-merges the EE routes into that one.
+- `/reset-password` is exactly the route on develop. It is built by the `reset-password` router
+  callback, which adds `admin::mfa-rate-limit` only with the flag on.
+- no `admin::isMfaEnabled` policy and no `admin::mfa-rate-limit` middleware (`register`).
+- no `security-settings.*` permission action, no `admin::user` lifecycle subscriber
+  (`server/src/mfa/model-hooks.ts`), no `strapi_admin_mfa` entry in the persisted tables, no daily
+  sweep and no boot reconcile (`bootstrap`).
+- no EE audit-log events (`registerMfaAuditEvents` in `ee/server/src/index.ts`).
+- no `core_store` write on an install that never turned the flag on (`syncFeatureState`, below).
+- the CLI commands refuse to run (see [CLI](#cli)).
+
+The services and controllers stay registered, as in custom order: nothing reaches a controller
+without a route. A service method that an ungated path reaches checks the flag before it queries
+a two-factor model; `claimRequestEvents`, called on every admin login, is one. The content types
+are still registered in every flag state; moving them to internal models registered with the flag
+is a separate change.
+
+The flag is read when the server starts. A test or script that turns it on through
+`strapi.config.set` must do so before the register phase (the API suites use the `register` hook
+of `createStrapiInstance`); setting it in a `bootstrap` hook is too late for the routes and the
+policy.
+
+**The kill switch gates requests.** With the flag on but `admin.auth.mfa.enabled: false`, the
+routes exist and answer **404 before body validation**, so a disabled deployment does not
+advertise the endpoints or leak validation messages. That is one registered policy,
+`admin::isMfaEnabled` (`server/src/policies/isMfaEnabled.ts`), carried by every MFA route
 including the three `/login/mfa*` ones and the security-settings pair. Being a policy is what puts
 it ahead of body validation: validating first would answer 400 for a malformed body and 404 for a
 well-formed one, and that difference is itself a feature-presence tell. It calls `isEnabled()` in
 `server/src/services/mfa.ts` on every request. The future flag is read each time, but
 `admin.auth.mfa` is read once and cached for the life of the process, so changing it needs a
-restart, like any other file-based configuration.
+restart, like any other file-based configuration. The `security-settings.*` actions also stay
+unregistered while the kill switch is off; the roles' grants of them are kept
+(`server/src/services/permission/dormant-actions.ts`).
+
+`syncFeatureState` records in `core_store` (`mfa-feature-state`) whether the feature was enabled at
+the last boot, so the boot that turns it back on can restart the grace clocks (see
+[Enforcement](./13-admin-mfa-enforcement.md)). With the flag off it writes only when the stored
+marker says `enabled: true`, to record the switch-off. An install that never turned the flag on
+gets no write at all.
 
 Turning `admin.auth.mfa.enabled` off does **not** delete enrolment data. Nobody is challenged and
 nobody is locked out, and re-enabling restores the previous state. That is what makes it usable as
@@ -178,8 +220,9 @@ The routes that verify a password or a code also carry `admin::rateLimit`. On th
 ones the route config passes `keyGenerator: accountRateLimitKey` (`server/src/middlewares/mfa-rate-limit.ts`),
 so the limiter keys on the account and the route pattern: administrators behind one address do not
 share a bucket and a parameter in the path does not buy a fresh one. Without a session it keys on
-the email in the body, the path and the address, as on `/login`. `/reset-password` uses `admin::mfa-rate-limit`,
-the same limiter applied only while the feature is on, because that route exists without it.
+the email in the body, the path and the address, as on `/login`. With the flag on, `/reset-password`
+carries `admin::mfa-rate-limit`, the same limiter applied only while the kill switch leaves the
+feature on, because that route exists without it. With the flag off the route carries no limiter.
 
 ## Configuration
 
@@ -233,8 +276,8 @@ On `admin::user`:
 | `mfaGraceUntil`, `mfaLockedAt`                        | Enforcement stamps, see [Enforcement](./13-admin-mfa-enforcement.md) |
 | `mfaPasskeyChallenge`, `mfaPasskeyChallengeExpiresAt` | The one pending passkey registration ceremony                        |
 
-Bootstrap adds every `strapi_admin_mfa*` table to the persisted tables, whatever the state of the
-flag, the way it does for `strapi_audit_logs`. A rollback to a version without this feature then
+With the flag on, the feature's bootstrap adds every `strapi_admin_mfa*` table to the persisted
+tables, the way the admin bootstrap does for `strapi_audit_logs`. A rollback to a version without this feature then
 keeps the tables instead of dropping them at its first boot. Persisting works on whole tables only:
 the columns above and `mfaRequired` on `admin::role` are still dropped by such a rollback, so a later
 roll forward finds every user unenrolled and the role flags cleared.
@@ -247,7 +290,7 @@ code set, so nothing from an earlier enrolment survives into the new one. A repl
 authenticator keeps the passkeys and clears only the trusted devices.
 
 Expired challenge and trusted-device rows are swept at bootstrap and again daily at 03:30
-(`bootstrap` in `server/src/services/mfa.ts`, called from the admin bootstrap, through `strapi.cron.add`). The sweep is wrapped in a `try`/`catch` so
+(`bootstrap` in `server/src/services/mfa.ts`, called from the feature's bootstrap in `server/src/mfa/index.ts`, through `strapi.cron.add`). The sweep is wrapped in a `try`/`catch` so
 cleanup can never stop the admin booting. Nothing about the security of the flow depends on the
 sweep having run: expired rows are rejected, and deleted, on read. Both tables index `expires_at`,
 so the sweep does not read the whole table to find the expired set.
@@ -339,7 +382,7 @@ its own "Mark all as seen". Arriving there hides the notice without marking anyt
 
 The EE audit log records fourteen of these, plus `admin.auth.mfa_required` and
 `admin.security-settings.update`, on the standard shape. They are registered through
-`registerEvent` in `server/src/audit-logs/mfa.ts`. The actor is the session user when there is one
+`registerEvent` in `server/src/audit-logs/mfa.ts`, only with the future flag on. The actor is the session user when there is one
 and `unknown` when there is not, as on `/login/mfa`, and the account the event concerns is the
 `resource`. Attributing a sessionless row to the account holder would put a failed guess by an
 attacker on the victim's name. A settings save records only the fields that changed, as
@@ -359,6 +402,11 @@ trimmed and lowercased before the lookup, as admin emails are stored. With the f
 strapi admin:reset-user-mfa -e user@example.com   # clear their second factor (alias: admin:reset-mfa)
 strapi admin:unlock-user-mfa -e user@example.com  # lift an enforcement lock (alias: admin:unlock-mfa)
 ```
+
+Both commands are registered whatever the flag, because commander registers commands before the
+application configuration can be read. Right after loading the application, each exits with code
+1 and ``Two-factor authentication is not enabled (future flag `unstableAdminMfa`).`` when the flag is
+off, before it reads any model.
 
 `reset-user-mfa` and `unlock-user-mfa` are deliberately separate: a reset clears the factor but
 does **not** lift an enforcement lock, and an unlock restarts the grace period without touching the
@@ -402,7 +450,10 @@ Server:
 - Config validation: `packages/core/admin/server/src/config/mfa.ts`
 - Controllers: `packages/core/admin/server/src/controllers/mfa.ts`,
   `controllers/authentication.ts`
-- Routes: `packages/core/admin/server/src/routes/mfa.ts`, `routes/authentication.ts`
+- Registration behind the flag: `packages/core/admin/server/src/mfa/index.ts` (`flag.ts`,
+  `model-hooks.ts`)
+- Routes: `packages/core/admin/server/src/routes/mfa.ts`, `routes/login-mfa.ts`,
+  `routes/security-settings.ts`, `routes/reset-password.ts`, wired in `routes/index.ts`
 - Validation: `packages/core/admin/server/src/validation/authentication/mfa.ts`
 - Contracts: `packages/core/admin/shared/contracts/mfa.ts`
 - CLI: `packages/core/strapi/src/cli/commands/admin/{reset-user-mfa,unlock-user-mfa}.ts`, plus the 2FA column in
@@ -433,7 +484,8 @@ The two-factor specs skip themselves when it is not `true`. Running the e2e suit
 relying-party config leaves passkeys hidden; see [Passkeys](./15-admin-passkeys.md).
 
 The API test app is not generated from that template, so the flag is off there. Every
-`admin-mfa-*` API suite turns it on for its own instance in a `bootstrap` hook, except
-`admin-mfa-flag-off.test.api.ts`, which boots with `UNSTABLE_ADMIN_MFA=false`. Suites that do not
+`admin-mfa-*` API suite turns it on for its own instance in a `register` hook (a `bootstrap` hook
+runs after the routes are registered), except `admin-mfa-flag-off.test.api.ts`, which boots with
+`UNSTABLE_ADMIN_MFA=false` and checks that nothing of the feature is registered. Suites that do not
 touch MFA (such as `admin-permission`) therefore see the feature off, including the absence of the
 security-settings permissions.

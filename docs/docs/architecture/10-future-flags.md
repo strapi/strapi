@@ -45,6 +45,33 @@ To check a flag, use the API for your side of the code:
 
 Both return `true` only when the flag is set to `true`.
 
+## Gate a server feature at registration time
+
+A feature behind a future flag should leave an install with the flag off exactly as it was without
+the feature: no routes, policies, middlewares, permission actions, lifecycles, models or boot work.
+Gate where they are registered, not inside each handler:
+
+- Read the flag in the feature's own `register` and `bootstrap` and return early when it is off.
+  The Content Manager's custom order ([`custom-order/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/content-manager/server/src/custom-order/index.ts))
+  and admin two-factor authentication ([`mfa/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/server/src/mfa/index.ts))
+  follow this pattern. Content history ([`history/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/content-manager/server/src/history/index.ts))
+  does the same on an EE feature.
+- Routes: a router can be a callback that receives `{ strapi }` and is called when the routes are
+  registered ([`register-routes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/register-routes.ts)).
+  Return no route when the flag is off. In the admin, add a separate router key: the `admin` router
+  is deep-merged with the EE routes, and a callback there would break the merge.
+- Services and controllers can stay registered: nothing reaches a controller without a route. A
+  service method that an ungated path calls must check the flag before it touches the feature's
+  models.
+
+The routes are registered after the register phase and before the bootstrap phase. A test that
+turns a flag on with `strapi.config.set` must do it before register (the `register` option of the
+API tests' `createStrapiInstance`), not in a `bootstrap` hook.
+
+A CLI command is registered before the application configuration can be read, so it cannot be
+left out when the flag is off. Check the flag right after the application loads and exit with an
+error instead, as `admin:reset-user-mfa` does.
+
 ## Permanent flags are not future flags
 
 A flag at the top level of `features` (for example `useLegacyMediaLibrary`) is supported configuration, not an unstable preview. Read it with `strapi.features.isEnabled('flagName')` on the server and `window.strapi.featureFlags.isEnabled('flagName')` in the admin panel.
