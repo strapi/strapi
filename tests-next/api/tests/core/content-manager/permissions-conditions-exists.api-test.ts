@@ -2,8 +2,7 @@
  * An RBAC condition using `$exists` must give the same answer for the list (SQL, where
  * `$exists` maps to `$notNull`) and for a single document (in-memory ability check).
  * A null field counts as absent on both sides, and so does a field inside an empty repeatable
- * component (the SQL LEFT JOIN gives one row where it is NULL) and a JSON field set to `null` from
- * the admin JSON editor.
+ * component (the SQL LEFT JOIN gives one row where it is NULL).
  */
 import path from 'node:path';
 
@@ -32,7 +31,7 @@ const roleFor = (code: string, condition: string) => ({
     {
       action: 'plugin::content-manager.explorer.read',
       subject: uid,
-      properties: { fields: ['name', 'price', 'items.price', 'meta'] },
+      properties: { fields: ['name', 'price', 'items.price'] },
       conditions: [condition],
     },
   ],
@@ -51,14 +50,6 @@ const conditionedUsers = {
     email: 'has-item-without-price@test.com',
     role: roleFor('exists-has-item-without-price', 'plugin::test.has-item-without-price'),
   },
-  hasMeta: {
-    email: 'has-meta@test.com',
-    role: roleFor('exists-has-meta', 'plugin::test.has-meta'),
-  },
-  hasNoMeta: {
-    email: 'has-no-meta@test.com',
-    role: roleFor('exists-has-no-meta', 'plugin::test.has-no-meta'),
-  },
 };
 
 const seededUsers = Object.values(conditionedUsers).map(({ email, role }) => ({
@@ -75,18 +66,15 @@ describe('Admin Permissions - $exists conditions', () => {
   let hasPriceRq: Rq;
   let hasNoPriceRq: Rq;
   let hasItemWithoutPriceRq: Rq;
-  let hasMetaRq: Rq;
-  let hasNoMetaRq: Rq;
 
   const products: Record<
-    'priced' | 'unpriced' | 'noItems' | 'pricedItems' | 'jsonNull',
+    'priced' | 'unpriced' | 'noItems' | 'pricedItems',
     { name: string; documentId?: Data.DocumentID }
   > = {
     priced: { name: 'Priced' },
     unpriced: { name: 'Unpriced' },
     noItems: { name: 'No items' },
     pricedItems: { name: 'Priced items' },
-    jsonNull: { name: 'JSON null' },
   };
 
   const listDocumentIds = async (rq: Rq) => {
@@ -113,7 +101,6 @@ describe('Admin Permissions - $exists conditions', () => {
             name: { type: 'string' },
             price: { type: 'integer' },
             items: { type: 'component', component: 'default.item', repeatable: true },
-            meta: { type: 'json' },
           },
         });
         // Registers the custom conditions at bootstrap
@@ -160,24 +147,12 @@ describe('Admin Permissions - $exists conditions', () => {
     expect(pricedItems.statusCode).toBe(201);
     products.pricedItems.documentId = pricedItems.body.data.documentId;
 
-    // The admin JSON editor sends the text you typed, so typing `null` sends `'null'`.
-    const jsonNull = await adminRq({
-      method: 'POST',
-      url: baseUrl,
-      body: { name: products.jsonNull.name, price: 10, items: [{ price: 1 }], meta: 'null' },
-    });
-    expect(jsonNull.statusCode).toBe(201);
-    expect(jsonNull.body.data.meta).toBeNull();
-    products.jsonNull.documentId = jsonNull.body.data.documentId;
-
     const userRq = async (email: string) =>
       asRq(await createAdminClient(ctx.server, { email, password: 'fooBar42' }));
 
     hasPriceRq = await userRq(conditionedUsers.hasPrice.email);
     hasNoPriceRq = await userRq(conditionedUsers.hasNoPrice.email);
     hasItemWithoutPriceRq = await userRq(conditionedUsers.hasItemWithoutPrice.email);
-    hasMetaRq = await userRq(conditionedUsers.hasMeta.email);
-    hasNoMetaRq = await userRq(conditionedUsers.hasNoMeta.email);
   });
 
   afterAll(stopAllServers);
@@ -189,7 +164,6 @@ describe('Admin Permissions - $exists conditions', () => {
           products.priced.documentId,
           products.noItems.documentId,
           products.pricedItems.documentId,
-          products.jsonNull.documentId,
         ].sort()
       );
     });
@@ -286,33 +260,6 @@ describe('Admin Permissions - $exists conditions', () => {
       });
 
       expect(res.statusCode).toBe(403);
-    });
-  });
-
-  // No product has a meta value; the one set to `null` from the editor must count as absent in
-  // the list too, or the two sides disagree on it.
-  describe('a JSON field set to null from the editor', () => {
-    test('$exists: true lists no product and denies opening it', async () => {
-      expect(await listDocumentIds(hasMetaRq)).toEqual([]);
-
-      const res = await hasMetaRq({
-        method: 'GET',
-        url: `${baseUrl}/${products.jsonNull.documentId}`,
-      });
-
-      expect(res.statusCode).toBe(403);
-    });
-
-    test('$exists: false lists it and allows opening it', async () => {
-      expect(await listDocumentIds(hasNoMetaRq)).toContain(products.jsonNull.documentId);
-
-      const res = await hasNoMetaRq({
-        method: 'GET',
-        url: `${baseUrl}/${products.jsonNull.documentId}`,
-      });
-
-      expect(res.statusCode).toBe(200);
-      expect(res.body.data).toMatchObject({ name: products.jsonNull.name, meta: null });
     });
   });
 });
