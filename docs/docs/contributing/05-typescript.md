@@ -1712,7 +1712,12 @@ Application code that must keep compiling without strict types is a strict-off p
 
 `packages/core/types/tests/strict-off/*.ts` also pins the exported types with `Equal` assertions
 that `yarn workspace @strapi/types test:ts` compiles without strict mode: add one for each new type
-that `IsStrict` gates.
+that `IsStrict` gates. Compare with develop's type written out (the `Develop*` shapes of
+`helpers.ts`, or a literal type), not with the head's alias: a pin against `Core.Service` stays
+green when `Core.Service` itself changes. An exported `any` of develop needs no hand-written pin
+when the any check pins it (`node tests-next/types/strict-off-parity/any.cjs --list` prints the
+positions); pin the ones it does not reach, such as a lookup with a registered name or a generic
+type's instantiation.
 
 Each package that registers contracts checks them in two places:
 

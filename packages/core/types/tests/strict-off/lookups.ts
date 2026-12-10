@@ -1,11 +1,19 @@
 import type { Core, UID } from '../../src';
 import type { IsStrict } from '../../src/core/strictness';
-import type { Equal, Expect, SameValues } from './helpers';
+import type {
+  DevelopController,
+  DevelopMiddlewareFactory,
+  DevelopPolicy,
+  DevelopService,
+  Equal,
+  Expect,
+  SameValues,
+} from './helpers';
 
 declare const checks: [
   Expect<Equal<IsStrict, false>>,
-  Expect<Equal<Core.ServiceFor<'plugin::legacy.example'>, Core.Service>>,
-  Expect<Equal<Core.ControllerFor<'plugin::legacy.example'>, Core.Controller>>,
+  Expect<Equal<Core.ServiceFor<'plugin::legacy.example'>, DevelopService>>,
+  Expect<Equal<Core.ControllerFor<'plugin::legacy.example'>, DevelopController>>,
   Expect<SameValues<Core.PolicyReference, string | { name: string; config: unknown }>>,
   Expect<
     SameValues<
@@ -21,8 +29,8 @@ declare const checks: [
   Expect<SameValues<Core.ServiceLookupName, UID.Service>>,
   Expect<SameValues<Core.ControllerLookupName, UID.Controller>>,
   // Unregistered literal names keep the legacy types: only strict types close them to `never`.
-  Expect<Equal<Core.ServiceFor<'plugin::unregistered.example'>, Core.Service>>,
-  Expect<Equal<Core.ControllerFor<'plugin::unregistered.example'>, Core.Controller>>,
+  Expect<Equal<Core.ServiceFor<'plugin::unregistered.example'>, DevelopService>>,
+  Expect<Equal<Core.ControllerFor<'plugin::unregistered.example'>, DevelopController>>,
 ];
 checks satisfies unknown;
 
@@ -41,10 +49,10 @@ const pluginConfig = strapi.plugin('legacy').config('enabled');
 const unregisteredService = strapi.plugin('legacy').service('unregistered');
 const unregisteredController = strapi.plugin('unregistered').controller('example');
 declare const results: [
-  Expect<Equal<typeof unregisteredService, Core.Service>>,
-  Expect<Equal<typeof unregisteredController, Core.Controller>>,
-  Expect<Equal<typeof controller, Core.Controller>>,
-  Expect<Equal<typeof pluginController, Core.Controller>>,
+  Expect<Equal<typeof unregisteredService, DevelopService>>,
+  Expect<Equal<typeof unregisteredController, DevelopController>>,
+  Expect<Equal<typeof controller, DevelopController>>,
+  Expect<Equal<typeof pluginController, DevelopController>>,
   Expect<Equal<typeof config, unknown>>,
   Expect<Equal<typeof pluginConfig, unknown>>,
 ];
@@ -63,8 +71,8 @@ strapi.controller<Controller>('plugin::unregistered.example');
 const fullUidService = strapi.service('plugin::unregistered.example');
 const fullUidController = strapi.controller('plugin::unregistered.example');
 declare const fullUidChecks: [
-  Expect<Equal<typeof fullUidService, Core.Service>>,
-  Expect<Equal<typeof fullUidController, Core.Controller>>,
+  Expect<Equal<typeof fullUidService, DevelopService>>,
+  Expect<Equal<typeof fullUidController, DevelopController>>,
 ];
 fullUidChecks satisfies unknown;
 explicitController.custom satisfies Core.ControllerHandler<string>;
@@ -112,13 +120,13 @@ const apiController = strapi.api('legacy').controller('example');
 const explicitApiService = strapi.api('legacy').service<Service>('example');
 const contextualApiService: Service = strapi.api('legacy').service('example');
 declare const policyAndApiChecks: [
-  Expect<Equal<typeof registeredPolicy, Core.Policy>>,
-  Expect<Equal<typeof unregisteredPolicy, Core.Policy>>,
-  Expect<Equal<typeof dynamicPolicy, Core.Policy>>,
+  Expect<Equal<typeof registeredPolicy, DevelopPolicy>>,
+  Expect<Equal<typeof unregisteredPolicy, DevelopPolicy>>,
+  Expect<Equal<typeof dynamicPolicy, DevelopPolicy>>,
   Expect<Equal<Core.PluginOf<'legacy'>['policy'], any>>,
   Expect<Equal<typeof pluginPolicy, any>>,
-  Expect<Equal<typeof apiService, Core.Service>>,
-  Expect<Equal<typeof apiController, Core.Controller>>,
+  Expect<Equal<typeof apiService, DevelopService>>,
+  Expect<Equal<typeof apiController, DevelopController>>,
   Expect<Equal<typeof explicitApiService, Service>>,
   Expect<Equal<typeof contextualApiService, Service>>,
 ];
@@ -128,7 +136,6 @@ policyAndApiChecks satisfies unknown;
 const legacyUndeclared = strapi.plugin('legacy').anything;
 const legacyUndeclaredProvider = strapi.plugin('legacy').provider;
 declare const catchAllChecks: [
-  Expect<Equal<Core.Plugin['anything'], any>>,
   Expect<Equal<Core.PluginOf<'legacy'>['anything'], any>>,
   Expect<Equal<typeof legacyUndeclared, any>>,
   Expect<Equal<typeof legacyUndeclaredProvider, any>>,
@@ -144,9 +151,9 @@ const dynamicMiddleware = strapi.middleware(dynamicName);
 strapi.middleware<Core.MiddlewareFactory>('global::unregistered');
 const pluginMiddleware = strapi.plugin('legacy').middleware('timer');
 declare const middlewareChecks: [
-  Expect<Equal<typeof registeredMiddleware, Core.MiddlewareFactory>>,
-  Expect<Equal<typeof unregisteredMiddleware, Core.MiddlewareFactory>>,
-  Expect<Equal<typeof dynamicMiddleware, Core.MiddlewareFactory>>,
+  Expect<Equal<typeof registeredMiddleware, DevelopMiddlewareFactory>>,
+  Expect<Equal<typeof unregisteredMiddleware, DevelopMiddlewareFactory>>,
+  Expect<Equal<typeof dynamicMiddleware, DevelopMiddlewareFactory>>,
   Expect<Equal<typeof pluginMiddleware, any>>,
   Expect<Equal<'middleware' extends keyof Core.Module ? true : false, false>>,
 ];
