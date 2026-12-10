@@ -132,10 +132,35 @@ Key files:
 For security, **password changes and resets automatically invalidate all active refresh/session tokens** across all devices:
 
 - **Admin**: When an admin user changes their password via `PUT /admin/users/me` (with `currentPassword` and `password`), all admin sessions are revoked, including the current session. The user must re-authenticate.
+- **Admin**: When an admin sets another user's password via `PUT /admin/users/:id`, all of that user's admin sessions are revoked.
 - **Admin**: When an admin resets their password via `POST /admin/reset-password`, all existing admin sessions are revoked before issuing a new session.
 - **Content API (refresh mode)**: When a user changes their password via `POST /api/auth/change-password` or resets it via `POST /api/auth/reset-password`, all users-permissions sessions are revoked. A new refresh token is issued for the current request.
 
 This behavior ensures that compromised refresh tokens cannot be used after a password change, mitigating persistent session hijacking attacks.
+
+## Admin account credential changes
+
+An admin account signs in with its email and password, so both endpoints that update an admin user treat these two fields apart from the rest of the profile. Resending the stored email (compared case-insensitively) is not a change and needs nothing.
+
+`PUT /admin/users/me` (`controllers/authenticated-user.ts`):
+
+- Changing the email or the password needs `currentPassword`, checked against the user's own password. With the `unstableAdminMfa` future flag on and the account enrolled in two-factor authentication, it also needs a second-factor `code` (see [Second factor](#second-factor)).
+- An account with no local password signs in through its identity provider, which matches it by email. It cannot change its email from the profile (400 on `email`).
+- `GET` and `PUT /admin/users/me` return `hasLocalPassword`, so the profile shows the email as read-only for such an account.
+
+`PUT /admin/users/:id` (`controllers/user.ts`, and the EE controller that replaces it):
+
+- Changing a user's email or password needs the acting admin's `currentPassword`. An acting admin with no local password has none to give and acts on the session's authority.
+- On their own account, an admin follows the profile's rules: an account with no local password cannot change its email.
+- Only a super admin can change a super admin's email or password (403).
+- These rules do not depend on the two-factor future flag, and this endpoint asks for no second-factor code.
+
+Both endpoints:
+
+- A request authenticated by an admin token cannot change the email or the password (403). Its other fields still save.
+- A changed email sends a notice to the previous address (`utils/email-changed-notice.ts`, template `config/email-templates/email-changed.ts`). The send does not block the response and never fails the update; the admin destroy hook waits (bounded) for sends still in flight.
+
+The checks for `PUT /admin/users/:id` live in `server/src/utils/user-credential-change.ts`, which the CE and EE controllers share. The admin panel asks for the password before it saves: on the profile, `pages/Profile/EmailChangeDialog.tsx` confirms an email or password change (with a code when two-factor authentication applies); on **Settings > Users**, `pages/Settings/pages/Users/components/CredentialChangeDialog.tsx` asks for the acting admin's password when a save changes the email or password, and is skipped for an admin with no local password. Both are built on `FormConfirmDialog` and `CredentialFields`.
 
 ## Notes
 
