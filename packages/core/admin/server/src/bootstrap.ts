@@ -10,6 +10,7 @@ import {
 } from './services/token';
 import adminActions from './config/admin-actions';
 import adminConditions from './config/admin-conditions';
+import { MFA_ACTION_UIDS } from './services/permission/dormant-actions';
 import constants from './services/constants';
 import { persistTablesWithPrefix } from '../../ee/server/src/services/persist-tables';
 import {
@@ -26,9 +27,6 @@ const defaultAdminAuthSettings = {
     ssoLockedRoles: null,
   },
 };
-
-/** Registered only while the two-factor feature is on, as EE actions are gated on their licence. */
-const MFA_ACTION_UIDS = new Set(['security-settings.read', 'security-settings.update']);
 
 const registerPermissionActions = async () => {
   const mfaEnabled = getService('mfa').isEnabled();
