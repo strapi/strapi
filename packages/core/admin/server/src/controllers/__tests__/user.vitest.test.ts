@@ -624,7 +624,28 @@ describe('User Controller', () => {
     const setup = ({
       passwordValid = true,
       stored = target as object,
-    }: { passwordValid?: boolean; stored?: object } = {}) => {
+      mfaEnabled = false,
+      enrolled = false,
+      stepUp = true,
+    }: {
+      passwordValid?: boolean;
+      stored?: object;
+      /** Two-factor authentication on: the future flag and the kill switch. */
+      mfaEnabled?: boolean;
+      /** Whether the acting admin has a second factor. */
+      enrolled?: boolean;
+      /** Whether the request carries a usable step-up token. */
+      stepUp?: boolean;
+    } = {}) => {
+      const consumeStepUp = vi.fn(() =>
+        stepUp
+          ? Promise.resolve()
+          : Promise.reject(
+              new errors.ValidationError('This action needs a step-up re-authentication', {
+                code: 'MFA_REAUTH_REQUIRED',
+              })
+            )
+      );
       const updateById = vi.fn((id, data) => Promise.resolve({ ...stored, ...data, id }));
       const validatePassword = vi.fn(() => Promise.resolve(passwordValid));
       const sendTemplatedEmail = vi.fn(() => Promise.resolve());
@@ -646,6 +667,11 @@ describe('User Controller', () => {
               sanitizeUser: vi.fn(({ password: _p, ...rest }) => rest),
             },
             auth: { validatePassword },
+            mfa: {
+              isEnabled: () => mfaEnabled,
+              isEnrolled: vi.fn(() => Promise.resolve(enrolled)),
+              consumeStepUp,
+            },
           },
         },
         plugins: { email: { services: { email: { sendTemplatedEmail } } } },
@@ -654,7 +680,13 @@ describe('User Controller', () => {
         sessionManager,
       } as any;
 
-      return { updateById, validatePassword, sendTemplatedEmail, invalidateRefreshToken };
+      return {
+        updateById,
+        validatePassword,
+        sendTemplatedEmail,
+        invalidateRefreshToken,
+        consumeStepUp,
+      };
     };
 
     const call = async (
@@ -771,13 +803,110 @@ describe('User Controller', () => {
         expect(updateById).toHaveBeenCalledWith(target.id, { firstname: 'Tia', isActive: false });
       });
 
-      test('an acting admin with no local password acts on the session', async () => {
-        const { updateById, validatePassword } = setup();
+      test('an acting admin with no local password acts on the session while 2FA is off', async () => {
+        const { updateById, validatePassword, consumeStepUp } = setup();
 
         await call({ email: 'new@example.com' }, { as: { ...actor, password: null } });
 
         expect(validatePassword).not.toHaveBeenCalled();
+        expect(consumeStepUp).not.toHaveBeenCalled();
         expect(updateById).toHaveBeenCalledWith(target.id, { email: 'new@example.com' });
+      });
+    });
+
+    describe('with two-factor authentication on', () => {
+      test('an enrolled admin changing another user is refused without a step-up', async () => {
+        const { updateById, consumeStepUp } = setup({
+          mfaEnabled: true,
+          enrolled: true,
+          stepUp: false,
+        });
+
+        await expect(
+          call({ email: 'new@example.com', currentPassword: 'right' })
+        ).rejects.toMatchObject({ details: { code: 'MFA_REAUTH_REQUIRED' } });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+          subjectId: target.id,
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('an enrolled admin changing their own credentials through :id is refused without a step-up', async () => {
+        const { updateById, consumeStepUp } = setup({
+          stored: actor,
+          mfaEnabled: true,
+          enrolled: true,
+          stepUp: false,
+        });
+
+        await expect(
+          call({ password: 'NewPassword1', currentPassword: 'right' }, { id: actor.id })
+        ).rejects.toMatchObject({ details: { code: 'MFA_REAUTH_REQUIRED' } });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+          subjectId: actor.id,
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['another user', target, target.id],
+        ['themselves', actor, actor.id],
+      ])(
+        'an enrolled admin changes the credentials of %s with the password and a step-up',
+        async (_, stored, id) => {
+          const { updateById, consumeStepUp } = setup({ stored, mfaEnabled: true, enrolled: true });
+
+          await call({ email: 'new@example.com', currentPassword: 'right' }, { id });
+
+          expect(consumeStepUp).toHaveBeenCalledTimes(1);
+          expect(updateById).toHaveBeenCalledWith(id, { email: 'new@example.com' });
+        }
+      );
+
+      test('a wrong password is refused before the step-up is spent', async () => {
+        const { updateById, consumeStepUp } = setup({
+          mfaEnabled: true,
+          enrolled: true,
+          passwordValid: false,
+        });
+
+        const { badRequest } = await call({ email: 'new@example.com', currentPassword: 'nope' });
+
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          currentPassword: ['Invalid credentials'],
+        });
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('an admin with a password and no factor needs the password only, as on the profile', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: true, enrolled: false });
+
+        await call({ email: 'new@example.com', currentPassword: 'right' });
+
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalled();
+      });
+
+      test('an admin with no local password steps up with a recent login instead of the session alone', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: true, stepUp: false });
+
+        await expect(
+          call({ email: 'new@example.com' }, { as: { ...actor, password: null } })
+        ).rejects.toMatchObject({ details: { code: 'MFA_REAUTH_REQUIRED' } });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+          subjectId: target.id,
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('other fields need no step-up', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: true, enrolled: true });
+
+        await call({ firstname: 'Tia' });
+
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalledWith(target.id, { firstname: 'Tia' });
       });
     });
 

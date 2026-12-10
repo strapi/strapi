@@ -8,7 +8,6 @@ import { getCallingAdminToken } from '../services/permission/ceiling-requester';
 import { sendEmailChangedNotice } from '../utils/email-changed-notice';
 import { GetMe, GetOwnPermissions, UpdateMe } from '../../../shared/contracts/users';
 import { getSessionManager } from '../../../shared/utils/session-auth';
-import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 
 export default {
   async getMe(ctx: Context) {
@@ -30,7 +29,7 @@ export default {
     const userService = getService('user');
     const authServer = getService('auth');
 
-    const { currentPassword, code, ...userInfo } = data;
+    const { currentPassword, ...userInfo } = data;
     const currentUser = ctx.state.user as AdminUser;
 
     const isChangingPassword = Boolean(currentPassword && userInfo.password);
@@ -73,18 +72,13 @@ export default {
       }
     }
 
-    // With two-factor authentication on, changing a sign-in credential (email or password) also
-    // needs the second factor, through the same check as the other re-authenticated profile
-    // actions. After the password, so a wrong password costs no attempt.
+    // With two-factor authentication on, changing a sign-in credential (email or password) of an
+    // enrolled account also spends a step-up, which such an account obtains with its second
+    // factor. After the password, so a wrong password burns no token.
     if (isChangingEmail || isChangingPassword) {
       const mfa = getService('mfa');
       if (mfa.isEnabled() && (await mfa.isEnrolled(String(currentUser.id)))) {
-        if (!code?.trim()) {
-          return ctx.badRequest('A two-factor code is required for this action', {
-            code: MFA_ERROR_CODES.REAUTH_REQUIRED,
-          });
-        }
-        await mfa.assertFactor(String(currentUser.id), code.trim());
+        await mfa.consumeStepUp(ctx, 'users.me.credentials');
       }
     }
 

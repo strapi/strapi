@@ -1,3 +1,4 @@
+import { errors } from '@strapi/utils';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 /**
@@ -453,12 +454,12 @@ describe('Authenticated User Controller', () => {
       passwordValid = true,
       mfaEnabled = false,
       enrolled = false,
-      assertFactor = vi.fn(() => Promise.resolve()),
+      consumeStepUp = vi.fn(() => Promise.resolve()),
     }: {
       passwordValid?: boolean;
       mfaEnabled?: boolean;
       enrolled?: boolean;
-      assertFactor?: ReturnType<typeof vi.fn>;
+      consumeStepUp?: ReturnType<typeof vi.fn>;
     } = {}) => {
       const updateById = vi.fn((id, data) => Promise.resolve({ ...user, ...data, id }));
       const validatePassword = vi.fn(() => Promise.resolve(passwordValid));
@@ -475,7 +476,7 @@ describe('Authenticated User Controller', () => {
             mfa: {
               isEnabled: () => mfaEnabled,
               isEnrolled: vi.fn(() => Promise.resolve(enrolled)),
-              assertFactor,
+              consumeStepUp,
             },
           },
         },
@@ -483,7 +484,7 @@ describe('Authenticated User Controller', () => {
         config: { get: vi.fn() },
         log: { error: vi.fn() },
       });
-      return { updateById, validatePassword, sendTemplatedEmail, assertFactor };
+      return { updateById, validatePassword, sendTemplatedEmail, consumeStepUp };
     };
 
     const call = async (
@@ -561,74 +562,95 @@ describe('Authenticated User Controller', () => {
     });
 
     describe('with two-factor authentication enrolled', () => {
-      test('an email change also needs a second-factor code', async () => {
-        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+      const refused = () =>
+        vi.fn(() =>
+          Promise.reject(
+            new errors.ValidationError('This action needs a step-up re-authentication', {
+              code: 'MFA_REAUTH_REQUIRED',
+            })
+          )
+        );
 
-        const { badRequest } = await call({ email: 'new@example.com', currentPassword: 'right' });
-
-        expect(badRequest).toHaveBeenCalledWith('A two-factor code is required for this action', {
-          code: 'MFA_REAUTH_REQUIRED',
-        });
-        expect(assertFactor).not.toHaveBeenCalled();
-        expect(updateById).not.toHaveBeenCalled();
-      });
-
-      test('a wrong code stops the change', async () => {
-        const assertFactor = vi.fn(() => Promise.reject(new Error('Invalid code')));
-        const { updateById } = setup({ mfaEnabled: true, enrolled: true, assertFactor });
+      test('an email change also spends a step-up, and nothing changes without one', async () => {
+        const consumeStepUp = refused();
+        const { updateById } = setup({ mfaEnabled: true, enrolled: true, consumeStepUp });
 
         await expect(
-          call({ email: 'new@example.com', currentPassword: 'right', code: '000000' })
-        ).rejects.toThrow('Invalid code');
+          call({ email: 'new@example.com', currentPassword: 'right' })
+        ).rejects.toMatchObject({ details: { code: 'MFA_REAUTH_REQUIRED' } });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.me.credentials');
         expect(updateById).not.toHaveBeenCalled();
       });
 
-      test('the password and a valid code apply the change', async () => {
-        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+      test('a wrong current password is refused before the step-up is spent', async () => {
+        const { updateById, consumeStepUp } = setup({
+          mfaEnabled: true,
+          enrolled: true,
+          passwordValid: false,
+        });
 
-        await call({ email: 'new@example.com', currentPassword: 'right', code: ' 123456 ' });
+        const { badRequest } = await call({ email: 'new@example.com', currentPassword: 'nope' });
 
-        expect(assertFactor).toHaveBeenCalledWith('42', '123456');
+        expect(badRequest).toHaveBeenCalledWith('ValidationError', {
+          currentPassword: ['Invalid credentials'],
+        });
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test('the password and a step-up apply the change', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: true, enrolled: true });
+
+        await call({ email: 'new@example.com', currentPassword: 'right' });
+
+        expect(consumeStepUp).toHaveBeenCalledTimes(1);
         expect(updateById).toHaveBeenCalledWith(42, { email: 'new@example.com' });
       });
 
-      test('a password change also needs a second-factor code', async () => {
-        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+      test('a password change also spends a step-up', async () => {
+        const consumeStepUp = refused();
+        const { updateById } = setup({ mfaEnabled: true, enrolled: true, consumeStepUp });
 
-        const { badRequest } = await call({ password: 'NewPassw0rd!', currentPassword: 'right' });
-
-        expect(badRequest).toHaveBeenCalledWith('A two-factor code is required for this action', {
-          code: 'MFA_REAUTH_REQUIRED',
-        });
-        expect(assertFactor).not.toHaveBeenCalled();
+        await expect(
+          call({ password: 'NewPassw0rd!', currentPassword: 'right' })
+        ).rejects.toMatchObject({ details: { code: 'MFA_REAUTH_REQUIRED' } });
         expect(updateById).not.toHaveBeenCalled();
       });
 
-      test('a password change applies with the current password and a valid code', async () => {
-        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+      test('a password change applies with the current password and a step-up', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: true, enrolled: true });
 
-        await call({ password: 'NewPassw0rd!', currentPassword: 'right', code: '123456' });
+        await call({ password: 'NewPassw0rd!', currentPassword: 'right' });
 
-        expect(assertFactor).toHaveBeenCalledWith('42', '123456');
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.me.credentials');
         expect(updateById).toHaveBeenCalledWith(42, { password: 'NewPassw0rd!' });
       });
 
-      test('other profile fields need no code', async () => {
-        const { updateById, assertFactor } = setup({ mfaEnabled: true, enrolled: true });
+      test('other profile fields need no step-up', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: true, enrolled: true });
 
         const { badRequest } = await call({ firstname: 'Kim' });
 
         expect(badRequest).not.toHaveBeenCalled();
-        expect(assertFactor).not.toHaveBeenCalled();
+        expect(consumeStepUp).not.toHaveBeenCalled();
         expect(updateById).toHaveBeenCalledWith(42, { firstname: 'Kim' });
       });
 
-      test('the code is not asked for while the feature is off', async () => {
-        const { updateById, assertFactor } = setup({ mfaEnabled: false, enrolled: true });
+      test('no step-up is asked for while the feature is off', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: false, enrolled: true });
 
         await call({ email: 'new@example.com', currentPassword: 'right' });
 
-        expect(assertFactor).not.toHaveBeenCalled();
+        expect(consumeStepUp).not.toHaveBeenCalled();
+        expect(updateById).toHaveBeenCalled();
+      });
+
+      test('an account with no factor changes its email with the current password alone', async () => {
+        const { updateById, consumeStepUp } = setup({ mfaEnabled: true, enrolled: false });
+
+        await call({ email: 'new@example.com', currentPassword: 'right' });
+
+        expect(consumeStepUp).not.toHaveBeenCalled();
         expect(updateById).toHaveBeenCalled();
       });
     });

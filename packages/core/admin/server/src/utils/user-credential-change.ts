@@ -23,12 +23,16 @@ interface CredentialChange {
  *   credentials that sign anyone in.
  * - Only a super admin may change a super admin's credentials.
  * - The acting admin confirms with their own current password. An admin with no local password
- *   (signed in through an identity provider) has none to give and acts on the session's authority.
+ *   (signed in through an identity provider) has none to give.
+ * - With two-factor authentication on, an acting admin who has a second factor also spends a
+ *   step-up for `users.credentials` naming the target, on their own account as on anyone else's,
+ *   as the profile asks for one. So does an admin with no local password, who steps up with a
+ *   recent login rather than acting on the session's authority alone.
  * - On their own account, an admin follows the profile's rules: an account with no local password
  *   cannot change its email, which its identity provider matches it by.
  *
  * Resolves to the change it found, and to `refuse`, a function that answers the request with the
- * refusal, when the change may not go ahead.
+ * refusal, when the change may not go ahead. A missing or unusable step-up throws instead.
  */
 export const checkUserCredentialChange = async (
   ctx: Context,
@@ -84,6 +88,7 @@ export const checkUserCredentialChange = async (
   }
 
   if (!actor.password) {
+    await consumeStepUpIfRequired(ctx, actor, target);
     return { ...change, refuse: null };
   }
 
@@ -111,7 +116,30 @@ export const checkUserCredentialChange = async (
     };
   }
 
+  // After the password, so a wrong password burns no token
+  await consumeStepUpIfRequired(ctx, actor, target);
+
   return { ...change, refuse: null };
+};
+
+/**
+ * Spends the actor's step-up for `users.credentials` naming the target, when two-factor
+ * authentication is on and the actor has a second factor or no local password. With the feature
+ * off nothing changes: no step-up can be obtained then.
+ */
+const consumeStepUpIfRequired = async (
+  ctx: Context,
+  actor: AdminUser,
+  target: AdminUser
+): Promise<void> => {
+  const mfa = getService('mfa');
+  if (!mfa.isEnabled()) {
+    return;
+  }
+  if (actor.password && !(await mfa.isEnrolled(String(actor.id)))) {
+    return;
+  }
+  await mfa.consumeStepUp(ctx, 'users.credentials', { subjectId: target.id });
 };
 
 /**

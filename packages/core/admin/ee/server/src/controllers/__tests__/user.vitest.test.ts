@@ -1,3 +1,4 @@
+import { errors } from '@strapi/utils';
 import { describe, test, expect, vi } from 'vitest';
 import formExtensionsService from '../../../../../server/src/services/form-extensions';
 import userController from '../user';
@@ -317,6 +318,90 @@ describe('EE user controller', () => {
 
       expect(forbidden).toHaveBeenCalled();
       expect(updateById).not.toHaveBeenCalled();
+    });
+
+    describe('with two-factor authentication on and an enrolled acting admin', () => {
+      const actor = { id: 1, email: 'actor@example.com', password: 'actor-hash', roles: [] };
+      const other = { id: 2, email: 'ana@example.com', isActive: true, roles: [] };
+
+      const setup = ({ stored, stepUp }: { stored: object; stepUp: boolean }) => {
+        const updateById = vi.fn((id, data) => Promise.resolve({ ...stored, ...data, id }));
+        const consumeStepUp = vi.fn(() =>
+          stepUp
+            ? Promise.resolve()
+            : Promise.reject(
+                new errors.ValidationError('This action needs a step-up re-authentication', {
+                  code: 'MFA_REAUTH_REQUIRED',
+                })
+              )
+        );
+
+        global.strapi = {
+          EE: true,
+          ee: { seats: 5 },
+          admin: {
+            services: {
+              user: {
+                exists: vi.fn(({ id }) => Promise.resolve(typeof id !== 'object')),
+                findOne: vi.fn(() => Promise.resolve(stored)),
+                updateById,
+                sanitizeUser: vi.fn(({ password: _p, ...rest }) => rest),
+                getCurrentActiveUserCount: vi.fn(() => Promise.resolve(1)),
+              },
+              auth: { validatePassword: vi.fn(() => Promise.resolve(true)) },
+              mfa: {
+                isEnabled: () => true,
+                isEnrolled: vi.fn(() => Promise.resolve(true)),
+                consumeStepUp,
+              },
+            },
+          },
+          plugins: { email: { services: { email: { sendTemplatedEmail: vi.fn() } } } },
+          config: { get: vi.fn() },
+          log: { error: vi.fn() },
+        } as any;
+
+        return { updateById, consumeStepUp };
+      };
+
+      const ctxFor = (id: number) =>
+        ({
+          params: { id },
+          state: { user: actor },
+          request: { body: { password: 'NewPassword1', currentPassword: 'right' } },
+          badRequest: vi.fn(),
+          forbidden: vi.fn(),
+          notFound: vi.fn(),
+        }) as any;
+
+      test.each([
+        ['another user', other, other.id],
+        ['themselves', actor, actor.id],
+      ])('refuses a password change of %s without a step-up', async (_, stored, id) => {
+        const { updateById, consumeStepUp } = setup({ stored, stepUp: false });
+
+        await expect(userController.update(ctxFor(id))).rejects.toMatchObject({
+          details: { code: 'MFA_REAUTH_REQUIRED' },
+        });
+        expect(consumeStepUp).toHaveBeenCalledWith(expect.anything(), 'users.credentials', {
+          subjectId: id,
+        });
+        expect(updateById).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ['another user', other, other.id],
+        ['themselves', actor, actor.id],
+      ])(
+        'applies a password change of %s with the password and a step-up',
+        async (_, stored, id) => {
+          const { updateById } = setup({ stored, stepUp: true });
+
+          await userController.update(ctxFor(id));
+
+          expect(updateById).toHaveBeenCalledWith(id, { password: 'NewPassword1' });
+        }
+      );
     });
   });
 });
