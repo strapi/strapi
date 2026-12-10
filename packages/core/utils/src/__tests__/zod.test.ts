@@ -50,3 +50,64 @@ describe('validateZodSchemaAsync', () => {
     expect(asyncError.details).toEqual(syncError.details);
   });
 });
+
+describe('validateZodSchemaAsync with many issues', () => {
+  const items = z.array(z.object({ id: z.number() }));
+  const invalid = (count: number) => Array.from({ length: count }, () => ({ id: 'x' }));
+
+  test('reports the first 100 issues and the total', async () => {
+    const error = await validateZodSchemaAsync(items)(invalid(1000)).catch((e) => e);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error.details.errors).toHaveLength(100);
+    expect(error.details.errors[0].path).toEqual(['0', 'id']);
+    expect(error.details.total).toBe(1000);
+  });
+
+  test('throws a ValidationError when zod overflows the stack collecting the issues', async () => {
+    // zod spreads the issues of an object key into an array: with this many, the spread throws a
+    // RangeError in an asynchronous parse.
+    const error = await validateZodSchemaAsync(z.object({ body: items }))({
+      body: invalid(130_000),
+    }).catch((e) => e);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error.message).toBe('Too many validation errors');
+    expect(error.details).toEqual({
+      errors: [
+        {
+          path: [],
+          message: 'Too many validation errors',
+          name: 'ValidationError',
+          value: undefined,
+        },
+      ],
+    });
+  });
+});
+
+describe('validateZodSchemaAsync and a ZodError thrown by a refinement', () => {
+  test('throws the ValidationError that validateZodSchema throws', async () => {
+    const schema = z.object({
+      code: z.string().refine((code) => {
+        z.string().min(3).parse(code);
+
+        return true;
+      }),
+    });
+
+    const syncError = (() => {
+      try {
+        return validateZodSchema(schema)({ code: 'a' });
+      } catch (e) {
+        return e as ValidationError;
+      }
+    })();
+    const asyncError = await validateZodSchemaAsync(schema)({ code: 'a' }).catch((e) => e);
+
+    expect(syncError).toBeInstanceOf(ValidationError);
+    expect(asyncError).toBeInstanceOf(ValidationError);
+    expect(asyncError.message).toBe(syncError.message);
+    expect(asyncError.details).toEqual(syncError.details);
+  });
+});

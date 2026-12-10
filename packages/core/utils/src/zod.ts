@@ -34,19 +34,64 @@ export const validateZodSchema =
     }
   };
 
+// The issues a `validateZodSchemaAsync` error lists. One issue is about 110 bytes in a response.
+const MAX_REPORTED_ISSUES = 100;
+
+const TOO_MANY_ISSUES = 'Too many validation errors';
+
 /**
  * `validateZodSchema` for schemas with asynchronous refinements or transforms, which a synchronous
- * parse rejects with a zod error that is not a `ZodError`. Throws the same `ValidationError`.
+ * parse rejects with a zod error that is not a `ZodError`. Throws the same `ValidationError`, with
+ * two limits for data that has many issues:
+ *
+ * - `details.errors` lists the first 100 issues, and `details.total` counts them all when there are
+ *   more.
+ * - When zod overflows the stack while it collects the issues (from about 120,000 issues), the error
+ *   has one root issue, "Too many validation errors".
+ *
+ * Bound arrays in the schema with `.max()`: zod checks the length before it parses the items.
  */
 export const validateZodSchemaAsync =
   <T extends z.Schema>(schema: T) =>
   async (data: unknown, errorMessage?: string): Promise<z.infer<T>> => {
-    const result = await schema.safeParseAsync(data);
+    const toError = (message: string, details: Record<string, unknown>) => {
+      const useMessage = errorMessage === undefined || errorMessage === '';
+      return new ValidationError(useMessage ? message : errorMessage, details);
+    };
+
+    let result: z.ZodSafeParseResult<z.infer<T>>;
+
+    try {
+      result = await schema.safeParseAsync(data);
+    } catch (error) {
+      // A refinement that throws a `ZodError`, as `validateZodSchema` converts it.
+      if (error instanceof z.ZodError) {
+        const { message, errors } = formatZodErrors(error);
+        throw toError(message, { errors });
+      }
+
+      if (error instanceof RangeError && error.message.includes('call stack')) {
+        throw toError(TOO_MANY_ISSUES, {
+          errors: [
+            { path: [], message: TOO_MANY_ISSUES, name: 'ValidationError', value: undefined },
+          ],
+        });
+      }
+
+      throw error;
+    }
 
     if (result.success === false) {
       const { message, errors } = formatZodErrors(result.error);
-      const useMessage = errorMessage === undefined || errorMessage === '';
-      throw new ValidationError(useMessage ? message : errorMessage, { errors });
+
+      if (errors.length > MAX_REPORTED_ISSUES) {
+        throw toError(message, {
+          errors: errors.slice(0, MAX_REPORTED_ISSUES),
+          total: errors.length,
+        });
+      }
+
+      throw toError(message, { errors });
     }
 
     return result.data;
