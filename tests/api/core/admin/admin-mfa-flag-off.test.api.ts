@@ -79,6 +79,11 @@ describe('Admin MFA with the feature off', () => {
     expect(res.body.data).not.toHaveProperty('mfaRequired');
   });
 
+  /**
+   * The routes are not registered, so each path answers what a path that never existed answers:
+   * 404 for a GET, and 405 for a POST, because the admin panel's catch-all `GET /admin/*` matches
+   * the path. Comparing with such a path keeps this independent of that detail.
+   */
   test.each([
     ['GET', '/admin/mfa/me'],
     ['POST', '/admin/mfa/enrol'],
@@ -87,18 +92,24 @@ describe('Admin MFA with the feature off', () => {
     ['GET', '/admin/mfa/passkeys'],
     ['GET', '/admin/security-settings'],
     ['GET', '/admin/security-settings/mfa-impact?mode=required'],
-  ])('%s %s answers 404, so a disabled install does not advertise it', async (method, url) => {
-    const res = await rq({ method, url, body: {} });
+  ])(
+    '%s %s answers as an unknown route, so a disabled install does not advertise it',
+    async (method, url) => {
+      const res = await rq({ method, url, body: {} });
+      const unknown = await rq({ method, url: '/admin/never-a-route', body: {} });
 
-    expect(res.statusCode).toBe(404);
-  });
+      expect([404, 405]).toContain(res.statusCode);
+      expect(res.statusCode).toBe(unknown.statusCode);
+    }
+  );
 
-  test('POST /admin/login/mfa answers 404 before reading the body', async () => {
-    const res = await createRequest({ strapi }).post('/admin/login/mfa', {
-      body: { challengeToken: 'x'.repeat(64), code: '123456' },
-    });
+  test('POST /admin/login/mfa answers as an unknown route, before reading the body', async () => {
+    const body = { challengeToken: 'x'.repeat(64), code: '123456' };
+    const res = await createRequest({ strapi }).post('/admin/login/mfa', { body });
+    const unknown = await createRequest({ strapi }).post('/admin/never-a-route', { body });
 
-    expect(res.statusCode).toBe(404);
+    expect([404, 405]).toContain(res.statusCode);
+    expect(res.statusCode).toBe(unknown.statusCode);
   });
 
   test('the user endpoints carry no enforcement state', async () => {
@@ -133,5 +144,64 @@ describe('Admin MFA with the feature off', () => {
 
     expect(res.statusCode).toBe(200);
     expect(JSON.stringify(res.body.data)).not.toContain('security-settings');
+  });
+
+  /**
+   * Gating at registration time: with the flag off the feature registers nothing, rather than
+   * registering everything and answering 404. The 404 tests above hold either way; these do not.
+   */
+  describe('nothing of the feature is registered', () => {
+    const registeredPaths = () =>
+      strapi.server.listRoutes().map((layer: { path: string }) => layer.path) as string[];
+
+    test('the server has no two-factor or security-settings route', () => {
+      const paths = registeredPaths();
+
+      expect(paths).toContain('/admin/login');
+      expect(
+        paths.filter((path) => /^\/admin\/(mfa|security-settings|login\/mfa)(\/|$)/.test(path))
+      ).toEqual([]);
+    });
+
+    test('POST /admin/reset-password is registered exactly as on develop, without a limiter', () => {
+      expect(registeredPaths()).toContain('/admin/reset-password');
+
+      const resetRoutes = Object.values(strapi.admin.routes as Record<string, { routes: any[] }>)
+        .flatMap((router) => router.routes)
+        .filter((route) => route.path === '/reset-password');
+
+      expect(resetRoutes).toHaveLength(1);
+      expect(resetRoutes[0].config.middlewares).toBeUndefined();
+    });
+
+    test('the two-factor policy, middleware and actions are not registered', () => {
+      expect(Object.keys(strapi.get('policies').getAll('admin::'))).not.toContain(
+        'admin::isMfaEnabled'
+      );
+      expect(Object.keys(strapi.get('middlewares').getAll('admin::'))).not.toContain(
+        'admin::mfa-rate-limit'
+      );
+
+      const { actionProvider } = strapi.service('admin::permission');
+      expect(actionProvider.has('admin::security-settings.read')).toBe(false);
+      expect(actionProvider.has('admin::security-settings.update')).toBe(false);
+    });
+
+    test('an install that never turned the flag on gets no feature-state write', async () => {
+      // The suites share one database and run in any order, so a flag-on suite may have left a
+      // marker: whatever it said, this boot leaves no `enabled: true` behind
+      const store = strapi.store({ type: 'core', name: 'admin' });
+      expect(await store.get({ key: 'mfa-feature-state' })).not.toEqual({ enabled: true });
+
+      // From the state of an install that never had the flag on, the boot work writes nothing
+      await store.delete({ key: 'mfa-feature-state' });
+      await strapi.service('admin::mfa').bootstrap();
+
+      expect(
+        await strapi.db
+          .query('strapi::core-store')
+          .count({ where: { key: 'core_admin_mfa-feature-state' } })
+      ).toBe(0);
+    });
   });
 });

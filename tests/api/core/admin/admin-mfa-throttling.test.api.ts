@@ -75,8 +75,12 @@ describe('Admin MFA: throttling over HTTP', () => {
 
   beforeAll(async () => {
     strapi = await createStrapiInstance({
-      async bootstrap({ strapi: s }: { strapi: any }) {
+      // Set before the register phase: the feature's routes, policy and actions are registered
+      // at startup only when the flag is on
+      async register({ strapi: s }: { strapi: any }) {
         s.config.set('features.future.unstableAdminMfa', true);
+      },
+      async bootstrap({ strapi: s }: { strapi: any }) {
         s.config.set('admin.rateLimit', { enabled: true, max: LIMIT, interval: { min: 5 } });
       },
     });
