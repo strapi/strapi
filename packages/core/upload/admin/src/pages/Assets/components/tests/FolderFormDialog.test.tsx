@@ -1,6 +1,13 @@
+import * as React from 'react';
+
 import { render, screen, fireEvent, waitFor } from '@tests/utils';
 
 import { FolderFormDialog } from '../FolderFormDialog';
+
+import type {
+  unstable_FormFieldsArgs as FormFieldsArgs,
+  unstable_FormFieldsProps as FormFieldsProps,
+} from '@strapi/admin/strapi-admin';
 
 const mockToggleNotification = jest.fn();
 const mockUnwrap = jest.fn();
@@ -381,6 +388,167 @@ describe('FolderFormDialog', () => {
           changeLocation: false,
         });
       });
+    });
+  });
+
+  describe('plugin fields', () => {
+    /** Sets `{ space }` when clicked, and shows what core passes it */
+    const SpaceField = ({ value, error, onChange, entityId, parentFolderId }: FormFieldsProps) => (
+      <>
+        <button type="button" onClick={() => onChange({ space: 'france' })}>
+          {`Space of ${entityId ?? 'new'} in ${parentFolderId ?? 'home'}: ${JSON.stringify(value ?? null)}`}
+        </button>
+        {error ? <p>{`Space error: ${JSON.stringify(error)}`}</p> : null}
+      </>
+    );
+
+    /** Sets its value as soon as it mounts, like a field with a default */
+    const TagField = ({ onChange }: FormFieldsProps) => {
+      React.useEffect(() => {
+        onChange('blue');
+      }, [onChange]);
+
+      return <p>Tag field</p>;
+    };
+
+    // The registry as the admin builds it, for the folder form only
+    const renderWithFields = (ui: React.ReactElement, fields: FormFieldsArgs[]) =>
+      render(ui, {
+        providerOptions: {
+          formFields: {
+            get: (form: string) => (form === 'upload-folder' ? fields : []),
+            replaces: () => false,
+          } as never,
+        },
+      });
+
+    const spaces = [{ pluginId: 'spaces', Component: SpaceField }];
+
+    it('shows the field below the name, with the parent folder and no folder on create', () => {
+      renderWithFields(<FolderFormDialog {...createProps} parentFolderId={4} />, spaces);
+
+      const field = screen.getByRole('button', { name: 'Space of new in 4: null' });
+      expect(screen.getByRole('textbox').compareDocumentPosition(field)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    });
+
+    it('creates the folder with the plugin value under plugins', async () => {
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Space of new in home: null' }));
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+
+      await waitFor(() => {
+        expect(mockCreateFolder).toHaveBeenCalledWith({
+          name: 'Campaigns',
+          parent: null,
+          plugins: { spaces: { space: 'france' } },
+        });
+      });
+    });
+
+    it('sends no plugins while no plugin set a value', async () => {
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+
+      await waitFor(() => {
+        expect(mockCreateFolder).toHaveBeenCalledWith({ name: 'Campaigns', parent: null });
+      });
+    });
+
+    it('gives the folder and its parent on rename, and saves a change of the plugin value only', async () => {
+      renderWithFields(<FolderFormDialog {...renameProps} />, spaces);
+
+      expect(screen.getByRole('button', { name: /save/i })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Space of 5 in 7: null' }));
+      fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+      await waitFor(() => {
+        expect(mockUpdateFolder).toHaveBeenCalledWith({
+          id: 5,
+          name: 'Photos',
+          parent: 7,
+          plugins: { spaces: { space: 'france' } },
+        });
+      });
+    });
+
+    it('keeps the values of two plugins that change them in the same render', async () => {
+      renderWithFields(<FolderFormDialog {...createProps} />, [
+        { pluginId: 'tags', Component: TagField },
+        { pluginId: 'labels', Component: TagField },
+      ]);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+
+      await waitFor(() => {
+        expect(mockCreateFolder).toHaveBeenCalledWith({
+          name: 'Campaigns',
+          parent: null,
+          plugins: { tags: 'blue', labels: 'blue' },
+        });
+      });
+    });
+
+    it.each([
+      ['at the plugin', ['plugins', 'spaces'], '"This space is not allowed"'],
+      [
+        'at a field of the plugin',
+        ['plugins', 'spaces', 'space'],
+        '{"space":"This space is not allowed"}',
+      ],
+    ])(
+      'shows a server error %s on the plugin field, not on the name',
+      async (_case, path, shown) => {
+        mockUnwrap.mockRejectedValue({
+          name: 'ValidationError',
+          message: 'This space is not allowed',
+          details: { errors: [{ path, message: 'This space is not allowed' }] },
+        });
+        renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+        fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Space of new in home: null' }));
+        fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+
+        expect(await screen.findByText(`Space error: ${shown}`)).toBeInTheDocument();
+        expect(screen.queryByText('This space is not allowed')).not.toBeInTheDocument();
+        expect(mockToggleNotification).not.toHaveBeenCalled();
+      }
+    );
+
+    it('shows the error of a plugin without a field in the dialog on the name', async () => {
+      mockUnwrap.mockRejectedValue({
+        name: 'ValidationError',
+        message: 'A space is required',
+        details: { errors: [{ path: ['plugins', 'other'], message: 'A space is required' }] },
+      });
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+
+      expect(await screen.findByText('A space is required')).toBeInTheDocument();
+    });
+
+    it('asks for confirmation on close once a plugin value is set', async () => {
+      const onClose = jest.fn();
+      const { user } = renderWithFields(
+        <FolderFormDialog {...renameProps} onClose={onClose} />,
+        spaces
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Space of 5 in 7: null' }));
+      await user.click(screen.getByRole('button', { name: 'Close modal' }));
+
+      expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
     });
   });
 });

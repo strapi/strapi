@@ -1,5 +1,7 @@
 import { errors } from '@strapi/utils';
 
+import type { Data } from '@strapi/types';
+
 type SortOrder = 'ASC' | 'DESC';
 
 type SortKey = 'createdAt' | 'name' | 'updatedAt';
@@ -119,7 +121,13 @@ export interface File {
 export type UploadFileInfo = Pick<
   File,
   'name' | 'alternativeText' | 'caption' | 'focalPoint' | 'folder'
->;
+> & {
+  /**
+   * `POST /upload/files` only: the id of the file this new file copies, such as "Save as copy".
+   * Core checks that the file exists and does not save it; plugins read it from the request.
+   */
+  copyOf?: Data.ID | null;
+};
 
 export interface RawFile extends Blob {
   size: number;

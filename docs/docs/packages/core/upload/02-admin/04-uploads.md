@@ -88,7 +88,7 @@ The pool never marks an aborted row. Whoever aborts also dispatches the matching
 
 ### Silent uploads
 
-`uploadFileSilently` posts one file through `uploadFileViaXHR`, with no row, no dialog, no cancel, no retry and no AI metadata. `AssetDetails` uses it in `handleCropSaveAsCopy`, when the crop editor saves a cropped copy. On failure, it returns the server message only when `isServerMessage` is true, and an empty string otherwise, so the localized message of the caller wins over the English fallback.
+`uploadFileSilently` posts one file through `uploadFileViaXHR`, with no row, no dialog, no cancel, no retry and no AI metadata. `AssetDetails` uses it in `handleCropSaveAsCopy`, when the crop editor saves a cropped copy. The copy sends `fileInfo.copyOf`, the id of the copied asset, which the server checks and plugins can read (see [Save as copy](../../admin/form-extensions.md#save-as-copy)). On failure, it returns the server message only when `isServerMessage` is true, and an empty string otherwise, so the localized message of the caller wins over the English fallback.
 
 ## URL imports
 
