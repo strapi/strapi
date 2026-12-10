@@ -1,30 +1,7 @@
-import { isEnforcementRaise, requiresPasskeysCredentials } from '../isSecurityDowngrade';
+import { isEnforcementRaise } from '../isSecurityDowngrade';
 
 // The downgrade rules themselves are shared with the server and tested in
 // shared/utils/__tests__/security-downgrade.vitest.test.ts.
-
-// Mirrors the server's password-less exemption in `updateSettings`: a password-less actor is
-// exempted only when `disablesPasskeys` is the ONLY term that tripped. Combined with either of
-// the other two, or for a password-holding actor, credentials are still demanded.
-describe('requiresPasskeysCredentials', () => {
-  it('a password-less administrator turning passkeys off alone needs no credentials', () => {
-    expect(requiresPasskeysCredentials(false, true)).toBe(false);
-  });
-
-  it('a password-holding administrator turning passkeys off still needs credentials', () => {
-    expect(requiresPasskeysCredentials(true, true)).toBe(true);
-  });
-
-  it('combined with lowering enforcement or widening trust, credentials are still demanded even without a password', () => {
-    expect(requiresPasskeysCredentials(false, true, true, false)).toBe(true);
-    expect(requiresPasskeysCredentials(false, true, false, true)).toBe(true);
-  });
-
-  it('is false when nothing actually changed', () => {
-    expect(requiresPasskeysCredentials(false, false)).toBe(false);
-    expect(requiresPasskeysCredentials(true, false)).toBe(false);
-  });
-});
 
 describe('isEnforcementRaise', () => {
   const optional = { mode: 'optional' as const, graceDays: 7, requiredRoles: ['1'] };

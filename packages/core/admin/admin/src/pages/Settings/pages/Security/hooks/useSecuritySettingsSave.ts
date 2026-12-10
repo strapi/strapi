@@ -15,7 +15,6 @@ import {
   isPasskeysDisable,
   isSecurityDowngrade,
   isTrustedDevicesDowngrade,
-  requiresPasskeysCredentials,
 } from '../utils/isSecurityDowngrade';
 
 import type {
@@ -23,7 +22,6 @@ import type {
   SecuritySettings,
   UpdateSecuritySettings,
 } from '../../../../../../../shared/contracts/security-settings';
-import type { DowngradeCredentials } from '../components/ConfirmDowngradeDialog';
 
 type SecuritySection = keyof SecuritySettings;
 
@@ -32,13 +30,11 @@ interface UseSecuritySettingsSaveOptions {
   settings: SecuritySettings;
   /** The page's draft, already well-formed (an empty number field reads as the stored value). */
   next: SecuritySettings;
-  /** `/admin/mfa/me` `hasLocalPassword`; see `requiresPasskeysCredentials`. */
-  hasLocalPassword: boolean;
   /** Returning `false` cancels the save; the page must have shown its own field errors. */
   validate?: () => boolean;
 }
 
-/** Which kinds of downgrade a save contains; each one is a reason the server wants credentials. */
+/** Which kinds of downgrade a save contains; each one is a reason the server wants a step-up. */
 interface DowngradeKinds {
   lowersEnforcement: boolean;
   widensTrust: boolean;
@@ -62,14 +58,14 @@ interface UseSecuritySettingsSaveResult {
   closeImpact: () => void;
   confirmRaise: () => Promise<void>;
   /** Set while the downgrade confirmation is open. */
-  downgrade: (DowngradeKinds & { requiresCredentials: boolean }) | null;
+  downgrade: DowngradeKinds | null;
   /** What turning passkeys off affects: the stored passkeys, which are kept, and the accounts left
    * with only their recovery codes. `undefined` while loading or after an error. */
   passkeysImpact?: { count: number; passkeyOnlyUsers: number };
   closeDowngrade: () => void;
-  /** Resolves `undefined` on success, or the message to show -- in which case the dialog stays open
-   * with the password kept. */
-  confirmDowngrade: (credentials?: DowngradeCredentials) => Promise<string | undefined>;
+  /** Saves with a fresh `security-settings.downgrade` step-up token. Resolves `undefined` on
+   * success, or the message to show, in which case the dialog stays open for another step-up. */
+  confirmDowngrade: (reauthToken: string) => Promise<string | undefined>;
 }
 
 /** The server returns roles in its own order, which must not read as an unsaved change. These are
@@ -92,13 +88,12 @@ const normaliseMfa = (mfa: MfaEnforcementSettings): MfaEnforcementSettings => ({
  * Two confirmations may stand between Save and the request, in this order:
  * 1. a raise of enforcement (`isEnforcementRaise`) shows its blast radius first;
  * 2. any downgrade -- lowering enforcement, widening trust, turning passkeys off -- opens one
- *    credential dialog for all of them. The server is the authority and refuses a downgrade sent
- *    without credentials; this only decides whether to ask for them first.
+ *    step-up dialog for all of them. The server is the authority and refuses a downgrade sent
+ *    without a step-up token; this only decides whether to ask for one first.
  */
 const useSecuritySettingsSave = ({
   settings,
   next,
-  hasLocalPassword,
   validate,
 }: UseSecuritySettingsSaveOptions): UseSecuritySettingsSaveResult => {
   const { formatMessage } = useIntl();
@@ -133,25 +128,14 @@ const useSecuritySettingsSave = ({
     disablesPasskeys: isPasskeysDisable(settings.passkeys, next.passkeys),
   };
   const isDowngrade = kinds.lowersEnforcement || kinds.widensTrust || kinds.disablesPasskeys;
-  // An SSO-only administrator is let through without credentials only when turning passkeys off
-  // is the one downgrade in the save -- the same rule the server applies.
-  const requiresCredentials = requiresPasskeysCredentials(
-    hasLocalPassword,
-    kinds.disablesPasskeys,
-    kinds.lowersEnforcement,
-    kinds.widensTrust
-  );
 
-  const submit = async (credentials?: DowngradeCredentials): Promise<string | undefined> => {
-    // TEMPORARY, until the step-up client lands: the server now refuses these credentials
-    const body: UpdateSecuritySettings.Request['body'] & Partial<DowngradeCredentials> = {
-      ...credentials,
-    };
+  const submit = async (reauthToken?: string): Promise<string | undefined> => {
+    const body: UpdateSecuritySettings.Request['body'] = {};
     changedSections.forEach((section) => {
       Object.assign(body, { [section]: next[section] });
     });
 
-    const res = await updateSettings(body);
+    const res = await updateSettings(reauthToken ? { ...body, reauthToken } : body);
     if ('error' in res) {
       return toMessage(res.error);
     }
@@ -165,7 +149,7 @@ const useSecuritySettingsSave = ({
     return undefined;
   };
 
-  /** Everything after the raise confirmation: the credential dialog, or the request itself. */
+  /** Everything after the raise confirmation: the step-up dialog, or the request itself. */
   const proceed = async () => {
     if (isDowngrade) {
       setPasskeysImpact(undefined);
@@ -210,8 +194,8 @@ const useSecuritySettingsSave = ({
     await proceed();
   };
 
-  const confirmDowngrade = async (credentials?: DowngradeCredentials) => {
-    const message = await submit(credentials);
+  const confirmDowngrade = async (reauthToken: string) => {
+    const message = await submit(reauthToken);
     if (!message) {
       setDowngradeOpen(false);
     }
@@ -227,7 +211,7 @@ const useSecuritySettingsSave = ({
     impact,
     closeImpact: () => setImpact(null),
     confirmRaise,
-    downgrade: downgradeOpen ? { ...kinds, requiresCredentials } : null,
+    downgrade: downgradeOpen ? kinds : null,
     passkeysImpact,
     closeDowngrade: () => setDowngradeOpen(false),
     confirmDowngrade,

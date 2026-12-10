@@ -4,6 +4,7 @@ import { fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { Link } from 'react-router-dom';
 
+import { mockStepUp } from '../../../../../components/StepUp/tests/stepUpHandlers';
 import { SecurityPage } from '../SecurityPage';
 
 import type { SecuritySettings } from '../../../../../../../shared/contracts/security-settings';
@@ -32,17 +33,28 @@ const me = (enabled: boolean, hasLocalPassword = true) =>
         graceUntil: null,
         trustedDevicesEnabled: true,
         hasLocalPassword,
+        // An enrolled caller steps up with a factor, one with a password with it, and one with
+        // neither on a recent login
+        reauthMethods: enabled
+          ? ['totp', 'recovery']
+          : hasLocalPassword
+            ? ['password']
+            : ['recent-login'],
+        recentLoginUntil:
+          !enabled && !hasLocalPassword ? new Date(Date.now() + 120_000).toISOString() : null,
       },
     })
   );
 
-/** Captures each PUT body and answers with the stored result the server would return. */
+/** Captures each PUT body, with its step-up header under `header`, and answers with the stored
+ * result the server would return. */
 const captureSave = () => {
   const bodies: Record<string, unknown>[] = [];
   server.use(
     http.put('/admin/security-settings', async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>;
-      bodies.push(body);
+      const header = request.headers.get('X-Strapi-Reauth');
+      bodies.push(header ? { ...body, header } : body);
       return HttpResponse.json({ data: { ...STORED, ...body } });
     })
   );
@@ -116,6 +128,15 @@ const chooseMode = async (user: ReturnType<typeof render>['user'], label: string
 };
 
 describe('SecurityPage', () => {
+  let stepUp: ReturnType<typeof mockStepUp>['record'];
+
+  beforeEach(() => {
+    // `/mfa/reauth`; each test answers `/mfa/me` itself through `me()`
+    const mock = mockStepUp();
+    stepUp = mock.record;
+    server.use(...mock.handlers);
+  });
+
   it('renders the three cards and one Save, in the header, disabled until something changes', async () => {
     await renderPage(settings(), me(true));
 
@@ -239,7 +260,7 @@ describe('SecurityPage', () => {
     fireEvent.click(saveButton());
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    // shortening trust and turning passkeys on are no downgrade: no dialog, no credentials
+    // shortening trust and turning passkeys on are no downgrade: no dialog, no step-up
     expect(bodies[0]).toEqual({
       trustedDevices: { enabled: true, days: 7 },
       passkeys: { enabled: true },
@@ -248,7 +269,7 @@ describe('SecurityPage', () => {
     expect(await screen.findByText('Security settings saved.')).toBeInTheDocument();
   });
 
-  it('asks once for credentials when a save combines several downgrades', async () => {
+  it('asks once for a step-up when a save combines several downgrades', async () => {
     const bodies = captureSave();
     passkeysImpact(4);
     const { user } = await renderPage(settings(), me(true));
@@ -268,22 +289,23 @@ describe('SecurityPage', () => {
         '4 passkeys stop being accepted at login. They are kept, and work again if you turn passkeys back on.'
       )
     ).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('Confirm your password and a code to continue.');
     expect(bodies).toHaveLength(0);
 
-    await user.type(within(dialog).getByLabelText('Current password*'), 'Testing123!');
     const lower = within(dialog).getByRole('button', { name: 'Lower settings' });
     expect(lower).toBeDisabled();
-    await user.type(within(dialog).getByLabelText('Authentication code*'), '123456');
+    expect(within(dialog).queryByLabelText(/password/i)).not.toBeInTheDocument();
+    await user.type(await within(dialog).findByLabelText('Authentication code*'), '123456');
     expect(lower).toBeEnabled();
     fireEvent.click(lower);
 
     await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(stepUp.bodies).toEqual([
+      { action: 'security-settings.downgrade', method: 'totp', code: '123456' },
+    ]);
     expect(bodies[0]).toEqual({
       mfa: { mode: 'off', graceDays: 7, requiredRoles: ['1'] },
       passkeys: { enabled: false },
-      password: 'Testing123!',
-      code: '123456',
+      header: 'step-up-token-1',
     });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
   });
@@ -350,7 +372,7 @@ describe('SecurityPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('uses the lowering copy, and asks for the password alone, when the caller is not enrolled', async () => {
+  it('uses the lowering copy, and steps up with the password, when the caller is not enrolled', async () => {
     const bodies = captureSave();
     const { user } = await renderPage(settings(), me(false));
 
@@ -365,18 +387,22 @@ describe('SecurityPage', () => {
     expect(dialog).toHaveTextContent(
       'Users will have 30 days instead of 7 to set up two-factor authentication.'
     );
-    expect(dialog).toHaveTextContent('Confirm your password to continue.');
-    expect(within(dialog).queryByLabelText('Authentication code*')).not.toBeInTheDocument();
     // disabled until the password is typed
     expect(within(dialog).getByRole('button', { name: 'Lower requirements' })).toBeDisabled();
-    await user.type(within(dialog).getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await within(dialog).findByLabelText('Your password*'), 'Testing123!');
+    expect(within(dialog).queryByLabelText('Authentication code*')).not.toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Lower requirements' })).toBeEnabled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lower requirements' }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(stepUp.bodies[0]).toEqual({
+      action: 'security-settings.downgrade',
+      method: 'password',
+      password: 'Testing123!',
+    });
     expect(bodies[0]).toEqual({
       mfa: { mode: 'optional', graceDays: 30, requiredRoles: ['1'] },
-      password: 'Testing123!',
+      header: 'step-up-token-1',
     });
   });
 
@@ -391,7 +417,7 @@ describe('SecurityPage', () => {
     const dialog = await screen.findByRole('alertdialog', {
       name: 'Let trusted devices skip the code for longer?',
     });
-    expect(dialog).toHaveTextContent('Confirm your password and a code to continue.');
+    expect(await within(dialog).findByLabelText('Authentication code*')).toBeInTheDocument();
     expect(dialog).toHaveTextContent(
       'Trusted devices will skip the code for 60 days instead of 30.'
     );
@@ -455,7 +481,7 @@ describe('SecurityPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('lets an SSO-only caller turn passkeys off with a confirmation and no credentials', async () => {
+  it('steps up an SSO-only caller turning passkeys off on a recent login, with nothing to type', async () => {
     const bodies = captureSave();
     passkeysImpact(2);
     const { user } = await renderPage(settings(), me(false, false));
@@ -466,16 +492,52 @@ describe('SecurityPage', () => {
     fireEvent.click(saveButton());
 
     const dialog = await screen.findByRole('alertdialog', { name: 'Disable passkeys?' });
-    expect(within(dialog).queryByLabelText('Current password*')).not.toBeInTheDocument();
+    expect(await within(dialog).findByText(/You signed in a few minutes ago/)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/password/i)).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disable passkeys' }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toEqual({ passkeys: { enabled: false } });
+    expect(stepUp.bodies[0]).toEqual({
+      action: 'security-settings.downgrade',
+      method: 'recent-login',
+    });
+    expect(bodies[0]).toEqual({ passkeys: { enabled: false }, header: 'step-up-token-1' });
+  });
+
+  it('asks an SSO-only caller whose login is too old to sign in again before a downgrade', async () => {
+    const bodies = captureSave();
+    passkeysImpact(2);
+    const { user } = await renderPage(
+      settings(),
+      http.get('/admin/mfa/me', () =>
+        HttpResponse.json({
+          data: {
+            enabled: false,
+            hasLocalPassword: false,
+            trustedDevicesEnabled: true,
+            reauthMethods: [],
+            recentLoginUntil: null,
+          },
+        })
+      )
+    );
+
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Allow users to log in with a passkey' })
+    );
+    fireEvent.click(saveButton());
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'Disable passkeys?' });
+    expect(
+      await within(dialog).findByRole('button', { name: 'Sign in again' })
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Disable passkeys' })).toBeDisabled();
+    expect(bodies).toHaveLength(0);
   });
 
   /**
    * Raising enforcement can put every password user on a lockout clock, so it shows how many
-   * people and how long they have first. No credentials: that gate is for the opposite direction.
+   * people and how long they have first. No step-up: that gate is for the opposite direction.
    */
   it('confirms a raise with its blast radius, then saves', async () => {
     const bodies = captureSave();
@@ -518,7 +580,7 @@ describe('SecurityPage', () => {
     expect(dialog).not.toHaveTextContent(/will be asked to set up two-factor/);
   });
 
-  it('asks for credentials after the raise when the same save also widens trust', async () => {
+  it('asks for a step-up after the raise when the same save also widens trust', async () => {
     const bodies = captureSave();
     mfaImpact(3, 0);
     const { user } = await renderPage(settings(), me(true));
@@ -539,15 +601,14 @@ describe('SecurityPage', () => {
       name: 'Let trusted devices skip the code for longer?',
     });
     expect(bodies).toHaveLength(0);
-    await user.type(within(dialog).getByLabelText('Current password*'), 'Testing123!');
-    await user.type(within(dialog).getByLabelText('Authentication code*'), '123456');
+    await user.type(await within(dialog).findByLabelText('Authentication code*'), '123456');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({
       mfa: { mode: 'required' },
       trustedDevices: { enabled: true, days: 60 },
-      password: 'Testing123!',
+      header: 'step-up-token-1',
     });
   });
 

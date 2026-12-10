@@ -57,11 +57,11 @@ interface SecuritySettingsFormProps {
   settings: SecuritySettings;
   roles: AdminRole[];
   canUpdate: boolean;
-  /** `/admin/mfa/me` `enabled` for the caller: decides whether a downgrade also needs a code. */
+  /** `/admin/mfa/me` `enabled` for the caller, for the enrol-first guard. */
   callerEnrolled: boolean;
   /**
-   * `/admin/mfa/me` `hasLocalPassword`. An account with no password is exempt from enforcement (so
-   * the enrol-first guard never applies to it) and may turn passkeys off without credentials.
+   * `/admin/mfa/me` `hasLocalPassword`. An account with no password is exempt from enforcement, so
+   * the enrol-first guard never applies to it.
    */
   callerHasLocalPassword: boolean;
   /** The caller's own role ids, to tell whether a role being required includes one they hold. */
@@ -171,7 +171,6 @@ const SecuritySettingsFields = ({
   } = useSecuritySettingsSave({
     settings,
     next,
-    hasLocalPassword: callerHasLocalPassword,
     validate,
   });
 
@@ -297,7 +296,6 @@ const SecuritySettingsFields = ({
         next={next}
         roles={roles}
         passkeysImpact={passkeysImpact}
-        callerEnrolled={callerEnrolled}
         onClose={closeDowngrade}
         onConfirm={confirmDowngrade}
       />
@@ -315,13 +313,12 @@ interface SecurityDowngradeDialogProps {
   /** Role names for the "no longer required for {roles}" line; an unknown id is shown as is. */
   roles: AdminRole[];
   passkeysImpact?: { count: number; passkeyOnlyUsers: number };
-  callerEnrolled: boolean;
   onClose: () => void;
   onConfirm: React.ComponentProps<typeof ConfirmDowngradeDialog>['onConfirm'];
 }
 
 /**
- * Picks the copy of the one credential dialog. A save that contains a single kind of downgrade
+ * Picks the copy of the one step-up dialog. A save that contains a single kind of downgrade
  * uses that kind's title and button; one that combines several names each change, one line each:
  * the roles no longer required, a lowered mode, a longer grace period or trust period, and the
  * passkeys no longer accepted.
@@ -332,7 +329,6 @@ const SecurityDowngradeDialog = ({
   next,
   roles,
   passkeysImpact,
-  callerEnrolled,
   onClose,
   onConfirm,
 }: SecurityDowngradeDialogProps) => {
@@ -442,8 +438,6 @@ const SecurityDowngradeDialog = ({
   return (
     <ConfirmDowngradeDialog
       open={downgrade !== null}
-      requiresPassword={downgrade?.requiresCredentials ?? true}
-      requiresCode={callerEnrolled}
       onClose={onClose}
       onConfirm={onConfirm}
       title={title}
@@ -488,7 +482,7 @@ const SecurityPage = () => {
   const { roles, isLoading: isLoadingRoles } = useAdminRoles(undefined, { skip: !canReadRoles });
   // Same cache entry as `useAdminRoles`, read for `isUninitialized` only
   const { isUninitialized: isUninitializedRoles } = useGetRolesQuery({}, { skip: !canReadRoles });
-  // The caller's own enrolment decides whether a downgrade needs a code; a 404 here is the same
+  // The caller's own enrolment, for the enrol-first guard; a 404 here is the same
   // kill-switch signal and simply reads as "not enrolled".
   const { data: mfaStatus } = useGetMfaStatusQuery();
   const callerRoleIds = useAuth('SecurityPage', (state) =>

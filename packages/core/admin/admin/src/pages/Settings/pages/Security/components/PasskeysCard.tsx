@@ -19,8 +19,8 @@ interface PasskeysCardProps {
 /**
  * The third card on the Security page. Turning passkeys off deletes nothing: the passkeys are
  * kept and stop being accepted at login until passkeys are turned back on. It still turns off the
- * factor that cannot be phished, so the page's save asks for confirmation (and credentials, see
- * `requiresPasskeysCredentials`) in that direction only.
+ * factor that cannot be phished, so the page's save asks for confirmation and a step-up in that
+ * direction only.
  */
 const PasskeysCard = ({ value, onChange, canUpdate, saveError }: PasskeysCardProps) => {
   const { formatMessage } = useIntl();

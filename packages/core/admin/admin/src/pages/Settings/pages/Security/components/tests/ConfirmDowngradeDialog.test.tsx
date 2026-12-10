@@ -1,79 +1,113 @@
-import { fireEvent, render, screen, waitFor } from '@tests/utils';
+import { fireEvent, render, screen, server, waitFor } from '@tests/utils';
 
+import { mockStepUp } from '../../../../../../components/StepUp/tests/stepUpHandlers';
 import { ConfirmDowngradeDialog } from '../ConfirmDowngradeDialog';
 
-const renderDialog = (props: Partial<React.ComponentProps<typeof ConfirmDowngradeDialog>> = {}) => {
+import type { ReauthMethod } from '../../../../../../../../shared/contracts/mfa';
+
+const renderDialog = (
+  props: Partial<React.ComponentProps<typeof ConfirmDowngradeDialog>> = {},
+  methods: ReauthMethod[] = ['totp', 'recovery']
+) => {
+  const { handlers, record } = mockStepUp({ methods });
+  server.use(...handlers);
   const onConfirm = jest.fn().mockResolvedValue(undefined);
   const onClose = jest.fn();
   const utils = render(
-    <ConfirmDowngradeDialog open requiresCode onClose={onClose} onConfirm={onConfirm} {...props} />
+    <ConfirmDowngradeDialog open onClose={onClose} onConfirm={onConfirm} {...props} />
   );
-  return { ...utils, onConfirm, onClose };
+  return { ...utils, onConfirm: (props.onConfirm as jest.Mock) ?? onConfirm, onClose, record };
 };
 
 describe('ConfirmDowngradeDialog', () => {
-  it('asks for the password and a code when the caller is enrolled', () => {
+  it('asks an enrolled caller for a second factor, not the password', async () => {
     renderDialog();
 
     expect(
       screen.getByRole('alertdialog', { name: 'Lower two-factor requirements?' })
     ).toBeInTheDocument();
-    expect(screen.getByText('Confirm your password and a code to continue.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Current password*')).toBeInTheDocument();
-    expect(screen.getByLabelText('Authentication code*')).toHaveAttribute(
+    expect(await screen.findByLabelText('Authentication code*')).toHaveAttribute(
       'autocomplete',
       'one-time-code'
     );
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Lower requirements' })).toBeDisabled();
   });
 
-  it('asks for the password only when the caller is not enrolled', async () => {
-    const { user, onConfirm } = renderDialog({ requiresCode: false });
+  it('spends a security-settings.downgrade step-up by default and hands over its token', async () => {
+    const { user, onConfirm, record } = renderDialog();
+
+    await user.type(await screen.findByLabelText('Authentication code*'), ' 123456 ');
+    fireEvent.click(screen.getByRole('button', { name: 'Lower requirements' }));
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('step-up-token-1'));
+    expect(record.bodies).toEqual([
+      { action: 'security-settings.downgrade', method: 'totp', code: '123456' },
+    ]);
+  });
+
+  it('asks a caller with no second factor for the password', async () => {
+    const { user, onConfirm, record } = renderDialog({}, ['password']);
 
     expect(screen.queryByLabelText('Authentication code*')).not.toBeInTheDocument();
-    expect(screen.getByText('Confirm your password to continue.')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Your password*'), 'Testing123!');
     fireEvent.click(screen.getByRole('button', { name: 'Lower requirements' }));
 
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ password: 'Testing123!' }));
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('step-up-token-1'));
+    expect(record.bodies[0]).toMatchObject({ method: 'password', password: 'Testing123!' });
   });
 
-  it('submits the trimmed code with the password and clears the fields on success', async () => {
-    const { user, onConfirm } = renderDialog();
+  /** No more exemption: an SSO-only administrator steps up on a recent login. */
+  it('steps up a single sign-on caller on a recent login, with nothing to type', async () => {
+    const { onConfirm, record } = renderDialog({ confirmLabel: 'Disable' }, ['recent-login']);
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), ' 123456 ');
+    expect(await screen.findByText(/You signed in a few minutes ago/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
+
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith('step-up-token-1'));
+    expect(record.bodies[0]).toEqual({
+      action: 'security-settings.downgrade',
+      method: 'recent-login',
+    });
+  });
+
+  it('names the user acted on for an action on another user', async () => {
+    const { user, onConfirm, record } = renderDialog({
+      action: 'mfa.users.reset',
+      subjectId: 7,
+    });
+
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Lower requirements' }));
 
-    await waitFor(() =>
-      expect(onConfirm).toHaveBeenCalledWith({ password: 'Testing123!', code: '123456' })
-    );
+    await waitFor(() => expect(onConfirm).toHaveBeenCalled());
+    expect(record.bodies[0]).toEqual({
+      action: 'mfa.users.reset',
+      subjectId: 7,
+      method: 'totp',
+      code: '123456',
+    });
   });
 
-  it('shows the returned error and stays open when onConfirm rejects the credentials', async () => {
-    const onConfirm = jest.fn().mockResolvedValue('Invalid credentials');
+  it('shows the returned error and stays open, ready for a new step-up', async () => {
+    const onConfirm = jest.fn().mockResolvedValue('Someone else changed the settings.');
     const { user, onClose } = renderDialog({ onConfirm });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '000000');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Lower requirements' }));
 
     // The design system's permanent `#live-region-alert` node always carries `role="alert"`, even
-    // empty, so a bare `findByRole('alert')` query resolves to it immediately instead of waiting
-    // for the real one (same caveat documented in `MfaNotices.test.tsx` and
-    // `TwoFactorSection.test.tsx`) -- assert on text instead.
-    expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
+    // empty, so assert on text instead.
+    expect(await screen.findByText('Someone else changed the settings.')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
-    // the password is kept so the user can retry the code without retyping it
-    expect(screen.getByLabelText('Current password*')).toHaveValue('Testing123!');
+    // The token is spent: the next try takes a fresh code
+    expect(screen.getByLabelText('Authentication code*')).toHaveValue('');
   });
 
-  it('keeps the confirm button disabled until the password and a 6+ character code are present', async () => {
+  it('keeps the confirm button disabled until a 6+ character code is present', async () => {
     const { user } = renderDialog();
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    expect(screen.getByRole('button', { name: 'Lower requirements' })).toBeDisabled();
-    await user.type(screen.getByLabelText('Authentication code*'), '12345');
+    await user.type(await screen.findByLabelText('Authentication code*'), '12345');
     expect(screen.getByRole('button', { name: 'Lower requirements' })).toBeDisabled();
     await user.type(screen.getByLabelText('Authentication code*'), '6');
     expect(screen.getByRole('button', { name: 'Lower requirements' })).toBeEnabled();
@@ -82,27 +116,28 @@ describe('ConfirmDowngradeDialog', () => {
   it('does not submit twice for one click and Enter racing each other', async () => {
     let resolve!: (v: undefined) => void;
     const onConfirm = jest.fn(() => new Promise<undefined>((r) => (resolve = r)));
-    const { user } = renderDialog({ onConfirm });
+    const { user, record } = renderDialog({ onConfirm });
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
-    await user.type(screen.getByLabelText('Authentication code*'), '123456');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Lower requirements' }));
     fireEvent.submit(screen.getByRole('button', { name: 'Lower requirements' }).closest('form')!);
 
-    expect(onConfirm).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
+    expect(record.bodies).toHaveLength(1);
     resolve(undefined);
   });
 
-  it('clears the fields and calls onClose on Cancel', async () => {
-    const { user, onClose } = renderDialog();
+  it('calls onClose on Cancel and steps up for nothing', async () => {
+    const { user, onClose, record } = renderDialog();
 
-    await user.type(screen.getByLabelText('Current password*'), 'Testing123!');
+    await user.type(await screen.findByLabelText('Authentication code*'), '123456');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(onClose).toHaveBeenCalled();
+    expect(record.bodies).toHaveLength(0);
   });
 
-  it('renders the caller-supplied title, description and button instead of the defaults', () => {
+  it('renders the caller-supplied title, description and button instead of the defaults', async () => {
     renderDialog({
       title: 'Turn passkeys off?',
       description: '4 passkeys stop being accepted at login.',
@@ -112,19 +147,7 @@ describe('ConfirmDowngradeDialog', () => {
     expect(screen.getByRole('alertdialog', { name: 'Turn passkeys off?' })).toBeInTheDocument();
     expect(screen.getByText('4 passkeys stop being accepted at login.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disable' })).toBeInTheDocument();
-    // the credential fields are unaffected by the copy override
-    expect(screen.getByLabelText('Current password*')).toBeInTheDocument();
-    expect(screen.getByLabelText('Authentication code*')).toBeInTheDocument();
-  });
-
-  /** An SSO-only administrator turning passkeys off: the server asks them for nothing. */
-  it('confirms without credential fields when no password is required', async () => {
-    const { onConfirm } = renderDialog({ requiresPassword: false, confirmLabel: 'Disable' });
-
-    expect(screen.queryByLabelText('Current password*')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Confirm your password/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
-
-    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(undefined));
+    // the step-up is unaffected by the copy override
+    expect(await screen.findByLabelText('Authentication code*')).toBeInTheDocument();
   });
 });

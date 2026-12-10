@@ -13,11 +13,14 @@ const STORED: SecuritySettings = {
   passkeys: { enabled: true },
 };
 
+/** Records each saved body, with the step-up header it carried under `header`. */
 const captureSave = () => {
   const bodies: unknown[] = [];
   server.use(
     http.put('/admin/security-settings', async ({ request }) => {
-      bodies.push(await request.json());
+      const body = (await request.json()) as Record<string, unknown>;
+      const header = request.headers.get('X-Strapi-Reauth');
+      bodies.push(header ? { ...body, header } : body);
       return HttpResponse.json({ data: STORED });
     })
   );
@@ -42,7 +45,6 @@ const renderSave = (
     useSecuritySettingsSave({
       settings: STORED,
       next: { ...STORED, ...next },
-      hasLocalPassword: true,
       ...options,
     })
   );
@@ -109,7 +111,6 @@ describe('useSecuritySettingsSave', () => {
       lowersEnforcement: true,
       widensTrust: true,
       disablesPasskeys: true,
-      requiresCredentials: true,
     });
     await waitFor(() =>
       expect(result.current.passkeysImpact).toEqual({ count: 4, passkeyOnlyUsers: 1 })
@@ -117,16 +118,16 @@ describe('useSecuritySettingsSave', () => {
 
     let message: string | undefined = 'unset';
     await act(async () => {
-      message = await result.current.confirmDowngrade({ password: 'Testing123!', code: '123456' });
+      message = await result.current.confirmDowngrade('step-up-token');
     });
 
     expect(message).toBeUndefined();
+    // The step-up travels in the header; the body carries the settings only
     expect(bodies[0]).toEqual({
       mfa: { ...STORED.mfa, mode: 'off' },
       trustedDevices: { enabled: true, days: 60 },
       passkeys: { enabled: false },
-      password: 'Testing123!',
-      code: '123456',
+      header: 'step-up-token',
     });
     expect(result.current.downgrade).toBeNull();
   });
@@ -149,27 +150,34 @@ describe('useSecuritySettingsSave', () => {
     expect(result.current.passkeysImpact).toBeUndefined();
   });
 
-  it('asks an SSO-only caller for nothing when turning passkeys off is the only downgrade', async () => {
-    const { result } = renderSave({ passkeys: { enabled: false } }, { hasLocalPassword: false });
+  /** No exemption is left: turning passkeys off alone still opens the step-up dialog. */
+  it('asks for a step-up when turning passkeys off is the only downgrade', async () => {
+    const bodies = captureSave();
+    const { result } = renderSave({ passkeys: { enabled: false } });
 
     await act(async () => {
       await result.current.save();
     });
 
-    expect(result.current.downgrade?.requiresCredentials).toBe(false);
+    expect(result.current.downgrade).toEqual({
+      lowersEnforcement: false,
+      widensTrust: false,
+      disablesPasskeys: true,
+    });
+    expect(bodies).toHaveLength(0);
   });
 
-  it('asks an SSO-only caller for credentials once another downgrade joins it', async () => {
-    const { result } = renderSave(
-      { passkeys: { enabled: false }, trustedDevices: { enabled: true, days: 60 } },
-      { hasLocalPassword: false }
-    );
+  it('saves a change that relaxes nothing without a step-up', async () => {
+    const bodies = captureSave();
+    const { result } = renderSave({ trustedDevices: { enabled: true, days: 7 } });
 
     await act(async () => {
       await result.current.save();
     });
 
-    expect(result.current.downgrade?.requiresCredentials).toBe(true);
+    expect(result.current.downgrade).toBeNull();
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).not.toHaveProperty('header');
   });
 
   it('shows the blast radius of a raise before anything else, then carries on', async () => {
@@ -193,7 +201,7 @@ describe('useSecuritySettingsSave', () => {
     await act(async () => {
       await result.current.confirmRaise();
     });
-    // the widened trust still needs credentials after the raise is confirmed
+    // the widened trust still needs a step-up after the raise is confirmed
     expect(result.current.impact).toBeNull();
     expect(result.current.downgrade?.widensTrust).toBe(true);
     expect(bodies).toHaveLength(0);
@@ -229,7 +237,7 @@ describe('useSecuritySettingsSave', () => {
   });
 
   it('returns the refusal message from the dialog and keeps it open', async () => {
-    refuse('Invalid credentials');
+    refuse('Your confirmation expired');
     const { result } = renderSave({ passkeys: { enabled: false } });
 
     await act(async () => {
@@ -237,10 +245,10 @@ describe('useSecuritySettingsSave', () => {
     });
     let message: string | undefined;
     await act(async () => {
-      message = await result.current.confirmDowngrade({ password: 'x' });
+      message = await result.current.confirmDowngrade('step-up-token');
     });
 
-    expect(message).toBe('Invalid credentials');
+    expect(message).toBe('Your confirmation expired');
     expect(result.current.downgrade).not.toBeNull();
   });
 });

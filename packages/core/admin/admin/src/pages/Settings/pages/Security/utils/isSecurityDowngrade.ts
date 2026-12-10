@@ -9,7 +9,7 @@ import {
 import type { MfaEnforcementSettings } from '../../../../../../../shared/contracts/security-settings';
 
 /** The downgrade rules are shared with the server, which is the authority; the client only uses
- * them to decide whether to ask for credentials first. */
+ * them to decide whether to ask for a step-up first. */
 export { enforcedRoleIds, isPasskeysDisable, isSecurityDowngrade, isTrustedDevicesDowngrade };
 
 /**
@@ -32,18 +32,4 @@ export const isEnforcementRaise = (
     next.mode === 'optional' &&
     next.requiredRoles.some((id) => !previous.requiredRoles.includes(id))
   );
-};
-
-/** An SSO-only actor is let through only when disabling passkeys is the ONLY term that tripped.
- * The other two are parameters, not baked in as `false`, so that narrowness is provable here. */
-export const requiresPasskeysCredentials = (
-  hasLocalPassword: boolean,
-  disablesPasskeys: boolean,
-  lowersEnforcement = false,
-  widensTrust = false
-): boolean => {
-  if (!disablesPasskeys && !lowersEnforcement && !widensTrust) {
-    return false;
-  }
-  return hasLocalPassword || lowersEnforcement || widensTrust;
 };
