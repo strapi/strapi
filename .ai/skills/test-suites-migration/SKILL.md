@@ -1,6 +1,6 @@
 ---
 name: test-suites-migration
-description: Use when migrating a test domain from `tests/` to `tests-next/`, or when deciding whether a new API or E2E test goes in `tests/` or `tests-next/` while both exist. Not for writing a test in a domain already in `tests-next/` (use the `test-suites` skill).
+description: Use when migrating a test domain from `tests/` to `tests-next/`, or when a new API or E2E test, or an open PR, still targets `tests/`. Not for writing a test in a domain already in `tests-next/` (use the `test-suites` skill).
 ---
 
 # Test suites migration (`tests/` → `tests-next/`)
@@ -16,13 +16,12 @@ Old names can differ from the domain (`media-library` and `upload`): match by wh
 
 ## Where a new test goes
 
-- Domain in `tests-next/`: there, with the `test-suites` skill.
-- Domain still in `tests/`, or with no tests yet: in `tests/`, with the old patterns.
-- Migration PR open for the domain: stop and tell the user. New tests for that domain are agreed with the PR's author and migrated in that PR. Find such a PR by the paths it changes (`[]` means none; keep `--limit` above the number of open PRs):
+- `tests/` has no ui or api tests left: every new test goes in `tests-next/`, with the `test-suites` skill, in its domain's folder (a new folder for a new domain).
+- An open PR that still adds a test under `tests/e2e/tests/` or `tests/api/`: the test moves to `tests-next/` in that PR. Find such PRs by the paths they change (`[]` means none; keep `--limit` above the number of open PRs):
 
 ```bash
 gh pr list --repo strapi/strapi --state open --limit 1000 --json number,title,files \
-  --jq '[.[] | select(any(.files[]; .path | startswith("tests-next/<suite>/tests/<path>/"))) | {number, title}]'
+  --jq '[.[] | select(any(.files[]; .path | startswith("tests/api/") or startswith("tests/e2e/tests/"))) | {number, title}]'
 ```
 
 ## Migrate a domain

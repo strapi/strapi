@@ -16,7 +16,7 @@ packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-c
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
 docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
-tests/               # Legacy test infrastructure: API integration (tests/api), migration, unit-test helpers; its E2E suite has no tests left
+tests/               # Legacy test infrastructure: migration, unit-test helpers; its E2E and API suites have no tests left
 tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
                      #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
                      #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
@@ -150,13 +150,14 @@ yarn test:ts                 # all packages + front + back
 
 ### API integration tests
 
-Integration tests live in `tests/api/`. `yarn test:api` regenerates its test app (`test-apps/api`) on every run, so never reuse a stale one with `--no-generate-app` (stale apps cause misleading failures). `yarn test:generate-app` generates `test-apps/base`, which the API tests don't use.
+API integration tests live in `tests-next/api/tests/`, one folder per domain (`*.api-test.ts`, Vitest, one app per test file). Run `yarn build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_next_api` job. See [tests-next/api/README.md](tests-next/api/README.md) for the rest.
 
 ```bash
-yarn test:api                # SQLite
-yarn test:api --db=postgres
-yarn test:api --db=mysql
-yarn test:api -u             # update snapshots
+yarn workspace @strapi/tests-api test                                     # SQLite
+TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
+TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
+yarn workspace @strapi/tests-api test tests/core/upload                   # one folder or file
+STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn workspace @strapi/tests-api test  # EE
 ```
 
 ### CLI tests
@@ -184,7 +185,6 @@ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # 
 ### EE toggles
 
 - `STRAPI_TEST_EDITION=ee` with `STRAPI_LICENSE`: runs the `tests-next` suites as Enterprise
-- `RUN_EE=true`: CI input of the legacy API jobs (`.github/actions/run-api-tests`)
 
 ### Pre-PR checklist
 
