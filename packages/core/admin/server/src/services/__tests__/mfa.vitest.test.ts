@@ -3383,6 +3383,102 @@ describe('mfa notifications', () => {
     // factor itself that are mailed.
     expect(sendTemplatedEmail).not.toHaveBeenCalled();
   });
+
+  // A request path fires a notice and returns; the email and the hub emit are left running. The
+  // admin destroy hook has to be able to wait for them, otherwise their error handlers run after
+  // the container is torn down and `strapi.log` itself throws.
+  test('settlePendingNotices waits for an in-flight email and hub emit started by notify', async () => {
+    let releaseEmail: (() => void) | undefined;
+    let releaseEmit: (() => void) | undefined;
+    const sendTemplatedEmail = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseEmail = resolve;
+        })
+    );
+    const { strapi, service } = setup({
+      plugin: vi.fn(() => ({ service: vi.fn(() => ({ sendTemplatedEmail })) })),
+      eventHub: {
+        emit: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              releaseEmit = resolve;
+            })
+        ),
+      },
+    });
+
+    service.notify('1', 'enabled');
+    await flushMicrotasks();
+    expect(strapi.eventHub.emit).toHaveBeenCalled();
+    expect(sendTemplatedEmail).toHaveBeenCalled();
+
+    let settled = false;
+    const settling = service.settlePendingNotices().then(() => {
+      settled = true;
+    });
+    await flushMicrotasks();
+    expect(settled).toBe(false);
+
+    releaseEmail!();
+    await flushMicrotasks();
+    expect(settled).toBe(false);
+
+    releaseEmit!();
+    await settling;
+    expect(settled).toBe(true);
+  });
+
+  test('settlePendingNotices resolves at once when nothing is in flight', async () => {
+    const { service } = setup();
+
+    await expect(service.settlePendingNotices()).resolves.toBeUndefined();
+  });
+
+  test('settlePendingNotices stops waiting after its timeout so a stuck provider cannot hold shutdown', async () => {
+    const sendTemplatedEmail = vi.fn(() => new Promise<void>(() => {}));
+    const { service } = setup({
+      plugin: vi.fn(() => ({ service: vi.fn(() => ({ sendTemplatedEmail })) })),
+    });
+
+    service.notify('1', 'enabled');
+    await flushMicrotasks();
+
+    await expect(service.settlePendingNotices({ timeoutMs: 10 })).resolves.toBeUndefined();
+  });
+
+  test('a notice failing after the logger is gone does not throw', async () => {
+    let rejectEmail: ((error: Error) => void) | undefined;
+    const sendTemplatedEmail = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectEmail = reject;
+        })
+    );
+    const { strapi, service } = setup({
+      plugin: vi.fn(() => ({ service: vi.fn(() => ({ sendTemplatedEmail })) })),
+      eventHub: { emit: vi.fn().mockRejectedValue(new Error('listener failed')) },
+    });
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+
+    try {
+      service.notify('1', 'enabled');
+      await flushMicrotasks();
+
+      // What a destroyed container does: resolving the logger throws.
+      strapi.log.error = vi.fn(() => {
+        throw new Error('Could not resolve service logger');
+      });
+      rejectEmail!(new Error('smtp down'));
+
+      await expect(service.settlePendingNotices()).resolves.toBeUndefined();
+      await flushMicrotasks();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
 });
 
 describe('mfa service: event pruning', () => {

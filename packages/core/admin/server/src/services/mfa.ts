@@ -1015,6 +1015,33 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   /**
+   * Notices a request path started and did not wait for. `settlePendingNotices`, called from the
+   * admin destroy hook, waits for them so they do not outlive the container they log through.
+   */
+  const pendingNotices = new Set<Promise<unknown>>();
+
+  const trackNotice = <T>(promise: Promise<T>): Promise<T> => {
+    pendingNotices.add(promise);
+    const forget = () => {
+      pendingNotices.delete(promise);
+    };
+    promise.then(forget, forget);
+    return promise;
+  };
+
+  /**
+   * A notice can settle while Strapi is shutting down, when resolving the logger itself throws.
+   * Logging a notice failure must never turn into an unhandled rejection of its own.
+   */
+  const logNoticeError = (message: string, meta: unknown) => {
+    try {
+      strapi.log.error(message, meta);
+    } catch {
+      // The logger is gone; there is nowhere left to report this.
+    }
+  };
+
+  /**
    * Fire and forget, as `forgotPassword` is: many self-hosted instances configure no provider, so
    * email cannot be a hard dependency of a security control.
    *
@@ -1026,6 +1053,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * is detached rather than part of it: `eventHub.emit` awaits every subscriber, and with EE audit
    * logging on that means a `findOne` and an insert, either of which can throw. Its failures are
    * logged, not propagated. Request paths use `notify` instead, which does not return the promise.
+   * Both halves are tracked in `pendingNotices` so shutdown can wait for them.
    */
   const sendNotice = (
     userId: string,
@@ -1033,9 +1061,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     extra: { byUserId?: string; count?: number } = {}
   ): Promise<void> => {
     const event = `admin.mfa.${type.replaceAll('_', '.')}`;
-    strapi.eventHub.emit(event, { userId, ...extra }).catch((error) => {
-      strapi.log.error(`An event listener failed while handling ${event}`, { error });
-    });
+    trackNotice(
+      strapi.eventHub.emit(event, { userId, ...extra }).catch((error) => {
+        logNoticeError(`An event listener failed while handling ${event}`, { error });
+      })
+    );
 
     if (!isEmailedNotice(type)) {
       return Promise.resolve();
@@ -1043,34 +1073,36 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     const change = CHANGE_NOTICE_TEXT[type];
 
-    return (async () => {
-      try {
-        const user = await userQuery().findOne({
-          where: { id: userId },
-          select: ['email', 'firstname'],
-        });
-        if (!user?.email) return;
+    return trackNotice(
+      (async () => {
+        try {
+          const user = await userQuery().findOne({
+            where: { id: userId },
+            select: ['email', 'firstname'],
+          });
+          if (!user?.email) return;
 
-        await strapi
-          .plugin('email')
-          .service('email')
-          .sendTemplatedEmail(
-            {
-              to: user.email,
-              from: strapi.config.get('admin.forgotPassword.from'),
-              replyTo: strapi.config.get('admin.forgotPassword.replyTo'),
-            },
-            strapi.config.get('admin.auth.mfa.emailTemplate', mfaChangedTemplate),
-            {
-              user: { email: user.email, firstname: user.firstname },
-              change,
-              changedAt: new Date().toISOString(),
-            }
-          );
-      } catch (error) {
-        strapi.log.error('Failed to send the two-factor change notification', error);
-      }
-    })();
+          await strapi
+            .plugin('email')
+            .service('email')
+            .sendTemplatedEmail(
+              {
+                to: user.email,
+                from: strapi.config.get('admin.forgotPassword.from'),
+                replyTo: strapi.config.get('admin.forgotPassword.replyTo'),
+              },
+              strapi.config.get('admin.auth.mfa.emailTemplate', mfaChangedTemplate),
+              {
+                user: { email: user.email, firstname: user.firstname },
+                change,
+                changedAt: new Date().toISOString(),
+              }
+            );
+        } catch (error) {
+          logNoticeError('Failed to send the two-factor change notification', error);
+        }
+      })()
+    );
   };
 
   /**
@@ -1084,8 +1116,32 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     extra: { byUserId?: string; count?: number } = {}
   ): void => {
     sendNotice(userId, type, extra).catch((error) => {
-      strapi.log.error('Failed to send the two-factor change notification', error);
+      logNoticeError('Failed to send the two-factor change notification', error);
     });
+  };
+
+  /**
+   * Waits for every notice still in flight, for the admin destroy hook. Bounded, so a provider that
+   * never answers cannot hold shutdown open. Loops because a settling notice can start another.
+   */
+  const settlePendingNotices = async ({ timeoutMs = 5000 }: { timeoutMs?: number } = {}) => {
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), timeoutMs);
+      timer.unref?.();
+    });
+
+    try {
+      while (pendingNotices.size > 0) {
+        const outcome = await Promise.race([
+          Promise.allSettled(Array.from(pendingNotices)),
+          timedOut,
+        ]);
+        if (outcome === 'timeout') return;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   /**
@@ -1792,6 +1848,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     recordEvent,
     notify,
     sendNotice,
+    settlePendingNotices,
     pruneEvents,
     unseenEvents,
     recentEvents,
