@@ -1,10 +1,11 @@
 import { useId, useRef, useState } from 'react';
 
 import { Checkbox, Flex, Popover, Typography } from '@strapi/design-system';
-import { Check, Cross } from '@strapi/icons';
+import { Check, Cross, Information } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
+import { useTracking, MEDIA_LIBRARY_LOCATION } from '../../../hooks/useTracking';
 import { getTranslationKey } from '../../../utils/translations';
 import {
   DATE_PRESETS,
@@ -18,11 +19,21 @@ import {
   type TypeCondition,
   type TypeFilter,
   type TypeValue,
+  type UsageCondition,
+  type UsageFilter,
+  type UsageValue,
 } from '../hooks/useListFilters';
-import { parseCalendarDate } from '../utils/buildAssetFilters';
+import { parseCalendarDate, selectsUsedAssets } from '../utils/buildAssetFilters';
 
 import { DateRangeCalendar } from './DateRangeCalendar';
-import { DATE_FIELD_LABELS, FILTER_PANEL_WIDTH, PRESET_LABELS, TYPE_LABELS } from './FilterMenu';
+import {
+  DATE_FIELD_LABELS,
+  FILTER_PANEL_WIDTH,
+  PRESET_LABELS,
+  TYPE_LABELS,
+  USAGE_FIELD_LABEL,
+  USAGE_VALUE_LABELS,
+} from './FilterMenu';
 
 import type { MessageDescriptor } from 'react-intl';
 
@@ -138,6 +149,11 @@ const PRESET_CONDITION_LABELS: Record<PresetCondition, MessageDescriptor> = {
     id: getTranslationKey('list.filters.condition.not-within-last'),
     defaultMessage: 'not within the last',
   },
+};
+
+const USAGE_CONDITION_LABELS: Record<UsageCondition, MessageDescriptor> = {
+  is: { id: getTranslationKey('list.filters.condition.is'), defaultMessage: 'is' },
+  isNot: { id: getTranslationKey('list.filters.condition.is-not'), defaultMessage: 'is not' },
 };
 
 const RANGE_CONDITION_LABELS: Record<RangeCondition, MessageDescriptor> = {
@@ -319,11 +335,25 @@ const FilterBadge = ({
   onRemove: () => void;
 }) => {
   const { formatMessage } = useIntl();
+  const { trackUsage } = useTracking();
+
+  // Either segment of a usage badge flips its meaning, which is what tells
+  // cleanups ("not in use") apart from impact checks.
+  const changeUsage = (next: UsageFilter) => {
+    trackUsage('didFilterMediaLibraryElements', {
+      location: MEDIA_LIBRARY_LOCATION,
+      filter: 'usage',
+      value: selectsUsedAssets(next) ? 'used' : 'unused',
+    });
+    onChange(next);
+  };
 
   const fieldLabel =
     filter.kind === 'type'
       ? formatMessage({ id: getTranslationKey('list.filters.field.type'), defaultMessage: 'Type' })
-      : formatMessage(DATE_FIELD_LABELS[filter.field]);
+      : filter.kind === 'usage'
+        ? formatMessage(USAGE_FIELD_LABEL)
+        : formatMessage(DATE_FIELD_LABELS[filter.field]);
 
   return (
     <BadgePill alignItems="stretch" data-testid="filter-badge">
@@ -343,6 +373,33 @@ const FilterBadge = ({
             onPick={(condition) => onChange({ ...filter, condition })}
           />
           <TypeValuePopover filter={filter} onChange={onChange} />
+        </>
+      )}
+
+      {filter.kind === 'usage' && (
+        <>
+          <SegmentPopover
+            label={formatMessage(USAGE_CONDITION_LABELS[filter.condition])}
+            options={['is', 'isNot'] as UsageCondition[]}
+            active={filter.condition}
+            getOptionLabel={(option) => formatMessage(USAGE_CONDITION_LABELS[option])}
+            onPick={(condition) => {
+              if (condition !== filter.condition) {
+                changeUsage({ ...filter, condition });
+              }
+            }}
+          />
+          <SegmentPopover
+            label={formatMessage(USAGE_VALUE_LABELS[filter.value])}
+            options={['inUse', 'notInUse'] as UsageValue[]}
+            active={filter.value}
+            getOptionLabel={(option) => formatMessage(USAGE_VALUE_LABELS[option])}
+            onPick={(value) => {
+              if (value !== filter.value) {
+                changeUsage({ ...filter, value });
+              }
+            }}
+          />
         </>
       )}
 
@@ -403,6 +460,7 @@ interface FilterBadgesProps {
 }
 
 export const FilterBadges = ({ listFilters, compact = false }: FilterBadgesProps) => {
+  const { formatMessage } = useIntl();
   const { filters, updateFilter, removeFilter } = listFilters;
   /**
    * Stable per-slot keys held in a ref. The ref is written during render, but
@@ -452,6 +510,17 @@ export const FilterBadges = ({ listFilters, compact = false }: FilterBadgesProps
           }}
         />
       ))}
+      {filters.some((filter) => filter.kind === 'usage') && (
+        <Flex gap={2} alignItems="center">
+          <Information aria-hidden width="1.6rem" height="1.6rem" fill="neutral600" />
+          <Typography variant="pi" textColor="neutral600">
+            {formatMessage({
+              id: getTranslationKey('list.filters.usage.rich-text-note'),
+              defaultMessage: 'Assets placed inside formatted text aren’t detected yet.',
+            })}
+          </Typography>
+        </Flex>
+      )}
     </BadgesRoot>
   );
 };

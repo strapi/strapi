@@ -71,14 +71,15 @@ Gate where they are registered, not inside each handler:
   models. Two-factor authentication routes every such query through a helper that throws an error
   naming the flag (`mfa/query.ts`), so a missed check fails clearly.
 
-The routes are registered after the register phase and before the bootstrap phase. A test that
-turns a flag on with `strapi.config.set` must do it before register (the `register` option of the
-API tests' `createStrapiInstance`), not in a `bootstrap` hook.
+The routes are registered after the register phase and before the bootstrap phase, so a flag
+must be on before register. The API suites (`tests-next/api`) set it in the app's config before
+boot: `scaffoldConfig(app, 'features', { future: { <flag>: true } })`. A server script's
+`register` hook runs after the core plugins registered, which is too late for their routes.
 
-A test that boots several instances in one file with the flag in different states needs a fresh
-module registry for each (`jest.resetModules()`, then `require` the API test helpers): a plugin's
-router callbacks are evaluated by the first boot that loads the plugin, and a later boot in the
-same registry reuses that boot's routes.
+A test that needs the flag in different states over one database restarts its server with the
+config changed in between (`server.restart({ beforeStart })`, then `scaffoldConfig`). Each boot is
+its own process, so nothing a previous boot loaded, such as a plugin's router callbacks, carries
+over: `tests-next/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` does this.
 
 A CLI command is registered before the application configuration can be read, so it cannot be
 left out when the flag is off. Check the flag right after the application loads and exit with an

@@ -3063,7 +3063,7 @@ describeIfFeature('cms-content-releases', getServer, 'Content Releases API', () 
       ]);
       const recorded = (await getActionsByEntry(ranRelease.id))[deletedId];
 
-      // All locales: deleting a single locale of a non-localized entry keeps its actions (EE-254)
+      // All locales: deleting a single locale of a non-localized entry keeps its actions
       await documents(ctx.server, productUID, 'delete', { documentId: deletedId, locale: '*' });
 
       // The deletion removes release actions without awaiting it

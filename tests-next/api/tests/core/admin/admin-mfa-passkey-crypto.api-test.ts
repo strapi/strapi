@@ -1,0 +1,194 @@
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { queryDb, scaffoldConfig, stopAllServers } from '@strapi/tests-shared';
+
+import type { TestApp } from '../../helpers';
+import {
+  createRequest,
+  createSuperAdminRequest,
+  MFA_MODEL,
+  resetSharedMfaState,
+  role,
+  setCookieFor,
+  setupMfaApp,
+  totpFor,
+  TRUST_COOKIE,
+  user as seededUser,
+} from './utils/mfa';
+import { createSoftwareAuthenticator } from './utils/software-authenticator';
+
+const RP_ID = 'localhost';
+const ORIGIN = 'http://localhost:1337';
+
+/**
+ * Passkeys against real cryptography. Every unit test mocks `@simplewebauthn/server`'s
+ * verification, and the only real ceremonies were two Chromium e2e journeys, so a library upgrade
+ * that changed behaviour rather than shape would pass CI. Here a software authenticator produces
+ * real attestation and assertion responses, and the server verifies them for real -- including
+ * the refusals: a replayed counter, a foreign origin, a foreign relying party, a duplicate
+ * credential.
+ */
+describe('Admin MFA: passkeys verified against real cryptography', () => {
+  let ctx: TestApp;
+  /** Anonymous requests: `createRequest({ strapi })` of the old suite. */
+  const http = () => createRequest(ctx.server);
+
+  let user: { id: number; email: string };
+  let recoveryCodes: string[] = [];
+  let superAdminId: number;
+  let headers: Record<string, string>;
+  const password = 'Password123';
+  const authenticator = createSoftwareAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+
+  const login = () => http().post('/admin/login', { body: { email: user.email, password } });
+
+  /** A fresh challenge and the passkey options issued against it. */
+  const passkeyChallenge = async () => {
+    const challenge = await login();
+    const { challengeToken } = challenge.body.data;
+    const options = await http().post('/admin/login/mfa/webauthn/options', {
+      body: { challengeToken },
+    });
+    expect(options.statusCode).toBe(200);
+    return { challengeToken, options: options.body.data };
+  };
+
+  const verifyAssertion = (challengeToken: string, assertion: unknown, extra = {}) =>
+    http().post('/admin/login/mfa/webauthn', {
+      body: { challengeToken, assertion, ...extra },
+    });
+
+  beforeAll(async () => {
+    ctx = await setupMfaApp({
+      name: 'admin-mfa-passkey-crypto',
+      // The relying party the software authenticator signs for, read on each request
+      scaffold: (app) =>
+        scaffoldConfig(app, 'admin', {
+          auth: { mfa: { webauthn: { rpId: RP_ID, origins: [ORIGIN] } } },
+        }),
+      seed: {
+        adminRoles: [role('mfa-passkey-crypto-editor')],
+        adminUsers: [
+          seededUser('mfa-passkey-crypto@strapi.io', password, ['mfa-passkey-crypto-editor']),
+        ],
+      },
+    });
+    const rq = await createSuperAdminRequest(ctx.server);
+
+    const me = await rq({ url: '/admin/users/me', method: 'GET' });
+    superAdminId = me.body.data.id;
+    await resetSharedMfaState(ctx.server, { userIds: [superAdminId] });
+
+    [, user] = ctx.seeded.adminUsers;
+
+    // TOTP is the mandatory base factor, so enrol it first.
+    const first = await login();
+    headers = { Authorization: `Bearer ${first.body.data.token}` };
+    const enrol = await http().post('/admin/mfa/enrol', {
+      body: { password },
+      headers,
+    });
+    const verify = await http().post('/admin/mfa/enrol/verify', {
+      body: { code: totpFor(enrol.body.data.secret) },
+      headers,
+    });
+    recoveryCodes = verify.body.data.recoveryCodes;
+  });
+
+  afterAll(stopAllServers);
+
+  test('registers a real credential, and stores its public key', async () => {
+    const options = await http().post('/admin/mfa/passkeys/options', {
+      body: { password, code: recoveryCodes.shift() },
+      headers,
+    });
+    expect(options.statusCode).toBe(200);
+
+    const registered = await http().post('/admin/mfa/passkeys', {
+      body: { name: 'Software key', registration: authenticator.register(options.body.data) },
+      headers,
+    });
+    expect(registered.statusCode).toBe(200);
+    expect(registered.body.data.name).toBe('Software key');
+
+    const row = await queryDb<any>(ctx.server, MFA_MODEL.factor, 'findOne', {
+      where: { userId: user.id, type: 'passkey' },
+    });
+    expect(row.credentialId).toBe(authenticator.credentialId);
+    expect(row.publicKey).toEqual(expect.any(String));
+  });
+
+  test('refuses to register the same authenticator twice', async () => {
+    const options = await http().post('/admin/mfa/passkeys/options', {
+      body: { password, code: recoveryCodes.shift() },
+      headers,
+    });
+
+    const again = await http().post('/admin/mfa/passkeys', {
+      body: { name: 'Same key', registration: authenticator.register(options.body.data) },
+      headers,
+    });
+
+    expect(again.statusCode).toBe(400);
+    expect(
+      await queryDb(ctx.server, MFA_MODEL.factor, 'count', {
+        where: { userId: user.id, type: 'passkey' },
+      })
+    ).toBe(1);
+  });
+
+  test('a real assertion completes the login challenge', async () => {
+    const { challengeToken, options } = await passkeyChallenge();
+
+    const res = await verifyAssertion(challengeToken, authenticator.authenticate(options));
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.token).toEqual(expect.any(String));
+  });
+
+  test('the trust grant is factor-agnostic: a passkey login can trust the browser', async () => {
+    const { challengeToken, options } = await passkeyChallenge();
+
+    const res = await verifyAssertion(challengeToken, authenticator.authenticate(options), {
+      trustDevice: true,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(setCookieFor(res, TRUST_COOKIE)).toBeDefined();
+  });
+
+  /** A signature counter that does not advance is the mark of a cloned authenticator. */
+  test('refuses an assertion whose counter went backwards', async () => {
+    const { challengeToken, options } = await passkeyChallenge();
+
+    const res = await verifyAssertion(
+      challengeToken,
+      authenticator.authenticate(options, { counter: 1 })
+    );
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.data?.token).toBeUndefined();
+  });
+
+  test('refuses an assertion made for another origin', async () => {
+    const { challengeToken, options } = await passkeyChallenge();
+
+    const res = await verifyAssertion(
+      challengeToken,
+      authenticator.authenticate(options, { origin: 'https://evil.example' })
+    );
+
+    expect(res.statusCode).toBe(400);
+  });
+
+  test('refuses an assertion made for another relying party', async () => {
+    const { challengeToken, options } = await passkeyChallenge();
+
+    const res = await verifyAssertion(
+      challengeToken,
+      authenticator.authenticate(options, { rpId: 'evil.example' })
+    );
+
+    expect(res.statusCode).toBe(400);
+  });
+});

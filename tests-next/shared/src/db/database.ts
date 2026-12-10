@@ -141,6 +141,22 @@ export const resetDatabase = async (app: App, database: Database) => {
 };
 
 /**
+ * Put the SQLite file back to the snapshot (snapshotDatabase), while no server runs on the app:
+ * the database and its schema, as they were when the snapshot was taken. restoreDatabase() can't
+ * do it once the schema changed (Content-Type Builder): it copies rows into the live tables.
+ */
+export const restoreSnapshotFile = (app: App) => {
+  const snapshot = path.join(path.dirname(app.dbFile), SQLITE_SNAPSHOT_FILE);
+  if (!fs.existsSync(snapshot)) {
+    throw new Error(`${snapshot} is missing: call snapshotDatabase() first.`);
+  }
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    fs.rmSync(`${app.dbFile}${suffix}`, { force: true });
+  }
+  fs.copyFileSync(snapshot, app.dbFile);
+};
+
+/**
  * Drop the app's Postgres or MySQL database. The suites don't call it for their own apps: the
  * next reset drops and recreates it, so per-app databases stay on the server between runs.
  */

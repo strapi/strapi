@@ -193,7 +193,7 @@ describe('transfer policy', () => {
           createdAt: '2026-08-10T00:00:00.000Z',
           updatedAt: '2026-08-10T00:00:00.000Z',
           publishedAt: '2026-08-10T00:00:00.000Z',
-          documentId: 'cms1198-document-id',
+          documentId: 'ordinary-document-id',
           locale: null,
         },
       } as never)

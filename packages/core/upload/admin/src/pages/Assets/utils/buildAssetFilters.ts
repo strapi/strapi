@@ -4,6 +4,7 @@ import {
   type ListFilter,
   type TypeFilter,
   type TypeValue,
+  type UsageFilter,
 } from '../hooks/useListFilters';
 
 /**
@@ -21,6 +22,9 @@ import {
  *   legacy catch-all (mime contains none of image/audio/video — audio
  *   included in the exclusion, fixing the legacy quirk).
  * - Dates apply to files and folders alike (folders have both timestamps).
+ * - Asset usage is read by the files endpoint from an `isUsed` clause. Folders
+ *   have no usage, so the badge hides the folders section like `type is
+ *   picture` does.
  * - "is exactly <preset>" means the calendar day of `now - delta`.
  * - Ranges are inclusive on both ends (start-of-day .. end-of-day).
  */
@@ -152,6 +156,13 @@ const buildMimeClause = (filter: TypeFilter): QueryClause | null => {
   return negated.length === 1 ? negated[0] : { $and: negated };
 };
 
+/**
+ * Whether a usage badge selects the assets in use. "is not Unused" means
+ * "Used", so the condition and the value are combined.
+ */
+export const selectsUsedAssets = (filter: UsageFilter): boolean =>
+  (filter.value === 'inUse') === (filter.condition === 'is');
+
 export interface BuiltFilters {
   /** Extra `$and` entries for the files query. */
   fileClauses: QueryClause[];
@@ -160,7 +171,8 @@ export interface BuiltFilters {
   /**
    * Whether the folders section can show at all. A type badge decides it by
    * evaluating "folder" like any other value: `is` shows folders only when
-   * folder is selected; `is not` hides them only when folder is selected.
+   * folder is selected; `is not` hides them only when folder is selected. A
+   * usage badge always hides them.
    */
   showFolders: boolean;
   /**
@@ -181,6 +193,13 @@ export const buildAssetFilters = (filters: ListFilter[], now: Date): BuiltFilter
       const clause = buildDateClause(filter, now);
       fileClauses.push(clause);
       folderClauses.push(clause);
+      continue;
+    }
+
+    if (filter.kind === 'usage') {
+      // The server only reads `isUsed` from the direct children of `filters.$and`.
+      fileClauses.push({ isUsed: { $eq: selectsUsedAssets(filter) } });
+      showFolders = false;
       continue;
     }
 

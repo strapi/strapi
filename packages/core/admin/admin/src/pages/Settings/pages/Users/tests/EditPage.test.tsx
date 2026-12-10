@@ -33,6 +33,33 @@ describe('Users | EditPage', () => {
     await screen.findByRole('option', { name: 'Editor' });
   });
 
+  it('shows an error page instead of the form when the user cannot be loaded', async () => {
+    server.use(
+      http.get('/admin/users/1', () =>
+        HttpResponse.json(
+          {
+            data: null,
+            error: { status: 404, name: 'NotFoundError', message: 'User does not exist' },
+          },
+          { status: 404 }
+        )
+      )
+    );
+
+    teamsFieldMounted.mockClear();
+    render(<EditPage />, {
+      initialEntries: ['/settings/users/1'],
+      providerOptions: { formFields: createTeamsFormFields('user') },
+    });
+
+    expect(
+      await screen.findByText('Whoops! Something went wrong. Please, try again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'First name' })).not.toBeInTheDocument();
+    // A plugin field never mounts without the user it edits
+    expect(teamsFieldMounted).not.toHaveBeenCalled();
+  });
+
   it('lets a plugin replace the roles field and sends its values with the user', async () => {
     const bodies: unknown[] = [];
 

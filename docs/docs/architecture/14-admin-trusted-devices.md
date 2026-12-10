@@ -94,7 +94,7 @@ so presenting a stolen cookie neither works nor destroys the real owner's trust.
 The row must also carry the binding of the password the user has **now**. A row granted under
 another password, or with no binding, is deleted and refused. This is what revokes a trust on a
 password change made while the future flag was off, when no lifecycle ran to revoke it (see
-[Cascades](#cascades)); `tests/api/core/admin/admin-mfa-flag-toggle.test.api.ts` covers it across
+[Cascades](#cascades)); `tests-next/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` covers it across
 three boots.
 
 On success the row's `lastUsedAt` is stamped, an audit-only `trusted_device_used` notice is
@@ -159,5 +159,5 @@ security of the flow depends on the sweep having run.
 - Admin panel: `pages/Profile/TwoFactorSection.tsx`,
   `pages/Settings/pages/Security/components/TrustedDevicesCard.tsx`,
   `pages/Settings/pages/Users/components/TwoFactorPanel.tsx`
-- Tests: `tests/api/core/admin/admin-mfa-trusted-devices.test.api.ts`,
+- Tests: `tests-next/api/tests/core/admin/admin-mfa-trusted-devices.api-test.ts`,
   `tests/e2e/tests/admin/mfa-trusted-devices.spec.ts`

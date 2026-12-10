@@ -292,7 +292,7 @@ use `role="gridcell"`, not `cell`.
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unit (server) | `packages/core/admin/server/src/services/__tests__/mfa-passkeys-rp.vitest.test.ts` (relying-party resolution) and the passkey blocks of `__tests__/mfa.vitest.test.ts` |
 | Unit (admin)  | `pages/Profile/tests/Passkeys.test.tsx`, `utils/tests/webauthn.test.ts`, `pages/Settings/pages/Security/components/tests/PasskeysCard.test.tsx`                        |
-| API           | `tests/api/core/admin/admin-mfa-passkeys.test.api.ts`                                                                                                                  |
+| API           | `tests-next/api/tests/core/admin/admin-mfa-passkeys.api-test.ts`, `admin-mfa-passkey-crypto.api-test.ts`                                                               |
 | E2E           | `tests/e2e/tests/admin/mfa-passkeys.spec.ts`                                                                                                                           |
 
 ## Key files

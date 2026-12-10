@@ -1,6 +1,6 @@
 ---
 title: Admin form extensions
-description: 'How a plugin adds fields to the role, user and API token forms, and checks and saves their values.'
+description: 'How a plugin adds fields to the role, user and API token forms, checks and saves their values, and makes some roles read-only.'
 status: draft
 review_notes:
   - New experimental API, written with the code; needs a maintainer review.
@@ -36,7 +36,7 @@ app.formFields.unstable_register('role', [
 - `Component` renders on a row of its own, at the end of the role details, the user roles and the token details. It gets:
   - `value` and `onChange`: the plugin's value, sent as `plugins.<pluginId>`. It is `undefined` until the component changes it, also on edit: core answers never contain plugin values, so the component loads them from `entityId`. After a successful save on an edit form, the form sets it back to `undefined` and remounts the field, so the component loads its saved values again when it mounts. Role and token create open the edit page with fresh fields; the user invite keeps its fields, disabled, until the modal closes. Load them in the component, not through `onChange`, which would mark the form as changed. `onChange` stays the same function while the field is on screen, so an effect can list it in its dependencies.
   - `disabled`: true when the form cannot be edited, for example without the update permission.
-  - `entityId`: the edited entity, `undefined` when the form creates one. On role duplicate it is `undefined` too: plugin values start empty.
+  - `entityId`: the edited entity, `undefined` when the form creates one. On edit it is set from the field's first render, so the component can load its values when it mounts. When the edited entity cannot be loaded, the page shows an error and the field does not mount. On role duplicate it is `undefined` too: plugin values start empty.
   - `error`: the server error at `plugins.<pluginId>`, a string or an object of errors by path. Render it: on the role and token pages, a refused save shows its validation errors on the fields only, without a notification.
   - `replacedFields`: the core fields the plugin replaces, see below. It is empty for a plugin that replaces none.
 - `replaces` (optional, user forms only; registering it on another form throws): `['roles']` hides the core roles field. Only one plugin can replace a field: registering a second one throws. The component shows it instead, and sets it with `replacedFields.roles.onChange`. The admin then sends the roles as the component sets them, even none: the server checks the roles that `beforeSave` returns, and its error comes back as `replacedFields.roles.error`.
@@ -93,7 +93,7 @@ formExtensions.unstable_addInputParams('role', {
 
 A plugin's `validate` runs on every request of its form that passes steps 1 to 3, also without values, and can refuse it. Requests that core refuses before, such as a body that is not an object, a refused `plugins` value or, on EE user create, a full seat limit, never reach it.
 
-These rules hold with or without a plugin, and `admin-form-extensions-no-plugin.test.api.ts` checks the six routes when no plugin added params: a route id that is not plain digits, or is above 2147483647, answers 404; a missing entity answers 404 whatever the body; the Super Admin role answers its own error before the body is checked; `plugins: {}` and `plugins: null` are accepted; any other `plugins` value answers 400 with a path under `plugins`, on API token create too.
+These rules hold with or without a plugin, and `tests-next/api/tests/core/admin/admin-form-extensions-no-plugin.api-test.ts` checks the six routes when no plugin added params: a route id that is not plain digits, or is above 2147483647, answers 404; a missing entity answers 404 whatever the body; the Super Admin role answers its own error before the body is checked; `plugins: {}` and `plugins: null` are accepted; any other `plugins` value answers 400 with a path under `plugins`, on API token create too.
 
 The save and the `afterSave` steps are not one transaction: if an `afterSave` throws on update, the entity stays saved and the request answers 500. On create, core deletes the new entity with its usual delete, as `DELETE` on its route would; if that delete fails too, the server log says so and the entity stays. Listeners and audit logs therefore see a create followed by a delete for a request that answered 500. The delete emits `role.delete`, `admin-user.delete` or `token.delete` on the event hub, which a plugin can listen to for clean-up. Users also emit `user.delete`, which is deprecated. Values an `afterSave` stored before the failure stay, the failing plugin's included: a plugin that stores rows per entity removes them when the entity is deleted. Keep the checks in `schema` and `validate` so that `afterSave` rarely fails. Inside a transaction, core could no longer retry a deadlock on its own, for example between two admins changing the roles of users who share one.
 
@@ -111,6 +111,24 @@ Form extensions are not an access-control hook: only the role, user and content 
 - deletes of roles, users and tokens.
 
 A plugin that needs values for every user handles the users created elsewhere itself, for example with a default.
+
+## Read-only roles
+
+A plugin can make some roles read-only, with a reason the admin shows:
+
+```ts
+formExtensions.unstable_addReadOnlyReasons('role', {
+  'my-plugin': async ({ entityId, user }) =>
+    (await isShared(entityId)) ? 'Shared roles are edited in the Control center.' : null,
+});
+```
+
+- Only the `role` form takes reasons for now; other forms throw. Adding the same plugin id twice throws.
+- The function gets the role's `entityId` (its id, a number), and the admin `user` and `ability` of the request, as the other plugin steps do. It returns the reason, a string written for the admin user, or `null` or `undefined` to leave the role editable. Core trims the reason, and an empty or blank one counts as no reason. Anything else, or an error, is a plugin bug and answers 500, and since it runs for every role of `GET /admin/roles`, every screen that lists roles fails with it. With several plugins, the first reason, in the order they were added, wins. Core calls it once per role on each request, all at once. A plugin that queries the database for each role should load what it needs once per request and reuse it, for example cached on the request context (`strapi.requestContext.get()`); the function has no list of ids to batch with.
+- `GET /admin/roles` and `GET /admin/roles/:id` add `readOnly: true` and `readOnlyReason` to the roles that have a reason. Other roles, and every role when no plugin adds a reason, are answered as before.
+- Core refuses `PUT /admin/roles/:id`, `PUT /admin/roles/:id/permissions`, `DELETE /admin/roles/:id` and `POST /admin/roles/batch-delete` for a read-only role with a 400 whose message is the reason. It runs after core's checks on the role itself, so a missing role, the Super Admin role and, for deletes, a role still assigned to users answer as before, and before the plugin steps, so `validate` and `beforeSave` never run for a read-only role. A batch with one read-only role deletes nothing.
+- The admin shows a read-only role with "View" instead of "Edit" in the list, without "Delete", and opens it as "View a role": the form is disabled, as for the Super Admin role, and the reason shows above it. Duplicating it is still possible. Opening it needs `roles.update`, as for any role: a user with only `roles.read` sees it in the list but cannot open it. This is on purpose, to keep one rule for every role.
+- Like the rest of this page, it is not an access-control hook: it covers these routes only. Code that changes roles through the role service, the database, or another route does not ask for reasons, for example the stage permissions of review workflows, which add role permissions through the role service.
 
 ## Related
 

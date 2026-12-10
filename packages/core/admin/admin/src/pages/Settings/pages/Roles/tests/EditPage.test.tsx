@@ -91,12 +91,66 @@ describe('Roles | EditPage', () => {
     await waitFor(() => expect(getEmailSettingsCheckbox()).toBeDisabled());
   });
 
+  it('opens a role a plugin made read-only for viewing, with the reason', async () => {
+    const reason = 'Shared roles are edited in the Control center.';
+
+    server.use(
+      http.get('/admin/roles/1', () =>
+        HttpResponse.json({
+          data: {
+            id: 1,
+            code: 'shared-reviewer',
+            name: 'Shared reviewer',
+            description: '',
+            readOnly: true,
+            readOnlyReason: reason,
+          },
+        })
+      )
+    );
+
+    renderEditPage('strapi-editor');
+
+    expect(await screen.findByRole('heading', { name: 'View a role' })).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('opens a role with no reason for editing, as before', async () => {
+    renderEditPage('strapi-editor');
+
+    expect(await screen.findByRole('heading', { name: 'Edit a role' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled();
+  });
+
   it('lets a super admin grant any permission', async () => {
     const { user } = renderEditPage(SUPER_ADMIN_CODE);
 
     await openEmailSettings(user);
 
     await waitFor(() => expect(getEmailSettingsCheckbox()).toBeEnabled());
+  });
+
+  it('shows an error page instead of the form when the role cannot be loaded', async () => {
+    server.use(
+      http.get('/admin/roles/1', () =>
+        HttpResponse.json(
+          { data: null, error: { status: 404, name: 'NotFoundError', message: 'role.notFound' } },
+          { status: 404 }
+        )
+      )
+    );
+
+    teamsFieldMounted.mockClear();
+    renderEditPage('strapi-editor', { formFields: createTeamsFormFields('role') });
+
+    expect(
+      await screen.findByText('Whoops! Something went wrong. Please, try again.')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /^Name/ })).not.toBeInTheDocument();
+    // A plugin field never mounts without the role it edits
+    expect(teamsFieldMounted).not.toHaveBeenCalled();
   });
 
   describe('saving', () => {

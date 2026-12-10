@@ -2,9 +2,7 @@ import { describe, test, expect, afterEach, vi, type Mock } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import authenticationController from '../authentication';
 import { REFRESH_COOKIE_NAME } from '../../../../shared/utils/session-auth';
 // The real implementation, for the reason `authentication.vitest.test.ts` gives: a canned mock would

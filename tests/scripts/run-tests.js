@@ -55,15 +55,7 @@ const buildForwardedRunnerArgs = (testYargs) => {
  * starting the heaviest domains first keeps parallel test apps finishing close together.
  * Unknown domains go last.
  */
-const DOMAIN_WEIGHTS = {
-  'content-manager': 102,
-  'content-type-builder': 71,
-  admin: 32,
-  i18n: 31,
-  'media-library': 16,
-  'content-releases': 13,
-  'review-workflows': 12,
-};
+const DOMAIN_WEIGHTS = {};
 
 const sortDomainsByExpectedDuration = (domains) =>
   [...domains].sort((a, b) => (DOMAIN_WEIGHTS[b] ?? 0) - (DOMAIN_WEIGHTS[a] ?? 0));
@@ -108,9 +100,6 @@ const cwd = path.resolve(__dirname, '../..');
  */
 const E2E_PORT_BASE = Number.parseInt(process.env.E2E_PORT_BASE ?? '8000', 10);
 
-// These domains need setup that the default runs do not have, so they run only when named with `--domains`.
-const OPT_IN_DOMAINS = ['enterprise-plugins'];
-
 const pathExists = async (filePath) => {
   try {
     await fs.access(filePath);
@@ -148,6 +137,19 @@ yargs
       const templateDir = path.join(cwd, 'tests', 'app-template');
 
       try {
+        // Every legacy e2e domain moved to the ui suite, so `tests/e2e/tests` is gone. The cutover
+        // removes this runner.
+        if (
+          !(await pathExists(testDomainRoot)) ||
+          (await fs.readdir(testDomainRoot)).length === 0
+        ) {
+          console.log(
+            'The legacy e2e suite has no tests left: they moved to tests-next/ui.\n' +
+              'Run them with `yarn nx run @strapi/tests-e2e:test` (see tests-next/ui/README.md).'
+          );
+          return;
+        }
+
         if (await pathExists(path.join(testRoot, '.env'))) {
           dotenv.config({ path: path.join(testRoot, '.env') });
         }
@@ -163,7 +165,6 @@ yargs
 
         // Read domains
         const domains = await fs.readdir(testDomainRoot);
-        const defaultDomains = domains.filter((domain) => !OPT_IN_DOMAINS.includes(domain));
 
         // Parse test-specific arguments - need to reconstruct the full argv without --type
         // The outer yargs already parsed --type, so we need to get the remaining args
@@ -181,7 +182,7 @@ yargs
           .option('concurrency', {
             alias: 'c',
             type: 'number',
-            default: defaultDomains.length,
+            default: domains.length,
             describe: 'Number of concurrent test apps to run',
           })
           .option('domains', {
@@ -189,7 +190,7 @@ yargs
             describe: 'Run a specific test suite domain',
             type: 'array',
             choices: domains,
-            default: defaultDomains,
+            default: domains,
           })
           .option('setup', {
             alias: 'f',
@@ -266,7 +267,6 @@ yargs
           selectedDomains,
           {
             isCE: process.env.STRAPI_DISABLE_EE === 'true',
-            mediaLibrarySuite: process.env.E2E_MEDIA_LIBRARY,
           }
         );
         for (const { domain, reason } of skippedDomains) {

@@ -68,10 +68,10 @@ misses its check fails clearly rather than deep in the query engine.
 `server/src/mfa/__tests__/flag-off.vitest.test.ts` calls each ungated entry point with the flag off
 and a database that throws on any two-factor model.
 
-The flag is read when the server starts. A test or script that turns it on through
-`strapi.config.set` must do so before the register phase (the API suites use the `register` hook
-of `createStrapiInstance`); setting it in a `bootstrap` hook is too late for the routes and the
-policy.
+The flag is read when the server starts. A test or script that turns it on must do so before the
+register phase: the API suites write it to the app's config before boot (`scaffoldMfa` in
+`tests-next/api/tests/core/admin/utils/mfa.ts`); setting it in a `bootstrap` hook is too late for
+the routes and the policy.
 
 **The kill switch gates requests.** With the flag on but `admin.auth.mfa.enabled: false`, the
 routes exist and answer **404 before body validation**, so a disabled deployment does not
@@ -312,7 +312,7 @@ and `mfaLockedAt` come from the user state.
 a user's rows go with the user even while the flag is off and the `admin::user` lifecycles that
 purge them are not subscribed. The schema builder creates the keys from each model's
 `foreignKeys`. On SQLite the cascade needs `PRAGMA foreign_keys`, which the dialect turns on for
-every connection; `tests/api/core/admin/admin-mfa-models.test.api.ts` deletes a user and a role
+every connection; `tests-next/api/tests/core/admin/admin-mfa-models.api-test.ts` deletes a user and a role
 row directly and checks the cascade. `purgeUser` still deletes the rows on a user delete with the
 flag on, so the delete does not depend on the database enforcing the keys.
 
@@ -515,13 +515,13 @@ Admin panel:
 
 ## Tests
 
-| Kind           | Location                                                                                                                                                  |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                        |
-| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                           |
-| API            | `tests/api/core/admin/admin-mfa-*.test.api.ts`: TOTP, enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, flag off |
-| E2E            | `tests/e2e/tests/admin/mfa{,-enforcement,-trusted-devices,-passkeys}.spec.ts`                                                                             |
-| Shared helpers | `tests/utils/totp.ts` (independent TOTP generation), `tests/utils/mfa.ts` (e2e journeys), `tests/api/core/admin/utils/mfa-state.ts` (state reset)         |
+| Kind           | Location                                                                                                                                                                                     |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                           |
+| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                              |
+| API            | `tests-next/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, flag off and flag switch |
+| E2E            | `tests/e2e/tests/admin/mfa{,-enforcement,-trusted-devices,-passkeys}.spec.ts` (legacy runner, not run in CI since the e2e suites moved to `tests-next/ui`)                                   |
+| Shared helpers | `tests/utils/totp.ts` (independent TOTP generation, e2e), `tests/utils/mfa.ts` (e2e journeys), `tests-next/api/tests/core/admin/utils/{mfa,totp,software-authenticator}.ts` (API)            |
 
 The e2e app is generated from `tests/app-template/`, whose config sets a WebAuthn relying party and
 leaves the future flag off unless `UNSTABLE_ADMIN_MFA` is set. The flag is baked into the admin
@@ -530,9 +530,12 @@ bundle at build time, and the e2e runner builds the bundle once per run, so the 
 The two-factor specs skip themselves when it is not `true`. Running the e2e suites without the
 relying-party config leaves passkeys hidden; see [Passkeys](./15-admin-passkeys.md).
 
-The API test app is not generated from that template, so the flag is off there. Every
-`admin-mfa-*` API suite turns it on for its own instance in a `register` hook (a `bootstrap` hook
-runs after the routes are registered), except `admin-mfa-flag-off.test.api.ts`, which boots with
-`UNSTABLE_ADMIN_MFA=false` and checks that nothing of the feature is registered. Suites that do not
-touch MFA (such as `admin-permission`) therefore see the feature off, including the absence of the
-security-settings permissions.
+The API suites (`tests-next/api`) run one app per file, generated without that template, so the
+flag is off there. Every `admin-mfa-*` API suite turns it on in its app's config before boot
+(`setupMfaApp` in `utils/mfa.ts`), except `admin-mfa-flag-off.api-test.ts`, which pins it off and
+checks that nothing of the feature is registered, and `admin-mfa-flag-toggle.api-test.ts`, which
+restarts its server with the flag switched over one database. Suites that do not touch MFA (such
+as `admin-permission`) therefore see the feature off, including the absence of the
+security-settings permissions. What the old suites did with `strapi` in the test process goes
+through the server script `server/admin-mfa.js`: the state reset, a session minted without a
+challenge (the old `createUtils().login()`), runtime config changes and the schema inspector.

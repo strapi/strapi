@@ -45,10 +45,28 @@ export interface Server {
   edition: Edition;
   port: number;
   url: string;
-  pid: number;
-  /** Everything the server printed so far. */
-  logs: () => string;
+  /** The process group leader. A restart() changes it. */
+  readonly pid: number;
+  /**
+   * Everything the server printed so far, or only what it printed after `since`, a `logMark()`
+   * value. Only the last 200 KB are kept: what came before is gone.
+   */
+  logs: (since?: number) => string;
+  /** How much the server printed so far: pass it to `logs()` later to get what came after. */
+  logMark: () => number;
   stop: () => Promise<void>;
+  /**
+   * Stop the server, run `beforeStart` while it is down, then start it again on the same port
+   * with the same options, and wait for the same readiness as startServer(). The `Server` object
+   * stays the same (its `pid` changes), so whoever holds it keeps using it, and `logs()` goes on
+   * after the restart. See restoreApp() for the restore the ui suite runs after a schema change.
+   */
+  restart: (options?: RestartOptions) => Promise<void>;
+}
+
+export interface RestartOptions {
+  /** Runs once the server is down, before it starts again: restore files, the database file. */
+  beforeStart?: () => void | Promise<void>;
 }
 
 const MAX_LOG_LENGTH = 200_000;
@@ -75,34 +93,46 @@ const isHealthy = async (url: string) => {
   }
 };
 
-/** The develop worker can outlive the group leader for a moment. */
-const waitForPortFree = async (port: number) => {
-  for (let i = 0; i < 100 && !(await isPortFree(port)); i += 1) {
-    await sleep(50);
-  }
-};
-
 const hasExited = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
-const exited = (child: ChildProcess) =>
-  new Promise<void>((resolve) => {
-    if (hasExited(child)) {
-      resolve();
-    } else {
-      child.once('exit', () => resolve());
-    }
-  });
-
-/** Signal the whole process group: `strapi develop` runs a primary and a worker process. */
-const signalGroup = (child: ChildProcess, signal: NodeJS.Signals) => {
+/**
+ * Signal the whole process group: `strapi develop` runs a primary and a worker process. Signal 0
+ * only checks that a process of the group is left.
+ */
+const signalGroup = (child: ChildProcess, signal: NodeJS.Signals | 0) => {
   if (child.pid === undefined) {
-    return;
+    return false;
   }
   try {
     process.kill(-child.pid, signal);
+    return true;
   } catch {
     // already gone
+    return false;
   }
+};
+
+const waitForGroupExit = async (child: ChildProcess, timeout: number) => {
+  const deadline = Date.now() + timeout;
+  while (signalGroup(child, 0)) {
+    if (Date.now() > deadline) {
+      return false;
+    }
+    await sleep(10);
+  }
+  return true;
+};
+
+/**
+ * The leader exits with the develop primary, which also holds the port, before the worker is done
+ * shutting Strapi down in the app directory: check the group, not the leader.
+ */
+const stopGroup = async (child: ChildProcess) => {
+  if (signalGroup(child, 'SIGINT') && !(await waitForGroupExit(child, 10_000))) {
+    signalGroup(child, 'SIGKILL');
+    await waitForGroupExit(child, 5_000);
+  }
+  liveServers.delete(child);
 };
 
 /**
@@ -110,10 +140,10 @@ const signalGroup = (child: ChildProcess, signal: NodeJS.Signals) => {
  * detached, so a Ctrl-C in the terminal doesn't reach them: they are killed when the runner
  * process exits or is interrupted, even if a test or hook timed out before it could stop them.
  */
-const liveServers = new Map<ChildProcess, number>();
+const liveServers = new Set<ChildProcess>();
 
 const killAllServers = () => {
-  for (const child of liveServers.keys()) {
+  for (const child of liveServers) {
     signalGroup(child, 'SIGKILL');
   }
   liveServers.clear();
@@ -140,15 +170,7 @@ const installCleanup = () => {
 
 /** Stop every server this runner started. Use it in a final hook, after a possible timeout. */
 export const stopAllServers = async () => {
-  await Promise.all(
-    [...liveServers].map(async ([child, port]) => {
-      signalGroup(child, 'SIGINT');
-      const timer = setTimeout(() => signalGroup(child, 'SIGKILL'), 10_000);
-      await exited(child);
-      clearTimeout(timer);
-      await waitForPortFree(port);
-    })
-  );
+  await Promise.all([...liveServers].map(stopGroup));
 };
 
 /**
@@ -190,74 +212,98 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
   installCleanup();
 
   const args = mode === 'develop' ? ['develop', '--no-watch-admin', '--no-build-admin'] : [];
-  // serve.cjs leads the group and kills it when this runner goes away (see the file).
-  const child = spawn(process.execPath, [path.join(__dirname, 'serve.cjs'), strapiBin(), ...args], {
-    cwd: app.dir,
-    env: {
-      ...appEnv(app, { database, edition, testPlugin, fakeAiProvider, env }),
-      PORT: String(port),
-    },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    // Own process group, so stop() reaches the develop primary and worker too.
-    detached: true,
-  });
-
-  let spawnError: Error | undefined;
-  child.once('error', (error) => {
-    spawnError = error;
-  });
-  if (child.pid !== undefined) {
-    liveServers.set(child, port);
-  }
-  child.once('exit', () => liveServers.delete(child));
-
-  // The runner must be able to exit while the server runs (for example after a hook timeout):
-  // the exit handler above, or serve.cjs on disconnect, kills the group then.
-  child.unref();
-  child.channel?.unref();
-
-  let output = '';
-  const append = (chunk: Buffer) => {
-    output = (output + chunk.toString()).slice(-MAX_LOG_LENGTH);
-  };
-  for (const stream of [child.stdout, child.stderr]) {
-    stream!.on('data', append);
-    (stream as unknown as net.Socket).unref();
-  }
-
   const url = `http://${HOST}:${port}`;
 
-  const stop = async () => {
-    if (child.pid === undefined || hasExited(child)) {
-      return;
-    }
-    signalGroup(child, 'SIGINT');
-    const timer = setTimeout(() => signalGroup(child, 'SIGKILL'), 10_000);
-    await exited(child);
-    clearTimeout(timer);
-
-    await waitForPortFree(port);
+  // One log for the server's whole life: a restart appends to it.
+  let output = '';
+  // Characters printed since the start, `output` keeping the last ones: a mark stays valid after
+  // the start of `output` is dropped.
+  let printed = 0;
+  const append = (chunk: Buffer) => {
+    const text = chunk.toString();
+    printed += text.length;
+    output = (output + text).slice(-MAX_LOG_LENGTH);
   };
 
-  const start = Date.now();
+  /** Spawn the server and wait until it is ready, or fail with the cause and its output. */
+  const launch = async (server: Server) => {
+    // serve.cjs leads the group and kills it when this runner goes away (see the file).
+    const child = spawn(
+      process.execPath,
+      [path.join(__dirname, 'serve.cjs'), strapiBin(), ...args],
+      {
+        cwd: app.dir,
+        env: {
+          ...appEnv(app, { database, edition, testPlugin, fakeAiProvider, env }),
+          PORT: String(port),
+        },
+        stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        // Own process group, so stop() reaches the develop primary and worker too.
+        detached: true,
+      }
+    );
 
-  while (!(await isHealthy(url))) {
-    if (spawnError) {
-      throw new Error(`Could not start Strapi (${app.name}): ${spawnError.message}`, {
-        cause: spawnError,
-      });
+    let spawnError: Error | undefined;
+    child.once('error', (error) => {
+      spawnError = error;
+    });
+    if (child.pid !== undefined) {
+      liveServers.add(child);
     }
-    if (hasExited(child)) {
-      throw new Error(`Strapi (${app.name}) exited before it was ready:\n${output.slice(-4000)}`);
+    child.once('exit', () => {
+      if (!signalGroup(child, 0)) {
+        liveServers.delete(child);
+      }
+    });
+
+    // The runner must be able to exit while the server runs (for example after a hook timeout):
+    // the exit handler above, or serve.cjs on disconnect, kills the group then.
+    child.unref();
+    child.channel?.unref();
+
+    for (const stream of [child.stdout, child.stderr]) {
+      stream!.on('data', append);
+      (stream as unknown as net.Socket).unref();
     }
-    if (Date.now() - start > timeout) {
-      await stop();
-      throw new Error(
-        `Strapi (${app.name}) was not ready after ${timeout} ms:\n${output.slice(-4000)}`
-      );
+
+    const start = Date.now();
+
+    while (!(await isHealthy(url))) {
+      if (spawnError) {
+        throw new Error(`Could not start Strapi (${app.name}): ${spawnError.message}`, {
+          cause: spawnError,
+        });
+      }
+      if (hasExited(child)) {
+        throw new Error(`Strapi (${app.name}) exited before it was ready:\n${output.slice(-4000)}`);
+      }
+      if (Date.now() - start > timeout) {
+        await stopGroup(child);
+        throw new Error(
+          `Strapi (${app.name}) was not ready after ${timeout} ms:\n${output.slice(-4000)}`
+        );
+      }
+      await sleep(50);
     }
-    await sleep(50);
-  }
+
+    // Strapi boots as CE, with a warning, when it rejects the license: fail the run instead.
+    if (testPlugin) {
+      try {
+        assertEdition(await getInstanceFeatures(server), edition);
+      } catch (error) {
+        await stopGroup(child);
+        // Strapi says why it switched to CE early in the boot: the output tail can miss it.
+        const reasons = output.split('\n').filter((line) => line.includes('Switching to CE.'));
+        throw new Error([(error as Error).message, ...reasons, output.slice(-4000)].join('\n'), {
+          cause: error,
+        });
+      }
+    }
+
+    return child;
+  };
+
+  let current: ChildProcess | undefined;
 
   const server: Server = {
     app,
@@ -265,24 +311,24 @@ export const startServer = async (app: App, options: StartServerOptions): Promis
     edition,
     port,
     url,
-    pid: child.pid!,
-    logs: () => output,
-    stop,
+    get pid() {
+      return current!.pid!;
+    },
+    logs: (since = 0) => output.slice(Math.max(0, since - (printed - output.length))),
+    logMark: () => printed,
+    async stop() {
+      if (current) {
+        await stopGroup(current);
+      }
+    },
+    async restart({ beforeStart } = {}) {
+      await server.stop();
+      await beforeStart?.();
+      current = await launch(server);
+    },
   };
 
-  // Strapi boots as CE, with a warning, when it rejects the license: fail the run instead.
-  if (testPlugin) {
-    try {
-      assertEdition(await getInstanceFeatures(server), edition);
-    } catch (error) {
-      await stop();
-      // Strapi says why it switched to CE early in the boot: the output tail can miss it.
-      const reasons = output.split('\n').filter((line) => line.includes('Switching to CE.'));
-      throw new Error([(error as Error).message, ...reasons, output.slice(-4000)].join('\n'), {
-        cause: error,
-      });
-    }
-  }
+  current = await launch(server);
 
   return server;
 };

@@ -1,9 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import passport from 'koa-passport';
 import { emitAudit, errors } from '@strapi/utils';
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import authenticationController from '../authentication';
 import { REFRESH_COOKIE_NAME, MFA_TRUST_COOKIE_NAME } from '../../../../shared/utils/session-auth';
 // The real implementation, not a canned mock: used wherever a test needs to prove that a field
