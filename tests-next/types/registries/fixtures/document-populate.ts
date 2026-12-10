@@ -1,3 +1,4 @@
+// @program strapi-strict.d.ts
 // Populated attributes of strict Document Service results. Its own program, with the contracts of the
 // bundled packages (`strapi-strict.d.ts`): a populated media is the `plugin::upload.file` document.
 // The runtime drops object populate keys set to `false` (`convertPopulateObject` in

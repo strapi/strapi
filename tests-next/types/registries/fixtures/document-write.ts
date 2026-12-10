@@ -1,3 +1,4 @@
+// @program settings.d.ts
 // Document Service write inputs (`data` of create, update, clone) in strict mode. Its own program.
 // Each call states the runtime outcome: an `@ts-expect-error` call fails at runtime, the others pass.
 // Runtime evidence: the entity validator (`packages/core/core/src/services/entity-validator`) and the

@@ -1,3 +1,4 @@
+// @program
 /* oxlint-disable typescript/prefer-namespace-keyword -- what applications write */
 // Media values and inputs without strict types keep develop's loose types: `any` for a single media,
 // `any[]` for a multiple one. Its own program. The upload file document and the relation input

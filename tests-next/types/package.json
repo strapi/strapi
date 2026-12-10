@@ -6,7 +6,7 @@
     "lint": "run -T eslint . --max-warnings=0",
     "test": "yarn test:registries && yarn test:contract-any",
     "test:contract-any": "node --test contract-any/check.test.cjs && node contract-any/check.cjs",
-    "test:registries": "node --test registries/consumer.test.cjs",
+    "test:registries": "node --test registries/consumer.test.cjs registries/program-shape.test.cjs",
     "test:strict-off": "node --test strict-off-parity/run.test.cjs && node strict-off-parity/run.cjs",
     "test:strict-off:any": "node --test strict-off-parity/any.test.cjs && node strict-off-parity/any.cjs",
     "test:strict-off:surface": "node --test strict-off-parity/surface.test.cjs && node strict-off-parity/surface.cjs",
@@ -34,6 +34,7 @@
     "@strapi/upload": "workspace:*",
     "@types/node": "22.20.0",
     "eslint-config-custom": "workspace:*",
+    "expect-type": "1.3.0",
     "prettier": "3.9.10",
     "typescript": "5.9.3"
   },

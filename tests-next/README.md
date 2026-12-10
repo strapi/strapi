@@ -77,11 +77,11 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
 compiles programs against the built packages with the TypeScript compiler API, so build first.
 CI runs them in the `typescript` job, through the root scripts.
 
-| Folder               | Checks                                                                                                                                                         | Run                                       |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `registries/`        | The registered contracts, from consumer programs in three module resolutions (`node:test`, `consumer.test.cjs`).                                               | `yarn test:types:registries`              |
-| `contract-any/`      | No new `any` in the registered contracts, against `known-any.json` (`check.cjs`).                                                                              | `yarn test:types:contract-any`            |
-| `strict-off-parity/` | With strict types off, type generation and the types of `@strapi/strapi` and `@strapi/types` equal the merge base's, built outside the repository (`run.cjs`). | `yarn test:types:strict-off --build-base` |
+| Folder               | Checks                                                                                                                                                            | Run                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `registries/`        | The registered contracts, from consumer programs in three module resolutions: plain fixtures (`consumer.test.cjs`) and program shapes (`program-shape.test.cjs`). | `yarn test:types:registries`              |
+| `contract-any/`      | No new `any` in the registered contracts, against `known-any.json` (`check.cjs`).                                                                                 | `yarn test:types:contract-any`            |
+| `strict-off-parity/` | With strict types off, type generation and the types of `@strapi/strapi` and `@strapi/types` equal the merge base's, built outside the repository (`run.cjs`).    | `yarn test:types:strict-off --build-base` |
 
 `yarn test:ts` runs the first two. In the workspace: `yarn nx run @strapi/tests-types:lint`, and
 `yarn workspace @strapi/tests-types test` for the first two.

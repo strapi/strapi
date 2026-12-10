@@ -1,3 +1,4 @@
+// @program settings.d.ts
 import type { Core } from '@strapi/types';
 
 // Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)

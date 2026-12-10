@@ -1,5 +1,6 @@
 // Strict-off parity: `Core.Module` (`strapi.api(name)`, `strapi.apis`, `strapi.admin`) as develop apps
 // use it. Compiled against develop too, so every expected error below is one develop reports.
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 declare const strapi: Core.Strapi;
@@ -49,10 +50,10 @@ strapi.admin.policy('isAuthenticatedAdmin');
 // Results and maps keep the legacy types.
 const api = strapi.api('parity');
 api.service('example').anything();
-api.controller('example').anything satisfies Core.ControllerHandler;
+expectTypeOf(api.controller('example').anything).branded.toEqualTypeOf<Core.ControllerHandler>();
 api.services.example.anything();
-api.controllers.example.anything satisfies Core.ControllerHandler;
-api.policies['is-owner'] satisfies Core.Policy;
+expectTypeOf(api.controllers.example.anything).branded.toEqualTypeOf<Core.ControllerHandler>();
+expectTypeOf(api.policies['is-owner']).branded.toEqualTypeOf<Core.Policy>();
 strapi.apis.parity.service('example').anything();
 const name: string = 'dynamic';
 strapi.api(name).service(name).anything();
@@ -65,7 +66,7 @@ api.customField satisfies unknown;
 // `config` defaults widen their literal.
 let moduleValue = strapi.api('parity').config('value', 'a');
 moduleValue = 'b';
-moduleValue satisfies string;
+expectTypeOf(moduleValue).branded.toEqualTypeOf<string>();
 const moduleRaw = strapi.api('parity').config('value');
 // @ts-expect-error TS18046 `unknown`
 moduleRaw.toFixed();

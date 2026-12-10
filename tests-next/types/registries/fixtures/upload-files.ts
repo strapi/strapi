@@ -1,3 +1,5 @@
+// @program strapi-strict.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
@@ -21,7 +23,9 @@ void upload.upload({ data: {}, files: [{ originalFilename: 'cover.png', size: 10
 // A single file is accepted too: the service uploads it as a one-file array, and still returns an
 // array of file rows.
 const single = upload.upload({ data: {}, files: file });
-single satisfies Promise<unknown[]>;
+// Loose on purpose: the fixture checks that the upload resolves to an array, not any.
+expectTypeOf(single).not.toBeAny();
+expectTypeOf(single).toExtend<Promise<unknown[]>>();
 // @ts-expect-error A single file is read from its path too.
 void upload.upload({ data: {}, files: { originalFilename: 'cover.png', size: 1024 } });
 // @ts-expect-error `replace` takes one file, not an array.

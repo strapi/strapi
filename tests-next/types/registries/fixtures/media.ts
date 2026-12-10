@@ -1,3 +1,4 @@
+// @program strapi-strict.d.ts
 // Media values and inputs with strict types. Its own program, with the contracts of the bundled
 // packages (`strapi-strict.d.ts`): `plugin::upload.file` is the upload plugin's schema. Without strict
 // types, `media-permissive.ts` checks develop's loose types.

@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 import type { EmailProvider } from '@strapi/email/strapi-server';
 
@@ -22,9 +24,9 @@ declare global {
 declare const app: Core.Strapi;
 
 const provider = app.plugin('email').provider;
-provider satisfies OutboxProvider;
+expectTypeOf(provider).branded.toEqualTypeOf<OutboxProvider>();
 const outboxPath = provider.outboxPath();
-outboxPath satisfies string;
+expectTypeOf(outboxPath).branded.toEqualTypeOf<string>();
 const sent = provider.send({
   to: 'to@example.com',
   subject: 'Hi',
@@ -32,15 +34,17 @@ const sent = provider.send({
   headers: { 'X-Mailgun-Track': 'no' },
   attachments: [{ filename: 'report.txt', content: 'Report' }],
 });
-sent satisfies Promise<unknown>;
+expectTypeOf(sent).branded.toEqualTypeOf<Promise<unknown>>();
 // @ts-expect-error The application contract has no arbitrary members.
 provider.missing();
 
 // The service contract does not change.
 const service = app.plugin('email').service('email');
-service.send({
-  to: 'to@example.com',
-  subject: 'Hi',
-  text: 'Hi',
-  headers: {},
-}) satisfies Promise<unknown>;
+expectTypeOf(
+  service.send({
+    to: 'to@example.com',
+    subject: 'Hi',
+    text: 'Hi',
+    headers: {},
+  })
+).branded.toEqualTypeOf<Promise<unknown>>();

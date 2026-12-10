@@ -1,3 +1,5 @@
+// @program
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/types';
 
 declare global {
@@ -34,4 +36,4 @@ declare const checks: [
 ];
 checks satisfies unknown;
 'plugin::lab.items.raed' satisfies Core.PermissionActionReference;
-dynamicId satisfies Core.PermissionActionReference;
+expectTypeOf(dynamicId).branded.toEqualTypeOf<Core.PermissionActionReference>();

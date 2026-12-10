@@ -11092,6 +11092,7 @@ __metadata:
     "@strapi/upload": "workspace:*"
     "@types/node": "npm:22.20.0"
     eslint-config-custom: "workspace:*"
+    expect-type: "npm:1.3.0"
     prettier: "npm:3.9.10"
     typescript: "npm:5.9.3"
   languageName: unknown
@@ -18974,7 +18975,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"expect-type@npm:^1.3.0":
+"expect-type@npm:1.3.0, expect-type@npm:^1.3.0":
   version: 1.3.0
   resolution: "expect-type@npm:1.3.0"
   checksum: 10c0/8412b3fe4f392c420ab41dae220b09700e4e47c639a29ba7ba2e83cc6cffd2b4926f7ac9e47d7e277e8f4f02acda76fd6931cb81fd2b382fa9477ef9ada953fd
