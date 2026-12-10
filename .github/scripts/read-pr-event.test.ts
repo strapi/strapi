@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import check from '../actions/read-pr-event/check.cjs';
-
-const { parseRunName, sameBranch, readPrEvent } = check;
+import {
+  parseRunName,
+  pendingLabel,
+  readPrEvent,
+  sameBranch,
+  sameHead,
+} from '../actions/read-pr-event/check.mjs';
 
 const BOT = 'github-actions[bot]';
 const MARKER = 'triage board';
@@ -15,13 +19,15 @@ const run = (overrides: Record<string, unknown> = {}) => ({
   display_title: 'labeled/community (PR #42)',
   head_repository: { full_name: 'someone/strapi' },
   head_branch: 'fix-bug',
+  head_sha: 'abc123',
+  pull_requests: [],
   ...overrides,
 });
 
 const pr = (overrides: Record<string, unknown> = {}) => ({
   number: 42,
   state: 'open',
-  head: { repo: { full_name: 'someone/strapi' }, ref: 'fix-bug' },
+  head: { repo: { full_name: 'someone/strapi' }, ref: 'fix-bug', sha: 'abc123' },
   base: { ref: 'develop' },
   user: { login: 'someone' },
   author_association: 'NONE',
@@ -108,6 +114,26 @@ describe('sameBranch', () => {
   });
 });
 
+describe('sameHead', () => {
+  it('accepts the run of the commit the PR is at', () => {
+    assert.equal(sameHead(pr(), run()), true);
+  });
+
+  it('refuses a run of an older commit', () => {
+    assert.equal(sameHead(pr(), run({ head_sha: 'old' })), false);
+  });
+
+  it('refuses missing commits', () => {
+    const noSha = pr({ head: { repo: { full_name: 'someone/strapi' }, ref: 'fix-bug', sha: '' } });
+    assert.equal(sameHead(noSha, run({ head_sha: '' })), false);
+  });
+
+  it('refuses a run that GitHub links to other PRs only', () => {
+    assert.equal(sameHead(pr(), run({ pull_requests: [{ number: 7 }] })), false);
+    assert.equal(sameHead(pr(), run({ pull_requests: [{ number: 7 }, { number: 42 }] })), true);
+  });
+});
+
 describe('readPrEvent', () => {
   it('returns the event of a valid run', async () => {
     const { args } = scriptArgs(run());
@@ -152,6 +178,17 @@ describe('readPrEvent', () => {
     assert.match(notices[0], /another branch/);
   });
 
+  it('skips a run of a commit the PR is no longer at', async () => {
+    const { args, notices } = scriptArgs(run({ head_sha: 'old' }));
+    assert.equal(await readPrEvent(args, options), null);
+    assert.match(notices[0], /not at the commit/);
+  });
+
+  it('skips a PR of a branch that heads another PR of this repository', async () => {
+    const { args } = scriptArgs(run({ pull_requests: [{ number: 7 }] }));
+    assert.equal(await readPrEvent(args, options), null);
+  });
+
   it('skips a closed PR', async () => {
     const { args } = scriptArgs(run(), { pr: pr({ state: 'closed' }) });
     assert.equal(await readPrEvent(args, options), null);
@@ -194,5 +231,38 @@ describe('readPrEvent', () => {
       const { args } = scriptArgs(run(), { events, comments });
       assert.notEqual(await readPrEvent(args, options), null);
     });
+  });
+});
+
+describe('pendingLabel', () => {
+  const events = [
+    { event: 'labeled', label: { name: 'community' }, created_at: '2026-12-03T10:00:00Z' },
+  ];
+  const pending = { prNumber: 42, label: 'community', marker: MARKER, baseRef: 'develop' };
+
+  it('returns the PR when the label was not handled since it was added', async () => {
+    const { args } = scriptArgs(run(), { events });
+    assert.equal((await pendingLabel(args, pending))?.number, 42);
+  });
+
+  it('skips a PR that a job running before it already handled', async () => {
+    const comments = [
+      { user: { login: BOT }, body: `On our ${MARKER}`, updated_at: '2026-12-03T10:05:00Z' },
+    ];
+    const { args, notices } = scriptArgs(run(), { events, comments });
+    assert.equal(await pendingLabel(args, pending), null);
+    assert.match(notices[0], /already handled/);
+  });
+
+  it('skips a closed PR, a PR without the label, and a PR of another base', async () => {
+    for (const fake of [
+      { pr: pr({ state: 'closed' }) },
+      { pr: pr({ labels: [] }) },
+      { pr: pr({ base: { ref: 'main' } }) },
+      { pr: null },
+    ]) {
+      const { args } = scriptArgs(run(), { events, ...fake });
+      assert.equal(await pendingLabel(args, pending), null);
+    }
   });
 });

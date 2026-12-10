@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import markSyncedModule from '../actions/community-pr-triage/mark-synced.cjs';
-import readPrEventModule from '../actions/read-pr-event/check.cjs';
-
-const { MARKER, withSyncedAt, markSynced } = markSyncedModule;
-const { hasBotComment } = readPrEventModule;
+import { MARKER, markSynced, withSyncedAt } from '../actions/community-pr-triage/mark-synced.mjs';
+import { hasBotComment } from '../actions/read-pr-event/check.mjs';
 
 const BOT = 'github-actions[bot]';
 const NOW = new Date('2026-12-09T12:00:00Z');

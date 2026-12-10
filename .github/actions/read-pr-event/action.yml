@@ -59,7 +59,7 @@ runs:
       with:
         script: |
           core.setOutput('ok', 'false');
-          const { readPrEvent } = require(`${process.env.ACTION_PATH}/check.cjs`);
+          const { readPrEvent } = await import(`${process.env.ACTION_PATH}/check.mjs`);
           const event = await readPrEvent(
             { github, context, core },
             {
