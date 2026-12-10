@@ -56,3 +56,23 @@ The notification after a run follows its outcome: a success when every entry was
 #### Header:
 
 The header subtitle joins its parts with " • ". A planned release shows its number of entries and, if scheduled, "Scheduled for {date}". A release that ran shows "Released on {date}" (its `releasedAt`, in the release's timezone or the browser's when unscheduled), then what the run released and skipped. A run that released nothing (every entry skipped) shows "Ran on {date} • Nothing was released • N skipped" instead. A release that missed its schedule or failed before the upgrade never ran: it shows its scheduled time, never the time it was frozen, and no date when it wasn't scheduled. One that missed its schedule then reads "Nothing was released • N skipped", never "Released 0 of N entries".
+
+#### Plugin extensions
+
+Plugins can change the page without changing core. With no plugin, the page is as described above.
+
+- **Read-only release.** A release that a plugin makes read-only has no "Edit", "Delete" or "Publish", and shows the reason above the entries. See [read-only releases](../../admin/form-extensions.md#read-only-releases).
+- **Read-only entries.** The admin reads `readOnly` and `readOnlyReason` on each entry of `GET /content-releases/:id/actions`. Core never sets them: a plugin adds them to the response, for example with a route middleware, and refuses the changes on the server itself. In a planned release, a flagged entry shows a lock next to its name with the reason on hover and focus ("You can't change this entry." without one), its publish/unpublish control is disabled and it has no "Remove from release". It still opens in the Content Manager and in the reason drawer.
+- **Information.** The admin plugin `content-releases` has two injection zones, as in the Content Manager. `releaseDetailsView.informations` shows above the tabs, also on an empty release, under the read-only reason. `releaseDetailsView.status` shows next to the status badge in the header. Both get `{ release }`, and a component returns `null` to show nothing. The plugin is registered only when the Releases feature is on:
+
+  ```ts
+  bootstrap(app) {
+    app.getPlugin('content-releases')?.injectComponent('releaseDetailsView', 'status', {
+      name: 'my-plugin',
+      Component: ScopeBadge,
+    });
+  }
+  ```
+
+- **Group by.** A plugin adds an option to the "Group by" select with the waterfall hook `ContentReleases/pages/ReleaseDetails/unstable_inject-group-by-options`. It gets `{ options }`, empty, and adds `{ pluginId, label, GroupHeader? }` (`unstable_ReleaseGroupByOption`). `label` is a string or a message descriptor. The option is sent as `groupBy=plugin::<pluginId>`, after core's options. `GroupHeader` replaces the badge above each group and gets `{ groupName, actions, release }`, the entries of the group on this page. A `groupBy` in the URL whose plugin is gone falls back to content types. The server part is `unstable_addGroupBy` on the `release-action` service (see the [backend](../01-backend.md)).
+- **"Add to release".** The release select of the Content Manager's "Add to release" action, in the edit view and as a bulk action, runs the waterfall hook `ContentReleases/components/ReleaseSelect/unstable_group-releases`. It gets `{ releases, groups }` (`unstable_GroupReleasesInSelectArgs`), with every release in one group without a label, and returns groups `{ label?, releases }` and an optional `help` line shown under the select. A group without releases shows no label. A release the plugin leaves out of every group is not offered. Anything other than an array of groups keeps core's list, with a warning in the console.

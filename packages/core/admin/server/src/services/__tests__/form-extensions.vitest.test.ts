@@ -751,6 +751,25 @@ describe('Form extensions service', () => {
       ).resolves.toBeUndefined();
     });
 
+    test('takes reasons for releases too', async () => {
+      const formExtensions = createService();
+      const context = { user: { id: 1 }, ability: {} };
+
+      formExtensions.unstable_addReadOnlyReasons('release', {
+        spaces: ({ entityId }) => (entityId === 1 ? 'Managed from the Control center' : null),
+      });
+
+      await expect(
+        formExtensions.internal_markReadOnly('release', [{ id: 1 }, { id: 2 }], context)
+      ).resolves.toEqual([
+        { id: 1, readOnly: true, readOnlyReason: 'Managed from the Control center' },
+        { id: 2 },
+      ]);
+      await expect(
+        formExtensions.internal_assertNotReadOnly('release', [{ id: 1 }], context)
+      ).rejects.toThrow('Managed from the Control center');
+    });
+
     test('refuses other forms, a reason added twice, and a reason that is not a string', async () => {
       const formExtensions = createService();
 

@@ -597,6 +597,41 @@ describe('Release Action service', () => {
       });
     });
 
+    it('groups by the names a plugin group by gave, in the order of the actions', async () => {
+      const strapiMock = {
+        ...baseStrapiMock,
+        plugin: jest.fn().mockReturnValue({
+          service: jest.fn().mockReturnValue({
+            findConfiguration: jest.fn().mockReturnValue({ settings: { mainField: 'name' } }),
+          }),
+        }),
+        localization: {
+          getLocales: jest.fn().mockResolvedValue([]),
+          isLocalizedContentType: jest.fn().mockReturnValue(false),
+        },
+      };
+      const actions = [1, 2, 3].map((id) => ({
+        id,
+        contentType: 'api::contentTypeA.contentTypeA',
+        entryDocumentId: `${id}`,
+        entry: { name: `entry ${id}` },
+      }));
+
+      // @ts-expect-error Ignore missing properties
+      const releaseActionService = createReleaseActionService({ strapi: strapiMock });
+
+      const groupedData = await releaseActionService.groupActions(
+        // @ts-expect-error ignore missing properties
+        actions,
+        undefined,
+        ['France', 'Project-wide', 'France']
+      );
+
+      expect(Object.keys(groupedData)).toEqual(['France', 'Project-wide']);
+      expect(groupedData.France.map(({ id }) => id)).toEqual([1, 3]);
+      expect(groupedData['Project-wide'].map(({ id }) => id)).toEqual([2]);
+    });
+
     it('shows no locale on an action of a content type that is not localized', async () => {
       const strapiMock = {
         ...baseStrapiMock,
@@ -1498,6 +1533,56 @@ describe('Release Action service', () => {
           validity: { isEntryValid: true, reason: null },
         },
       ]);
+    });
+  });
+
+  describe('unstable_addGroupBy', () => {
+    const getGroupName = () => 'France';
+
+    it('adds a plugin group by, offered as plugin::<pluginId>', () => {
+      // @ts-expect-error Ignore missing properties
+      const releaseActionService = createReleaseActionService({ strapi: baseStrapiMock });
+
+      expect(releaseActionService.getGroupByValues()).toEqual(['action', 'contentType', 'locale']);
+
+      const option = { sort: 'space.name', getGroupName };
+      releaseActionService.unstable_addGroupBy({ spaces: option });
+
+      expect(releaseActionService.getGroupByValues()).toEqual([
+        'action',
+        'contentType',
+        'locale',
+        'plugin::spaces',
+      ]);
+      expect(releaseActionService.getPluginGroupBy('plugin::spaces')).toBe(option);
+      expect(releaseActionService.getPluginGroupBy('plugin::other')).toBeUndefined();
+      expect(releaseActionService.getPluginGroupBy('contentType')).toBeUndefined();
+      expect(releaseActionService.getPluginGroupBy(undefined)).toBeUndefined();
+    });
+
+    it('throws for an option without getGroupName, and adds none of the options', () => {
+      // @ts-expect-error Ignore missing properties
+      const releaseActionService = createReleaseActionService({ strapi: baseStrapiMock });
+
+      expect(() =>
+        releaseActionService.unstable_addGroupBy({
+          spaces: { getGroupName },
+          // @ts-expect-error a broken option
+          broken: { sort: 'name' },
+        })
+      ).toThrow('the getGroupName of "broken" must be a function');
+      expect(releaseActionService.getGroupByValues()).not.toContain('plugin::spaces');
+    });
+
+    it('throws when a plugin adds a second group by', () => {
+      // @ts-expect-error Ignore missing properties
+      const releaseActionService = createReleaseActionService({ strapi: baseStrapiMock });
+
+      releaseActionService.unstable_addGroupBy({ spaces: { getGroupName } });
+
+      expect(() => releaseActionService.unstable_addGroupBy({ spaces: { getGroupName } })).toThrow(
+        '"spaces" has already added a group by'
+      );
     });
   });
 });

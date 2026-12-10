@@ -1,3 +1,5 @@
+import { errors } from '@strapi/utils';
+
 import releaseController from '../release';
 
 const mockFindPage = jest.fn();
@@ -29,6 +31,12 @@ jest.mock('../../utils', () => ({
   getAllowedContentTypes: jest.fn(() => ['contentTypeA', 'contentTypeB']),
 }));
 
+/** The read-only helpers of the admin form extensions, as without plugins */
+const noReadOnly = () => ({
+  internal_markReadOnly: jest.fn(async (_form: string, entities: unknown[]) => entities),
+  internal_assertNotReadOnly: jest.fn(async () => {}),
+});
+
 describe('Release controller', () => {
   describe('findPage', () => {
     it('should call findPage', async () => {
@@ -58,6 +66,7 @@ describe('Release controller', () => {
       global.strapi = {
         admin: {
           services: {
+            'form-extensions': noReadOnly(),
             permission: {
               createPermissionsManager: jest.fn(() => ({
                 ability: userAbility,
@@ -94,7 +103,8 @@ describe('Release controller', () => {
    */
   const mockFormExtensions = ({
     existing = { id: 1 },
-  }: { existing?: { id: number } | null } = {}) => {
+    readOnlyReason = null,
+  }: { existing?: { id: number } | null; readOnlyReason?: string | null } = {}) => {
     const saved: Array<{ entity: unknown; undo?: (entity: unknown) => unknown }> = [];
     const prepare = jest.fn(async (_form: string, { body }: { body: Record<string, unknown> }) => {
       const { plugins: _plugins, ...data } = body;
@@ -112,11 +122,19 @@ describe('Release controller', () => {
       };
     });
     const findOne = jest.fn().mockResolvedValue(existing);
+    const assertNotReadOnly = jest.fn(async () => {
+      if (readOnlyReason) {
+        throw new errors.ApplicationError(readOnlyReason, { readOnly: true });
+      }
+    });
 
     global.strapi = {
       admin: {
         services: {
-          'form-extensions': { internal_prepare: prepare },
+          'form-extensions': {
+            internal_prepare: prepare,
+            internal_assertNotReadOnly: assertNotReadOnly,
+          },
           permission: {
             createPermissionsManager: () => ({ sanitizeOutput: (value: unknown) => value }),
           },
@@ -125,7 +143,7 @@ describe('Release controller', () => {
       db: { query: jest.fn(() => ({ findOne })) },
     } as unknown as typeof global.strapi;
 
-    return { prepare, saved, findOne };
+    return { prepare, saved, findOne, assertNotReadOnly };
   };
 
   describe('create', () => {
@@ -334,12 +352,118 @@ describe('Release controller', () => {
     });
   });
 
+  describe('read-only release', () => {
+    const MANAGED = 'Managed from the Control center';
+
+    beforeEach(() => {
+      mockUpdate.mockClear();
+      mockDelete.mockClear();
+    });
+
+    it.each(['update', 'delete', 'publish'] as const)(
+      'refuses %s with the reason, before anything else runs',
+      async (method) => {
+        const { prepare, assertNotReadOnly } = mockFormExtensions({ readOnlyReason: MANAGED });
+        const ctx = {
+          state: { user: { id: 1 }, userAbility: {} },
+          params: { id: '1' },
+          request: { body: { name: 'Spring' } },
+        };
+
+        // @ts-expect-error partial context
+        await expect(releaseController[method](ctx)).rejects.toThrow(MANAGED);
+        expect(assertNotReadOnly).toHaveBeenCalledWith('release', [{ id: 1 }], {
+          user: ctx.state.user,
+          ability: ctx.state.userAbility,
+        });
+        expect(prepare).not.toHaveBeenCalled();
+        expect(mockUpdate).not.toHaveBeenCalled();
+        expect(mockDelete).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['delete', 'publish'] as const)(
+      'answers 404 on %s for a missing release, before the read-only check',
+      async (method) => {
+        const { assertNotReadOnly } = mockFormExtensions({ existing: null });
+        const ctx = { state: { user: {}, userAbility: {} }, params: { id: '9' } };
+
+        // @ts-expect-error partial context
+        await expect(releaseController[method](ctx)).rejects.toThrow('No release found');
+        expect(assertNotReadOnly).not.toHaveBeenCalled();
+      }
+    );
+
+    it('deletes a release no plugin makes read-only', async () => {
+      mockFormExtensions();
+      mockDelete.mockResolvedValue({ id: 1 });
+      const ctx = { state: { user: {}, userAbility: {} }, params: { id: '1' } } as {
+        body?: unknown;
+      };
+
+      // @ts-expect-error partial context
+      await releaseController.delete(ctx);
+
+      expect(mockDelete).toHaveBeenCalledWith(1);
+      expect(ctx.body).toEqual({ data: { id: 1 } });
+    });
+  });
+
+  describe('read-only marks', () => {
+    it('lets plugins mark the releases of the list and the release of the details', async () => {
+      const markReadOnly = jest.fn(async (_form: string, entities: Array<{ id: number }>) =>
+        entities.map((entity) => ({ ...entity, readOnly: true, readOnlyReason: 'Managed' }))
+      );
+      mockFindPage.mockResolvedValue({
+        results: [{ id: 1, releasedAt: null, actions: { count: 0 } }],
+        pagination: {},
+      });
+      mockCountNotReadyByRelease.mockResolvedValue(new Map());
+      mockCountByStatus.mockResolvedValue({});
+      mockCountActions.mockResolvedValue(0);
+      global.strapi = {
+        admin: {
+          services: {
+            'form-extensions': {
+              internal_markReadOnly: markReadOnly,
+              internal_assertNotReadOnly: jest.fn(),
+            },
+            permission: {
+              createPermissionsManager: jest.fn(() => ({
+                validateQuery: jest.fn(),
+                sanitizeQuery: jest.fn((query) => query),
+              })),
+            },
+            user: { sanitizeUser: jest.fn() },
+          },
+        },
+        db: { query: jest.fn(() => ({ count: jest.fn().mockResolvedValue(0) })) },
+      } as unknown as typeof global.strapi;
+      const state = { user: { id: 1 }, userAbility: {} };
+      const listCtx = { state, query: {} } as { body?: any };
+      const detailsCtx = { state, params: { id: 1 } } as { body?: any };
+
+      // @ts-expect-error partial context
+      await releaseController.findPage(listCtx);
+      // @ts-expect-error partial context
+      await releaseController.findOne(detailsCtx);
+
+      expect(markReadOnly).toHaveBeenCalledWith('release', expect.any(Array), {
+        user: state.user,
+        ability: state.userAbility,
+      });
+      expect(listCtx.body.data[0]).toMatchObject({ readOnly: true, readOnlyReason: 'Managed' });
+      expect(detailsCtx.body.data).toMatchObject({ readOnly: true, readOnlyReason: 'Managed' });
+    });
+  });
+
   describe('findOne', () => {
     beforeAll(() => {
       global.strapi = {
         ...global.strapi,
         admin: {
           services: {
+            'form-extensions': noReadOnly(),
             user: {
               sanitizeUser: jest.fn(),
             },

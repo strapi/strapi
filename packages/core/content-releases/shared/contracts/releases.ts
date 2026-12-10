@@ -21,6 +21,9 @@ export interface Release extends Entity {
   totalSkippedEntries: number | null;
   failureReason: ReleaseFailureReason | null;
   actions: ReleaseAction[];
+  // Set when a plugin makes the release read-only, with the reason it gives
+  readOnly?: true;
+  readOnlyReason?: string;
 }
 
 export type Pagination = {

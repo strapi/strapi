@@ -14,7 +14,6 @@ import {
   Button,
   Flex,
   SingleSelect,
-  SingleSelectOption,
   EmptyStateLayout,
   LinkButton,
   Field,
@@ -32,6 +31,7 @@ import { PERMISSIONS } from '../constants';
 import { useCreateReleaseActionMutation, useGetReleasesForEntryQuery } from '../services/release';
 
 import { ReleaseActionOptions } from './ReleaseActionOptions';
+import { ReleaseSelectOptions, useReleaseSelectGroups } from './ReleaseSelectOptions';
 
 import type {
   DocumentActionComponent,
@@ -116,6 +116,7 @@ const AddActionToReleaseModal = ({
   });
 
   const releases = response.data?.data;
+  const { groups, help } = useReleaseSelectGroups(releases);
 
   if (releases?.length === 0) {
     return <NoReleases />;
@@ -124,7 +125,7 @@ const AddActionToReleaseModal = ({
   return (
     <Flex direction="column" alignItems="stretch" gap={2}>
       <Box paddingBottom={6}>
-        <Field.Root required>
+        <Field.Root required hint={help}>
           <Field.Label>
             {formatMessage({
               id: 'content-releases.content-manager-edit-view.add-to-release.select-label',
@@ -141,12 +142,9 @@ const AddActionToReleaseModal = ({
             onChange={(value) => onInputChange('releaseId', value)}
             value={values.releaseId}
           >
-            {releases?.map((release) => (
-              <SingleSelectOption key={release.id} value={release.id}>
-                {release.name}
-              </SingleSelectOption>
-            ))}
+            <ReleaseSelectOptions groups={groups} />
           </SingleSelect>
+          <Field.Hint />
         </Field.Root>
       </Box>
       <Field.Label>

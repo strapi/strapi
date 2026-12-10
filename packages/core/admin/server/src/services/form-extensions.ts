@@ -63,7 +63,7 @@ type ReadOnlyReason = (
 type ReadOnlyContext = Omit<FormContext, 'entityId'>;
 
 /** The forms whose entities a plugin can make read-only */
-const READ_ONLY_FORMS: ExtensibleForm[] = ['role'];
+const READ_ONLY_FORMS: ExtensibleForm[] = ['role', 'release'];
 
 /**
  * `undo` (create only) removes the entity core just created when an `afterSave` fails, so the

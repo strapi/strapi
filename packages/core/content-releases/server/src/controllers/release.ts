@@ -11,10 +11,8 @@ import type {
   CreateRelease,
   CreateReleaseFromSkippedEntries,
   UpdateRelease,
-  PublishRelease,
   GetRelease,
   Release,
-  DeleteRelease,
   GetReleases,
   MapEntriesToReleases,
 } from '../../../shared/contracts/releases';
@@ -35,10 +33,43 @@ interface ReleaseFormExtensions {
       undo?: (entity: NonNullable<TEntity>) => Promise<unknown>
     ) => Promise<TEntity>;
   }>;
+  internal_markReadOnly: <TEntity extends { id: Data.ID }>(
+    form: 'release',
+    entities: TEntity[],
+    context: { user: unknown; ability: unknown }
+  ) => Promise<Array<TEntity & { readOnly?: true; readOnlyReason?: string }>>;
+  internal_assertNotReadOnly: (
+    form: 'release',
+    entities: Array<{ id: Data.ID }>,
+    context: { user: unknown; ability: unknown }
+  ) => Promise<void>;
 }
 
 const getFormExtensions = () =>
   strapi.service('admin::form-extensions') as unknown as ReleaseFormExtensions;
+
+const readOnlyContext = (ctx: Koa.Context) => ({
+  user: ctx.state.user,
+  ability: ctx.state.userAbility,
+});
+
+/**
+ * The release of a route, or a 404: anything but plain digits, an id too large or a missing
+ * release. Plugins only run with an id core matched
+ */
+const findRouteRelease = async (routeId: unknown) => {
+  const id = parseReleaseId(routeId);
+  const release =
+    id === null
+      ? null
+      : await strapi.db.query(RELEASE_MODEL_UID).findOne({ where: { id }, select: ['id'] });
+
+  if (id === null || !release) {
+    throw new errors.NotFoundError(`No release found for id ${routeId}`);
+  }
+
+  return id;
+};
 
 // The largest id an integer column holds on Postgres: a larger one fails the query
 const MAX_INTEGER_ID = 2147483647;
@@ -183,7 +214,10 @@ const releaseController = {
       releaseService.countByStatus(),
     ]);
 
-    ctx.body = { data, meta: { pagination, pendingReleasesCount, statusCounts } };
+    ctx.body = {
+      data: await getFormExtensions().internal_markReadOnly('release', data, readOnlyContext(ctx)),
+      meta: { pagination, pendingReleasesCount, statusCounts },
+    };
   },
 
   async findOne(ctx: Koa.Context) {
@@ -222,8 +256,13 @@ const releaseController = {
         },
       },
     };
+    const [markedRelease] = await getFormExtensions().internal_markReadOnly(
+      'release',
+      [data],
+      readOnlyContext(ctx)
+    );
 
-    ctx.body = { data };
+    ctx.body = { data: markedRelease };
   },
 
   async mapEntriesToReleases(ctx: Koa.Context) {
@@ -307,18 +346,8 @@ const releaseController = {
 
   async createFromSkippedEntries(ctx: Koa.Context) {
     const user: UserInfo = ctx.state.user;
-    const sourceId = parseReleaseId(ctx.params.id);
-    const source =
-      sourceId === null
-        ? null
-        : await strapi.db
-            .query(RELEASE_MODEL_UID)
-            .findOne({ where: { id: sourceId }, select: ['id'] });
-
     // Plugins only run when the source release exists
-    if (sourceId === null || !source) {
-      throw new errors.NotFoundError(`No release found for id ${ctx.params.id}`);
-    }
+    const sourceId = await findRouteRelease(ctx.params.id);
 
     const { data: releaseArgs, save } = await getFormExtensions().internal_prepare('release', {
       body: ctx.request.body as CreateReleaseFromSkippedEntries.Request['body'],
@@ -357,16 +386,10 @@ const releaseController = {
 
   async update(ctx: Koa.Context) {
     const user: UserInfo = ctx.state.user;
-    const id = parseReleaseId(ctx.params.id);
-    const existing =
-      id === null
-        ? null
-        : await strapi.db.query(RELEASE_MODEL_UID).findOne({ where: { id }, select: ['id'] });
+    const id = await findRouteRelease(ctx.params.id);
 
-    // Plugins only run for a release that exists, with the id core matched
-    if (id === null || !existing) {
-      throw new errors.NotFoundError(`No release found for id ${ctx.params.id}`);
-    }
+    // Before the plugin steps: a read-only release never reaches them
+    await getFormExtensions().internal_assertNotReadOnly('release', [{ id }], readOnlyContext(ctx));
 
     const { data: releaseArgs, save } = await getFormExtensions().internal_prepare('release', {
       body: ctx.request.body as UpdateRelease.Request['body'],
@@ -392,7 +415,9 @@ const releaseController = {
   },
 
   async delete(ctx: Koa.Context) {
-    const id: DeleteRelease.Request['params']['id'] = ctx.params.id;
+    const id = await findRouteRelease(ctx.params.id);
+
+    await getFormExtensions().internal_assertNotReadOnly('release', [{ id }], readOnlyContext(ctx));
 
     const releaseService = getService('release', { strapi });
     const release = await releaseService.delete(id);
@@ -403,7 +428,9 @@ const releaseController = {
   },
 
   async publish(ctx: Koa.Context) {
-    const id: PublishRelease.Request['params']['id'] = ctx.params.id;
+    const id = await findRouteRelease(ctx.params.id);
+
+    await getFormExtensions().internal_assertNotReadOnly('release', [{ id }], readOnlyContext(ctx));
 
     const releaseService = getService('release', { strapi });
 

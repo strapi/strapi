@@ -172,7 +172,7 @@ packages/core/content-releases/server/src/routes/release.ts
   {
     page: number;
     pageSize: number;
-    groupBy?: 'contentType' | 'action' | 'locale';
+    groupBy?: 'contentType' | 'action' | 'locale' | `plugin::${string}`;
     // ready / notReady: whether the entry is publishable (every unpublish is). On a release that
     // ran, that's what the run found.
     // released / skipped: what the run did with the entry. Nothing matches on a planned release.
@@ -214,6 +214,8 @@ packages/core/content-releases/server/src/controllers/release.ts
 
 The create, create from skipped entries and update routes run the admin form extensions of the `release` form: plugins send their own values under `plugins.<pluginId>`, which the controller takes out of the body before it validates it. See [Admin form extensions](../admin/form-extensions.md#releases).
 
+The list and details routes mark the releases a plugin makes read-only, and the update, delete and publish routes refuse them. See [read-only releases](../admin/form-extensions.md#read-only-releases).
+
 ### Release Action
 
 Handles requests to interact with the Release Action content type
@@ -235,6 +237,25 @@ Interacts with the database for Release Actions CRUD operations
 ```
 packages/core/content-releases/server/src/services/release-action.ts
 ```
+
+A plugin adds a way to group the entries of a release, sent as `groupBy=plugin::<pluginId>` to `GET /content-releases/:releaseId/actions`, from its `register` or `bootstrap`:
+
+```ts
+strapi
+  .plugin('content-releases')
+  .service('release-action')
+  .unstable_addGroupBy({
+    'my-plugin': {
+      sort: 'myField',
+      getGroupName: async (action) => (await getSpaceOf(action)).name,
+    },
+  });
+```
+
+- `getGroupName` gets each action of the page with its entry populated but not sanitized, and returns the name of its group, a string. The name shows to the user as is, so it must not come from fields the user may not read. Anything else answers 500. The groups follow the order of the actions.
+- `sort` is optional and goes through the permission sanitizer, as core's group by does. Without a sort that matches the groups, a group can be split across pages.
+- A `groupBy` that no plugin added answers 400, as before. A plugin adds one group by; adding a second, or an option without `getGroupName`, throws and adds nothing.
+- The admin part is the `unstable_inject-group-by-options` hook (see the [release details page](./02-frontend/02-release-details-page.md#plugin-extensions)).
 
 ### Release Validation
 
