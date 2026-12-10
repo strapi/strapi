@@ -72,14 +72,14 @@ Configuration:
 - `admin.auth.sessions.options.publicKey` — Public key for asymmetric algorithms (RS256, RS512, ES256, etc.)
 - `admin.auth.sessions.options.*` — Any other JWT options (issuer, audience, subject, etc.)
 - `admin.auth.sessions.accessTokenLifespan` (default 1800)
-- `admin.auth.sessions.maxRefreshTokenLifespan` (default 30 days, or a user-set `expiresIn`)
+- `admin.auth.sessions.maxRefreshTokenLifespan` (default 30 days, or `admin.auth.sessions.options.expiresIn` when set)
 - `admin.auth.sessions.idleRefreshTokenLifespan` (default 14 days)
-- `admin.auth.sessions.maxSessionLifespan` (default 30 days, or a user-set `expiresIn`)
+- `admin.auth.sessions.maxSessionLifespan` (default 30 days, or `admin.auth.sessions.options.expiresIn` when set)
 - `admin.auth.sessions.idleSessionLifespan` (default 2 hours)
 
 **Deprecated:**
 
-- `admin.auth.options.*` — Use `admin.auth.sessions.options.*` instead
+- `admin.auth.options.*` — Use `admin.auth.sessions.options.*` instead. `admin.auth.options.expiresIn` no longer sets the session lifespans: set `admin.auth.sessions.maxRefreshTokenLifespan` and `admin.auth.sessions.maxSessionLifespan`.
 - Cookie options:
   - `admin.auth.cookie.name` (default `jwtToken`) — name of the non-httpOnly access-token cookie used for session logins (when `rememberMe` is false) and EE SSO handoff. Rename to avoid collisions with another app on a shared parent domain that sets a `jwtToken` cookie. Requires an admin rebuild after change (value is inlined into the admin bundle at build time).
   - `admin.auth.cookie.domain` (or `admin.auth.domain`) — applied to `strapi_admin_refresh` and to the non-httpOnly access-token cookie written by the admin client (and EE SSO). Defaults to a host-only cookie when unset. Requires an admin rebuild after change (value is inlined into the admin bundle at build time). Set a parent domain to share the admin session across subdomains; leave unset to keep each host isolated.

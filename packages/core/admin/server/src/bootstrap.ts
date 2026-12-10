@@ -3,11 +3,7 @@ import { merge, difference, isEmpty } from 'lodash';
 import type { Core } from '@strapi/types';
 import { async, quoteForLog } from '@strapi/utils';
 import { getService } from './utils';
-import {
-  getTokenOptions,
-  getLegacyExpiresInSeconds,
-  hasUserConfiguredAuthOptionsExpiresIn,
-} from './services/token';
+import { getTokenOptions, getSessionsOptionsExpiresInSeconds } from './services/token';
 import adminActions from './config/admin-actions';
 import adminConditions from './config/admin-conditions';
 import constants from './services/constants';
@@ -211,30 +207,16 @@ const createDefaultAPITokensIfNeeded = async () => {
 export default async ({ strapi }: { strapi: Core.Strapi }) => {
   // Get the merged token options (includes defaults merged with user config)
   const { options } = getTokenOptions();
-  const legacyExpiresIn = getLegacyExpiresInSeconds();
-  const legacyMaxRefreshFallback = legacyExpiresIn ?? DEFAULT_MAX_REFRESH_TOKEN_LIFESPAN;
-  const legacyMaxSessionFallback = legacyExpiresIn ?? DEFAULT_MAX_SESSION_LIFESPAN;
-
-  // Warn only when the user set legacy admin.auth.options.expiresIn. Merged JWT options always
-  // include the default expiresIn ('30d'), so reading merged options alone is a false positive.
-  const hasLegacyExpires = hasUserConfiguredAuthOptionsExpiresIn(
-    strapi.config.get('admin.auth.options')
-  );
-  const hasNewMaxRefresh = strapi.config.get('admin.auth.sessions.maxRefreshTokenLifespan') != null;
-  const hasNewMaxSession = strapi.config.get('admin.auth.sessions.maxSessionLifespan') != null;
-
-  if (hasLegacyExpires && (!hasNewMaxRefresh || !hasNewMaxSession)) {
-    strapi.log.warn(
-      'admin.auth.options.expiresIn is deprecated and will be removed in Strapi 6. Please configure admin.auth.sessions.maxRefreshTokenLifespan and admin.auth.sessions.maxSessionLifespan.'
-    );
-  }
+  const sessionsExpiresIn = getSessionsOptionsExpiresInSeconds();
+  const maxRefreshFallback = sessionsExpiresIn ?? DEFAULT_MAX_REFRESH_TOKEN_LIFESPAN;
+  const maxSessionFallback = sessionsExpiresIn ?? DEFAULT_MAX_SESSION_LIFESPAN;
 
   strapi.sessionManager.defineOrigin('admin', {
     jwtSecret: strapi.config.get('admin.auth.secret'),
     accessTokenLifespan: strapi.config.get('admin.auth.sessions.accessTokenLifespan', 30 * 60),
     maxRefreshTokenLifespan: strapi.config.get(
       'admin.auth.sessions.maxRefreshTokenLifespan',
-      legacyMaxRefreshFallback
+      maxRefreshFallback
     ),
     idleRefreshTokenLifespan: strapi.config.get(
       'admin.auth.sessions.idleRefreshTokenLifespan',
@@ -242,7 +224,7 @@ export default async ({ strapi }: { strapi: Core.Strapi }) => {
     ),
     maxSessionLifespan: strapi.config.get(
       'admin.auth.sessions.maxSessionLifespan',
-      legacyMaxSessionFallback
+      maxSessionFallback
     ),
     idleSessionLifespan: strapi.config.get(
       'admin.auth.sessions.idleSessionLifespan',

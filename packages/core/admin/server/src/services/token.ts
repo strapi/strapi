@@ -23,33 +23,18 @@ const getTokenOptions = () => {
 };
 
 /**
- * True when the project set `admin.auth.options.expiresIn`.
- * Do not use merged options from {@link getTokenOptions}: defaults always inject `expiresIn: '30d'`,
- * which would make every install look like a legacy config (see GitHub #25989).
- */
-const hasUserConfiguredAuthOptionsExpiresIn = (adminAuthOptions: unknown): boolean => {
-  if (adminAuthOptions == null || typeof adminAuthOptions !== 'object') {
-    return false;
-  }
-  return (adminAuthOptions as { expiresIn?: unknown }).expiresIn != null;
-};
-
-/**
- * Seconds from the `expiresIn` the project set in `admin.auth.sessions.options` or the deprecated
- * `admin.auth.options` (same precedence as {@link getTokenOptions}), the legacy fallback for
+ * Seconds from the `expiresIn` the project set in `admin.auth.sessions.options`, the fallback for
  * `admin.auth.sessions.maxRefreshTokenLifespan` and `admin.auth.sessions.maxSessionLifespan`.
- * Undefined when neither is set. Do not read merged options here: the injected `expiresIn: '30d'`
- * would replace the lifespan defaults.
+ * Undefined when it is not set. `admin.auth.options.expiresIn` is ignored here. Do not read merged
+ * options here: the injected `expiresIn: '30d'` would replace the lifespan defaults.
  */
-const getLegacyExpiresInSeconds = (): number | undefined => {
-  const { options } = strapi.config.get<Core.Config.Admin['auth']>(
-    'admin.auth',
-    {} as Core.Config.Admin['auth']
+const getSessionsOptionsExpiresInSeconds = (): number | undefined => {
+  const sessionsOptions = strapi.config.get<{ expiresIn?: unknown }>(
+    'admin.auth.sessions.options',
+    {}
   );
-  const sessionsOptions = strapi.config.get('admin.auth.sessions.options', {});
-  const userOptions = _.merge({}, options, sessionsOptions);
 
-  return expiresInToSeconds(userOptions.expiresIn);
+  return expiresInToSeconds(sessionsOptions?.expiresIn);
 };
 
 /**
@@ -68,13 +53,7 @@ For security reasons, prefer storing the secret in an environment variable and r
   }
 };
 
-export {
-  createToken,
-  getTokenOptions,
-  checkSecretIsDefined,
-  hasUserConfiguredAuthOptionsExpiresIn,
-  getLegacyExpiresInSeconds,
-};
+export { createToken, getTokenOptions, checkSecretIsDefined, getSessionsOptionsExpiresInSeconds };
 
 /**
  * Convert an expiresIn value (string or number) into seconds.

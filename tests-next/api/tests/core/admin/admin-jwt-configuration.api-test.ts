@@ -36,7 +36,7 @@ type DecodedToken = { header: jwt.JwtHeader; payload: jwt.JwtPayload } | null;
 
 /**
  * A server with this admin config (`config/admin.js`). The generated app sets no
- * `admin.auth.sessions` lifespans, so a legacy `admin.auth.options.expiresIn` is the only one.
+ * `admin.auth.sessions` lifespans, so the built-in session lengths apply unless the config sets one.
  */
 const startStrapi = (name: string, adminConfig?: Record<string, unknown>) =>
   setupApp({
@@ -49,7 +49,7 @@ const startStrapi = (name: string, adminConfig?: Record<string, unknown>) =>
     },
   });
 
-/** Legacy admin.auth.options.expiresIn, without the new session lifespans. */
+/** Removed admin.auth.options.expiresIn, without the new session lifespans. */
 const legacyExpiresIn = (expiresIn: string) => ({ auth: { options: { expiresIn } } });
 
 describe('Admin JWT Configuration API Tests', () => {
@@ -259,18 +259,16 @@ describe('Admin JWT Configuration API Tests', () => {
     });
   });
 
-  describe('Legacy expiresIn deprecation warning', () => {
-    test('Logs deprecation warning when legacy admin.auth.options.expiresIn is used without new session config', async () => {
+  describe('Removed admin.auth.options.expiresIn', () => {
+    test('Does not log the removed deprecation warning', async () => {
       ctx = await startStrapi('legacy-expires-in-warning', legacyExpiresIn('7d'));
       const warnSpy = await warnSpyOf(ctx.server);
-      const deprecationMessage =
-        'admin.auth.options.expiresIn is deprecated and will be removed in Strapi 6. Please configure admin.auth.sessions.maxRefreshTokenLifespan and admin.auth.sessions.maxSessionLifespan.';
-      expect(warnSpy).toHaveBeenCalledWith(deprecationMessage);
+      expect(warnSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining('admin.auth.options.expiresIn')
+      );
     });
-  });
 
-  describe('Legacy expiresIn still applies to session lifespans', () => {
-    test('Refresh token and cookie expiry use legacy admin.auth.options.expiresIn when new session config is not set', async () => {
+    test('Refresh token and cookie expiry keep the built-in lifespan when only the old key is set', async () => {
       const cookieName = REFRESH_COOKIE;
       ctx = await startStrapi('legacy-expires-in-lifespans', legacyExpiresIn('2m'));
 
@@ -290,7 +288,8 @@ describe('Admin JWT Configuration API Tests', () => {
       const expiresMatch = refreshCookie!.match(/expires=([^;]+)/i);
       expect(expiresMatch).not.toBeNull();
       const cookieExpiresAt = new Date(expiresMatch![1].trim()).getTime();
-      const expectedLifespanMs = 2 * 60 * 1000;
+      // Built-in maxRefreshTokenLifespan (30 days), not the 2 minutes of the old key.
+      const expectedLifespanMs = 30 * 24 * 60 * 60 * 1000;
       const toleranceMs = 10 * 1000;
       expect(cookieExpiresAt).toBeGreaterThanOrEqual(
         beforeLogin + expectedLifespanMs - toleranceMs
