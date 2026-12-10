@@ -264,6 +264,8 @@ The check walks recursive schemas written with getters once per schema.
 
 `ctx.params`, `ctx.query` and `ctx.request.body` keep their raw values. Routes not created with the helper are not parsed.
 
+App code imports `z` from `@strapi/utils`, the zod that the parser and `@strapi/openapi` use. `@strapi/utils` is a dependency of `@strapi/strapi`, so npm and Yarn (which create-strapi-app sets to the `node-modules` linker) let app code import it. pnpm does not let app code import a dependency of a dependency: a pnpm app adds `@strapi/utils` to its dependencies, at the version of `@strapi/strapi`.
+
 ## Response and errors
 
 A controller writes the response in one of three ways:
