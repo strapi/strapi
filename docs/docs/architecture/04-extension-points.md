@@ -52,23 +52,50 @@ Because the override runs before module creation, every later step sees the chan
 
 ### Typing the server override
 
-In TypeScript, type the argument of `src/extensions/<plugin>/strapi-server.ts` with `Plugin.Extension` from `@strapi/strapi`, not `Plugin.LoadedPlugin`:
+In TypeScript, type the argument of `src/extensions/<plugin>/strapi-server.ts` with `Plugin.Extension` from `@strapi/strapi`, not `Plugin.LoadedPlugin`. Pass the controllers type of the plugin as the first type argument:
 
 ```ts
-import type { Plugin } from '@strapi/strapi';
+import type { Core, Plugin } from '@strapi/strapi';
 
-export default (plugin: Plugin.Extension) => {
+type UsersPermissionsControllers = {
+  user: Core.Controller;
+  auth: (params: { strapi: Core.Strapi }) => Core.Controller;
+};
+
+export default (plugin: Plugin.Extension<UsersPermissionsControllers>) => {
+  // `user` is an object: add or replace an action on it
+  plugin.controllers.user.myRegistrations = async (ctx) => {
+    ctx.body = [];
+  };
+
   plugin.routes['content-api'].routes.push({
     method: 'GET',
     path: '/users/me/registrations',
     handler: 'user.myRegistrations',
+    config: { prefix: '' },
   });
+
+  // `auth` is a factory: wrap it, and change the action on the object it returns
+  const createAuth = plugin.controllers.auth;
+  plugin.controllers.auth = ({ strapi }) => {
+    const auth = createAuth({ strapi });
+    return {
+      ...auth,
+      async register(ctx, next) {
+        return auth.register(ctx, next);
+      },
+    };
+  };
 
   return plugin;
 };
 ```
 
-`Plugin.LoadedPlugin` describes what a plugin declares. Each controller and router can be an object or a factory, so reading `plugin.controllers.user.me` or `plugin.routes['content-api'].routes` fails to compile. Its routes also require `info`, which Strapi fills when it registers them. `Plugin.Extension` types controllers as objects of actions and routers as input routers, whose routes have an optional `info`. The default controllers type matches plugins whose controllers are all objects, such as users-permissions and email. For a plugin with factory controllers, such as upload, content-type-builder or the i18n `ai-localization-jobs` controller, pass the controllers type as the first type argument. See the JSDoc in [`plugin/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/types/src/plugin/index.ts).
+`Plugin.LoadedPlugin` describes what a plugin declares. Each router can be an object or a factory, so reading `plugin.routes['content-api'].routes` fails to compile. Its routes also require `info`, which Strapi fills when it registers them. `Plugin.Extension` differs from it in three members:
+
+- `routes`: each router holds input routes, whose `info` is optional. By default a router is a router object or a `Plugin.ContentApiRouterFactory`, so `.routes.push` compiles. For a plugin whose routers are plain factories, as the plugin generator writes them, or whose routes are one array, pass the routes type as the second type argument.
+- `controllers`: by default each controller is an object of actions or a factory that returns one, as in `LoadedPlugin`. A plugin can mix both: in users-permissions, `user` is an object and `auth` is a factory. Strapi never reads an action set on a factory, such as `plugin.controllers.auth.register = …`. With the controllers type of the plugin, that assignment fails to compile.
+- `config`: the merged plugin config object. Strapi applies the user config before it runs the extension.
 
 The content API router of users-permissions, upload, i18n, email and content-type-builder comes from `createContentApiRoutesFactory` in [`content-api-router.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/content-api-router.ts). It is a function that also exposes its routes as `.routes` (`Plugin.ContentApiRouterFactory`). Do not narrow it with `typeof router !== 'function'` before you push a route: the check is always false for these routers, so the push never runs and Strapi does not register the route.
 
