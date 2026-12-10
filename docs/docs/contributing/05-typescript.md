@@ -124,9 +124,14 @@ strapi.plugin('i18n').service('locales').find();
 ```
 
 A name without a registered contract takes any type argument. A type argument that depends on a type
-parameter, as a `getService` helper forwards one, keeps the lookup's own signature. `any` extends
-every contract. Without strict types, the lookups are develop's: the root lookups refuse a type
-argument, and the plugin lookups return it.
+parameter, as a `getService` helper forwards one, keeps the lookup's own signature. Without strict
+types, the lookups are develop's: the root lookups refuse a type argument, and the plugin lookups
+return it.
+
+A type argument of `any` satisfies the constraint: `any` extends every contract, so the lookup
+returns `any`. This is kept on purpose. GraphQL's own lookups pass `any`
+(`strapi.plugin('graphql').service<any>('constants')`) so that their published types stay
+develop's `any`. Do not add new `any` type arguments: pass the contract, or a subtype of it.
 
 Every bundled plugin with server services or controllers publishes their contracts: Admin, Content
 Manager, Content Releases, Content-Type Builder, Email, Review Workflows, Upload, Documentation,

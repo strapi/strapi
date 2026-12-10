@@ -95,6 +95,9 @@ export type RegisteredNameSignatures<TContracts, TPrefix extends string = ''> = 
 /**
  * The result of a type argument `T` on the registered name `TName`: `T` when it extends the
  * registered contract, {@link TypeArgumentOnRegisteredName} otherwise.
+ *
+ * A type argument of `any` extends every contract, so it is returned. This is kept on purpose:
+ * GraphQL's own lookups pass `any` so that their published types stay develop's `any`.
  */
 export type RegisteredNameLookup<T, TContract, TName extends string> = [T] extends [TContract]
   ? T

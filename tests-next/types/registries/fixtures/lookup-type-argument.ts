@@ -21,7 +21,7 @@ app.service<LocaleService>('plugin::i18n.locales').getDefaultLocale() satisfies 
   string | null
 >;
 app.plugin('i18n').service<LocaleService>('locales').find satisfies LocaleService['find'];
-app.plugin('i18n').controller<LocalesController>('locales').listLocales;
+app.plugin('i18n').controller<LocalesController>('locales').listLocales satisfies unknown;
 
 // A subtype with more members compiles, and the lookup returns it.
 type ExtendedLocaleService = LocaleService & { extra(): number };
@@ -29,6 +29,11 @@ app.service<ExtendedLocaleService>('plugin::i18n.locales').extra() satisfies num
 const extended = app.plugin('i18n').service<ExtendedLocaleService>('locales');
 extended.extra() satisfies number;
 extended satisfies ExtendedLocaleService;
+
+// `any` extends every contract and is returned, on purpose: GraphQL's own lookups pass it so that
+// their published types stay develop's `any`.
+const anyService = app.plugin('i18n').service<any>('locales');
+anyService.anything satisfies unknown;
 
 // An unrelated type fails, through the root and the plugin lookups.
 const rootService = app.service<Other>('plugin::i18n.locales');
@@ -44,16 +49,16 @@ pluginService.other();
 // @ts-expect-error The registered contract is not returned either.
 pluginService.getDefaultLocale();
 // @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
-app.controller<OtherController>('plugin::i18n.locales').other;
+app.controller<OtherController>('plugin::i18n.locales').other satisfies unknown;
 // @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
-app.plugin('i18n').controller<OtherController>('locales').other;
+app.plugin('i18n').controller<OtherController>('locales').other satisfies unknown;
 
 // A partial contract fails: here a locales service without its other members.
 type PartialLocaleService = Pick<LocaleService, 'find'>;
 // @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
-app.plugin('i18n').service<PartialLocaleService>('locales').find;
+app.plugin('i18n').service<PartialLocaleService>('locales').find satisfies unknown;
 // @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
-app.service<PartialLocaleService>('plugin::i18n.locales').find;
+app.service<PartialLocaleService>('plugin::i18n.locales').find satisfies unknown;
 
 // Policies and middlewares: a handler or factory of another config fails.
 type TypedPolicy = Core.Policy<{ unrelated: true }>;
@@ -81,7 +86,7 @@ cast.extra() satisfies number;
 // A name without a registered contract keeps any type argument, and is `unknown` without one.
 app.service<Other>('plugin::i18n.unregistered').other() satisfies string;
 app.plugin('i18n').service<Other>('unregistered').other() satisfies string;
-app.controller<OtherController>('api::unregistered.unregistered').other;
+app.controller<OtherController>('api::unregistered.unregistered').other satisfies unknown;
 app.policy<TypedPolicy>('global::unregistered') satisfies TypedPolicy;
 app.middleware<TypedFactory>('global::unregistered') satisfies TypedFactory;
 const unregistered = app.service('plugin::i18n.unregistered');
@@ -94,5 +99,5 @@ app.service<Other>(dynamicUid).other() satisfies string;
 // any type argument.
 app.plugin('users-permissions').service<Other>('jwt').other() satisfies string;
 app.service<Other>('plugin::users-permissions.jwt').other() satisfies string;
-app.plugin('users-permissions').controller<OtherController>('auth').other;
-app.controller<OtherController>('plugin::users-permissions.auth').other;
+app.plugin('users-permissions').controller<OtherController>('auth').other satisfies unknown;
+app.controller<OtherController>('plugin::users-permissions.auth').other satisfies unknown;
