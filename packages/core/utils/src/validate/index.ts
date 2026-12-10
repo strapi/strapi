@@ -7,6 +7,8 @@ import {
   type RouteLike,
   getExtraQueryKeysFromRoute,
   getExtraRootKeysFromRouteBody,
+  getParsedQueryKeys,
+  getParsedRootKeysOfBody,
 } from '../content-api-route-params';
 import { pipe as pipeAsync } from '../async';
 import { safeParseRouteParam } from '../safe-parse-route-param';
@@ -136,8 +138,9 @@ const createAPIValidators = (opts: APIOptions) => {
         if (typeof bodySchema === 'object' && 'shape' in bodySchema) {
           const shape = (bodySchema as { shape: Record<string, z.ZodTypeAny> }).shape;
           const dataObj = data as Record<string, unknown>;
+          const parsedKeys = getParsedRootKeysOfBody(route);
           for (const key of Object.keys(shape)) {
-            if (key === 'data' || !(key in dataObj)) continue;
+            if (key === 'data' || !(key in dataObj) || parsedKeys.includes(key)) continue;
             const zodSchema = shape[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
               const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, dataObj[key]);
@@ -192,8 +195,9 @@ const createAPIValidators = (opts: APIOptions) => {
       // Validate extra query keys from route's request schema with Zod (throw on failure)
       const routeQuerySchema = route?.request?.query;
       if (routeQuerySchema) {
+        const parsedKeys = getParsedQueryKeys(route);
         for (const key of extraQueryKeys) {
-          if (key in query) {
+          if (key in query && !parsedKeys.includes(key)) {
             const zodSchema = routeQuerySchema[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
               const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, query[key]);
