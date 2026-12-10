@@ -186,5 +186,6 @@ This file contains links to documentation sections following the llmstxt.org sta
 - [oxlint-config](https://contributor.strapi.io/packages/utils/oxlint-config): Shared Oxlint configuration for the Strapi monorepo
 - [tsconfig](https://contributor.strapi.io/packages/utils/tsconfig): Shared TypeScript configurations for Strapi packages
 - [@strapi/typescript-utils](https://contributor.strapi.io/packages/utils/typescript): TypeScript support utilities for Strapi applications
+- [unit-test-utils](https://contributor.strapi.io/packages/utils/unit-test-utils): Shared helpers and the Jest setup file for package unit tests
 - [@strapi/upgrade](https://contributor.strapi.io/packages/utils/upgrade): CLI tool to upgrade Strapi applications
 - [vitest-config](https://contributor.strapi.io/packages/utils/vitest-config): Shared Vitest configuration for Strapi unit tests
