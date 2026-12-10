@@ -12,7 +12,11 @@ import {
   type RegistrationInfo,
   ForgotPassword,
 } from '../../../shared/contracts/authentication';
-import { type MfaWebauthnLogin, type MfaWebauthnOptions } from '../../../shared/contracts/mfa';
+import {
+  REAUTH_HEADER,
+  type MfaWebauthnLogin,
+  type MfaWebauthnOptions,
+} from '../../../shared/contracts/mfa';
 import { Check } from '../../../shared/contracts/permissions';
 import { GetProviders, IsSSOLocked } from '../../../shared/contracts/providers';
 import {
@@ -52,11 +56,17 @@ const authService = adminApi
           return res.data;
         },
       }),
-      updateMe: builder.mutation<UpdateMe.Response['data'], UpdateMe.Request['body']>({
-        query: (body) => ({
+      /** `reauthToken`: a step-up for `users.me.credentials`, which an account with two-factor
+       * authentication sends with an email or password change (besides `currentPassword`). */
+      updateMe: builder.mutation<
+        UpdateMe.Response['data'],
+        UpdateMe.Request['body'] & { reauthToken?: string }
+      >({
+        query: ({ reauthToken, ...body }) => ({
           method: 'PUT',
           url: '/admin/users/me',
           data: body,
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
         }),
         transformResponse(res: UpdateMe.Response) {
           return res.data;

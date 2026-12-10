@@ -1,3 +1,5 @@
+import { REAUTH_HEADER } from '../../../shared/contracts/mfa';
+
 import { adminApi } from './api';
 
 import type {
@@ -12,6 +14,8 @@ import type {
   Me,
   Notices,
   PasskeyRegistrationOptions,
+  Reauth,
+  ReauthOptions,
   RecentEvents,
   RegenerateRecoveryCodes,
   RegisterPasskey,
@@ -22,13 +26,14 @@ import type {
   VerifyEnrolment,
 } from '../../../shared/contracts/mfa';
 
-/**
- * TEMPORARY, until the step-up client lands: the inline credentials these mutations still send.
- * The server now refuses them and expects a step-up token from `POST /mfa/reauth` in the
- * `X-Strapi-Reauth` header instead (see `REAUTH_HEADER` in the contracts). Replace every use with
- * a `reauthToken` argument sent as that header.
- */
-type LegacyReauthBody = { password?: string; code?: string };
+/** A sensitive request carries a single-use step-up token from `POST /mfa/reauth`, obtained right
+ * before it (see `useStepUp`). It travels in the `X-Strapi-Reauth` header, never in the body. */
+interface StepUpArgs {
+  reauthToken: string;
+}
+
+/** The request config that sends a step-up token. */
+const stepUpConfig = (reauthToken: string) => ({ headers: { [REAUTH_HEADER]: reauthToken } });
 
 /** The only responses carrying a secret or a recovery code are `enrol`, `verifyEnrolment` and
  * `regenerateRecoveryCodes`. Those land in the mutation cache like any other, which is why each
@@ -54,8 +59,29 @@ const mfaService = adminApi
         },
         providesTags: ['Mfa'],
       }),
-      enrolMfa: builder.mutation<Enrol.Response['data'], LegacyReauthBody>({
-        query: (body) => ({ method: 'POST', url: '/admin/mfa/enrol', data: body }),
+      /** Never cached or deduplicated: each call spends the step-up token it is given. */
+      reauthOptions: builder.mutation<ReauthOptions.Response['data'], void>({
+        query: () => ({ method: 'POST', url: '/admin/mfa/reauth/options', data: {} }),
+        transformResponse(res: ReauthOptions.Response) {
+          return res.data;
+        },
+      }),
+      /** Returns a step-up token for one action. Callers send it on the next request and drop it. */
+      reauth: builder.mutation<Reauth.Response['data'], Reauth.Request['body']>({
+        query: (body) => ({ method: 'POST', url: '/admin/mfa/reauth', data: body }),
+        transformResponse(res: Reauth.Response) {
+          return res.data;
+        },
+        // A factor step-up can spend a recovery code, which `/mfa/me` counts
+        invalidatesTags: ['Mfa'],
+      }),
+      enrolMfa: builder.mutation<Enrol.Response['data'], StepUpArgs>({
+        query: ({ reauthToken }) => ({
+          method: 'POST',
+          url: '/admin/mfa/enrol',
+          data: {},
+          config: stepUpConfig(reauthToken),
+        }),
         transformResponse(res: Enrol.Response) {
           return res.data;
         },
@@ -74,9 +100,14 @@ const mfaService = adminApi
       }),
       regenerateRecoveryCodes: builder.mutation<
         RegenerateRecoveryCodes.Response['data'],
-        LegacyReauthBody
+        StepUpArgs
       >({
-        query: (body) => ({ method: 'POST', url: '/admin/mfa/recovery-codes', data: body }),
+        query: ({ reauthToken }) => ({
+          method: 'POST',
+          url: '/admin/mfa/recovery-codes',
+          data: {},
+          config: stepUpConfig(reauthToken),
+        }),
         transformResponse(res: RegenerateRecoveryCodes.Response) {
           return res.data;
         },
@@ -88,13 +119,23 @@ const mfaService = adminApi
         query: () => ({ method: 'POST', url: '/admin/mfa/recovery-codes/ack' }),
         invalidatesTags: ['Mfa'],
       }),
-      disableMfa: builder.mutation<void, LegacyReauthBody>({
-        query: (body) => ({ method: 'POST', url: '/admin/mfa/disable', data: body }),
+      disableMfa: builder.mutation<void, StepUpArgs>({
+        query: ({ reauthToken }) => ({
+          method: 'POST',
+          url: '/admin/mfa/disable',
+          data: {},
+          config: stepUpConfig(reauthToken),
+        }),
         invalidatesTags: ['Mfa', 'MfaNotices', 'TrustedDevices', 'Passkeys'],
       }),
       /** The authenticator app only; the passkeys stay. As the last factor, a disable. */
-      removeTotp: builder.mutation<void, LegacyReauthBody>({
-        query: (body) => ({ method: 'POST', url: '/admin/mfa/totp/remove', data: body }),
+      removeTotp: builder.mutation<void, StepUpArgs>({
+        query: ({ reauthToken }) => ({
+          method: 'POST',
+          url: '/admin/mfa/totp/remove',
+          data: {},
+          config: stepUpConfig(reauthToken),
+        }),
         invalidatesTags: ['Mfa', 'MfaNotices', 'TrustedDevices', 'Passkeys'],
       }),
       getMfaNotices: builder.query<Notices.Response['data'], void>({
@@ -118,20 +159,22 @@ const mfaService = adminApi
         invalidatesTags: ['MfaNotices'],
       }),
       /** The `User` tag makes the edit page re-read `mfaLockedAt`/`mfaGraceUntil` without a reload. */
-      unlockUserMfa: builder.mutation<void, UnlockUser.Params & LegacyReauthBody>({
-        query: ({ id, ...credentials }) => ({
+      unlockUserMfa: builder.mutation<void, UnlockUser.Params & StepUpArgs>({
+        query: ({ id, reauthToken }) => ({
           method: 'POST',
           url: `/admin/mfa/users/${id}/unlock`,
-          data: credentials,
+          data: {},
+          config: stepUpConfig(reauthToken),
         }),
         invalidatesTags: (_res, _err, { id }) => [{ type: 'User', id }],
       }),
       /** Both device tags too, because the reset clears trusted devices and passkeys with the factor. */
-      resetUserMfa: builder.mutation<void, ResetUser.Params & LegacyReauthBody>({
-        query: ({ id, ...credentials }) => ({
+      resetUserMfa: builder.mutation<void, ResetUser.Params & StepUpArgs>({
+        query: ({ id, reauthToken }) => ({
           method: 'POST',
           url: `/admin/mfa/users/${id}/reset`,
-          data: credentials,
+          data: {},
+          config: stepUpConfig(reauthToken),
         }),
         invalidatesTags: (_res, _err, { id }) => [
           { type: 'User', id },
@@ -183,13 +226,19 @@ const mfaService = adminApi
         },
         providesTags: ['Passkeys'],
       }),
-      /** A mutation, not a query: it mints the single-use ceremony and charges a password and live
-       * code, so it must never be cached, deduplicated or refetched. */
+      /** A mutation, not a query: it mints the single-use ceremony, so it must never be cached,
+       * deduplicated or refetched. It checks the `mfa.passkeys.add` step-up without spending it;
+       * `registerPasskey` spends it. */
       passkeyRegistrationOptions: builder.mutation<
         PasskeyRegistrationOptions.Response['data'],
-        LegacyReauthBody
+        StepUpArgs
       >({
-        query: (body) => ({ method: 'POST', url: '/admin/mfa/passkeys/options', data: body }),
+        query: ({ reauthToken }) => ({
+          method: 'POST',
+          url: '/admin/mfa/passkeys/options',
+          data: {},
+          config: stepUpConfig(reauthToken),
+        }),
         transformResponse(res: PasskeyRegistrationOptions.Response) {
           return res.data;
         },
@@ -198,21 +247,27 @@ const mfaService = adminApi
        * `Mfa`, because `/mfa/me` counts the account's passkeys. */
       registerPasskey: builder.mutation<
         RegisterPasskey.Response['data'],
-        RegisterPasskey.Request['body']
+        RegisterPasskey.Request['body'] & StepUpArgs
       >({
-        query: (body) => ({ method: 'POST', url: '/admin/mfa/passkeys', data: body }),
+        query: ({ reauthToken, ...body }) => ({
+          method: 'POST',
+          url: '/admin/mfa/passkeys',
+          data: body,
+          config: stepUpConfig(reauthToken),
+        }),
         transformResponse(res: RegisterPasskey.Response) {
           return res.data;
         },
         invalidatesTags: ['Mfa', 'Passkeys', 'MfaNotices'],
       }),
-      /** Costs the password and a live code, exactly as registering one does. Removing the last
-       * factor is a disable, so the status and trusted devices refresh too. */
-      deletePasskey: builder.mutation<void, DeletePasskey.Request['body'] & LegacyReauthBody>({
-        query: (body) => ({
+      /** Costs a step-up, exactly as registering one does. Removing the last factor is a disable,
+       * so the status and trusted devices refresh too. */
+      deletePasskey: builder.mutation<void, DeletePasskey.Request['body'] & StepUpArgs>({
+        query: ({ reauthToken, ...body }) => ({
           method: 'POST',
           url: '/admin/mfa/passkeys/remove',
           data: body,
+          config: stepUpConfig(reauthToken),
         }),
         invalidatesTags: ['Mfa', 'Passkeys', 'MfaNotices', 'TrustedDevices'],
       }),
@@ -226,12 +281,12 @@ const mfaService = adminApi
       }),
       /** Both passkey tags, as `revokeUserTrustedDevices` does: an administrator may be on their own
        * user page. */
-      /** POST with a body, not DELETE: it carries the administrator's own credentials. */
-      deleteUserPasskeys: builder.mutation<void, DeleteUserPasskeys.Params & LegacyReauthBody>({
-        query: ({ id, ...credentials }) => ({
+      deleteUserPasskeys: builder.mutation<void, DeleteUserPasskeys.Params & StepUpArgs>({
+        query: ({ id, reauthToken }) => ({
           method: 'POST',
           url: `/admin/mfa/users/${id}/passkeys/remove`,
-          data: credentials,
+          data: {},
+          config: stepUpConfig(reauthToken),
         }),
         invalidatesTags: (_res, _err, { id }) => [
           { type: 'UserPasskeys', id },
@@ -248,6 +303,8 @@ const mfaService = adminApi
 
 const {
   useGetMfaStatusQuery,
+  useReauthOptionsMutation,
+  useReauthMutation,
   useEnrolMfaMutation,
   useVerifyMfaEnrolmentMutation,
   useRegenerateRecoveryCodesMutation,
@@ -273,7 +330,10 @@ const {
 } = mfaService;
 
 export {
+  stepUpConfig,
   useGetMfaStatusQuery,
+  useReauthOptionsMutation,
+  useReauthMutation,
   useEnrolMfaMutation,
   useVerifyMfaEnrolmentMutation,
   useRegenerateRecoveryCodesMutation,
@@ -297,3 +357,4 @@ export {
   useGetUserPasskeysQuery,
   useDeleteUserPasskeysMutation,
 };
+export type { StepUpArgs };

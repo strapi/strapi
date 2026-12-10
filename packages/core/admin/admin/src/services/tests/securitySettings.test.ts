@@ -47,11 +47,13 @@ describe('security-settings service', () => {
     expect(result.current.error).toMatchObject({ status: 404 });
   });
 
-  it('PUTs the whole body (mfa plus optional credentials) and unwraps data', async () => {
+  it('PUTs the settings in the body and the step-up in the header, and unwraps data', async () => {
     let received: unknown;
+    let header: string | null = null;
     server.use(
       http.put('/admin/security-settings', async ({ request }) => {
         received = await request.json();
+        header = request.headers.get('X-Strapi-Reauth');
         return HttpResponse.json({ data: SETTINGS });
       })
     );
@@ -61,17 +63,31 @@ describe('security-settings service', () => {
     await act(async () => {
       const res = await result.current[0]({
         mfa: { mode: 'optional', graceDays: 7, requiredRoles: ['2'] },
-        password: 'Testing123!',
-        code: '123456',
+        reauthToken: 'step-up-token',
       });
       expect('data' in res && res.data).toEqual(SETTINGS);
     });
 
-    expect(received).toEqual({
-      mfa: { mode: 'optional', graceDays: 7, requiredRoles: ['2'] },
-      password: 'Testing123!',
-      code: '123456',
+    expect(header).toBe('step-up-token');
+    expect(received).toEqual({ mfa: { mode: 'optional', graceDays: 7, requiredRoles: ['2'] } });
+  });
+
+  it('sends no step-up header with a save that does not lower protection', async () => {
+    let header: string | null = 'unset';
+    server.use(
+      http.put('/admin/security-settings', ({ request }) => {
+        header = request.headers.get('X-Strapi-Reauth');
+        return HttpResponse.json({ data: SETTINGS });
+      })
+    );
+
+    const { result } = renderHook(() => useUpdateSecuritySettingsMutation());
+
+    await act(async () => {
+      await result.current[0]({ mfa: { mode: 'required', graceDays: 7, requiredRoles: [] } });
     });
+
+    expect(header).toBeNull();
   });
 
   it('updating security settings invalidates the passkeys list and a user passkey count', async () => {
@@ -102,8 +118,7 @@ describe('security-settings service', () => {
     await act(async () => {
       await result.current.update({
         passkeys: { enabled: false },
-        password: 'Testing123!',
-        code: '123456',
+        reauthToken: 'step-up-token',
       });
     });
 

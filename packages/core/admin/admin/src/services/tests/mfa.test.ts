@@ -2,6 +2,9 @@ import { renderHook, server, waitFor, act } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import {
+  useEnrolMfaMutation,
+  useReauthMutation,
+  useReauthOptionsMutation,
   useGetMfaStatusQuery,
   useMarkMfaNoticesSeenMutation,
   useGetMfaNoticesQuery,
@@ -181,18 +184,20 @@ describe('mfa service', () => {
     });
 
     await waitFor(() => expect(result.current.notices.data).toHaveLength(0));
-    await result.current.disable({ password: 'Testing123!', code: '123456' });
+    await result.current.disable({ reauthToken: 'step-up-token' });
     await waitFor(() => expect(result.current.notices.data).toHaveLength(1));
     expect(calls).toBe(2);
   });
 
-  it("POSTs /admin/mfa/users/:id/unlock with the actor's credentials", async () => {
+  it('POSTs /admin/mfa/users/:id/unlock with the step-up in the header, not the body', async () => {
     let hit = false;
     let body: string | undefined;
+    let header: string | null = null;
     server.use(
       http.post('/admin/mfa/users/42/unlock', async ({ request }) => {
         hit = true;
         body = await request.text();
+        header = request.headers.get('X-Strapi-Reauth');
         return new HttpResponse(null, { status: 204 });
       })
     );
@@ -200,13 +205,86 @@ describe('mfa service', () => {
     const { result } = renderHook(() => useUnlockUserMfaMutation());
 
     await act(async () => {
-      const res = await result.current[0]({ id: 42, password: 'pw', code: '123456' });
+      const res = await result.current[0]({ id: 42, reauthToken: 'step-up-token' });
       expect('error' in res).toBe(false);
     });
 
     expect(hit).toBe(true);
-    // The id goes in the path, never the body.
-    expect(JSON.parse(body!)).toEqual({ password: 'pw', code: '123456' });
+    expect(header).toBe('step-up-token');
+    // The id goes in the path, the token in the header: the body carries neither.
+    expect(JSON.parse(body!)).toEqual({});
+  });
+
+  describe('step-up', () => {
+    it('POSTs /admin/mfa/reauth with the action and credential, and unwraps the token', async () => {
+      let body: unknown;
+      server.use(
+        http.post('/admin/mfa/reauth', async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({ data: { reauthToken: 'step-up-token', expiresIn: 90 } });
+        })
+      );
+
+      const { result } = renderHook(() => useReauthMutation());
+
+      await act(async () => {
+        const res = await result.current[0]({
+          action: 'mfa.users.unlock',
+          subjectId: 42,
+          method: 'totp',
+          code: '123456',
+        });
+        expect('data' in res && res.data).toEqual({ reauthToken: 'step-up-token', expiresIn: 90 });
+      });
+
+      expect(body).toEqual({
+        action: 'mfa.users.unlock',
+        subjectId: 42,
+        method: 'totp',
+        code: '123456',
+      });
+    });
+
+    it('POSTs /admin/mfa/reauth/options and unwraps the challenge and options', async () => {
+      server.use(
+        http.post('/admin/mfa/reauth/options', () =>
+          HttpResponse.json({
+            data: { challengeToken: 'challenge', options: { challenge: 'abc' } },
+          })
+        )
+      );
+
+      const { result } = renderHook(() => useReauthOptionsMutation());
+
+      await act(async () => {
+        const res = await result.current[0]();
+        expect('data' in res && res.data).toEqual({
+          challengeToken: 'challenge',
+          options: { challenge: 'abc' },
+        });
+      });
+    });
+
+    it('sends the step-up of an enrolment in the header, with an empty body', async () => {
+      let body: unknown;
+      let header: string | null = null;
+      server.use(
+        http.post('/admin/mfa/enrol', async ({ request }) => {
+          body = await request.json();
+          header = request.headers.get('X-Strapi-Reauth');
+          return HttpResponse.json({ data: { secret: 'S', otpauthUri: 'otpauth://x' } });
+        })
+      );
+
+      const { result } = renderHook(() => useEnrolMfaMutation());
+
+      await act(async () => {
+        await result.current[0]({ reauthToken: 'step-up-token' });
+      });
+
+      expect(header).toBe('step-up-token');
+      expect(body).toEqual({});
+    });
   });
 
   describe('passkeys', () => {
@@ -226,13 +304,15 @@ describe('mfa service', () => {
       expect(result.current.data).toEqual([NEW_PASSKEY]);
     });
 
-    it('POSTs /admin/mfa/passkeys/options with the password and code, and unwraps the creation options', async () => {
+    it('POSTs /admin/mfa/passkeys/options with the step-up in the header, and unwraps the creation options', async () => {
       let method: string | undefined;
       let body: unknown;
+      let header: string | null = null;
       server.use(
         http.post('/admin/mfa/passkeys/options', async ({ request }) => {
           method = request.method;
           body = await request.json();
+          header = request.headers.get('X-Strapi-Reauth');
           return HttpResponse.json({ data: CREATION_OPTIONS });
         })
       );
@@ -240,21 +320,24 @@ describe('mfa service', () => {
       const { result } = renderHook(() => usePasskeyRegistrationOptionsMutation());
 
       await act(async () => {
-        const res = await result.current[0]({ password: 'Testing123!', code: '123456' });
+        const res = await result.current[0]({ reauthToken: 'step-up-token' });
         expect('data' in res && res.data).toEqual(CREATION_OPTIONS);
       });
 
       expect(method).toBe('POST');
-      expect(body).toEqual({ password: 'Testing123!', code: '123456' });
+      expect(header).toBe('step-up-token');
+      expect(body).toEqual({});
     });
 
     it('POSTs /admin/mfa/passkeys with the name and registration untouched, and unwraps the new passkey', async () => {
       let method: string | undefined;
       let body: unknown;
+      let header: string | null = null;
       server.use(
         http.post('/admin/mfa/passkeys', async ({ request }) => {
           method = request.method;
           body = await request.json();
+          header = request.headers.get('X-Strapi-Reauth');
           return HttpResponse.json({ data: NEW_PASSKEY });
         })
       );
@@ -262,11 +345,16 @@ describe('mfa service', () => {
       const { result } = renderHook(() => useRegisterPasskeyMutation());
 
       await act(async () => {
-        const res = await result.current[0]({ name: NEW_PASSKEY.name, registration: REGISTRATION });
+        const res = await result.current[0]({
+          name: NEW_PASSKEY.name,
+          registration: REGISTRATION,
+          reauthToken: 'step-up-token',
+        });
         expect('data' in res && res.data).toEqual(NEW_PASSKEY);
       });
 
       expect(method).toBe('POST');
+      expect(header).toBe('step-up-token');
       expect(body).toEqual({ name: NEW_PASSKEY.name, registration: REGISTRATION });
     });
 
@@ -309,7 +397,11 @@ describe('mfa service', () => {
       await waitFor(() => expect(result.current.trustedDevices.isSuccess).toBe(true));
 
       await act(async () => {
-        await result.current.register({ name: NEW_PASSKEY.name, registration: REGISTRATION });
+        await result.current.register({
+          name: NEW_PASSKEY.name,
+          registration: REGISTRATION,
+          reauthToken: 'step-up-token',
+        });
       });
 
       await waitFor(() => expect(result.current.notices.data).toHaveLength(1));
@@ -320,13 +412,15 @@ describe('mfa service', () => {
       expect(trustedDevicesCalls).toBe(1);
     });
 
-    it('POSTs the id and credentials to /admin/mfa/passkeys/remove, and returns 204 with no body', async () => {
+    it('POSTs the id to /admin/mfa/passkeys/remove with the step-up in the header, and returns 204 with no body', async () => {
       let method: string | undefined;
       let bodyText: string | undefined;
+      let header: string | null = null;
       server.use(
         http.post('/admin/mfa/passkeys/remove', async ({ request }) => {
           method = request.method;
           bodyText = await request.text();
+          header = request.headers.get('X-Strapi-Reauth');
           return new HttpResponse(null, { status: 204 });
         })
       );
@@ -334,7 +428,7 @@ describe('mfa service', () => {
       const { result } = renderHook(() => useDeletePasskeyMutation());
 
       await act(async () => {
-        const res = await result.current[0]({ id: '1', password: 'pw', code: '123456' });
+        const res = await result.current[0]({ id: '1', reauthToken: 'step-up-token' });
         expect('error' in res).toBe(false);
         // A real 204 has no body: the fetch client's own 204 special-case answers `{}` without
         // attempting to parse one, so this pins "no body" rather than tolerating whatever shape a
@@ -343,8 +437,9 @@ describe('mfa service', () => {
       });
 
       expect(method).toBe('POST');
-      // The credentials travel in the body, and the id stays in the path.
-      expect(JSON.parse(bodyText ?? '')).toEqual({ id: '1', password: 'pw', code: '123456' });
+      // The id travels in the body, the step-up in the header.
+      expect(header).toBe('step-up-token');
+      expect(JSON.parse(bodyText ?? '')).toEqual({ id: '1' });
     });
 
     it('deleting a passkey invalidates the passkeys list and the notices list', async () => {
@@ -373,7 +468,7 @@ describe('mfa service', () => {
       await waitFor(() => expect(result.current.notices.isSuccess).toBe(true));
 
       await act(async () => {
-        await result.current.del({ id: '1', password: 'pw', code: '123456' });
+        await result.current.del({ id: '1', reauthToken: 'step-up-token' });
       });
 
       await waitFor(() => expect(result.current.passkeys.data).toHaveLength(0));
@@ -394,13 +489,15 @@ describe('mfa service', () => {
       expect(result.current.data).toEqual({ count: 3 });
     });
 
-    it("POSTs /admin/mfa/users/:id/passkeys/remove with the actor's credentials, and returns 204 with no body", async () => {
+    it("POSTs /admin/mfa/users/:id/passkeys/remove with the actor's step-up in the header, and returns 204 with no body", async () => {
       let method: string | undefined;
       let bodyText: string | undefined;
+      let header: string | null = null;
       server.use(
         http.post('/admin/mfa/users/42/passkeys/remove', async ({ request }) => {
           method = request.method;
           bodyText = await request.text();
+          header = request.headers.get('X-Strapi-Reauth');
           return new HttpResponse(null, { status: 204 });
         })
       );
@@ -408,14 +505,15 @@ describe('mfa service', () => {
       const { result } = renderHook(() => useDeleteUserPasskeysMutation());
 
       await act(async () => {
-        const res = await result.current[0]({ id: 42, password: 'pw', code: '123456' });
+        const res = await result.current[0]({ id: 42, reauthToken: 'step-up-token' });
         expect('error' in res).toBe(false);
         // Same 204-with-no-body pin as `deletePasskey` above.
         expect('data' in res && res.data).toEqual({});
       });
 
       expect(method).toBe('POST');
-      expect(JSON.parse(bodyText!)).toEqual({ password: 'pw', code: '123456' });
+      expect(header).toBe('step-up-token');
+      expect(JSON.parse(bodyText!)).toEqual({});
     });
 
     it("removing a user's passkeys invalidates that user's count, the caller's own list, and notices", async () => {
@@ -435,7 +533,10 @@ describe('mfa service', () => {
           noticesCalls += 1;
           return HttpResponse.json({ data: noticesCalls === 1 ? [] : [{ id: 1 }] });
         }),
-        http.delete('/admin/mfa/users/42/passkeys', () => new HttpResponse(null, { status: 204 }))
+        http.post(
+          '/admin/mfa/users/42/passkeys/remove',
+          () => new HttpResponse(null, { status: 204 })
+        )
       );
 
       const { result } = renderHook(() => {
@@ -451,7 +552,7 @@ describe('mfa service', () => {
       await waitFor(() => expect(result.current.notices.isSuccess).toBe(true));
 
       await act(async () => {
-        await result.current.del({ id: 42 });
+        await result.current.del({ id: 42, reauthToken: 'step-up-token' });
       });
 
       await waitFor(() => expect(result.current.userPasskeys.data).toEqual({ count: 0 }));
@@ -480,7 +581,7 @@ describe('mfa service', () => {
       });
 
       await waitFor(() => expect(result.current.passkeys.data).toHaveLength(1));
-      await result.current.disable({ password: 'Testing123!', code: '123456' });
+      await result.current.disable({ reauthToken: 'step-up-token' });
       await waitFor(() => expect(result.current.passkeys.data).toHaveLength(0));
       expect(passkeysCalls).toBe(2);
     });

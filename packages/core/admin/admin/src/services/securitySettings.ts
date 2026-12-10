@@ -1,4 +1,5 @@
 import { adminApi } from './api';
+import { stepUpConfig } from './mfa';
 
 import type {
   GetMfaImpact,
@@ -51,11 +52,16 @@ const securitySettingsService = adminApi
       }),
       updateSecuritySettings: builder.mutation<
         UpdateSecuritySettings.Response['data'],
-        // TEMPORARY, until the step-up client lands: the server refuses `password`/`code` and
-        // expects a step-up token for `security-settings.downgrade` in the `X-Strapi-Reauth` header.
-        UpdateSecuritySettings.Request['body'] & { password?: string; code?: string }
+        /** `reauthToken`: a step-up for `security-settings.downgrade`, sent only with a save that
+         * lowers protection. */
+        UpdateSecuritySettings.Request['body'] & { reauthToken?: string }
       >({
-        query: (body) => ({ method: 'PUT', url: '/admin/security-settings', data: body }),
+        query: ({ reauthToken, ...body }) => ({
+          method: 'PUT',
+          url: '/admin/security-settings',
+          data: body,
+          ...(reauthToken ? { config: stepUpConfig(reauthToken) } : {}),
+        }),
         transformResponse(res: UpdateSecuritySettings.Response) {
           return res.data;
         },

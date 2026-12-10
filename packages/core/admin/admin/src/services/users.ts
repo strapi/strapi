@@ -1,3 +1,4 @@
+import { REAUTH_HEADER } from '../../../shared/contracts/mfa';
 import * as Permissions from '../../../shared/contracts/permissions';
 import * as Roles from '../../../shared/contracts/roles';
 import * as Users from '../../../shared/contracts/user';
@@ -30,12 +31,17 @@ const usersService = adminApi
       }),
       updateUser: builder.mutation<
         Users.Update.Response['data'],
-        Omit<Users.Update.Request['body'] & Users.Update.Params, 'blocked'>
+        /** `reauthToken`: a step-up for `users.credentials` naming this user, sent with an email
+         * or password change when two-factor authentication asks the acting admin for one. */
+        Omit<Users.Update.Request['body'] & Users.Update.Params, 'blocked'> & {
+          reauthToken?: string;
+        }
       >({
-        query: ({ id, ...body }) => ({
+        query: ({ id, reauthToken, ...body }) => ({
           url: `/admin/users/${id}`,
           method: 'PUT',
           data: body,
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
         }),
         invalidatesTags: (_res, _err, { id }) => [
           { type: 'User', id },
