@@ -1,5 +1,5 @@
 import type { Core } from '../../src';
-import type { Equal, Expect } from './helpers';
+import type { DevelopService, Equal, Expect } from './helpers';
 
 type ExampleService = {
   f(a: string, b?: number): Promise<number>;
@@ -20,7 +20,7 @@ type ImplementsChecks = [
     Equal<ReturnType<Core.ServiceImplementation<'plugin::legacy.licensed'>>, { count: () => any }>
   >,
   // `Core.ServiceFactory` keeps its develop result.
-  Expect<Equal<ReturnType<Core.ServiceFactory<'plugin::legacy.example'>>, Core.Service>>,
+  Expect<Equal<ReturnType<Core.ServiceFactory<'plugin::legacy.example'>>, DevelopService>>,
 ];
 declare const implementsChecks: ImplementsChecks;
 implementsChecks satisfies unknown;

@@ -97,9 +97,8 @@ declare const previewStatusChecks: PreviewStatusChecks;
 previewStatusChecks satisfies unknown;
 
 // Without strict types, direct config reads such as `strapi.config.server` keep develop's `any`.
+// `yarn test:types:strict-off` (any) pins the index signature (`Core.Strapi['config'][string]`), not
+// a read by name: a typed `server?` member next to the index signature would pass it.
 type IsAny<T> = 0 extends 1 & T ? true : false;
-declare const configMemberOffChecks: [
-  Expect<IsAny<typeof strapi.config.server>>,
-  Expect<IsAny<Core.Strapi['config']['anything']>>,
-];
+declare const configMemberOffChecks: [Expect<IsAny<typeof strapi.config.server>>];
 configMemberOffChecks satisfies unknown;
