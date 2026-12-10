@@ -256,6 +256,8 @@ describe('Authenticated User', () => {
 
         const res = await rqA.put('/admin/users/me', {
           body: {
+            // An email change needs the current password
+            currentPassword: password,
             email: `user-b-me-${suffix}@strapi.io`,
           },
         });
@@ -290,6 +292,8 @@ describe('Authenticated User', () => {
         const newEmail = `user-a-new-${suffix}@strapi.io`;
         const res = await rqA.put('/admin/users/me', {
           body: {
+            // An email change needs the current password
+            currentPassword: password,
             email: newEmail,
           },
         });
@@ -317,6 +321,8 @@ describe('Authenticated User', () => {
 
         const res = await rqA.put('/admin/users/me', {
           body: {
+            // An email change needs the current password
+            currentPassword: password,
             email: originalEmail,
           },
         });
@@ -370,6 +376,8 @@ describe('Authenticated User', () => {
 
         const res = await rqMe.put('/admin/users/me', {
           body: {
+            // An email change needs the current password
+            currentPassword: password,
             email: `OWN-CANONICAL-${suffix}@STRAPI.IO`,
           },
         });
@@ -394,6 +402,8 @@ describe('Authenticated User', () => {
 
         const res = await rqBad.put('/admin/users/me', {
           body: {
+            // An email change needs the current password
+            currentPassword: password,
             email: 'not-a-valid-email-address',
           },
         });
@@ -427,6 +437,8 @@ describe('Authenticated User', () => {
 
         const res = await rqLocal.put('/admin/users/me', {
           body: {
+            // An email change needs the current password
+            currentPassword: password,
             email: `CASE-B-${suffix}@STRAPI.IO`,
           },
         });

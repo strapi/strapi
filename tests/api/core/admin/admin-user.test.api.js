@@ -231,7 +231,9 @@ describe('Admin User CRUD (api)', () => {
 
     test('7.1. Using findPage', async () => {
       const res = await rq({
-        url: `/admin/users?email=${testData.user.email}`,
+        // A filter, not a bare `email` param, which the list ignores: the first page alone holds
+        // this user only while fewer than a page of users exist
+        url: `/admin/users?filters[email][$eq]=${encodeURIComponent(testData.user.email)}`,
         method: 'GET',
       });
 
