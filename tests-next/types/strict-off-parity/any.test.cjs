@@ -16,7 +16,7 @@ const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'strict-off-a
 
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-test('finds the any positions of members, signatures, index signatures and intersections', () => {
+test('finds the any positions of members, optional members, signatures, index signatures and intersections', () => {
   const surface = path.join(root, 'packages/core/types');
   const file = path.join(surface, 'index.ts');
 
@@ -26,6 +26,9 @@ test('finds the any positions of members, signatures, index signatures and inter
     [
       'export interface Strapi {',
       '  app: any;',
+      '  options?: { foo: any };',
+      '  setup?(plugin: any): void;',
+      '  nullable: { bar: any } | null;',
       '  hook(name: string): any;',
       '  register(plugin: any, options: { force: boolean }): void;',
       '  config: Record<string, any>;',
@@ -51,12 +54,17 @@ test('finds the any positions of members, signatures, index signatures and inter
     anyPositions(checker, checker.getDeclaredTypeOfSymbol(symbol), 'S', [surface + path.sep]),
     [
       'S["app"]',
+      // Optional and nullable members are walked through `NonNullable<>`.
+      'NonNullable<S["options"]>["foo"]',
+      'Parameters<NonNullable<S["setup"]>>[0]',
+      'NonNullable<S["nullable"]>["bar"]',
       'ReturnType<S["hook"]>',
       'Parameters<S["register"]>[0]',
       // `Record` is declared outside the surface: only its index signature is walked.
       'S["config"][string]',
       // `string | any` is `any`; a union is not walked further.
       'S["either"]',
+      'NonNullable<S["maybe"]>["value"]',
       'S["mixed"]["left"]',
     ]
   );
