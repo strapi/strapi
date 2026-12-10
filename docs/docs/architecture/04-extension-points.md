@@ -50,6 +50,28 @@ This mechanism applies to plugins only. It does not apply to APIs or to the admi
 
 Because the override runs before module creation, every later step sees the changed plugin: registries, lifecycles and routes.
 
+### Typing the server override
+
+In TypeScript, type the argument of `src/extensions/<plugin>/strapi-server.ts` with `Plugin.Extension` from `@strapi/strapi`, not `Plugin.LoadedPlugin`:
+
+```ts
+import type { Plugin } from '@strapi/strapi';
+
+export default (plugin: Plugin.Extension) => {
+  plugin.routes['content-api'].routes.push({
+    method: 'GET',
+    path: '/users/me/registrations',
+    handler: 'user.myRegistrations',
+  });
+
+  return plugin;
+};
+```
+
+`Plugin.LoadedPlugin` describes what a plugin declares. Each controller and router can be an object or a factory, so reading `plugin.controllers.user.me` or `plugin.routes['content-api'].routes` fails to compile. Its routes also require `info`, which Strapi fills when it registers them. `Plugin.Extension` types controllers as objects of actions and routers as input routers, whose routes have an optional `info`. The default controllers type matches plugins whose controllers are all objects, such as users-permissions and email. For a plugin with factory controllers, such as upload, content-type-builder or the i18n `ai-localization-jobs` controller, pass the controllers type as the first type argument. See the JSDoc in [`plugin/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/types/src/plugin/index.ts).
+
+The content API router of users-permissions, upload, i18n, email and content-type-builder comes from `createContentApiRoutesFactory` in [`content-api-router.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/utils/src/content-api-router.ts). It is a function that also exposes its routes as `.routes` (`Plugin.ContentApiRouterFactory`). Do not narrow it with `typeof router !== 'function'` before you push a route: the check is always false for these routers, so the push never runs and Strapi does not register the route.
+
 ## Registry replacement
 
 In `register` or `bootstrap`, code can replace or wrap entries in the registries. See [Container and registries](./03-container-and-registries.md#registry-operations) for the exact rules.
