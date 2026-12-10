@@ -30,8 +30,12 @@ const admin = {
 // `Strapi.service(uid)`'s behaviour, the only way a command may reach the service.
 const service = jest.fn((uid: string) => (uid === 'admin::mfa' ? mfaServiceInstance : undefined));
 
+// The `unstableAdminMfa` future flag, on unless a test turns it off
+const isFeatureEnabled = jest.fn<boolean, [string]>(() => true);
+
 const mock = {
   load,
+  features: { future: { isEnabled: isFeatureEnabled } },
   admin,
   sessionManager,
   service,
@@ -55,6 +59,7 @@ describe('admin:reset-user-mfa command', () => {
     sessionManager.mockClear();
     mfaFactory.mockClear();
     service.mockClear();
+    isFeatureEnabled.mockClear();
   });
 
   afterEach(() => {
@@ -197,5 +202,29 @@ describe('admin:reset-user-mfa command', () => {
 
     mockInquiry.mockRestore();
     mockExit.mockRestore();
+  });
+
+  // The command is registered whatever the flag, because commander registers it before the
+  // configuration can be read: it refuses at run time instead, before reading any model.
+  test('exits non-zero without touching anything when the future flag is off', async () => {
+    isFeatureEnabled.mockReturnValueOnce(false);
+    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exit');
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(resetUserMfaCommand({ email: 'kai@doe.com' })).rejects.toEqual(new Error('exit'));
+
+    expect(isFeatureEnabled).toHaveBeenCalledWith('unstableAdminMfa');
+    expect(consoleError).toHaveBeenCalledWith(
+      'Two-factor authentication is not enabled (future flag `unstableAdminMfa`).'
+    );
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(findOneByEmail).not.toHaveBeenCalled();
+    expect(service).not.toHaveBeenCalled();
+    expect(resetUser).not.toHaveBeenCalled();
+
+    mockExit.mockRestore();
+    consoleError.mockRestore();
   });
 });

@@ -35,6 +35,14 @@ async function resetMfa({ email }: CmdOptions) {
   const appContext = await compileStrapi();
   const app = await createStrapi(appContext).load();
 
+  // Commands are registered before the configuration can be read, so the flag is checked here,
+  // before any two-factor model is touched
+  if (!app.features.future.isEnabled('unstableAdminMfa')) {
+    console.error('Two-factor authentication is not enabled (future flag `unstableAdminMfa`).');
+    process.exit(1);
+    return;
+  }
+
   const user = await app.admin!.services.user.findOneByEmail(email?.trim());
 
   if (!user) {
