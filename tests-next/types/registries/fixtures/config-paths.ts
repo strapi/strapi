@@ -25,7 +25,7 @@ declare global {
 
 declare const strapi: Core.Strapi;
 
-// Results are assigned before `satisfies` so that the asserted type cannot be inferred from context.
+// Results are assigned before the assertion so that the asserted type cannot be inferred from context.
 const maxSize = strapi.config.get('conference.waitlist.maxSize');
 expectTypeOf(maxSize).branded.toEqualTypeOf<number>();
 const enabled = strapi.config.get('conference.waitlist.enabled', true);
