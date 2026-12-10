@@ -12038,6 +12038,10 @@ For Strapi data, that is done with a database transaction wrapped around the res
 
 For Strapi assets (ie, the media library files) this is done by attempting to temporarily move the existing assets to a backup directory to `uploads_backup_{timestamp}`, and then deleting it on success, or deleting the failed import files and putting the backup back into place on failure. In some cases of failure, it may be impossible to move the backup files back into place, so you will need to manually restore the backup assets files.
 
+#### Restored file rows
+
+Each asset is uploaded with the destination's upload provider. The source's `provider_metadata` is not passed to it, since it describes where the source stored the asset. With `restoreMediaEntitiesContent`, the restored file row, or the format of it, then gets the destination's `url`, `provider` and `provider_metadata`, or no `provider_metadata` when the destination provider sets none, so a later replace or delete finds the asset the destination stored.
+
 Note: Because of the need for write access, environments without filesystem permissions to move the assets folder (common for virtual environments where /uploads is mounted as a read-only drive) will be unable to include assets in a transfer and the asset stage must be excluded in order to run the transfer.
 
 ---
@@ -16222,14 +16226,16 @@ The object `init` returns has the following methods:
 
 - `upload(file)` or `uploadStream(file)`: at least one. They store the file and set its `url`. The plugin calls `uploadStream` when the provider implements it, with a `stream` on the file, and `upload` otherwise, with a `buffer` on the file.
 - `delete(file)` (required): deletes a stored file, or one of its `formats`.
-- `replace(newFile, oldFile)` and `replaceStream(newFile, oldFile)` (optional): replace a stored file in place. Without them, the plugin deletes the old file and uploads the new one.
+- `replace(newFile, oldFile, options)` and `replaceStream(newFile, oldFile, options)` (optional): replace a stored file. The plugin keeps the file's `hash`, so a provider can overwrite the stored file in place. Without them, the plugin deletes the old file and uploads the new one.
 - `checkFileSize(file, { sizeLimit })` (optional): throws when the file is too large. Without it, the plugin checks `sizeLimit` itself.
 - `isPrivate()` (optional): whether files need a signed URL. Without it, files are public.
 - `getSignedUrl(file)` (optional): returns `{ url }`, called only when `isPrivate()` returns `true`. Besides stored files, it signs the URLs the plugin finds in rich text and blocks. For those, the file has only `url`, `hash`, `ext` and `provider`, taken from the URL.
 
-Each method can answer synchronously or with a promise. `upload`, `uploadStream`, `delete` and `getSignedUrl` get the method's entry of the `actionOptions` config as their second argument. `checkFileSize` gets `{ sizeLimit }` instead, and `replace` and `replaceStream` get the old file. Members outside this list are allowed. The plugin wraps every member that is a function in an async function and ignores the other members, so `strapi.plugin('upload').provider` is not the object `init` returns.
+Each method can answer synchronously or with a promise. The plugin wraps every member of the object that is a function, contract or not, in an async function whose second argument defaults to the method's entry of the `actionOptions` config. So `upload`, `uploadStream`, `delete`, `getSignedUrl`, `isPrivate` and provider-specific methods get that entry when the caller passes no second argument. `checkFileSize` gets `{ sizeLimit }` from the plugin instead. `replace` and `replaceStream` get the old file as their second argument, and their `actionOptions` entry as a third. Arguments after the options are forwarded as is. Contract methods are also read through the prototype, so a class-based provider works. The plugin reads each method when it is called, with `this` bound to the object `init` returns, but `strapi.plugin('upload').provider` is a different object. Members that are not functions, such as `version: 2`, are not exposed on it.
 
-Omit the members you do not implement, and never set one to `undefined`, as in `uploadStream: canStream ? uploadStream : undefined`. The plugin ignores a member that is not a function, so an `undefined` member is treated as missing: a missing `uploadStream` falls back on `upload`, and the plugin keeps its default for `isPrivate`, `getSignedUrl` and `checkFileSize`. Omitting the member states that intent directly and keeps the object's type honest.
+The plugin calls `replaceStream` when the provider implements it, with `actionOptions.replaceStream`, and `replace` otherwise, with `actionOptions.replace`. Without either entry, or with a `null` one, the provider gets `undefined` options. When the provider implements neither method, the plugin calls `delete` and then `upload` or `uploadStream`, which read their own entries.
+
+Omit the members you do not implement. At runtime, the plugin tolerates a member set to `undefined`, `null` or `false`, as in `uploadStream: canStream ? uploadStream : undefined`: it is not wrapped, so a missing `uploadStream` falls back on `upload`, and the plugin keeps its default for `isPrivate`, `getSignedUrl` and `checkFileSize`. The types do not allow `null` or `false`.
 
 #### Typing a provider
 
@@ -17389,7 +17395,7 @@ The plugin declares two content types: `plugin::upload.file` and `plugin::upload
 
 #### Upload provider
 
-`register` in `server/src/register.ts` creates the provider and stores it in `strapi.plugin('upload').provider`. `createProvider` reads `provider`, `providerOptions` and `actionOptions` from the `plugin::upload` config. The default provider is `local`. It loads `@strapi/provider-upload-<name>`, or the module of that name, and calls its `init(providerOptions)`. The provider must implement `delete` and either `upload` or `uploadStream`. See [Providers](./01-backend/00-providers.md).
+`register` in `server/src/register.ts` creates the provider and stores it in `strapi.plugin('upload').provider`. `createProvider` reads `provider`, `providerOptions` and `actionOptions` from the `plugin::upload` config. The default provider is `local`. It loads `@strapi/provider-upload-<name>`, or the module of that name, and calls its `init(providerOptions)`. The provider must implement `delete` and either `upload` or `uploadStream`. `createProvider` wraps the provider's enumerable function members, and the contract methods it reads through the prototype, in an async function that defaults its options argument to `actionOptions[methodName]`: the second argument, or the third for `replace` and `replaceStream`, where a `null` entry counts as missing. A provider-specific method on a class prototype is not exposed. It forwards the arguments after the options, and runs the provider's methods with `this` bound to the provider instance. `isPrivate`, `getSignedUrl`, `checkFileSize` and `extend` fall back on defaults from a base prototype. See [Providers](./01-backend/00-providers.md) for the full contract.
 
 #### Upload flow
 
@@ -18297,7 +18303,7 @@ Stores uploaded files in Amazon S3 or S3-compatible services (MinIO, Wasabi, Dig
 
 ### Key concepts
 
-- Implements the upload provider interface: `init(providerOptions)` returns an object with `upload(file)`, `uploadStream(file)`, `replace(newFile, oldFile)`, `replaceStream(newFile, oldFile)`, `delete(file)`, plus `isPrivate()`, `getSignedUrl(file)`, and optional metadata methods.
+- Implements the upload provider interface: `init(providerOptions)` returns an object with `upload(file, params)`, `uploadStream(file, params)`, `replace(newFile, oldFile, params)`, `replaceStream(newFile, oldFile, params)`, `delete(file, params)`, plus `isPrivate()`, `getSignedUrl(file)`, and optional metadata methods. The params come from the method's `actionOptions` entry: `replace` and `replaceStream` get `actionOptions.replace` and `actionOptions.replaceStream`, applied to the upload of the new file and, when the key changes, to the `DeleteObject` call for the old one. `Bucket` and `Key` in them are ignored, and a `null` entry counts as none.
 - Reads `providerOptions` keys: `s3Options` (required, S3 client config with `params.Bucket`), `baseUrl` (optional, CDN or custom domain), `rootPath` (optional, prefix for keys), `providerConfig` (optional, with `checksumAlgorithm`, `preventOverwrite`, `storageClass`, `encryption`, `tags`, `multipart` settings).
 - Supports private buckets with signed URL generation; uses `isPrivate()` to check if ACL is private, then `getSignedUrl()` generates temporary access links.
 - S3-compatible providers: warns on AWS-specific features (storage class, KMS encryption) when using non-AWS endpoints; validates multipart configuration.
@@ -18321,10 +18327,12 @@ Stores uploaded files in Cloudinary for image and video management, transformati
 
 ### Key concepts
 
-- Implements the upload provider interface: `init(providerOptions)` returns an object with `upload(file)`, `uploadStream(file)`, `replace(newFile, oldFile)`, `replaceStream(newFile, oldFile)`, and `delete(file)` methods.
+- Implements the upload provider interface: `init(providerOptions)` returns an object with `upload(file, options)`, `uploadStream(file, options)`, `replace(newFile, oldFile, options)`, `replaceStream(newFile, oldFile, options)`, and `delete(file, options)` methods. The options are Cloudinary upload options (destroy options for `delete`), from the method's `actionOptions` entry.
 - Reads `providerOptions`: Cloudinary SDK config options (cloud_name, api_key, api_secret, etc.).
 - Selects upload method automatically: regular stream for files under 99 MB (faster), chunked stream for larger files (required by Cloudinary for 100+ MB).
-- Stores metadata: `provider_metadata` includes `public_id` and `resource_type`; replaces in-place if hash matches to invalidate CDN cache.
+- Stores metadata: `provider_metadata` includes `public_id`, `resource_type` and the delivery `type`. `delete` destroys with the stored `type`; rows stored without it count as `upload`.
+- Replaces in place when the old `public_id` is the file's hash or ends with `/<hash>`: it pins the old `public_id` and stored `type`, drops `folder`, and sets `overwrite: true` and `invalidate: true` after the caller's options, so the asset stays in its folder. A row stored without `type` uses the caller's `type`, else `upload`. It warns once per key, with `process.emitWarning`, when it overrides a caller's `public_id`, a `folder` other than the asset's, a `type` other than the stored one, `overwrite: false` or `invalidate: false`. It pins the stored `resource_type` when the new file's mime type is of the same kind (`image/*` for `image`, `video/*` or `audio/*` for `video`, anything else for `raw`), so a `raw` PDF stays `raw`. Otherwise `resource_type` stays `auto`, so a file of another kind, such as a video over an image, becomes a separate asset under the same `public_id`. Otherwise it uploads with the caller's options. A `null` options argument counts as no options. It then destroys the old asset, with its stored or assumed `type`, only when its `public_id`, `resource_type` or `type` differs from the new one.
+- Known gap: when the old asset is destroyed, it happens before the upload plugin updates the file row, so a failed format replace leaves the row on a destroyed asset.
 - Generates preview URLs for videos (sample GIF with configurable resolution).
 - Throws `PayloadTooLargeError` when Cloudinary rejects oversized uploads.
 - Source: [github.com/strapi/strapi/tree/develop/packages/providers/upload-cloudinary](https://github.com/strapi/strapi/tree/develop/packages/providers/upload-cloudinary)
