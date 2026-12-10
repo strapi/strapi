@@ -353,6 +353,29 @@ describe('resolvePromptMode', () => {
     expect(resolvePromptMode({ agentSession })).toEqual({ interactive: true });
   });
 
+  // A value that each matcher accepts: `1` matches every marker without a matcher, and OPENCODE.
+  const matchingValue = (name: string) =>
+    name === 'CURSOR_EXTENSION_HOST_ROLE' ? 'agent-exec' : '1';
+
+  it.each(AGENT_SESSION_MARKERS.map(([name]) => name))(
+    'starts an agent session for %s',
+    async (name) => {
+      process.env[name] = matchingValue(name);
+
+      const { agentSession } = await detectInvocation();
+
+      expect(agentSession).toBe(true);
+    }
+  );
+
+  it.each(['', 'user', 'extension'])('ignores CURSOR_EXTENSION_HOST_ROLE=%j', async (value) => {
+    process.env.CURSOR_EXTENSION_HOST_ROLE = value;
+
+    const { agentSession } = await detectInvocation();
+
+    expect(agentSession).toBe(false);
+  });
+
   it.each(['', '  ', '0'])('ignores OPENCODE=%j', async (value) => {
     process.env.OPENCODE = value;
 

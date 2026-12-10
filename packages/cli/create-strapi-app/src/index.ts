@@ -65,7 +65,7 @@ const command = new commander.Command('create-strapi-app')
   .option('--non-interactive', 'Skip all interactive prompts and use defaults')
   .option(
     '--interactive',
-    'Keep the prompts in CI or without a terminal, instead of switching to --non-interactive mode'
+    'Keep the prompts for a coding agent, in CI or without a terminal, instead of switching to --non-interactive mode'
   )
   .option(
     '--agent <name>',
