@@ -81,13 +81,17 @@ export declare namespace GetMfaImpact {
 }
 
 /**
- * GET /security-settings/passkeys-impact - how many passkeys, across every administrator, turning
- * passkeys off would delete. Read before the off-transition is confirmed.
+ * GET /security-settings/passkeys-impact - what turning passkeys off would affect. Read before the
+ * off-transition is confirmed. Nothing is deleted: the passkeys are kept and stop being accepted.
  */
 export declare namespace GetPasskeysImpact {
   export interface Response {
     data: {
+      /** Stored passkeys across every administrator. */
       count: number;
+      /** Accounts whose only factor is a passkey: they log in with a recovery code until they set
+       * up an authenticator app, and enforcement gives them a grace period to do so. */
+      passkeyOnlyUsers: number;
     };
   }
 }

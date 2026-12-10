@@ -161,7 +161,9 @@ describe('User Controller', () => {
       const graceUntil = new Date('2026-09-11T10:00:00.000Z');
       const findOne = vi.fn(() => Promise.resolve(user));
       const sanitizeUser = vi.fn(() => ({ id: 1, email: 'a@b.c' }));
-      const summariseUsers = vi.fn(async () => [{ enabledAt: null, graceUntil, lockedAt: null }]);
+      const summariseUsers = vi.fn(async () => [
+        { enabledAt: null, graceUntil, lockedAt: null, factors: { totp: false, passkeys: 0 } },
+      ]);
       global.strapi = {
         admin: {
           services: {
@@ -192,6 +194,7 @@ describe('User Controller', () => {
           mfaGraceUntil: graceUntil,
           mfaLockedAt: null,
           mfaRequired: true,
+          mfaFactors: { totp: false, passkeys: 0 },
         },
       });
     });
@@ -376,8 +379,8 @@ describe('User Controller', () => {
     const enabledAt = new Date('2026-09-01T10:00:00.000Z');
     const graceUntil = new Date('2026-09-11T10:00:00.000Z');
     const summariseUsers = vi.fn(async () => [
-      { enabledAt, graceUntil: null, lockedAt: null },
-      { enabledAt: null, graceUntil, lockedAt: null },
+      { enabledAt, graceUntil: null, lockedAt: null, factors: { totp: true, passkeys: 2 } },
+      { enabledAt: null, graceUntil, lockedAt: null, factors: { totp: false, passkeys: 0 } },
     ]);
 
     const run = async ({ enabled, canUpdate }: { enabled: boolean; canUpdate: boolean }) => {
@@ -424,6 +427,7 @@ describe('User Controller', () => {
           mfaGraceUntil: null,
           mfaLockedAt: null,
           mfaRequired: false,
+          mfaFactors: { totp: true, passkeys: 2 },
         },
         {
           id: 2,
@@ -432,6 +436,7 @@ describe('User Controller', () => {
           mfaGraceUntil: graceUntil,
           mfaLockedAt: null,
           mfaRequired: true,
+          mfaFactors: { totp: false, passkeys: 0 },
         },
       ]);
       // One call for the whole page

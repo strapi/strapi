@@ -14,6 +14,7 @@ export const MFA_NOTICE_EVENTS = [
   'admin.mfa.reset',
   'admin.mfa.challenge.failed',
   'admin.mfa.authenticator.replaced',
+  'admin.mfa.authenticator.removed',
   'admin.mfa.locked',
   'admin.mfa.unlocked',
   'admin.mfa.device.trusted',

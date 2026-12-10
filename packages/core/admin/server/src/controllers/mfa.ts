@@ -19,7 +19,7 @@ import {
 } from '../../../shared/utils/session-auth';
 import { hasSuperAdminRole } from '../domain/user';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
-import { PASSKEYS_DISABLED, PASSKEY_NEEDS_TOTP } from '../services/mfa-passkeys';
+import { PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from '../services/mfa-passkeys';
 
 import type { AdminUser } from '../../../shared/contracts/shared';
 import type {
@@ -28,6 +28,7 @@ import type {
   VerifyEnrolment,
   RegenerateRecoveryCodes,
   Disable,
+  RemoveTotp,
   Notices,
   RecentEvents,
   MarkNoticesSeen,
@@ -50,17 +51,83 @@ const { ForbiddenError, ValidationError } = errors;
 type MfaService = ReturnType<typeof mfaService>;
 
 /** Run *before* body validation, so no password or code attempt is spent on a request that can
- * never succeed. A passkey is never a user's only factor, hence the enrolment check. */
+ * never succeed. A passkey is added to an enrolled account, never as its first factor, hence the
+ * enrolment check. */
 const assertPasskeyRegistrationAllowed = async (mfa: MfaService, userId: string): Promise<void> => {
   if (!(await mfa.passkeySettings()).enabled) {
     throw new ValidationError(PASSKEYS_DISABLED);
   }
-  if (!(await mfa.hasActiveTotp(userId))) {
-    throw new ValidationError(PASSKEY_NEEDS_TOTP);
+  if (!(await mfa.isEnrolled(userId))) {
+    throw new ValidationError(PASSKEY_NEEDS_ENROLMENT);
   }
 };
 
 const currentSessionIdOf = (ctx: Context) => (ctx.state.session as { id?: string } | undefined)?.id;
+
+/** `/mfa/disable`'s refusal, shared by every path that can remove an account's last factor. */
+const assertMayRemoveLastFactor = async (mfa: MfaService, user: AdminUser): Promise<void> => {
+  if (await mfa.isMfaRequiredFor(user)) {
+    throw new errors.PolicyError(
+      'Two-factor authentication is required for your account and cannot be disabled.',
+      { code: MFA_ERROR_CODES.REQUIRED }
+    );
+  }
+};
+
+type SessionManager = NonNullable<ReturnType<typeof getSessionManager>>;
+
+/**
+ * Signs out every device of `userId` but the caller's, for when the account's last factor goes.
+ *
+ * By *device*, not by session row. `listSessions` returns only active rows, but a rotation leaves
+ * the superseded row behind with its original `expiresAt`, and the auth strategy's
+ * `isSessionActive` does not consult status -- so evicting only the active row would leave an
+ * attacker's pre-rotation access token working until it expired on its own.
+ * `invalidateRefreshToken(userId, deviceId)` deletes every row for the device instead.
+ *
+ * If `ctx.state.session` is absent or no longer in `listSessions`, fail closed and evict every
+ * device rather than guess which is the caller's.
+ */
+const evictOtherDevices = async (
+  ctx: Context,
+  sessionManager: SessionManager,
+  userId: string
+): Promise<void> => {
+  const currentSessionId = currentSessionIdOf(ctx);
+  const sessions = currentSessionId ? await sessionManager('admin').listSessions(userId) : [];
+  const currentSession = sessions.find((session) => session.sessionId === currentSessionId);
+
+  if (currentSession?.deviceId) {
+    const otherDeviceIds = new Set(
+      sessions
+        .filter((session) => session.deviceId !== currentSession.deviceId)
+        .map((session) => session.deviceId)
+    );
+
+    await Promise.all(
+      Array.from(otherDeviceIds)
+        .filter((deviceId): deviceId is string => Boolean(deviceId))
+        .map((deviceId) => sessionManager('admin').invalidateRefreshToken(userId, deviceId))
+    );
+  } else {
+    await sessionManager('admin').invalidateRefreshToken(userId);
+  }
+};
+
+/** What a request that removed the account's last factor records: exactly what `/mfa/disable`
+ * records, after the same eviction. */
+const finishLastFactorRemoval = async (
+  ctx: Context,
+  mfa: MfaService,
+  sessionManager: SessionManager,
+  userId: string
+): Promise<void> => {
+  await evictOtherDevices(ctx, sessionManager, userId);
+  // After the eviction, as `resetUser` does: a failed event write must not leave the factor off
+  // with the other devices still signed in.
+  await mfa.recordEvent(userId, 'disabled', buildSessionMetadataFromContext(ctx));
+  mfa.notify(userId, 'disabled');
+};
 
 /**
  * The gate every administrator action that lowers *another* user's protection shares (reset,
@@ -100,6 +167,8 @@ export default {
     const userId = String(user.id);
     const enrolled = await mfa.isEnrolled(userId);
     const summary = await mfa.summariseUser(user.id);
+    const passkeysUsable = await mfa.passkeysUsable();
+    const totp = enrolled && (await mfa.hasActiveTotp(userId));
 
     // The secret and otpauth URI are returned only by /mfa/enrol, once, and never again.
     ctx.body = {
@@ -114,10 +183,18 @@ export default {
         trustedDevicesEnabled: (await mfa.trustedDeviceSettings()).enabled,
         // Not the org policy alone: an IP-literal `admin.absoluteUrl` (the default production shape)
         // would otherwise advertise a section whose "Add a passkey" button cannot work.
-        passkeysEnabled: (await mfa.passkeySettings()).enabled && mfa.passkeysConfigured(),
+        passkeysEnabled: passkeysUsable,
         // `ctx.state.user` is the raw row, so `password` is present whenever the account has one. The UI
         // reads this to know whether `updateSettings`' password-less exemption applies to this caller.
         hasLocalPassword: Boolean(user.password),
+        factors: {
+          // `enabledAt` is the account's, which a replacement keeps: the app's own row has it too
+          totp: totp
+            ? { enabledAt: summary.enabledAt ? summary.enabledAt.toISOString() : null }
+            : null,
+          passkeys: summary.factors.passkeys,
+          passkeysUsable,
+        },
       },
     } satisfies Me.Response;
   },
@@ -194,12 +271,7 @@ export default {
     }
 
     // The profile hides the button; this refusal is what makes that more than cosmetic.
-    if (await mfa.isMfaRequiredFor(ctx.state.user as AdminUser)) {
-      throw new errors.PolicyError(
-        'Two-factor authentication is required for your account and cannot be disabled.',
-        { code: MFA_ERROR_CODES.REQUIRED }
-      );
-    }
+    await assertMayRemoveLastFactor(mfa, ctx.state.user as AdminUser);
 
     await validateMfaPasswordAndCodeInput(ctx.request.body ?? {});
     const { password, code } = ctx.request.body as Disable.Request['body'];
@@ -208,39 +280,44 @@ export default {
     // Session authority alone is not enough: the session may be the thing the attacker has.
     await mfa.assertPasswordAndFactor(userId, password, code);
     await mfa.disable(userId);
+    await finishLastFactorRemoval(ctx, mfa, sessionManager, userId);
 
-    // By *device*, not by session row. `listSessions` returns only active rows, but a rotation leaves
-    // the superseded row behind with its original `expiresAt`, and the auth strategy's
-    // `isSessionActive` does not consult status -- so evicting only the active row would leave an
-    // attacker's pre-rotation access token working until it expired on its own.
-    // `invalidateRefreshToken(userId, deviceId)` deletes every row for the device instead.
-    //
-    // If `ctx.state.session` is absent or no longer in `listSessions`, fail closed and evict every
-    // device rather than guess which is the caller's.
-    const currentSessionId = currentSessionIdOf(ctx);
-    const sessions = currentSessionId ? await sessionManager('admin').listSessions(userId) : [];
-    const currentSession = sessions.find((session) => session.sessionId === currentSessionId);
+    ctx.status = 204;
+  },
 
-    if (currentSession?.deviceId) {
-      const otherDeviceIds = new Set(
-        sessions
-          .filter((session) => session.deviceId !== currentSession.deviceId)
-          .map((session) => session.deviceId)
-      );
+  /**
+   * Removes the authenticator app and keeps the passkeys. When the app is the account's last
+   * factor this is `/mfa/disable`, refusal and eviction included. The same inline re-authentication
+   * as disable for now.
+   */
+  async removeTotp(ctx: Context) {
+    const mfa = mfaService();
 
-      await Promise.all(
-        Array.from(otherDeviceIds)
-          .filter((deviceId): deviceId is string => Boolean(deviceId))
-          .map((deviceId) => sessionManager('admin').invalidateRefreshToken(userId, deviceId))
-      );
-    } else {
-      await sessionManager('admin').invalidateRefreshToken(userId);
+    const sessionManager = getSessionManager();
+    if (!sessionManager) {
+      return ctx.internalServerError();
     }
 
-    // After the eviction, as `resetUser` does: a failed event write must not leave the factor off
-    // with the other devices still signed in.
-    await mfa.recordEvent(userId, 'disabled', buildSessionMetadataFromContext(ctx));
-    mfa.notify(userId, 'disabled');
+    const user = ctx.state.user as AdminUser;
+    const userId = String(user.id);
+
+    // Before anything is spent, as for disable: only the last factor going is a disable.
+    if (await mfa.isTotpLastFactor(userId)) {
+      await assertMayRemoveLastFactor(mfa, user);
+    }
+
+    await validateMfaPasswordAndCodeInput(ctx.request.body ?? {});
+    const { password, code } = ctx.request.body as RemoveTotp.Request['body'];
+
+    await mfa.assertPasswordAndFactor(userId, password, code);
+    const { lastFactor } = await mfa.removeTotp(userId);
+
+    if (lastFactor) {
+      await finishLastFactorRemoval(ctx, mfa, sessionManager, userId);
+    } else {
+      await mfa.recordEvent(userId, 'authenticator_removed', buildSessionMetadataFromContext(ctx));
+      mfa.notify(userId, 'authenticator_removed');
+    }
 
     ctx.status = 204;
   },
@@ -469,16 +546,30 @@ export default {
     // Postgres, not a miss.
     await validateRemovePasskeyInput(ctx.request.body ?? {});
     const { id, password, code } = ctx.request.body as DeletePasskey.Request['body'];
-    const userId = String(ctx.state.user.id);
+    const user = ctx.state.user as AdminUser;
+    const userId = String(user.id);
+
+    // The last factor going is a disable, refusal and eviction included, checked before anything
+    // is spent
+    if (await mfa.isPasskeyLastFactor(userId)) {
+      if (!getSessionManager()) {
+        return ctx.internalServerError();
+      }
+      await assertMayRemoveLastFactor(mfa, user);
+    }
 
     // Registering a credential costs a password and a live code; removing one costs the same.
     // Otherwise a stolen session can strip the holder's hardware keys without presenting either,
     // which is a denial of a factor they may need when their phone is not to hand.
     await mfa.assertPasswordAndFactor(userId, password, code.trim());
 
-    const deleted = await mfa.deletePasskey(userId, id);
+    const { deleted, lastFactor } = await mfa.deletePasskey(userId, id);
     if (!deleted) {
       return ctx.notFound('Passkey not found');
+    }
+    const sessionManager = getSessionManager();
+    if (lastFactor && sessionManager) {
+      await finishLastFactorRemoval(ctx, mfa, sessionManager, userId);
     }
 
     ctx.status = 204;
@@ -486,7 +577,8 @@ export default {
 
   /**
    * An administrator's view of another user's passkeys (route permission `admin::users.read`):
-   * a count only. The user edit page needs a number, not an inventory of somebody's hardware.
+   * a count only, of the stored rows whatever the policy says. The user edit page needs a number,
+   * not an inventory of somebody's hardware.
    */
   async listUserPasskeys(ctx: Context) {
     const mfa = mfaService();
@@ -498,7 +590,7 @@ export default {
     }
 
     ctx.body = {
-      data: { count: await mfa.countPasskeys(String(target.id)) },
+      data: { count: await mfa.countStoredPasskeys(String(target.id)) },
     } satisfies ListUserPasskeys.Response;
   },
 
@@ -523,7 +615,8 @@ export default {
 
     const targetId = String(target.id);
     const byUserId = String(ctx.state.user.id);
-    const count = await mfa.clearPasskeys(targetId);
+    // When the passkeys were the user's last factor, their recovery codes and trusted devices go too
+    const { count } = await mfa.clearPasskeys(targetId);
 
     if (count > 0) {
       await mfa.recordEvent(targetId, 'passkey_removed', { byUserId, count });

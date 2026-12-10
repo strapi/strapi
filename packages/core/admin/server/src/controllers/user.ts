@@ -77,6 +77,7 @@ const withMfaState = <T extends object>(
       mfaGraceUntil: summary?.graceUntil ?? null,
       mfaLockedAt: summary?.lockedAt ?? null,
       mfaRequired: required,
+      mfaFactors: summary?.factors ?? { totp: false, passkeys: 0 },
     };
   }
 

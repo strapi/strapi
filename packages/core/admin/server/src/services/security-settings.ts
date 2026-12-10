@@ -500,10 +500,9 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
         await mfa().clearAllTrustedDevices();
       }
 
-      // The same cascade, for the same reason -- and why this `PUT` carries credentials.
-      if (current.passkeys.enabled && !write.passkeys.enabled) {
-        await mfa().clearAllPasskeys();
-      }
+      // Passkeys are not deleted when the policy goes off: they stop being offered and accepted,
+      // and turning the policy back on restores them. Still a downgrade, so this `PUT` carries
+      // credentials: it turns off the factor that cannot be phished.
 
       if (input.mfa) {
         // An empty `requiredRoles` removes every requirement: `$notIn: []` is not something to

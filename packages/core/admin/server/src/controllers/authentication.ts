@@ -111,11 +111,6 @@ const offeredTrustDays = async (): Promise<number | null> => {
   return settings.enabled ? settings.days : null;
 };
 
-/** The RP must resolve as well as the account holding a credential, so a misconfigured deployment
- * never offers a button every ceremony would refuse. */
-const passkeyAvailableFor = async (userId: string): Promise<boolean> =>
-  (await getService('mfa').countPasskeys(userId)) > 0 && getService('mfa').passkeysConfigured();
-
 /**
  * Emits `admin.auth.error` without delaying the response. The account is looked up by
  * the email of the request, as the local strategy does, because passport does not pass
@@ -210,7 +205,7 @@ export default {
           }
 
           // Before `createChallenge`, as above; a trusted browser never needs it
-          const passkeyAvailable = await passkeyAvailableFor(userId);
+          const factors = await mfa.challengeFactors(userId);
 
           const { token: challengeToken, expiresIn } = await mfa.createChallenge(userId);
 
@@ -228,7 +223,7 @@ export default {
               challengeToken,
               expiresIn,
               trustedDeviceDays,
-              passkeyAvailable,
+              factors,
             },
           } satisfies MfaChallengeResponse;
           return;
@@ -420,7 +415,7 @@ export default {
       // An enrolled account gets a challenge, not a session: the new password is staged on it and
       // commits only once the second factor passes. No trust cookie check on a reset, by design.
       const trustedDeviceDays = await offeredTrustDays();
-      const passkeyAvailable = await passkeyAvailableFor(String(user.id));
+      const factors = await mfa.challengeFactors(String(user.id));
 
       const { token: challengeToken, expiresIn } = await mfa.createChallenge(String(user.id), {
         pendingPasswordHash,
@@ -435,7 +430,7 @@ export default {
           challengeToken,
           expiresIn,
           trustedDeviceDays,
-          passkeyAvailable,
+          factors,
         },
       } satisfies MfaChallengeResponse;
       return;

@@ -1061,50 +1061,17 @@ describe('security-settings: service', () => {
     expect(clearAllTrustedDevices).toHaveBeenCalledTimes(1);
   });
 
-  test('turning passkeys off deletes every passkey', async () => {
-    const { service, clearAllPasskeys } = setup({
+  test('turning passkeys off keeps every passkey: they stop being accepted, nothing is deleted', async () => {
+    const { service, clearAllPasskeys, storeSet } = setup({
       stored: { passkeys: { enabled: true } },
     });
 
     await service.updateSettings({ passkeys: { enabled: false }, password: 'pw' }, actor);
 
-    expect(clearAllPasskeys).toHaveBeenCalledTimes(1);
-  });
-
-  // Same reasoning as the trusted-device pair above: membership, not just "the double was
-  // eventually called somewhere in a function that also opens a transaction".
-  test('no passkey is deleted when the transaction cannot even be opened', async () => {
-    const { service, clearAllPasskeys } = setup({
-      stored: { passkeys: { enabled: true } },
-      transactionFails: 'open',
-    });
-
-    await expect(
-      service.updateSettings({ passkeys: { enabled: false }, password: 'pw' }, actor)
-    ).rejects.toThrow('could not open transaction');
     expect(clearAllPasskeys).not.toHaveBeenCalled();
-  });
-
-  test('the passkey clear runs before the transaction resolves, not after it', async () => {
-    const { service, clearAllPasskeys } = setup({
-      stored: { passkeys: { enabled: true } },
-      transactionFails: 'commit',
-    });
-
-    await expect(
-      service.updateSettings({ passkeys: { enabled: false }, password: 'pw' }, actor)
-    ).rejects.toThrow('commit failed');
-    expect(clearAllPasskeys).toHaveBeenCalledTimes(1);
-  });
-
-  test('a save that leaves passkeys enabled, or turns them on, deletes nothing', async () => {
-    const on = setup({ stored: { passkeys: { enabled: false } } });
-    await on.service.updateSettings({ passkeys: { enabled: true } }, actor);
-    expect(on.clearAllPasskeys).not.toHaveBeenCalled();
-
-    const unrelated = setup({ stored: { passkeys: { enabled: true } } });
-    await unrelated.service.updateSettings({ trustedDevices: { enabled: true, days: 30 } }, actor);
-    expect(unrelated.clearAllPasskeys).not.toHaveBeenCalled();
+    expect(storeSet).toHaveBeenCalledWith(
+      expect.objectContaining({ value: expect.objectContaining({ passkeys: { enabled: false } }) })
+    );
   });
 
   test('a body with only passkeys leaves mfa, the role flags and trustedDevices untouched', async () => {

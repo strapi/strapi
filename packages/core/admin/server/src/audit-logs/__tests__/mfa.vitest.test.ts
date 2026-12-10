@@ -51,6 +51,7 @@ describe('every second-factor notice reaches the audit log', () => {
     enabled: true,
     disabled: true,
     reset: true,
+    authenticator_removed: true,
     challenge_failed: true,
     recovery_code_used: false,
     recovery_codes_issued: false,

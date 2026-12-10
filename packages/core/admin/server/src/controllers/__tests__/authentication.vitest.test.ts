@@ -12,6 +12,9 @@ import userService from '../../services/user';
 
 const { sanitizeUser: realSanitizeUser } = userService;
 
+/** What an account holding an authenticator app and recovery codes can answer a challenge with. */
+const TOTP_FACTORS = { totp: true, passkey: false, recoveryCode: true };
+
 vi.mock('@strapi/utils', async () => ({
   ...(await vi.importActual<typeof import('@strapi/utils')>('@strapi/utils')),
   emitAudit: vi.fn(async () => {}),
@@ -112,7 +115,7 @@ describe('authentication controller', () => {
               trustedDeviceSettings,
               consumeTrustedDevice,
               trustDevice,
-              countPasskeys: vi.fn(() => Promise.resolve(0)),
+              challengeFactors: vi.fn(() => Promise.resolve(TOTP_FACTORS)),
               revokeAllTrustedDevices: vi.fn(() => Promise.resolve(0)),
               ...mfaOverrides,
             },
@@ -163,10 +166,7 @@ describe('authentication controller', () => {
       isEnabled: vi.fn(() => true),
       isEnrolled: vi.fn(() => Promise.resolve(true)),
       createChallenge: vi.fn(() => Promise.resolve({ token: 'challenge-token', expiresIn: 300 })),
-      countPasskeys: vi.fn(() => Promise.resolve(0)),
-      // `passkeyAvailableFor` ANDs this with `countPasskeys > 0`, so it is only ever reached
-      // (and only ever needs a stub) when a test overrides `countPasskeys` to something truthy.
-      passkeysConfigured: vi.fn(() => true),
+      challengeFactors: vi.fn(() => Promise.resolve(TOTP_FACTORS)),
       ...overrides,
     });
 
@@ -193,7 +193,7 @@ describe('authentication controller', () => {
               createChallenge,
               enforce: vi.fn(() => Promise.resolve({ outcome: 'none' })),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              countPasskeys: vi.fn(() => Promise.resolve(0)),
+              challengeFactors: vi.fn(() => Promise.resolve(TOTP_FACTORS)),
             },
             user: { sanitizeUser: vi.fn(realSanitizeUser) },
           },
@@ -216,7 +216,7 @@ describe('authentication controller', () => {
           challengeToken: 'challenge-token',
           expiresIn: 300,
           trustedDeviceDays: 30,
-          passkeyAvailable: false,
+          factors: TOTP_FACTORS,
         },
       });
       expect((ctx.body as any).data.token).toBeUndefined();
@@ -554,7 +554,7 @@ describe('authentication controller', () => {
             challengeToken: 'c',
             expiresIn: 300,
             trustedDeviceDays: 30,
-            passkeyAvailable: false,
+            factors: TOTP_FACTORS,
           },
         });
       });
@@ -618,7 +618,7 @@ describe('authentication controller', () => {
             challengeToken: 'challenge-token',
             expiresIn: 300,
             trustedDeviceDays: 30,
-            passkeyAvailable: false,
+            factors: TOTP_FACTORS,
           },
         });
       });
@@ -791,7 +791,7 @@ describe('authentication controller', () => {
             challengeToken: 'challenge-token',
             expiresIn: 300,
             trustedDeviceDays: 30,
-            passkeyAvailable: false,
+            factors: TOTP_FACTORS,
           },
         });
       });
@@ -880,31 +880,18 @@ describe('authentication controller', () => {
         ...extra,
       });
 
-      test('the challenge advertises passkeyAvailable when the account holds one', async () => {
+      test('the challenge advertises the factors the account can answer with', async () => {
         mockPassportUser(user);
-        buildIssuingStrapi(enrolledMfa({ countPasskeys: vi.fn(() => Promise.resolve(2)) }));
+        const factors = { totp: false, passkey: true, recoveryCode: true };
+        const challengeFactors = vi.fn(() => Promise.resolve(factors));
+        buildIssuingStrapi(enrolledMfa({ challengeFactors }));
         const { ctx } = buildCtx({ email: user.email, password: 'Password123' });
 
         await authenticationController.login(ctx, vi.fn());
 
-        expect((ctx.body as any).data.passkeyAvailable).toBe(true);
-      });
-
-      // `passkeyAvailable` is an AND, and this pins the half that is easy to drop: were it
-      // `countPasskeys > 0` alone, a deployment whose RP cannot resolve would offer a "use a
-      // passkey" button that every ceremony refuses. Holding a credential is not enough.
-      test('passkeyAvailable is false when the account holds a credential but the RP cannot be resolved', async () => {
-        mockPassportUser(user);
-        const passkeysConfigured = vi.fn(() => false);
-        buildIssuingStrapi(
-          enrolledMfa({ countPasskeys: vi.fn(() => Promise.resolve(2)), passkeysConfigured })
-        );
-        const { ctx } = buildCtx({ email: user.email, password: 'Password123' });
-
-        await authenticationController.login(ctx, vi.fn());
-
-        expect(passkeysConfigured).toHaveBeenCalled();
-        expect((ctx.body as any).data.passkeyAvailable).toBe(false);
+        expect(challengeFactors).toHaveBeenCalledWith(String(user.id));
+        expect((ctx.body as any).data.factors).toEqual(factors);
+        expect((ctx.body as any).data).not.toHaveProperty('passkeyAvailable');
       });
 
       test('the options route returns the library options for the submitted challenge token', async () => {
@@ -1152,36 +1139,36 @@ describe('authentication controller', () => {
       });
     });
 
-    // Nothing else pins which user `countPasskeys` is asked about, that it runs before
+    // Nothing else pins which user `challengeFactors` is asked about, that it runs before
     // `createChallenge` mints a row, or that the trusted-cookie fast path never pays for it at
-    // all. Substituting a hardcoded `passkeyAvailableFor('999')`, or moving either read to after
+    // all. Substituting a hardcoded `challengeFactors('999')`, or moving either read to after
     // its `createChallenge` call, leaves every other assertion in this file green.
-    describe('passkeyAvailable: read timing, identity, and the trusted-cookie fast path', () => {
-      test('login: countPasskeys is asked about this user, before createChallenge mints a row', async () => {
+    describe('factors: read timing, identity, and the trusted-cookie fast path', () => {
+      test('login: challengeFactors is asked about this user, before createChallenge mints a row', async () => {
         mockPassportUser(user);
-        const countPasskeys = vi.fn(() => Promise.resolve(0));
+        const challengeFactors = vi.fn(() => Promise.resolve(TOTP_FACTORS));
         const createChallenge = vi.fn(() =>
           Promise.resolve({ token: 'challenge-token', expiresIn: 300 })
         );
-        buildIssuingStrapi(enrolledMfa({ countPasskeys, createChallenge }));
+        buildIssuingStrapi(enrolledMfa({ challengeFactors, createChallenge }));
         const { ctx } = buildCtx({ email: user.email, password: 'Password123' });
 
         await authenticationController.login(ctx, vi.fn());
 
-        expect(countPasskeys).toHaveBeenCalledWith(String(user.id));
-        expect(countPasskeys.mock.invocationCallOrder[0]).toBeLessThan(
+        expect(challengeFactors).toHaveBeenCalledWith(String(user.id));
+        expect(challengeFactors.mock.invocationCallOrder[0]).toBeLessThan(
           createChallenge.mock.invocationCallOrder[0]
         );
       });
 
-      test('login: a countPasskeys failure aborts before any challenge row is minted', async () => {
+      test('login: a challengeFactors failure aborts before any challenge row is minted', async () => {
         mockPassportUser(user);
         const createChallenge = vi.fn(() =>
           Promise.resolve({ token: 'challenge-token', expiresIn: 300 })
         );
         buildIssuingStrapi(
           enrolledMfa({
-            countPasskeys: vi.fn(() => Promise.reject(new Error('store unavailable'))),
+            challengeFactors: vi.fn(() => Promise.reject(new Error('store unavailable'))),
             createChallenge,
           })
         );
@@ -1194,11 +1181,11 @@ describe('authentication controller', () => {
       });
 
       // A trusted browser must not pay for a value it discards.
-      test('login: a live trust cookie never triggers countPasskeys at all', async () => {
+      test('login: a live trust cookie never triggers challengeFactors at all', async () => {
         mockPassportUser(user);
-        const countPasskeys = vi.fn(() => Promise.resolve(0));
+        const challengeFactors = vi.fn(() => Promise.resolve(TOTP_FACTORS));
         const consumeTrustedDevice = vi.fn(() => Promise.resolve(true));
-        buildIssuingStrapi(enrolledMfa({ countPasskeys, consumeTrustedDevice }));
+        buildIssuingStrapi(enrolledMfa({ challengeFactors, consumeTrustedDevice }));
         const { ctx } = buildCtx(
           { email: user.email, password: 'Password123' },
           { [MFA_TRUST_COOKIE_NAME]: 'trust-token' }
@@ -1207,32 +1194,32 @@ describe('authentication controller', () => {
         await authenticationController.login(ctx, vi.fn());
 
         expect(consumeTrustedDevice).toHaveBeenCalledWith(String(user.id), 'trust-token');
-        expect(countPasskeys).not.toHaveBeenCalled();
+        expect(challengeFactors).not.toHaveBeenCalled();
       });
 
-      test('/reset-password: countPasskeys is asked about this user, before createChallenge mints a row', async () => {
-        const countPasskeys = vi.fn(() => Promise.resolve(0));
+      test('/reset-password: challengeFactors is asked about this user, before createChallenge mints a row', async () => {
+        const challengeFactors = vi.fn(() => Promise.resolve(TOTP_FACTORS));
         const createChallenge = vi.fn(() =>
           Promise.resolve({ token: 'challenge-token', expiresIn: 300 })
         );
-        buildIssuingStrapi(enrolledMfa({ countPasskeys, createChallenge }));
+        buildIssuingStrapi(enrolledMfa({ challengeFactors, createChallenge }));
         const { ctx } = buildCtx({ resetPasswordToken: 'reset-token', password: 'NewPassword123' });
 
         await authenticationController.resetPassword(ctx);
 
-        expect(countPasskeys).toHaveBeenCalledWith(String(user.id));
-        expect(countPasskeys.mock.invocationCallOrder[0]).toBeLessThan(
+        expect(challengeFactors).toHaveBeenCalledWith(String(user.id));
+        expect(challengeFactors.mock.invocationCallOrder[0]).toBeLessThan(
           createChallenge.mock.invocationCallOrder[0]
         );
       });
 
-      test('/reset-password: a countPasskeys failure aborts before any challenge row is minted', async () => {
+      test('/reset-password: a challengeFactors failure aborts before any challenge row is minted', async () => {
         const createChallenge = vi.fn(() =>
           Promise.resolve({ token: 'challenge-token', expiresIn: 300 })
         );
         buildIssuingStrapi(
           enrolledMfa({
-            countPasskeys: vi.fn(() => Promise.reject(new Error('store unavailable'))),
+            challengeFactors: vi.fn(() => Promise.reject(new Error('store unavailable'))),
             createChallenge,
           })
         );

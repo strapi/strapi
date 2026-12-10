@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { isIP } from 'node:net';
 import { errors } from '@strapi/utils';
 import {
@@ -6,7 +7,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
 } from '@simplewebauthn/server';
-import { isoBase64URL, isoUint8Array } from '@simplewebauthn/server/helpers';
+import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import type {
   AuthenticationResponseJSON,
   AuthenticatorTransport,
@@ -46,7 +47,7 @@ export const PASSKEY_VERIFY_FAILED = 'Could not verify that passkey.';
 export const PASSKEY_REGISTRATION_FAILED = 'That passkey could not be verified.';
 export const PASSKEY_CAP_MESSAGE = `You can register at most ${MAX_PASSKEYS_PER_USER} passkeys.`;
 export const PASSKEYS_DISABLED = 'Passkeys are disabled';
-export const PASSKEY_NEEDS_TOTP = 'Set up an authenticator app before adding a passkey.';
+export const PASSKEY_NEEDS_ENROLMENT = 'Set up two-factor authentication before adding a passkey.';
 export const PASSKEY_RP_NOT_CONFIGURED =
   'Passkeys are not configured for this deployment. Set admin.auth.mfa.webauthn.rpId.';
 
@@ -368,9 +369,20 @@ export interface PasskeyRow {
   counter: string | number;
   transports?: string | null;
   name: string;
+  aaguid?: string | null;
+  deviceType?: 'singleDevice' | 'multiDevice' | null;
+  backupEligible?: boolean | null;
+  backedUp?: boolean | null;
   lastUsedAt?: Date | string | null;
   createdAt: Date | string;
 }
+
+/** 32 random bytes: the WebAuthn user handle, which carries nothing about the account. */
+const WEBAUTHN_USER_HANDLE_BYTES = 32;
+
+/** Base64URL, as `assertion.response.userHandle` arrives. */
+const generateUserHandle = (): string =>
+  isoBase64URL.fromBuffer(new Uint8Array(crypto.randomBytes(WEBAUTHN_USER_HANDLE_BYTES)));
 
 type PasskeyNotice = 'passkey_registered' | 'passkey_removed' | 'passkey_used';
 
@@ -460,6 +472,37 @@ export const createPasskeys = ({
   /** The true row count, policy or no policy: the cap must not depend on the setting. */
   const countRows = (userId: string): Promise<number> => query().count({ where: owned(userId) });
 
+  const readUserHandle = async (userId: string): Promise<string | null> => {
+    const state = (await stateQuery().findOne({
+      where: { userId: Number(userId) },
+      select: ['webauthnUserHandle'],
+    })) as { webauthnUserHandle?: string | null } | null;
+    return state?.webauthnUserHandle ?? null;
+  };
+
+  /**
+   * The account's WebAuthn user handle, created at its first registration ceremony. Random rather
+   * than the database id, so a credential reveals nothing about the account and the handle does not
+   * change meaning when ids are reused across instances. Two first ceremonies can race: the write
+   * only fills an empty column, and both read back the one that won.
+   */
+  const ensureUserHandle = async (userId: string): Promise<string> => {
+    const existing = await readUserHandle(userId);
+    if (existing) {
+      return existing;
+    }
+    await ensureUserState(userId);
+    await stateQuery().updateMany({
+      where: { userId: Number(userId), webauthnUserHandle: null },
+      data: { webauthnUserHandle: generateUserHandle() },
+    });
+    const handle = await readUserHandle(userId);
+    if (!handle) {
+      throw new Error(`Could not store the WebAuthn user handle of admin user ${userId}`);
+    }
+    return handle;
+  };
+
   const challengeQuery = () => mfaQuery(CHALLENGE_UID);
 
   /** The physical attempts column, for the one statement the query engine cannot express as
@@ -547,7 +590,7 @@ export const createPasskeys = ({
       return false;
     });
 
-    // The client gates on `passkeyAvailable` and should not have called; either way this is the
+    // The client gates on `factors.passkey` and should not have called; either way this is the
     // same generic message as every other failure of this pair.
     if (usable.length === 0) {
       throw new ValidationError(PASSKEY_VERIFY_FAILED);
@@ -617,8 +660,7 @@ export const createPasskeys = ({
     assertion: AuthenticationResponseJSON,
     attempt: AttemptReservation
   ): Promise<{ userId: string; pendingPasswordHash?: string }> => {
-    // Defence in depth: the cascade already runs inside `updateSettings`' transaction, so this covers
-    // a hand-edited `core_store` row or a future caller that clears the setting without it.
+    // Turning the policy off keeps the rows, so this is what stops them being accepted at login.
     if (!(await settings()).enabled) {
       throw new ValidationError(PASSKEY_VERIFY_FAILED);
     }
@@ -704,6 +746,17 @@ export const createPasskeys = ({
       return fail();
     }
 
+    // A discoverable credential returns the user handle it was registered with. When it does, it
+    // must be this account's: a credential registered for another account (or before the account's
+    // handle existed) is not this account's factor, whatever row it matched.
+    const userHandle = assertion.response?.userHandle;
+    if (userHandle) {
+      const expected = await readUserHandle(userId);
+      if (!expected || userHandle !== expected) {
+        return fail();
+      }
+    }
+
     // `consumeChallenge`'s DELETE again, run *before* the row update and the notice, so only the
     // racer that wins the consume touches the counter or announces success.
     const { count: consumed } = await challengeQuery().deleteMany({
@@ -719,6 +772,8 @@ export const createPasskeys = ({
       where: { id: row.id, ...owned(userId) },
       data: {
         counter: verification.authenticationInfo.newCounter,
+        // A synced passkey can be backed up after it was registered
+        backedUp: verification.authenticationInfo.credentialBackedUp,
         lastUsedAt: new Date(),
       },
     });
@@ -775,17 +830,18 @@ export const createPasskeys = ({
     const displayName =
       [user.firstname, user.lastname].filter(Boolean).join(' ').trim() || user.email;
 
+    const userHandle = await ensureUserHandle(userId);
+
     const options = await generateRegistrationOptions({
       rpName: RP_NAME,
       rpID: rpId,
-      // Omitting `userID` makes the library generate random bytes, which is unrecoverable: the user
-      // handle is what a discoverable credential returns at login. Deriving it from the id means a
-      // later passwordless flow can decode it back with no stored column.
-      userID: isoUint8Array.fromUTF8String(String(user.id)),
+      // The stored random handle, not the database id: a discoverable credential returns it at
+      // login, where `checkAssertion` compares it with the account's.
+      userID: isoBase64URL.toBuffer(userHandle),
       userName: user.email,
       userDisplayName: displayName,
-      // No AAGUID allow-list, no attestation policy: under `none` the client sends sixteen zero
-      // bytes, so a column for it would hold zeros.
+      // No AAGUID allow-list, no attestation policy. Under `none` many authenticators still report
+      // their AAGUID, which is stored to name the authenticator model; some send zeros.
       attestationType: 'none',
       // What makes a second registration of the same authenticator fail in the browser with
       // `InvalidStateError` instead of creating a duplicate row.
@@ -878,10 +934,9 @@ export const createPasskeys = ({
       throw new ValidationError(PASSKEY_REGISTRATION_FAILED);
     }
 
-    const credential = verification.verified
-      ? verification.registrationInfo?.credential
-      : undefined;
-    if (!credential || credential.id.length > MAX_CREDENTIAL_ID_LENGTH) {
+    const registrationInfo = verification.verified ? verification.registrationInfo : undefined;
+    const credential = registrationInfo?.credential;
+    if (!registrationInfo || !credential || credential.id.length > MAX_CREDENTIAL_ID_LENGTH) {
       throw new ValidationError(PASSKEY_REGISTRATION_FAILED);
     }
 
@@ -899,6 +954,12 @@ export const createPasskeys = ({
             counter: credential.counter,
             transports: transports.length > 0 ? transports.join(',') : null,
             name,
+            aaguid: registrationInfo.aaguid,
+            deviceType: registrationInfo.credentialDeviceType,
+            // The library derives the device type from the backup-eligible flag: a multi-device
+            // credential is exactly a backup-eligible one
+            backupEligible: registrationInfo.credentialDeviceType === 'multiDevice',
+            backedUp: registrationInfo.credentialBackedUp,
             activatedAt: new Date(),
             lastUsedAt: null,
           },
@@ -935,7 +996,7 @@ export const createPasskeys = ({
     return toPublicPasskey(created);
   };
 
-  /** Empty while the policy is off, so this and the administrator count never disagree. */
+  /** Empty while the policy is off: the rows are kept, but not offered or accepted. */
   const listPasskeys = async (userId: string): Promise<Passkey[]> => {
     if (!(await settings()).enabled) {
       return [];
@@ -949,8 +1010,8 @@ export const createPasskeys = ({
     return rows.map(toPublicPasskey);
   };
 
-  /** Zero while the policy is off, for the same reason. The login screen's `passkeyAvailable`
-   * needs this `> 0` *and* a usable relying party (`passkeyAvailableFor`). */
+  /** Zero while the policy is off, for the same reason. The challenge's `factors.passkey` needs
+   * this `> 0` *and* a usable relying party. */
   const countPasskeys = async (userId: string): Promise<number> => {
     if (!(await settings()).enabled) {
       return 0;
@@ -958,11 +1019,16 @@ export const createPasskeys = ({
     return countRows(userId);
   };
 
-  /** No policy check: this is what turning the policy off would delete, so it must count the rows
+  /** The stored passkeys of one account, whatever the policy says: what an administrator sees, and
+   * what the account keeps while the policy is off. */
+  const countStoredPasskeys = (userId: string): Promise<number> => countRows(userId);
+
+  /** No policy check: what turning the policy off would stop accepting, so it counts the rows
    * whatever the policy currently says. */
   const countAllPasskeys = async (): Promise<number> => query().count({ where: ALL_PASSKEYS });
 
-  /** No policy check: removing a credential is never the dangerous direction, and TOTP survives it. */
+  /** No policy check: removing a credential is never the dangerous direction. Removing the last
+   * factor of the account is the caller's concern (`mfa.ts` wraps this). */
   const deletePasskey = async (userId: string, id: string): Promise<boolean> => {
     const row = (await query().findOne({
       where: { id, ...owned(userId) },
@@ -983,12 +1049,6 @@ export const createPasskeys = ({
   /** Silent: the caller's own event (`disabled`, or the administrator handler) covers it. */
   const clearPasskeys = async (userId: string): Promise<number> => {
     const result = await query().deleteMany({ where: owned(userId) });
-    return result?.count ?? 0;
-  };
-
-  /** Silent, every user: the transition to `passkeys.enabled: false`. */
-  const clearAllPasskeys = async (): Promise<number> => {
-    const result = await query().deleteMany({ where: ALL_PASSKEYS });
     return result?.count ?? 0;
   };
 
@@ -1026,10 +1086,10 @@ export const createPasskeys = ({
     registerPasskey,
     listPasskeys,
     countPasskeys,
+    countStoredPasskeys,
     countAllPasskeys,
     deletePasskey,
     clearPasskeys,
-    clearAllPasskeys,
     authenticationOptions,
     verifyAssertion,
     passkeySettings,

@@ -44,7 +44,7 @@ const PASSKEY_TABLE = 'strapi_admin_mfa_factors';
 
 type UserRow = Record<string, unknown>;
 
-type RecoveryRow = { id: number; userId: string; codeHash: string; usedAt: Date | null };
+type RecoveryRow = { id: number; userId: string | number; codeHash: string; usedAt: Date | null };
 
 interface ChallengeRow {
   id: number;
@@ -1806,11 +1806,11 @@ describe('mfa service: enrolment', () => {
       expect(hashedInTransaction.every((inside) => !inside)).toBe(true);
     });
 
-    test('a first enrolment discards trusts, passkeys and challenges left from an earlier one', async () => {
+    test('a first enrolment discards trusts and challenges left from an earlier one', async () => {
       // The state a rollback and roll forward leaves: the `mfa*` columns are gone, so the user is
       // unenrolled, but the persisted tables still hold the old enrolment's rows.
       const fixture = buildStrapi();
-      const { strapi, trustedRows, passkeyRows, challenges } = fixture;
+      const { strapi, trustedRows, challenges } = fixture;
       const leftover = { userId: '1', createdAt: new Date() };
       trustedRows.push({
         ...leftover,
@@ -1819,16 +1819,6 @@ describe('mfa service: enrolment', () => {
         deviceId: null,
         deviceName: null,
         expiresAt: new Date(Date.now() + 86_400_000),
-        lastUsedAt: null,
-      });
-      passkeyRows.push({
-        ...leftover,
-        id: 91,
-        credentialId: 'old',
-        publicKey: 'old',
-        counter: 0,
-        transports: null,
-        name: 'Old key',
         lastUsedAt: null,
       });
       challenges.push({
@@ -1849,8 +1839,38 @@ describe('mfa service: enrolment', () => {
 
       expect(result.replaced).toBe(false);
       expect(trustedRows).toHaveLength(0);
-      expect(passkeyRows).toHaveLength(0);
       expect(challenges).toHaveLength(0);
+    });
+
+    // A passkey is a factor of its own now: an account holding one is enrolled, so adding an
+    // authenticator app is not a first enrolment. It costs a code (a recovery code, the only one
+    // such an account can type) and leaves the passkey where it is.
+    test('an authenticator app added beside a passkey asks for a code and keeps the passkey', async () => {
+      const { strapi, passkeyRows, recoveryRows } = buildStrapi();
+      passkeyRows.push({
+        id: 91,
+        userId: '1',
+        createdAt: new Date(),
+        credentialId: 'kept',
+        publicKey: 'kept',
+        counter: 0,
+        transports: null,
+        name: 'Key',
+        lastUsedAt: null,
+      });
+      recoveryRows.push({ id: 1, userId: 1, codeHash: 'h:ABCDEFGHJK', usedAt: null });
+      const service = createMfaService(defaultDeps(strapi));
+
+      await expect(service.beginEnrolment('1', 'pw')).rejects.toThrow(/current two-factor code/i);
+
+      const { secret } = await service.beginEnrolment('1', 'pw', 'ABCDE-FGHJK');
+      const result = await service.completeEnrolment(
+        '1',
+        generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
+      );
+
+      expect(result.replaced).toBe(false);
+      expect(passkeyRows.map((row) => row.credentialId)).toEqual(['kept']);
     });
 
     test('a replacement keeps the passkeys, which are credentials the user still holds', async () => {
@@ -3546,6 +3566,98 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       expect(passkeyRows).toHaveLength(1);
     });
   });
+
+  describe('removeTotp', () => {
+    /** Passkeys on in the organisation settings. */
+    const withPasskeysOn = (strapi: Record<string, unknown>) => {
+      strapi.store = vi.fn(() => ({
+        get: vi.fn(async () => ({ passkeys: { enabled: true } })),
+        set: vi.fn(),
+      }));
+    };
+    /** A passkey-capable deployment: passkeys on, and the relying party resolves. */
+    const withRelyingParty = (strapi: { config: { get: Mock } }) => {
+      withPasskeysOn(strapi as never);
+      const original = strapi.config.get.getMockImplementation()!;
+      strapi.config.get.mockImplementation((path: string, defaultValue?: unknown) =>
+        path === 'admin.absoluteUrl'
+          ? 'https://cms.example.com/admin'
+          : original(path, defaultValue)
+      );
+    };
+    const seedPasskey = (rows: PasskeyRowFixture[]) =>
+      rows.push({
+        id: 1,
+        userId: '1',
+        credentialId: 'cred-1',
+        publicKey: 'AQID',
+        counter: 0,
+        transports: null,
+        name: 'Phone',
+        lastUsedAt: null,
+        createdAt: new Date(),
+      });
+
+    test('removes the app only: the passkeys and recovery codes stay', async () => {
+      const { service, strapi, passkeyRows, totpRows } = setup();
+      withRelyingParty(strapi as never);
+      seedPasskey(passkeyRows);
+      await service.issueRecoveryCodes('1');
+
+      await expect(service.isTotpLastFactor('1')).resolves.toBe(false);
+      await expect(service.removeTotp('1')).resolves.toEqual({ lastFactor: false });
+
+      expect(totpRows).toHaveLength(0);
+      expect(passkeyRows).toHaveLength(1);
+      await expect(service.countUnusedRecoveryCodes('1')).resolves.toBeGreaterThan(0);
+      await expect(service.isEnrolled('1')).resolves.toBe(true);
+    });
+
+    test('as the last factor it leaves the account as disable does', async () => {
+      const { service, totpRows, recoveryRows } = setup();
+      await service.issueRecoveryCodes('1');
+
+      await expect(service.isTotpLastFactor('1')).resolves.toBe(true);
+      await expect(service.removeTotp('1')).resolves.toEqual({ lastFactor: true });
+
+      expect(totpRows).toHaveLength(0);
+      expect(recoveryRows).toHaveLength(0);
+      await expect(service.isEnrolled('1')).resolves.toBe(false);
+    });
+
+    test('is refused while the passkeys left behind could not be used to log in', async () => {
+      // No relying party: the passkeys are stored but no ceremony can run
+      const { service, strapi, passkeyRows, totpRows } = setup();
+      withPasskeysOn(strapi as never);
+      seedPasskey(passkeyRows);
+
+      await expect(service.removeTotp('1')).rejects.toMatchObject({
+        details: { code: MFA_ERROR_CODES.TOTP_ONLY_USABLE_FACTOR },
+      });
+      expect(totpRows).toHaveLength(1);
+    });
+
+    test('is refused for an account with no app', async () => {
+      const { service, users } = setup();
+      users.get('1')!.mfaSecret = null;
+      users.get('1')!.mfaEnabledAt = null;
+
+      await expect(service.removeTotp('1')).rejects.toThrow(/not set up/i);
+    });
+
+    test('a passkey-only account answers a code check with a recovery code, never a TOTP code', async () => {
+      const { service, strapi, passkeyRows, validCode } = setup();
+      withRelyingParty(strapi as never);
+      seedPasskey(passkeyRows);
+      const [recovery] = await service.issueRecoveryCodes('1');
+      await service.removeTotp('1');
+
+      await expect(service.assertFactor('1', validCode())).rejects.toMatchObject({
+        details: { code: MFA_ERROR_CODES.INVALID_CODE },
+      });
+      await expect(service.assertFactor('1', recovery)).resolves.toBeUndefined();
+    });
+  });
 });
 
 describe('mfa notifications', () => {
@@ -4326,6 +4438,47 @@ describe('mfa service: enforce', () => {
     expect(stateMocks.updateMany).not.toHaveBeenCalled();
   });
 
+  describe('an account whose only factor is a passkey', () => {
+    const passkeyOnly = (passkeysEnabled: boolean) => {
+      const fixture = setup({
+        stored: { mfa: { mode: 'required', graceDays: 3 }, passkeys: { enabled: passkeysEnabled } },
+      });
+      const original = fixture.strapi.config.get.getMockImplementation()!;
+      fixture.strapi.config.get.mockImplementation((path: string, defaultValue?: unknown) =>
+        path === 'admin.absoluteUrl'
+          ? 'https://cms.example.com/admin'
+          : original(path, defaultValue)
+      );
+      fixture.passkeyRows.push({
+        id: 1,
+        userId: '1',
+        credentialId: 'cred-1',
+        publicKey: 'AQID',
+        counter: 0,
+        transports: null,
+        name: 'Phone',
+        lastUsedAt: null,
+        createdAt: new Date(),
+      });
+      return fixture;
+    };
+
+    test('satisfies the requirement while passkeys are accepted', async () => {
+      const { service } = passkeyOnly(true);
+
+      await expect(service.enforce({ id: 1 })).resolves.toEqual({ outcome: 'none' });
+    });
+
+    test('is given a grace period to set up an app once passkeys are turned off', async () => {
+      const { service, passkeyRows } = passkeyOnly(false);
+
+      await expect(service.enforce({ id: 1 })).resolves.toMatchObject({ outcome: 'grace' });
+      // Still enrolled, so the login still challenges; the passkey is kept
+      await expect(service.isEnrolled('1')).resolves.toBe(true);
+      expect(passkeyRows).toHaveLength(1);
+    });
+  });
+
   test('enrolled: nothing, whatever is stamped', async () => {
     const { service, users } = setup({
       user: { mfaSecret: 'enc:x', mfaEnabledAt: new Date(), mfaGraceUntil: new Date(0) },
@@ -5012,6 +5165,9 @@ describe('mfa service: passkey registration', () => {
   const verified = (overrides: Record<string, unknown> = {}) => ({
     verified: true,
     registrationInfo: {
+      aaguid: 'adce0002-35bc-c60a-648b-0b25f1f05503',
+      credentialDeviceType: 'multiDevice',
+      credentialBackedUp: true,
       credential: {
         id: 'cred-1',
         publicKey: new Uint8Array([1, 2, 3, 4]),
@@ -5063,12 +5219,21 @@ describe('mfa service: passkey registration', () => {
       );
     });
 
-    test("options refuses at the service layer for an unenrolled caller: a passkey is never a user's only factor", async () => {
+    test('options refuses at the service layer for a caller with no factor: a passkey is never the first one', async () => {
       const { service } = setup({ enrolled: false });
 
       await expect(service.passkeyRegistrationOptions('1')).rejects.toThrow(
-        'Set up an authenticator app before adding a passkey.'
+        'Set up two-factor authentication before adding a passkey.'
       );
+    });
+
+    test('options accepts a caller whose only factor is a passkey', async () => {
+      const { service, passkeyRows } = setup({ enrolled: false });
+      seedPasskeys(passkeyRows, '1', 1);
+
+      await expect(service.passkeyRegistrationOptions('1')).resolves.toMatchObject({
+        rp: { id: 'cms.example.com' },
+      });
     });
 
     test('register refuses at the service layer when the policy is off', async () => {
@@ -5079,18 +5244,17 @@ describe('mfa service: passkey registration', () => {
       ).rejects.toThrow('Passkeys are disabled');
     });
 
-    test("register refuses at the service layer for an unenrolled caller: a passkey is never a user's only factor", async () => {
+    test('register refuses at the service layer for a caller with no factor: a passkey is never the first one', async () => {
       const { service } = setup({ enrolled: false });
 
       await expect(
         service.registerPasskey('1', 'Nope', registrationFor('whatever-challenge') as never)
-      ).rejects.toThrow('Set up an authenticator app before adding a passkey.');
+      ).rejects.toThrow('Set up two-factor authentication before adding a passkey.');
     });
   });
 
-  // `passkeysConfigured` is the boolean wrapper both `passkeysEnabled` on `/mfa/me`
-  // (`controllers/mfa.ts`) and `passkeyAvailable` on the challenge response
-  // (`controllers/authentication.ts`) compose with the organisation policy, so a deployment whose
+  // `passkeysConfigured` is the boolean wrapper both `passkeysUsable` (`/mfa/me`) and
+  // `challengeFactors` (the challenge response) compose with the organisation policy, so a deployment whose
   // `admin.absoluteUrl` cannot resolve to an RP (the default production shape) stops advertising a
   // passkey entry point that could never work -- without ever 500ing on account of asking.
   describe('passkeysConfigured swallows an RP refusal into a boolean', () => {
@@ -5126,7 +5290,7 @@ describe('mfa service: passkey registration', () => {
   test('options mints a ceremony, stores it with a deadline, and derives the rp from the admin url', async () => {
     const now = Date.parse('2026-09-09T12:00:00.000Z');
     vi.useFakeTimers({ now });
-    const { service, users } = setup();
+    const { service, users, stateRows } = setup();
 
     const options = await service.passkeyRegistrationOptions('1');
 
@@ -5136,8 +5300,11 @@ describe('mfa service: passkey registration', () => {
       residentKey: 'preferred',
       userVerification: 'preferred',
     });
-    // Deterministic user handle: decodable straight back to the admin user id.
-    expect(Buffer.from(isoBase64URL.toBuffer(options.user.id)).toString('utf8')).toBe('1');
+    // The account's random handle, stored at its first ceremony: 32 bytes, not the database id
+    const [state] = stateRows;
+    expect(state.webauthnUserHandle).toBe(options.user.id);
+    expect(isoBase64URL.toBuffer(options.user.id)).toHaveLength(32);
+    expect(Buffer.from(isoBase64URL.toBuffer(options.user.id)).toString('utf8')).not.toBe('1');
     expect(options.user.name).toBe('kai@doe.com');
 
     const row = users.get('1')!;
@@ -5226,6 +5393,13 @@ describe('mfa service: passkey registration', () => {
     expect(row.publicKey).toBe(isoBase64URL.fromBuffer(new Uint8Array([1, 2, 3, 4])));
     expect(row.counter).toBe(0);
     expect(row.transports).toBe('internal,hybrid');
+    // The authenticator details, from the verification result
+    expect(row).toMatchObject({
+      aaguid: 'adce0002-35bc-c60a-648b-0b25f1f05503',
+      deviceType: 'multiDevice',
+      backupEligible: true,
+      backedUp: true,
+    });
 
     expect(vi.mocked(verifyRegistrationResponse)).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -5243,6 +5417,35 @@ describe('mfa service: passkey registration', () => {
     });
     expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.passkey.registered', {
       userId: '1',
+    });
+  });
+
+  test('the user handle is created once and reused by every later ceremony', async () => {
+    const { service, stateRows } = setup();
+
+    const first = await service.passkeyRegistrationOptions('1');
+    const second = await service.passkeyRegistrationOptions('1');
+
+    expect(second.user.id).toBe(first.user.id);
+    expect(stateRows.filter((row) => row.webauthnUserHandle)).toHaveLength(1);
+  });
+
+  test('a single-device credential is stored as not backup eligible', async () => {
+    const { service, passkeyRows } = setup();
+    const options = await service.passkeyRegistrationOptions('1');
+    const result = verified();
+    Object.assign(result.registrationInfo, {
+      credentialDeviceType: 'singleDevice',
+      credentialBackedUp: false,
+    });
+    vi.mocked(verifyRegistrationResponse).mockResolvedValue(result as never);
+
+    await service.registerPasskey('1', 'Key', registrationFor(options.challenge) as never);
+
+    expect(passkeyRows[0]).toMatchObject({
+      deviceType: 'singleDevice',
+      backupEligible: false,
+      backedUp: false,
     });
   });
 
@@ -5454,10 +5657,17 @@ describe('mfa service: passkey registration', () => {
     const theirs = String(passkeyRows[1].id);
     stored.passkeys.enabled = false;
 
-    await expect(service.deletePasskey('1', theirs)).resolves.toBe(false);
+    await expect(service.deletePasskey('1', theirs)).resolves.toEqual({
+      deleted: false,
+      lastFactor: false,
+    });
     expect(passkeyRows).toHaveLength(2);
 
-    await expect(service.deletePasskey('1', mine)).resolves.toBe(true);
+    // The fixture user holds an authenticator app, so this was not the last factor
+    await expect(service.deletePasskey('1', mine)).resolves.toEqual({
+      deleted: true,
+      lastFactor: false,
+    });
     expect(passkeyRows).toHaveLength(1);
     expect(events.find((e) => e.type === 'passkey_removed')).toMatchObject({
       userId: 1,
@@ -5473,7 +5683,9 @@ describe('mfa service: passkey registration', () => {
     seedPasskeys(passkeyRows, '1', 1);
     const row = passkeyRows[0];
 
-    await expect(service.deletePasskey('1', String(row.id))).resolves.toBe(true);
+    await expect(service.deletePasskey('1', String(row.id))).resolves.toMatchObject({
+      deleted: true,
+    });
 
     // The row was already fetched scoped to the caller, but the read and the write are two
     // statements: this asserts the write itself carries `userId` too, rather than trusting the
@@ -5483,17 +5695,73 @@ describe('mfa service: passkey registration', () => {
     });
   });
 
-  test('clearPasskeys and clearAllPasskeys are silent', async () => {
-    const { service, passkeyRows, events } = setup();
+  test('clearPasskeys is silent and leaves the authenticator app and recovery codes', async () => {
+    const { service, passkeyRows, events, recoveryRows } = setup();
     seedPasskeys(passkeyRows, '1', 2);
     seedPasskeys(passkeyRows, '2', 2);
+    recoveryRows.push({ id: 1, userId: 1, codeHash: 'h:x', usedAt: null });
 
-    await expect(service.clearPasskeys('1')).resolves.toBe(2);
+    await expect(service.clearPasskeys('1')).resolves.toEqual({ count: 2, lastFactor: false });
     expect(passkeyRows).toHaveLength(2);
-    await expect(service.clearAllPasskeys()).resolves.toBe(2);
-    expect(passkeyRows).toHaveLength(0);
-    // The caller's own event (`disabled`, or the settings update) covers both.
+    expect(recoveryRows).toHaveLength(1);
+    // The caller's own event (the administrator handler) covers it.
     expect(events.filter((e) => e.type === 'passkey_removed')).toHaveLength(0);
+  });
+
+  test('removing the last passkey of a passkey-only account leaves it as disable does', async () => {
+    const { service, passkeyRows, recoveryRows, trustedRows } = setup({ enrolled: false });
+    seedPasskeys(passkeyRows, '1', 1);
+    recoveryRows.push({ id: 1, userId: 1, codeHash: 'h:x', usedAt: null });
+    trustedRows.push({
+      id: 5,
+      userId: 1,
+      tokenHash: 't',
+      deviceId: null,
+      deviceName: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      lastUsedAt: null,
+      createdAt: new Date(),
+    } as never);
+
+    await expect(service.isPasskeyLastFactor('1')).resolves.toBe(true);
+    await expect(service.deletePasskey('1', String(passkeyRows[0].id))).resolves.toEqual({
+      deleted: true,
+      lastFactor: true,
+    });
+
+    expect(recoveryRows).toHaveLength(0);
+    expect(trustedRows).toHaveLength(0);
+    await expect(service.isEnrolled('1')).resolves.toBe(false);
+  });
+
+  test('an administrator clearing the only factor reports it, and the codes go too', async () => {
+    const { service, passkeyRows, recoveryRows } = setup({ enrolled: false });
+    seedPasskeys(passkeyRows, '1', 2);
+    recoveryRows.push({ id: 1, userId: 1, codeHash: 'h:x', usedAt: null });
+
+    await expect(service.clearPasskeys('1')).resolves.toEqual({ count: 2, lastFactor: true });
+    expect(recoveryRows).toHaveLength(0);
+  });
+
+  test('turning the policy off keeps the rows and only the usable view changes', async () => {
+    const { service, passkeyRows, stored } = setup({ enrolled: false });
+    seedPasskeys(passkeyRows, '1', 2);
+    stored.passkeys.enabled = false;
+
+    await expect(service.countStoredPasskeys('1')).resolves.toBe(2);
+    await expect(service.passkeysUsable()).resolves.toBe(false);
+    await expect(service.isEnrolled('1')).resolves.toBe(true);
+    await expect(service.hasUsableFactor('1')).resolves.toBe(false);
+    await expect(service.countPasskeyOnlyUsers()).resolves.toBe(1);
+    await expect(service.challengeFactors('1')).resolves.toEqual({
+      totp: false,
+      passkey: false,
+      recoveryCode: false,
+    });
+
+    stored.passkeys.enabled = true;
+    await expect(service.hasUsableFactor('1')).resolves.toBe(true);
+    await expect(service.challengeFactors('1')).resolves.toMatchObject({ passkey: true });
   });
 });
 
@@ -5766,6 +6034,69 @@ describe('mfa service: passkey login', () => {
     expect(challenges).toHaveLength(0);
     expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.passkey.used', { userId: '1' });
     expect(events.filter((e) => e.type === 'passkey_used')).toHaveLength(0);
+  });
+
+  describe('the user handle a discoverable credential returns', () => {
+    const withHandle = (credentialId: string, userHandle: string) => {
+      const assertion = assertionFor(credentialId);
+      return { ...assertion, response: { ...assertion.response, userHandle } };
+    };
+
+    test("is accepted when it is the account's own", async () => {
+      const { service, passkeyRows, stateRows } = setup();
+      const row = seedCredential(passkeyRows, '1');
+      stateRows.push({ id: 1, userId: 1, webauthnUserHandle: 'own-handle' } as never);
+      const { token } = await service.createChallenge('1');
+      await service.authenticationOptions(token);
+      vi.mocked(verifyAuthenticationResponse).mockResolvedValue(authVerified(11) as never);
+
+      await expect(
+        service.verifyAssertion(token, withHandle(row.credentialId, 'own-handle') as never)
+      ).resolves.toEqual({ userId: '1' });
+    });
+
+    test('is refused, as one spent attempt, when it is not', async () => {
+      const { service, passkeyRows, stateRows, challenges } = setup();
+      const row = seedCredential(passkeyRows, '1');
+      stateRows.push({ id: 1, userId: 1, webauthnUserHandle: 'own-handle' } as never);
+      const { token } = await service.createChallenge('1');
+      await service.authenticationOptions(token);
+      vi.mocked(verifyAuthenticationResponse).mockResolvedValue(authVerified(11) as never);
+
+      await expect(
+        service.verifyAssertion(token, withHandle(row.credentialId, 'another-handle') as never)
+      ).rejects.toThrow('Could not verify that passkey.');
+      // The challenge survives for another try, with the attempt charged
+      expect(challenges[0].attempts).toBe(1);
+      expect(passkeyRows[0].counter).toBe('5');
+    });
+
+    test('is refused when the account has no handle on file', async () => {
+      const { service, passkeyRows } = setup();
+      const row = seedCredential(passkeyRows, '1');
+      const { token } = await service.createChallenge('1');
+      await service.authenticationOptions(token);
+      vi.mocked(verifyAuthenticationResponse).mockResolvedValue(authVerified(11) as never);
+
+      await expect(
+        service.verifyAssertion(token, withHandle(row.credentialId, 'some-handle') as never)
+      ).rejects.toThrow('Could not verify that passkey.');
+    });
+  });
+
+  test('a successful assertion records that a synced passkey is now backed up', async () => {
+    const { service, passkeyRows } = setup();
+    const row = seedCredential(passkeyRows, '1', { backedUp: false } as never);
+    const { token } = await service.createChallenge('1');
+    await service.authenticationOptions(token);
+    vi.mocked(verifyAuthenticationResponse).mockResolvedValue({
+      verified: true,
+      authenticationInfo: { newCounter: 6, credentialBackedUp: true },
+    } as never);
+
+    await service.verifyAssertion(token, assertionFor(row.credentialId) as never);
+
+    expect(passkeyRows[0]).toMatchObject({ backedUp: true });
   });
 
   test('two concurrent successful assertions: exactly one wins the challenge', async () => {

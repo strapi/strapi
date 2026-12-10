@@ -41,7 +41,10 @@ export default {
 
   async passkeysImpact(ctx: Context) {
     ctx.body = {
-      data: { count: await getService('mfa').countAllPasskeys() },
+      data: {
+        count: await getService('mfa').countAllPasskeys(),
+        passkeyOnlyUsers: await getService('mfa').countPasskeyOnlyUsers(),
+      },
     } satisfies GetPasskeysImpact.Response;
   },
 

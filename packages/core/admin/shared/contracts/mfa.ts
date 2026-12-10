@@ -22,8 +22,22 @@ export declare namespace Me {
       /** False for an SSO-only administrator, whom `updateSettings` exempts from presenting credentials
        * to turn passkeys off -- so the UI must not route them into a dialog they cannot complete. */
       hasLocalPassword: boolean;
+      /**
+       * The account's factors. `enabled` is "has at least one active factor"; this says which.
+       * `passkeys` counts the stored passkeys whatever the policy says, and `passkeysUsable` says
+       * whether they are accepted now (the policy is on and the deployment can run a ceremony).
+       */
+      factors: MfaFactorsState;
     };
   }
+}
+
+/** Which factors an account holds. Recovery codes are a fallback, not a factor. */
+export interface MfaFactorsState {
+  /** The active authenticator app, or null when there is none. */
+  totp: { enabledAt: string | null } | null;
+  passkeys: number;
+  passkeysUsable: boolean;
 }
 
 /** `secret`/`otpauthUri` are returned exactly once. */
@@ -84,6 +98,20 @@ export declare namespace AcknowledgeRecoveryCodes {
 
 /** Evicts every *other* device. */
 export declare namespace Disable {
+  export interface Request {
+    body: {
+      password: string;
+      code: string;
+    };
+  }
+}
+
+/**
+ * POST /mfa/totp/remove - 204. Removes the authenticator app only; passkeys stay. When it is the
+ * account's last factor this is `/mfa/disable`, including the `MFA_REQUIRED` refusal. Refused with
+ * `MFA_TOTP_ONLY_USABLE_FACTOR` while the passkeys left behind could not be used to log in.
+ */
+export declare namespace RemoveTotp {
   export interface Request {
     body: {
       password: string;
@@ -183,7 +211,7 @@ export interface Passkey {
   lastUsedAt: string | null;
 }
 
-/** GET /mfa/passkeys - empty while the policy is off, so this and the administrator count agree. */
+/** GET /mfa/passkeys - empty while the policy is off. The rows are kept: `/mfa/me` counts them. */
 export declare namespace ListPasskeys {
   export interface Response {
     data: Passkey[];
@@ -224,11 +252,10 @@ export declare namespace RegisterPasskey {
 /**
  * POST /mfa/passkeys/remove - 204, or 404 when the row is not theirs.
  *
- * Costs the same password and live code that registering one does. Removal never drops the
- * account below its base factor -- TOTP survives -- but a session-only attacker could otherwise
- * destroy every hardware key the holder owns, one request at a time, and that is a denial of the
- * factor they may be relying on when their phone is elsewhere. A POST rather than a DELETE
- * because of that body: the admin fetch client sends none on a DELETE.
+ * Costs the same password and live code that registering one does: a session-only attacker could
+ * otherwise destroy every hardware key the holder owns, one request at a time. Removing the last
+ * factor of the account is `/mfa/disable`, including the `MFA_REQUIRED` refusal. A POST rather
+ * than a DELETE because of that body: the admin fetch client sends none on a DELETE.
  *
  * The id is in the body too. `admin::rateLimit` keys partly on `ctx.request.path`, so an `:id`
  * segment would give the caller a fresh bucket per id -- and the password is verified before
@@ -244,7 +271,8 @@ export declare namespace DeletePasskey {
   }
 }
 
-/** GET /mfa/users/:id/passkeys - a count, never an inventory of somebody's hardware. */
+/** GET /mfa/users/:id/passkeys - a count of the stored passkeys, whatever the policy says; never an
+ * inventory of somebody's hardware. */
 export declare namespace ListUserPasskeys {
   export interface Params {
     id: Data.ID;
@@ -256,7 +284,8 @@ export declare namespace ListUserPasskeys {
   }
 }
 
-/** POST /mfa/users/:id/passkeys/remove - 204. Works while the policy is off. Body: `ActorReauth`. */
+/** POST /mfa/users/:id/passkeys/remove - 204. Works while the policy is off. When the passkeys were
+ * the user's last factor, their recovery codes and trusted devices go too. Body: `ActorReauth`. */
 export declare namespace DeleteUserPasskeys {
   export interface Request {
     body: ActorReauth.Request['body'];
@@ -313,6 +342,7 @@ export type MfaEventType =
   | 'locked'
   | 'unlocked'
   | 'authenticator_replaced'
+  | 'authenticator_removed'
   | 'device_trusted'
   | 'device_trust_revoked'
   | 'passkey_registered'

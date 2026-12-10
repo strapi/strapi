@@ -29,7 +29,7 @@ import type {
   MfaEnforcementMode,
 } from '../../../shared/contracts/security-settings';
 import { createTrustedDevices, hashTrustToken } from './mfa-trusted-devices';
-import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_TOTP } from './mfa-passkeys';
+import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from './mfa-passkeys';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { sessionFamilyOf, type AdminSessionFamily } from '../../../shared/utils/session-auth';
 import { FUTURE_FLAG, isMfaFlagOn } from '../mfa/flag';
@@ -133,7 +133,16 @@ export type MfaUserSummary = {
   enabledAt: Date | null;
   graceUntil: Date | null;
   lockedAt: Date | null;
+  /** The active factors: the authenticator app, and how many passkeys (stored, whatever the
+   * passkey policy says). */
+  factors: { totp: boolean; passkeys: number };
 };
+
+/** Which ways through a login challenge an account has. See `MfaChallengeResponse`. */
+export type ChallengeFactors = { totp: boolean; passkey: boolean; recoveryCode: boolean };
+
+/** What removing the authenticator app did: `lastFactor` when the account has no factor left. */
+export type RemoveTotpResult = { lastFactor: boolean };
 
 type TotpFactorRow = {
   id: Data.ID;
@@ -211,9 +220,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   /**
-   * Whether the account has an active factor, which is what makes `/login` answer with a
-   * challenge. Only TOTP factors activate an account so far: a passkey can be added only beside
-   * one. False with the flag off, when the models do not exist.
+   * Whether the account has an active factor of any type, which is what makes `/login` answer with
+   * a challenge. The stored state, not the policy: turning passkeys off must not quietly drop an
+   * account whose only factor is a passkey to password-only logins. Whether a factor can be used
+   * now is `hasUsableFactor`. False with the flag off, when the models do not exist.
    */
   const isEnrolled = async (userId: string): Promise<boolean> => {
     if (!isMfaFlagOn(strapi)) {
@@ -233,6 +243,32 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   const hasActiveTotp = async (userId: string): Promise<boolean> =>
     Boolean((await findTotp(userId, 'active'))?.secret);
+
+  /** Whether a stored passkey would be offered and accepted now: the policy is on and the
+   * deployment can run a ceremony. */
+  const passkeysUsable = async (): Promise<boolean> =>
+    (await readPasskeySettings(strapi)).enabled && passkeys.passkeysConfigured();
+
+  /**
+   * The users among `userIds` who hold a factor they can use now: an active authenticator app, or
+   * an active passkey while passkeys are usable. One query for the whole set. This, not
+   * `isEnrolled`, is what satisfies enforcement: an account whose only factor is a passkey the
+   * organisation stopped accepting gets a grace period to set up an authenticator app.
+   */
+  const usableFactorUserIds = async (userIds: Data.ID[]): Promise<Set<string>> => {
+    if (!isMfaFlagOn(strapi) || userIds.length === 0) {
+      return new Set();
+    }
+    const types = (await passkeysUsable()) ? ['totp', 'passkey'] : ['totp'];
+    const rows = (await factorQuery().findMany({
+      where: { userId: { $in: userIds.map(userIdOf) }, status: 'active', type: { $in: types } },
+      select: ['userId'],
+    })) as Array<{ userId: Data.ID }>;
+    return new Set(rows.map((row) => String(row.userId)));
+  };
+
+  const hasUsableFactor = async (userId: string): Promise<boolean> =>
+    (await usableFactorUserIds([userId])).has(String(userId));
 
   const findState = (userId: string) =>
     stateQuery().findOne({
@@ -384,7 +420,12 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * the flag off every account reads as having none.
    */
   const summariseUsers = async (userIds: Data.ID[]): Promise<MfaUserSummary[]> => {
-    const empty = (): MfaUserSummary => ({ enabledAt: null, graceUntil: null, lockedAt: null });
+    const empty = (): MfaUserSummary => ({
+      enabledAt: null,
+      graceUntil: null,
+      lockedAt: null,
+      factors: { totp: false, passkeys: 0 },
+    });
     if (!isMfaFlagOn(strapi) || userIds.length === 0) {
       return userIds.map(empty);
     }
@@ -393,10 +434,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const [factors, states] = await Promise.all([
       factorQuery().findMany({
         where: { userId: { $in: ids }, status: 'active' },
-        select: ['userId', 'activatedAt', 'createdAt'],
+        select: ['userId', 'type', 'activatedAt', 'createdAt'],
       }) as Promise<
         Array<{
           userId: Data.ID;
+          type: 'totp' | 'passkey';
           activatedAt?: Date | string | null;
           createdAt?: Date | string | null;
         }>
@@ -408,9 +450,17 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     ]);
 
     const enabledAt = new Map<string, Date>();
+    const factorsOf = new Map<string, MfaUserSummary['factors']>();
     for (const factor of factors) {
       const at = toDate(factor.activatedAt ?? factor.createdAt);
       const key = String(factor.userId);
+      const held = factorsOf.get(key) ?? { totp: false, passkeys: 0 };
+      if (factor.type === 'totp') {
+        held.totp = true;
+      } else {
+        held.passkeys += 1;
+      }
+      factorsOf.set(key, held);
       const earliest = enabledAt.get(key);
       if (at && (!earliest || at < earliest)) {
         enabledAt.set(key, at);
@@ -424,6 +474,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
         enabledAt: enabledAt.get(String(id)) ?? null,
         graceUntil: toDate(state?.graceUntil),
         lockedAt: toDate(state?.lockedAt),
+        factors: factorsOf.get(String(id)) ?? { totp: false, passkeys: 0 },
       };
     });
   };
@@ -435,7 +486,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   /**
    * How many active accounts a proposed enforcement would put on the clock, and how many of those
-   * are already enrolled. Read before raising enforcement, so the administrator sees the blast
+   * already hold a factor they can use (`hasUsableFactor`). Read before raising enforcement, so the administrator sees the blast
    * radius before the click rather than after it.
    *
    * Decided per user with the same rules `isMfaRequiredFor` applies -- an account with no local
@@ -467,11 +518,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       populate: { roles: { select: ['id'] } },
     })) as AdminUserRow[];
 
-    const activeFactors = (await factorQuery().findMany({
-      where: { status: 'active' },
-      select: ['userId'],
-    })) as Array<{ userId: Data.ID }>;
-    const enrolledIds = new Set(activeFactors.map((factor) => String(factor.userId)));
+    const enrolledIds = await usableFactorUserIds(users.map((user) => user.id));
 
     const required = new Set(proposal.requiredRoles.map(String));
     const storedRequired = currentMode === 'optional' ? await readRequiredRoleIds() : new Set();
@@ -626,7 +673,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       return { outcome: 'none' };
     }
 
-    if (await isEnrolled(userId)) {
+    // A usable factor, not merely a stored one: a passkey the organisation no longer accepts does
+    // not satisfy the requirement, so its holder gets a grace period to set up an authenticator app
+    if (await hasUsableFactor(userId)) {
       return { outcome: 'none' };
     }
 
@@ -795,8 +844,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     await assertPassword(user, password);
 
     // The password alone is the credential 2FA exists to back up, so it cannot authorise swapping
-    // the factor.
-    if (await hasActiveTotp(userId)) {
+    // the factor, nor adding one to an account that has a passkey: either way the account presents
+    // a code. A passkey-only account presents a recovery code. An active app row with no secret
+    // cannot verify a code, so it asks for none.
+    if ((await hasActiveTotp(userId)) || (await passkeys.countStoredPasskeys(userId)) > 0) {
       if (!code) {
         throw new ValidationError(
           'A current two-factor code or a recovery code is required to replace your authenticator'
@@ -925,6 +976,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }
 
     const replaced = Boolean(active?.secret);
+    // Read before the activation below: a first factor is what an earlier enrolment's leftovers
+    // must not survive. Adding an authenticator app beside a passkey is not a first factor.
+    const firstFactor = !replaced && !(await isEnrolled(userId));
 
     // `storeRecoveryCodes` deletes the existing set first, so committing it alone would rotate a
     // replacing user's codes to values the errored response never returned. The pending row is
@@ -962,11 +1016,13 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
       // The trusts on file were granted against the authenticator just retired. On a first
       // enrolment there should be none, nor any passkey or challenge: anything found belongs to an
-      // earlier enrolment and must not be honoured against this one. A replacement keeps its
-      // passkeys: they are separate credentials the user still holds. Recovery codes need nothing
-      // here: `storeRecoveryCodes` above replaced the whole set.
-      await trustedDevices.clearTrustedDevices(userId);
-      if (!replaced) {
+      // earlier enrolment and must not be honoured against this one. A replacement, or an app added
+      // beside a passkey, keeps the passkeys: they are separate factors the user still holds.
+      // Recovery codes need nothing here: `storeRecoveryCodes` above replaced the whole set.
+      if (replaced || firstFactor) {
+        await trustedDevices.clearTrustedDevices(userId);
+      }
+      if (firstFactor) {
         await passkeys.clearPasskeys(userId);
         await challengeQuery().deleteMany({ where: { userId: userIdOf(userId) } });
       }
@@ -1185,13 +1241,15 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   /** Written out rather than derived, so a new hub-only notice cannot start demanding an email
    * phrase. */
-  type EmailedNotice = 'enabled' | 'disabled' | 'reset' | 'authenticator_replaced';
+  type EmailedNotice =
+    'enabled' | 'disabled' | 'reset' | 'authenticator_replaced' | 'authenticator_removed';
 
   const EMAILED_NOTICES: ReadonlySet<MfaChangeNotice> = new Set<EmailedNotice>([
     'enabled',
     'disabled',
     'reset',
     'authenticator_replaced',
+    'authenticator_removed',
   ]);
 
   const isEmailedNotice = (type: MfaChangeNotice): type is EmailedNotice =>
@@ -1203,6 +1261,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     disabled: 'disabled',
     reset: 'reset',
     authenticator_replaced: 'moved to a new authenticator app',
+    authenticator_removed: 'changed to passkeys only',
   };
 
   /**
@@ -1661,9 +1720,43 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     if (!(await readPasskeySettings(strapi)).enabled) {
       throw new ValidationError(PASSKEYS_DISABLED);
     }
-    if (!(await hasActiveTotp(userId))) {
-      throw new ValidationError(PASSKEY_NEEDS_TOTP);
+    // Any active factor: a passkey is added to an enrolled account, never as its first factor. The
+    // v1 profile starts every account with an authenticator app, and there is no passwordless flow.
+    if (!(await isEnrolled(userId))) {
+      throw new ValidationError(PASSKEY_NEEDS_ENROLMENT);
     }
+  };
+
+  /** Which ways through a login challenge the account has, for the challenge response. Read before
+   * the challenge is created, so a failure cannot orphan one. */
+  const challengeFactors = async (userId: string): Promise<ChallengeFactors> => {
+    const [totp, passkeyCount, recoveryCodes] = await Promise.all([
+      hasActiveTotp(userId),
+      passkeys.countPasskeys(userId),
+      countUnusedRecoveryCodes(userId),
+    ]);
+    return {
+      totp,
+      // The relying party must resolve as well as the account holding a credential, so a
+      // misconfigured deployment never offers a button every ceremony would refuse
+      passkey: passkeyCount > 0 && passkeys.passkeysConfigured(),
+      recoveryCode: recoveryCodes > 0,
+    };
+  };
+
+  /** How many accounts hold an active passkey and no active authenticator app: what turning
+   * passkeys off leaves with only their recovery codes. */
+  const countPasskeyOnlyUsers = async (): Promise<number> => {
+    const rows = (await factorQuery().findMany({
+      where: { status: 'active' },
+      select: ['userId', 'type'],
+    })) as Array<{ userId: Data.ID; type: 'totp' | 'passkey' }>;
+    const withPasskey = new Set<string>();
+    const withTotp = new Set<string>();
+    for (const row of rows) {
+      (row.type === 'totp' ? withTotp : withPasskey).add(String(row.userId));
+    }
+    return Array.from(withPasskey).filter((id) => !withTotp.has(id)).length;
   };
 
   /** `pendingPasswordHash` stages a password reset on the challenge (see the model). */
@@ -1720,6 +1813,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * that accepts it, and would skip the `challenge_failed` event that feeds the throttle.
    */
   const attemptTotp = async (userId: string, code: string) => {
+    // An account whose only factor is a passkey has no app to check a code against: a wrong
+    // recovery code, not a broken secret, and nothing for the operator's log
+    if (!(await findTotp(userId, 'active'))) {
+      return { valid: false as const };
+    }
     try {
       return await verifyTotpForUser(userId, code);
     } catch (error) {
@@ -1820,7 +1918,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     try {
       const normalised = normaliseRecoveryCode(code);
 
-      if (normalised.length <= MAX_TOTP_CODE_LENGTH) {
+      // Without an authenticator app (a passkey-only account) only a recovery code can pass
+      if (normalised.length <= MAX_TOTP_CODE_LENGTH && (await findTotp(userId, 'active'))) {
         const totpResult = await verifyTotpForUser(userId, code.replace(/\s+/g, ''));
         if (totpResult.valid && (await consumeTotpStep(userId, totpResult.step))) {
           return;
@@ -1897,20 +1996,94 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * but its recovery codes kept, or the reverse.
    */
   const disable = async (userId: string): Promise<void> => {
-    const where = { userId: userIdOf(userId) };
     await strapi.db.transaction(async () => {
-      await recoveryQuery().deleteMany({ where });
-      await challengeQuery().deleteMany({ where });
-      await trustedDevices.clearTrustedDevices(userId);
       // Every factor, the passkeys included: a passkey that still satisfied challenges would be a
       // second factor on an account that has none.
-      await factorQuery().deleteMany({ where });
-      await stateQuery().updateMany({
-        where,
-        data: { passkeyRegistrationChallenge: null, passkeyRegistrationChallengeExpiresAt: null },
-      });
+      await factorQuery().deleteMany({ where: { userId: userIdOf(userId) } });
+      await clearFactorlessCredentials(userId);
     });
   };
+
+  /**
+   * What only makes sense beside an active factor: the recovery codes (a fallback, not a factor),
+   * pending challenges, trusted devices and a pending passkey ceremony. Called inside the caller's
+   * transaction once the account has no factor left.
+   */
+  const clearFactorlessCredentials = async (userId: string): Promise<void> => {
+    const where = { userId: userIdOf(userId) };
+    await recoveryQuery().deleteMany({ where });
+    await challengeQuery().deleteMany({ where });
+    await trustedDevices.clearTrustedDevices(userId);
+    await factorQuery().deleteMany({ where: { ...where, status: 'pending' } });
+    await stateQuery().updateMany({
+      where,
+      data: { passkeyRegistrationChallenge: null, passkeyRegistrationChallengeExpiresAt: null },
+    });
+  };
+
+  /** Inside the caller's transaction, after a factor went: whether that was the last one, in which
+   * case the account is left as `disable` leaves it. */
+  const settleAfterFactorRemoval = async (userId: string): Promise<boolean> => {
+    if (await isEnrolled(userId)) {
+      return false;
+    }
+    await clearFactorlessCredentials(userId);
+    return true;
+  };
+
+  /** Whether removing the authenticator app would leave the account with no factor at all. */
+  const isTotpLastFactor = async (userId: string): Promise<boolean> =>
+    (await passkeys.countStoredPasskeys(userId)) === 0;
+
+  /**
+   * Removes the authenticator app, active and pending, and nothing else: the passkeys stay. When it
+   * was the last factor the account is left exactly as `disable` leaves it. Refused while the
+   * passkeys left behind could not be used to log in (the policy is off or the deployment cannot
+   * run a ceremony): the account would keep challenging with only its recovery codes to answer.
+   */
+  const removeTotp = async (userId: string): Promise<RemoveTotpResult> => {
+    if (!(await findTotp(userId, 'active'))) {
+      throw new ValidationError('Two-factor authentication is not set up for this account');
+    }
+    if (!(await isTotpLastFactor(userId)) && !(await passkeysUsable())) {
+      throw new ValidationError(
+        'Your passkeys cannot be used to log in right now, so your authenticator app cannot be removed.',
+        { code: MFA_ERROR_CODES.TOTP_ONLY_USABLE_FACTOR }
+      );
+    }
+    return strapi.db.transaction(async () => {
+      await factorQuery().deleteMany({ where: { userId: userIdOf(userId), type: 'totp' } });
+      return { lastFactor: await settleAfterFactorRemoval(userId) };
+    });
+  };
+
+  /** The account's own passkey removal: when it was the last factor, the account is left as
+   * `disable` leaves it. */
+  const deletePasskey = async (
+    userId: string,
+    id: string
+  ): Promise<{ deleted: boolean; lastFactor: boolean }> => {
+    const deleted = await passkeys.deletePasskey(userId, id);
+    if (!deleted) {
+      return { deleted, lastFactor: false };
+    }
+    const lastFactor = await strapi.db.transaction(() => settleAfterFactorRemoval(userId));
+    return { deleted, lastFactor };
+  };
+
+  /** Whether removing passkey `id` would leave the account with no factor, so the controller can
+   * apply `/mfa/disable`'s refusal before anything is spent. */
+  const isPasskeyLastFactor = async (userId: string): Promise<boolean> =>
+    !(await hasActiveTotp(userId)) && (await passkeys.countStoredPasskeys(userId)) <= 1;
+
+  /** An administrator removing another user's passkeys. Silent (the caller records the event);
+   * when they were the user's last factor, the account is left as `disable` leaves it. */
+  const clearPasskeys = async (userId: string): Promise<{ count: number; lastFactor: boolean }> =>
+    strapi.db.transaction(async () => {
+      const count = await passkeys.clearPasskeys(userId);
+      const lastFactor = count > 0 ? await settleAfterFactorRemoval(userId) : false;
+      return { count, lastFactor };
+    });
 
   /**
    * Boot-time repair. The foreign keys remove a deleted user's rows; this covers a database where
@@ -2020,6 +2193,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     config,
     isEnrolled,
     hasActiveTotp,
+    hasUsableFactor,
+    usableFactorUserIds,
+    challengeFactors,
+    countPasskeyOnlyUsers,
     summariseUser,
     summariseUsers,
     isExemptFromMfa,
@@ -2060,6 +2237,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     assertPasswordAndFactor,
     assertActorReauth,
     disable,
+    removeTotp,
+    isTotpLastFactor,
+    isPasskeyLastFactor,
     sweepExpiredChallenges,
     reconcileOrphanedRows,
     trustDevice: trustedDevices.trustDevice,
@@ -2081,10 +2261,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     },
     listPasskeys: passkeys.listPasskeys,
     countPasskeys: passkeys.countPasskeys,
+    countStoredPasskeys: passkeys.countStoredPasskeys,
     countAllPasskeys: passkeys.countAllPasskeys,
-    deletePasskey: passkeys.deletePasskey,
-    clearPasskeys: passkeys.clearPasskeys,
-    clearAllPasskeys: passkeys.clearAllPasskeys,
+    passkeysUsable,
+    deletePasskey,
+    clearPasskeys,
     authenticationOptions: passkeys.authenticationOptions,
     verifyAssertion: passkeys.verifyAssertion,
     passkeySettings: passkeys.passkeySettings,

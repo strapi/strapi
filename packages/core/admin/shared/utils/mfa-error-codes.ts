@@ -34,6 +34,8 @@ export const MFA_ERROR_CODES = {
   LOCKED: 'MFA_LOCKED',
   /** The account must keep two-factor authentication, so it cannot be disabled. */
   REQUIRED: 'MFA_REQUIRED',
+  /** Removing the authenticator app would leave only passkeys that cannot be used to log in. */
+  TOTP_ONLY_USABLE_FACTOR: 'MFA_TOTP_ONLY_USABLE_FACTOR',
 } as const;
 
 export type MfaErrorCode = (typeof MFA_ERROR_CODES)[keyof typeof MFA_ERROR_CODES];

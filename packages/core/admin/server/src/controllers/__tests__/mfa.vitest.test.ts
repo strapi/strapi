@@ -14,7 +14,13 @@ const DEFAULT_USER = {
 };
 
 /** What `summariseUser` reports for an account with no two-factor state. */
-const NO_SUMMARY = () => Promise.resolve({ enabledAt: null, graceUntil: null, lockedAt: null });
+const NO_SUMMARY = () =>
+  Promise.resolve({
+    enabledAt: null,
+    graceUntil: null,
+    lockedAt: null,
+    factors: { totp: false, passkeys: 0 },
+  });
 
 /**
  * Mirrors `buildCtx` in `authentication.vitest.test.ts` / `session-issuing-paths.vitest.test.ts`: a
@@ -108,11 +114,16 @@ describe('mfa controller', () => {
             areCodesAcknowledged,
             isMfaRequiredFor,
             summariseUser: vi.fn(() =>
-              Promise.resolve({ enabledAt: new Date(enabledAt), graceUntil: null, lockedAt: null })
+              Promise.resolve({
+                enabledAt: new Date(enabledAt),
+                graceUntil: null,
+                lockedAt: null,
+                factors: { totp: true, passkeys: 1 },
+              })
             ),
             trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-            passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
-            passkeysConfigured: vi.fn(() => true),
+            passkeysUsable: vi.fn(() => Promise.resolve(true)),
+            hasActiveTotp: vi.fn(() => Promise.resolve(true)),
           },
         },
       },
@@ -137,6 +148,7 @@ describe('mfa controller', () => {
         trustedDevicesEnabled: true,
         passkeysEnabled: true,
         hasLocalPassword: false,
+        factors: { totp: { enabledAt }, passkeys: 1, passkeysUsable: true },
       },
     });
     expect(JSON.stringify(ctx.body)).not.toContain('top-secret-ciphertext');
@@ -154,11 +166,16 @@ describe('mfa controller', () => {
               isEnrolled: vi.fn(() => Promise.resolve(false)),
               isMfaRequiredFor,
               summariseUser: vi.fn(() =>
-                Promise.resolve({ enabledAt: null, graceUntil, lockedAt: null })
+                Promise.resolve({
+                  enabledAt: null,
+                  graceUntil,
+                  lockedAt: null,
+                  factors: { totp: false, passkeys: 0 },
+                })
               ),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
-              passkeysConfigured: vi.fn(() => true),
+              passkeysUsable: vi.fn(() => Promise.resolve(true)),
+              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
             },
           },
         },
@@ -179,6 +196,7 @@ describe('mfa controller', () => {
           trustedDevicesEnabled: true,
           passkeysEnabled: true,
           hasLocalPassword: false,
+          factors: { totp: null, passkeys: 0, passkeysUsable: true },
         },
       });
     });
@@ -193,8 +211,8 @@ describe('mfa controller', () => {
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
               summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
-              passkeysConfigured: vi.fn(() => true),
+              passkeysUsable: vi.fn(() => Promise.resolve(true)),
+              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
             },
           },
         },
@@ -216,8 +234,8 @@ describe('mfa controller', () => {
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
               summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: false, days: 30 })),
-              passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
-              passkeysConfigured: vi.fn(() => true),
+              passkeysUsable: vi.fn(() => Promise.resolve(true)),
+              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
             },
           },
         },
@@ -239,7 +257,7 @@ describe('mfa controller', () => {
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
               summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeySettings: vi.fn(() => Promise.resolve({ enabled: false })),
+              passkeysUsable: vi.fn(() => Promise.resolve(false)),
             },
           },
         },
@@ -251,22 +269,31 @@ describe('mfa controller', () => {
       expect(ctx.body.data.passkeysEnabled).toBe(false);
     });
 
-    // `passkeysEnabled` is an AND, and this pins the half that is easy to drop: were it the org
-    // policy alone, a deployment whose RP cannot resolve (the default production shape -- an
-    // IP-literal `admin.absoluteUrl`) would advertise a passkey section that could never work.
-    test('reports passkeysEnabled: false when the policy is on but the RP cannot be resolved', async () => {
-      const passkeysConfigured = vi.fn(() => false);
+    // The RP half of `passkeysUsable` is pinned in the service tests. This pins what an account
+    // whose only factor is a passkey sees once the organisation turns passkeys off: still
+    // enrolled, its passkey counted, and nothing saying the passkey works.
+    test('reports a passkey-only account as enrolled, with its kept passkeys not usable', async () => {
+      const hasActiveTotp = vi.fn(() => Promise.resolve(false));
       setStrapi({
         admin: {
           services: {
             mfa: {
               isEnabled: () => true,
-              isEnrolled: vi.fn(() => Promise.resolve(false)),
+              isEnrolled: vi.fn(() => Promise.resolve(true)),
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-              summariseUser: vi.fn(NO_SUMMARY),
+              countUnusedRecoveryCodes: vi.fn(() => Promise.resolve(10)),
+              areCodesAcknowledged: vi.fn(() => Promise.resolve(true)),
+              summariseUser: vi.fn(() =>
+                Promise.resolve({
+                  enabledAt: new Date('2026-01-01T00:00:00.000Z'),
+                  graceUntil: null,
+                  lockedAt: null,
+                  factors: { totp: false, passkeys: 2 },
+                })
+              ),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
-              passkeysConfigured,
+              passkeysUsable: vi.fn(() => Promise.resolve(false)),
+              hasActiveTotp,
             },
           },
         },
@@ -275,8 +302,14 @@ describe('mfa controller', () => {
 
       await mfaController.me(ctx);
 
-      expect(passkeysConfigured).toHaveBeenCalled();
-      expect(ctx.body.data.passkeysEnabled).toBe(false);
+      expect(hasActiveTotp).toHaveBeenCalledWith('7');
+      expect(ctx.body.data).toEqual(
+        expect.objectContaining({
+          enabled: true,
+          passkeysEnabled: false,
+          factors: { totp: null, passkeys: 2, passkeysUsable: false },
+        })
+      );
     });
 
     // `PasskeysCard` reads this to know whether the server's
@@ -293,8 +326,8 @@ describe('mfa controller', () => {
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
               summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-              passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
-              passkeysConfigured: vi.fn(() => true),
+              passkeysUsable: vi.fn(() => Promise.resolve(true)),
+              hasActiveTotp: vi.fn(() => Promise.resolve(true)),
             },
           },
         },
@@ -519,6 +552,80 @@ describe('mfa controller', () => {
     deviceId,
     origin: 'admin',
     expiresAt: new Date(),
+  });
+
+  describe('removeTotp', () => {
+    const setup = (overrides: Record<string, unknown> = {}) => {
+      const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+      const removeTotp = vi.fn(() => Promise.resolve({ lastFactor: false }));
+      const recordEvent = vi.fn(() => Promise.resolve());
+      const isMfaRequiredFor = vi.fn(() => Promise.resolve(true));
+      const doubles = buildStrapiWithSessionManager({
+        isEnabled: vi.fn(() => true),
+        isMfaRequiredFor,
+        isTotpLastFactor: vi.fn(() => Promise.resolve(false)),
+        assertPasswordAndFactor,
+        removeTotp,
+        recordEvent,
+        ...overrides,
+      });
+      return { ...doubles, assertPasswordAndFactor, removeTotp, recordEvent, isMfaRequiredFor };
+    };
+
+    test('keeps the passkeys, even on a required account, and records the removal', async () => {
+      const { assertPasswordAndFactor, removeTotp, recordEvent, notify, invalidateRefreshToken } =
+        setup();
+      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+
+      await mfaController.removeTotp(ctx);
+
+      expect(assertPasswordAndFactor).toHaveBeenCalledWith('7', 'Password123', '123456');
+      expect(removeTotp).toHaveBeenCalledWith('7');
+      expect(recordEvent).toHaveBeenCalledWith('7', 'authenticator_removed', expect.any(Object));
+      expect(notify).toHaveBeenCalledWith('7', 'authenticator_removed');
+      // Not a disable: nobody is signed out
+      expect(invalidateRefreshToken).not.toHaveBeenCalled();
+      expect(ctx.status).toBe(204);
+    });
+
+    test('as the last factor of a required account it is refused before anything is spent', async () => {
+      const { assertPasswordAndFactor, removeTotp } = setup({
+        isTotpLastFactor: vi.fn(() => Promise.resolve(true)),
+      });
+      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+
+      await expect(mfaController.removeTotp(ctx)).rejects.toMatchObject({
+        details: { code: 'MFA_REQUIRED' },
+      });
+      expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(removeTotp).not.toHaveBeenCalled();
+    });
+
+    test('as the last factor it is a disable: other devices signed out, disabled recorded', async () => {
+      const { recordEvent, notify, invalidateRefreshToken } = setup({
+        isTotpLastFactor: vi.fn(() => Promise.resolve(true)),
+        isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+        removeTotp: vi.fn(() => Promise.resolve({ lastFactor: true })),
+      });
+      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+
+      await mfaController.removeTotp(ctx);
+
+      expect(invalidateRefreshToken).toHaveBeenCalledWith('7');
+      expect(recordEvent).toHaveBeenCalledWith('7', 'disabled', expect.any(Object));
+      expect(notify).toHaveBeenCalledWith('7', 'disabled');
+    });
+
+    test('a body without the code never reaches the service', async () => {
+      const { assertPasswordAndFactor, removeTotp } = setup();
+      const { ctx } = buildCtx({ password: 'Password123' });
+
+      await expect(mfaController.removeTotp(ctx)).rejects.toMatchObject({
+        name: 'ValidationError',
+      });
+      expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(removeTotp).not.toHaveBeenCalled();
+    });
   });
 
   test("disable invalidates the user's other devices, but not the one making this request", async () => {
@@ -1189,6 +1296,7 @@ describe('mfa controller', () => {
     const buildStrapiWithPasskeys = (overrides: Record<string, unknown> = {}) => {
       const passkeySettings = vi.fn(() => Promise.resolve({ enabled: true }));
       const hasActiveTotp = vi.fn(() => Promise.resolve(true));
+      const isEnrolled = vi.fn(() => Promise.resolve(true));
       const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
       const passkeyRegistrationOptions = vi.fn(() =>
         Promise.resolve({
@@ -1200,9 +1308,10 @@ describe('mfa controller', () => {
         Promise.resolve({ id: '4', name: 'Work laptop', createdAt: 'now', lastUsedAt: null })
       );
       const listPasskeys = vi.fn(() => Promise.resolve([]));
-      const countPasskeys = vi.fn(() => Promise.resolve(2));
-      const deletePasskey = vi.fn(() => Promise.resolve(true));
-      const clearPasskeys = vi.fn(() => Promise.resolve(2));
+      const countStoredPasskeys = vi.fn(() => Promise.resolve(2));
+      const deletePasskey = vi.fn(() => Promise.resolve({ deleted: true, lastFactor: false }));
+      const isPasskeyLastFactor = vi.fn(() => Promise.resolve(false));
+      const clearPasskeys = vi.fn(() => Promise.resolve({ count: 2, lastFactor: false }));
       const recordEvent = vi.fn(() => Promise.resolve());
       const notify = vi.fn(() => Promise.resolve());
       const findOne = vi.fn((id: string) =>
@@ -1213,12 +1322,14 @@ describe('mfa controller', () => {
         isEnabled: () => true,
         passkeySettings,
         hasActiveTotp,
+        isEnrolled,
         assertPasswordAndFactor,
         passkeyRegistrationOptions,
         registerPasskey,
         listPasskeys,
-        countPasskeys,
+        countStoredPasskeys,
         deletePasskey,
+        isPasskeyLastFactor,
         clearPasskeys,
         recordEvent,
         notify,
@@ -1239,7 +1350,7 @@ describe('mfa controller', () => {
         passkeyRegistrationOptions: mfa.passkeyRegistrationOptions,
         registerPasskey: mfa.registerPasskey,
         listPasskeys: mfa.listPasskeys,
-        countPasskeys: mfa.countPasskeys,
+        countStoredPasskeys: mfa.countStoredPasskeys,
         deletePasskey: mfa.deletePasskey,
         clearPasskeys: mfa.clearPasskeys,
         recordEvent: mfa.recordEvent,
@@ -1264,16 +1375,27 @@ describe('mfa controller', () => {
       expect(doubles.passkeyRegistrationOptions).not.toHaveBeenCalled();
     });
 
-    test("options refuses a caller with no authenticator app: a passkey is never a user's only factor", async () => {
+    test('options refuses a caller with no factor: a passkey is never the first one', async () => {
       const doubles = buildStrapiWithPasskeys({
-        hasActiveTotp: vi.fn(() => Promise.resolve(false)),
+        isEnrolled: vi.fn(() => Promise.resolve(false)),
       });
       const { ctx } = buildCtx({ password: 'pw', code: '123456' });
 
       await expect(mfaController.passkeyRegistrationOptions(ctx)).rejects.toThrow(
-        'Set up an authenticator app before adding a passkey.'
+        'Set up two-factor authentication before adding a passkey.'
       );
       expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+    });
+
+    test('options accepts an account whose only factor is a passkey', async () => {
+      const doubles = buildStrapiWithPasskeys({
+        hasActiveTotp: vi.fn(() => Promise.resolve(false)),
+      });
+      const { ctx } = buildCtx({ password: 'pw', code: 'ABCDE-FGHJK' });
+
+      await mfaController.passkeyRegistrationOptions(ctx);
+
+      expect(doubles.passkeyRegistrationOptions).toHaveBeenCalledWith('7');
     });
 
     test('options costs a password and a live factor, then returns the options object', async () => {
@@ -1370,7 +1492,7 @@ describe('mfa controller', () => {
 
     test("delete: a row that is not the caller's is a 404; their own is a 204 with no body", async () => {
       const missing = buildStrapiWithPasskeys({
-        deletePasskey: vi.fn(() => Promise.resolve(false)),
+        deletePasskey: vi.fn(() => Promise.resolve({ deleted: false, lastFactor: false })),
       });
       const first = buildCtx(removalBody('9'));
       await mfaController.deletePasskey(first.ctx);
@@ -1381,7 +1503,7 @@ describe('mfa controller', () => {
       // which allows no unspecified keys -- and the handler would ignore it anyway, since it
       // reads the owner from the session. Either way the row is never touched.
       const spoofed = buildStrapiWithPasskeys({
-        deletePasskey: vi.fn(() => Promise.resolve(false)),
+        deletePasskey: vi.fn(() => Promise.resolve({ deleted: false, lastFactor: false })),
       });
       const injected = buildCtx({ ...removalBody('9'), userId: '8' });
       await expect(mfaController.deletePasskey(injected.ctx)).rejects.toThrow(/userId/);
@@ -1397,8 +1519,7 @@ describe('mfa controller', () => {
 
     /**
      * Registering a credential costs a password and a live code. Removing one has to cost the
-     * same, or a session alone can strip the holder's hardware keys one request at a time --
-     * never a lockout, since TOTP survives, but a denial of the factor they may be relying on.
+     * same, or a session alone can strip the holder's hardware keys one request at a time.
      */
     test('delete: a wrong credential is refused before the row is touched', async () => {
       const refused = buildStrapiWithPasskeys({
@@ -1423,13 +1544,49 @@ describe('mfa controller', () => {
       expect(doubles.deletePasskey).not.toHaveBeenCalled();
     });
 
+    test('delete: removing the last factor of a required account is refused before anything is spent', async () => {
+      const doubles = buildStrapiWithPasskeys({
+        isPasskeyLastFactor: vi.fn(() => Promise.resolve(true)),
+        isMfaRequiredFor: vi.fn(() => Promise.resolve(true)),
+      });
+      (globalThis as any).strapi.sessionManager = () => ({});
+      const { ctx } = buildCtx(removalBody('9'));
+
+      await expect(mfaController.deletePasskey(ctx)).rejects.toMatchObject({
+        details: { code: 'MFA_REQUIRED' },
+      });
+      expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(doubles.deletePasskey).not.toHaveBeenCalled();
+    });
+
+    test('delete: removing the last factor is a disable, other devices signed out', async () => {
+      const invalidateRefreshToken = vi.fn(() => Promise.resolve());
+      const doubles = buildStrapiWithPasskeys({
+        isPasskeyLastFactor: vi.fn(() => Promise.resolve(true)),
+        isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+        deletePasskey: vi.fn(() => Promise.resolve({ deleted: true, lastFactor: true })),
+      });
+      (globalThis as any).strapi.sessionManager = () => ({
+        listSessions: vi.fn(() => Promise.resolve([])),
+        invalidateRefreshToken,
+      });
+      const { ctx } = buildCtx(removalBody('9'));
+
+      await mfaController.deletePasskey(ctx);
+
+      expect(ctx.status).toBe(204);
+      expect(invalidateRefreshToken).toHaveBeenCalledWith('7');
+      expect(doubles.recordEvent).toHaveBeenCalledWith('7', 'disabled', expect.anything());
+      expect(doubles.notify).toHaveBeenCalledWith('7', 'disabled');
+    });
+
     test('the administrator count: 404 for an unknown user, a bare number for a known one', async () => {
       const doubles = buildStrapiWithPasskeys();
 
       const unknown = buildCtx({}, {}, {}, { params: { id: '404' } });
       await mfaController.listUserPasskeys(unknown.ctx);
       expect(unknown.notFound).toHaveBeenCalled();
-      expect(doubles.countPasskeys).not.toHaveBeenCalled();
+      expect(doubles.countStoredPasskeys).not.toHaveBeenCalled();
 
       const known = buildCtx({}, {}, {}, { params: { id: '12' } });
       await mfaController.listUserPasskeys(known.ctx);

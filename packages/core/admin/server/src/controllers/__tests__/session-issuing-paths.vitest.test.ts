@@ -100,8 +100,9 @@ const buildResetStrapi = ({
           createChallenge,
           enforce: vi.fn(() => Promise.resolve({ outcome: 'none' })),
           trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
-          countPasskeys: vi.fn(() => Promise.resolve(1)),
-          passkeysConfigured: vi.fn(() => true),
+          challengeFactors: vi.fn(() =>
+            Promise.resolve({ totp: true, passkey: true, recoveryCode: true })
+          ),
           // A reset revokes every trusted browser alongside the sessions.
           revokeAllTrustedDevices: vi.fn(() => Promise.resolve(0)),
         },
@@ -186,7 +187,9 @@ const buildPath = (
             Promise.resolve({ token: 'path-challenge-token', expiresIn: 300 })
           ),
           enforce: vi.fn(() => Promise.resolve({ outcome: 'none' })),
-          countPasskeys: vi.fn(() => Promise.resolve(0)),
+          challengeFactors: vi.fn(() =>
+            Promise.resolve({ totp: true, passkey: false, recoveryCode: true })
+          ),
           revokeAllTrustedDevices: vi.fn(() => Promise.resolve(0)),
           ...mfaOverrides,
         },
@@ -304,7 +307,7 @@ describe('session issuing paths', () => {
         challengeToken: 'reset-challenge-token',
         expiresIn: 300,
         trustedDeviceDays: 30,
-        passkeyAvailable: true,
+        factors: { totp: true, passkey: true, recoveryCode: true },
       },
     });
 

@@ -34,9 +34,21 @@ export interface MfaChallengeResponse {
     expiresIn: number;
     /** Null when the organisation does not offer trust. Never absent. */
     trustedDeviceDays: number | null;
-    /** Not a new disclosure: the challenge already reveals the account is enrolled. Never absent. */
-    passkeyAvailable: boolean;
+    /**
+     * Which ways through this challenge the account has. Not a new disclosure: the challenge
+     * already reveals the account is enrolled. Never absent. `passkey` needs a stored passkey, the
+     * policy on and a deployment that can run a ceremony; `totp` can be false for an account whose
+     * only factor is a passkey, which then signs in with a passkey or a recovery code.
+     */
+    factors: MfaChallengeFactors;
   };
+}
+
+/** @experimental Behind the `unstableAdminMfa` future flag. */
+export interface MfaChallengeFactors {
+  totp: boolean;
+  passkey: boolean;
+  recoveryCode: boolean;
 }
 
 /**

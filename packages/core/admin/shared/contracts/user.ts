@@ -72,6 +72,8 @@ export interface AdminUserMfaState {
    * exemptions applied. Tells a required account that has not started its grace period yet from
    * one that is not required at all. */
   mfaRequired?: boolean;
+  /** The account's active factors. Sent with the rest of the state to `admin::users.update`. */
+  mfaFactors?: { totp: boolean; passkeys: number };
 }
 
 /**

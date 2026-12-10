@@ -72,14 +72,16 @@ describe('two-factor service with the future flag off', () => {
     // The users list and the CLI
     await expect(service.requiredForUsers([user])).resolves.toEqual([false]);
     await expect(service.summariseUsers([1, 2])).resolves.toEqual([
-      { enabledAt: null, graceUntil: null, lockedAt: null },
-      { enabledAt: null, graceUntil: null, lockedAt: null },
+      { enabledAt: null, graceUntil: null, lockedAt: null, factors: { totp: false, passkeys: 0 } },
+      { enabledAt: null, graceUntil: null, lockedAt: null, factors: { totp: false, passkeys: 0 } },
     ]);
     await expect(service.summariseUser(1)).resolves.toEqual({
       enabledAt: null,
       graceUntil: null,
       lockedAt: null,
+      factors: { totp: false, passkeys: 0 },
     });
+    await expect(service.usableFactorUserIds([1])).resolves.toEqual(new Set());
 
     // The `admin::user` lifecycles, should anything call them with the flag off
     await expect(service.purgeUser('1')).resolves.toBeUndefined();

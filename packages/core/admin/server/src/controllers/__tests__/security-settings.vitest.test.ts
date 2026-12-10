@@ -38,17 +38,23 @@ describe('security-settings controller', () => {
     expect(ctx.body).toEqual({ data: { ...settings, mfaExemptRoles: ['9'] } });
   });
 
-  test('passkeysImpact returns how many passkeys turning passkeys off would delete', async () => {
+  test('passkeysImpact returns the stored passkeys and the accounts left with no usable factor', async () => {
     setStrapi({
       admin: {
-        services: { mfa: { isEnabled: () => true, countAllPasskeys: vi.fn(async () => 4) } },
+        services: {
+          mfa: {
+            isEnabled: () => true,
+            countAllPasskeys: vi.fn(async () => 4),
+            countPasskeyOnlyUsers: vi.fn(async () => 1),
+          },
+        },
       },
     });
     const { ctx } = buildCtx();
 
     await controller.passkeysImpact(ctx);
 
-    expect(ctx.body).toEqual({ data: { count: 4 } });
+    expect(ctx.body).toEqual({ data: { count: 4, passkeyOnlyUsers: 1 } });
   });
 
   test('update validates the body and forwards it with the acting user', async () => {

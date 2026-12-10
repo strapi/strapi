@@ -25,6 +25,7 @@ export const actionTypes = {
   'admin.mfa.reset': "Reset a user's two-factor authentication",
   'admin.mfa.challenge.failed': 'Failed two-factor code',
   'admin.mfa.authenticator.replaced': 'Replace authenticator app',
+  'admin.mfa.authenticator.removed': 'Remove authenticator app',
   'admin.mfa.locked': 'Lock account for missing two-factor setup',
   'admin.mfa.unlocked': 'Unlock account',
   'admin.mfa.device.trusted': 'Trust a device',

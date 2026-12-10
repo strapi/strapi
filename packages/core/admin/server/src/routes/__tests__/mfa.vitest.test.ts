@@ -89,6 +89,7 @@ describe('mfa routes (rate limiting)', () => {
     ['POST', '/mfa/enrol/verify'],
     ['POST', '/mfa/recovery-codes'],
     ['POST', '/mfa/disable'],
+    ['POST', '/mfa/totp/remove'],
     ['POST', '/mfa/passkeys/options'],
     ['POST', '/mfa/passkeys/remove'],
     // The acting administrator re-authenticates on these (`assertActorReauth`).

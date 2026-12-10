@@ -70,6 +70,8 @@ export default [
   credentialGuarded('POST', '/mfa/recovery-codes', 'mfa.regenerateRecoveryCodes'),
   authenticated('POST', '/mfa/recovery-codes/ack', 'mfa.acknowledgeRecoveryCodes'),
   credentialGuarded('POST', '/mfa/disable', 'mfa.disable'),
+  // The authenticator app only; the passkeys stay
+  credentialGuarded('POST', '/mfa/totp/remove', 'mfa.removeTotp'),
   authenticated('GET', '/mfa/notices', 'mfa.notices'),
   authenticated('GET', '/mfa/events', 'mfa.recentEvents'),
   authenticated('POST', '/mfa/notices/seen', 'mfa.markNoticesSeen'),
