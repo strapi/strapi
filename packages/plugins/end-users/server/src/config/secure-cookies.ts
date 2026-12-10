@@ -2,6 +2,7 @@ import type { Core } from '@strapi/types';
 
 import { PLUGIN_ID } from '../constants';
 import { resolveServerOrigin } from '../engine/better-auth/server-origin';
+import { isDevelopment } from './environment';
 
 /** `localhost`, a name under it, `127.x.x.x` or `[::1]`: an address that never leaves the machine. */
 const isLoopbackHost = (hostname: string) =>
@@ -30,8 +31,7 @@ export const secureCookieOptions = (
   strapi: Core.Strapi,
   envVars: Record<string, string | undefined> = process.env
 ): { useSecureCookies?: true } => {
-  // Strapi treats an unset NODE_ENV as development
-  if ((envVars.NODE_ENV || 'development') === 'development') {
+  if (isDevelopment(envVars)) {
     return {};
   }
 

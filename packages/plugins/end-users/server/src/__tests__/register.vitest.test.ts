@@ -651,6 +651,19 @@ describe('the development secret', () => {
     expect(appendFile).not.toHaveBeenCalled();
   });
 
+  it('treats an unset or empty NODE_ENV as development, as the validator does', () => {
+    for (const env of [undefined, '']) {
+      vi.stubEnv('NODE_ENV', env);
+      vi.stubEnv('END_USERS_SECRET', '');
+
+      const { strapi, set } = withoutSecret();
+
+      register({ strapi });
+
+      expect(set, String(env)).toHaveBeenCalledWith(SECRET_KEY, expect.any(String));
+    }
+  });
+
   it('makes no secret outside development', () => {
     for (const env of ['production', 'test']) {
       vi.stubEnv('NODE_ENV', env);

@@ -2,6 +2,7 @@ import { MIN_SECRET_LENGTH } from '../constants';
 import { isDefineAuthResult } from '../engine/better-auth/define-auth';
 import { DUPLICATES_MODES, MAX_FIELD_LENGTH, MAX_REGISTRATION_FIELDS } from '../migration/config';
 import { parseDuration } from './duration';
+import { isDevelopment } from './environment';
 import {
   hasBackslash,
   matchesHostPrefix,
@@ -386,12 +387,13 @@ export const validateConfig = (
     invalid('secret', 'a string', secret);
   }
 
-  // Strapi treats an unset NODE_ENV as development. Only development generates a missing secret
-  // (see `register.ts`): anywhere else Better Auth would fall back to its public default secret, so
-  // a missing secret, or one that is published, refuses the start.
+  // Only development generates a missing secret (see `register.ts`, which reads development the
+  // same way): anywhere else Better Auth would fall back to its public default secret, so a missing
+  // secret, or one that is published, refuses the start.
   const environment = envVars.NODE_ENV || 'development';
+  const development = isDevelopment(envVars);
 
-  if (environment !== 'development' && !secret) {
+  if (!development && !secret) {
     throw new Error(
       `Invalid end-users configuration: \`secret\` is required when NODE_ENV is "${environment}" ` +
         '(only development generates one). It signs the sessions, so set the END_USERS_SECRET ' +
@@ -399,7 +401,7 @@ export const validateConfig = (
     );
   }
 
-  if (environment !== 'development' && isPublicSecret(secret)) {
+  if (!development && isPublicSecret(secret)) {
     throw new Error(
       'Invalid end-users configuration: `secret` is a published placeholder, so anyone could sign ' +
         'sessions and tokens with it. Set END_USERS_SECRET to a long random string (for example: ' +
@@ -407,7 +409,7 @@ export const validateConfig = (
     );
   }
 
-  if (environment !== 'development' && (secret as string).length < MIN_SECRET_LENGTH) {
+  if (!development && (secret as string).length < MIN_SECRET_LENGTH) {
     throw new Error(
       `Invalid end-users configuration: \`secret\` is ${(secret as string).length} characters ` +
         `long, and NODE_ENV "${environment}" needs at least ${MIN_SECRET_LENGTH}. It signs the ` +

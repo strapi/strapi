@@ -9,6 +9,7 @@ import {
   assertProfileUser,
 } from './boot-checks';
 import { readCompatConfig } from './compat/config';
+import { isDevelopment } from './config/environment';
 import { registerCompatGraphql } from './compat/graphql/compat-schema';
 import { applyGraphqlTypeNames } from './compat/graphql/names';
 import { PERMISSION_UID, PLUGIN_ID, ROLE_UID, USER_UID } from './constants';
@@ -73,7 +74,7 @@ const SECRET_ENV = 'END_USERS_SECRET';
  * Runs before the engine is built, which reads the secret.
  */
 const ensureDevelopmentSecret = (strapi: Core.Strapi) => {
-  if (process.env.NODE_ENV !== 'development') {
+  if (!isDevelopment()) {
     return;
   }
 
