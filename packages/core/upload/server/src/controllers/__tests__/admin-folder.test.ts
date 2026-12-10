@@ -135,9 +135,7 @@ describe('Admin Folder Controller - plugin steps', () => {
     folderService.exists.mockResolvedValue(true);
     folderService.create.mockImplementation(async (data) => ({ id: 9, ...data }));
     folderService.update.mockImplementation(async (id, data) => ({ id, ...data }));
-    // Core's save as plugins see it: the plugin steps of the form wrap it
     save.mockImplementation((saveEntity) => saveEntity());
-    // A plugin that sets the folder name
     internalPrepare.mockResolvedValue({ data: { name: 'from-plugin', parent: null }, save });
 
     global.strapi = {

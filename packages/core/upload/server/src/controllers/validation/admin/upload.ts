@@ -44,7 +44,6 @@ const validateUploadBody = (data = {}, isMulti = false) => {
   return validateYupSchema(schema, { strict: false })(data);
 };
 
-// Not saved: plugins read it from the request, for example to give the copy the original's settings
 const uploadFileSchema = yup.object({
   fileInfo: fileInfoSchema.shape({
     copyOf: yup
@@ -67,7 +66,6 @@ const uploadFileSchema = yup.object({
   }),
 });
 
-/** For a new file from `POST /upload/files`, which can say which file it copies */
 const validateUploadFileBody = (data = {}) =>
   validateYupSchema(uploadFileSchema, { strict: false })(data);
 

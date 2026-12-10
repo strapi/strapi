@@ -122,10 +122,7 @@ export type UploadFileInfo = Pick<
   File,
   'name' | 'alternativeText' | 'caption' | 'focalPoint' | 'folder'
 > & {
-  /**
-   * `POST /upload/files` only: the id of the file this new file copies, such as "Save as copy".
-   * Core checks that the file exists and does not save it; plugins read it from the request.
-   */
+  /** `POST /upload/files` only: the copied file. Not saved; plugins read it from the request */
   copyOf?: Data.ID | null;
 };
 

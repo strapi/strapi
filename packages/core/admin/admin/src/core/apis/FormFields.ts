@@ -29,10 +29,7 @@ interface FormFieldsProps {
   entityId?: Data.ID;
   /** The core fields the plugin replaces, which it now shows and sets */
   replacedFields: Partial<Record<ReplaceableField, ReplacedField>>;
-  /**
-   * `upload-folder` only: the folder the folder is in, or will be in once created. `null` for
-   * the Media Library root
-   */
+  /** `upload-folder` only: the parent folder, `null` for Home */
   parentFolderId?: Data.ID | null;
 }
 

@@ -21,7 +21,6 @@ interface PluginFormFieldsProps {
 interface FieldsProps extends PluginFormFieldsProps {
   values: PluginValues | undefined;
   errors: unknown;
-  // Sets one plugin's value only, so plugins changing their values in the same render keep both
   setValue: (pluginId: string, value: unknown) => void;
   replacedFields: FormFieldsProps['replacedFields'];
   parentFolderId?: FormFieldsProps['parentFolderId'];
@@ -167,9 +166,7 @@ const FormikPluginFormFields = (props: PluginFormFieldsProps) => {
 
 interface ControlledPluginFormFieldsProps {
   form: FormFieldsForm;
-  /** The plugins' values by plugin id, sent to the server as `plugins` */
   values: PluginValues | undefined;
-  /** The server errors under `plugins`, by plugin id */
   errors?: Record<string, unknown>;
   /** Called with one plugin's new value. Keep the other plugins' values */
   onChange: (pluginId: string, value: unknown) => void;
@@ -179,10 +176,6 @@ interface ControlledPluginFormFieldsProps {
   parentFolderId?: Data.ID | null;
 }
 
-/**
- * The fields plugins add to a core form that keeps its own state instead of using the admin
- * `Form`. Renders nothing when no plugin adds fields to `form`.
- */
 const ControlledPluginFormFields = ({
   values,
   errors,

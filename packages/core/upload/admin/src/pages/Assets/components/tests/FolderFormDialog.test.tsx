@@ -392,7 +392,6 @@ describe('FolderFormDialog', () => {
   });
 
   describe('plugin fields', () => {
-    /** Sets `{ space }` when clicked, and shows what core passes it */
     const SpaceField = ({ value, error, onChange, entityId, parentFolderId }: FormFieldsProps) => (
       <>
         <button type="button" onClick={() => onChange({ space: 'france' })}>
@@ -411,7 +410,6 @@ describe('FolderFormDialog', () => {
       return <p>Tag field</p>;
     };
 
-    // The registry as the admin builds it, for the folder form only
     const renderWithFields = (ui: React.ReactElement, fields: FormFieldsArgs[]) =>
       render(ui, {
         providerOptions: {

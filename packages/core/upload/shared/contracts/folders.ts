@@ -103,7 +103,6 @@ export declare namespace GetFolders {
 export declare namespace CreateFolders {
   export interface Request {
     body: Pick<Folder, 'name' | 'parent'> & {
-      /** Values of the plugins that add fields to the folder form, by plugin id */
       plugins?: Record<string, unknown>;
     };
   }
@@ -124,7 +123,6 @@ export declare namespace UpdateFolder {
     body: {
       name: string;
       parent: number | null;
-      /** Values of the plugins that add fields to the folder form, by plugin id */
       plugins?: Record<string, unknown>;
     };
   }

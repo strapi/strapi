@@ -35,7 +35,6 @@ interface ApiError {
   details?: { errors?: Array<{ path?: unknown; message?: unknown }> };
 }
 
-/** The server's errors on plugin values, at `plugins.<pluginId>`, by plugin id */
 const getPluginErrors = (error: ApiError): Record<string, unknown> | undefined => {
   const pluginErrors: Record<string, unknown> = {};
 
@@ -70,7 +69,6 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
   // Undefined until a plugin sets a value: without plugins, the body stays `{ name, parent }`
   const [pluginValues, setPluginValues] = useState<PluginValues | undefined>();
   const [pluginErrors, setPluginErrors] = useState<Record<string, unknown> | undefined>();
-  // A refusal from a plugin without a field: shown on the name, cleared by any change
   const [pluginErrorOnName, setPluginErrorOnName] = useState<string | undefined>();
   const inputRef = useRef<HTMLInputElement>(null);
   const pluginFields = useStrapiApp('FolderFormDialog', (state) =>

@@ -9,10 +9,6 @@ import type { Core, Data } from '@strapi/types';
 const FOLDER_UID = 'plugin::upload.folder';
 const FILE_UID = 'plugin::upload.file';
 
-/**
- * Plugins send their own values with the Media Library folder form, under `plugins.<pluginId>`,
- * through `admin::form-extensions`. "Save as copy" sends the copied file as `fileInfo.copyOf`.
- */
 describe('Upload folder form extensions and copies (api)', () => {
   let strapi: Core.Strapi;
   let rq: Awaited<ReturnType<typeof createAuthRequest>>;
@@ -113,7 +109,6 @@ describe('Upload folder form extensions and copies (api)', () => {
     const copyOfRequests = jest.fn();
 
     beforeAll(() => {
-      // How a plugin reads the copied file: from the request, before the new file is saved
       strapi.db.lifecycles.subscribe({
         models: [FILE_UID],
         beforeCreate() {
@@ -154,7 +149,6 @@ describe('Upload folder form extensions and copies (api)', () => {
       expect(res.status).toBe(201);
       expect(res.body).toMatchObject({ name: `${prefix}_copy.jpg`, caption: 'A caption' });
       expect(res.body).not.toHaveProperty('copyOf');
-      // The plugin sees the value as sent, once core has checked it
       expect(copyOfRequests).toHaveBeenCalledWith(fileInfo.copyOf);
     });
 
@@ -289,7 +283,6 @@ describe('Upload folder form extensions and copies (api)', () => {
       validated.mockReset();
     });
 
-    // Every route the plugin steps run on, with the folder each one saves
     const routes = [
       {
         route: 'create',
