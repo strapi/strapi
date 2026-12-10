@@ -35,22 +35,32 @@ interface ApiError {
   details?: { errors?: Array<{ path?: unknown; message?: unknown }> };
 }
 
-const getPluginErrors = (error: ApiError): Record<string, unknown> | undefined => {
-  const pluginErrors: Record<string, unknown> = {};
+// A plugin can refuse a save without a field in the dialog: its message then shows on the name
+const splitPluginErrors = (error: ApiError, hasField: (pluginId: string) => boolean) => {
+  const onFields: Record<string, unknown> = {};
+  let onName: string | undefined;
+  let found = false;
 
   for (const { path, message } of error?.details?.errors ?? []) {
     if (Array.isArray(path) && path[0] === 'plugins' && typeof path[1] === 'string') {
       const [, pluginId, ...fieldPath] = path.map(String);
+      found = true;
 
-      if (fieldPath.length === 0) {
-        pluginErrors[pluginId] = message;
+      if (!hasField(pluginId)) {
+        onName ??= typeof message === 'string' ? message : error.message;
+      } else if (fieldPath.length === 0) {
+        onFields[pluginId] = message;
       } else {
-        set(pluginErrors, [pluginId, ...fieldPath], message);
+        set(onFields, [pluginId, ...fieldPath], message);
       }
     }
   }
 
-  return Object.keys(pluginErrors).length > 0 ? pluginErrors : undefined;
+  if (!found) {
+    return undefined;
+  }
+
+  return { onFields: Object.keys(onFields).length > 0 ? onFields : undefined, onName };
 };
 
 const StyledModalContent = styled(Modal.Content)`
@@ -170,18 +180,13 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
       onClose();
     } catch (err) {
       const apiError = err as ApiError;
-      const errorsOfPlugins = getPluginErrors(apiError);
-      // A plugin can refuse a save without a field in the dialog: its message then shows on the name
-      const allShown =
-        errorsOfPlugins !== undefined &&
-        Object.keys(errorsOfPlugins).every((pluginId) =>
-          pluginFields.some((field) => field.pluginId === pluginId)
-        );
+      const errorsOfPlugins = splitPluginErrors(apiError, (pluginId) =>
+        pluginFields.some((field) => field.pluginId === pluginId)
+      );
 
-      if (errorsOfPlugins && allShown) {
-        setPluginErrors(errorsOfPlugins);
-      } else if (errorsOfPlugins && apiError?.message) {
-        setPluginErrorOnName(apiError.message);
+      if (errorsOfPlugins) {
+        setPluginErrors(errorsOfPlugins.onFields);
+        setPluginErrorOnName(errorsOfPlugins.onName);
       } else if (apiError?.message) {
         setFieldError(apiError.message);
       } else {

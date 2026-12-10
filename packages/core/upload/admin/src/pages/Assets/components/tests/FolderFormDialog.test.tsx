@@ -535,6 +535,29 @@ describe('FolderFormDialog', () => {
       expect(await screen.findByText('A space is required')).toBeInTheDocument();
     });
 
+    it('shows each error where it belongs when a plugin with a field and one without both refuse', async () => {
+      mockUnwrap.mockRejectedValue({
+        name: 'ValidationError',
+        message: 'This space is not allowed',
+        details: {
+          errors: [
+            { path: ['plugins', 'spaces'], message: 'This space is not allowed' },
+            { path: ['plugins', 'other'], message: 'A tag is required' },
+          ],
+        },
+      });
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+
+      expect(
+        await screen.findByText('Space error: "This space is not allowed"')
+      ).toBeInTheDocument();
+      expect(screen.getByText('A tag is required')).toBeInTheDocument();
+      expect(screen.queryByText('This space is not allowed')).not.toBeInTheDocument();
+    });
+
     it.each([
       ['clears the error of a plugin without a field', ['plugins', 'other'], false],
       ['keeps an error of core', undefined, true],
