@@ -35,6 +35,16 @@ describe('commands', () => {
       createCLI([]);
       expect(consoleMock.error).not.toHaveBeenCalled();
     });
+
+    it.each(['plugin:init', 'plugin:verify', 'plugin:watch', 'plugin:watch:link', 'plugin:build'])(
+      'does not register the removed %s command',
+      async (name) => {
+        const cli = await createCLI([]);
+        const names = cli.commands.map((subCommand) => subCommand.name());
+
+        expect(names).not.toContain(name);
+      }
+    );
   });
 
   describe('install-deps CLI flags', () => {
