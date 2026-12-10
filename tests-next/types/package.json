@@ -9,7 +9,8 @@
     "test:registries": "node --test registries/consumer.test.cjs",
     "test:strict-off": "node --test strict-off-parity/run.test.cjs && node strict-off-parity/run.cjs",
     "test:strict-off:any": "node --test strict-off-parity/any.test.cjs && node strict-off-parity/any.cjs",
-    "test:strict-off:surface": "node --test strict-off-parity/surface.test.cjs && node strict-off-parity/surface.cjs"
+    "test:strict-off:surface": "node --test strict-off-parity/surface.test.cjs && node strict-off-parity/surface.cjs",
+    "test:strict-off:typegen": "node strict-off-parity/typegen.cjs"
   },
   "devDependencies": {
     "@strapi/admin": "workspace:*",

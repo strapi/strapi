@@ -221,6 +221,10 @@ jobs:
       - name: Strict-off surface parity with the merge base
         if: matrix.node == 22
         run: yarn test:types:strict-off:surface
+      # The merge base's and the head's type generators write the same files for fixed schemas
+      - name: Strict-off type generation parity with the merge base
+        if: matrix.node == 22
+        run: yarn test:types:strict-off:typegen
       # nx ignores examples (.nxignore), so the affected targets above never run this one
       - name: Strict types example application
         run: yarn test:types:example
