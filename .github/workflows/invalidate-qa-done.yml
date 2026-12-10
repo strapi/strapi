@@ -32,9 +32,9 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout base branch
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: .github/actions
 

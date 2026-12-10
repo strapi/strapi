@@ -33,15 +33,89 @@ function sameBranch(pr, run) {
 
 /** The time the label was last added to the PR, or undefined. */
 function lastLabeledAt(events, label) {
-  return events
-    .filter((event) => event.event === 'labeled' && event.label?.name === label)
-    .map((event) => event.created_at)
-    .pop();
+  return events.findLast((event) => event.event === 'labeled' && event.label?.name === label)
+    ?.created_at;
 }
 
 /** Tells whether a comment of the bot contains the marker. */
 function hasBotComment(comments, marker) {
   return comments.some((comment) => comment.user?.login === BOT && comment.body?.includes(marker));
+}
+
+/**
+ * Checks the run against what the caller handles.
+ * Returns the event from the run name, or a reason to skip it.
+ */
+function checkRun(run, { allowedActions, wantedLabel }) {
+  if (run.event !== 'pull_request' || run.conclusion !== 'success') {
+    return { skip: `run ${run.id} is a ${run.event} run with conclusion ${run.conclusion}` };
+  }
+  // A fork PR runs its own copy of pr-event.yml, so it can write anything in the run name: check
+  // the PR before using it.
+  const event = parseRunName(run.display_title);
+  if (!event) return { skip: `the name of run ${run.id} does not describe an event` };
+  if (!Number.isSafeInteger(event.number) || event.number <= 0) {
+    return { skip: 'the event has no valid PR number' };
+  }
+  if (!allowedActions.includes(event.action)) {
+    return { skip: `this workflow does not handle "${event.action}"` };
+  }
+  if (event.action === 'labeled' && event.label !== wantedLabel) {
+    return { skip: `this workflow does not handle the label "${event.label}"` };
+  }
+  return { event };
+}
+
+/** Fetches the PR, or returns null when it does not exist. */
+async function fetchPr(github, owner, repo, number) {
+  try {
+    const { data } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+    return data;
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Returns a reason to skip the event of the PR, or null when the PR fits the event. */
+function checkPr(pr, run, event, wantedLabel, core) {
+  // The run name comes from the run of one branch. It may only act on the PR of that branch.
+  if (!sameBranch(pr, run)) {
+    core.warning(
+      `Run ${run.id} (${run.head_repository?.full_name}:${run.head_branch}) recorded PR #${pr.number}, which comes from another branch`
+    );
+    return 'the event names a PR of another branch';
+  }
+  if (pr.state !== 'open') return `PR #${pr.number} is ${pr.state}`;
+  if (event.action === 'labeled' && !pr.labels.some((label) => label.name === wantedLabel)) {
+    return `PR #${pr.number} no longer has the label "${wantedLabel}"`;
+  }
+  return null;
+}
+
+/**
+ * Returns the time the label was last added when the bot already handled it since then, or null.
+ * A fork can name any of its runs `labeled/<label>`, and a run that waited for approval can finish
+ * after a catch-up handled its event. So the caller acts only once per time the label is added.
+ */
+async function handledAt(github, owner, repo, prNumber, label, marker) {
+  const events = await github.paginate(github.rest.issues.listEvents, {
+    owner,
+    repo,
+    issue_number: prNumber,
+    per_page: 100,
+  });
+  const labeledAt = lastLabeledAt(events, label);
+  if (!labeledAt) return null;
+  // `since` filters on the time a comment was last updated, so an updated comment counts.
+  const comments = await github.paginate(github.rest.issues.listComments, {
+    owner,
+    repo,
+    issue_number: prNumber,
+    since: labeledAt,
+    per_page: 100,
+  });
+  return hasBotComment(comments, marker) ? labeledAt : null;
 }
 
 /**
@@ -51,7 +125,7 @@ function hasBotComment(comments, marker) {
  * @param {{ github: any, context: any, core: any }} args The arguments of actions/github-script.
  * @param {{ allowedActions: string[], wantedLabel: string, marker: string }} options
  */
-async function readPrEvent({ github, context, core }, { allowedActions, wantedLabel, marker }) {
+async function readPrEvent({ github, context, core }, options) {
   const skip = (reason) => {
     core.notice(`Skipped: ${reason}`);
     return null;
@@ -61,75 +135,23 @@ async function readPrEvent({ github, context, core }, { allowedActions, wantedLa
   if (context.eventName !== 'workflow_run' || !run) {
     throw new Error(`Expected a workflow_run event, got ${context.eventName}`);
   }
-  if (run.event !== 'pull_request' || run.conclusion !== 'success') {
-    return skip(`run ${run.id} is a ${run.event} run with conclusion ${run.conclusion}`);
-  }
-
-  // A fork PR runs its own copy of pr-event.yml, so it can write anything in the run name: check
-  // the PR before using it.
-  const event = parseRunName(run.display_title);
-  if (!event) {
-    return skip(`the name of run ${run.id} does not describe an event`);
-  }
-  if (!Number.isSafeInteger(event.number) || event.number <= 0) {
-    return skip('the event has no valid PR number');
-  }
-  if (!allowedActions.includes(event.action)) {
-    return skip(`this workflow does not handle "${event.action}"`);
-  }
-  if (event.action === 'labeled' && event.label !== wantedLabel) {
-    return skip(`this workflow does not handle the label "${event.label}"`);
-  }
+  const { event, skip: runReason } = checkRun(run, options);
+  if (runReason) return skip(runReason);
 
   const { owner, repo } = context.repo;
-  let pr;
-  try {
-    ({ data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: event.number }));
-  } catch (error) {
-    if (error.status === 404) return skip(`PR #${event.number} does not exist`);
-    throw error;
-  }
+  const { wantedLabel, marker } = options;
+  const pr = await fetchPr(github, owner, repo, event.number);
+  if (!pr) return skip(`PR #${event.number} does not exist`);
 
-  // The run name comes from the run of one branch. It may only act on the PR of that branch.
-  if (!sameBranch(pr, run)) {
-    core.warning(
-      `Run ${run.id} (${run.head_repository?.full_name}:${run.head_branch}) recorded PR #${pr.number}, which comes from another branch`
-    );
-    return skip('the event names a PR of another branch');
-  }
-  if (pr.state !== 'open') {
-    return skip(`PR #${pr.number} is ${pr.state}`);
-  }
+  const prReason = checkPr(pr, run, event, wantedLabel, core);
+  if (prReason) return skip(prReason);
 
-  const labels = pr.labels.map((label) => label.name);
-  if (event.action === 'labeled' && !labels.includes(wantedLabel)) {
-    return skip(`PR #${pr.number} no longer has the label "${wantedLabel}"`);
-  }
-
-  // A fork can name any of its runs `labeled/<label>`, and a run that waited for approval can
-  // finish after a catch-up handled its event. Act only once per time the label is added.
   if (event.action === 'labeled' && marker) {
-    const events = await github.paginate(github.rest.issues.listEvents, {
-      owner,
-      repo,
-      issue_number: pr.number,
-      per_page: 100,
-    });
-    const labeledAt = lastLabeledAt(events, wantedLabel);
+    const labeledAt = await handledAt(github, owner, repo, pr.number, wantedLabel, marker);
     if (labeledAt) {
-      // `since` filters on the time a comment was last updated, so an updated comment counts.
-      const comments = await github.paginate(github.rest.issues.listComments, {
-        owner,
-        repo,
-        issue_number: pr.number,
-        since: labeledAt,
-        per_page: 100,
-      });
-      if (hasBotComment(comments, marker)) {
-        return skip(
-          `PR #${pr.number} was already handled after "${wantedLabel}" was added at ${labeledAt}`
-        );
-      }
+      return skip(
+        `PR #${pr.number} was already handled after "${wantedLabel}" was added at ${labeledAt}`
+      );
     }
   }
 
@@ -139,7 +161,7 @@ async function readPrEvent({ github, context, core }, { allowedActions, wantedLa
     baseRef: pr.base.ref,
     authorLogin: pr.user.login,
     authorAssociation: pr.author_association,
-    labels,
+    labels: pr.labels.map((label) => label.name),
   };
 }
 

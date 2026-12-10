@@ -13,11 +13,16 @@ const BOT = 'github-actions[bot]';
 /** Text that every triage comment of the bot contains. */
 const MARKER = 'community triage board';
 
-const SYNCED_RE = /\s*<!-- community-triage-synced: [^>]* -->/g;
+const SYNCED_PREFIX = '<!-- community-triage-synced:';
 
-/** Sets the hidden sync time of a comment body, so that every edit changes the body. */
+/**
+ * Sets the hidden sync time at the end of a comment body, so that every edit changes the body.
+ * The sync time is always the last part of the body, so everything from its prefix on is replaced.
+ */
 function withSyncedAt(body, time) {
-  return `${body.replace(SYNCED_RE, '')}\n\n<!-- community-triage-synced: ${time} -->`;
+  const index = body.indexOf(SYNCED_PREFIX);
+  const text = (index === -1 ? body : body.slice(0, index)).trimEnd();
+  return `${text}\n\n${SYNCED_PREFIX} ${time} -->`;
 }
 
 /**
@@ -37,9 +42,9 @@ async function markSynced({ github, context, core }, prNumber, now = new Date())
     issue_number: prNumber,
     per_page: 100,
   });
-  const existing = comments
-    .filter((comment) => comment.user?.login === BOT && comment.body?.includes(MARKER))
-    .pop();
+  const existing = comments.findLast(
+    (comment) => comment.user?.login === BOT && comment.body?.includes(MARKER)
+  );
 
   if (existing) {
     await github.rest.issues.updateComment({

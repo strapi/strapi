@@ -6,6 +6,7 @@ import {
   CATCH_UP_WINDOW_MS,
   WAITING_ON_AUTHOR_COMMENT,
   missedWaitingOnAuthor,
+  processLifecycle,
 } from './community-pr-lifecycle.ts';
 
 const NOW = Date.UTC(2026, 11, 9, 12);
@@ -90,5 +91,143 @@ describe('missedWaitingOnAuthor', () => {
       await missedWaitingOnAuthor(fakeGithub(comments), 'strapi', 'strapi', 1, labeledAt, NOW),
       true
     );
+  });
+});
+
+describe('processLifecycle', () => {
+  const DAY = 24 * HOUR;
+
+  interface FakePR {
+    number: number;
+    labels: string[];
+    labeledAt: Record<string, number>;
+    comments?: Comment[];
+  }
+
+  /** Runs processLifecycle over fake PRs and records the calls that change them. */
+  const run = async (prs: FakePR[], env: Record<string, string> = {}) => {
+    const calls: string[] = [];
+    const infos: string[] = [];
+    const byNumber = new Map(prs.map((pr) => [pr.number, pr]));
+    const github = {
+      rest: {
+        pulls: {
+          list: async () => [],
+          update: async ({ pull_number }: any) => calls.push(`close #${pull_number}`),
+        },
+        issues: {
+          listEvents: async ({ issue_number }: any) => ({
+            data: Object.entries(byNumber.get(issue_number)!.labeledAt).map(([name, time]) => ({
+              event: 'labeled',
+              label: { name },
+              created_at: new Date(time).toISOString(),
+            })),
+          }),
+          listComments: async () => [],
+          createComment: async ({ issue_number, body }: any) =>
+            calls.push(
+              `comment #${issue_number}: ${body.includes(WAITING_ON_AUTHOR_COMMENT) ? 'waiting' : 'other'}`
+            ),
+          addLabels: async ({ issue_number, labels }: any) =>
+            calls.push(`label #${issue_number}: ${labels.join()}`),
+          removeLabel: async ({ issue_number, name }: any) =>
+            calls.push(`unlabel #${issue_number}: ${name}`),
+        },
+      },
+      paginate: async (fn: unknown, params: any) => {
+        if (fn === github.rest.pulls.list) {
+          return prs.map((pr) => ({
+            number: pr.number,
+            user: { login: 'someone' },
+            labels: pr.labels.map((name) => ({ name })),
+          }));
+        }
+        return (byNumber.get(params.issue_number)!.comments ?? []).filter(
+          (comment) => comment.updated_at >= params.since
+        );
+      },
+    };
+    const core = { info: (m: string) => infos.push(m), warning: () => {} };
+    const context = { repo: { owner: 'strapi', repo: 'strapi' } };
+
+    const saved = { ...process.env };
+    Object.assign(
+      process.env,
+      { WAITING_ON_AUTHOR_DAYS: '14', STALE_DAYS: '30', DRY_RUN: 'false' },
+      env
+    );
+    delete process.env.LINEAR_API_KEY;
+    try {
+      await processLifecycle({ github, context, core } as any);
+    } finally {
+      process.env = saved;
+    }
+    return { calls, summary: infos.at(-1) };
+  };
+
+  const now = Date.now();
+
+  it('closes a PR that has been stale long enough', async () => {
+    const { calls, summary } = await run([
+      { number: 1, labels: ['community', 'stale'], labeledAt: { stale: now - 31 * DAY } },
+    ]);
+    assert.deepEqual(calls, ['comment #1: other', 'close #1']);
+    assert.match(summary!, /0 promoted to stale, 1 closed, 0/);
+  });
+
+  it('leaves a PR that has been stale for a short time', async () => {
+    const { calls } = await run([
+      {
+        number: 1,
+        labels: ['community', 'stale', 'waiting on author'],
+        labeledAt: { stale: now - DAY, 'waiting on author': now - 20 * DAY },
+      },
+    ]);
+    assert.deepEqual(calls, []);
+  });
+
+  it('marks a PR that has been waiting on its author long enough as stale', async () => {
+    const { calls, summary } = await run([
+      {
+        number: 2,
+        labels: ['community', 'waiting on author'],
+        labeledAt: { 'waiting on author': now - 15 * DAY },
+      },
+    ]);
+    assert.deepEqual(calls, [
+      'unlabel #2: waiting on author',
+      'label #2: stale',
+      'comment #2: other',
+    ]);
+    assert.match(summary!, /1 promoted to stale, 0 closed, 0/);
+  });
+
+  it('catches up on a missed "waiting on author" event', async () => {
+    const { calls, summary } = await run([
+      {
+        number: 3,
+        labels: ['community', 'waiting on author'],
+        labeledAt: { 'waiting on author': now - 3 * HOUR },
+      },
+    ]);
+    assert.deepEqual(calls, ['comment #3: waiting']);
+    assert.match(summary!, /1 "waiting on author" caught up/);
+  });
+
+  it('changes nothing in a dry run, but counts what it would change', async () => {
+    const { calls, summary } = await run(
+      [
+        { number: 1, labels: ['community', 'stale'], labeledAt: { stale: now - 31 * DAY } },
+        {
+          number: 2,
+          labels: ['community', 'waiting on author'],
+          labeledAt: { 'waiting on author': now - 15 * DAY },
+        },
+        { number: 4, labels: ['other'], labeledAt: {} },
+      ],
+      { DRY_RUN: 'true' }
+    );
+    assert.deepEqual(calls, []);
+    assert.match(summary!, /1 promoted to stale, 1 closed, 0 .* \(dry run\)/);
   });
 });

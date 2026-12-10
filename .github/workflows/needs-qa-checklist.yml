@@ -33,10 +33,9 @@ jobs:
     steps:
       - name: Checkout base branch
         if: github.event_name == 'workflow_run'
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # SECURITY: always checkout the base branch, never the PR head.
-          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: .github/actions
 
@@ -125,10 +124,9 @@ jobs:
 
     steps:
       - name: Checkout base branch
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # SECURITY: always checkout the base branch, never the PR head.
-          ref: ${{ github.event.repository.default_branch }}
           # The checklist reads the PR through `gh`, so the latest commit is enough. Full history
           # fetches every branch and tag, which has taken up to 7.6 of the job's 10 minutes.
           fetch-depth: 1
