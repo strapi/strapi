@@ -8,7 +8,8 @@ uid satisfies 'api::article.article';
 const missingUID: UID.ContentType = 'api::missing.missing';
 missingUID satisfies unknown;
 
-const explicit = app.plugin('i18n').service<{ application: true }>('locales');
+// A type argument applies to names without a registered contract (`lookup-type-argument.ts`).
+const explicit = app.plugin('i18n').service<{ application: true }>('unregistered');
 explicit satisfies { application: true };
 const explicitConfig = app.config.get<number>('server.port');
 explicitConfig satisfies number;

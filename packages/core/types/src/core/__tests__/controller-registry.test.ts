@@ -80,13 +80,17 @@ exactlyUnknown(strapi.plugin(dynamicPlugin).controller('items')) satisfies true;
 exactlyUnknown(strapi.plugin('controller-lab').controller(dynamicController)) satisfies true;
 exactlyUnknown(strapi.plugin('controller-lab').controller(patternController)) satisfies true;
 
-// Explicitly typed lookups use the type argument.
-strapi.plugin('controller-lab').controller<LabController>('items').list satisfies ControllerHandler;
+// Explicitly typed lookups use the type argument, for names without a registered contract.
+strapi.plugin('controller-lab').controller<LabController>('unregistered')
+  .list satisfies ControllerHandler;
 strapi.plugin('unregistered').controller<LabController>('items').list satisfies ControllerHandler;
 strapi.controller<LabController>('plugin::unregistered.items').list satisfies ControllerHandler;
 strapi.controller<LabController>('api::unregistered.items').create satisfies ControllerHandler;
-// The explicit generic wins over a registered contract.
+// A type argument cannot replace a registered contract: the result names the UID.
+// @ts-expect-error `plugin::controller-lab.items` has a registered contract: remove the type argument.
 strapi.controller<LabController>('plugin::controller-lab.items').create satisfies ControllerHandler;
+// @ts-expect-error The plugin lookup refuses it too.
+strapi.plugin('controller-lab').controller<LabController>('items').list satisfies ControllerHandler;
 // @ts-expect-error The explicit contract is not widened by the permissive controller index signature.
 strapi.controller<LabController>('plugin::unregistered.items').missing satisfies unknown;
 const legacyPlugin: Plugin = strapi.plugin('controller-lab');

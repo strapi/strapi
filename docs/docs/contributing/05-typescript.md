@@ -105,13 +105,35 @@ const service = strapi.service<MyService>('plugin::my-plugin.my-service');
 const sameService = strapi.plugin('my-plugin').service<MyService>('my-service');
 ```
 
-A type argument also overrides a registered contract. Use it when a plugin calls a service in a way
-its contract does not describe. For example, the Content-Type Builder's `schema.updateSchema`
-contract takes the payload after its controller's validation, which defaults `options` and
-`pluginOptions` to `{}`. A plugin that calls the service directly can omit them, and passes its own
-type: `strapi.plugin('content-type-builder').service<MySchemaService>('schema')`. With the defaults
-filled in, the contract accepts a direct call, including a created content type, whose uid no schema
-registers yet.
+A type argument is only for names without a registered contract. With strict types, a type
+argument on a registered name cannot replace its contract: the lookup returns
+`Core.TypeArgumentOnRegisteredName<name>`, and its first use fails with the message
+`<name> has a registered contract: remove the type argument`. This applies to the `service`,
+`controller`, `policy` and `middleware` lookups of `strapi`, `strapi.plugin(name)` and
+`strapi.api(name)`. TypeScript does not infer the name of a call that has a type argument, so the
+error is on the first use of the result, not on the call:
+
+```ts
+// Error on `.find`: `plugin::i18n.locales` has a registered contract: remove the type argument.
+strapi.plugin('i18n').service<MyLocales>('locales').find();
+// Without the type argument, the registered contract applies.
+strapi.plugin('i18n').service('locales').find();
+```
+
+A type argument that depends on a type parameter, as a `getService` helper forwards one, keeps the
+lookup's own signature. `any` is a type argument too. Without strict types, the lookups are
+develop's: the root lookups refuse a type argument, and the plugin lookups return it.
+
+Every bundled plugin with server services or controllers publishes their contracts: Admin, Content
+Manager, Content Releases, Content-Type Builder, Email, Review Workflows, Upload, Documentation,
+GraphQL, i18n and Sentry. Users-permissions publishes only its config and its `rateLimit`
+middleware while it is JavaScript, so its services and controllers keep the type argument.
+
+When a call does not match a registered contract, fix the call or the contract. For example, the
+Content-Type Builder's `schema.updateSchema` contract takes the payload after its controller's
+validation, which defaults `options` and `pluginOptions` to `{}`: a plugin that calls the service
+directly fills them in. With the defaults filled in, the contract accepts a direct call, including
+a created content type, whose uid no schema registers yet.
 
 The packages of this monorepo declare their contracts by hand (`*Contract` types), and lookups use
 these declared contracts first. A plugin author publishes contracts the same way: read
@@ -450,7 +472,9 @@ contracts, strict lookups). Package sources must therefore compile in both modes
 - Root lookups (`strapi.service()`, `strapi.controller()`, `strapi.middleware()`,
   `strapi.policy()`) take a type argument only in strict mode. Cast the result to the contract
   instead, with a comment that says why: `strapi.service(uid) as MyService` (read [Casts](#casts)).
-  Plugin-scoped lookups (`strapi.plugin(name).service<T>()`) are generic in both modes.
+  Plugin-scoped lookups (`strapi.plugin(name).service<T>()`) are generic in both modes, but strict
+  mode refuses a type argument on a registered name. Cast those results too:
+  `strapi.plugin('content-manager').service('populate-builder') as PopulateBuilderService`.
 - Packages whose `registries.ts` imports `@strapi/strapi/strict-types` (plugins) exclude it from
   `tsconfig.build.json`, since it turns strict mode on.
 - `yarn test:ts` keeps checking the sources in strict mode, and the strict-off parity helper
@@ -1186,8 +1210,8 @@ declare global {
   package that adds a name registers it, in the same `declare global` block as its other contracts.
   Applications and plugins register the names they add.
 - With strict types, `strapi.get(name)` resolves a registered name to its value, and any other name,
-  or a name known only at runtime, to `unknown`. An explicit type argument wins, as with
-  `strapi.service<T>(uid)`: `strapi.get<MyValue>('plugin-x.thing')`. It is never inferred from the
+  or a name known only at runtime, to `unknown`. An explicit type argument wins, also over a
+  registered name: `strapi.get<MyValue>('plugin-x.thing')`. It is never inferred from the
   expected type, so `const x: Foo = strapi.get('plugin-x.thing')` fails instead of compiling as an
   unchecked cast.
 - `strapi.add(name, resolver)` lists registered names for completion and checks the resolver of a
@@ -1554,8 +1578,8 @@ types.
   when a published declaration augments either.
 - A package program has no license scope, so it sees `Contract | undefined` and checks the lookup
   result. Code that runs only under the license states it locally: review workflows'
-  `getService` returns `NonNullable<Core.ServiceFor<…>>`, and admin EE code passes
-  `EnterpriseServices` as an explicit type argument.
+  `getService` returns `NonNullable<Core.ServiceFor<…>>`, and admin EE code casts lookups to
+  `EnterpriseServices`.
 - A new feature joins the inventory, `Strapi.Registries.LicenseFeatures` in
   `packages/core/types/src/index.ts`, with the options its readers expect. The inventory lives in
   `@strapi/types` because one package checks the feature of another, e.g. admin's EE metrics read

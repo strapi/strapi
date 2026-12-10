@@ -114,6 +114,10 @@ export async function bundledServices() {
   const locales = await strapi.plugin('i18n').service('locales').find();
   locales satisfies unknown[];
   (await strapi.plugin('i18n').service('locales').getDefaultLocale()) satisfies string | null;
+  // A type argument cannot replace a registered contract: remove it.
+  const replaced = strapi.plugin('i18n').service<{ find(): string }>('locales');
+  // @ts-expect-error `plugin::i18n.locales` has a registered contract: remove the type argument.
+  replaced.find();
 
   strapi.plugin('content-manager').service('document-manager') satisfies object;
   // @ts-expect-error A typo in a bundled service name is not a registered service.

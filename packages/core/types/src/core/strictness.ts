@@ -50,3 +50,41 @@ type AcceptsUndefined<TConfig> = null extends string
   : [undefined] extends [TConfig]
     ? true
     : false;
+
+/**
+ * The result of a strict lookup that receives an explicit type argument for `TName`, a name with a
+ * registered contract. Its only member is the message: reading another member, or assigning it to
+ * the type argument, fails with a message that names `TName`.
+ */
+export type TypeArgumentOnRegisteredName<TName extends string> = TName extends unknown
+  ? { readonly [TMessage in `${TName} has a registered contract: remove the type argument`]: never }
+  : never;
+
+/**
+ * One call signature per registered name, which a lookup lists before its own: with an explicit
+ * type argument, a registered name resolves to {@link TypeArgumentOnRegisteredName}, so the type
+ * argument cannot replace the registered contract. TypeScript does not infer an argument when a
+ * type argument is given, so each signature fixes its name. `TPrefix` completes a relative name,
+ * e.g. `plugin::i18n.` for `locales`. No name gives no signature.
+ *
+ * Without a type argument, `T` keeps its default, `never`, and the name parameter is `never`, so
+ * the lookup's own signature applies. A generic type argument, as a helper that forwards a name
+ * passes, defers the parameter, so that signature applies too.
+ */
+export type RegisteredNameSignatures<TName extends string, TPrefix extends string = ''> = [
+  TName,
+] extends [never]
+  ? unknown
+  : UnionToIntersection<
+      TName extends unknown
+        ? <T = never>(
+            name: [T] extends [never] ? never : TName
+          ) => TypeArgumentOnRegisteredName<`${TPrefix}${TName}`>
+        : never
+    >;
+
+type UnionToIntersection<TUnion> = (
+  TUnion extends unknown ? (value: TUnion) => void : never
+) extends (value: infer TIntersection) => void
+  ? TIntersection
+  : never;

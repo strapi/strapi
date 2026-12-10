@@ -1241,6 +1241,7 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
   test(`${resolution}: strict fixtures compile with noPropertyAccessFromIndexSignature`, () => {
     for (const names of [
       ['settings.d.ts', 'i18n-adoption.ts'],
+      ['settings.d.ts', 'lookup-type-argument.ts'],
       ['settings.d.ts', 'content-manager-adoption.ts'],
       ['settings.d.ts', 'registry-helpers.ts'],
       ['settings.d.ts', 'graphql-adoption.ts'],

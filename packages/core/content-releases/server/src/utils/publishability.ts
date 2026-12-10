@@ -417,9 +417,10 @@ const createPublishedVersionLookup = ({ strapi }: { strapi: Core.Strapi }) => {
 // Checks drafts, looking up the populate and the workflow once per content type and reading
 // each draft once (an entry in several planned releases has one action in each)
 const createDraftPublishabilityCheck = ({ strapi }: { strapi: Core.Strapi }) => {
+  // Plugin lookups are untyped without strict types: bind the result to the owner's contract.
   const populateBuilderService = strapi
     .plugin('content-manager')
-    .service<ContentManagerServices.PopulateBuilderService>('populate-builder');
+    .service('populate-builder') as ContentManagerServices.PopulateBuilderService;
   // Same strict relations rule as the document service's publish
   const strictRelations = strapi.config.get('api.documents.strictRelations', undefined) === true;
   const lookupsByContentType = new Map<

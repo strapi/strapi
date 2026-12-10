@@ -14,15 +14,25 @@ import type {
   ContainerLookupName,
   ContainerResolver,
 } from './container';
-import type { ControllerLookup, ControllerLookupName, ControllerMap } from './controller';
-import type { MiddlewareLookup, MiddlewareLookupName, MiddlewareMap } from './middleware';
+import type {
+  ControllerLookup,
+  ControllerLookupName,
+  ControllerMap,
+  RegisteredControllerUID,
+} from './controller';
+import type {
+  MiddlewareLookup,
+  MiddlewareLookupName,
+  MiddlewareMap,
+  RegisteredMiddlewareName,
+} from './middleware';
 import type { HookLookup, HookLookupName, HookMap } from './hook';
 import type { ApiMap, RegisteredApiName } from './module';
 import type { PluginMap, RegisteredPluginName } from './plugin';
-import type { PolicyLookup, PolicyLookupName, PolicyMap } from './policy';
-import type { ServiceLookup, ServiceLookupName, ServiceMap } from './service';
+import type { PolicyLookup, PolicyLookupName, PolicyMap, RegisteredPolicyName } from './policy';
+import type { RegisteredServiceUID, ServiceLookup, ServiceLookupName, ServiceMap } from './service';
 import type { SuggestedString } from '../utils/string';
-import type { IsStrict } from './strictness';
+import type { IsStrict, RegisteredNameSignatures } from './strictness';
 
 /**
  * Root lookups without strict mode: develop's signatures, verbatim, so mocks such as
@@ -42,35 +52,51 @@ type LegacyLookups = {
 /** Root lookups with strict mode: registered names resolve to their contracts. */
 type StrictLookups = {
   /**
-   * Resolves the registered contract of `uid`. An explicit type argument (`service<MyService>(uid)`)
-   * wins over the registries, including for unregistered names.
+   * Resolves the registered contract of `uid`, `unknown` for a UID without one. Pass a type
+   * argument (`service<MyService>(uid)`) only for a UID without a registered contract: on a
+   * registered UID, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is
+   * used.
    */
-  service<T = unknown, TUID extends ServiceLookupName = ServiceLookupName>(
-    uid: TUID
-  ): ServiceLookup<TUID, NoInfer<T>>;
+  service: RegisteredNameSignatures<RegisteredServiceUID> & {
+    <T = unknown, TUID extends ServiceLookupName = ServiceLookupName>(
+      uid: TUID
+    ): ServiceLookup<TUID, NoInfer<T>>;
+  };
   /**
-   * Resolves the registered contract of `uid`. An explicit type argument (`controller<MyController>(uid)`)
-   * wins over the registries, including for unregistered names.
+   * Resolves the registered contract of `uid`, `unknown` for a UID without one. Pass a type
+   * argument (`controller<MyController>(uid)`) only for a UID without a registered contract: on a
+   * registered UID, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is
+   * used.
    */
-  controller<T = unknown, TUID extends ControllerLookupName = ControllerLookupName>(
-    uid: TUID
-  ): ControllerLookup<TUID, NoInfer<T>>;
+  controller: RegisteredNameSignatures<RegisteredControllerUID> & {
+    <T = unknown, TUID extends ControllerLookupName = ControllerLookupName>(
+      uid: TUID
+    ): ControllerLookup<TUID, NoInfer<T>>;
+  };
   /**
-   * Resolves the registered policy of the full name `name`, which receives its config contract.
-   * An explicit type argument (`policy<MyPolicy>(name)`) wins over the registries, including for
-   * unregistered names. Registered names are listed for completion.
+   * Resolves the registered policy of the full name `name`, which receives its config contract,
+   * `unknown` for a name without one. Pass a type argument (`policy<MyPolicy>(name)`) only for a
+   * name without a registered contract: on a registered name, the result is
+   * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are listed
+   * for completion.
    */
-  policy<T = unknown, TName extends PolicyLookupName = PolicyLookupName>(
-    name: TName
-  ): PolicyLookup<TName, NoInfer<T>>;
+  policy: RegisteredNameSignatures<RegisteredPolicyName> & {
+    <T = unknown, TName extends PolicyLookupName = PolicyLookupName>(
+      name: TName
+    ): PolicyLookup<TName, NoInfer<T>>;
+  };
   /**
    * Resolves the registered middleware of the full name `name`, a factory that receives its config
-   * contract. An explicit type argument (`middleware<MyFactory>(name)`) wins over the registries,
-   * including for unregistered names. Registered names are listed for completion.
+   * contract, `unknown` for a name without one. Pass a type argument
+   * (`middleware<MyFactory>(name)`) only for a name without a registered contract: on a registered
+   * name, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is used.
+   * Registered names are listed for completion.
    */
-  middleware<T = unknown, TName extends MiddlewareLookupName = MiddlewareLookupName>(
-    name: TName
-  ): MiddlewareLookup<TName, NoInfer<T>>;
+  middleware: RegisteredNameSignatures<RegisteredMiddlewareName> & {
+    <T = unknown, TName extends MiddlewareLookupName = MiddlewareLookupName>(
+      name: TName
+    ): MiddlewareLookup<TName, NoInfer<T>>;
+  };
   /** Plugins with registered contracts are listed for completion. */
   plugin<TName extends SuggestedString<RegisteredPluginName>>(name: TName): Core.PluginOf<TName>;
   /** APIs with registered contracts are listed for completion. */

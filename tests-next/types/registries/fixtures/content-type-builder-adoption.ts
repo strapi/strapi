@@ -106,13 +106,16 @@ schema.updateSchema({ components: [], contentTypes: [tagCreate] });
 type PluginSchemaService = {
   updateSchema(schema: { components: []; contentTypes: PluginContentType[] }): Promise<void>;
 };
+// A type argument cannot replace the registered contract: fill in the defaults instead.
 app
   .plugin('content-type-builder')
   .service<PluginSchemaService>('schema')
-  .updateSchema({ components: [], contentTypes: [tagCreate] }) satisfies Promise<void>;
+  // @ts-expect-error `plugin::content-type-builder.schema` has a registered contract: remove the type argument.
+  .updateSchema({ components: [], contentTypes: [tagCreate] });
 app
   .service<PluginSchemaService>('plugin::content-type-builder.schema')
-  .updateSchema({ components: [], contentTypes: [tagCreate] }) satisfies Promise<void>;
+  // @ts-expect-error The root lookup refuses it too.
+  .updateSchema({ components: [], contentTypes: [tagCreate] });
 app.eventHub.on('component.delete', ({ component }) => {
   // The payload reads the builder's component map, so it may be `undefined`.
   if (component === undefined) {

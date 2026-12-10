@@ -20,7 +20,12 @@ import type {
   ConfigPathSuggestion,
 } from './strapi';
 import type { SuggestedString } from '../utils/string';
-import type { IsDynamicName, IsStrict, RegisteredRecord } from './strictness';
+import type {
+  IsDynamicName,
+  IsStrict,
+  RegisteredNameSignatures,
+  RegisteredRecord,
+} from './strictness';
 
 /**
  * Names of the registry entries under a module namespace, e.g. `locales` for `plugin::i18n.locales`
@@ -114,6 +119,18 @@ type IsClosedModule<TNamespace extends string> = [TNamespace] extends [`api::${s
 type ModuleLookupDefault<TNamespace extends string, TLegacy> =
   IsClosedModule<TNamespace> extends true ? unknown : TLegacy;
 
+/**
+ * The signatures that refuse a type argument for the registered names of a closed module (see
+ * {@link RegisteredNameSignatures}). Other modules keep the type argument for every name.
+ */
+type ModuleRegisteredNameSignatures<TUID, TNamespace extends string> =
+  IsClosedModule<TNamespace> extends true
+    ? RegisteredNameSignatures<
+        Extract<ModuleEntryNames<TUID, TNamespace>, string>,
+        `${TNamespace}.`
+      >
+    : unknown;
+
 /** A name accepted by a module lookup. Registered names of the module are listed for completion. */
 type ModuleLookupName<TUID, TNamespace extends string> = SuggestedString<
   ModuleEntryNames<TUID, TNamespace>
@@ -197,76 +214,96 @@ type LegacyModuleLookups = {
   service<T extends Service>(name: string): T;
 };
 
-/** Module lookups with strict mode: registered names of API modules resolve to their contracts. */
+/**
+ * Module lookups with strict mode: registered names of API modules resolve to their contracts, and
+ * refuse a type argument. Other modules return the type argument, or the legacy type without one.
+ */
 type StrictModuleLookups<TNamespace extends string> = {
   /**
-   * Resolves the registered contract of the controller `name` in an API module. An explicit type
-   * argument (`controller<MyController>(name)`) wins over the registries. Registered controller names
-   * of the module are listed for completion.
+   * Resolves the registered contract of the controller `name` in an API module, `unknown` for a
+   * name without one. Pass a type argument (`controller<MyController>(name)`) only for a name
+   * without a registered contract: on a registered name, the result is
+   * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Other modules return the
+   * type argument, or the legacy `Controller`. Registered controller names of the module are listed
+   * for completion.
    */
-  controller<
-    T extends ModuleLookupDefault<TNamespace, Controller> = ModuleLookupDefault<
-      TNamespace,
-      Controller
-    >,
-    TName extends ModuleLookupName<RegisteredControllerUID, TNamespace> = ModuleLookupName<
-      RegisteredControllerUID,
-      TNamespace
-    >,
-  >(
-    name: TName
-  ): ModuleControllerLookup<TNamespace, TName, T>;
+  controller: ModuleRegisteredNameSignatures<RegisteredControllerUID, TNamespace> & {
+    <
+      T extends ModuleLookupDefault<TNamespace, Controller> = ModuleLookupDefault<
+        TNamespace,
+        Controller
+      >,
+      TName extends ModuleLookupName<RegisteredControllerUID, TNamespace> = ModuleLookupName<
+        RegisteredControllerUID,
+        TNamespace
+      >,
+    >(
+      name: TName
+    ): ModuleControllerLookup<TNamespace, TName, T>;
+  };
   /**
-   * Resolves the registered contract of the service `name` in an API module. An explicit type
-   * argument (`service<MyService>(name)`) wins over the registries. Registered service names of the
-   * module are listed for completion.
+   * Resolves the registered contract of the service `name` in an API module, `unknown` for a name
+   * without one. Pass a type argument (`service<MyService>(name)`) only for a name without a
+   * registered contract: on a registered name, the result is `Core.TypeArgumentOnRegisteredName`,
+   * which fails where it is used. Other modules return the type argument, or the legacy `Service`.
+   * Registered service names of the module are listed for completion.
    */
-  service<
-    T extends ModuleLookupDefault<TNamespace, Service> = ModuleLookupDefault<TNamespace, Service>,
-    TName extends ModuleLookupName<RegisteredServiceUID, TNamespace> = ModuleLookupName<
-      RegisteredServiceUID,
-      TNamespace
-    >,
-  >(
-    name: TName
-  ): ModuleServiceLookup<TNamespace, TName, T>;
+  service: ModuleRegisteredNameSignatures<RegisteredServiceUID, TNamespace> & {
+    <
+      T extends ModuleLookupDefault<TNamespace, Service> = ModuleLookupDefault<TNamespace, Service>,
+      TName extends ModuleLookupName<RegisteredServiceUID, TNamespace> = ModuleLookupName<
+        RegisteredServiceUID,
+        TNamespace
+      >,
+    >(
+      name: TName
+    ): ModuleServiceLookup<TNamespace, TName, T>;
+  };
   /**
    * Resolves the registered policy of the relative name `name`, i.e. `<namespace>.<name>` as at
-   * runtime, which receives its config contract, in an API module. An explicit type argument
-   * (`policy<MyPolicy>(name)`) wins over the registries. Otherwise, returns the legacy `Policy`.
-   * Registered policy names of the module are listed for completion.
+   * runtime, which receives its config contract, in an API module, `unknown` for a name without
+   * one. Pass a type argument (`policy<MyPolicy>(name)`) only for a name without a registered
+   * contract: on a registered name, the result is `Core.TypeArgumentOnRegisteredName`, which fails
+   * where it is used. Other modules return the type argument, or the legacy `Policy`. Registered
+   * policy names of the module are listed for completion.
    */
-  policy<
-    // Any policy, whatever its config, for legacy lookups, as in `strapi.policy`.
-    T extends ModuleLookupDefault<TNamespace, Policy<never>> = ModuleLookupDefault<
-      TNamespace,
-      Policy
-    >,
-    TName extends ModuleLookupName<RegisteredPolicyName, TNamespace> = ModuleLookupName<
-      RegisteredPolicyName,
-      TNamespace
-    >,
-  >(
-    name: TName
-  ): ModulePolicyLookup<TNamespace, TName, T>;
+  policy: ModuleRegisteredNameSignatures<RegisteredPolicyName, TNamespace> & {
+    <
+      // Any policy, whatever its config, for legacy lookups, as in `strapi.policy`.
+      T extends ModuleLookupDefault<TNamespace, Policy<never>> = ModuleLookupDefault<
+        TNamespace,
+        Policy
+      >,
+      TName extends ModuleLookupName<RegisteredPolicyName, TNamespace> = ModuleLookupName<
+        RegisteredPolicyName,
+        TNamespace
+      >,
+    >(
+      name: TName
+    ): ModulePolicyLookup<TNamespace, TName, T>;
+  };
   /**
    * Resolves the registered middleware of the relative name `name`, i.e. `<namespace>.<name>` as at
-   * runtime, a factory that receives its config contract, in an API module. An explicit type
-   * argument (`middleware<MyFactory>(name)`) wins over the registries. Otherwise, returns the legacy
+   * runtime, a factory that receives its config contract, in an API module, `unknown` for a name
+   * without one. Pass a type argument (`middleware<MyFactory>(name)`) only for a name without a
+   * registered contract: on a registered name, the result is `Core.TypeArgumentOnRegisteredName`,
+   * which fails where it is used. Other modules return the type argument, or the legacy
    * `Middleware`. Registered middleware names of the module are listed for completion.
    */
-  middleware<
-    T extends ModuleLookupDefault<TNamespace, Middleware> = ModuleLookupDefault<
-      TNamespace,
-      Middleware
-    >,
-    TName extends ModuleLookupName<RegisteredMiddlewareName, TNamespace> = ModuleLookupName<
-      RegisteredMiddlewareName,
-      TNamespace
-    >,
-  >(
-    name: TName
-  ): ModuleMiddlewareLookup<TNamespace, TName, T>;
+  middleware: ModuleRegisteredNameSignatures<RegisteredMiddlewareName, TNamespace> & {
+    <
+      T extends ModuleLookupDefault<TNamespace, Middleware> = ModuleLookupDefault<
+        TNamespace,
+        Middleware
+      >,
+      TName extends ModuleLookupName<RegisteredMiddlewareName, TNamespace> = ModuleLookupName<
+        RegisteredMiddlewareName,
+        TNamespace
+      >,
+    >(
+      name: TName
+    ): ModuleMiddlewareLookup<TNamespace, TName, T>;
+  };
 };
 
 type ModuleLookups<TNamespace extends string> = IsStrict extends false

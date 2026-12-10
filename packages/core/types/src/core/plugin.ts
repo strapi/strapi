@@ -18,7 +18,7 @@ import type {
   ConfigPathSuggestion,
 } from './strapi';
 import type { SuggestedString } from '../utils/string';
-import type { IsStrict, RegisteredRecord } from './strictness';
+import type { IsStrict, RegisteredNameSignatures, RegisteredRecord } from './strictness';
 
 /** Names of the plugin's entries in a registry keyed by full UID (`plugin::<plugin>.<name>`). */
 type PluginEntryNames<TUID, TPlugin extends string> = string extends TPlugin
@@ -128,16 +128,20 @@ type LegacyPluginConfigPath<TName extends string> = [PluginConfigNamespace<TName
  */
 type StrictPluginPolicyGetter<TName extends string> = {
   /**
-   * Resolves the registered policy of the relative name `name`, i.e. `plugin::<plugin>.<name>` as at
-   * runtime, which receives its config contract. An explicit type argument (`policy<MyPolicy>(name)`)
-   * wins over the registries. Registered names are listed for completion.
+   * Resolves the registered policy of the relative name `name`, i.e. `plugin::<plugin>.<name>` as
+   * at runtime, which receives its config contract, `unknown` for a name without one. Pass a type
+   * argument (`policy<MyPolicy>(name)`) only for a name without a registered contract: on a
+   * registered name, the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is
+   * used. Registered names are listed for completion.
    */
-  policy<
-    T = unknown,
-    TPolicyName extends SuggestedString<PolicyNames<TName>> = SuggestedString<PolicyNames<TName>>,
-  >(
-    name: TPolicyName
-  ): PluginPolicyLookup<TName, TPolicyName, NoInfer<T>>;
+  policy: RegisteredNameSignatures<PolicyNames<TName>, `plugin::${TName}.`> & {
+    <
+      T = unknown,
+      TPolicyName extends SuggestedString<PolicyNames<TName>> = SuggestedString<PolicyNames<TName>>,
+    >(
+      name: TPolicyName
+    ): PluginPolicyLookup<TName, TPolicyName, NoInfer<T>>;
+  };
 };
 
 /**
@@ -146,19 +150,22 @@ type StrictPluginPolicyGetter<TName extends string> = {
  */
 type StrictPluginMiddlewareGetter<TName extends string> = {
   /**
-   * Resolves the registered middleware of the relative name `name`, i.e. `plugin::<plugin>.<name>` as
-   * at runtime, a factory that receives its config contract. An explicit type argument
-   * (`middleware<MyFactory>(name)`) wins over the registries. Registered names are listed for
-   * completion.
+   * Resolves the registered middleware of the relative name `name`, i.e. `plugin::<plugin>.<name>`
+   * as at runtime, a factory that receives its config contract, `unknown` for a name without one.
+   * Pass a type argument (`middleware<MyFactory>(name)`) only for a name without a registered
+   * contract: on a registered name, the result is `Core.TypeArgumentOnRegisteredName`, which fails
+   * where it is used. Registered names are listed for completion.
    */
-  middleware<
-    T = unknown,
-    TMiddlewareName extends SuggestedString<MiddlewareNames<TName>> = SuggestedString<
-      MiddlewareNames<TName>
-    >,
-  >(
-    name: TMiddlewareName
-  ): PluginMiddlewareLookup<TName, TMiddlewareName, NoInfer<T>>;
+  middleware: RegisteredNameSignatures<MiddlewareNames<TName>, `plugin::${TName}.`> & {
+    <
+      T = unknown,
+      TMiddlewareName extends SuggestedString<MiddlewareNames<TName>> = SuggestedString<
+        MiddlewareNames<TName>
+      >,
+    >(
+      name: TMiddlewareName
+    ): PluginMiddlewareLookup<TName, TMiddlewareName, NoInfer<T>>;
+  };
 };
 
 type StrictPluginConfigGetter<TName extends string> = {
@@ -219,22 +226,40 @@ type PluginMembers<TName extends string> = IsStrict extends false
        * `routesOf` (`@strapi/utils`).
        */
       routes: PluginRoutes;
-      service<
-        T = unknown,
-        TServiceName extends SuggestedString<ServiceNames<TName>> = SuggestedString<
-          ServiceNames<TName>
-        >,
-      >(
-        name: TServiceName
-      ): PluginServiceLookup<TName, TServiceName, NoInfer<T>>;
-      controller<
-        T = unknown,
-        TControllerName extends SuggestedString<ControllerNames<TName>> = SuggestedString<
-          ControllerNames<TName>
-        >,
-      >(
-        name: TControllerName
-      ): PluginControllerLookup<TName, TControllerName, NoInfer<T>>;
+      /**
+       * Resolves the registered contract of the service `name`, i.e. `plugin::<plugin>.<name>`,
+       * `unknown` for a name without one. Pass a type argument (`service<MyService>(name)`) only
+       * for a name without a registered contract: on a registered name, the result is
+       * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are
+       * listed for completion.
+       */
+      service: RegisteredNameSignatures<ServiceNames<TName>, `plugin::${TName}.`> & {
+        <
+          T = unknown,
+          TServiceName extends SuggestedString<ServiceNames<TName>> = SuggestedString<
+            ServiceNames<TName>
+          >,
+        >(
+          name: TServiceName
+        ): PluginServiceLookup<TName, TServiceName, NoInfer<T>>;
+      };
+      /**
+       * Resolves the registered contract of the controller `name`, i.e. `plugin::<plugin>.<name>`,
+       * `unknown` for a name without one. Pass a type argument (`controller<MyController>(name)`)
+       * only for a name without a registered contract: on a registered name, the result is
+       * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are
+       * listed for completion.
+       */
+      controller: RegisteredNameSignatures<ControllerNames<TName>, `plugin::${TName}.`> & {
+        <
+          T = unknown,
+          TControllerName extends SuggestedString<ControllerNames<TName>> = SuggestedString<
+            ControllerNames<TName>
+          >,
+        >(
+          name: TControllerName
+        ): PluginControllerLookup<TName, TControllerName, NoInfer<T>>;
+      };
       /**
        * Keys the plugin object does not declare: `undefined` at runtime unless a plugin sets them.
        * A registered provider is typed by `provider`; an unregistered one is `unknown`.
