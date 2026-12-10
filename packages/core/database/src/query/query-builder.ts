@@ -499,6 +499,8 @@ const createQueryBuilder = (
       // UPDATE ... ORDER BY to shift a unique column. A write with joins runs here, and its outer
       // UPDATE ... WHERE id IN (...) never has an ORDER BY, so orderBy has no effect on an
       // unbounded write with joins.
+      // orderBy has no effect on an unbounded write with joins, including MySQL unique-column
+      // shifts through a relation filter, so it is cleared here.
       if (state.limit == null && state.offset == null && !state.first) {
         sub.state.orderBy = [];
       }
