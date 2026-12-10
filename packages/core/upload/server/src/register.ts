@@ -139,7 +139,7 @@ const CONTRACT_METHODS = [
   'isPrivate',
 ];
 // Called as (newFile, oldFile, options): their options come third.
-const REPLACE_METHODS = ['replace', 'replaceStream'];
+const REPLACE_METHODS = new Set(['replace', 'replaceStream']);
 
 /**
  * Wraps each method of the provider in an async function whose options argument defaults to
@@ -165,7 +165,7 @@ const wrapWithActionOptions = (
   return Object.fromEntries(
     methodNames.map((name) => [
       name,
-      REPLACE_METHODS.includes(name)
+      REPLACE_METHODS.has(name)
         ? // A `null` entry, such as one from `env.json()`, counts as missing: the base branch never
           // passed replace options, so a `null` there must not reach the provider.
           async (newFile: File, oldFile: File, options?: unknown, ...rest: unknown[]) =>
