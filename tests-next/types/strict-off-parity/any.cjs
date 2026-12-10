@@ -8,8 +8,9 @@
 // compiles. The pins are generated from the merge base on every run, nothing is committed:
 //   1. walk the exports of the baseline's `@strapi/strapi` and `@strapi/types`, and from each one
 //      the members, the parameters and result of a single call signature and the string index
-//      signature, 4 levels deep, through intersections but not unions (an `any` member of a union
-//      makes the whole union `any`), within the declarations of the surface packages;
+//      signature, 4 levels deep, through intersections and optional or nullable members
+//      (`NonNullable<…>`) but not other unions (an `any` member of a union makes the whole union
+//      `any`), within the declarations of the surface packages;
 //   2. write one `IsAny<…>` pin per `any` position, as a type expression on the head's packages
 //      (`IsAny<ReturnType<HS.Core.Strapi["hook"]>>`), and compile them in one program, without
 //      `Settings.strict`.
@@ -57,7 +58,17 @@ function anyPositions(checker, type, expression, directories) {
       positions.push(text);
       return;
     }
-    if (depth === 0 || stack.has(current) === true || current.isUnion() === true) return;
+    if (depth === 0 || stack.has(current) === true) return;
+    if (current.isUnion() === true) {
+      // An optional or nullable member (`T | undefined`): its `any`s are those of `T`, as
+      // `NonNullable<>` reads it (it removes `undefined` and `null`, not `void`).
+      const defined = current.types.filter(
+        (member) => (member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) === 0
+      );
+
+      if (defined.length === 1) walk(defined[0], `NonNullable<${text}>`, depth, stack);
+      return;
+    }
     if ((current.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) === 0) return;
 
     const next = new Set(stack).add(current);
