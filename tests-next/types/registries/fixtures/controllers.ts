@@ -24,11 +24,9 @@ article satisfies typeof apiArticle;
 article.findd satisfies unknown;
 type Controllers = { article: typeof article };
 ({
-  type: 'content-api',
   routes: [{ method: 'GET', path: '/articles', handler: 'article.find' }],
 }) satisfies Core.RouterInputFor<Controllers, 'api::article'>;
 ({
-  type: 'content-api',
   // @ts-expect-error A typo'd action of a scaffolded core controller fails at boot.
   routes: [{ method: 'GET', path: '/articles', handler: 'article.findd' }],
 }) satisfies Core.RouterInputFor<Controllers, 'api::article'>;

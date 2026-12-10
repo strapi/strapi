@@ -137,7 +137,6 @@ type PluginControllers = { review: { find: Core.ControllerHandler } };
 // Typed routes of the application check the same names.
 type Controllers = { article: { find: Core.ControllerHandler } };
 ({
-  type: 'content-api',
   routes: [
     {
       method: 'GET',

@@ -14,15 +14,25 @@ import type {
   ContainerLookupName,
   ContainerResolver,
 } from './container';
-import type { ControllerLookup, ControllerLookupName, ControllerMap } from './controller';
-import type { MiddlewareLookup, MiddlewareLookupName, MiddlewareMap } from './middleware';
+import type {
+  ControllerLookup,
+  ControllerLookupName,
+  ControllerMap,
+  RegisteredControllerUID,
+} from './controller';
+import type {
+  MiddlewareLookup,
+  MiddlewareLookupName,
+  MiddlewareMap,
+  RegisteredMiddlewareName,
+} from './middleware';
 import type { HookLookup, HookLookupName, HookMap } from './hook';
 import type { ApiMap, RegisteredApiName } from './module';
 import type { PluginMap, RegisteredPluginName } from './plugin';
-import type { PolicyLookup, PolicyLookupName, PolicyMap } from './policy';
-import type { ServiceLookup, ServiceLookupName, ServiceMap } from './service';
+import type { PolicyLookup, PolicyLookupName, PolicyMap, RegisteredPolicyName } from './policy';
+import type { RegisteredServiceUID, ServiceLookup, ServiceLookupName, ServiceMap } from './service';
 import type { SuggestedString } from '../utils/string';
-import type { IsStrict } from './strictness';
+import type { IsStrict, RegisteredNameSignatures } from './strictness';
 
 /**
  * Root lookups without strict mode: develop's signatures, verbatim, so mocks such as
@@ -42,35 +52,59 @@ type LegacyLookups = {
 /** Root lookups with strict mode: registered names resolve to their contracts. */
 type StrictLookups = {
   /**
-   * Resolves the registered contract of `uid`. An explicit type argument (`service<MyService>(uid)`)
-   * wins over the registries, including for unregistered names.
+   * Resolves the registered contract of `uid`, `unknown` for a UID without one. A type argument
+   * (`service<MyService>(uid)`) on a UID without a registered contract is returned as is. On a
+   * registered UID, it must extend the registered contract, and is then returned as is; otherwise
+   * the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is used.
    */
-  service<T = unknown, TUID extends ServiceLookupName = ServiceLookupName>(
-    uid: TUID
-  ): ServiceLookup<TUID, NoInfer<T>>;
+  service: RegisteredNameSignatures<{ [TUID in RegisteredServiceUID]: Core.ServiceFor<TUID> }> & {
+    <T = unknown, TUID extends ServiceLookupName = ServiceLookupName>(
+      uid: TUID
+    ): ServiceLookup<TUID, NoInfer<T>>;
+  };
   /**
-   * Resolves the registered contract of `uid`. An explicit type argument (`controller<MyController>(uid)`)
-   * wins over the registries, including for unregistered names.
+   * Resolves the registered contract of `uid`, `unknown` for a UID without one. A type argument
+   * (`controller<MyController>(uid)`) on a UID without a registered contract is returned as is. On
+   * a registered UID, it must extend the registered contract, and is then returned as is; otherwise
+   * the result is `Core.TypeArgumentOnRegisteredName`, which fails where it is used.
    */
-  controller<T = unknown, TUID extends ControllerLookupName = ControllerLookupName>(
-    uid: TUID
-  ): ControllerLookup<TUID, NoInfer<T>>;
+  controller: RegisteredNameSignatures<{
+    [TUID in RegisteredControllerUID]: Core.ControllerFor<TUID>;
+  }> & {
+    <T = unknown, TUID extends ControllerLookupName = ControllerLookupName>(
+      uid: TUID
+    ): ControllerLookup<TUID, NoInfer<T>>;
+  };
   /**
-   * Resolves the registered policy of the full name `name`, which receives its config contract.
-   * An explicit type argument (`policy<MyPolicy>(name)`) wins over the registries, including for
-   * unregistered names. Registered names are listed for completion.
+   * Resolves the registered policy of the full name `name`, which receives its config contract,
+   * `unknown` for a name without one. A type argument (`policy<MyPolicy>(name)`) on a name without
+   * a registered contract is returned as is. On a registered name, it must extend the registered
+   * contract, and is then returned as is; otherwise the result is
+   * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are listed
+   * for completion.
    */
-  policy<T = unknown, TName extends PolicyLookupName = PolicyLookupName>(
-    name: TName
-  ): PolicyLookup<TName, NoInfer<T>>;
+  policy: RegisteredNameSignatures<{
+    [TName in RegisteredPolicyName]: Core.Policy<Core.PolicyConfigFor<TName>>;
+  }> & {
+    <T = unknown, TName extends PolicyLookupName = PolicyLookupName>(
+      name: TName
+    ): PolicyLookup<TName, NoInfer<T>>;
+  };
   /**
    * Resolves the registered middleware of the full name `name`, a factory that receives its config
-   * contract. An explicit type argument (`middleware<MyFactory>(name)`) wins over the registries,
-   * including for unregistered names. Registered names are listed for completion.
+   * contract, `unknown` for a name without one. A type argument (`middleware<MyFactory>(name)`) on
+   * a name without a registered contract is returned as is. On a registered name, it must extend
+   * the registered contract, and is then returned as is; otherwise the result is
+   * `Core.TypeArgumentOnRegisteredName`, which fails where it is used. Registered names are listed
+   * for completion.
    */
-  middleware<T = unknown, TName extends MiddlewareLookupName = MiddlewareLookupName>(
-    name: TName
-  ): MiddlewareLookup<TName, NoInfer<T>>;
+  middleware: RegisteredNameSignatures<{
+    [TName in RegisteredMiddlewareName]: Core.MiddlewareFactory<Core.MiddlewareConfigFor<TName>>;
+  }> & {
+    <T = unknown, TName extends MiddlewareLookupName = MiddlewareLookupName>(
+      name: TName
+    ): MiddlewareLookup<TName, NoInfer<T>>;
+  };
   /** Plugins with registered contracts are listed for completion. */
   plugin<TName extends SuggestedString<RegisteredPluginName>>(name: TName): Core.PluginOf<TName>;
   /** APIs with registered contracts are listed for completion. */
@@ -530,6 +564,56 @@ export type ConfigPathSuggestion<TValue, TPath> = TPath extends string
     : never
   : never;
 
+/**
+ * The keys a path segment may take under `TValue`: its keys when every member of `TValue` is an
+ * object with known keys and no index signature, any string otherwise (`unknown`, `any`, `object`,
+ * an index signature, an array, a primitive, or a union with one of them).
+ */
+type ClosedKeys<TValue> = unknown extends TValue ? string : ObjectKeys<NonNullable<TValue>>;
+
+/** {@link ClosedKeys} of each member of `TValue`. */
+type ObjectKeys<TValue> = [TValue] extends [never]
+  ? string
+  : TValue extends readonly unknown[]
+    ? string
+    : TValue extends object
+      ? string extends keyof TValue
+        ? string
+        : [keyof TValue] extends [never]
+          ? string
+          : keyof TValue & string
+      : string;
+
+/**
+ * `true` when a dotted path inside `TValue` names a key that `TValue` cannot have, e.g. `'a.typo'`
+ * under `{ a: { b: number } }`. A path is followed while its segments resolve: below a value that
+ * {@link ClosedKeys} leaves open, any key is accepted. An empty last segment, as in `'a.'`, is not
+ * missing: editors list the keys under a path being typed only when the call accepts it.
+ */
+type IsMissingPath<TValue, TPath extends string> = TPath extends `${infer THead}.${infer TRest}`
+  ? THead extends ClosedKeys<TValue>
+    ? [SegmentValue<NonNullable<TValue>, THead>] extends [never]
+      ? false
+      : IsMissingPath<SegmentValue<NonNullable<TValue>, THead>, TRest>
+    : true
+  : TPath extends ''
+    ? false
+    : TPath extends ClosedKeys<TValue>
+      ? false
+      : true;
+
+/**
+ * `never` for a path that names a key its registered namespace cannot have (see
+ * {@link IsMissingPath}), so that the argument fails against the completion candidates. `unknown`
+ * otherwise. Intersected with the path, as in {@link LegacyConfigPath}.
+ */
+type KnownConfigPath<TPath> =
+  TPath extends `${infer TNamespace extends ConfigNamespace}.${infer TKey}`
+    ? IsMissingPath<ConfigFor<TNamespace>, TKey> extends true
+      ? never
+      : unknown
+    : unknown;
+
 /** Completion candidates for a partially typed path inside a registered namespace, e.g. `'plugin::sentry.dsn'`. */
 type ConfigGetPathSuggestion<TPath> =
   TPath extends `${infer TNamespace extends ConfigNamespace}.${infer TKey}`
@@ -607,19 +691,25 @@ type StrictConfigGetter = {
   ): NoInfer<T>;
   /**
    * Reads a config value. A registered namespace, or a dotted path inside one, resolves to its contract.
-   * Editors list registered namespaces, then the keys under the path being typed.
+   * Editors list registered namespaces, then the keys under the path being typed. A path inside a
+   * registered namespace that names a key its contract cannot have is an error, e.g.
+   * `'server.hostt'`.
    *
    * A defined default replaces `undefined` in the result; `null` values are preserved.
    * The argument tuple tracks defaults that may be omitted; the intersection preserves legacy
    * inference from their values. `NoInfer` prevents contextual return types from supplying a default
    * that was never passed.
+   *
+   * `TNamespace` is never passed: editors list the registered namespaces from its constraint, which
+   * the check of the path ({@link KnownConfigPath}) hides on `TPath`.
    */
   get<
     T = unknown,
     TPath extends ConfigPath = ConfigPath,
     TArgs extends [] | [ConfigDefaultValue] = [] | [ConfigLookup<TPath, T> | undefined],
+    TNamespace extends ConfigNamespace = ConfigNamespace,
   >(
-    key: TPath | ConfigGetPathSuggestion<TPath>,
+    key: (TPath & KnownConfigPath<TPath>) | ConfigGetPathSuggestion<TPath> | TNamespace,
     ...args: TArgs & ([] | [defaultVal: ConfigLookup<TPath, T> | undefined])
   ): ConfigLookup<TPath, NoInfer<T>, NoInfer<TArgs[0]>>;
 };

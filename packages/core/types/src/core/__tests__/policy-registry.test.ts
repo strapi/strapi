@@ -5,6 +5,7 @@ import type { Policy, PolicyContext, PolicyHandler } from '../policy';
 import type { RouteConfigFor, RouteInput } from '../route';
 import type { RouterInputFor } from '../router';
 import type { Strapi as StrapiInstance } from '../strapi';
+import type { TypeArgumentOnRegisteredName } from '../strictness';
 import type { Equal, Expect } from '../../../tests/helpers/assert';
 
 declare global {
@@ -95,11 +96,12 @@ type LabRouter = RouterInputFor<typeof controllers>;
   ],
 }) satisfies LabRouter;
 
-// Untyped route configs keep accepting any policy reference.
+// A route typed `RouteInput` checks its policy references too.
 ({
   method: 'GET',
   path: '/items',
   handler: 'items.list',
+  // @ts-expect-error `plugin::unregistered.isOwner` and `anything` are not registered policies.
   config: { policies: ['plugin::unregistered.isOwner', { name: 'anything', config: {} }] },
 }) satisfies RouteInput;
 
@@ -193,7 +195,8 @@ const dynamicPlugin = strapi.plugin(dynamicName).policy('hasRole');
 const unregisteredPlugin = strapi.plugin('unregistered').policy('hasRole');
 const legacyPlugin: Plugin = strapi.plugin('policy-lab');
 const legacyPluginPolicy = legacyPlugin.policy('hasRole');
-// An explicit type argument wins over the registries.
+// An explicit type argument applies to names without a registered contract, and is refused for
+// registered names: the result names the registered name.
 const explicit = strapi.policy<LabPolicy>('global::unregistered');
 const explicitRegistered = strapi.policy<LabPolicy>('plugin::policy-lab.hasRole');
 const pluginExplicit = strapi.plugin('policy-lab').policy<LabPolicy>('unregistered');
@@ -213,7 +216,9 @@ declare const lookupChecks: [
   Expect<Equal<typeof unregisteredPlugin, unknown>>,
   Expect<Equal<typeof legacyPluginPolicy, unknown>>,
   Expect<Equal<typeof explicit, LabPolicy>>,
-  Expect<Equal<typeof explicitRegistered, LabPolicy>>,
+  Expect<
+    Equal<typeof explicitRegistered, TypeArgumentOnRegisteredName<'plugin::policy-lab.hasRole'>>
+  >,
   Expect<Equal<typeof pluginExplicit, LabPolicy>>,
 ];
 lookupChecks satisfies unknown;
@@ -244,7 +249,9 @@ declare const apiLookupChecks: [
   Expect<Equal<typeof dynamicApi, unknown>>,
   Expect<Equal<typeof unregisteredApi, unknown>>,
   Expect<Equal<typeof apiExplicit, LabPolicy>>,
-  Expect<Equal<typeof apiExplicitRegistered, LabPolicy>>,
+  Expect<
+    Equal<typeof apiExplicitRegistered, TypeArgumentOnRegisteredName<'api::policy-lab.hasRole'>>
+  >,
 ];
 apiLookupChecks satisfies unknown;
 // @ts-expect-error `T` is not inferred from the annotation, for API lookups either.

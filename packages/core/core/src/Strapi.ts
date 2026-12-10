@@ -75,6 +75,29 @@ type CheckedLoadedModule = Core.IsStrict extends false
       | 'services'
     >;
 
+/** The registered contract of each name, by lookup. */
+type ServiceContracts = { [TUID in Core.RegisteredServiceUID]: Core.ServiceFor<TUID> };
+type ControllerContracts = { [TUID in Core.RegisteredControllerUID]: Core.ControllerFor<TUID> };
+type PolicyContracts = {
+  [TName in Core.RegisteredPolicyName]: Core.Policy<Core.PolicyConfigFor<TName>>;
+};
+type MiddlewareContracts = {
+  [TName in Core.RegisteredMiddlewareName]: Core.MiddlewareFactory<Core.MiddlewareConfigFor<TName>>;
+};
+
+/**
+ * The registered names whose contract the type argument `T` extends. A class cannot declare one
+ * overload per name, as `Core.Strapi` does: these name sets check `T` against the contract of the
+ * name that the call passes.
+ */
+type AcceptedNames<TContracts, T> = {
+  [TName in keyof TContracts]: [T] extends [TContracts[TName]] ? TName : never;
+}[keyof TContracts] &
+  string;
+
+/** The registered names whose contract the type argument `T` does not extend. */
+type RefusedNames<TContracts, T> = Exclude<keyof TContracts & string, AcceptedNames<TContracts, T>>;
+
 class Strapi extends Container implements Core.Strapi {
   // `Core.Strapi['app']`: `any` without strict types, as on develop (`define-app.test.ts` pins it)
   app: Core.IsStrict extends false ? any : Core.AppModule | undefined;
@@ -226,6 +249,15 @@ class Strapi extends Container implements Core.Strapi {
 
   // Registry trust boundary: the services registry holds `Core.Service | undefined`. The registered
   // contract of `uid` is the registries' claim, not checked here (overload, as `getModel`).
+  // A type argument on a registered name, with strict types (`Core.Strapi['service']`): returned for
+  // the names whose registered contract it extends, refused for the others. Without a type argument,
+  // `T` keeps its default, `never`, and only the last overload applies.
+  service<T = never>(
+    uid: [T] extends [never] ? never : AcceptedNames<ServiceContracts, T>
+  ): NoInfer<T>;
+  service<T = never>(
+    uid: [T] extends [never] ? never : RefusedNames<ServiceContracts, T>
+  ): Core.TypeArgumentOnRegisteredName<RefusedNames<ServiceContracts, T>>;
   service<T = unknown, TUID extends Core.ServiceLookupName = Core.ServiceLookupName>(
     uid: TUID
   ): Core.ServiceLookup<TUID, T>;
@@ -240,6 +272,15 @@ class Strapi extends Container implements Core.Strapi {
   // Registry trust boundary: the controllers registry holds `Core.Controller | undefined`. The
   // registered contract of `uid` is the registries' claim, not checked here (overload, as
   // `getModel`).
+  // A type argument on a registered name, with strict types (`Core.Strapi['controller']`): returned for
+  // the names whose registered contract it extends, refused for the others. Without a type argument,
+  // `T` keeps its default, `never`, and only the last overload applies.
+  controller<T = never>(
+    uid: [T] extends [never] ? never : AcceptedNames<ControllerContracts, T>
+  ): NoInfer<T>;
+  controller<T = never>(
+    uid: [T] extends [never] ? never : RefusedNames<ControllerContracts, T>
+  ): Core.TypeArgumentOnRegisteredName<RefusedNames<ControllerContracts, T>>;
   controller<T = unknown, TUID extends Core.ControllerLookupName = Core.ControllerLookupName>(
     uid: TUID
   ): Core.ControllerLookup<TUID, T>;
@@ -267,10 +308,20 @@ class Strapi extends Container implements Core.Strapi {
 
   // Registry trust boundary: the policies registry holds `Core.Policy | undefined`. The registered
   // contract of `name` is the registries' claim, not checked here (overload, as `getModel`).
+  // A type argument on a registered name, with strict types (`Core.Strapi['policy']`): returned for
+  // the names whose registered contract it extends, refused for the others. Without a type argument,
+  // `T` keeps its default, `never`, and only the last overload applies.
+  policy<T = never>(
+    name: [T] extends [never] ? never : AcceptedNames<PolicyContracts, T>
+  ): NoInfer<T>;
+  policy<T = never>(
+    name: [T] extends [never] ? never : RefusedNames<PolicyContracts, T>
+  ): Core.TypeArgumentOnRegisteredName<RefusedNames<PolicyContracts, T>>;
   policy<T = unknown, TName extends Core.PolicyLookupName = Core.PolicyLookupName>(
     name: TName
   ): Core.PolicyLookup<TName, T>;
-  policy(name: string) {
+  // The overloads type the result; the registry value is not checked against them.
+  policy(name: string): unknown {
     return this.get('policies').get(name);
   }
 
@@ -283,10 +334,20 @@ class Strapi extends Container implements Core.Strapi {
 
   // Registry trust boundary: the middlewares registry holds `Core.Middleware`. The registered
   // contract of `name` is the registries' claim, not checked here (overload, as `getModel`).
+  // A type argument on a registered name, with strict types (`Core.Strapi['middleware']`): returned for
+  // the names whose registered contract it extends, refused for the others. Without a type argument,
+  // `T` keeps its default, `never`, and only the last overload applies.
+  middleware<T = never>(
+    name: [T] extends [never] ? never : AcceptedNames<MiddlewareContracts, T>
+  ): NoInfer<T>;
+  middleware<T = never>(
+    name: [T] extends [never] ? never : RefusedNames<MiddlewareContracts, T>
+  ): Core.TypeArgumentOnRegisteredName<RefusedNames<MiddlewareContracts, T>>;
   middleware<T = unknown, TName extends Core.MiddlewareLookupName = Core.MiddlewareLookupName>(
     name: TName
   ): Core.MiddlewareLookup<TName, T>;
-  middleware(name: string) {
+  // The overloads type the result; the registry value is not checked against them.
+  middleware(name: string): unknown {
     return this.get('middlewares').get(name);
   }
 

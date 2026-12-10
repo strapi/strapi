@@ -13,11 +13,31 @@ export interface RouterInput extends Omit<Router, 'routes'> {
   routes: RouteInput[];
 }
 
-/** A router whose string handlers must reference an action of `TControllers`. See {@link ControllerActionReference}. */
+/**
+ * The `type` of a {@link RouterInputFor} router, from its namespace. Strapi sets it when it registers
+ * the router (`packages/core/core/src/services/server/register-routes.ts`):
+ *
+ * - An API router (`api::<name>`) is always `content-api`: `registerAPIRoutes` overwrites the
+ *   declared value, so the router takes no `type`.
+ * - A plugin router (`plugin::<name>`) is `admin` unless it declares `content-api`.
+ * - Without a namespace, `type` is optional.
+ */
+type RouterTypeFor<TNamespace extends string> = [TNamespace] extends [never]
+  ? RouterType
+  : [TNamespace] extends [`api::${string}`]
+    ? never
+    : RouterType;
+
+/**
+ * A router whose string handlers must reference an action of `TControllers`. See
+ * {@link ControllerActionReference}. Its `type` depends on `TNamespace` ({@link RouterTypeFor}): an
+ * API router takes none, a plugin router defaults to `admin`.
+ */
 export interface RouterInputFor<TControllers, TNamespace extends string = never> extends Omit<
   Router,
-  'routes'
+  'routes' | 'type'
 > {
+  type?: RouterTypeFor<TNamespace>;
   routes: RouteInputFor<TControllers, TNamespace>[];
 }
 

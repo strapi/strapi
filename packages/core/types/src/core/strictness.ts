@@ -50,3 +50,61 @@ type AcceptsUndefined<TConfig> = null extends string
   : [undefined] extends [TConfig]
     ? true
     : false;
+
+/**
+ * The result of a strict lookup that receives, for `TName`, a name with a registered contract, a type
+ * argument that does not extend that contract. Its only member is the message: reading another
+ * member, or assigning it to the type argument, fails with a message that names `TName`.
+ */
+export type TypeArgumentOnRegisteredName<TName extends string> = TName extends unknown
+  ? {
+      readonly [
+        TMessage in `the type argument must extend the registered contract of ${TName}`
+      ]: never;
+    }
+  : never;
+
+/**
+ * One call signature per registered name of `TContracts` (name to contract), which a lookup lists
+ * before its own. With an explicit type argument, a registered name resolves to the type argument
+ * when it extends the registered contract of the name, such as the contract itself, a subtype with
+ * more members or `NonNullable` of a license-gated contract, and to
+ * {@link TypeArgumentOnRegisteredName} otherwise. TypeScript does not infer an argument when a type
+ * argument is given, so each signature fixes its name. `TPrefix` completes a relative name, e.g.
+ * `plugin::i18n.` for `locales`. No name gives no signature.
+ *
+ * Without a type argument, `T` keeps its default, `never`, and the name parameter is `never`, so
+ * the lookup's own signature applies. A generic type argument, as a helper that forwards a name
+ * passes, defers the parameter, so that signature applies too. `T` is not inferred from the
+ * expected type, e.g. of a cast, which would select this signature. Only the return type reads the
+ * contract: reading it while the signature is chosen loops when the contract is read from the
+ * module that makes the call.
+ */
+export type RegisteredNameSignatures<TContracts, TPrefix extends string = ''> = [
+  keyof TContracts & string,
+] extends [never]
+  ? unknown
+  : UnionToIntersection<
+      {
+        [TName in keyof TContracts & string]: <T = never>(
+          name: [T] extends [never] ? never : TName
+        ) => RegisteredNameLookup<NoInfer<T>, TContracts[TName], `${TPrefix}${TName}`>;
+      }[keyof TContracts & string]
+    >;
+
+/**
+ * The result of a type argument `T` on the registered name `TName`: `T` when it extends the
+ * registered contract, {@link TypeArgumentOnRegisteredName} otherwise.
+ *
+ * A type argument of `any` extends every contract, so it is returned. This is kept on purpose:
+ * GraphQL's own lookups pass `any` so that their published types stay develop's `any`.
+ */
+export type RegisteredNameLookup<T, TContract, TName extends string> = [T] extends [TContract]
+  ? T
+  : TypeArgumentOnRegisteredName<TName>;
+
+type UnionToIntersection<TUnion> = (
+  TUnion extends unknown ? (value: TUnion) => void : never
+) extends (value: infer TIntersection) => void
+  ? TIntersection
+  : never;

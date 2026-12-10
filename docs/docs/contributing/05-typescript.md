@@ -105,21 +105,53 @@ const service = strapi.service<MyService>('plugin::my-plugin.my-service');
 const sameService = strapi.plugin('my-plugin').service<MyService>('my-service');
 ```
 
-A type argument also overrides a registered contract. Use it when a plugin calls a service in a way
-its contract does not describe. For example, the Content-Type Builder's `schema.updateSchema`
-contract takes the payload after its controller's validation, which defaults `options` and
-`pluginOptions` to `{}`. A plugin that calls the service directly can omit them, and passes its own
-type: `strapi.plugin('content-type-builder').service<MySchemaService>('schema')`. With the defaults
-filled in, the contract accepts a direct call, including a created content type, whose uid no schema
-registers yet.
+With strict types, a type argument on a name with a registered contract must extend that contract:
+the contract itself, a subtype with more members, or `NonNullable` of a license-gated contract. The
+lookup then returns the type argument. Any other type argument does not replace the contract: the
+lookup returns `Core.TypeArgumentOnRegisteredName<name>`, and its first use fails with the message
+`the type argument must extend the registered contract of <name>`. This applies to the `service`,
+`controller`, `policy` and `middleware` lookups of `strapi`, `strapi.plugin(name)` and
+`strapi.api(name)`. TypeScript does not infer the name of a call that has a type argument, so the
+error is on the first use of the result, not on the call:
+
+```ts
+// Error on `.other`: the type argument must extend the registered contract of plugin::i18n.locales.
+strapi.plugin('i18n').service<OtherService>('locales').other();
+// Compiles: the type argument extends the registered contract.
+strapi.plugin('i18n').service<LocaleService & { audit(): void }>('locales').audit();
+// Without the type argument, the registered contract applies.
+strapi.plugin('i18n').service('locales').find();
+```
+
+A name without a registered contract takes any type argument. A type argument that depends on a type
+parameter, as a `getService` helper forwards one, keeps the lookup's own signature. Without strict
+types, the lookups are develop's: the root lookups refuse a type argument, and the plugin lookups
+return it.
+
+A type argument of `any` satisfies the constraint: `any` extends every contract, so the lookup
+returns `any`. This is kept on purpose. GraphQL's own lookups pass `any`
+(`strapi.plugin('graphql').service<any>('constants')`) so that their published types stay
+develop's `any`. Do not add new `any` type arguments: pass the contract, or a subtype of it.
+
+Every bundled plugin with server services or controllers publishes their contracts: Admin, Content
+Manager, Content Releases, Content-Type Builder, Email, Review Workflows, Upload, Documentation,
+GraphQL, i18n and Sentry. Users-permissions publishes only its config and its `rateLimit`
+middleware while it is JavaScript, so its services and controllers keep the type argument.
+
+When a call does not match a registered contract, fix the call or the contract. For example, the
+Content-Type Builder's `schema.updateSchema` contract takes the payload after its controller's
+validation, which defaults `options` and `pluginOptions` to `{}`: a type argument whose
+`updateSchema` omits them does not extend the contract, so a plugin that calls the service directly
+fills them in. With the defaults filled in, the contract accepts a direct call, including
+a created content type, whose uid no schema registers yet.
 
 The packages of this monorepo declare their contracts by hand (`*Contract` types), and lookups use
 these declared contracts first. A plugin author publishes contracts the same way: read
 [Declaring a package's contracts](#declaring-a-packages-contracts).
 
-Routes are the exception to `unknown`. With strict types, typed route configs
-(`factories.createCoreRouter`, `Core.RouterInputFor`, `Core.RouteConfigFor`) accept registered
-policy and middleware names only, so they reject a name of a plugin without contracts, such as
+Routes are the exception to `unknown`. With strict types, route configs
+(`factories.createCoreRouter`, `Core.RouterInputFor`, `Core.RouteConfigFor`, and `Core.RouterInput`,
+`Core.RouteInput` and `Core.RouteConfig`) accept registered policy and middleware names only, so they reject a name of a plugin without contracts, such as
 `plugin::reviews.has-header`, although the runtime resolves it. This is intended: the types cannot
 tell an undeclared plugin from a typo, such as `plugin::content-manger.hasPermissions`, which fails
 only at startup. Declare the names instead, then routes accept them and check their config.
@@ -450,7 +482,9 @@ contracts, strict lookups). Package sources must therefore compile in both modes
 - Root lookups (`strapi.service()`, `strapi.controller()`, `strapi.middleware()`,
   `strapi.policy()`) take a type argument only in strict mode. Cast the result to the contract
   instead, with a comment that says why: `strapi.service(uid) as MyService` (read [Casts](#casts)).
-  Plugin-scoped lookups (`strapi.plugin(name).service<T>()`) are generic in both modes.
+  Plugin-scoped lookups (`strapi.plugin(name).service<T>()`) are generic in both modes. On a
+  registered name, strict mode accepts only a type argument that extends the registered contract,
+  such as the owner's contract type or `NonNullable` of a license-gated one.
 - Packages whose `registries.ts` imports `@strapi/strapi/strict-types` (plugins) exclude it from
   `tsconfig.build.json`, since it turns strict mode on.
 - `yarn test:ts` keeps checking the sources in strict mode, and the strict-off parity helper
@@ -644,13 +678,14 @@ declare global {
   returns through `this`, annotate the method's return type. The factories type `this` from a type
   parameter that TypeScript does not infer (`TThis`, see
   `Core.CoreAPI.Controller.FactoryConfig`). Do not pass it.
-- Known gap: a service's `ServiceContract` export and `satisfies Core.ServiceFactory<uid>` check
-  the factory's result, but they do not type `this`. In a strict `createCoreService` method whose
-  returned value reads `this`, a value that another custom method returns through `this` stays
-  `unknown`, even when the service exports its contract. The error shows where the value is used,
-  not where it comes from: `const cart = await this.openCartOf(userId)` compiles, and
-  `cart.documentId` fails with `'cart' is of type 'unknown'` (TS18046). Annotate the return type of
-  the method that makes the call, e.g. `addItem(id: number): Promise<Cart>`.
+- With strict types, a `createCoreService` config whose UID has a registered contract (a
+  `ServiceContract` export) must define the members the contract adds to the core service, and
+  their unannotated parameters take the contract's types: `async total({ boxId, factor })` is
+  checked against `total(input: { boxId: string; factor: number })`. A missing member, or a
+  parameter type that does not accept the contract's, is an error at the config. In `this`, the
+  contract's members keep their types, also in a method whose returned value reads `this`. Other
+  members of the config keep the types of `Core.CoreAPI.Service.Extendable`: their unannotated
+  parameters are `any`, and a call to them through `this` returns `unknown`.
 - In an application, type generation registers the `ServiceContract` or `ControllerContract` type
   that a service or controller module exports. Check the module's factory against its own UID only
   with that export: without it, the registered type is inferred from the factory itself, so type
@@ -832,6 +867,10 @@ declare global {
   router, `satisfies Core.RouteInputFor<Controllers, 'plugin::documentation'>[]` for an array of
   routes. A string handler must name an action of a contract, and policies and middlewares are
   checked as described in [Policy and middleware contracts](#policy-and-middleware-contracts).
+  The router's `type` follows the namespace, with and without strict types, as Strapi sets it
+  when it registers the router (`register-routes.ts`): an API router (`'api::<name>'`) takes no
+  `type`, because Strapi always registers it as `content-api`; a plugin router (`'plugin::<name>'`)
+  is `admin` unless it declares `type: 'content-api'`; without a namespace, `type` is optional.
 - Keep the published route type. `satisfies` on an unannotated literal keeps its literal types,
   which changes the emitted declaration. Annotate the variable with the widened type that develop
   infers, then add `satisfies`.
@@ -900,12 +939,21 @@ With strict types, a direct read such as `strapi.config.server` is `unknown`. Th
 copy of the config taken when the container is created, which a later `set` leaves stale. Read
 config with `strapi.config.get('server.url')`.
 
+With strict types, `strapi.config.get` rejects a path inside a registered namespace that names a key
+the contract cannot have: `strapi.config.get('server.hostt')` is an error that lists the keys of
+`server`. Below a value the contract leaves open (an index signature, `unknown`, an array, or a
+union with a primitive), any key is accepted and the value is `unknown`. Paths of unregistered
+namespaces, dynamic paths and calls with an explicit type argument keep the permissive signature.
+`strapi.plugin(name).config(key)` and `strapi.api(name).config(key)` still return `unknown` for a key
+outside the contract.
+
 ### Policy and middleware contracts
 
 `PackagePolicies` and `PackageMiddlewares` map a full UID to the config the policy or middleware
 accepts: the second parameter of a policy handler, the first parameter of a middleware factory,
-`undefined` when there is none. Typed route configs (`Core.RouterInputFor`, `Core.RouteConfigFor`)
-treat each registry as a complete inventory: once any entry is registered, they reject unregistered
+`undefined` when there is none. With strict types, route configs (`Core.RouterInputFor`,
+`Core.RouteConfigFor`, `Core.RouterInput`, `Core.RouteConfig`) treat each registry as a complete
+inventory: once any entry is registered, they reject unregistered
 names. A package that registers policies or middlewares registers all of them.
 
 With strict types, `factories.createCoreRouter(uid, { config })` checks the config of each core
@@ -923,7 +971,14 @@ config keeps its unchecked type.
   application templates before [#26779](https://github.com/strapi/strapi/pull/26779) compile
   without it.
 - `{ name, config }` checks `config` against the registered contract. Inline handlers and
-  `{ resolve, config }` entries are not checked. `Core.RouteConfig` keeps its unchecked type.
+  `{ resolve, config }` entries are not checked.
+- With strict types, `Core.RouteConfig`, and so `Core.RouteInput` and `Core.RouterInput`, checks
+  its references as `Core.RouteConfigFor` does: a router does not have to be typed
+  `Core.RouterInputFor` to be checked. A middleware takes the `{ name, config }` and
+  `{ resolve, config }` forms, and a loaded route (`Core.Route`) holds them too. Its router does not
+  name its namespace, so a relative policy name is accepted when it is relative to any API or
+  plugin. Without strict types, `Core.RouteConfig` keeps develop's type: any policy name, and a
+  middleware name or an inline handler.
 - `auth.strategies` accepts strategy names and strategy objects, as the runtime does (admin's
   transfer routes pass the data-transfer strategy). `Core.RouteConfig` keeps names only.
 - With strict types, a policy handler returns a boolean or nothing, or a promise of one: the server
@@ -1186,8 +1241,8 @@ declare global {
   package that adds a name registers it, in the same `declare global` block as its other contracts.
   Applications and plugins register the names they add.
 - With strict types, `strapi.get(name)` resolves a registered name to its value, and any other name,
-  or a name known only at runtime, to `unknown`. An explicit type argument wins, as with
-  `strapi.service<T>(uid)`: `strapi.get<MyValue>('plugin-x.thing')`. It is never inferred from the
+  or a name known only at runtime, to `unknown`. An explicit type argument wins, also over a
+  registered name: `strapi.get<MyValue>('plugin-x.thing')`. It is never inferred from the
   expected type, so `const x: Foo = strapi.get('plugin-x.thing')` fails instead of compiling as an
   unchecked cast.
 - `strapi.add(name, resolver)` lists registered names for completion and checks the resolver of a
@@ -1554,8 +1609,9 @@ types.
   when a published declaration augments either.
 - A package program has no license scope, so it sees `Contract | undefined` and checks the lookup
   result. Code that runs only under the license states it locally: review workflows'
-  `getService` returns `NonNullable<Core.ServiceFor<…>>`, and admin EE code passes
-  `EnterpriseServices` as an explicit type argument.
+  `getService` returns `NonNullable<Core.ServiceFor<…>>`, and admin EE code casts lookups to
+  `EnterpriseServices`: an EE shape does not always extend the registered contract (the EE role
+  service's `create` returns a role without `documentId`), so a type argument does not fit.
 - A new feature joins the inventory, `Strapi.Registries.LicenseFeatures` in
   `packages/core/types/src/index.ts`, with the options its readers expect. The inventory lives in
   `@strapi/types` because one package checks the feature of another, e.g. admin's EE metrics read

@@ -40,6 +40,21 @@ type RouteConfigChecks = [
 declare const routeConfigChecks: RouteConfigChecks;
 routeConfigChecks satisfies unknown;
 
+// `Core.RouterInputFor` is new: its `type` follows the namespace in both modes. An API router takes
+// none, a plugin router or a router without a namespace takes either router type.
+type RouterInputForChecks = [
+  Expect<Equal<Core.RouterInputFor<Record<string, never>>['type'], Core.RouterType | undefined>>,
+  Expect<Equal<Core.RouterInputFor<Record<string, never>, 'api::article'>['type'], undefined>>,
+  Expect<
+    Equal<
+      Core.RouterInputFor<Record<string, never>, 'plugin::reviews'>['type'],
+      Core.RouterType | undefined
+    >
+  >,
+];
+declare const routerInputForChecks: RouterInputForChecks;
+routerInputForChecks satisfies unknown;
+
 // The routes of a loaded API or plugin keep develop's types: built routers, and for a plugin an
 // array of routes. With strict types, they are what the module declared until Strapi registers them.
 type LoadedRoutesChecks = [

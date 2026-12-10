@@ -1241,6 +1241,7 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
   test(`${resolution}: strict fixtures compile with noPropertyAccessFromIndexSignature`, () => {
     for (const names of [
       ['settings.d.ts', 'i18n-adoption.ts'],
+      ['settings.d.ts', 'lookup-type-argument.ts'],
       ['settings.d.ts', 'content-manager-adoption.ts'],
       ['settings.d.ts', 'registry-helpers.ts'],
       ['settings.d.ts', 'graphql-adoption.ts'],
@@ -1388,6 +1389,31 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
     assertClean(
       compile(['define-route-permissive.ts']),
       `${resolution}, defineRoute without strict types`
+    );
+  });
+
+  test(`${resolution}: a core service config takes its parameter types from the registered contract`, () => {
+    assertClean(
+      compile(['settings.d.ts', 'core-service-contract.ts']),
+      `${resolution}, core service config with a registered contract`
+    );
+  });
+
+  test(`${resolution}: strapi.config.get rejects a missing key of a registered namespace`, () => {
+    assertClean(
+      compile(['settings.d.ts', 'config-paths.ts']),
+      `${resolution}, config paths of registered namespaces`
+    );
+  });
+
+  test(`${resolution}: a router typed RouterInput checks its references only in strict mode`, () => {
+    assertClean(
+      compile(['strapi-strict.d.ts', 'router-input.ts']),
+      `${resolution}, RouterInput in strict mode`
+    );
+    assertClean(
+      compile(['router-input-permissive.ts']),
+      `${resolution}, RouterInput without strict types`
     );
   });
 

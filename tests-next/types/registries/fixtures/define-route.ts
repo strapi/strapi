@@ -74,7 +74,7 @@ const plainPayRoute = definePlainRoute({
   method: 'POST',
   path: '/pay/:id',
   request,
-  config: { policies: ['global::is-owner'] },
+  config: { policies: ['admin::isAuthenticatedAdmin'] },
   async handler(ctx) {
     true satisfies Equal<typeof ctx.input.params.id, number>;
     ctx.body = { id: ctx.input.params.id };

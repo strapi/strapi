@@ -6,6 +6,7 @@ import type { Plugin } from '../plugin';
 import type { RouteConfigFor, RouteInput } from '../route';
 import type { RouterInputFor } from '../router';
 import type { Strapi as StrapiInstance } from '../strapi';
+import type { TypeArgumentOnRegisteredName } from '../strictness';
 import type { Equal, Expect } from '../../../tests/helpers/assert';
 
 declare global {
@@ -93,12 +94,21 @@ declare const inline: MiddlewareHandler;
   middlewares: ['compress'],
 }) satisfies RouteConfigFor<'plugin::middleware-lab'>;
 
-// Untyped route configs keep accepting any middleware name.
+// A route typed `RouteInput` checks its middleware names too.
 ({
   method: 'GET',
   path: '/items',
   handler: 'items.list',
+  // @ts-expect-error `global::unregistered` is not a registered middleware.
   config: { middlewares: ['global::unregistered', inline] },
+}) satisfies RouteInput;
+({
+  method: 'GET',
+  path: '/items',
+  handler: 'items.list',
+  config: {
+    middlewares: [{ name: 'plugin::middleware-lab.compress', config: { level: 1 } }, inline],
+  },
 }) satisfies RouteInput;
 
 declare const strapi: StrapiInstance;
@@ -122,7 +132,8 @@ const pluginFullName = strapi.plugin('middleware-lab').middleware('plugin::middl
 const pluginDynamic = strapi.plugin('middleware-lab').middleware(dynamicName);
 const legacyPlugin: Plugin = strapi.plugin('middleware-lab');
 const legacyPluginMiddleware = legacyPlugin.middleware('cache');
-// An explicit type argument wins over the registries.
+// An explicit type argument applies to names without a registered contract, and is refused for
+// registered names: the result names the registered name.
 const explicit = strapi.middleware<LabFactory>('global::unregistered');
 const explicitRegistered = strapi.middleware<LabFactory>('plugin::middleware-lab.cache');
 const pluginExplicit = strapi.plugin('middleware-lab').middleware<LabFactory>('unregistered');
@@ -140,7 +151,9 @@ declare const lookupChecks: [
   Expect<Equal<typeof pluginDynamic, unknown>>,
   Expect<Equal<typeof legacyPluginMiddleware, unknown>>,
   Expect<Equal<typeof explicit, LabFactory>>,
-  Expect<Equal<typeof explicitRegistered, LabFactory>>,
+  Expect<
+    Equal<typeof explicitRegistered, TypeArgumentOnRegisteredName<'plugin::middleware-lab.cache'>>
+  >,
   Expect<Equal<typeof pluginExplicit, LabFactory>>,
 ];
 lookupChecks satisfies unknown;

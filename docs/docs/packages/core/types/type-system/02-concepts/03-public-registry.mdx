@@ -369,6 +369,7 @@ declare global {
 ```
 
 - The contract does not depend on the default export, so `satisfies Core.ServiceFactory<'api::article.article'>` checks the factory against it: a member with the wrong type, or a missing member, is reported at the factory. A member the factory returns outside the contract is not reported, and `strapi.service(uid)` callers do not see it.
+- With strict types, `createCoreService` reads the contract too: the config must define the members the contract adds to the core service (`findPublishedTitles`), and their unannotated parameters take the contract's types instead of `any`. The overrides of the core methods keep the types of `Core.CoreAPI.Service.Extendable`.
 - A module without a `ServiceContract` export keeps the inferred type, and the generator lists its uid in `InferredServices`. `Core.ServiceFactory` rejects that uid with TS2344 (`Type '"api::legacy.legacy"' does not satisfy the constraint …`): the inferred type is read from the factory, so checking the factory against it would be circular. The marker only has keys, so the rejection does not depend on the order TypeScript checks files in, and lookups of the uid keep the inferred type. Add a `ServiceContract` export to check the factory.
 - The generator reads each source on its own, without a type checker: it finds `export type ServiceContract`, `export interface ServiceContract` and export specifiers such as `export type { ArticleContract as ServiceContract } from '../contract'`. It does not follow `export *`. A JS source is read from its sibling `<name>.d.ts`, so the declaration file can export the contract; a JSDoc `@typedef` in the JS file is not read.
 - A generic contract needs a default for each type parameter. Otherwise the generator ignores it with a warning and registers the inferred type.
@@ -474,7 +475,7 @@ A frontend or a types-only package that also includes `strict.d.ts` is typed wit
 The application program, in turn, must load every generated file. With `strictTypes: true`, type generation warns when the application tsconfig leaves the strict files out, and still writes them ([typescript-utils, strict opt-in](../../../../utils/typescript/index.md#strict-opt-in)).
 
 :::caution
-Strict mode is closed: a lookup without a registered contract resolves to `unknown`, including services of plugins that publish no contracts. Pass an explicit type argument (`strapi.plugin('x').service<MyService>('y')`) for those.
+Strict mode is closed: a lookup without a registered contract resolves to `unknown`, including services of plugins that publish no contracts. Pass an explicit type argument (`strapi.plugin('x').service<MyService>('y')`) for those. On a name with a registered contract, a type argument must extend that contract: otherwise the result is `Core.TypeArgumentOnRegisteredName<name>`, whose first use fails.
 
 A `createCoreService` service whose method returns the result of a lookup of the service itself is circular, because `TService` is inferred from the object literal that contains the lookup. The compiler reports `TS7022` on the default export and the whole service becomes `any`; annotate that method's return type to break the cycle.
 :::
