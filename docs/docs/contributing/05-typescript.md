@@ -901,6 +901,14 @@ With strict types, a direct read such as `strapi.config.server` is `unknown`. Th
 copy of the config taken when the container is created, which a later `set` leaves stale. Read
 config with `strapi.config.get('server.url')`.
 
+With strict types, `strapi.config.get` rejects a path inside a registered namespace that names a key
+the contract cannot have: `strapi.config.get('server.hostt')` is an error that lists the keys of
+`server`. Below a value the contract leaves open (an index signature, `unknown`, an array, or a
+union with a primitive), any key is accepted and the value is `unknown`. Paths of unregistered
+namespaces, dynamic paths and calls with an explicit type argument keep the permissive signature.
+`strapi.plugin(name).config(key)` and `strapi.api(name).config(key)` still return `unknown` for a key
+outside the contract.
+
 ### Policy and middleware contracts
 
 `PackagePolicies` and `PackageMiddlewares` map a full UID to the config the policy or middleware

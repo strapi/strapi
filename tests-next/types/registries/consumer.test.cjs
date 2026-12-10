@@ -1398,6 +1398,13 @@ for (const [resolution, resolutionOptions] of Object.entries(resolutions)) {
     );
   });
 
+  test(`${resolution}: strapi.config.get rejects a missing key of a registered namespace`, () => {
+    assertClean(
+      compile(['settings.d.ts', 'config-paths.ts']),
+      `${resolution}, config paths of registered namespaces`
+    );
+  });
+
   test(`${resolution}: package schemas are precise without generated schemas, other UIDs stay generic`, () => {
     assertClean(
       compile(['settings.d.ts', 'package-schemas.d.ts', 'package-schemas-open.ts']),

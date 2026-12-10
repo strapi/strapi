@@ -530,6 +530,56 @@ export type ConfigPathSuggestion<TValue, TPath> = TPath extends string
     : never
   : never;
 
+/**
+ * The keys a path segment may take under `TValue`: its keys when every member of `TValue` is an
+ * object with known keys and no index signature, any string otherwise (`unknown`, `any`, `object`,
+ * an index signature, an array, a primitive, or a union with one of them).
+ */
+type ClosedKeys<TValue> = unknown extends TValue ? string : ObjectKeys<NonNullable<TValue>>;
+
+/** {@link ClosedKeys} of each member of `TValue`. */
+type ObjectKeys<TValue> = [TValue] extends [never]
+  ? string
+  : TValue extends readonly unknown[]
+    ? string
+    : TValue extends object
+      ? string extends keyof TValue
+        ? string
+        : [keyof TValue] extends [never]
+          ? string
+          : keyof TValue & string
+      : string;
+
+/**
+ * `true` when a dotted path inside `TValue` names a key that `TValue` cannot have, e.g. `'a.typo'`
+ * under `{ a: { b: number } }`. A path is followed while its segments resolve: below a value that
+ * {@link ClosedKeys} leaves open, any key is accepted. An empty last segment, as in `'a.'`, is not
+ * missing: editors list the keys under a path being typed only when the call accepts it.
+ */
+type IsMissingPath<TValue, TPath extends string> = TPath extends `${infer THead}.${infer TRest}`
+  ? THead extends ClosedKeys<TValue>
+    ? [SegmentValue<NonNullable<TValue>, THead>] extends [never]
+      ? false
+      : IsMissingPath<SegmentValue<NonNullable<TValue>, THead>, TRest>
+    : true
+  : TPath extends ''
+    ? false
+    : TPath extends ClosedKeys<TValue>
+      ? false
+      : true;
+
+/**
+ * `never` for a path that names a key its registered namespace cannot have (see
+ * {@link IsMissingPath}), so that the argument fails against the completion candidates. `unknown`
+ * otherwise. Intersected with the path, as in {@link LegacyConfigPath}.
+ */
+type KnownConfigPath<TPath> =
+  TPath extends `${infer TNamespace extends ConfigNamespace}.${infer TKey}`
+    ? IsMissingPath<ConfigFor<TNamespace>, TKey> extends true
+      ? never
+      : unknown
+    : unknown;
+
 /** Completion candidates for a partially typed path inside a registered namespace, e.g. `'plugin::sentry.dsn'`. */
 type ConfigGetPathSuggestion<TPath> =
   TPath extends `${infer TNamespace extends ConfigNamespace}.${infer TKey}`
@@ -607,19 +657,25 @@ type StrictConfigGetter = {
   ): NoInfer<T>;
   /**
    * Reads a config value. A registered namespace, or a dotted path inside one, resolves to its contract.
-   * Editors list registered namespaces, then the keys under the path being typed.
+   * Editors list registered namespaces, then the keys under the path being typed. A path inside a
+   * registered namespace that names a key its contract cannot have is an error, e.g.
+   * `'server.hostt'`.
    *
    * A defined default replaces `undefined` in the result; `null` values are preserved.
    * The argument tuple tracks defaults that may be omitted; the intersection preserves legacy
    * inference from their values. `NoInfer` prevents contextual return types from supplying a default
    * that was never passed.
+   *
+   * `TNamespace` is never passed: editors list the registered namespaces from its constraint, which
+   * the check of the path ({@link KnownConfigPath}) hides on `TPath`.
    */
   get<
     T = unknown,
     TPath extends ConfigPath = ConfigPath,
     TArgs extends [] | [ConfigDefaultValue] = [] | [ConfigLookup<TPath, T> | undefined],
+    TNamespace extends ConfigNamespace = ConfigNamespace,
   >(
-    key: TPath | ConfigGetPathSuggestion<TPath>,
+    key: (TPath & KnownConfigPath<TPath>) | ConfigGetPathSuggestion<TPath> | TNamespace,
     ...args: TArgs & ([] | [defaultVal: ConfigLookup<TPath, T> | undefined])
   ): ConfigLookup<TPath, NoInfer<T>, NoInfer<TArgs[0]>>;
 };

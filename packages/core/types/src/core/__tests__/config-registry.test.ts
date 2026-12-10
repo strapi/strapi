@@ -188,8 +188,8 @@ pluginOptionalDefault satisfies number;
 strapi.plugin('config-lab-nested').config('provider.options.port', '1337');
 // @ts-expect-error Dotted default values must match the registered value type.
 strapi.config.get('plugin::config-lab.limit', 'ten');
-// @ts-expect-error Paths outside the contract resolve to unknown.
-strapi.config.get('plugin::config-lab.missing').anything satisfies unknown;
+// @ts-expect-error Paths outside the contract are errors.
+strapi.config.get('plugin::config-lab.missing');
 // @ts-expect-error Plugin-scoped paths outside the contract resolve to unknown.
 strapi.plugin('config-lab-nested').config('provider.missing').anything satisfies unknown;
 
@@ -241,11 +241,11 @@ const unregisteredPathWithDefault = strapi.config.get('server.port', 1337);
 unregisteredPathWithDefault satisfies number;
 const dynamicDefault = strapi.config.get(dynamicKey, 1337);
 const pluginDynamicDefault = strapi.plugin(dynamicPlugin).config(dynamicKey, 1337);
-const unknownPathDefault = strapi.config.get('plugin::config-lab.unknown', 1337);
+// @ts-expect-error A path outside the contract is an error, with a default too.
+strapi.config.get('plugin::config-lab.unknown', 1337);
 const pluginUnknownPathDefault = strapi.plugin('config-lab').config('unknown', 1337);
 dynamicDefault satisfies number;
 pluginDynamicDefault satisfies number;
-unknownPathDefault satisfies number;
 pluginUnknownPathDefault satisfies number;
 
 // Unregistered defaults widen primitive literals, like develop's `let` inference, and objects and
