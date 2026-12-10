@@ -1,3 +1,4 @@
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 import type { StagesController, WorkflowsService } from '@strapi/review-workflows/strapi-server';
 
@@ -22,8 +23,10 @@ declare const checks: [
 ];
 checks satisfies unknown;
 
-app.plugin('review-workflows').service('workflows').getAssignedWorkflow satisfies (
-  ...args: never[]
-) => unknown;
+// Loose on purpose: the licensed contract resolves to a function, not any; its signature is the package's.
+expectTypeOf(app.plugin('review-workflows').service('workflows').getAssignedWorkflow).not.toBeAny();
+expectTypeOf(app.plugin('review-workflows').service('workflows').getAssignedWorkflow).toExtend<
+  (...args: never[]) => unknown
+>();
 // @ts-expect-error The feature is not listed: the contract is `undefined`.
 app.plugin('content-releases').service('release').findPage satisfies unknown;

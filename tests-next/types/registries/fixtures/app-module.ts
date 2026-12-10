@@ -3,6 +3,7 @@
 // program, with `strapi-strict.d.ts` and the fixture application `app-module/src/index.ts`.
 // The patterns come from published applications. `parity-app.ts` compiles the same code without
 // strict types, where `strapi.app` stays develop's `any`.
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 declare const strapi: Core.Strapi;
@@ -12,7 +13,7 @@ type Equal<T, U> =
   (<V>() => V extends [T] ? 1 : 2) extends <V>() => V extends [U] ? 1 : 2 ? true : false;
 
 const appType: Equal<Core.Strapi['app'], Core.AppModule | undefined> = true;
-appType satisfies true;
+expectTypeOf(appType).branded.toEqualTypeOf<true>();
 
 // A test re-runs the application bootstrap.
 export async function rerunBootstrap() {

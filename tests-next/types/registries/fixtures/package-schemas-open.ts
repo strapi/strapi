@@ -1,5 +1,7 @@
+// @program settings.d.ts package-schemas.d.ts
 // Strict mode with package schemas and no generated ones, as plugin code compiled alone sees it:
 // declared UIDs are precise, every other UID stays generic.
+import { expectTypeOf } from 'expect-type';
 import type { Core, Internal, Modules, Schema, UID, Utils } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
@@ -35,8 +37,10 @@ declare const checks: [
 checks satisfies unknown;
 
 if (product !== null) {
-  product.name satisfies string | null;
-  product.tags satisfies Array<{ label?: string | null }>;
+  expectTypeOf(product.name).branded.toEqualTypeOf<string | null>();
+  // Loose on purpose: the fixture checks the attribute it reads from each component.
+  expectTypeOf(product.tags).not.toBeAny();
+  expectTypeOf(product.tags).toExtend<Array<{ label?: string | null }>>();
   // @ts-expect-error Not an attribute of plugin::catalog.product.
   void product.missing;
 }
@@ -48,5 +52,7 @@ void app.documents('plugin::catalog.tag').create({ data: { missing: 'x' } });
 // Content types no package declares accept any attribute.
 void app.documents('api::article.article').findMany({ filters: { anything: { $eq: 1 } } });
 const collectionType: UID.CollectionType = 'admin::user';
-collectionType satisfies string;
+// Loose on purpose: the package declares its own UID pattern; the fixture reads it as a string.
+expectTypeOf(collectionType).not.toBeAny();
+expectTypeOf(collectionType).toExtend<string>();
 export {};

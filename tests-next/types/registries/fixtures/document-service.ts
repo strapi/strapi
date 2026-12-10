@@ -1,5 +1,7 @@
+// @program settings.d.ts
 // Document Service types on registered schemas. Its own program: the entries narrow every lookup.
 // Known gaps are `@ts-expect-error` cases with a comment: fixing one makes its directive unused.
+import { expectTypeOf } from 'expect-type';
 import {
   factories,
   type Core,
@@ -592,7 +594,7 @@ void articles.findMany({ filters: { views: { $eq: 'not a number' } } });
 
 // `use()` returns the function that removes the middleware, as at runtime.
 const removeMiddleware = app.documents.use(async (_context, next) => next());
-removeMiddleware satisfies () => void;
+expectTypeOf(removeMiddleware).branded.toEqualTypeOf<() => void>();
 // @ts-expect-error `use()` does not return the service, so calls cannot be chained.
 app.documents.use(async (_context, next) => next()).use(async (_context, next) => next());
 

@@ -1,3 +1,5 @@
+// @program
+import { expectTypeOf } from 'expect-type';
 import type {} from '@strapi/strapi';
 import type {} from '@strapi/admin/strapi-server';
 import type {} from '@strapi/content-manager/strapi-server';
@@ -43,8 +45,10 @@ const adminConfig: Strapi.Registries.PackagePolicies['admin::hasPermissions'] = 
 const contentManagerConfig: Strapi.Registries.PackagePolicies['plugin::content-manager.hasPermissions'] =
   { actions: ['plugin::content-manager.explorer.raed'] };
 // Read back, the actions are strings.
-adminConfig.actions satisfies Array<string | string[] | { action: string }>;
-contentManagerConfig.actions satisfies string[] | undefined;
+// Loose on purpose: without strict types the admin config keeps its permission checks; the fixture checks the forms it reads.
+expectTypeOf(adminConfig.actions).not.toBeAny();
+expectTypeOf(adminConfig.actions).toExtend<Array<string | string[] | { action: string }>>();
+expectTypeOf(contentManagerConfig.actions).branded.toEqualTypeOf<string[] | undefined>();
 
 // Without strict types, the action provider hooks accept any handler.
 actionProvider.hooks.appliesPropertyToSubject.register((context: { actionId: number }) => context);

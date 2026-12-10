@@ -81,8 +81,8 @@ order. That is why the design keeps it.
 
 ## Guards
 
-- The consumer test (`tests-next/types/registries/consumer.test.cjs`, `yarn test:types:registries`)
-  compiles the published declarations. It checks that they never activate strict mode, that
+- The consumer tests (`tests-next/types/registries`, `yarn test:types:registries`) compile the
+  published declarations. It checks that they never activate strict mode, that
   registry contracts reference declared dependencies, that conflicting contracts report TS2717,
   and that stale generated contracts are reported even with `skipLibCheck`.
 - The Oxlint rule `strapi-registries/declared-dependencies` runs on every

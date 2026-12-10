@@ -1643,7 +1643,7 @@ that applications see, such as `Params.Create`, keep the alias and gate inside i
 an `unknown` intersection member without strict types. A conditional at the top of the alias
 resolves to its legacy branch, which prints under another name and changes the strict-off surface. The strict-off parity fixtures in
 `tests-next/types/registries/fixtures/parity-*.ts` pin that shape: they must compile against both the
-current code and the previous release. `tests-next/types/registries/consumer.test.cjs` compiles them.
+current code and the previous release. `tests-next/types/registries/program-shape.test.cjs` compiles them.
 
 Package code tied to its contract gates a type the same way, with the strict side first:
 `Core.IsStrict extends true ? <strict> : <legacy>`. Take the strict side from the contract, e.g.
@@ -1717,7 +1717,18 @@ Each package that registers contracts checks them in two places:
 - `tests-next/types/registries/fixtures/<package>-adoption.ts` checks the same lookups from an
   application, with strict mode on. `<package>-adoption-permissive.ts` checks that loading the
   contracts without strict mode keeps develop's permissive lookups.
-  `tests-next/types/registries/consumer.test.cjs` compiles both.
+  `tests-next/types/registries/consumer.test.cjs` compiles both, in each resolution: it lists every
+  fixture whose first line is `// @program <files>` and compiles it after those files, and a strict
+  one also with `noPropertyAccessFromIndexSignature`. Tests that compose several programs or vary
+  compiler options are in `program-shape.test.cjs`.
+
+The fixtures assert a lookup with [expect-type](https://github.com/mmkal/expect-type):
+`expectTypeOf(lookup).branded.toEqualTypeOf<T>()`. It is exact, and it rejects `any` and the error
+type of an unresolved import, which `lookup satisfies T` accepts. A check that is loose on purpose
+(a contract that must resolve to a function, not to its whole signature) uses
+`expectTypeOf(lookup).not.toBeAny()` and `.toExtend<T>()`, with a comment that says why. Keep
+`satisfies` for a value written in the fixture (an object literal checked against a config type),
+and `@ts-expect-error` for a negative check.
 
 Applications get typed `strapi.service(uid)` and `strapi.controller(uid)` lookups from type
 generation with `typescript.strictTypes`. Read

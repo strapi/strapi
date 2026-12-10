@@ -1,3 +1,4 @@
+import { expectTypeOf } from 'expect-type';
 import type { Core, Schema, UID } from '@strapi/strapi';
 import type {
   CEUsersService,
@@ -50,10 +51,14 @@ declare const checks: [
 ];
 checks satisfies unknown;
 
-app.plugin('licensed-provider').service('reports')?.count() satisfies number | undefined;
+expectTypeOf(app.plugin('licensed-provider').service('reports')?.count()).branded.toEqualTypeOf<
+  number | undefined
+>();
 // @ts-expect-error The service may be missing.
 app.service('plugin::licensed-provider.reports').count();
-app.service('plugin::licensed-provider.users').isSSOLocked?.() satisfies boolean | undefined;
+expectTypeOf(app.service('plugin::licensed-provider.users').isSSOLocked?.()).branded.toEqualTypeOf<
+  boolean | undefined
+>();
 
 // The admin EE edition: EE-only services may be missing, and the members it adds to CE services
 // are optional.
@@ -84,7 +89,7 @@ declare const featureChecks: [
   Core.Assert<Equal<NonNullable<typeof releases>['name'], 'cms-content-releases'>>,
 ];
 featureChecks satisfies unknown;
-app.ee.features.isEnabled(runtimeName) satisfies boolean;
+expectTypeOf(app.ee.features.isEnabled(runtimeName)).branded.toEqualTypeOf<boolean>();
 // @ts-expect-error A literal feature name is a feature of the inventory.
 app.ee.features.isEnabled('cms-content-release');
 app.ee.entitlements.register({

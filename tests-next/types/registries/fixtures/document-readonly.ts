@@ -1,3 +1,4 @@
+// @program strapi-strict.d.ts
 // Readonly arrays in Document Service params with strict types: `as const` tuples, `readonly X[]`
 // annotations and whole `as const` params objects. Its own program, with the contracts of the bundled
 // packages (`strapi-strict.d.ts`). A readonly `populate` or `fields` gives the result of its mutable

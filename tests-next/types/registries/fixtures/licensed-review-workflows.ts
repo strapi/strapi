@@ -1,3 +1,4 @@
+import { expectTypeOf } from 'expect-type';
 import type { Core, Schema, UID } from '@strapi/strapi';
 import type {
   CEUsersService,
@@ -60,7 +61,9 @@ declare const checks: [
 ];
 checks satisfies unknown;
 
-app.plugin('licensed-provider').service('reports').count() satisfies number;
+expectTypeOf(
+  app.plugin('licensed-provider').service('reports').count()
+).branded.toEqualTypeOf<number>();
 void app
   .service('plugin::licensed-provider.users')
   .create()
@@ -86,9 +89,17 @@ void app.service('admin::seat-enforcement').getDisabledUserList();
 void app.service('admin::role').ssoCheckRolesIdForDeletion([]);
 
 const articles = app.documents('api::article.article');
-articles.findFirst({
-  populate: { strapi_stage: true, strapi_assignee: true },
-}) satisfies Promise<unknown>;
+// Loose on purpose: the fixture checks that the populated licensed attributes resolve to a promise, not any.
+expectTypeOf(
+  articles.findFirst({
+    populate: { strapi_stage: true, strapi_assignee: true },
+  })
+).not.toBeAny();
+expectTypeOf(
+  articles.findFirst({
+    populate: { strapi_stage: true, strapi_assignee: true },
+  })
+).toExtend<Promise<unknown>>();
 const hiddens = app.documents('api::hidden.hidden');
 // @ts-expect-error Review workflows does not extend content types hidden from the content manager.
 hiddens.findFirst({ populate: { strapi_stage: true } }) satisfies Promise<unknown>;

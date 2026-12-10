@@ -1,18 +1,19 @@
+import { expectTypeOf } from 'expect-type';
 import type { Core, UID } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
 
 const uid: UID.ContentType = 'api::article.article';
-uid satisfies 'api::article.article';
+expectTypeOf(uid).branded.toEqualTypeOf<'api::article.article'>();
 // @ts-expect-error Generated schema declarations still narrow content type UIDs.
 const missingUID: UID.ContentType = 'api::missing.missing';
 missingUID satisfies unknown;
 
 // A type argument applies to names without a registered contract (`lookup-type-argument.ts`).
 const explicit = app.plugin('i18n').service<{ application: true }>('unregistered');
-explicit satisfies { application: true };
+expectTypeOf(explicit).branded.toEqualTypeOf<{ application: true }>();
 const explicitConfig = app.config.get<number>('server.port');
-explicitConfig satisfies number;
+expectTypeOf(explicitConfig).branded.toEqualTypeOf<number>();
 
 declare const controllers: {
   locales: { listLocales: Core.ControllerHandler };

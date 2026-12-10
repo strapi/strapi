@@ -1,3 +1,4 @@
+// @program policies.d.ts
 import type { Core } from '@strapi/strapi';
 
 // Supplying a route namespace does not activate strict policy checks.

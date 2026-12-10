@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 import type {} from '@strapi/plugin-graphql/strapi-server';
 
@@ -12,13 +14,13 @@ extension.use(({ nexus, typeRegistry }) => {
   // @ts-expect-error A type that is not registered is `undefined`.
   registered.name satisfies string;
   if (registered !== undefined) {
-    registered.config satisfies Record<string, unknown>;
+    expectTypeOf(registered.config).branded.toEqualTypeOf<Record<string, unknown>>();
     // @ts-expect-error Registration configs do not expose arbitrary fields as any.
     registered.config.kind.toUpperCase();
   }
-  typeRegistry
-    .where(({ config: { kind } }) => kind === 'types')
-    .map(({ name }) => name) satisfies string[];
+  expectTypeOf(
+    typeRegistry.where(({ config: { kind } }) => kind === 'types').map(({ name }) => name)
+  ).branded.toEqualTypeOf<string[]>();
 
   return {
     types: [nexus.objectType({ name: 'Custom', definition() {} })],
@@ -52,24 +54,30 @@ extension.use({
 // @ts-expect-error Resolvers are a resolver map, not a list.
 extension.use({ resolvers: [] });
 
-registry.register('Custom', {}, { kind: 'types' }).has('Custom') satisfies boolean;
+expectTypeOf(
+  registry.register('Custom', {}, { kind: 'types' }).has('Custom')
+).branded.toEqualTypeOf<boolean>();
 registry.registerMany([['A', {}]], (name) => ({ kind: name }));
-registry.toObject() satisfies Record<string, { name: string; definition: unknown }>;
+// Loose on purpose: the fixture checks the members it reads from the package's type definitions.
+expectTypeOf(registry.toObject()).not.toBeAny();
+expectTypeOf(registry.toObject()).toExtend<Record<string, { name: string; definition: unknown }>>();
 
 const generated = extension.generate({ typeRegistry: registry });
-generated.typeDefs satisfies string[];
-generated.resolversConfig satisfies Record<string, unknown>;
+expectTypeOf(generated.typeDefs).branded.toEqualTypeOf<string[]>();
+// Loose on purpose: the fixture checks that the resolvers config is a record, not any.
+expectTypeOf(generated.resolversConfig).not.toBeAny();
+expectTypeOf(generated.resolversConfig).toExtend<Record<string, unknown>>();
 // @ts-expect-error Generation needs the registry of the schema being built.
 extension.generate({ typeRegistry: {} });
 
 // The shadow CRUD managers chain: every `disable*` method returns its manager.
 const articles = extension.use({}).shadowCRUD('api::article.article');
-articles
-  .disableQueries()
-  .disableMutations()
-  .disableActions(['create'])
-  .isDisabled() satisfies boolean;
-articles.field('title').disableInput().disableFilters().hasInputEnabled() satisfies boolean;
+expectTypeOf(
+  articles.disableQueries().disableMutations().disableActions(['create']).isDisabled()
+).branded.toEqualTypeOf<boolean>();
+expectTypeOf(
+  articles.field('title').disableInput().disableFilters().hasInputEnabled()
+).branded.toEqualTypeOf<boolean>();
 // @ts-expect-error The shadow CRUD manager has no arbitrary members.
 articles.disable().missing();
 // @ts-expect-error A field manager has no arbitrary members.

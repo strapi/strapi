@@ -1,10 +1,9 @@
 // Strict mode with a generated `policies.ts`, written by the consumer test from `app/src`.
+import { expectTypeOf } from 'expect-type';
 import { factories, type Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
 
-type Equals<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 /** `true` only for `unknown`: `any` and every other type give `false`. */
 declare function exactlyUnknown<T>(
   value: T
@@ -12,21 +11,23 @@ declare function exactlyUnknown<T>(
 type Config<TUID extends keyof Strapi.Registries.AppPolicies> = Strapi.Registries.AppPolicies[TUID];
 
 // The registered value is the config contract: the handler's second parameter, for both forms.
-true satisfies Equals<Config<'global::isOwner'>, { field: string }>;
-true satisfies Equals<Config<'api::article.has-role'>, { roles: string[] }>;
+expectTypeOf<Config<'global::isOwner'>>().branded.toEqualTypeOf<{ field: string }>();
+expectTypeOf<Config<'api::article.has-role'>>().branded.toEqualTypeOf<{ roles: string[] }>();
 // No config parameter takes no config; an untyped JS policy accepts any config.
-true satisfies Equals<Config<'global::isPublic'>, undefined>;
+expectTypeOf<Config<'global::isPublic'>>().branded.toEqualTypeOf<undefined>();
 // Every config field is optional: the contract is kept as declared.
-true satisfies Equals<Config<'global::hasHeader'>, { header?: string }>;
+expectTypeOf<Config<'global::hasHeader'>>().branded.toEqualTypeOf<{ header?: string }>();
 declare const legacy: Config<'global::legacy'>;
-exactlyUnknown(legacy) satisfies true;
+expectTypeOf(exactlyUnknown(legacy)).branded.toEqualTypeOf<true>();
 
 // Lookups receive the config contract.
 const isOwner = app.policy('global::isOwner');
-isOwner satisfies Core.Policy<{ field: string }>;
+expectTypeOf(isOwner).branded.toEqualTypeOf<Core.Policy<{ field: string }>>();
 // @ts-expect-error The registered policy does not take another config.
 isOwner satisfies Core.Policy<{ other: number }>;
-app.policies['api::article.has-role'] satisfies Core.Policy<{ roles: string[] }>;
+expectTypeOf(app.policies['api::article.has-role']).branded.toEqualTypeOf<
+  Core.Policy<{ roles: string[] }>
+>();
 
 type Controllers = { article: { find: Core.ControllerHandler } };
 

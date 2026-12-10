@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 // Generated `plugins.d.ts` loads the declarations of the JavaScript users-permissions plugin.
 import type {} from '@strapi/plugin-users-permissions/strapi-server';
@@ -111,7 +113,7 @@ checks satisfies unknown;
 const forwardDefault = <T>(key: string, value: T): T => app.config.get<T>(key, value);
 const forwardPluginDefault = <T>(key: string, value: T): T =>
   app.plugin('unregistered').config<T>(key, value);
-forwardDefault<void>('unregistered', undefined) satisfies void;
+expectTypeOf(forwardDefault<void>('unregistered', undefined)).branded.toEqualTypeOf<void>();
 forwardPluginDefault<unknown>('unregistered', undefined) satisfies unknown;
 // @ts-expect-error A required default tuple cannot be omitted, even with explicit type arguments.
 app.config.get<unknown, 'plugin::default-semantics.port', [number]>(
@@ -136,18 +138,24 @@ const middlewaresWithDefault = app.config.get('middlewares', ['strapi::logger'])
 void features.future;
 // @ts-expect-error `config/middlewares.*` may be missing.
 void middlewares.length;
-features?.future satisfies object | undefined;
-middlewaresWithDefault.length satisfies number;
+// Loose on purpose: the fixture checks that the future flags resolve to an object, not any.
+expectTypeOf(features?.future).not.toBeAny();
+expectTypeOf(features?.future).toExtend<object | undefined>();
+expectTypeOf(middlewaresWithDefault.length).branded.toEqualTypeOf<number>();
 
 // Root keys set at startup are registered too.
-app.config.get('environment') satisfies string;
-app.config.get('autoReload') satisfies boolean;
-app.config.get('info.strapi') satisfies string;
-app.config.get('dirs.app.root') satisfies string;
+expectTypeOf(app.config.get('environment')).branded.toEqualTypeOf<string>();
+expectTypeOf(app.config.get('autoReload')).branded.toEqualTypeOf<boolean>();
+expectTypeOf(app.config.get('info.strapi')).branded.toEqualTypeOf<string>();
+expectTypeOf(app.config.get('dirs.app.root')).branded.toEqualTypeOf<string>();
 const uuid = app.config.get('uuid');
 // @ts-expect-error `package.json` may have no `strapi.uuid`.
 uuid satisfies string;
 
 // JavaScript plugins register their config through declaration files.
-app.config.get('plugin::users-permissions.jwtManagement') satisfies 'legacy-support' | 'refresh';
-app.plugin('users-permissions').config('sessions.accessTokenLifespan') satisfies number;
+expectTypeOf(app.config.get('plugin::users-permissions.jwtManagement')).branded.toEqualTypeOf<
+  'legacy-support' | 'refresh'
+>();
+expectTypeOf(
+  app.plugin('users-permissions').config('sessions.accessTokenLifespan')
+).branded.toEqualTypeOf<number>();

@@ -1,3 +1,4 @@
+// @program settings.d.ts policies-loose.d.ts
 import type { Core } from '@strapi/types';
 
 // A config typed `any` or an unresolved config type is `unknown`: the reference stays checked.

@@ -1,15 +1,14 @@
+// @program strapi-strict.d.ts
 // A user-land `defineRoute` that parses `request` into a typed `ctx.input` fits the router types
 // unchanged. Typed request input comes later, through opt-in helpers like this one, not by
 // tightening the `ctx` of the existing handler types (CMS-2543).
+import { expectTypeOf } from 'expect-type';
 import type { Context } from 'koa';
 import type { Core } from '@strapi/strapi';
 import type { z as Z } from 'zod/v4';
 
 // Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)
 // would otherwise make the comparison true for any other operand.
-type Equal<T, U> =
-  (<V>() => V extends [T] ? 1 : 2) extends <V>() => V extends [U] ? 1 : 2 ? true : false;
-
 declare const z: typeof Z;
 
 type Shape<T> =
@@ -53,8 +52,8 @@ const payRoute = defineRoute({
   request,
   async handler(ctx) {
     // The input is the zod output: `z.coerce.number()` parses the string param into a number.
-    true satisfies Equal<typeof ctx.input.params.id, number>;
-    true satisfies Equal<typeof ctx.input.body.amount, number>;
+    expectTypeOf<typeof ctx.input.params.id>().branded.toEqualTypeOf<number>();
+    expectTypeOf<typeof ctx.input.body.amount>().branded.toEqualTypeOf<number>();
     // @ts-expect-error The parsed params have only the keys the route declares.
     ctx.input.params.slug satisfies unknown;
     // @ts-expect-error The parsed body has only the keys its schema declares.
@@ -76,7 +75,7 @@ const plainPayRoute = definePlainRoute({
   request,
   config: { policies: ['admin::isAuthenticatedAdmin'] },
   async handler(ctx) {
-    true satisfies Equal<typeof ctx.input.params.id, number>;
+    expectTypeOf<typeof ctx.input.params.id>().branded.toEqualTypeOf<number>();
     ctx.body = { id: ctx.input.params.id };
   },
 });
