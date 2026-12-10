@@ -5,11 +5,6 @@
 import { expectTypeOf } from 'expect-type';
 import { factories, type Core, type Schema, type Struct } from '@strapi/strapi';
 
-// Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)
-// would otherwise make the comparison true for any other operand.
-type Equal<T, U> =
-  (<V>() => V extends [T] ? 1 : 2) extends <V>() => V extends [U] ? 1 : 2 ? true : false;
-
 interface WidgetSchema extends Struct.CollectionTypeSchema {
   collectionName: 'widgets';
   info: { singularName: 'widget'; pluralName: 'widgets'; displayName: 'Widget' };
