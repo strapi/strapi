@@ -6,15 +6,29 @@ const nextTurn = () =>
     setImmediate(resolve);
   });
 
-const databaseTransaction = (options: { commitError?: Error; rollback?: jest.Mock } = {}) => ({
+const databaseTransaction = (
+  options: { commitError?: Error; rollback?: jest.Mock; commit?: jest.Mock } = {}
+) => ({
   db: {
     async transaction(
       handler: (params: { trx: object; rollback: () => Promise<void> }) => Promise<void>
     ) {
+      let rolledBack = false;
+
       await handler({
         trx: {},
-        rollback: options.rollback ?? jest.fn().mockResolvedValue(undefined),
+        async rollback() {
+          rolledBack = true;
+          await (options.rollback ?? jest.fn().mockResolvedValue(undefined))();
+        },
       });
+
+      // A rolled-back transaction is never committed
+      if (rolledBack) {
+        return;
+      }
+
+      options.commit?.();
 
       if (options.commitError) {
         throw options.commitError;
@@ -85,12 +99,14 @@ describe('createTransaction', () => {
 
   test('commit after a rollback resolves without committing', async () => {
     const rollback = jest.fn().mockResolvedValue(undefined);
-    const transaction = createTransaction(databaseTransaction({ rollback }) as any);
+    const commit = jest.fn();
+    const transaction = createTransaction(databaseTransaction({ rollback, commit }) as any);
     await transaction.attach(async () => undefined);
 
     await expect(transaction.rollback()).resolves.toBe(true);
     await expect(transaction.commit()).resolves.toBeUndefined();
     expect(rollback).toHaveBeenCalledTimes(1);
+    expect(commit).not.toHaveBeenCalled();
   });
 
   test('commit after a failed start resolves once the start failure is rolled back', async () => {
@@ -114,11 +130,25 @@ describe('createTransaction', () => {
     expect(transaction.end()).toBe(true);
   });
 
-  test('the transactionCommit symbol still settles with the commit', async () => {
-    const transaction = createTransaction(databaseTransaction() as any);
+  test('the transactionCommit symbol settles with the commit without ending the transaction', async () => {
+    const commit = jest.fn();
+    const transaction = createTransaction(databaseTransaction({ commit }) as any);
     await transaction.attach(async () => undefined);
 
-    await expect(transaction[transactionCommit]()).resolves.toBeUndefined();
+    const committed = transaction[transactionCommit]();
+    let settled = false;
+    committed.then(() => {
+      settled = true;
+    });
+
+    // Reading the symbol does not stop the transaction: it still accepts work and has not settled
+    await expect(transaction.attach(async () => 'still open')).resolves.toBe('still open');
+    await nextTurn();
+    expect(settled).toBe(false);
+
+    transaction.end();
+    await expect(committed).resolves.toBeUndefined();
+    expect(commit).toHaveBeenCalledTimes(1);
   });
 
   test('attach resolves with the callback result', async () => {
