@@ -195,6 +195,32 @@ describe('traverseQueryPopulate', () => {
         expect(await traverse(populate)).toEqual(expected);
       }
     );
+
+    // As a sanitizer does when the caller can't read the relation's target
+    const removeAuthor: Parameters<typeof traverseQueryPopulate>[0] = ({ key }, { remove }) => {
+      if (key === 'author') {
+        remove(key);
+      }
+    };
+
+    const traverseWithoutAuthor = (populate: string[]) =>
+      traverseQueryPopulate(removeAuthor, {
+        schema: models['api::page.page'],
+        getModel: (uid: string) => models[uid],
+      })(populate);
+
+    test.each([
+      ['nested path first', ['results.author', 'results'], ['results']],
+      ['bare path first', ['results', 'results.author'], ['results']],
+      ['next to a kept sibling', ['results.author', 'results.imageMedia'], ['results.imageMedia']],
+      // Not requested bare, so nothing is added back
+      ['nested path only', ['results.author'], []],
+    ])(
+      'keeps a relation requested bare when its nested path is removed: %s',
+      async (_label, populate, expected) => {
+        expect(await traverseWithoutAuthor(populate)).toEqual(expected);
+      }
+    );
   });
 
   test('should not recurse into component attribute named "filters" in nested populate context', async () => {
