@@ -3605,7 +3605,9 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       await service.issueRecoveryCodes('1');
 
       await expect(service.isTotpLastFactor('1')).resolves.toBe(false);
-      await expect(service.removeTotp('1')).resolves.toEqual({ lastFactor: false });
+      await expect(service.removeTotp('1', { required: false })).resolves.toEqual({
+        lastFactor: false,
+      });
 
       expect(totpRows).toHaveLength(0);
       expect(passkeyRows).toHaveLength(1);
@@ -3618,7 +3620,9 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       await service.issueRecoveryCodes('1');
 
       await expect(service.isTotpLastFactor('1')).resolves.toBe(true);
-      await expect(service.removeTotp('1')).resolves.toEqual({ lastFactor: true });
+      await expect(service.removeTotp('1', { required: false })).resolves.toEqual({
+        lastFactor: true,
+      });
 
       expect(totpRows).toHaveLength(0);
       expect(recoveryRows).toHaveLength(0);
@@ -3631,10 +3635,64 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       withPasskeysOn(strapi as never);
       seedPasskey(passkeyRows);
 
-      await expect(service.removeTotp('1')).rejects.toMatchObject({
+      await expect(service.removeTotp('1', { required: false })).rejects.toMatchObject({
         details: { code: MFA_ERROR_CODES.TOTP_ONLY_USABLE_FACTOR },
       });
       expect(totpRows).toHaveLength(1);
+    });
+
+    // Two removals at once (the app here, the only passkey in another request) each read the
+    // other factor as still there before either deletes. The decision is made again after the
+    // delete, inside the transaction, so the loser of that race rolls back.
+    test('a required account cannot lose its last factor to two concurrent removals', async () => {
+      const { service, strapi, passkeyRows, totpRows, factorMocks } = setup();
+      withRelyingParty(strapi as never);
+      seedPasskey(passkeyRows);
+      const original = factorMocks.deleteMany.getMockImplementation()!;
+      factorMocks.deleteMany.mockImplementationOnce(async (args: any) => {
+        // The other request's removal of the passkey commits first
+        passkeyRows.splice(0, passkeyRows.length);
+        return original(args);
+      });
+
+      await expect(service.removeTotp('1', { required: true })).rejects.toMatchObject({
+        details: { code: MFA_ERROR_CODES.REQUIRED },
+      });
+      // Rolled back: the app is still there
+      expect(totpRows.filter((row) => row.status === 'active')).toHaveLength(1);
+    });
+
+    test('the removals of one account are serialised by a lock on its state row', async () => {
+      const { service, strapi, passkeyRows, factorMocks } = setup();
+      withRelyingParty(strapi as never);
+      seedPasskey(passkeyRows);
+      const order: string[] = [];
+      const forUpdate = vi.fn();
+      const builder: any = {
+        select: () => builder,
+        where: () => builder,
+        forUpdate() {
+          forUpdate();
+          return builder;
+        },
+        async execute() {
+          order.push('lock');
+          return [];
+        },
+      };
+      (strapi as any).db.dialect = { client: 'postgres' };
+      (strapi as any).db.queryBuilder = vi.fn(() => builder);
+      const original = factorMocks.deleteMany.getMockImplementation()!;
+      factorMocks.deleteMany.mockImplementation(async (args: any) => {
+        order.push('delete');
+        return original(args);
+      });
+
+      await service.removeTotp('1', { required: true });
+
+      expect((strapi as any).db.queryBuilder).toHaveBeenCalledWith('admin::mfa-user-state');
+      expect(forUpdate).toHaveBeenCalled();
+      expect(order.slice(0, 2)).toEqual(['lock', 'delete']);
     });
 
     test('is refused for an account with no app', async () => {
@@ -3642,7 +3700,7 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       users.get('1')!.mfaSecret = null;
       users.get('1')!.mfaEnabledAt = null;
 
-      await expect(service.removeTotp('1')).rejects.toThrow(/not set up/i);
+      await expect(service.removeTotp('1', { required: false })).rejects.toThrow(/not set up/i);
     });
 
     test('a passkey-only account answers a code check with a recovery code, never a TOTP code', async () => {
@@ -3650,7 +3708,7 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       withRelyingParty(strapi as never);
       seedPasskey(passkeyRows);
       const [recovery] = await service.issueRecoveryCodes('1');
-      await service.removeTotp('1');
+      await service.removeTotp('1', { required: false });
 
       await expect(service.assertFactor('1', validCode())).rejects.toMatchObject({
         details: { code: MFA_ERROR_CODES.INVALID_CODE },
@@ -5657,14 +5715,14 @@ describe('mfa service: passkey registration', () => {
     const theirs = String(passkeyRows[1].id);
     stored.passkeys.enabled = false;
 
-    await expect(service.deletePasskey('1', theirs)).resolves.toEqual({
+    await expect(service.deletePasskey('1', theirs, { required: false })).resolves.toEqual({
       deleted: false,
       lastFactor: false,
     });
     expect(passkeyRows).toHaveLength(2);
 
     // The fixture user holds an authenticator app, so this was not the last factor
-    await expect(service.deletePasskey('1', mine)).resolves.toEqual({
+    await expect(service.deletePasskey('1', mine, { required: false })).resolves.toEqual({
       deleted: true,
       lastFactor: false,
     });
@@ -5683,7 +5741,9 @@ describe('mfa service: passkey registration', () => {
     seedPasskeys(passkeyRows, '1', 1);
     const row = passkeyRows[0];
 
-    await expect(service.deletePasskey('1', String(row.id))).resolves.toMatchObject({
+    await expect(
+      service.deletePasskey('1', String(row.id), { required: false })
+    ).resolves.toMatchObject({
       deleted: true,
     });
 
@@ -5724,7 +5784,9 @@ describe('mfa service: passkey registration', () => {
     } as never);
 
     await expect(service.isPasskeyLastFactor('1')).resolves.toBe(true);
-    await expect(service.deletePasskey('1', String(passkeyRows[0].id))).resolves.toEqual({
+    await expect(
+      service.deletePasskey('1', String(passkeyRows[0].id), { required: false })
+    ).resolves.toEqual({
       deleted: true,
       lastFactor: true,
     });
@@ -5732,6 +5794,26 @@ describe('mfa service: passkey registration', () => {
     expect(recoveryRows).toHaveLength(0);
     expect(trustedRows).toHaveLength(0);
     await expect(service.isEnrolled('1')).resolves.toBe(false);
+  });
+
+  test('a required account cannot lose its last factor to a passkey removal racing the app removal', async () => {
+    const { service, passkeyRows, totpRows, factorMocks, strapi } = setup();
+    seedPasskeys(passkeyRows, '1', 1);
+    const original = factorMocks.deleteMany.getMockImplementation()!;
+    factorMocks.deleteMany.mockImplementationOnce(async (args: any) => {
+      // The other request's removal of the app commits first
+      totpRows.splice(0, totpRows.length);
+      return original(args);
+    });
+
+    await expect(
+      service.deletePasskey('1', String(passkeyRows[0].id), { required: true })
+    ).rejects.toMatchObject({ details: { code: 'MFA_REQUIRED' } });
+    // Rolled back, and nothing announced
+    expect(passkeyRows).toHaveLength(1);
+    expect(strapi.eventHub.emit).not.toHaveBeenCalledWith('admin.mfa.passkey.removed', {
+      userId: '1',
+    });
   });
 
   test('an administrator clearing the only factor reports it, and the codes go too', async () => {

@@ -1029,21 +1029,39 @@ export const createPasskeys = ({
 
   /** No policy check: removing a credential is never the dangerous direction. Removing the last
    * factor of the account is the caller's concern (`mfa.ts` wraps this). */
-  const deletePasskey = async (userId: string, id: string): Promise<boolean> => {
-    const row = (await query().findOne({
-      where: { id, ...owned(userId) },
-    })) as PasskeyRow | null;
+  const deletePasskey = async (
+    userId: string,
+    id: string,
+    hooks: {
+      /** First statement of the transaction: serialises this removal with the account's others. */
+      lock?: () => Promise<void>;
+      /** After the row is gone, inside the transaction: a throw here puts it back. */
+      afterDelete?: () => Promise<void>;
+    } = {}
+  ): Promise<boolean> => {
+    const deleted = await strapi.db.transaction(async () => {
+      await hooks.lock?.();
 
-    if (!row) {
-      return false;
+      const row = (await query().findOne({
+        where: { id, ...owned(userId) },
+      })) as PasskeyRow | null;
+
+      if (!row) {
+        return false;
+      }
+
+      // Scoped by `userId` too: a check that lives only on the read survives only until a reorder.
+      await query().deleteMany({ where: { id: row.id, ...owned(userId) } });
+      await hooks.afterDelete?.();
+      await recordEvent(userId, 'passkey_removed', { deviceName: row.name });
+      return true;
+    });
+
+    // After the commit, so a removal that was rolled back announces nothing
+    if (deleted) {
+      notify(userId, 'passkey_removed');
     }
-
-    // Scoped by `userId` too: a check that lives only on the read survives only until a reorder.
-    await query().deleteMany({ where: { id: row.id, ...owned(userId) } });
-    await recordEvent(userId, 'passkey_removed', { deviceName: row.name });
-    notify(userId, 'passkey_removed');
-
-    return true;
+    return deleted;
   };
 
   /** Silent: the caller's own event (`disabled`, or the administrator handler) covers it. */

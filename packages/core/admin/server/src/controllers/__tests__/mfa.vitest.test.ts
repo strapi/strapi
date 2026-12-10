@@ -580,7 +580,8 @@ describe('mfa controller', () => {
       await mfaController.removeTotp(ctx);
 
       expect(assertPasswordAndFactor).toHaveBeenCalledWith('7', 'Password123', '123456');
-      expect(removeTotp).toHaveBeenCalledWith('7');
+      // The service decides the last factor again inside its transaction, told the account is required
+      expect(removeTotp).toHaveBeenCalledWith('7', { required: true });
       expect(recordEvent).toHaveBeenCalledWith('7', 'authenticator_removed', expect.any(Object));
       expect(notify).toHaveBeenCalledWith('7', 'authenticator_removed');
       // Not a disable: nobody is signed out
@@ -982,7 +983,7 @@ describe('mfa controller', () => {
     }) => {
       const unlock = vi.fn(() => Promise.resolve(true));
       const resetUser = vi.fn(() => Promise.resolve());
-      const clearPasskeys = vi.fn(() => Promise.resolve(0));
+      const clearPasskeys = vi.fn(() => Promise.resolve({ count: 0, lastFactor: false }));
       const assertActorReauth = vi.fn(() =>
         options.reauthFails ? Promise.reject(new Error('Invalid credentials')) : Promise.resolve()
       );
@@ -994,6 +995,7 @@ describe('mfa controller', () => {
             user: { findOne },
           },
         },
+        sessionManager: () => ({ invalidateRefreshToken: vi.fn(() => Promise.resolve()) }),
       });
       const ctx = createContext(
         {},
@@ -1002,6 +1004,7 @@ describe('mfa controller', () => {
           params: { id: '3' },
           notFound: vi.fn(),
           badRequest: vi.fn(),
+          internalServerError: vi.fn(),
           request: { query: {}, body: { password: 'pw', code: '123456' } },
         }
       ) as any;
@@ -1311,6 +1314,8 @@ describe('mfa controller', () => {
       const countStoredPasskeys = vi.fn(() => Promise.resolve(2));
       const deletePasskey = vi.fn(() => Promise.resolve({ deleted: true, lastFactor: false }));
       const isPasskeyLastFactor = vi.fn(() => Promise.resolve(false));
+      const isMfaRequiredFor = vi.fn(() => Promise.resolve(false));
+      const invalidateRefreshToken = vi.fn(() => Promise.resolve());
       const clearPasskeys = vi.fn(() => Promise.resolve({ count: 2, lastFactor: false }));
       const recordEvent = vi.fn(() => Promise.resolve());
       const notify = vi.fn(() => Promise.resolve());
@@ -1330,6 +1335,7 @@ describe('mfa controller', () => {
         countStoredPasskeys,
         deletePasskey,
         isPasskeyLastFactor,
+        isMfaRequiredFor,
         clearPasskeys,
         recordEvent,
         notify,
@@ -1337,7 +1343,13 @@ describe('mfa controller', () => {
         ...overrides,
       };
 
-      setStrapi({ admin: { services: { mfa, user: { findOne } } } });
+      setStrapi({
+        admin: { services: { mfa, user: { findOne } } },
+        sessionManager: () => ({
+          listSessions: vi.fn(() => Promise.resolve([])),
+          invalidateRefreshToken,
+        }),
+      });
 
       // Read back off `mfa` itself, not the local consts above: an override in `overrides`
       // replaces the property on `mfa` (what the controller actually calls) without touching the
@@ -1356,6 +1368,7 @@ describe('mfa controller', () => {
         recordEvent: mfa.recordEvent,
         notify: mfa.notify,
         assertActorReauth: mfa.assertActorReauth,
+        invalidateRefreshToken,
         findOne,
       };
     };
@@ -1497,7 +1510,7 @@ describe('mfa controller', () => {
       const first = buildCtx(removalBody('9'));
       await mfaController.deletePasskey(first.ctx);
       expect(first.notFound).toHaveBeenCalled();
-      expect(missing.deletePasskey).toHaveBeenCalledWith('7', '9');
+      expect(missing.deletePasskey).toHaveBeenCalledWith('7', '9', { required: false });
 
       // A body that tries to supply its own owner is refused outright by the credential schema,
       // which allows no unspecified keys -- and the handler would ignore it anyway, since it
@@ -1614,7 +1627,9 @@ describe('mfa controller', () => {
     });
 
     test('the administrator delete on an empty list leaves no notice behind', async () => {
-      const doubles = buildStrapiWithPasskeys({ clearPasskeys: vi.fn(() => Promise.resolve(0)) });
+      const doubles = buildStrapiWithPasskeys({
+        clearPasskeys: vi.fn(() => Promise.resolve({ count: 0, lastFactor: false })),
+      });
       const { ctx } = buildCtx({}, {}, {}, { params: { id: '12' } });
 
       await mfaController.deleteUserPasskeys(ctx);
@@ -1622,6 +1637,45 @@ describe('mfa controller', () => {
       expect(doubles.recordEvent).not.toHaveBeenCalled();
       expect(doubles.notify).not.toHaveBeenCalled();
       expect(ctx.status).toBe(204);
+    });
+
+    test('the administrator delete refuses the acting administrator as its target', async () => {
+      const doubles = buildStrapiWithPasskeys();
+      const { ctx } = buildCtx({}, {}, {}, { params: { id: '7' } });
+
+      await expect(mfaController.deleteUserPasskeys(ctx)).rejects.toThrow(
+        /your profile to remove your own passkeys/
+      );
+      expect(doubles.assertActorReauth).not.toHaveBeenCalled();
+      expect(doubles.clearPasskeys).not.toHaveBeenCalled();
+    });
+
+    test("removing a user's last factor ends as a reset does: signed out, disabled recorded", async () => {
+      const doubles = buildStrapiWithPasskeys({
+        clearPasskeys: vi.fn(() => Promise.resolve({ count: 1, lastFactor: true })),
+      });
+      const { ctx } = buildCtx({}, {}, {}, { params: { id: '12' } });
+
+      await mfaController.deleteUserPasskeys(ctx);
+
+      expect(doubles.invalidateRefreshToken).toHaveBeenCalledWith('12');
+      expect(doubles.recordEvent).toHaveBeenCalledWith('12', 'disabled', { byUserId: '7' });
+      expect(doubles.notify).toHaveBeenCalledWith('12', 'disabled', { byUserId: '7' });
+      expect(doubles.recordEvent).toHaveBeenCalledWith('12', 'passkey_removed', {
+        byUserId: '7',
+        count: 1,
+      });
+    });
+
+    test('the administrator delete refuses, removing nothing, where sessions cannot be signed out', async () => {
+      const doubles = buildStrapiWithPasskeys();
+      (globalThis as any).strapi.sessionManager = undefined;
+      const { ctx, internalServerError } = buildCtx({}, {}, {}, { params: { id: '12' } });
+
+      await mfaController.deleteUserPasskeys(ctx);
+
+      expect(internalServerError).toHaveBeenCalled();
+      expect(doubles.clearPasskeys).not.toHaveBeenCalled();
     });
 
     test('the administrator delete is a 404 for an unknown user, and deletes nothing', async () => {

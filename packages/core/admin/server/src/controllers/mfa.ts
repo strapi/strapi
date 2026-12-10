@@ -301,8 +301,10 @@ export default {
     const user = ctx.state.user as AdminUser;
     const userId = String(user.id);
 
-    // Before anything is spent, as for disable: only the last factor going is a disable.
-    if (await mfa.isTotpLastFactor(userId)) {
+    // Before anything is spent, as for disable: only the last factor going is a disable. The
+    // service decides again inside its transaction, where a concurrent removal cannot slip past.
+    const required = await mfa.isMfaRequiredFor(user);
+    if (required && (await mfa.isTotpLastFactor(userId))) {
       await assertMayRemoveLastFactor(mfa, user);
     }
 
@@ -310,7 +312,7 @@ export default {
     const { password, code } = ctx.request.body as RemoveTotp.Request['body'];
 
     await mfa.assertPasswordAndFactor(userId, password, code);
-    const { lastFactor } = await mfa.removeTotp(userId);
+    const { lastFactor } = await mfa.removeTotp(userId, { required });
 
     if (lastFactor) {
       await finishLastFactorRemoval(ctx, mfa, sessionManager, userId);
@@ -550,7 +552,9 @@ export default {
     const userId = String(user.id);
 
     // The last factor going is a disable, refusal and eviction included, checked before anything
-    // is spent
+    // is spent. The service decides again inside its transaction, where a concurrent removal
+    // cannot slip past.
+    const required = await mfa.isMfaRequiredFor(user);
     if (await mfa.isPasskeyLastFactor(userId)) {
       if (!getSessionManager()) {
         return ctx.internalServerError();
@@ -563,7 +567,7 @@ export default {
     // which is a denial of a factor they may need when their phone is not to hand.
     await mfa.assertPasswordAndFactor(userId, password, code.trim());
 
-    const { deleted, lastFactor } = await mfa.deletePasskey(userId, id);
+    const { deleted, lastFactor } = await mfa.deletePasskey(userId, id, { required });
     if (!deleted) {
       return ctx.notFound('Passkey not found');
     }
@@ -611,12 +615,35 @@ export default {
       return ctx.notFound('User does not exist');
     }
 
+    // Removing the last factor signs the user out everywhere, so a deployment that cannot must
+    // refuse before anything is removed, as `disable` does
+    const sessionManager = getSessionManager();
+    if (!sessionManager) {
+      return ctx.internalServerError();
+    }
+
+    // Administrator recovery for *another* account, for the reason `resetUser` gives: on yourself
+    // it would remove a factor with no code and no `MFA_REQUIRED` refusal.
+    if (String(target.id) === String(ctx.state.user.id)) {
+      throw new ValidationError(
+        'Use the two-factor settings in your profile to remove your own passkeys.'
+      );
+    }
+
     await authorizeActionOnUser(ctx, mfa, target);
 
     const targetId = String(target.id);
     const byUserId = String(ctx.state.user.id);
     // When the passkeys were the user's last factor, their recovery codes and trusted devices go too
-    const { count } = await mfa.clearPasskeys(targetId);
+    const { count, lastFactor } = await mfa.clearPasskeys(targetId);
+
+    if (lastFactor) {
+      // The user is left with no factor, as by a reset, so it ends as `resetUser` does: every
+      // session signed out, then the `disabled` event and its notice.
+      await sessionManager('admin').invalidateRefreshToken(targetId);
+      await mfa.recordEvent(targetId, 'disabled', { byUserId });
+      mfa.notify(targetId, 'disabled', { byUserId });
+    }
 
     if (count > 0) {
       await mfa.recordEvent(targetId, 'passkey_removed', { byUserId, count });

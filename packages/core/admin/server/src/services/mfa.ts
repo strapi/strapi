@@ -44,7 +44,7 @@ import {
   USER_STATE_UID,
 } from '../mfa/models';
 
-const { ApplicationError, RateLimitError, ValidationError } = errors;
+const { ApplicationError, PolicyError, RateLimitError, ValidationError } = errors;
 
 export { FUTURE_FLAG };
 
@@ -2021,11 +2021,45 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     });
   };
 
-  /** Inside the caller's transaction, after a factor went: whether that was the last one, in which
-   * case the account is left as `disable` leaves it. */
-  const settleAfterFactorRemoval = async (userId: string): Promise<boolean> => {
+  /**
+   * Serialises the factor removals of one account: the first statement of their transaction locks
+   * the account's state row, so a second removal waits for the first to commit and then sees what
+   * it removed. Without it, removing the app and the only passkey at once could each see the other
+   * factor still there, and together leave a required account with none. SQLite runs one write
+   * transaction at a time, and does not support the lock.
+   */
+  const lockFactors = async (userId: string): Promise<void> => {
+    const client = strapi.db.dialect?.client;
+    if (!client || client === 'sqlite') {
+      return;
+    }
+    await strapi.db
+      .queryBuilder(USER_STATE_UID)
+      .select('id')
+      .where({ userId: userIdOf(userId) })
+      .forUpdate()
+      .execute();
+  };
+
+  const requiredError = () =>
+    new PolicyError(
+      'Two-factor authentication is required for your account and cannot be disabled.',
+      { code: MFA_ERROR_CODES.REQUIRED }
+    );
+
+  /**
+   * Inside the removal's transaction, after a factor went: whether that was the last one. If it
+   * was and the account must keep two-factor authentication, it throws, which rolls the removal
+   * back: the decision is made on the state this transaction sees, not on an earlier read a
+   * concurrent removal could have made stale. Otherwise a last factor leaves the account as
+   * `disable` leaves it.
+   */
+  const settleAfterFactorRemoval = async (userId: string, required: boolean): Promise<boolean> => {
     if (await isEnrolled(userId)) {
       return false;
+    }
+    if (required) {
+      throw requiredError();
     }
     await clearFactorlessCredentials(userId);
     return true;
@@ -2037,11 +2071,15 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   /**
    * Removes the authenticator app, active and pending, and nothing else: the passkeys stay. When it
-   * was the last factor the account is left exactly as `disable` leaves it. Refused while the
-   * passkeys left behind could not be used to log in (the policy is off or the deployment cannot
-   * run a ceremony): the account would keep challenging with only its recovery codes to answer.
+   * was the last factor the account is left exactly as `disable` leaves it, and refused when
+   * `required` says the account must keep a factor. Refused while the passkeys left behind could
+   * not be used to log in (the policy is off or the deployment cannot run a ceremony): the account
+   * would keep challenging with only its recovery codes to answer.
    */
-  const removeTotp = async (userId: string): Promise<RemoveTotpResult> => {
+  const removeTotp = async (
+    userId: string,
+    { required }: { required: boolean }
+  ): Promise<RemoveTotpResult> => {
     if (!(await findTotp(userId, 'active'))) {
       throw new ValidationError('Two-factor authentication is not set up for this account');
     }
@@ -2051,39 +2089,50 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
         { code: MFA_ERROR_CODES.TOTP_ONLY_USABLE_FACTOR }
       );
     }
+    // Outside the transaction: a racing first insert fails on the unique index, which would abort
+    // a Postgres transaction
+    await ensureState(userId);
     return strapi.db.transaction(async () => {
+      await lockFactors(userId);
       await factorQuery().deleteMany({ where: { userId: userIdOf(userId), type: 'totp' } });
-      return { lastFactor: await settleAfterFactorRemoval(userId) };
+      return { lastFactor: await settleAfterFactorRemoval(userId, required) };
     });
   };
 
-  /** The account's own passkey removal: when it was the last factor, the account is left as
-   * `disable` leaves it. */
+  /** The account's own passkey removal: as `removeTotp`, the last factor is refused when
+   * `required`, and otherwise leaves the account as `disable` leaves it. */
   const deletePasskey = async (
     userId: string,
-    id: string
+    id: string,
+    { required }: { required: boolean }
   ): Promise<{ deleted: boolean; lastFactor: boolean }> => {
-    const deleted = await passkeys.deletePasskey(userId, id);
-    if (!deleted) {
-      return { deleted, lastFactor: false };
-    }
-    const lastFactor = await strapi.db.transaction(() => settleAfterFactorRemoval(userId));
+    await ensureState(userId);
+    let lastFactor = false;
+    const deleted = await passkeys.deletePasskey(userId, id, {
+      lock: () => lockFactors(userId),
+      async afterDelete() {
+        lastFactor = await settleAfterFactorRemoval(userId, required);
+      },
+    });
     return { deleted, lastFactor };
   };
 
   /** Whether removing passkey `id` would leave the account with no factor, so the controller can
-   * apply `/mfa/disable`'s refusal before anything is spent. */
+   * apply `/mfa/disable`'s refusal before anything is spent. The service checks again, atomically. */
   const isPasskeyLastFactor = async (userId: string): Promise<boolean> =>
     !(await hasActiveTotp(userId)) && (await passkeys.countStoredPasskeys(userId)) <= 1;
 
   /** An administrator removing another user's passkeys. Silent (the caller records the event);
    * when they were the user's last factor, the account is left as `disable` leaves it. */
-  const clearPasskeys = async (userId: string): Promise<{ count: number; lastFactor: boolean }> =>
-    strapi.db.transaction(async () => {
+  const clearPasskeys = async (userId: string): Promise<{ count: number; lastFactor: boolean }> => {
+    await ensureState(userId);
+    return strapi.db.transaction(async () => {
+      await lockFactors(userId);
       const count = await passkeys.clearPasskeys(userId);
-      const lastFactor = count > 0 ? await settleAfterFactorRemoval(userId) : false;
+      const lastFactor = count > 0 ? await settleAfterFactorRemoval(userId, false) : false;
       return { count, lastFactor };
     });
+  };
 
   /**
    * Boot-time repair. The foreign keys remove a deleted user's rows; this covers a database where
