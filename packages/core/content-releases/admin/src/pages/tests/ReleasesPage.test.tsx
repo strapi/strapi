@@ -647,7 +647,7 @@ describe('Releases home page', () => {
       );
     });
 
-    // Autumn campaign: released at 10:53:04.506, the picker never produces seconds
+    // Released at 10:53:04.506, the picker never produces seconds
     it('matches the whole minute when a time is picked too', async () => {
       const requests = captureRequests();
       const { user } = render(<ReleasesPage />);
