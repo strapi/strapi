@@ -82,7 +82,7 @@ it, and CI runs them in the `typescript` job.
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | `registries/`           | The registered contracts, from consumer programs in three module resolutions: plain fixtures (`consumer.test.cjs`) and program shapes (`program-shape.test.cjs`). | `yarn test:types:registries`              |
 | `contract-any/`         | No new `any` in the registered contracts, against `known-any.json` (`check.cjs`).                                                                                 | `yarn test:types:contract-any`            |
-| `strict-off-parity/`    | With strict types off, type generation and the types of `@strapi/strapi` and `@strapi/types` equal the merge base's, built outside the repository (`run.cjs`).    | `yarn test:types:strict-off --build-base` |
+| `strict-off-parity/`    | With strict types off, the exported `any`s, the exported types (additions pass) and type generation match the merge base's, without an application (`run.cjs`).   | `yarn test:types:strict-off --build-base` |
 | `examples/strict-types` | The strict types example application: its type generation, then `tsc` (`test:example`, the example's `test:ts`).                                                  | `yarn test:types:example`                 |
 
 `yarn test:ts` runs `registries/`, the example and `contract-any/`, as `yarn workspace

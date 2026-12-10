@@ -487,8 +487,8 @@ contracts, strict lookups). Package sources must therefore compile in both modes
   such as the owner's contract type or `NonNullable` of a license-gated one.
 - Packages whose `registries.ts` imports `@strapi/strapi/strict-types` (plugins) exclude it from
   `tsconfig.build.json`, since it turns strict mode on.
-- `yarn test:ts` keeps checking the sources in strict mode, and the strict-off parity helper
-  (`tests-next/types/strict-off-parity`) compares the published types with develop.
+- `yarn test:ts` keeps checking the sources in strict mode, and the strict-off parity checks
+  (`tests-next/types/strict-off-parity`) compare the published types with develop.
 
 A package's own contracts come from its `src/` directory. A package that looks up another
 package's services, controllers, policies, or config loads that package's contracts from
@@ -1659,9 +1659,7 @@ own inferred type. Copy the legacy side verbatim from the line you replace. Gate
 
 Check the change on the resolved types, not on the declaration text: gated lines print
 differently in the emitted `.d.ts` files, but must resolve to the same types without strict mode.
-`yarn test:types:strict-off` prints the resolved server entry types of the packages in
-`app/probes/surface-providers.ts` and reports how they differ from the merge base with develop.
-Review that report: an entry may widen, never narrow.
+`yarn test:types:strict-off` compares the resolved types with the merge base with develop.
 
 ## Verifying changes
 
@@ -1672,23 +1670,26 @@ editor completions, generated application modules in CommonJS and ECMAScript mod
 applications, and accidental publication of strict activation. CI runs these checks
 after the monorepo build.
 
-`yarn test:types:strict-off` runs the strict-off parity helper (`tests-next/types/strict-off-parity`),
-and CI runs it after the published-contract tests. It compares this checkout with its merge base
-with develop (`git merge-base origin/develop HEAD`), the commit the change starts from, so commits
-that land on develop after it never show up. Its fixture application has no
-`typescript.strictTypes`. The helper generates the application's types with both checkouts and
-checks that:
+`yarn test:types:strict-off` runs the strict-off parity checks (`tests-next/types/strict-off-parity`).
+They compare this checkout with its merge base with develop (`git merge-base origin/develop HEAD`),
+the commit the change starts from, so commits that land on develop after it never show up. They
+read declarations and type generators, without an application, and without `Settings.strict`:
 
-- `types/generated/*` is the same;
-- every type the application reaches through `@strapi/strapi` and `@strapi/types` (the probes in
-  `app/probes/surface-core.ts`, and every Strapi-declared type they reference) prints the same;
-- the application, and the types it declares equivalent in `app/equivalence`, compile without
-  errors.
+- `any.cjs`: every `any` that the merge base declares in the exported types of `@strapi/strapi` and
+  `@strapi/types` (members, signature parameters and results, index signatures, 4 levels deep) is
+  still `any`. Applications and plugins read and assign these `any`s.
+- `surface.cjs`: every export of `@strapi/strapi`, and every Strapi type it reaches, prints the same
+  or adds to it. A new export, a new optional member and a new type parameter with a default pass;
+  a removed or changed export, member, signature or type parameter, and a new required member,
+  fail. Types print with their export path (`Core.Service`), so moving a type to another file
+  changes nothing. `--out <dir>` writes both surfaces, `--verbose` lists the additions.
+- `typegen.cjs`: the merge base's and this checkout's `@strapi/typescript-utils` generators write
+  the same files for fixed registered schemas (`typegen/schemas.json`), with the artifacts that
+  `strapi ts:generate-types` passes without `typescript.strictTypes`.
 
-It fails on any difference, and prints it as a diff. It also prints the types of other packages'
-server entries (`app/probes/surface-providers.ts`) and how they differ from the merge base without
-failing: with strict types off, provider types may only widen. Review that report as part of the
-change.
+The policy accepts additions, so nothing is recorded or cleaned up when a change adds to the types,
+and the checks keep working on develop: there, a pull request's merge base is the develop commit it
+starts from. Each check prints what changed, with the baseline's and the head's types.
 
 The merge base must be built. Build the head checkout, then run:
 
@@ -1696,14 +1697,18 @@ The merge base must be built. Build the head checkout, then run:
 yarn test:types:strict-off --build-base
 ```
 
-It extracts the merge base with `git archive` into the system temporary directory, outside the
-repository, installs it, builds the packages the fixture application imports, and compares. Later
-runs reuse that build until the merge base changes, for example after a rebase on develop: then
-the helper names the command again. CI runs the same command, on the pull request's merge commit,
-whose merge base is the develop commit it merges into. Nothing is committed or regenerated by hand
-at a rebase. `--base-dir <dir>` builds the merge base elsewhere, and
-`node tests-next/types/strict-off-parity/run.cjs --baseline <checkout>` compares with a checkout you
-built yourself.
+It extracts the merge base with `git archive` outside the repository, installs it, builds the
+declarations of `@strapi/types`, `@strapi/core`, `@strapi/strapi` and the workspaces they import,
+and `@strapi/typescript-utils`, and keeps a copy of those (a few megabytes) in the system temporary
+directory. Third-party packages resolve from this checkout, so a dependency update never reads as a
+change of Strapi's types. Later runs reuse the copy until the merge base changes, for example after
+a rebase on develop: then the checks name the command again. CI runs the three checks in the
+`typescript` job, and caches the copy by merge base commit. `--base-dir <dir>` keeps it elsewhere,
+and `--baseline <checkout>` compares with a checkout you built yourself. Each check also runs alone:
+`yarn test:types:strict-off:any`, `:surface` and `:typegen`.
+
+Application code that must keep compiling without strict types is a strict-off parity fixture in
+`tests-next/types/registries/fixtures/parity-*.ts` (read above).
 
 `packages/core/types/tests/strict-off/*.ts` also pins the exported types with `Equal` assertions
 that `yarn workspace @strapi/types test:ts` compiles without strict mode: add one for each new type

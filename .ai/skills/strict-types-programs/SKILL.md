@@ -26,14 +26,14 @@ So an error that shows in only one program is not noise: fix it in a way both pr
 
 ## Gates (all read `dist/`: run `yarn build` first)
 
-| Command                                   | Fails when                                                                                                                                                    | In `yarn test:ts` |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `yarn test:types:registries`              | a published contract breaks for an application (both switch states, Bundler/Node/NodeNext, `tests-next/types/registries/fixtures/*`)                          | yes               |
-| `yarn test:types:example`                 | `examples/strict-types` stops compiling with strict types on                                                                                                  | yes               |
-| `yarn test:types:contract-any`            | an application reads a new `any` in a registered contract (`NEW` / `GONE` / `NO REASON`)                                                                      | yes               |
-| `yarn test:types:strict-off --build-base` | without strict types, `types/generated/*` or a type reached through `@strapi/strapi` / `@strapi/types` prints differently than on the merge base with develop | **no**            |
+| Command                                   | Fails when                                                                                                                                                                                                              | In `yarn test:ts` |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `yarn test:types:registries`              | a published contract breaks for an application (both switch states, Bundler/Node/NodeNext, `tests-next/types/registries/fixtures/*`)                                                                                    | yes               |
+| `yarn test:types:example`                 | `examples/strict-types` stops compiling with strict types on                                                                                                                                                            | yes               |
+| `yarn test:types:contract-any`            | an application reads a new `any` in a registered contract (`NEW` / `GONE` / `NO REASON`)                                                                                                                                | yes               |
+| `yarn test:types:strict-off --build-base` | without strict types, an exported `any` of the merge base with develop narrows, a type reached through `@strapi/strapi` / `@strapi/types` is removed or changed (additions pass), or type generation writes other files | **no**            |
 
-`test:types:strict-off` also prints a providers report (other packages' server entries) that never fails. Read it: an entry may widen, never narrow. CI runs all four in the `typescript` job of `.github/workflows/tests.yml`.
+CI runs all four in the `typescript` job of `.github/workflows/tests.yml`.
 
 ## Rules
 
