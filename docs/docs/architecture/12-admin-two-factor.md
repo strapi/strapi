@@ -8,6 +8,7 @@ review_notes:
   - 2026-12-10, data model rewritten for the move from content types and `admin::user`/`admin::role` columns to internal models (factor table, user state, role requirements, foreign keys, password binding, reconcile). Checked against the code.
   - 2026-12-10, separate factors (enrolled and usable, removing the authenticator app, the challenge `factors`, `/mfa/me` `factors`, recovery codes and the last factor) checked against the code.
   - 2026-12-10, data transfer paragraph added for the restore exclusions and the security settings in the configuration stage. Checked against the code.
+  - 2026-12-10, throttling rewritten for the attempt counter column on `admin::mfa-user-state` (fixed window, refunds bound to their window, no row for a success or a setup typo). Checked against the code.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -267,18 +268,44 @@ after a few guesses, which is why the account tier exists (NIST SP 800-63B).
 | Per challenge | `maxChallengeAttempts`                     | 5           | The challenge reports `exhausted`              |
 | Per account   | `maxUserAttempts` over `userAttemptWindow` | 10 per 900s | 429 on challenge create, `throttled` on verify |
 
-The account tier counts `challenge_failed` rows in `admin::mfa-event`, so it is durable across
-process restarts. A wrong **password** never records one: `assertPasswordAndFactor` throws before
+The account tier is a counter on the account's `admin::mfa-user-state` row: `failedAttempts` and
+`failedAttemptsWindowStartedAt`. It is durable across process restarts and shared by every
+replica. A wrong **password** never charges it: `assertPasswordAndFactor` throws before
 `assertFactor` runs, so a password guess cannot burn a victim's factor attempts. Enrolment
-verification (`/mfa/enrol/verify`) checks and records against the same account tier.
+verification (`/mfa/enrol/verify`) charges the same counter.
 
 Every path that verifies a factor (`verifyChallenge`, `assertFactor`, `completeEnrolment` and the
-passkey `verifyAssertion`) goes through `reserveAttempt`. It writes the `challenge_failed` row
-first and counts afterwards, including that row, so the k-th concurrent request sees at least k
-rows and a burst cannot verify more than `maxUserAttempts` codes. A wrong code keeps the row and
-sends the notice. Any other outcome (a success, an exhausted challenge, an error) deletes it, so
-only wrong codes count. `isAccountThrottled` is still the check on paths that verify nothing, such
-as creating a challenge.
+passkey `verifyAssertion`) goes through `reserveAttempt`, which counts the attempt before any code
+is checked:
+
+1. An expired window restarts: one `UPDATE` sets `failedAttempts = 0` and the window start to now
+   where the window start is null or older than `userAttemptWindow`.
+2. The window start is read back, then one conditional increment runs where `userId`, that window
+   start and `failedAttempts < maxUserAttempts` all match. One affected row means the attempt is
+   reserved. The database serialises the increments of one row, so a burst cannot verify more than
+   `maxUserAttempts` codes in a window. If a restart lands between the read and the increment, the
+   increment matches nothing and the reservation reads again.
+
+Each statement is one autocommit `UPDATE` on one row, so it holds the row lock only for that
+statement. A factor removal that holds the same row with `lockFactors` makes it wait, but cannot
+deadlock with it. The state row is created on first use, outside any transaction.
+
+The caller then settles the reservation:
+
+- A wrong login code (or passkey) keeps the attempt, writes one `challenge_failed` notice row and
+  emits the hub event, so the account holder still learns that someone has the password.
+- A wrong setup code keeps the attempt and emits the hub event, which the audit log records. It
+  writes no row: a typo while scanning the QR code is not a security event, so it never reaches the
+  security notice or the events list.
+- Any other outcome (a success, an exhausted challenge, an error) gives the attempt back with a
+  decrement where `failedAttempts > 0`, bound to the window the attempt was counted in. A refund
+  that lands after the window restarted does nothing, so it cannot lower the new window's count. A
+  successful login writes no row.
+
+The window is **fixed**, not rolling: it starts at the first attempt after the previous window
+expired, and the count restarts when it ends. Up to `maxUserAttempts` failures at the end of one
+window and as many at the start of the next can land close together. `isAccountThrottled` reads
+the counter on paths that verify nothing, such as creating a challenge or the passkey options.
 
 The routes that verify a password or a code also carry `admin::rateLimit`. On the authenticated
 ones the route config passes `keyGenerator: accountRateLimitKey` (`server/src/middlewares/mfa-rate-limit.ts`),
@@ -301,7 +328,7 @@ All keys live under `admin.auth.mfa` in `config/admin.(js|ts)`.
 | `challengeTtl`                       | `300`     | Seconds a challenge stays usable                           |
 | `maxChallengeAttempts`               | `5`       | Per-challenge guesses                                      |
 | `maxUserAttempts`                    | `10`      | Account-scoped failures                                    |
-| `userAttemptWindow`                  | `900`     | Seconds the account counter looks back over                |
+| `userAttemptWindow`                  | `900`     | Length in seconds of the fixed account attempt window      |
 | `recoveryCodeCount`                  | `10`      | Codes minted per set                                       |
 | `issuer`                             | app name  | Shown in the authenticator app                             |
 | `emailTemplate`                      | built-in  | `{ subject, text, html }` for the "settings changed" mail  |
@@ -327,11 +354,11 @@ no two-factor column.
 | UID                           | Table                                | Holds                                                                                        |
 | ----------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------- |
 | `admin::mfa-factor`           | `strapi_admin_mfa_factors`           | One row per factor: the TOTP authenticator (`type: totp`) and each passkey (`type: passkey`) |
-| `admin::mfa-user-state`       | `strapi_admin_mfa_user_states`       | At most one row per user: enforcement stamps and the pending passkey registration            |
+| `admin::mfa-user-state`       | `strapi_admin_mfa_user_states`       | At most one row per user: enforcement stamps, the attempt counter, pending passkey ceremony  |
 | `admin::mfa-role-requirement` | `strapi_admin_mfa_role_requirements` | The roles `optional` enforcement requires, see [Enforcement](./13-admin-mfa-enforcement.md)  |
 | `admin::mfa-recovery-code`    | `strapi_admin_mfa_recovery_codes`    | One row per code, bcrypt-hashed                                                              |
 | `admin::mfa-challenge`        | `strapi_admin_mfa_challenges`        | Pending challenges. Grants no access on its own                                              |
-| `admin::mfa-event`            | `strapi_admin_mfa_events`            | In-app notices, and the account attempt counter                                              |
+| `admin::mfa-event`            | `strapi_admin_mfa_events`            | In-app notices                                                                               |
 | `admin::mfa-trusted-device`   | `strapi_admin_mfa_trusted_devices`   | See [Trusted devices](./14-admin-trusted-devices.md)                                         |
 
 The `admin::` uid prefix keeps every model in the data transfer's protected set, and the
