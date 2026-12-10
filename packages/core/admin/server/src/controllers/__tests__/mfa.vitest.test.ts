@@ -4,9 +4,28 @@ import createContext from 'unit-test-utils/create-context';
 import mfaController from '../mfa';
 import { MFA_TRUST_COOKIE_NAME } from '../../../../shared/utils/session-auth';
 
-const setStrapi = (value: object) => {
+/**
+ * Every test's `admin::mfa` double gets the step-up methods unless it brings its own: a step-up
+ * that passes, and a `/mfa/me` with no method. The step-up tests replace them to assert on them.
+ */
+const stepUpDefaults = () => ({
+  describeStepUp: vi.fn(() => Promise.resolve({ reauthMethods: [], recentLoginUntil: null })),
+  consumeStepUp: vi.fn(() => Promise.resolve()),
+  peekStepUp: vi.fn(() => Promise.resolve()),
+  isEnrolled: vi.fn(() => Promise.resolve(true)),
+  assertEnrolmentPossible: vi.fn(() => Promise.resolve()),
+});
+
+const setStrapi = (value: any) => {
+  const mfa = value?.admin?.services?.mfa;
+  if (mfa) {
+    value.admin.services.mfa = { ...stepUpDefaults(), ...mfa };
+  }
   (globalThis as any).strapi = value;
 };
+
+/** The `admin::mfa` double the last `setStrapi` installed. */
+const mfaDouble = () => (globalThis as any).strapi.admin.services.mfa;
 
 const DEFAULT_USER = {
   id: 7,
@@ -148,6 +167,8 @@ describe('mfa controller', () => {
         trustedDevicesEnabled: true,
         passkeysEnabled: true,
         hasLocalPassword: false,
+        reauthMethods: [],
+        recentLoginUntil: null,
         factors: { totp: { enabledAt }, passkeys: 1, passkeysUsable: true },
       },
     });
@@ -196,6 +217,8 @@ describe('mfa controller', () => {
           trustedDevicesEnabled: true,
           passkeysEnabled: true,
           hasLocalPassword: false,
+          reauthMethods: [],
+          recentLoginUntil: null,
           factors: { totp: null, passkeys: 0, passkeysUsable: true },
         },
       });
@@ -343,14 +366,55 @@ describe('mfa controller', () => {
     });
   });
 
-  test('enrol requires the current password', async () => {
+  test('enrol spends a step-up for mfa.enrol, and nothing is stored without one', async () => {
     const beginEnrolment = vi.fn();
-    setStrapi({ admin: { services: { mfa: { isEnabled: vi.fn(() => true), beginEnrolment } } } });
+    const consumeStepUp = vi.fn(() =>
+      Promise.reject(
+        new errors.ForbiddenError('The step-up token is expired', { code: 'MFA_REAUTH_INVALID' })
+      )
+    );
+    setStrapi({
+      admin: { services: { mfa: { isEnabled: vi.fn(() => true), beginEnrolment, consumeStepUp } } },
+    });
 
     const { ctx } = buildCtx({});
 
-    await expect(mfaController.enrol(ctx)).rejects.toMatchObject({ name: 'ValidationError' });
+    await expect(mfaController.enrol(ctx)).rejects.toMatchObject({
+      details: { code: 'MFA_REAUTH_INVALID' },
+    });
+    expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.enrol', {});
     expect(beginEnrolment).not.toHaveBeenCalled();
+  });
+
+  test('enrol refuses a body that still carries a password, before the token is spent', async () => {
+    const beginEnrolment = vi.fn();
+    const consumeStepUp = vi.fn(() => Promise.resolve());
+    setStrapi({
+      admin: { services: { mfa: { isEnabled: vi.fn(() => true), beginEnrolment, consumeStepUp } } },
+    });
+
+    const { ctx } = buildCtx({ password: 'pw', code: '123456' });
+
+    await expect(mfaController.enrol(ctx)).rejects.toMatchObject({ name: 'ValidationError' });
+    expect(consumeStepUp).not.toHaveBeenCalled();
+    expect(beginEnrolment).not.toHaveBeenCalled();
+  });
+
+  test('enrol checks what an enrolment needs before the token is spent', async () => {
+    const consumeStepUp = vi.fn(() => Promise.resolve());
+    const assertEnrolmentPossible = vi.fn(() =>
+      Promise.reject(new errors.ValidationError('no local password'))
+    );
+    setStrapi({
+      admin: {
+        services: { mfa: { isEnabled: () => true, consumeStepUp, assertEnrolmentPossible } },
+      },
+    });
+
+    await expect(mfaController.enrol(buildCtx({}).ctx)).rejects.toMatchObject({
+      message: 'no local password',
+    });
+    expect(consumeStepUp).not.toHaveBeenCalled();
   });
 
   test('enrol/verify returns recovery codes exactly once, and notifies of the change', async () => {
@@ -417,14 +481,18 @@ describe('mfa controller', () => {
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
-  test('enrol forwards a trimmed code so an enrolled user can start a replacement', async () => {
+  test('enrol starts the enrolment once the step-up is spent', async () => {
     const beginEnrolment = vi.fn(() => Promise.resolve({ secret: 's', otpauthUri: 'otpauth://x' }));
     setStrapi({ admin: { services: { mfa: { isEnabled: () => true, beginEnrolment } } } });
-    const { ctx } = buildCtx({ password: 'pw', code: ' 123456 ' });
+    const { ctx } = buildCtx({});
 
     await mfaController.enrol(ctx);
 
-    expect(beginEnrolment).toHaveBeenCalledWith('7', 'pw', '123456');
+    expect(mfaDouble().consumeStepUp.mock.invocationCallOrder[0]).toBeLessThan(
+      beginEnrolment.mock.invocationCallOrder[0]
+    );
+    expect(beginEnrolment).toHaveBeenCalledWith('7');
+    expect(ctx.body).toEqual({ data: { secret: 's', otpauthUri: 'otpauth://x' } });
   });
 
   test('verifyEnrolment records authenticator_replaced when the service reports a replacement', async () => {
@@ -470,40 +538,32 @@ describe('mfa controller', () => {
     expect(notify).toHaveBeenCalledWith('7', 'enabled');
   });
 
-  test('disable requires both the password and a valid code', async () => {
-    const assertPasswordAndFactor = vi.fn(() =>
-      Promise.reject(new errors.ValidationError('Invalid credentials'))
-    );
+  test('disable spends a step-up for mfa.disable before anything is changed', async () => {
+    const consumeStepUp = vi.fn(() => Promise.reject(new errors.ForbiddenError('Invalid step-up')));
     const disableFn = vi.fn();
     const recordEvent = vi.fn();
     const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
       isEnabled: vi.fn(() => true),
       isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      assertPasswordAndFactor,
+      consumeStepUp,
       disable: disableFn,
       recordEvent,
     });
 
-    // Missing code entirely -- rejected by the validator before the service is even reached.
-    const { ctx: missingCodeCtx } = buildCtx({ password: 'Password123' });
-    await expect(mfaController.disable(missingCodeCtx)).rejects.toMatchObject({
+    // A body that still carries inline credentials -- rejected before the token is spent.
+    const { ctx: legacyCtx } = buildCtx({ password: 'Password123', code: '123456' });
+    await expect(mfaController.disable(legacyCtx)).rejects.toMatchObject({
       name: 'ValidationError',
     });
-    expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+    expect(consumeStepUp).not.toHaveBeenCalled();
 
-    // Missing password entirely -- same.
-    const { ctx: missingPasswordCtx } = buildCtx({ code: '123456' });
-    await expect(mfaController.disable(missingPasswordCtx)).rejects.toMatchObject({
-      name: 'ValidationError',
-    });
-    expect(assertPasswordAndFactor).not.toHaveBeenCalled();
-
-    // Both present, but the shared re-auth gate rejects: nothing past it may run.
-    const { ctx } = buildCtx({ password: 'wrong', code: '123456' });
+    // The step-up is refused: nothing past it may run.
+    const { ctx } = buildCtx({});
     await expect(mfaController.disable(ctx)).rejects.toMatchObject({
-      name: 'ValidationError',
-      message: 'Invalid credentials',
+      name: 'ForbiddenError',
+      message: 'Invalid step-up',
     });
+    expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.disable', {});
     expect(disableFn).not.toHaveBeenCalled();
     expect(recordEvent).not.toHaveBeenCalled();
     expect(invalidateRefreshToken).not.toHaveBeenCalled();
@@ -511,10 +571,10 @@ describe('mfa controller', () => {
   });
 
   test('disable returns 500 and touches nothing when the session manager is unavailable', async () => {
-    // Checked before `assertPasswordAndFactor` runs: a broken deployment must not be allowed to
-    // spend the caller's password/code attempt, or actually disable two-factor authentication,
-    // only to then discover it cannot evict sessions.
-    const assertPasswordAndFactor = vi.fn();
+    // Checked before the step-up is spent: a broken deployment must not be allowed to spend the
+    // caller's token, or actually disable two-factor authentication, only to then discover it
+    // cannot evict sessions.
+    const consumeStepUp = vi.fn();
     const disableFn = vi.fn();
     const recordEvent = vi.fn();
 
@@ -525,7 +585,7 @@ describe('mfa controller', () => {
           mfa: {
             isEnabled: vi.fn(() => true),
             isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-            assertPasswordAndFactor,
+            consumeStepUp,
             disable: disableFn,
             recordEvent,
           },
@@ -534,12 +594,12 @@ describe('mfa controller', () => {
       // No `sessionManager` at all.
     });
 
-    const { ctx, internalServerError } = buildCtx({ password: 'Password123', code: '123456' });
+    const { ctx, internalServerError } = buildCtx({});
 
     await mfaController.disable(ctx);
 
     expect(internalServerError).toHaveBeenCalled();
-    expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+    expect(consumeStepUp).not.toHaveBeenCalled();
     expect(disableFn).not.toHaveBeenCalled();
     expect(recordEvent).not.toHaveBeenCalled();
     expect(ctx.status).not.toBe(204);
@@ -556,7 +616,7 @@ describe('mfa controller', () => {
 
   describe('removeTotp', () => {
     const setup = (overrides: Record<string, unknown> = {}) => {
-      const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+      const consumeStepUp = vi.fn(() => Promise.resolve());
       const removeTotp = vi.fn(() => Promise.resolve({ lastFactor: false }));
       const recordEvent = vi.fn(() => Promise.resolve());
       const isMfaRequiredFor = vi.fn(() => Promise.resolve(true));
@@ -565,22 +625,21 @@ describe('mfa controller', () => {
         isMfaRequiredFor,
         isTotpLastFactor: vi.fn(() => Promise.resolve(false)),
         assertTotpRemovable: vi.fn(() => Promise.resolve()),
-        assertPasswordAndFactor,
+        consumeStepUp,
         removeTotp,
         recordEvent,
         ...overrides,
       });
-      return { ...doubles, assertPasswordAndFactor, removeTotp, recordEvent, isMfaRequiredFor };
+      return { ...doubles, consumeStepUp, removeTotp, recordEvent, isMfaRequiredFor };
     };
 
     test('keeps the passkeys, even on a required account, and records the removal', async () => {
-      const { assertPasswordAndFactor, removeTotp, recordEvent, notify, invalidateRefreshToken } =
-        setup();
-      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+      const { consumeStepUp, removeTotp, recordEvent, notify, invalidateRefreshToken } = setup();
+      const { ctx } = buildCtx({});
 
       await mfaController.removeTotp(ctx);
 
-      expect(assertPasswordAndFactor).toHaveBeenCalledWith('7', 'Password123', '123456');
+      expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.totp.remove', {});
       // The service decides the last factor again inside its transaction, told the account is required
       expect(removeTotp).toHaveBeenCalledWith('7', { required: true });
       expect(recordEvent).toHaveBeenCalledWith('7', 'authenticator_removed', expect.any(Object));
@@ -591,15 +650,15 @@ describe('mfa controller', () => {
     });
 
     test('as the last factor of a required account it is refused before anything is spent', async () => {
-      const { assertPasswordAndFactor, removeTotp } = setup({
+      const { consumeStepUp, removeTotp } = setup({
         isTotpLastFactor: vi.fn(() => Promise.resolve(true)),
       });
-      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+      const { ctx } = buildCtx({});
 
       await expect(mfaController.removeTotp(ctx)).rejects.toMatchObject({
         details: { code: 'MFA_REQUIRED' },
       });
-      expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(consumeStepUp).not.toHaveBeenCalled();
       expect(removeTotp).not.toHaveBeenCalled();
     });
 
@@ -609,7 +668,7 @@ describe('mfa controller', () => {
         isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
         removeTotp: vi.fn(() => Promise.resolve({ lastFactor: true })),
       });
-      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+      const { ctx } = buildCtx({});
 
       await mfaController.removeTotp(ctx);
 
@@ -618,8 +677,8 @@ describe('mfa controller', () => {
       expect(notify).toHaveBeenCalledWith('7', 'disabled');
     });
 
-    test('passkeys that cannot be used are refused before a code is spent', async () => {
-      const { assertPasswordAndFactor, removeTotp } = setup({
+    test('passkeys that cannot be used are refused before the step-up is spent', async () => {
+      const { consumeStepUp, removeTotp } = setup({
         assertTotpRemovable: vi.fn(() =>
           Promise.reject(
             new errors.ValidationError('Your passkeys cannot be used to log in right now.', {
@@ -628,36 +687,36 @@ describe('mfa controller', () => {
           )
         ),
       });
-      const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+      const { ctx } = buildCtx({});
 
       await expect(mfaController.removeTotp(ctx)).rejects.toMatchObject({
         details: { code: 'MFA_TOTP_ONLY_USABLE_FACTOR' },
       });
-      expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(consumeStepUp).not.toHaveBeenCalled();
       expect(removeTotp).not.toHaveBeenCalled();
     });
 
-    test('a body without the code never reaches the service', async () => {
-      const { assertPasswordAndFactor, removeTotp } = setup();
+    test('a body that still carries a password never reaches the service', async () => {
+      const { consumeStepUp, removeTotp } = setup();
       const { ctx } = buildCtx({ password: 'Password123' });
 
       await expect(mfaController.removeTotp(ctx)).rejects.toMatchObject({
         name: 'ValidationError',
       });
-      expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(consumeStepUp).not.toHaveBeenCalled();
       expect(removeTotp).not.toHaveBeenCalled();
     });
   });
 
   test("disable invalidates the user's other devices, but not the one making this request", async () => {
-    const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+    const consumeStepUp = vi.fn(() => Promise.resolve());
     const disableFn = vi.fn(() => Promise.resolve());
     const recordEvent = vi.fn(() => Promise.resolve());
     const { invalidateRefreshToken, listSessions, sessionManagerFn, notify } =
       buildStrapiWithSessionManager({
         isEnabled: vi.fn(() => true),
         isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-        assertPasswordAndFactor,
+        consumeStepUp,
         disable: disableFn,
         recordEvent,
       });
@@ -671,15 +730,11 @@ describe('mfa controller', () => {
 
     // `ctx.state.session` mirrors what the admin auth strategy sets from the access token
     // backing this very request (`strategies/admin.ts`).
-    const { ctx } = buildCtx(
-      { password: 'Password123', code: '123456' },
-      {},
-      { session: { id: 'current-session' } }
-    );
+    const { ctx } = buildCtx({}, {}, { session: { id: 'current-session' } });
 
     await mfaController.disable(ctx);
 
-    expect(assertPasswordAndFactor).toHaveBeenCalledWith('7', 'Password123', '123456');
+    expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.disable', {});
     expect(disableFn).toHaveBeenCalledWith('7');
     expect(recordEvent).toHaveBeenCalledWith('7', 'disabled', expect.any(Object));
     expect(notify).toHaveBeenCalledWith('7', 'disabled');
@@ -702,7 +757,7 @@ describe('mfa controller', () => {
     const { invalidateRefreshToken, listSessions, notify } = buildStrapiWithSessionManager({
       isEnabled: vi.fn(() => true),
       isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      assertPasswordAndFactor: vi.fn(() => Promise.resolve()),
+      consumeStepUp: vi.fn(() => Promise.resolve()),
       disable: vi.fn(() => Promise.resolve()),
       recordEvent,
     });
@@ -712,11 +767,7 @@ describe('mfa controller', () => {
         sessionRow('other-session', 'device-other'),
       ])
     );
-    const { ctx } = buildCtx(
-      { password: 'Password123', code: '123456' },
-      {},
-      { session: { id: 'current-session' } }
-    );
+    const { ctx } = buildCtx({}, {}, { session: { id: 'current-session' } });
 
     await expect(mfaController.disable(ctx)).rejects.toThrow('event write failed');
 
@@ -728,13 +779,13 @@ describe('mfa controller', () => {
   });
 
   test('two other sessions sharing one device are invalidated with a single call', async () => {
-    const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+    const consumeStepUp = vi.fn(() => Promise.resolve());
     const disableFn = vi.fn(() => Promise.resolve());
     const recordEvent = vi.fn(() => Promise.resolve());
     const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
       isEnabled: vi.fn(() => true),
       isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      assertPasswordAndFactor,
+      consumeStepUp,
       disable: disableFn,
       recordEvent,
     });
@@ -749,11 +800,7 @@ describe('mfa controller', () => {
       ])
     );
 
-    const { ctx } = buildCtx(
-      { password: 'Password123', code: '123456' },
-      {},
-      { session: { id: 'current-session' } }
-    );
+    const { ctx } = buildCtx({}, {}, { session: { id: 'current-session' } });
 
     await mfaController.disable(ctx);
 
@@ -763,19 +810,19 @@ describe('mfa controller', () => {
   });
 
   test('disable falls back to evicting every device when the current session cannot be identified', async () => {
-    const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+    const consumeStepUp = vi.fn(() => Promise.resolve());
     const disableFn = vi.fn(() => Promise.resolve());
     const recordEvent = vi.fn(() => Promise.resolve());
     const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
       isEnabled: vi.fn(() => true),
       isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      assertPasswordAndFactor,
+      consumeStepUp,
       disable: disableFn,
       recordEvent,
     });
 
     // No `session` on `ctx.state` -- fails closed rather than guessing which device is current.
-    const { ctx } = buildCtx({ password: 'Password123', code: '123456' });
+    const { ctx } = buildCtx({});
 
     await mfaController.disable(ctx);
 
@@ -785,13 +832,13 @@ describe('mfa controller', () => {
   });
 
   test('disable falls back to evicting every device when the caller session is not in the list', async () => {
-    const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+    const consumeStepUp = vi.fn(() => Promise.resolve());
     const disableFn = vi.fn(() => Promise.resolve());
     const recordEvent = vi.fn(() => Promise.resolve());
     const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
       isEnabled: vi.fn(() => true),
       isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
-      assertPasswordAndFactor,
+      consumeStepUp,
       disable: disableFn,
       recordEvent,
     });
@@ -801,11 +848,7 @@ describe('mfa controller', () => {
 
     // `ctx.state.session.id` names a session that `listSessions` no longer returns -- e.g. it was
     // revoked between the access-token check and this call. Fails closed rather than guessing.
-    const { ctx } = buildCtx(
-      { password: 'Password123', code: '123456' },
-      {},
-      { session: { id: 'stale-session' } }
-    );
+    const { ctx } = buildCtx({}, {}, { session: { id: 'stale-session' } });
 
     await mfaController.disable(ctx);
 
@@ -815,53 +858,74 @@ describe('mfa controller', () => {
   });
 
   test('disable is refused with MFA_REQUIRED while the caller is required, before any attempt is spent', async () => {
-    const assertPasswordAndFactor = vi.fn();
+    const consumeStepUp = vi.fn();
     // `buildStrapiWithSessionManager` calls `setStrapi` itself -- see its definition above.
     buildStrapiWithSessionManager({
       isEnabled: () => true,
       isMfaRequiredFor: vi.fn(() => Promise.resolve(true)),
-      assertPasswordAndFactor,
+      consumeStepUp,
     });
-    const { ctx } = buildCtx({ password: 'pw', code: '123456' });
+    const { ctx } = buildCtx({});
 
     await expect(mfaController.disable(ctx)).rejects.toMatchObject({
       details: { code: 'MFA_REQUIRED' },
     });
-    expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+    expect(consumeStepUp).not.toHaveBeenCalled();
   });
 
-  test('regenerating codes requires both the password and a valid code', async () => {
-    const assertPasswordAndFactor = vi.fn(() =>
-      Promise.reject(new errors.ValidationError('Invalid code'))
-    );
+  test('regenerating codes spends a step-up, and issues nothing without one', async () => {
+    const consumeStepUp = vi.fn(() => Promise.reject(new errors.ForbiddenError('Invalid step-up')));
     const issueRecoveryCodes = vi.fn();
 
     setStrapi({
       admin: {
         services: {
-          mfa: { isEnabled: vi.fn(() => true), assertPasswordAndFactor, issueRecoveryCodes },
+          mfa: { isEnabled: vi.fn(() => true), consumeStepUp, issueRecoveryCodes },
         },
       },
     });
 
-    // Missing code entirely -- rejected before the service is reached.
-    const { ctx: missingCodeCtx } = buildCtx({ password: 'Password123' });
-    await expect(mfaController.regenerateRecoveryCodes(missingCodeCtx)).rejects.toMatchObject({
+    // Inline credentials are refused before the token is spent.
+    const { ctx: legacyCtx } = buildCtx({ password: 'Password123' });
+    await expect(mfaController.regenerateRecoveryCodes(legacyCtx)).rejects.toMatchObject({
       name: 'ValidationError',
     });
-    expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+    expect(consumeStepUp).not.toHaveBeenCalled();
 
-    // Both present, but the shared gate rejects the code -- no new codes are issued.
-    const { ctx } = buildCtx({ password: 'Password123', code: '000000' });
+    // The step-up is refused -- no new codes are issued.
+    const { ctx } = buildCtx({});
     await expect(mfaController.regenerateRecoveryCodes(ctx)).rejects.toMatchObject({
-      name: 'ValidationError',
-      message: 'Invalid code',
+      name: 'ForbiddenError',
     });
+    expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.recovery-codes.regenerate', {});
+    expect(issueRecoveryCodes).not.toHaveBeenCalled();
+  });
+
+  test('regenerating codes on an account with no factor is refused before the step-up', async () => {
+    const consumeStepUp = vi.fn(() => Promise.resolve());
+    const issueRecoveryCodes = vi.fn();
+    setStrapi({
+      admin: {
+        services: {
+          mfa: {
+            isEnabled: () => true,
+            isEnrolled: vi.fn(() => Promise.resolve(false)),
+            consumeStepUp,
+            issueRecoveryCodes,
+          },
+        },
+      },
+    });
+
+    await expect(mfaController.regenerateRecoveryCodes(buildCtx({}).ctx)).rejects.toMatchObject({
+      name: 'ValidationError',
+    });
+    expect(consumeStepUp).not.toHaveBeenCalled();
     expect(issueRecoveryCodes).not.toHaveBeenCalled();
   });
 
   test('regenerating codes records a recovery_codes_regenerated event, not the acknowledgement marker', async () => {
-    const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+    const consumeStepUp = vi.fn(() => Promise.resolve());
     const issueRecoveryCodes = vi.fn(() => Promise.resolve(['aaaa-bbbb']));
     const recordEvent = vi.fn(() => Promise.resolve(1));
     const notify = vi.fn();
@@ -870,7 +934,7 @@ describe('mfa controller', () => {
         services: {
           mfa: {
             isEnabled: vi.fn(() => true),
-            assertPasswordAndFactor,
+            consumeStepUp,
             issueRecoveryCodes,
             recordEvent,
             notify,
@@ -878,7 +942,7 @@ describe('mfa controller', () => {
         },
       },
     });
-    const { ctx } = buildCtx({ password: 'Password123', code: '123456' }, { id: 7 });
+    const { ctx } = buildCtx({}, { id: 7 });
 
     await mfaController.regenerateRecoveryCodes(ctx);
 
@@ -943,11 +1007,11 @@ describe('mfa controller', () => {
     const build = (unlockResult: boolean, userExists = true) => {
       const unlock = vi.fn(() => Promise.resolve(unlockResult));
       const findOne = vi.fn(() => Promise.resolve(userExists ? { id: 3, roles: [] } : null));
-      const assertActorReauth = vi.fn(() => Promise.resolve());
+      const consumeStepUp = vi.fn(() => Promise.resolve());
       setStrapi({
         admin: {
           services: {
-            mfa: { isEnabled: () => true, unlock, assertActorReauth },
+            mfa: { isEnabled: () => true, unlock, consumeStepUp },
             user: { findOne },
           },
         },
@@ -990,8 +1054,9 @@ describe('mfa controller', () => {
     });
   });
 
-  /** Decision A: an administrator lowering *another* user's protection re-authenticates, and only a
-   * super admin may do it to a super admin. Shared by unlock, reset and removing passkeys. */
+  /** Decision A: an administrator lowering *another* user's protection spends a step-up naming
+   * that user, and only a super admin may do it to a super admin. Shared by unlock, reset and
+   * removing passkeys. */
   describe('administrator actions on another user', () => {
     const SUPER = { id: 1, code: 'strapi-super-admin' };
     const EDITOR = { id: 2, code: 'strapi-editor' };
@@ -1004,14 +1069,14 @@ describe('mfa controller', () => {
       const unlock = vi.fn(() => Promise.resolve(true));
       const resetUser = vi.fn(() => Promise.resolve());
       const clearPasskeys = vi.fn(() => Promise.resolve({ count: 0, lastFactor: false }));
-      const assertActorReauth = vi.fn(() =>
-        options.reauthFails ? Promise.reject(new Error('Invalid credentials')) : Promise.resolve()
+      const consumeStepUp = vi.fn(() =>
+        options.reauthFails ? Promise.reject(new Error('Invalid step-up')) : Promise.resolve()
       );
       const findOne = vi.fn(() => Promise.resolve({ id: 3, roles: options.targetRoles }));
       setStrapi({
         admin: {
           services: {
-            mfa: { isEnabled: () => true, unlock, resetUser, clearPasskeys, assertActorReauth },
+            mfa: { isEnabled: () => true, unlock, resetUser, clearPasskeys, consumeStepUp },
             user: { findOne },
           },
         },
@@ -1025,41 +1090,49 @@ describe('mfa controller', () => {
           notFound: vi.fn(),
           badRequest: vi.fn(),
           internalServerError: vi.fn(),
-          request: { query: {}, body: { password: 'pw', code: '123456' } },
+          request: { query: {}, body: {} },
         }
       ) as any;
-      return { ctx, unlock, resetUser, clearPasskeys, assertActorReauth };
+      return { ctx, unlock, resetUser, clearPasskeys, consumeStepUp };
     };
 
     const actions = [
-      ['unlockUser', 'unlock'],
-      ['resetUser', 'resetUser'],
-      ['deleteUserPasskeys', 'clearPasskeys'],
+      ['unlockUser', 'unlock', 'mfa.users.unlock'],
+      ['resetUser', 'resetUser', 'mfa.users.reset'],
+      ['deleteUserPasskeys', 'clearPasskeys', 'mfa.users.passkeys.remove'],
     ] as const;
 
     test.each(actions)(
-      '%s checks the acting administrator’s own credentials first',
-      async (handler, effect) => {
+      '%s spends a step-up naming the target first',
+      async (handler, effect, action) => {
         const doubles = build({ actorRoles: [EDITOR], targetRoles: [EDITOR] });
 
         await mfaController[handler](doubles.ctx);
 
-        expect(doubles.assertActorReauth).toHaveBeenCalledWith('7', {
-          password: 'pw',
-          code: '123456',
-        });
-        expect(doubles.assertActorReauth.mock.invocationCallOrder[0]).toBeLessThan(
+        expect(doubles.consumeStepUp).toHaveBeenCalledWith(doubles.ctx, action, { subjectId: 3 });
+        expect(doubles.consumeStepUp.mock.invocationCallOrder[0]).toBeLessThan(
           doubles[effect].mock.invocationCallOrder[0]
         );
       }
     );
 
-    test.each(actions)(
-      '%s does nothing when the re-authentication fails',
-      async (handler, effect) => {
-        const doubles = build({ actorRoles: [EDITOR], targetRoles: [EDITOR], reauthFails: true });
+    test.each(actions)('%s does nothing when the step-up is refused', async (handler, effect) => {
+      const doubles = build({ actorRoles: [EDITOR], targetRoles: [EDITOR], reauthFails: true });
 
-        await expect(mfaController[handler](doubles.ctx)).rejects.toThrow('Invalid credentials');
+      await expect(mfaController[handler](doubles.ctx)).rejects.toThrow('Invalid step-up');
+      expect(doubles[effect]).not.toHaveBeenCalled();
+    });
+
+    test.each(actions)(
+      '%s refuses inline credentials in the body before the step-up',
+      async (handler, effect) => {
+        const doubles = build({ actorRoles: [EDITOR], targetRoles: [EDITOR] });
+        doubles.ctx.request.body = { password: 'pw', code: '123456' };
+
+        await expect(mfaController[handler](doubles.ctx)).rejects.toMatchObject({
+          name: 'ValidationError',
+        });
+        expect(doubles.consumeStepUp).not.toHaveBeenCalled();
         expect(doubles[effect]).not.toHaveBeenCalled();
       }
     );
@@ -1073,8 +1146,8 @@ describe('mfa controller', () => {
           name: 'ForbiddenError',
           details: { code: 'MFA_SUPER_ADMIN_TARGET' },
         });
-        // Refused before any credential is checked, so no attempt is spent on it.
-        expect(doubles.assertActorReauth).not.toHaveBeenCalled();
+        // Refused before the step-up, so no token is spent on it.
+        expect(doubles.consumeStepUp).not.toHaveBeenCalled();
         expect(doubles[effect]).not.toHaveBeenCalled();
       }
     );
@@ -1094,11 +1167,11 @@ describe('mfa controller', () => {
       const findOne = vi.fn(() =>
         Promise.resolve(userExists ? { id: Number(targetId), roles: [] } : null)
       );
-      const assertActorReauth = vi.fn(() => Promise.resolve());
+      const consumeStepUp = vi.fn(() => Promise.resolve());
       setStrapi({
         admin: {
           services: {
-            mfa: { isEnabled: () => true, resetUser, assertActorReauth },
+            mfa: { isEnabled: () => true, resetUser, consumeStepUp },
             user: { findOne },
           },
         },
@@ -1320,7 +1393,8 @@ describe('mfa controller', () => {
       const passkeySettings = vi.fn(() => Promise.resolve({ enabled: true }));
       const hasActiveTotp = vi.fn(() => Promise.resolve(true));
       const isEnrolled = vi.fn(() => Promise.resolve(true));
-      const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
+      const consumeStepUp = vi.fn(() => Promise.resolve());
+      const peekStepUp = vi.fn(() => Promise.resolve());
       const passkeyRegistrationOptions = vi.fn(() =>
         Promise.resolve({
           challenge: 'opts-challenge',
@@ -1348,7 +1422,8 @@ describe('mfa controller', () => {
         passkeySettings,
         hasActiveTotp,
         isEnrolled,
-        assertPasswordAndFactor,
+        consumeStepUp,
+        peekStepUp,
         passkeyRegistrationOptions,
         registerPasskey,
         listPasskeys,
@@ -1359,7 +1434,6 @@ describe('mfa controller', () => {
         clearPasskeys,
         recordEvent,
         notify,
-        assertActorReauth: vi.fn(() => Promise.resolve()),
         ...overrides,
       };
 
@@ -1378,7 +1452,8 @@ describe('mfa controller', () => {
       return {
         passkeySettings: mfa.passkeySettings,
         hasActiveTotp: mfa.hasActiveTotp,
-        assertPasswordAndFactor: mfa.assertPasswordAndFactor,
+        consumeStepUp: mfa.consumeStepUp,
+        peekStepUp: mfa.peekStepUp,
         passkeyRegistrationOptions: mfa.passkeyRegistrationOptions,
         registerPasskey: mfa.registerPasskey,
         listPasskeys: mfa.listPasskeys,
@@ -1387,7 +1462,6 @@ describe('mfa controller', () => {
         clearPasskeys: mfa.clearPasskeys,
         recordEvent: mfa.recordEvent,
         notify: mfa.notify,
-        assertActorReauth: mfa.assertActorReauth,
         invalidateRefreshToken,
         findOne,
       };
@@ -1404,7 +1478,7 @@ describe('mfa controller', () => {
       await expect(mfaController.passkeyRegistrationOptions(ctx)).rejects.toThrow(
         'Passkeys are disabled'
       );
-      expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(doubles.peekStepUp).not.toHaveBeenCalled();
       expect(doubles.passkeyRegistrationOptions).not.toHaveBeenCalled();
     });
 
@@ -1412,61 +1486,72 @@ describe('mfa controller', () => {
       const doubles = buildStrapiWithPasskeys({
         isEnrolled: vi.fn(() => Promise.resolve(false)),
       });
-      const { ctx } = buildCtx({ password: 'pw', code: '123456' });
+      const { ctx } = buildCtx({});
 
       await expect(mfaController.passkeyRegistrationOptions(ctx)).rejects.toThrow(
         'Set up two-factor authentication before adding a passkey.'
       );
-      expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(doubles.peekStepUp).not.toHaveBeenCalled();
     });
 
     test('options accepts an account whose only factor is a passkey', async () => {
       const doubles = buildStrapiWithPasskeys({
         hasActiveTotp: vi.fn(() => Promise.resolve(false)),
       });
-      const { ctx } = buildCtx({ password: 'pw', code: 'ABCDE-FGHJK' });
+      const { ctx } = buildCtx({});
 
       await mfaController.passkeyRegistrationOptions(ctx);
 
       expect(doubles.passkeyRegistrationOptions).toHaveBeenCalledWith('7');
     });
 
-    test('options costs a password and a live factor, then returns the options object', async () => {
+    test('options checks the step-up without spending it, then returns the options object', async () => {
       const doubles = buildStrapiWithPasskeys();
-      const { ctx } = buildCtx({ password: 'pw', code: ' 123456 ' });
+      const { ctx } = buildCtx({});
 
       await mfaController.passkeyRegistrationOptions(ctx);
 
-      expect(doubles.assertPasswordAndFactor).toHaveBeenCalledWith('7', 'pw', '123456');
+      // Peeked, so a cancelled browser prompt can be retried with the same token
+      expect(doubles.peekStepUp).toHaveBeenCalledWith(ctx, 'mfa.passkeys.add');
+      expect(doubles.consumeStepUp).not.toHaveBeenCalled();
       expect(ctx.body.data).toMatchObject({ challenge: 'opts-challenge' });
     });
 
-    // The single most important property of this handler -- a password alone must never
-    // authorise a brand-new second factor. The gate is `validatePasskeyOptionsInput` requiring
-    // `code` plus `assertPasswordAndFactor` verifying it; both halves are pinned so neither can be
-    // silently loosened (e.g. `code` becoming optional in the schema) without a red test here.
-    test('a password alone does not authorise a new factor', async () => {
+    // The single most important property of this handler -- a session alone must never
+    // authorise a brand-new second factor.
+    test('without a usable step-up no ceremony is issued', async () => {
+      const doubles = buildStrapiWithPasskeys({
+        peekStepUp: vi.fn(() => Promise.reject(new errors.ForbiddenError('Invalid step-up'))),
+      });
+      const { ctx } = buildCtx({});
+
+      await expect(mfaController.passkeyRegistrationOptions(ctx)).rejects.toThrow(
+        'Invalid step-up'
+      );
+      expect(doubles.passkeyRegistrationOptions).not.toHaveBeenCalled();
+      expect(ctx.body).toBeUndefined();
+    });
+
+    test('options refuses inline credentials in the body', async () => {
       const doubles = buildStrapiWithPasskeys();
-      const { ctx } = buildCtx({ password: 'pw' }); // no code
+      const { ctx } = buildCtx({ password: 'pw', code: '123456' });
 
       await expect(mfaController.passkeyRegistrationOptions(ctx)).rejects.toMatchObject({
         name: 'ValidationError',
       });
-      expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(doubles.peekStepUp).not.toHaveBeenCalled();
       expect(doubles.passkeyRegistrationOptions).not.toHaveBeenCalled();
     });
 
-    test('a wrong code refuses even with the right password, and issues no ceremony', async () => {
+    test('register spends the step-up the options route checked', async () => {
       const doubles = buildStrapiWithPasskeys({
-        assertPasswordAndFactor: vi.fn(() =>
-          Promise.reject(new errors.ValidationError('Invalid code'))
-        ),
+        consumeStepUp: vi.fn(() => Promise.reject(new errors.ForbiddenError('Invalid step-up'))),
       });
-      const { ctx } = buildCtx({ password: 'pw', code: '000000' });
+      const { ctx } = buildCtx({ name: 'Work laptop', registration: { id: 'cred-1' } });
 
-      await expect(mfaController.passkeyRegistrationOptions(ctx)).rejects.toThrow('Invalid code');
-      expect(doubles.passkeyRegistrationOptions).not.toHaveBeenCalled();
-      expect(ctx.body).toBeUndefined();
+      await expect(mfaController.registerPasskey(ctx)).rejects.toThrow('Invalid step-up');
+      expect(doubles.consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.passkeys.add');
+      expect(doubles.registerPasskey).not.toHaveBeenCalled();
     });
 
     test('register trims the name and returns only the four public fields', async () => {
@@ -1476,6 +1561,7 @@ describe('mfa controller', () => {
 
       await mfaController.registerPasskey(ctx);
 
+      expect(doubles.consumeStepUp).toHaveBeenCalledWith(ctx, 'mfa.passkeys.add');
       expect(doubles.registerPasskey).toHaveBeenCalledWith('7', 'Work laptop', registration);
       expect(ctx.body).toEqual({
         data: { id: '4', name: 'Work laptop', createdAt: 'now', lastUsedAt: null },
@@ -1505,9 +1591,9 @@ describe('mfa controller', () => {
       expect(ctx.body).toEqual({ data: [] });
     });
 
-    /** Removing a credential costs what registering one does, and names its id in the body. */
-    const CREDENTIALS = { password: 'pw', code: '123456' };
-    const removalBody = (id: string) => ({ id, ...CREDENTIALS });
+    /** Removing a credential takes a step-up, as registering one does, and names its id in the
+     * body. */
+    const removalBody = (id: string) => ({ id });
 
     test('delete: a non-numeric id is refused without touching the service', async () => {
       const doubles = buildStrapiWithPasskeys();
@@ -1519,7 +1605,7 @@ describe('mfa controller', () => {
         name: 'ValidationError',
       });
 
-      expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(doubles.consumeStepUp).not.toHaveBeenCalled();
       expect(doubles.deletePasskey).not.toHaveBeenCalled();
     });
 
@@ -1532,7 +1618,7 @@ describe('mfa controller', () => {
       expect(first.notFound).toHaveBeenCalled();
       expect(missing.deletePasskey).toHaveBeenCalledWith('7', '9', { required: false });
 
-      // A body that tries to supply its own owner is refused outright by the credential schema,
+      // A body that tries to supply its own owner is refused outright by the schema,
       // which allows no unspecified keys -- and the handler would ignore it anyway, since it
       // reads the owner from the session. Either way the row is never touched.
       const spoofed = buildStrapiWithPasskeys({
@@ -1547,33 +1633,33 @@ describe('mfa controller', () => {
       await mfaController.deletePasskey(second.ctx);
       expect(second.ctx.status).toBe(204);
       expect(second.ctx.body).toBeUndefined();
-      expect(allowed.assertPasswordAndFactor).toHaveBeenCalledWith('7', 'pw', '123456');
+      expect(allowed.consumeStepUp).toHaveBeenCalledWith(second.ctx, 'mfa.passkeys.remove');
     });
 
     /**
-     * Registering a credential costs a password and a live code. Removing one has to cost the
-     * same, or a session alone can strip the holder's hardware keys one request at a time.
+     * Registering a credential takes a step-up. Removing one has to take the same, or a session
+     * alone can strip the holder's hardware keys one request at a time.
      */
-    test('delete: a wrong credential is refused before the row is touched', async () => {
+    test('delete: a refused step-up stops it before the row is touched', async () => {
       const refused = buildStrapiWithPasskeys({
-        assertPasswordAndFactor: vi.fn(() => Promise.reject(new Error('Invalid credentials'))),
+        consumeStepUp: vi.fn(() => Promise.reject(new Error('Invalid step-up'))),
       });
       const { ctx } = buildCtx(removalBody('9'));
 
-      await expect(mfaController.deletePasskey(ctx)).rejects.toThrow(/invalid credentials/i);
+      await expect(mfaController.deletePasskey(ctx)).rejects.toThrow(/invalid step-up/i);
 
       expect(refused.deletePasskey).not.toHaveBeenCalled();
     });
 
-    test('delete: a body with no credentials never reaches the service', async () => {
+    test('delete: a body that still carries inline credentials never reaches the service', async () => {
       const doubles = buildStrapiWithPasskeys();
-      const { ctx } = buildCtx({ id: '9' });
+      const { ctx } = buildCtx({ id: '9', password: 'pw', code: '123456' });
 
       await expect(mfaController.deletePasskey(ctx)).rejects.toMatchObject({
         name: 'ValidationError',
       });
 
-      expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(doubles.consumeStepUp).not.toHaveBeenCalled();
       expect(doubles.deletePasskey).not.toHaveBeenCalled();
     });
 
@@ -1588,7 +1674,7 @@ describe('mfa controller', () => {
       await expect(mfaController.deletePasskey(ctx)).rejects.toMatchObject({
         details: { code: 'MFA_REQUIRED' },
       });
-      expect(doubles.assertPasswordAndFactor).not.toHaveBeenCalled();
+      expect(doubles.consumeStepUp).not.toHaveBeenCalled();
       expect(doubles.deletePasskey).not.toHaveBeenCalled();
     });
 
@@ -1666,7 +1752,7 @@ describe('mfa controller', () => {
       await expect(mfaController.deleteUserPasskeys(ctx)).rejects.toThrow(
         /your profile to remove your own passkeys/
       );
-      expect(doubles.assertActorReauth).not.toHaveBeenCalled();
+      expect(doubles.consumeStepUp).not.toHaveBeenCalled();
       expect(doubles.clearPasskeys).not.toHaveBeenCalled();
     });
 
@@ -1706,6 +1792,138 @@ describe('mfa controller', () => {
 
       expect(notFound).toHaveBeenCalled();
       expect(doubles.clearPasskeys).not.toHaveBeenCalled();
+    });
+  });
+  describe('step-up', () => {
+    const adminTokenState = {
+      auth: { strategy: { name: 'admin-token' }, credentials: { id: 1 } },
+    };
+
+    test('reauth validates the body, then issues the token through the service', async () => {
+      const issueStepUp = vi.fn(() => Promise.resolve({ reauthToken: 'tok', expiresIn: 90 }));
+      setStrapi({ admin: { services: { mfa: { isEnabled: () => true, issueStepUp } } } });
+      const body = { action: 'mfa.disable', method: 'totp', code: '123456' };
+      const { ctx } = buildCtx(body, {}, { session: { id: 's1' } });
+
+      await mfaController.reauth(ctx);
+
+      expect(issueStepUp).toHaveBeenCalledWith(ctx, body);
+      expect(ctx.body).toEqual({ data: { reauthToken: 'tok', expiresIn: 90 } });
+    });
+
+    test.each([
+      [{ action: 'mfa.disable', method: 'totp' }],
+      [{ action: 'mfa.disable', method: 'password', password: 'pw', code: '123456' }],
+      [{ action: 'mfa.disable', method: 'passkey', assertion: {} }],
+      [{ action: 'not.an.action', method: 'recent-login' }],
+      [{ action: 'mfa.disable', method: 'sms', code: '123456' }],
+      [{ action: 'mfa.users.reset', method: 'recent-login', subjectId: 'abc' }],
+    ])('reauth refuses the body %j before the service is reached', async (body) => {
+      const issueStepUp = vi.fn();
+      setStrapi({ admin: { services: { mfa: { isEnabled: () => true, issueStepUp } } } });
+      const { ctx } = buildCtx(body, {}, { session: { id: 's1' } });
+
+      await expect(mfaController.reauth(ctx)).rejects.toMatchObject({ name: 'ValidationError' });
+      expect(issueStepUp).not.toHaveBeenCalled();
+    });
+
+    test('an admin API token can neither obtain a step-up nor start a passkey step-up', async () => {
+      const issueStepUp = vi.fn();
+      const reauthenticationOptions = vi.fn();
+      setStrapi({
+        admin: {
+          services: { mfa: { isEnabled: () => true, issueStepUp, reauthenticationOptions } },
+        },
+      });
+
+      const { ctx } = buildCtx(
+        { action: 'mfa.disable', method: 'recent-login' },
+        {},
+        adminTokenState
+      );
+      await expect(mfaController.reauth(ctx)).rejects.toMatchObject({ name: 'ForbiddenError' });
+
+      const { ctx: optionsCtx } = buildCtx({}, {}, adminTokenState);
+      await expect(mfaController.reauthOptions(optionsCtx)).rejects.toMatchObject({
+        name: 'ForbiddenError',
+      });
+
+      expect(issueStepUp).not.toHaveBeenCalled();
+      expect(reauthenticationOptions).not.toHaveBeenCalled();
+    });
+
+    test('reauth options bind the ceremony to the caller and their login family', async () => {
+      const reauthenticationOptions = vi.fn(() =>
+        Promise.resolve({ challengeToken: 'ct', options: { challenge: 'c' } })
+      );
+      const sessionFamily = vi.fn(() =>
+        Promise.resolve({ familyId: 'family-1', startedAt: new Date(), sso: false })
+      );
+      setStrapi({
+        admin: {
+          services: { mfa: { isEnabled: () => true, reauthenticationOptions, sessionFamily } },
+        },
+      });
+      const { ctx } = buildCtx({}, {}, { session: { id: 's1' } });
+
+      await mfaController.reauthOptions(ctx);
+
+      expect(sessionFamily).toHaveBeenCalledWith('s1');
+      expect(reauthenticationOptions).toHaveBeenCalledWith('7', 'family-1');
+      expect(ctx.body).toEqual({ data: { challengeToken: 'ct', options: { challenge: 'c' } } });
+    });
+
+    test('reauth options without a live session are refused', async () => {
+      const reauthenticationOptions = vi.fn();
+      setStrapi({
+        admin: {
+          services: {
+            mfa: {
+              isEnabled: () => true,
+              reauthenticationOptions,
+              sessionFamily: vi.fn(() => Promise.resolve(null)),
+            },
+          },
+        },
+      });
+
+      await expect(mfaController.reauthOptions(buildCtx({}).ctx)).rejects.toMatchObject({
+        name: 'ForbiddenError',
+      });
+      expect(reauthenticationOptions).not.toHaveBeenCalled();
+    });
+
+    test('/mfa/me reports the step-up methods and the recent-login deadline', async () => {
+      setStrapi({
+        admin: {
+          services: {
+            mfa: {
+              isEnabled: () => true,
+              isEnrolled: vi.fn(() => Promise.resolve(false)),
+              isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+              summariseUser: NO_SUMMARY,
+              trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
+              passkeysUsable: vi.fn(() => Promise.resolve(false)),
+              hasActiveTotp: vi.fn(() => Promise.resolve(false)),
+              describeStepUp: vi.fn(() =>
+                Promise.resolve({
+                  reauthMethods: ['recent-login'],
+                  recentLoginUntil: '2026-12-10T10:05:00.000Z',
+                })
+              ),
+            },
+          },
+        },
+      });
+      const { ctx } = buildCtx();
+
+      await mfaController.me(ctx);
+
+      expect(ctx.body.data).toMatchObject({
+        reauthMethods: ['recent-login'],
+        recentLoginUntil: '2026-12-10T10:05:00.000Z',
+      });
+      expect(mfaDouble().describeStepUp).toHaveBeenCalledWith(ctx);
     });
   });
 });

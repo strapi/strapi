@@ -82,20 +82,15 @@ describe('mfa routes (rate limiting)', () => {
   /**
    * Hand-maintained, and the "carries no rate limiter" case below derives its list from this one:
    * a handler that starts verifying a password or a code without being added here gets asserted
-   * *unlimited* rather than caught. `/mfa/passkeys/options` was exactly that for one release.
+   * *unlimited* rather than caught. `/mfa/passkeys/options` was exactly that for one release. The
+   * sensitive routes spend a step-up token, which cannot be guessed, so they are not here.
    */
   const CREDENTIAL_ROUTES = [
-    ['POST', '/mfa/enrol'],
+    // The step-up checks a password, a code or a passkey; its options route sits beside it so a
+    // ceremony cannot be started more often than one can be completed
+    ['POST', '/mfa/reauth/options'],
+    ['POST', '/mfa/reauth'],
     ['POST', '/mfa/enrol/verify'],
-    ['POST', '/mfa/recovery-codes'],
-    ['POST', '/mfa/disable'],
-    ['POST', '/mfa/totp/remove'],
-    ['POST', '/mfa/passkeys/options'],
-    ['POST', '/mfa/passkeys/remove'],
-    // The acting administrator re-authenticates on these (`assertActorReauth`).
-    ['POST', '/mfa/users/:id/unlock'],
-    ['POST', '/mfa/users/:id/reset'],
-    ['POST', '/mfa/users/:id/passkeys/remove'],
   ] as const;
 
   test.each(CREDENTIAL_ROUTES)('%s %s is rate limited at the default ceiling', (method, path) => {

@@ -1,5 +1,7 @@
 import { yup, validateYupSchema } from '@strapi/utils';
 
+import { STEP_UP_ACTIONS } from '../../../../shared/contracts/mfa';
+
 /**
  * `code`'s `max(32)` is loose so a TOTP code and a dash-typed recovery code both pass. No
  * `.trim()` anywhere: under `strict: true` yup's `.trim()` asserts rather than transforms, so it
@@ -45,12 +47,12 @@ const mfaWebauthnLoginSchema = yup
 export const validateMfaWebauthnOptionsInput = validateYupSchema(mfaWebauthnOptionsSchema);
 export const validateMfaWebauthnLoginInput = validateYupSchema(mfaWebauthnLoginSchema);
 
-/** `code` is optional: only an already-enrolled account sends one, to replace its authenticator. */
-const enrolSchema = yup
-  .object()
-  .shape({ password: yup.string().required(), code: yup.string().min(6).max(32).optional() })
-  .required()
-  .noUnknown();
+/**
+ * The body of a request that spends a step-up token: nothing. The proof travels in the
+ * `X-Strapi-Reauth` header, and a body that still carries a password or a code is refused rather
+ * than silently ignored.
+ */
+const emptySchema = yup.object().shape({}).noUnknown();
 
 const codeOnlySchema = yup
   .object()
@@ -58,26 +60,73 @@ const codeOnlySchema = yup
   .required()
   .noUnknown();
 
-/** The shared gate for /mfa/recovery-codes, /mfa/disable and /mfa/passkeys/options: a stolen
- * session alone is never enough to relax or extend the account's protection. */
-const passwordAndCodeSchema = yup
+const subjectIdSchema = yup
+  .mixed<string | number>()
+  .test(
+    'user-id',
+    'subjectId must be a user id',
+    (value) =>
+      value === undefined ||
+      (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) ||
+      (typeof value === 'string' && /^\d+$/.test(value))
+  );
+
+/** A field that belongs to another method: refused, so a body never carries a proof it does not
+ * use. */
+const absent = <T extends yup.BaseSchema>(schema: T) =>
+  schema.test(
+    'absent',
+    // yup's own message template, not a JavaScript one
+    // eslint-disable-next-line no-template-curly-in-string
+    '${path} does not belong to this method',
+    (value: unknown) => value === undefined
+  );
+
+/**
+ * `POST /mfa/reauth`. Each method carries only its own proof; which methods the account may use is
+ * the service's decision. `assertion` is left to `@simplewebauthn/server`, as at login.
+ */
+const reauthSchema = yup
   .object()
   .shape({
-    password: yup.string().required(),
-    code: yup.string().min(6).max(32).required(),
+    action: yup
+      .string()
+      .oneOf([...STEP_UP_ACTIONS])
+      .required(),
+    subjectId: subjectIdSchema,
+    method: yup
+      .string()
+      .oneOf(['totp', 'recovery', 'password', 'passkey', 'recent-login'])
+      .required(),
+    code: yup
+      .string()
+      .min(6)
+      .max(32)
+      .when('method', {
+        is: (method: string) => method === 'totp' || method === 'recovery',
+        then: (schema) => schema.required(),
+        otherwise: absent,
+      }),
+    password: yup.string().when('method', {
+      is: 'password',
+      then: (schema) => schema.required(),
+      otherwise: absent,
+    }),
+    challengeToken: yup
+      .string()
+      .max(64)
+      .when('method', {
+        is: 'passkey',
+        then: (schema) => schema.required(),
+        otherwise: absent,
+      }),
+    assertion: yup.object().when('method', {
+      is: 'passkey',
+      then: (schema) => schema.required(),
+      otherwise: absent,
+    }),
   })
   .required()
-  .noUnknown();
-
-/** An administrator acting on another user. Both optional here: an SSO-only administrator has no
- * password to give, and one without a second factor has no code. The service decides which the
- * actor owes (`assertActorReauth`). */
-const actorReauthSchema = yup
-  .object()
-  .shape({
-    password: yup.string().optional(),
-    code: yup.string().min(6).max(32).optional(),
-  })
   .noUnknown();
 
 /** `name` is bounded 1..50 *after* trimming, hence a `test` rather than `.max(50)`; the `.max(200)`
@@ -99,17 +148,11 @@ const registerPasskeySchema = yup
   .required()
   .noUnknown();
 
-/**
- * Passkey removal. The id travels in the body rather than the path so that `admin::rateLimit`,
- * which keys partly on `ctx.request.path`, cannot be handed a fresh bucket per id: the password
- * is verified before ownership is known, so a per-id bucket would be no bound at all.
- */
+/** Passkey removal: the id in the body, as the route has always taken it. */
 const removePasskeySchema = yup
   .object()
   .shape({
     id: yup.string().matches(/^\d+$/).required(),
-    password: yup.string().required(),
-    code: yup.string().min(6).max(32).required(),
   })
   .required()
   .noUnknown();
@@ -120,12 +163,9 @@ const noticesSeenSchema = yup
   .required()
   .noUnknown();
 
-export const validateMfaEnrolInput = validateYupSchema(enrolSchema);
+export const validateEmptyBody = validateYupSchema(emptySchema);
 export const validateMfaCodeInput = validateYupSchema(codeOnlySchema);
-export const validateMfaPasswordAndCodeInput = validateYupSchema(passwordAndCodeSchema);
 export const validateMfaNoticesSeenInput = validateYupSchema(noticesSeenSchema);
-export const validateMfaActorReauthInput = validateYupSchema(actorReauthSchema);
-// Its own export, so the passkey route can diverge from the two TOTP ones.
-export const validatePasskeyOptionsInput = validateYupSchema(passwordAndCodeSchema);
+export const validateReauthInput = validateYupSchema(reauthSchema);
 export const validateRemovePasskeyInput = validateYupSchema(removePasskeySchema);
 export const validateRegisterPasskeyInput = validateYupSchema(registerPasskeySchema);
