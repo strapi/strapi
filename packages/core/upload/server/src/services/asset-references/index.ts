@@ -8,6 +8,12 @@ import { buildReferencesPage } from './build-references-page';
 import type { BuildReferencesPageOptions, ReferencingVersion } from './build-references-page';
 
 const BATCH_SIZE = 500;
+
+/**
+ * The steps of a request (per content type, schema or component) run one at a time, and only
+ * this many id batches run at once inside each step, so a request never holds more than this
+ * many connections of the pool, however widely the asset is used.
+ */
 const BATCH_CONCURRENCY = 2;
 
 /**
@@ -34,19 +40,10 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
 };
 
 /**
- * Runs `fn` on each item, one item at a time. The callers query the database for each content
- * type, schema or component, and `findInBatches` runs at most `BATCH_CONCURRENCY` queries inside
- * each of them, so a request never holds more than `BATCH_CONCURRENCY` connections of the pool,
- * however widely the asset is used.
- */
-const oneAtATime = async <T, R>(items: T[], fn: (item: T) => Promise<R>): Promise<R[]> =>
-  async.map(items, fn, { concurrency: 1 });
-
-/**
  * Runs `find` on batches of `ids` and concatenates the results. Ids are bound as query parameters,
  * so each batch stays well below the bind parameter limit of every supported database.
  */
-const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => Promise<R[]>) => {
+const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => PromiseLike<R[]>) => {
   const results: R[][] = await async.map(chunk(ids, BATCH_SIZE), find, {
     concurrency: BATCH_CONCURRENCY,
   });
@@ -88,13 +85,11 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const typeColumn = morphColumn.typeColumn.name;
     const fieldColumn = strapi.db.metadata.identifiers.FIELD_COLUMN;
 
-    const rows = await findInBatches(
-      [...new Set(fileIds)],
-      async (batch): Promise<Record<string, any>[]> =>
-        strapi.db
-          .getConnection(tableName)
-          .select(idColumn, typeColumn, fieldColumn)
-          .whereIn(joinColumn.name, batch)
+    const rows = await findInBatches<Data.ID, Record<string, any>>([...new Set(fileIds)], (batch) =>
+      strapi.db
+        .getConnection(tableName)
+        .select(idColumn, typeColumn, fieldColumn)
+        .whereIn(joinColumn.name, batch)
     );
 
     // A morph type column holds any model uid, so it is only trusted once the model exists
@@ -149,34 +144,40 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     const parents = new Map<string, { uid: UID.Schema; id: Data.ID; field: string }>();
 
-    await oneAtATime(embeddingSchemas, async ({ parent, fields }) => {
-      // Component and dynamic zone attributes of a schema share the same join table
-      const joinTable = (strapi.db.metadata.get(parent.uid).attributes[fields[0]] as any).joinTable;
-      const entityColumn = joinTable.joinColumn.name;
-      const componentColumn =
-        joinTable.inverseJoinColumn?.name ?? joinTable.morphColumn.idColumn.name;
+    // One schema at a time, so that the ids found in a schema are skipped in the next ones
+    await async.map(
+      embeddingSchemas,
+      async ({ parent, fields }: (typeof embeddingSchemas)[number]) => {
+        // Component and dynamic zone attributes of a schema share the same join table
+        const joinTable = (strapi.db.metadata.get(parent.uid).attributes[fields[0]] as any)
+          .joinTable;
+        const entityColumn = joinTable.joinColumn.name;
+        const componentColumn =
+          joinTable.inverseJoinColumn?.name ?? joinTable.morphColumn.idColumn.name;
 
-      // An instance has a single parent, so the ids found in a previous schema are not looked up
-      // again, and a schema is not queried at all once every parent is found
-      const pendingIds = componentIds.filter((id) => !parents.has(String(id)));
+        // An instance has a single parent, so the ids found in a previous schema are not looked up
+        // again, and a schema is not queried at all once every parent is found
+        const pendingIds = componentIds.filter((id) => !parents.has(String(id)));
 
-      const rows = await findInBatches(pendingIds, async (batch): Promise<Record<string, any>[]> =>
-        strapi.db
-          .getConnection(joinTable.name)
-          .select(entityColumn, componentColumn, identifiers.FIELD_COLUMN)
-          .where(typeColumn, componentUid)
-          .whereIn(identifiers.FIELD_COLUMN, fields)
-          .whereIn(componentColumn, batch)
-      );
+        const rows = await findInBatches<Data.ID, Record<string, any>>(pendingIds, (batch) =>
+          strapi.db
+            .getConnection(joinTable.name)
+            .select(entityColumn, componentColumn, identifiers.FIELD_COLUMN)
+            .where(typeColumn, componentUid)
+            .whereIn(identifiers.FIELD_COLUMN, fields)
+            .whereIn(componentColumn, batch)
+        );
 
-      for (const row of rows) {
-        parents.set(String(row[componentColumn]), {
-          uid: parent.uid,
-          id: row[entityColumn],
-          field: row[identifiers.FIELD_COLUMN],
-        });
-      }
-    });
+        for (const row of rows) {
+          parents.set(String(row[componentColumn]), {
+            uid: parent.uid,
+            id: row[entityColumn],
+            field: row[identifiers.FIELD_COLUMN],
+          });
+        }
+      },
+      { concurrency: 1 }
+    );
 
     return parents;
   };
@@ -225,26 +226,48 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
 
     if (components.size === 0) return entries;
 
-    const lifted = await oneAtATime([...components], ([uid, instances]) =>
-      liftToParents(uid, instances)
+    const lifted: Owner[][] = await async.map(
+      [...components],
+      ([uid, instances]: [UID.Component, Owner[]]) => liftToParents(uid, instances),
+      { concurrency: 1 } // one component type at a time, see BATCH_CONCURRENCY
     );
 
     return [...entries, ...(await resolveEntryOwners(lifted.flat()))];
   };
 
+  /**
+   * Reads the Content Manager main field of a content type, once per request: the versions and
+   * the permission check both need it
+   */
+  const createMainFieldReader = () => {
+    const mainFields = new Map<UID.ContentType, Promise<string>>();
+
+    return (uid: UID.ContentType): Promise<string> => {
+      const known = mainFields.get(uid);
+
+      if (known) return known;
+
+      const mainField: Promise<string> = strapi
+        .plugin('content-manager')
+        .service('content-types')
+        .findConfiguration({ uid })
+        .then(({ settings }: { settings: { mainField: string } }) => settings.mainField);
+
+      mainFields.set(uid, mainField);
+
+      return mainField;
+    };
+  };
+
   const findEntryVersions = async (
     uid: UID.ContentType,
-    owners: Owner[]
+    owners: Owner[],
+    mainField: string
   ): Promise<ReferencingVersion[]> => {
     const model = strapi.contentTypes[uid];
     const isLocalized = strapi.localization.isLocalizedContentType(model);
     const hasDraftAndPublish = contentTypesUtils.hasDraftAndPublish(model);
 
-    const { settings } = await strapi
-      .plugin('content-manager')
-      .service('content-types')
-      .findConfiguration({ uid });
-    const mainField: string = settings.mainField;
     const hasTitle = !SCALAR_EXCLUDED_TYPES.has(model.attributes[mainField]?.type ?? 'id');
 
     // entry id -> path -> whether one of the references through this path is required
@@ -320,7 +343,8 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
   const findReadAccess = async (
     uid: UID.ContentType,
     versions: ReferencingVersion[],
-    userAbility: unknown
+    userAbility: unknown,
+    mainField: string
   ): Promise<{
     readableIds: Set<string> | 'all';
     canReadTitle: boolean;
@@ -344,11 +368,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       return readableFields.get(path) === true;
     };
 
-    const { settings } = await strapi
-      .plugin('content-manager')
-      .service('content-types')
-      .findConfiguration({ uid });
-    const canReadTitle: boolean = permissionChecker.can.read(null, settings.mainField);
+    const canReadTitle: boolean = permissionChecker.can.read(null, mainField);
 
     const { filters } = await permissionChecker.sanitizedQuery.read({});
 
@@ -373,7 +393,10 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
    * through a media attribute, directly or through components and dynamic zones, whatever the
    * permissions of the user.
    */
-  const findReferencingVersions = async (fileIds: Data.ID[]): Promise<ReferencingVersion[]> => {
+  const findReferencingVersions = async (
+    fileIds: Data.ID[],
+    getMainField = createMainFieldReader()
+  ): Promise<ReferencingVersion[]> => {
     const owners = await resolveEntryOwners(await findDirectOwners(fileIds));
 
     const ownersByContentType = new Map<UID.ContentType, Owner[]>();
@@ -382,15 +405,19 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       addTo(ownersByContentType, owner.uid as UID.ContentType, owner);
     }
 
-    const versions = await oneAtATime([...ownersByContentType], ([uid, contentTypeOwners]) =>
-      findEntryVersions(uid, contentTypeOwners)
+    const versions: ReferencingVersion[][] = await async.map(
+      [...ownersByContentType],
+      async ([uid, contentTypeOwners]: [UID.ContentType, Owner[]]) =>
+        findEntryVersions(uid, contentTypeOwners, await getMainField(uid)),
+      { concurrency: 1 } // one content type at a time, see BATCH_CONCURRENCY
     );
 
     return versions.flat();
   };
 
   return {
-    findReferencingVersions,
+    // The main field reader is shared within a request only, so callers can't pass one
+    findReferencingVersions: (fileIds: Data.ID[]) => findReferencingVersions(fileIds),
 
     /**
      * The page of documents that reference one of the files, as the user's ability sees them:
@@ -401,7 +428,8 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       fileIds: Data.ID[],
       { userAbility, ...options }: FindReferencesPageOptions
     ) {
-      const versions = await findReferencingVersions(fileIds);
+      const getMainField = createMainFieldReader();
+      const versions = await findReferencingVersions(fileIds, getMainField);
       const defaultLocale = await strapi.localization.getDefaultLocale();
 
       const versionsByContentType = new Map<UID.ContentType, ReferencingVersion[]>();
@@ -413,35 +441,38 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       const readable = new Set<ReferencingVersion>();
       const pageVersions: ReferencingVersion[] = [];
 
-      const accesses = await oneAtATime(
+      await async.map(
         [...versionsByContentType],
-        async ([uid, contentTypeVersions]) => ({
-          contentTypeVersions,
-          ...(await findReadAccess(uid, contentTypeVersions, userAbility)),
-        })
-      );
+        async ([uid, contentTypeVersions]: [UID.ContentType, ReferencingVersion[]]) => {
+          const { readableIds, canReadTitle, canReadField } = await findReadAccess(
+            uid,
+            contentTypeVersions,
+            userAbility,
+            await getMainField(uid)
+          );
 
-      for (const { contentTypeVersions, readableIds, canReadTitle, canReadField } of accesses) {
-        for (const version of contentTypeVersions) {
-          // A reference through a field the user cannot read is left out, as the Content
-          // Manager hides that field
-          const fields = version.fields.filter((field) => canReadField(field.path));
-          const pageVersion = {
-            ...version,
-            title: canReadTitle ? version.title : null,
-            requiredField: fields.some((field) => field.requiredField),
-            fields,
-          };
+          for (const version of contentTypeVersions) {
+            // A reference through a field the user cannot read is left out, as the Content
+            // Manager hides that field
+            const fields = version.fields.filter((field) => canReadField(field.path));
+            const pageVersion = {
+              ...version,
+              title: canReadTitle ? version.title : null,
+              requiredField: fields.some((field) => field.requiredField),
+              fields,
+            };
 
-          const isReadableRow = readableIds === 'all' || readableIds.has(String(version.id));
+            const isReadableRow = readableIds === 'all' || readableIds.has(String(version.id));
 
-          if (isReadableRow && fields.length > 0) {
-            readable.add(pageVersion);
+            if (isReadableRow && fields.length > 0) {
+              readable.add(pageVersion);
+            }
+
+            pageVersions.push(pageVersion);
           }
-
-          pageVersions.push(pageVersion);
-        }
-      }
+        },
+        { concurrency: 1 } // one content type at a time, see BATCH_CONCURRENCY
+      );
 
       return buildReferencesPage(pageVersions, {
         ...options,
