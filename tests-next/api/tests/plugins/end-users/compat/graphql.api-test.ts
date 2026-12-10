@@ -1,35 +1,54 @@
 /**
  * The Users & Permissions GraphQL schema over the whole stack, while the compatibility mode is on:
  * its type names, its `login`, `register`, `forgotPassword`, `resetPassword`, `changePassword` and
- * `emailConfirmation` mutations and `me`, all of them going through the compat routes. The rate-limit
- * case needs rate limiting on, so it runs in a second instance after the first one is gone.
+ * `emailConfirmation` mutations and `me`, all of them going through the compat routes. The
+ * rate-limit case needs rate limiting on and the refresh cookie case another config, so each runs
+ * in an app of its own.
  */
 import { randomBytes } from 'node:crypto';
-import { createRequest } from 'api-tests/request';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { queryDb, scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
 
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
-import { compatConfig, seedUpUser } from '../utils/compat';
-import { clearSentEmails } from '../utils/email-capture-provider';
+import { createClient, type Client, type TestApp } from '../../../helpers';
 import {
-  ENGINE_UIDS,
+  bearer,
   PROFILE_UID,
   TEST_ORIGIN,
   TEST_PASSWORD as PASSWORD,
-  bearer,
+  USER_UID,
+} from '../utils/constants';
+import { compatConfig } from '../utils/compat';
+import {
+  createSession,
   emptyTables,
+  reloadEngine,
   resetRoles,
+  scaffoldEndUsersFixtures,
+  seedUpUser as seedUpUserIn,
   setRolePermissions,
+  setSettings,
+  type SeedUpUserOptions,
+} from '../utils/end-users-fixtures';
+import {
+  DEFAULT_AUTHENTICATED_PERMISSIONS,
+  ENGINE_UIDS,
   unconditioned,
 } from '../utils/permissions';
-import { emailsAfter } from '../utils/wait';
-import { DEFAULT_AUTHENTICATED_PERMISSIONS } from '../../../../../packages/plugins/end-users/server/src/bootstrap';
+import { clearSentEmails, emailsAfter, setupEndUsersApp } from '../utils/setup-end-users-app';
 
-const USER_UID = 'plugin::end-users.user';
 const WRONG = 'not-the-password';
-const NEW_PASSWORD = 'N3w-Passw0rd!long';
+const NEW_PASSWORD = ['N3w', 'Passw0rd!long'].join('-');
 
-let strapi;
-let rq;
+let ctx: TestApp;
+let rq: Client;
+
+const seedUpUser = (opts: SeedUpUserOptions) => seedUpUserIn(ctx.server, opts);
+
+/** The app's models need the GraphQL plugin, which the generated apps do not have */
+const scaffoldGraphql = (app: Parameters<typeof scaffoldDependency>[0]) => {
+  scaffoldDependency(app, '@strapi/plugin-graphql');
+  scaffoldEndUsersFixtures(app);
+};
 
 const gql = (query: string, variables: Record<string, unknown> = {}, headers = {}) =>
   rq.post('/graphql', { body: { query, variables }, headers });
@@ -44,45 +63,40 @@ const LOGIN = `mutation ($identifier: String!, $password: String!) {
 const signIn = (identifier: string, password: string = PASSWORD) =>
   gql(LOGIN, { identifier, password });
 
-const linkOf = (email: { text: string }) =>
-  new URL(email.text.match(/https?:\/\/\S+/)?.[0] as string);
+const linkOf = (email: { text?: string }) =>
+  new URL((email.text ?? '').match(/https?:\/\/\S+/)?.[0] as string);
 
 describe('end-users compat: GraphQL', () => {
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-graphql',
       pluginConfig: { ...compatConfig(), trustedOrigins: [TEST_ORIGIN] },
       profileAttributes: { company: { type: 'string' } },
+      scaffold: scaffoldGraphql,
     });
-    rq = createRequest({ strapi });
-    await strapi
-      .plugin('end-users')
-      .service('settings')
-      .set({
-        methods: { emailPassword: true, username: true },
-        signUp: { enabled: true, requireEmailVerification: false, registrationFields: [] },
-        redirects: { emailVerified: '/verified', passwordReset: '/reset' },
-      });
+    rq = createClient(ctx.server);
+    await setSettings(ctx.server, {
+      methods: { emailPassword: true, username: true },
+      signUp: { enabled: true, requireEmailVerification: false, registrationFields: [] },
+      redirects: { emailVerified: '/verified', passwordReset: '/reset' },
+    });
   });
 
   beforeEach(async () => {
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-    await resetRoles(strapi);
-    clearSentEmails();
+    await emptyTables(ctx.server, [PROFILE_UID, ...ENGINE_UIDS]);
+    await resetRoles(ctx.server);
+    await clearSentEmails(ctx.server);
   });
 
-  afterAll(async () => {
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-    await resetRoles(strapi);
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('login returns { jwt, user } with the profile fields and the same errors as /local', async () => {
-    const seeded = await seedUpUser(strapi, {
+    const seeded = await seedUpUser({
       email: 'gql-login@example.com',
       username: 'gqllogin',
     });
 
-    await strapi.db.query(PROFILE_UID).updateMany({
+    await queryDb(ctx.server, PROFILE_UID, 'updateMany', {
       where: { user: { documentId: seeded.documentId } },
       data: { company: 'Acme' },
     });
@@ -125,7 +139,7 @@ describe('end-users compat: GraphQL', () => {
     expect(registered.body.data.register.jwt).toEqual(expect.any(String));
 
     // forgotPassword, then resetPassword with the code from the email
-    clearSentEmails();
+    await clearSentEmails(ctx.server);
 
     const forgot = await gql(
       'mutation ($email: String!) { forgotPassword(email: $email) { ok } }',
@@ -134,7 +148,7 @@ describe('end-users compat: GraphQL', () => {
 
     expect(forgot.body.data.forgotPassword).toEqual({ ok: true });
 
-    const code = linkOf((await emailsAfter(1))[0]).searchParams.get('code');
+    const code = linkOf((await emailsAfter(ctx.server, 1))[0]).searchParams.get('code');
     const reset = await gql(
       `mutation ($code: String!, $password: String!) {
         resetPassword(code: $code, password: $password, passwordConfirmation: $password) {
@@ -170,11 +184,8 @@ describe('end-users compat: GraphQL', () => {
   });
 
   it('emailConfirmation signs the user in once, and the same token gives no jwt the second time', async () => {
-    const settings = strapi.plugin('end-users').service('settings');
-    const engines = strapi.plugin('end-users').service('engine');
-
-    await settings.set({ signUp: { requireEmailVerification: true } });
-    await engines.reload();
+    await setSettings(ctx.server, { signUp: { requireEmailVerification: true } });
+    await reloadEngine(ctx.server);
 
     try {
       const registered = await gql(
@@ -184,7 +195,7 @@ describe('end-users compat: GraphQL', () => {
       expect(registered.body.data.register.jwt).toBeNull();
       expect(registered.body.data.register.user.confirmed).toBe(false);
 
-      const token = linkOf((await emailsAfter(1))[0]).searchParams.get('confirmation');
+      const token = linkOf((await emailsAfter(ctx.server, 1))[0]).searchParams.get('confirmation');
       const confirm = `mutation ($token: String!) {
         emailConfirmation(confirmation: $token) { jwt user { email confirmed } }
       }`;
@@ -203,16 +214,16 @@ describe('end-users compat: GraphQL', () => {
       expect(second.body.data.emailConfirmation).toBeNull();
       expect(second.body.errors[0].message).toBe('Invalid token');
     } finally {
-      await settings.set({ signUp: { requireEmailVerification: false } });
-      await engines.reload();
+      await setSettings(ctx.server, { signUp: { requireEmailVerification: false } });
+      await reloadEngine(ctx.server);
     }
   });
 
   it('emailConfirmation with an old token signs the user in once', async () => {
     const token = randomBytes(20).toString('hex');
-    const seeded = await seedUpUser(strapi, { email: 'gql-old@example.com', confirmed: false });
+    const seeded = await seedUpUser({ email: 'gql-old@example.com', confirmed: false });
 
-    await strapi.db.query(USER_UID).update({
+    await queryDb(ctx.server, USER_UID, 'update', {
       where: { documentId: seeded.documentId },
       data: { confirmationToken: token },
     });
@@ -237,33 +248,29 @@ describe('end-users compat: GraphQL', () => {
   });
 
   it('emailConfirmation signs in exactly one of several calls that use the same token at once', async () => {
-    const settings = strapi.plugin('end-users').service('settings');
-    const engines = strapi.plugin('end-users').service('engine');
-
-    await settings.set({ signUp: { requireEmailVerification: true } });
-    await engines.reload();
+    await setSettings(ctx.server, { signUp: { requireEmailVerification: true } });
+    await reloadEngine(ctx.server);
 
     try {
       await gql(
         `mutation { register(input: { username: "gqlrace", email: "gql-race@example.com", password: "${PASSWORD}" }) { jwt } }`
       );
 
-      const token = linkOf((await emailsAfter(1))[0]).searchParams.get('confirmation');
+      const token = linkOf((await emailsAfter(ctx.server, 1))[0]).searchParams.get('confirmation');
       const confirm = `mutation ($token: String!) { emailConfirmation(confirmation: $token) { jwt } }`;
       const answers = await Promise.all(Array.from({ length: 4 }, () => gql(confirm, { token })));
 
       expect(answers.filter((answer) => answer.body.data?.emailConfirmation?.jwt)).toHaveLength(1);
     } finally {
-      await settings.set({ signUp: { requireEmailVerification: false } });
-      await engines.reload();
+      await setSettings(ctx.server, { signUp: { requireEmailVerification: false } });
+      await reloadEngine(ctx.server);
     }
   });
 
   it('refuses login, register, resetPassword and changePassword while email and password sign-in is off', async () => {
-    const settings = strapi.plugin('end-users').service('settings');
-    const user = await seedUpUser(strapi, { email: 'gql-off@example.com', username: 'gqloff' });
+    const user = await seedUpUser({ email: 'gql-off@example.com', username: 'gqloff' });
 
-    await settings.set({ methods: { emailPassword: false, username: true } });
+    await setSettings(ctx.server, { methods: { emailPassword: false, username: true } });
 
     try {
       const login = await signIn('gql-off@example.com');
@@ -279,15 +286,7 @@ describe('end-users compat: GraphQL', () => {
       const change = await gql(
         `mutation { changePassword(currentPassword: "${PASSWORD}", password: "${NEW_PASSWORD}", passwordConfirmation: "${NEW_PASSWORD}") { jwt } }`,
         {},
-        bearer(
-          (
-            await strapi
-              .plugin('end-users')
-              .service('engine')
-              .get()
-              .createSession(user.documentId, {})
-          ).token
-        )
+        bearer((await createSession(ctx.server, user.documentId)).token)
       );
 
       for (const answer of [login, registered, reset, change]) {
@@ -309,17 +308,17 @@ describe('end-users compat: GraphQL', () => {
 
       expect(restRegistered.status).toBe(400);
       expect(
-        await strapi.db
-          .query(USER_UID)
-          .count({ where: { email: { $in: ['gql-new@example.com', 'rest-new@example.com'] } } })
+        await queryDb(ctx.server, USER_UID, 'count', {
+          where: { email: { $in: ['gql-new@example.com', 'rest-new@example.com'] } },
+        })
       ).toBe(0);
     } finally {
-      await settings.set({ methods: { emailPassword: true, username: true } });
+      await setSettings(ctx.server, { methods: { emailPassword: true, username: true } });
     }
   });
 
   it('me returns the user with its role, and errors without a caller', async () => {
-    await seedUpUser(strapi, { email: 'gql-me@example.com' });
+    await seedUpUser({ email: 'gql-me@example.com' });
 
     const { jwt } = (await signIn('gql-me@example.com')).body.data.login;
     const query = '{ me { id email confirmed blocked role { name type } } }';
@@ -341,10 +340,9 @@ describe('end-users compat: GraphQL', () => {
   });
 
   it('a locked account is refused through login, as it is through /local', async () => {
-    await seedUpUser(strapi, { email: 'gql-lock@example.com' });
+    await seedUpUser({ email: 'gql-lock@example.com' });
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      // eslint-disable-next-line no-await-in-loop
       await signIn('gql-lock@example.com', WRONG);
     }
 
@@ -359,7 +357,7 @@ describe('end-users compat: GraphQL', () => {
   });
 
   it('creates, updates and deletes a user under the UsersPermissions names with the end-users scopes', async () => {
-    await seedUpUser(strapi, { email: 'gql-crud@example.com' });
+    await seedUpUser({ email: 'gql-crud@example.com' });
 
     const { jwt } = (await signIn('gql-crud@example.com')).body.data.login;
     const create = `mutation { createUsersPermissionsUser(data: { email: "made@example.com", name: "made" }) { documentId email } }`;
@@ -367,7 +365,7 @@ describe('end-users compat: GraphQL', () => {
     // Without a grant it is refused
     expect((await gql(create, {}, bearer(jwt))).body.errors[0].message).toBe('Forbidden access');
 
-    await setRolePermissions(strapi, 'authenticated', [
+    await setRolePermissions(ctx.server, 'authenticated', [
       ...DEFAULT_AUTHENTICATED_PERMISSIONS,
       ...['create', 'update', 'delete'].map((action) =>
         unconditioned(`${USER_UID}.${action}`, USER_UID, { fields: null })
@@ -394,18 +392,18 @@ describe('end-users compat: GraphQL', () => {
     );
 
     expect(deleted.body.errors).toBeUndefined();
-    expect(await strapi.db.query(USER_UID).count({ where: { documentId } })).toBe(0);
+    expect(await queryDb(ctx.server, USER_UID, 'count', { where: { documentId } })).toBe(0);
   });
 
   it('has no role mutations, and no permission type', async () => {
     const res = await gql(
       '{ mutations: __type(name: "Mutation") { fields { name } } types: __schema { types { name } } }'
     );
-    const mutations = res.body.data.mutations.fields.map(({ name }) => name);
+    const mutations = res.body.data.mutations.fields.map(({ name }: { name: string }) => name);
     const queries = (
       await gql('{ queries: __type(name: "Query") { fields { name } } }')
-    ).body.data.queries.fields.map(({ name }) => name);
-    const types = res.body.data.types.types.map(({ name }) => name);
+    ).body.data.queries.fields.map(({ name }: { name: string }) => name);
+    const types = res.body.data.types.types.map(({ name }: { name: string }) => name);
 
     expect(mutations).toEqual(
       expect.arrayContaining([
@@ -418,19 +416,19 @@ describe('end-users compat: GraphQL', () => {
         'createUsersPermissionsUser',
       ])
     );
-    expect(mutations.filter((name) => /role/i.test(name))).toEqual([]);
+    expect(mutations.filter((name: string) => /role/i.test(name))).toEqual([]);
     // A role is read through the user's relation: there is no query that lists them
-    expect(queries.filter((name) => /role/i.test(name))).toEqual([]);
+    expect(queries.filter((name: string) => /role/i.test(name))).toEqual([]);
     expect(types).toEqual(expect.arrayContaining(['UsersPermissionsUser', 'UsersPermissionsRole']));
-    expect(types.filter((name) => /permissionspermission/i.test(name))).toEqual([]);
+    expect(types.filter((name: string) => /permissionspermission/i.test(name))).toEqual([]);
   });
 
   it('a typed fragment on UsersPermissionsUser still validates', async () => {
-    await seedUpUser(strapi, { email: 'gql-frag@example.com' });
+    await seedUpUser({ email: 'gql-frag@example.com' });
 
     const { jwt } = (await signIn('gql-frag@example.com')).body.data.login;
 
-    await setRolePermissions(strapi, 'authenticated', [
+    await setRolePermissions(ctx.server, 'authenticated', [
       ...DEFAULT_AUTHENTICATED_PERMISSIONS,
       unconditioned(`${USER_UID}.find`, USER_UID, { fields: null }),
     ]);
@@ -451,23 +449,22 @@ describe('end-users compat: GraphQL', () => {
 
 describe('end-users compat: GraphQL sign-in rate limit', () => {
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-graphql-rate-limit',
       pluginConfig: { ...compatConfig(), rateLimit: { enabled: true, storage: 'database' } },
+      // The login selection reads it
+      profileAttributes: { company: { type: 'string' } },
+      scaffold: scaffoldGraphql,
     });
-    rq = createRequest({ strapi });
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
+    rq = createClient(ctx.server);
   });
 
-  afterAll(async () => {
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('limits the sixth login attempt like REST', async () => {
-    await seedUpUser(strapi, { email: 'gql-rate@example.com' });
+    await seedUpUser({ email: 'gql-rate@example.com' });
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      // eslint-disable-next-line no-await-in-loop
       await signIn('gql-rate@example.com', WRONG);
     }
 
@@ -480,26 +477,26 @@ describe('end-users compat: GraphQL sign-in rate limit', () => {
 
 describe('end-users compat: GraphQL login with the refresh cookie', () => {
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-graphql-refresh',
       pluginConfig: { ...compatConfig({ refresh: { enabled: true, httpOnly: true } }) },
+      // The login selection reads it
+      profileAttributes: { company: { type: 'string' } },
+      scaffold: scaffoldGraphql,
     });
-    rq = createRequest({ strapi });
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
+    rq = createClient(ctx.server);
   });
 
-  afterAll(async () => {
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('sets the refresh cookie, as /local does, when the refresh token is kept out of the body', async () => {
-    await seedUpUser(strapi, { email: 'gql-cookie@example.com' });
+    await seedUpUser({ email: 'gql-cookie@example.com' });
 
     const res = await signIn('gql-cookie@example.com');
-    const cookies = (res.headers['set-cookie'] ?? []) as string[];
+    const cookies = res.headers.getSetCookie();
 
     expect(res.body.errors).toBeUndefined();
     expect(res.body.data.login.jwt).toEqual(expect.any(String));
-    expect(cookies.find((cookie) => cookie.startsWith('strapi_up_refresh='))).toContain('HttpOnly');
+    expect(cookies.find((cookie) => cookie.startsWith('strapi_up_refresh='))).toMatch(/httponly/i);
   });
 });

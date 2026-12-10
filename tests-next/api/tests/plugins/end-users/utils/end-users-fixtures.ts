@@ -77,6 +77,8 @@ export interface SeedUpUserOptions {
   hash?: 'engine' | 'bcrypt';
   confirmed?: boolean;
   blocked?: boolean;
+  /** Stored with `blocked`, as an admin's ban gives one. */
+  banReason?: string;
 }
 
 export interface SeededUpUser {
@@ -110,3 +112,15 @@ export const seedUpUser = async (
 /** The attributes a permission can name on a content type: every one the admin lists in a role */
 export const visibleFields = (server: Server, uid: string) =>
   runInServer<string[]>(server, FIXTURES_SCRIPT, 'visibleFields', { uid });
+
+/** The settings service's `set`: merges the patch over the stored settings, as the admin's save does */
+export const setSettings = (server: Server, patch: Record<string, unknown>) =>
+  runInServer(server, FIXTURES_SCRIPT, 'setSettings', { patch });
+
+/** Builds the engine again from the settings: a change to sign-up or the methods needs it */
+export const reloadEngine = (server: Server) =>
+  runInServer(server, FIXTURES_SCRIPT, 'reloadEngine');
+
+/** The token of a new session of the user, without a sign-in, usable as a Bearer token */
+export const createSession = (server: Server, userDocumentId: string) =>
+  runInServer<{ token: string }>(server, FIXTURES_SCRIPT, 'createSession', { userDocumentId });

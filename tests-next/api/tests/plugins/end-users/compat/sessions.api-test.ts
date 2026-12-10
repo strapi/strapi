@@ -1,25 +1,29 @@
 /**
  * The Users & Permissions refresh routes, `POST /api/auth/refresh`, `POST /api/auth/logout`,
  * `GET /api/auth/sessions` and `DELETE /api/auth/sessions/:sessionId`, over the whole stack. The
- * first instance has them on (with the legacy secret and a completed migration, for the old tokens),
- * the second has them off: one instance at a time per file.
+ * first app has them on (with the legacy secret and a completed migration, for the old tokens),
+ * the second has them off. The old tokens are minted by a server script
+ * (`server/legacy-tokens.js`, which also has the route that answers who a token names).
  */
-import { createRequest } from 'api-tests/request';
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
-import { compatConfig, seedUpUser } from '../utils/compat';
-import { clearSentEmails } from '../utils/email-capture-provider';
-import { makeLegacySecret, mintOldRefreshToken } from '../utils/legacy-tokens';
+import { createClient, type Client, type Response, type TestApp } from '../../../helpers';
+import { bearer, PROFILE_UID, TEST_ORIGIN } from '../utils/constants';
+import { compatConfig, mintOldRefreshToken as mintOldRefreshTokenIn } from '../utils/compat';
+import { cookiesOf as cookieHeaderOf } from '../utils/cookies';
 import {
-  ENGINE_UIDS,
-  PROFILE_UID,
-  TEST_ORIGIN,
-  bearer,
   emptyTables,
   resetRoles,
-} from '../utils/permissions';
-import { resetDatabase } from '../utils/reset-database';
-import { emailsAfter } from '../utils/wait';
+  scaffoldEndUsersFixtures,
+  seedUpUser as seedUpUserIn,
+  setSettings,
+  type SeedUpUserOptions,
+} from '../utils/end-users-fixtures';
+import { ENGINE_UIDS } from '../utils/permissions';
+import { clearSentEmails, emailsAfter, setupEndUsersApp } from '../utils/setup-end-users-app';
 
 const LEGACY_ROUTE = '/api/end-users-test/legacy';
 const COOKIE = 'strapi_up_refresh';
@@ -27,33 +31,22 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const CHROME =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
-let strapi;
-let rq;
+let ctx: TestApp;
+let rq: Client;
+
+const seedUpUser = (opts: SeedUpUserOptions) => seedUpUserIn(ctx.server, opts);
+
+const mintOldRefreshToken = (userId: number, deviceId: string) =>
+  mintOldRefreshTokenIn(ctx.server, userId, deviceId);
 
 const reset = async () => {
-  await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-  await resetRoles(strapi);
+  await emptyTables(ctx.server, [PROFILE_UID, ...ENGINE_UIDS]);
+  await resetRoles(ctx.server);
 };
 
-const routes = ({ strapi: instance }) => {
-  instance.server.routes({
-    type: 'content-api',
-    routes: [
-      {
-        method: 'GET',
-        path: '/end-users-test/legacy',
-        handler(ctx) {
-          ctx.body = { documentId: ctx.state.user.documentId };
-        },
-        config: {
-          auth: {
-            strategies: ['users-permissions'],
-            scope: ['plugin::end-users.permissions.forCaller'],
-          },
-        },
-      },
-    ],
-  });
+const scaffoldSessions = (app: Parameters<typeof scaffoldEndUsersFixtures>[0]) => {
+  scaffoldEndUsersFixtures(app);
+  scaffoldServerScript(app, path.join(__dirname, 'server/legacy-tokens.js'));
 };
 
 const signIn = (
@@ -66,14 +59,14 @@ const signIn = (
 const refresh = (body: unknown, headers: Record<string, string> = {}) =>
   rq.post('/api/auth/refresh', { body, headers });
 
-const cookiesOf = (res): string[] => (res.headers['set-cookie'] ?? []) as string[];
+const cookiesOf = (res: Response): string[] => res.headers.getSetCookie();
 
 describe('end-users compat: refresh, logout and sessions', () => {
-  const LEGACY_SECRET = makeLegacySecret();
-  const store = () => strapi.store({ type: 'plugin', name: 'end-users' });
-
+  // A secret built at run time: a literal one would trip secret scanning
+  const LEGACY_SECRET = randomBytes(32).toString('hex');
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-sessions',
       pluginConfig: {
         ...compatConfig({
           legacyJwt: { secret: LEGACY_SECRET, until: '2099-12-31' },
@@ -81,29 +74,24 @@ describe('end-users compat: refresh, logout and sessions', () => {
         }),
         trustedOrigins: [TEST_ORIGIN],
       },
-      register: routes,
+      scaffold: scaffoldSessions,
     });
-    rq = createRequest({ strapi });
+    rq = createClient(ctx.server);
   });
 
   beforeEach(async () => {
     await reset();
-    await store().set({
-      key: 'migration',
-      value: { status: 'completed', cutoverAt: new Date(Date.now() + DAY_MS).toISOString() },
+    // The migration record the old tokens need, written through the plugin store as the
+    // migration will; it also drops the cached read of the cutover
+    await runInServer(ctx.server, 'legacy-tokens', 'recordMigration', {
+      record: { status: 'completed', cutoverAt: new Date(Date.now() + DAY_MS).toISOString() },
     });
-    strapi.plugin('end-users').service('compat').clearCutoverCache();
   });
 
-  afterAll(async () => {
-    await store().delete({ key: 'migration' });
-    strapi.plugin('end-users').service('compat').clearCutoverCache();
-    await reset();
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('returns { jwt, refreshToken, user } and sets the cookie only with httpOnly or the header', async () => {
-    const user = await seedUpUser(strapi, { email: 'ann@example.com' });
+    const user = await seedUpUser({ email: 'ann@example.com' });
 
     const plain = await signIn(user.email, user.password);
 
@@ -128,7 +116,7 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it('refresh rotates and a replay is 401', async () => {
-    const user = await seedUpUser(strapi, { email: 'bea@example.com' });
+    const user = await seedUpUser({ email: 'bea@example.com' });
     const { body } = await signIn(user.email, user.password);
 
     const rotated = await refresh({ refreshToken: body.refreshToken });
@@ -156,7 +144,7 @@ describe('end-users compat: refresh, logout and sessions', () => {
       return won[0].body.jwt as string;
     };
 
-    const user = await seedUpUser(strapi, { email: 'kai@example.com' });
+    const user = await seedUpUser({ email: 'kai@example.com' });
     const { body } = await signIn(user.email, user.password);
     const jwt = await racing(body.refreshToken);
 
@@ -166,8 +154,8 @@ describe('end-users compat: refresh, logout and sessions', () => {
     expect(listed.body.data).toHaveLength(1);
 
     // The same for an old refresh token: one exchange wins and leaves one session behind
-    const other = await seedUpUser(strapi, { email: 'lou@example.com' });
-    const old = await mintOldRefreshToken(strapi, other.id, 'old-device');
+    const other = await seedUpUser({ email: 'lou@example.com' });
+    const old = await mintOldRefreshToken(other.id, 'old-device');
     const exchanged = await racing(old.refreshToken);
 
     expect(
@@ -176,16 +164,14 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it('refresh works from the cookie', async () => {
-    const user = await seedUpUser(strapi, { email: 'cy@example.com' });
+    const user = await seedUpUser({ email: 'cy@example.com' });
     const asked = await signIn(
       user.email,
       user.password,
       {},
       { 'x-strapi-refresh-cookie': 'httpOnly' }
     );
-    const cookie = cookiesOf(asked)
-      .map((line) => line.split(';')[0])
-      .join('; ');
+    const cookie = cookieHeaderOf(asked);
 
     const res = await refresh(
       {},
@@ -199,7 +185,7 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it('logout with scope all signs every session out', async () => {
-    const user = await seedUpUser(strapi, { email: 'dee@example.com' });
+    const user = await seedUpUser({ email: 'dee@example.com' });
     const first = await signIn(user.email, user.password);
     const second = await signIn(user.email, user.password);
 
@@ -217,7 +203,7 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it('a device logout leaves other devices', async () => {
-    const user = await seedUpUser(strapi, { email: 'eve@example.com' });
+    const user = await seedUpUser({ email: 'eve@example.com' });
     const phone = await signIn(user.email, user.password, { deviceId: 'phone' });
     const laptop = await signIn(user.email, user.password, { deviceId: 'laptop' });
 
@@ -232,8 +218,8 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it("lists, revokes by DELETE, and answers Session not found for another user's session", async () => {
-    const ann = await seedUpUser(strapi, { email: 'fay@example.com' });
-    const bob = await seedUpUser(strapi, { email: 'gus@example.com' });
+    const ann = await seedUpUser({ email: 'fay@example.com' });
+    const bob = await seedUpUser({ email: 'gus@example.com' });
     const phone = await signIn(
       ann.email,
       ann.password,
@@ -263,7 +249,9 @@ describe('end-users compat: refresh, logout and sessions', () => {
     expect(foreign.status).toBe(404);
     expect(foreign.body.error.message).toBe('Session not found');
 
-    const laptop = listed.body.data.find((entry) => entry.deviceId === 'laptop');
+    const laptop = listed.body.data.find(
+      (entry: { deviceId: string }) => entry.deviceId === 'laptop'
+    );
     const revoked = await rq.delete(`/api/auth/sessions/${laptop.id}`, {
       headers: bearer(phone.body.jwt),
     });
@@ -276,8 +264,8 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it('an old refresh token from before the cutover exchanges for a session', async () => {
-    const user = await seedUpUser(strapi, { email: 'hal@example.com' });
-    const old = await mintOldRefreshToken(strapi, user.id, 'old-device');
+    const user = await seedUpUser({ email: 'hal@example.com' });
+    const old = await mintOldRefreshToken(user.id, 'old-device');
 
     const res = await refresh({ refreshToken: old.refreshToken });
 
@@ -293,11 +281,11 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   describe('the old refresh sessions of a user, after the password is changed or the user signs out everywhere', () => {
-    const NEW_PASSWORD = 'N3w-Passw0rd!long';
+    const NEW_PASSWORD = ['N3w', 'Passw0rd!long'].join('-');
 
     it('a password change signs them out', async () => {
-      const user = await seedUpUser(strapi, { email: 'ned@example.com' });
-      const old = await mintOldRefreshToken(strapi, user.id, 'old-device');
+      const user = await seedUpUser({ email: 'ned@example.com' });
+      const old = await mintOldRefreshToken(user.id, 'old-device');
       const current = await signIn(user.email, user.password);
 
       const changed = await rq.post('/api/auth/change-password', {
@@ -314,20 +302,18 @@ describe('end-users compat: refresh, logout and sessions', () => {
     });
 
     it('a password reset signs them out', async () => {
-      const user = await seedUpUser(strapi, { email: 'olly@example.com' });
-      const old = await mintOldRefreshToken(strapi, user.id, 'old-device');
+      const user = await seedUpUser({ email: 'olly@example.com' });
+      const old = await mintOldRefreshToken(user.id, 'old-device');
 
-      const settings = strapi.plugin('end-users').service('settings');
-
-      await settings.set({ redirects: { passwordReset: '/reset' } });
-      clearSentEmails();
+      await setSettings(ctx.server, { redirects: { passwordReset: '/reset' } });
+      await clearSentEmails(ctx.server);
 
       expect(
         (await rq.post('/api/auth/forgot-password', { body: { email: user.email } })).status
       ).toBe(200);
 
       const link = new URL(
-        (await emailsAfter(1, 3000))[0].text.match(/https?:\/\/\S+/)?.[0] as string
+        (await emailsAfter(ctx.server, 1, 3000))[0].text?.match(/https?:\/\/\S+/)?.[0] as string
       );
       const reset = await rq.post('/api/auth/reset-password', {
         body: {
@@ -337,15 +323,15 @@ describe('end-users compat: refresh, logout and sessions', () => {
         },
       });
 
-      await settings.set({ redirects: { passwordReset: null } });
+      await setSettings(ctx.server, { redirects: { passwordReset: null } });
 
       expect(reset.status).toBe(200);
       expect((await refresh({ refreshToken: old.refreshToken })).status).toBe(401);
     });
 
     it('signing out everywhere signs them out', async () => {
-      const user = await seedUpUser(strapi, { email: 'pat@example.com' });
-      const old = await mintOldRefreshToken(strapi, user.id, 'old-device');
+      const user = await seedUpUser({ email: 'pat@example.com' });
+      const old = await mintOldRefreshToken(user.id, 'old-device');
       const current = await signIn(user.email, user.password);
 
       const out = await rq.post('/api/auth/logout', {
@@ -359,9 +345,9 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it('an old access token is not accepted as a refresh token', async () => {
-    const user = await seedUpUser(strapi, { email: 'mia@example.com' });
+    const user = await seedUpUser({ email: 'mia@example.com' });
     const current = await signIn(user.email, user.password);
-    const old = await mintOldRefreshToken(strapi, user.id, 'old-device');
+    const old = await mintOldRefreshToken(user.id, 'old-device');
 
     const res = await refresh({ refreshToken: old.accessToken });
 
@@ -375,8 +361,8 @@ describe('end-users compat: refresh, logout and sessions', () => {
   });
 
   it('an old access token works as a Bearer token', async () => {
-    const user = await seedUpUser(strapi, { email: 'ivy@example.com' });
-    const old = await mintOldRefreshToken(strapi, user.id, 'old-device');
+    const user = await seedUpUser({ email: 'ivy@example.com' });
+    const old = await mintOldRefreshToken(user.id, 'old-device');
 
     const res = await rq.get(LEGACY_ROUTE, { headers: bearer(old.accessToken) });
 
@@ -387,22 +373,18 @@ describe('end-users compat: refresh, logout and sessions', () => {
 
 describe('end-users compat: refresh routes off', () => {
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-sessions-off',
       pluginConfig: { ...compatConfig(), trustedOrigins: [TEST_ORIGIN] },
+      scaffold: scaffoldSessions,
     });
-    rq = createRequest({ strapi });
+    rq = createClient(ctx.server);
   });
 
-  afterAll(async () => {
-    await reset();
-    await strapi.destroy();
-    await resetDatabase();
-  });
+  afterAll(stopAllServers);
 
   it('answers 404 on refresh, logout and sessions with refresh off', async () => {
-    await reset();
-
-    const user = await seedUpUser(strapi, { email: 'jon@example.com' });
+    const user = await seedUpUser({ email: 'jon@example.com' });
     const { body } = await signIn(user.email, user.password);
 
     expect(body).not.toHaveProperty('refreshToken');

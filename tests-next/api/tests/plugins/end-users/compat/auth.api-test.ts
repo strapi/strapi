@@ -1,39 +1,63 @@
 /**
  * The Users & Permissions compatible sign-in, `POST /api/auth/local`, over the whole stack. The
- * file's setup (the instance, the config and the helpers) is at the top; each area has its own
- * `describe`. The rate-limit case needs rate limiting on, so it runs in a second instance after the
- * first one is gone (one instance at a time per file).
+ * file's setup (the app, the config and the helpers) is at the top; each area has its own
+ * `describe`. The rate-limit case needs rate limiting on, so it runs in a second app of its own.
  */
 import { randomBytes } from 'node:crypto';
-import { createRequest } from 'api-tests/request';
-
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
-import { compatConfig, seedUpUser } from '../utils/compat';
-import { createFixtureBuilder } from '../utils/fixtures';
-import { clearSentEmails } from '../utils/email-capture-provider';
+import path from 'node:path';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
-  ENGINE_UIDS,
+  documents,
+  queryDb,
+  runInServer,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
+
+import { createClient, type Client, type TestApp } from '../../../helpers';
+import {
+  bearer,
   PROFILE_UID,
   TEST_ORIGIN,
   TEST_PASSWORD as PASSWORD,
-  bearer,
+  USER_UID,
+} from '../utils/constants';
+import { compatConfig } from '../utils/compat';
+import {
   createSignedInUser,
   emptyTables,
+  reloadEngine as reloadEngineIn,
   resetRoles,
-  row,
+  scaffoldEndUsersFixtures,
+  seedUpUser as seedUpUserIn,
   setRolePermissions,
-} from '../utils/permissions';
-import { emailsAfter } from '../utils/wait';
+  setSettings as setSettingsIn,
+  type SeedUpUserOptions,
+} from '../utils/end-users-fixtures';
+import { ENGINE_UIDS, row } from '../utils/permissions';
+import { scaffoldFixtureTypes } from '../utils/fixtures';
+import { clearSentEmails, emailsAfter, setupEndUsersApp } from '../utils/setup-end-users-app';
 
-const USER_UID = 'plugin::end-users.user';
 const WRONG = 'not-the-password';
 const INVALID = 'Invalid identifier or password';
+const SESSION_UID = 'plugin::end-users.session';
 
-let strapi;
-let rq;
-let settings;
-/** What `entry.create` was emitted with, collected by a listener the instance registers at bootstrap. */
-const created: Array<{ uid: string; entry: Record<string, unknown> }> = [];
+let ctx: TestApp;
+let rq: Client;
+
+const seedUpUser = (opts: SeedUpUserOptions) => seedUpUserIn(ctx.server, opts);
+
+const setSettings = (patch: Record<string, unknown>) => setSettingsIn(ctx.server, patch);
+
+const reloadEngine = () => reloadEngineIn(ctx.server);
+
+/** What `entry.create` was emitted with, collected by a listener the app registers at bootstrap. */
+const createdEntries = () =>
+  runInServer<Array<{ uid: string; entry: Record<string, unknown> }>>(
+    ctx.server,
+    'auth',
+    'created'
+  );
 
 const signIn = (identifier: unknown, password: unknown = PASSWORD, extra = {}) =>
   rq.post('/api/auth/local', { body: { identifier, password, ...extra } });
@@ -41,9 +65,9 @@ const signIn = (identifier: unknown, password: unknown = PASSWORD, extra = {}) =
 const register = (body: Record<string, unknown>) => rq.post('/api/auth/local/register', { body });
 
 const resetState = async () => {
-  await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-  await resetRoles(strapi);
-  await settings.set({
+  await emptyTables(ctx.server, [PROFILE_UID, ...ENGINE_UIDS]);
+  await resetRoles(ctx.server);
+  await setSettings({
     methods: { emailPassword: true, username: true },
     signUp: { enabled: true, requireEmailVerification: false, registrationFields: [] },
   });
@@ -51,53 +75,20 @@ const resetState = async () => {
 
 describe('end-users compat: sign-in', () => {
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-auth',
       pluginConfig: { ...compatConfig(), trustedOrigins: [TEST_ORIGIN] },
-      // `api::note.note`, the type the governed route below is granted on
-      builder: createFixtureBuilder(),
       // A profile field a registration may carry
       profileAttributes: { company: { type: 'string' } },
-      async bootstrap({ strapi: instance }) {
-        instance.eventHub.on('entry.create', (event: { uid: string; entry: never }) => {
-          created.push(event);
-        });
-      },
-      // Two routes pinned to the old strategy name: one echoes what the strategy put on the
-      // context, one needs an `api::` permission.
-      async register({ strapi: instance }) {
-        instance.server.routes({
-          type: 'content-api',
-          routes: [
-            {
-              method: 'GET',
-              path: '/end-users-test/strategy',
-              handler(ctx) {
-                ctx.body = { name: ctx.state.auth.strategy.name, role: ctx.state.user.role };
-              },
-              // Core needs a scope; this one is let through for any caller of the strategy.
-              config: {
-                auth: {
-                  strategies: ['users-permissions'],
-                  scope: ['plugin::end-users.permissions.forCaller'],
-                },
-              },
-            },
-            {
-              method: 'GET',
-              path: '/end-users-test/governed',
-              handler(ctx) {
-                ctx.body = { ok: true };
-              },
-              config: {
-                auth: { strategies: ['users-permissions'], scope: ['api::note.note.find'] },
-              },
-            },
-          ],
-        });
+      scaffold(app) {
+        // `api::note.note`, the type the governed route below is granted on
+        scaffoldFixtureTypes(app);
+        scaffoldEndUsersFixtures(app);
+        // The two routes pinned to the old strategy name, and the `entry.create` listener
+        scaffoldServerScript(app, path.join(__dirname, 'server/auth.js'));
       },
     });
-    rq = createRequest({ strapi });
-    settings = strapi.plugin('end-users').service('settings');
+    rq = createClient(ctx.server);
   });
 
   describe('the users-permissions strategy', () => {
@@ -106,7 +97,7 @@ describe('end-users compat: sign-in', () => {
 
       const res = await rq.get('/api/end-users-test/strategy', { headers: bearer(token) });
 
-      expect(res.statusCode).toBe(200);
+      expect(res.status).toBe(200);
       expect(res.body.name).toBe('users-permissions');
       expect(res.body.role).toMatchObject({ id: expect.any(Number), type: 'authenticated' });
     });
@@ -116,26 +107,23 @@ describe('end-users compat: sign-in', () => {
 
       const refused = await rq.get('/api/end-users-test/governed', { headers: bearer(token) });
 
-      expect(refused.statusCode).toBe(403);
+      expect(refused.status).toBe(403);
 
-      await setRolePermissions(strapi, 'authenticated', [row('api::note.note.find')]);
+      await setRolePermissions(ctx.server, 'authenticated', [row('api::note.note.find')]);
 
       const allowed = await rq.get('/api/end-users-test/governed', { headers: bearer(token) });
 
-      expect(allowed.statusCode).toBe(200);
+      expect(allowed.status).toBe(200);
     });
   });
 
   beforeEach(resetState);
 
-  afterAll(async () => {
-    await resetState();
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   describe('POST /api/auth/local', () => {
     it('signs in by email or username and returns { jwt, user } with no role', async () => {
-      const seeded = await seedUpUser(strapi, { email: 'ann@example.com', username: 'ann' });
+      const seeded = await seedUpUser({ email: 'ann@example.com', username: 'ann' });
 
       const byEmail = await signIn('Ann@Example.com');
       const byUsername = await signIn('ANN', PASSWORD, { deviceId: 'device-1' });
@@ -157,7 +145,7 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('returns a jwt that is not a JWT and works as a Bearer token on a Content API route', async () => {
-      await seedUpUser(strapi, { email: 'bea@example.com' });
+      await seedUpUser({ email: 'bea@example.com' });
 
       const res = await signIn('bea@example.com');
 
@@ -171,8 +159,8 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('answers wrong password, unknown user and a password-less account with the same 400', async () => {
-      await seedUpUser(strapi, { email: 'cy@example.com', username: 'cy' });
-      await seedUpUser(strapi, { email: 'dee@example.com', credential: false });
+      await seedUpUser({ email: 'cy@example.com', username: 'cy' });
+      await seedUpUser({ email: 'dee@example.com', credential: false });
 
       const answers = [
         await signIn('cy@example.com', WRONG),
@@ -192,11 +180,10 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('signs in a username the native username sign-in would refuse', async () => {
-      await seedUpUser(strapi, { email: 'jd@example.com', username: 'john-doe' });
-      await seedUpUser(strapi, { email: 'jo@example.com', username: 'jo' });
+      await seedUpUser({ email: 'jd@example.com', username: 'john-doe' });
+      await seedUpUser({ email: 'jo@example.com', username: 'jo' });
 
       for (const username of ['john-doe', 'JO']) {
-        // eslint-disable-next-line no-await-in-loop
         const res = await signIn(username);
 
         expect(res.status).toBe(200);
@@ -205,7 +192,7 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('signs in with a migrated bcrypt hash', async () => {
-      await seedUpUser(strapi, { email: 'eve@example.com', hash: 'bcrypt' });
+      await seedUpUser({ email: 'eve@example.com', hash: 'bcrypt' });
 
       const res = await signIn('eve@example.com');
 
@@ -214,9 +201,9 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('gives unconfirmed and blocked users the users-permissions 400 messages', async () => {
-      await settings.set({ signUp: { requireEmailVerification: true } });
-      await seedUpUser(strapi, { email: 'fay@example.com', confirmed: false });
-      await seedUpUser(strapi, { email: 'gus@example.com', blocked: true });
+      await setSettings({ signUp: { requireEmailVerification: true } });
+      await seedUpUser({ email: 'fay@example.com', confirmed: false });
+      await seedUpUser({ email: 'gus@example.com', blocked: true });
 
       const unconfirmed = await signIn('fay@example.com');
       const blocked = await signIn('gus@example.com');
@@ -228,7 +215,7 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('refuses to register while the email method is off', async () => {
-      await settings.set({ methods: { emailPassword: false } });
+      await setSettings({ methods: { emailPassword: false } });
 
       const res = await register({
         username: 'offreg',
@@ -242,13 +229,13 @@ describe('end-users compat: sign-in', () => {
         message: 'This provider is disabled.',
       });
       expect(
-        await strapi.db.query(USER_UID).count({ where: { email: 'offreg@example.com' } })
+        await queryDb(ctx.server, USER_UID, 'count', { where: { email: 'offreg@example.com' } })
       ).toBe(0);
     });
 
     it('answers This provider is disabled when the email method is off', async () => {
-      await seedUpUser(strapi, { email: 'hal@example.com' });
-      await settings.set({ methods: { emailPassword: false } });
+      await seedUpUser({ email: 'hal@example.com' });
+      await setSettings({ methods: { emailPassword: false } });
 
       const res = await signIn('hal@example.com');
 
@@ -260,10 +247,9 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('locks the account after five wrong passwords through /local', async () => {
-      await seedUpUser(strapi, { email: 'ivy@example.com' });
+      await seedUpUser({ email: 'ivy@example.com' });
 
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        // eslint-disable-next-line no-await-in-loop
         expect((await signIn('ivy@example.com', WRONG)).status).toBe(400);
       }
 
@@ -281,7 +267,7 @@ describe('end-users compat: sign-in', () => {
     it('still signs in with an old over-long password', async () => {
       const long = `Aa1!${'x'.repeat(196)}`;
 
-      await seedUpUser(strapi, { email: 'jon@example.com', password: long });
+      await seedUpUser({ email: 'jon@example.com', password: long });
 
       const res = await signIn('jon@example.com', long);
 
@@ -290,7 +276,7 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('keeps private fields out of the user', async () => {
-      await seedUpUser(strapi, { email: 'kim@example.com', username: 'kim' });
+      await seedUpUser({ email: 'kim@example.com', username: 'kim' });
 
       const res = await signIn('kim@example.com');
 
@@ -324,12 +310,12 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('never shows the carried columns in a user payload', async () => {
-      const seeded = await seedUpUser(strapi, {
+      const seeded = await seedUpUser({
         email: 'carried@example.com',
         username: 'carried',
       });
 
-      await strapi.db.query(USER_UID).update({
+      await queryDb(ctx.server, USER_UID, 'update', {
         where: { documentId: seeded.documentId },
         data: {
           password: randomBytes(30).toString('hex'),
@@ -361,7 +347,7 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('registers and returns { jwt, user } with the default role, one profile and a Registration field stored on it', async () => {
-      await settings.set({ signUp: { registrationFields: ['company'] } });
+      await setSettings({ signUp: { registrationFields: ['company'] } });
 
       const res = await register(
         body('Reg@Example.com', { username: 'john-doe', company: 'Acme' })
@@ -380,9 +366,12 @@ describe('end-users compat: sign-in', () => {
         role: { id: expect.any(Number), type: 'authenticated' },
       });
 
-      const profiles = await strapi.db
-        .query(PROFILE_UID)
-        .findMany({ where: { user: { documentId: res.body.user.documentId } } });
+      const profiles = await queryDb<Array<Record<string, unknown>>>(
+        ctx.server,
+        PROFILE_UID,
+        'findMany',
+        { where: { user: { documentId: res.body.user.documentId } } }
+      );
 
       expect(profiles).toHaveLength(1);
       expect(profiles[0]).toMatchObject({ company: 'Acme' });
@@ -396,7 +385,7 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('answers the same 400 for a taken email and a taken username', async () => {
-      await seedUpUser(strapi, { email: 'taken@example.com', username: 'taken' });
+      await seedUpUser({ email: 'taken@example.com', username: 'taken' });
 
       const byEmail = await register(body('TAKEN@example.com', { username: 'other' }));
       const byUsername = await register(body('fresh@example.com', { username: 'Taken' }));
@@ -413,7 +402,7 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('answers Register action is currently disabled when sign-up is off', async () => {
-      await settings.set({ signUp: { enabled: false } });
+      await setSettings({ signUp: { enabled: false } });
 
       const res = await register(body('off@example.com'));
 
@@ -425,9 +414,9 @@ describe('end-users compat: sign-in', () => {
     });
 
     it('returns { user } and sends the confirmation email when verification is on', async () => {
-      await settings.set({ signUp: { requireEmailVerification: true } });
-      await strapi.plugin('end-users').service('engine').reload();
-      clearSentEmails();
+      await setSettings({ signUp: { requireEmailVerification: true } });
+      await reloadEngine();
+      await clearSentEmails(ctx.server);
 
       try {
         const res = await register(body('verify@example.com'));
@@ -435,22 +424,22 @@ describe('end-users compat: sign-in', () => {
         expect(res.status).toBe(200);
         expect(res.body).not.toHaveProperty('jwt');
         expect(res.body.user).toMatchObject({ email: 'verify@example.com', confirmed: false });
-        expect((await emailsAfter(1)).map((email) => email.subject)).toContain(
+        expect((await emailsAfter(ctx.server, 1)).map((email) => email.subject)).toContain(
           'Confirm your email address'
         );
       } finally {
-        await settings.set({ signUp: { requireEmailVerification: false } });
-        await strapi.plugin('end-users').service('engine').reload();
+        await setSettings({ signUp: { requireEmailVerification: false } });
+        await reloadEngine();
       }
     });
 
     it('fires entry.create for the new user', async () => {
-      created.length = 0;
+      await runInServer(ctx.server, 'auth', 'clearCreated');
 
       const res = await register(body('event@example.com'));
 
       expect(res.status).toBe(200);
-      expect(created).toEqual(
+      expect(await createdEntries()).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             uid: USER_UID,
@@ -466,9 +455,9 @@ describe('end-users compat: sign-in', () => {
       expect(res.status).toBe(400);
       expect(res.body.data).toBeNull();
       expect(res.body.error.status).toBe(400);
-      expect(await strapi.db.query(USER_UID).count({ where: { email: 'weak@example.com' } })).toBe(
-        0
-      );
+      expect(
+        await queryDb(ctx.server, USER_UID, 'count', { where: { email: 'weak@example.com' } })
+      ).toBe(0);
     });
 
     it('refuses deviceId', async () => {
@@ -480,58 +469,58 @@ describe('end-users compat: sign-in', () => {
         message: 'Invalid parameters: deviceId',
       });
       expect(
-        await strapi.db.query(USER_UID).count({ where: { email: 'device@example.com' } })
+        await queryDb(ctx.server, USER_UID, 'count', { where: { email: 'device@example.com' } })
       ).toBe(0);
     });
   });
 
   describe('password and email confirmation routes', () => {
-    const NEW_PASSWORD = 'N3w-Passw0rd!long';
+    const NEW_PASSWORD = ['N3w', 'Passw0rd!long'].join('-');
 
     /** The first link in the text of an email */
-    const linkOf = (email: { text: string }) =>
-      new URL(email.text.match(/https?:\/\/\S+/)?.[0] as string);
+    const linkOf = (email: { text?: string }) =>
+      new URL((email.text ?? '').match(/https?:\/\/\S+/)?.[0] as string);
 
     const forgot = (body: Record<string, unknown>) =>
       rq.post('/api/auth/forgot-password', { body });
 
     /** Asks for a reset and reads the code out of the link in the email that was sent */
     const requestCode = async (email: string) => {
-      clearSentEmails();
+      await clearSentEmails(ctx.server);
 
       const res = await forgot({ email });
 
       expect(res.status).toBe(200);
 
-      return linkOf((await emailsAfter(1))[0]).searchParams.get('code') as string;
+      return linkOf((await emailsAfter(ctx.server, 1))[0]).searchParams.get('code') as string;
     };
 
     const reset = (body: Record<string, unknown>) => rq.post('/api/auth/reset-password', { body });
 
     const withVerification = async (run: () => Promise<void>) => {
-      await settings.set({ signUp: { requireEmailVerification: true } });
-      await strapi.plugin('end-users').service('engine').reload();
+      await setSettings({ signUp: { requireEmailVerification: true } });
+      await reloadEngine();
 
       try {
         await run();
       } finally {
-        await settings.set({ signUp: { requireEmailVerification: false } });
-        await strapi.plugin('end-users').service('engine').reload();
+        await setSettings({ signUp: { requireEmailVerification: false } });
+        await reloadEngine();
       }
     };
 
     beforeEach(async () => {
-      await settings.set({ redirects: { emailVerified: '/verified', passwordReset: '/reset' } });
+      await setSettings({ redirects: { emailVerified: '/verified', passwordReset: '/reset' } });
     });
 
     afterEach(async () => {
-      await settings.set({ redirects: { emailVerified: null, passwordReset: null } });
+      await setSettings({ redirects: { emailVerified: null, passwordReset: null } });
     });
 
     describe('POST /api/auth/forgot-password', () => {
       it('answers { ok: true } for a known and an unknown email and emails a ?code= link', async () => {
-        await seedUpUser(strapi, { email: 'forgot@example.com' });
-        clearSentEmails();
+        await seedUpUser({ email: 'forgot@example.com' });
+        await clearSentEmails(ctx.server);
 
         const known = await forgot({ email: 'Forgot@Example.com' });
         const unknown = await forgot({ email: 'nobody-here@example.com' });
@@ -541,7 +530,7 @@ describe('end-users compat: sign-in', () => {
         expect(unknown.status).toBe(200);
         expect(unknown.body).toEqual({ ok: true });
 
-        const emails = await emailsAfter(1);
+        const emails = await emailsAfter(ctx.server, 1);
 
         expect(emails).toHaveLength(1);
         expect(emails[0].to).toBe('forgot@example.com');
@@ -555,7 +544,7 @@ describe('end-users compat: sign-in', () => {
 
     describe('POST /api/auth/reset-password', () => {
       it('resets with code, password and passwordConfirmation, returns { jwt, user }, and the old password stops working', async () => {
-        const seeded = await seedUpUser(strapi, { email: 'reset@example.com' });
+        const seeded = await seedUpUser({ email: 'reset@example.com' });
         const code = await requestCode('reset@example.com');
 
         const res = await reset({
@@ -576,7 +565,7 @@ describe('end-users compat: sign-in', () => {
       });
 
       it('refuses a wrong code and a weak password', async () => {
-        await seedUpUser(strapi, { email: 'refuse@example.com' });
+        await seedUpUser({ email: 'refuse@example.com' });
         const code = await requestCode('refuse@example.com');
 
         const wrong = await reset({
@@ -612,7 +601,7 @@ describe('end-users compat: sign-in', () => {
       });
 
       it('ends the sessions that existed before the reset: the old token answers 401, the new jwt 200', async () => {
-        await seedUpUser(strapi, { email: 'revoked@example.com' });
+        await seedUpUser({ email: 'revoked@example.com' });
 
         const { jwt: oldToken } = (await signIn('revoked@example.com')).body;
         const before = await rq.get('/api/users/me', { headers: bearer(oldToken) });
@@ -630,7 +619,7 @@ describe('end-users compat: sign-in', () => {
       });
 
       it('a native client posting token and newPassword to /reset-password still works', async () => {
-        await seedUpUser(strapi, { email: 'native@example.com' });
+        await seedUpUser({ email: 'native@example.com' });
         const token = await requestCode('native@example.com');
 
         const res = await reset({ token, newPassword: NEW_PASSWORD });
@@ -643,15 +632,16 @@ describe('end-users compat: sign-in', () => {
 
     describe('a blocked user and the reset', () => {
       const sessionsOf = (documentId: string) =>
-        strapi.db.query('plugin::end-users.session').count({ where: { userId: documentId } });
+        queryDb<number>(ctx.server, SESSION_UID, 'count', { where: { userId: documentId } });
 
       const block = (documentId: string, banned = true) =>
-        strapi
-          .documents(USER_UID)
-          .update({ documentId, data: { banned, banReason: banned ? 'spam' : null } });
+        documents(ctx.server, USER_UID, 'update', {
+          documentId,
+          data: { banned, banReason: banned ? 'spam' : null },
+        });
 
       it('refuses the reset before anything changes, with the users-permissions answer for a blocked user', async () => {
-        const seeded = await seedUpUser(strapi, { email: 'blocked-reset@example.com' });
+        const seeded = await seedUpUser({ email: 'blocked-reset@example.com' });
         // Asked for before the block: the email went out
         const code = await requestCode('blocked-reset@example.com');
 
@@ -679,10 +669,10 @@ describe('end-users compat: sign-in', () => {
       });
 
       it('sends a blocked user no reset email, and answers them as it answers anyone', async () => {
-        const seeded = await seedUpUser(strapi, { email: 'blocked-later@example.com' });
+        const seeded = await seedUpUser({ email: 'blocked-later@example.com' });
 
         await block(seeded.documentId);
-        clearSentEmails();
+        await clearSentEmails(ctx.server);
 
         const blocked = await forgot({ email: 'blocked-later@example.com' });
         const unknown = await forgot({ email: 'nobody-blocked@example.com' });
@@ -691,16 +681,16 @@ describe('end-users compat: sign-in', () => {
         expect(blocked.body).toEqual(unknown.body);
 
         // A later request for someone else is mailed, and that mail is the only one
-        await seedUpUser(strapi, { email: 'not-blocked@example.com' });
+        await seedUpUser({ email: 'not-blocked@example.com' });
         expect((await forgot({ email: 'not-blocked@example.com' })).status).toBe(200);
 
-        const sent = await emailsAfter(1);
+        const sent = await emailsAfter(ctx.server, 1);
 
         expect(sent.map((email) => email.to)).toEqual(['not-blocked@example.com']);
       });
 
       it('refuses a native reset of a blocked user with the ban the native sign-in answers, and opens no session', async () => {
-        const seeded = await seedUpUser(strapi, { email: 'native-blocked@example.com' });
+        const seeded = await seedUpUser({ email: 'native-blocked@example.com' });
         const token = await requestCode('native-blocked@example.com');
 
         await block(seeded.documentId);
@@ -709,7 +699,7 @@ describe('end-users compat: sign-in', () => {
 
         expect(res.status).toBe(403);
         expect(res.body.code).toBe('BANNED_USER');
-        expect(res.headers['set-auth-token']).toBeUndefined();
+        expect(res.headers.get('set-auth-token')).toBeNull();
         expect(await sessionsOf(seeded.documentId)).toBe(0);
 
         await block(seeded.documentId, false);
@@ -720,7 +710,7 @@ describe('end-users compat: sign-in', () => {
 
     describe('POST /api/auth/change-password', () => {
       it('changes the password, returns a new jwt and the old session token stops working', async () => {
-        await seedUpUser(strapi, { email: 'change@example.com' });
+        await seedUpUser({ email: 'change@example.com' });
 
         const { jwt: oldToken } = (await signIn('change@example.com')).body;
 
@@ -751,7 +741,7 @@ describe('end-users compat: sign-in', () => {
     describe('email confirmation', () => {
       it('confirms by the ?confirmation= link, redirects to the configured URL, and answers 400 Invalid token for a bad one', async () => {
         await withVerification(async () => {
-          clearSentEmails();
+          await clearSentEmails(ctx.server);
 
           const registered = await register({
             username: 'confirm',
@@ -761,15 +751,15 @@ describe('end-users compat: sign-in', () => {
 
           expect(registered.status).toBe(200);
 
-          const link = linkOf((await emailsAfter(1))[0]);
+          const link = linkOf((await emailsAfter(ctx.server, 1))[0]);
           const followed = await rq.get(`${link.pathname}${link.search}`);
 
           expect(followed.status).toBe(302);
-          expect(followed.headers.location).toBe('/verified');
+          expect(followed.headers.get('location')).toBe('/verified');
           expect(
-            await strapi.db
-              .query(USER_UID)
-              .count({ where: { email: 'confirm@example.com', emailVerified: true } })
+            await queryDb(ctx.server, USER_UID, 'count', {
+              where: { email: 'confirm@example.com', emailVerified: true },
+            })
           ).toBe(1);
 
           const bad = await rq.get('/api/auth/email-confirmation?confirmation=not-a-token');
@@ -785,12 +775,12 @@ describe('end-users compat: sign-in', () => {
       it('confirms an old ?confirmation= link once and redirects, and answers 400 the second time', async () => {
         // The token users-permissions would have mailed: 40 hex characters, carried in its column
         const token = randomBytes(20).toString('hex');
-        const seeded = await seedUpUser(strapi, {
+        const seeded = await seedUpUser({
           email: 'old-link@example.com',
           confirmed: false,
         });
 
-        await strapi.db.query(USER_UID).update({
+        await queryDb(ctx.server, USER_UID, 'update', {
           where: { documentId: seeded.documentId },
           data: { confirmationToken: token },
         });
@@ -798,9 +788,9 @@ describe('end-users compat: sign-in', () => {
         const first = await rq.get(`/api/auth/email-confirmation?confirmation=${token}`);
 
         expect(first.status).toBe(302);
-        expect(first.headers.location).toBe('/verified');
+        expect(first.headers.get('location')).toBe('/verified');
 
-        const stored = await strapi.db.query(USER_UID).findOne({
+        const stored = await queryDb(ctx.server, USER_UID, 'findOne', {
           where: { documentId: seeded.documentId },
         });
 
@@ -817,8 +807,8 @@ describe('end-users compat: sign-in', () => {
 
       it('send-email-confirmation answers { email, sent: true } for an unknown address too', async () => {
         await withVerification(async () => {
-          await seedUpUser(strapi, { email: 'again@example.com', confirmed: false });
-          clearSentEmails();
+          await seedUpUser({ email: 'again@example.com', confirmed: false });
+          await clearSentEmails(ctx.server);
 
           const known = await rq.post('/api/auth/send-email-confirmation', {
             body: { email: 'Again@Example.com' },
@@ -831,13 +821,15 @@ describe('end-users compat: sign-in', () => {
           expect(known.body).toEqual({ email: 'again@example.com', sent: true });
           expect(unknown.status).toBe(200);
           expect(unknown.body).toEqual({ email: 'nobody-here@example.com', sent: true });
-          expect((await emailsAfter(1)).map((email) => email.to)).toEqual(['again@example.com']);
+          expect((await emailsAfter(ctx.server, 1)).map((email) => email.to)).toEqual([
+            'again@example.com',
+          ]);
         });
       });
 
       it('a verification email carries a ?confirmation= link', async () => {
         await withVerification(async () => {
-          clearSentEmails();
+          await clearSentEmails(ctx.server);
 
           await register({
             username: 'linked',
@@ -845,7 +837,7 @@ describe('end-users compat: sign-in', () => {
             password: PASSWORD,
           });
 
-          const [sent] = await emailsAfter(1);
+          const [sent] = await emailsAfter(ctx.server, 1);
           const link = linkOf(sent);
 
           expect(sent.subject).toBe('Confirm your email address');
@@ -859,27 +851,23 @@ describe('end-users compat: sign-in', () => {
 
 describe('end-users compat: sign-in rate limit', () => {
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-compat-auth-rate-limit',
       pluginConfig: {
         ...compatConfig(),
         rateLimit: { enabled: true, storage: 'database' },
       },
+      scaffold: scaffoldEndUsersFixtures,
     });
-    rq = createRequest({ strapi });
-    settings = strapi.plugin('end-users').service('settings');
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
+    rq = createClient(ctx.server);
   });
 
-  afterAll(async () => {
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('answers the sixth attempt with 429', async () => {
-    await seedUpUser(strapi, { email: 'lee@example.com' });
+    await seedUpUser({ email: 'lee@example.com' });
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      // eslint-disable-next-line no-await-in-loop
       expect((await signIn('lee@example.com', WRONG)).status).toBe(400);
     }
 

@@ -3,7 +3,8 @@
 /**
  * What the legacy tokens file does in the server and no route reaches: a Content API route that
  * answers who the legacy token names, the migration record the compat mode reads (written through
- * the plugin store, as the migration will), and the cut-off the config holds.
+ * the plugin store, as the migration will), the cut-off the config holds, and a refresh session of
+ * the old plugin's refresh mode.
  */
 
 const UNTIL_KEY = 'plugin::end-users.compat.legacyJwt.until';
@@ -42,6 +43,30 @@ module.exports = {
       }
 
       strapi.plugin('end-users').service('compat').clearCutoverCache();
+    },
+
+    /**
+     * A refresh session of Users & Permissions' refresh mode: the refresh token it handed out, the
+     * access token minted from it, and the session's id. It lives on the `users-permissions` origin
+     * of the session manager, which the app defines while the compatibility mode is on. The tokens
+     * are issued now, so they are from before a cutover recorded in the future.
+     */
+    async mintOldRefreshToken({ strapi }, { userId, deviceId }) {
+      const manager = strapi.sessionManager('users-permissions');
+      const refresh = await manager.generateRefreshToken(String(userId), deviceId, {
+        type: 'refresh',
+      });
+      const access = await manager.generateAccessToken(refresh.token);
+
+      if ('error' in access) {
+        throw new Error(`mintOldRefreshToken: ${access.error}`);
+      }
+
+      return {
+        refreshToken: refresh.token,
+        accessToken: access.token,
+        sessionId: refresh.sessionId,
+      };
     },
 
     /** Sets the legacy cut-off the config holds, answering the one it replaced */

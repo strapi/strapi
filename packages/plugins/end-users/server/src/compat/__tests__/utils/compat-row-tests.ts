@@ -6,16 +6,15 @@ import type { CompatRow } from '../../rows';
  * Paths are relative to the repository root.
  */
 
-const API = 'tests/api/plugins/end-users/compat';
 const MIGRATION = 'tests/api/plugins/end-users/migration';
 const NEXT_API = 'tests-next/api/tests/plugins/end-users/compat';
 const PLUGIN = 'packages/plugins/end-users/server/src';
 
-const auth = `${API}/auth.test.api.ts`;
+const auth = `${NEXT_API}/auth.api-test.ts`;
 const users = `${NEXT_API}/users.api-test.ts`;
-const sessions = `${API}/sessions.test.api.ts`;
-const connect = `${API}/connect.test.api.ts`;
-const graphql = `${API}/graphql.test.api.ts`;
+const sessions = `${NEXT_API}/sessions.api-test.ts`;
+const connect = `${NEXT_API}/connect.api-test.ts`;
+const graphql = `${NEXT_API}/graphql.api-test.ts`;
 const legacy = `${NEXT_API}/legacy-tokens.api-test.ts`;
 
 /** The cases on a database migrated from Users & Permissions */

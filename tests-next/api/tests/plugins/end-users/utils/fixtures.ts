@@ -1,6 +1,13 @@
-import { scaffoldComponent, scaffoldContentType, type App } from '@strapi/tests-shared';
+import {
+  runInServer,
+  scaffoldComponent,
+  scaffoldContentType,
+  type App,
+  type Server,
+} from '@strapi/tests-shared';
 
 import { USER_UID } from './constants';
+import { FIXTURES_SCRIPT } from './end-users-fixtures';
 
 export const NOTE_UID = 'api::note.note';
 export const FOLDER_UID = 'api::folder.folder';
@@ -14,9 +21,13 @@ export const SEO_COMPONENT_UID = 'shared.seo';
  * and publish; an organization; a folder, whose `notes` is the other side of a note's `folder`; a
  * note, whose `owner` is a one-way relation to the end user (what `is-owner` reads); an article with
  * draft and publish, whose `author` is a one-way relation to the end user and `tags` a one-way
- * relation to the tags.
+ * relation to the tags. `noteAttributes` adds attributes to the note (a suite that links a note to a
+ * type of its own).
  */
-export const scaffoldFixtureTypes = (app: App) => {
+export const scaffoldFixtureTypes = (
+  app: App,
+  { noteAttributes = {} }: { noteAttributes?: Record<string, Record<string, unknown>> } = {}
+) => {
   scaffoldComponent(app, {
     uid: SEO_COMPONENT_UID,
     displayName: 'seo',
@@ -52,6 +63,7 @@ export const scaffoldFixtureTypes = (app: App) => {
       shared: { type: 'boolean', default: false },
       owner: { type: 'relation', relation: 'oneToOne', target: USER_UID },
       folder: { type: 'relation', relation: 'manyToOne', target: FOLDER_UID, inversedBy: 'notes' },
+      ...noteAttributes,
     },
   });
   scaffoldContentType(app, {
@@ -69,3 +81,45 @@ export const scaffoldFixtureTypes = (app: App) => {
     },
   });
 };
+
+export interface SeedNotesOptions {
+  /** The `documentId`s of the users who own the notes */
+  users: string[];
+  /** How many folders */
+  folders: number;
+  /** How many notes */
+  notes: number;
+  /** The same seed and the same users give the same titles, owners, folders and flags */
+  seed: number;
+}
+
+export interface SeededFolder {
+  documentId: string;
+  name: string;
+}
+
+export interface SeededNote {
+  documentId: string;
+  title: string;
+  body: string;
+  secret: string;
+  shared: boolean;
+  /** The owner's `documentId` */
+  owner: string;
+  /** The folder's `documentId` */
+  folder: string;
+}
+
+export interface SeedResult {
+  folders: SeededFolder[];
+  notes: SeededNote[];
+}
+
+/**
+ * Creates folders and notes in the server (`scaffoldEndUsersFixtures` first), in one transaction:
+ * each note is owned by one of `users` and put in one of the folders, both picked by a generator
+ * seeded with `seed`. Titles are `<word> <n>`, so they are unique and a `$startsWith` on a word
+ * matches notes of several owners. Nothing is emptied first.
+ */
+export const seedNotes = (server: Server, options: SeedNotesOptions) =>
+  runInServer<SeedResult>(server, FIXTURES_SCRIPT, 'seedNotes', options);

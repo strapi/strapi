@@ -1,26 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createTestBuilder } from 'api-tests/builder';
-import { createRequest } from 'api-tests/request';
-import { DEFAULT_AUTHENTICATED_PERMISSIONS } from '../../../../../packages/plugins/end-users/server/src/bootstrap';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  documents,
+  runInServer,
+  scaffoldComponent,
+  scaffoldContentType,
+  scaffoldDependency,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
+
+import { createClient, SUPER_ADMIN, type Client, type TestApp } from '../../../helpers';
+import { bearer, TEST_ORIGIN, USER_UID } from '../utils/constants';
+import {
+  createSignedInUser,
+  scaffoldEndUsersFixtures,
+  setRolePermissions,
+} from '../utils/end-users-fixtures';
 import {
   ARTICLE_UID,
   FOLDER_UID,
   NOTE_UID,
-  TAG_UID,
-  USER_UID,
-  articleModel,
-  organizationModel,
-  createFixturesInstance,
-  folderModel,
-  noteModel,
+  scaffoldFixtureTypes,
   seedNotes,
-  seoComponent,
-  tagModel,
+  TAG_UID,
   type SeededNote,
   type SeedResult,
 } from '../utils/fixtures';
-import { bearer, createSignedInUser, setRolePermissions } from '../utils/permissions';
+import { DEFAULT_AUTHENTICATED_PERMISSIONS } from '../utils/permissions';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
 
 /**
  * One condition, four paths, the same entries. A caller reads notes through the REST
@@ -29,17 +38,12 @@ import { bearer, createSignedInUser, setRolePermissions } from '../utils/permiss
  * the reviews of the engine found, each on its own.
  */
 
+/** An entry of a response body, which the tests read by the fields they expect */
+type Entry = Record<string, any>;
+
 const PAGE_UID = 'api::page.page';
-const PROFILE_UID = 'plugin::end-users.profile';
 const IS_OWNER = 'plugin::end-users.is-owner';
 const SHARED = 'api::shared-notes';
-const ENGINE_UIDS = [
-  'plugin::end-users.session',
-  'plugin::end-users.account',
-  'plugin::end-users.verification',
-  'plugin::end-users.two-factor',
-  USER_UID,
-];
 
 /** A project condition, as a project keeps it in `src/end-users/conditions/shared-notes.js` */
 const SHARED_NOTES_CONDITION = {
@@ -48,35 +52,9 @@ const SHARED_NOTES_CONDITION = {
   query: { shared: { $eq: true } },
 };
 
-/** A note with a one-way link to an article (a type with draft & publish) */
-const matrixNoteModel = {
-  ...noteModel,
-  attributes: {
-    ...noteModel.attributes,
-    article: { type: 'relation', relation: 'oneToOne', target: ARTICLE_UID },
-  },
-};
-
-/** A component whose only attribute is a one-way link to a note */
-const noteRefComponent = {
-  displayName: 'note-ref',
-  category: 'matrix',
-  attributes: { note: { type: 'relation', relation: 'oneToOne', target: NOTE_UID } },
-};
-
-/** Two links to notes, and a dynamic zone of components that link to one */
-const pageModel = {
-  kind: 'collectionType',
-  singularName: 'page',
-  pluralName: 'pages',
-  displayName: 'Page',
-  draftAndPublish: false,
-  attributes: {
-    title: { type: 'string' },
-    primary: { type: 'relation', relation: 'oneToOne', target: NOTE_UID },
-    secondary: { type: 'relation', relation: 'oneToOne', target: NOTE_UID },
-    blocks: { type: 'dynamiczone', components: ['matrix.note-ref'] },
-  },
+/** The attribute a matrix note has on top of a fixture note: a one-way link to an article (a type with draft & publish) */
+const NOTE_ARTICLE_ATTRIBUTE = {
+  article: { type: 'relation', relation: 'oneToOne', target: ARTICLE_UID },
 };
 
 interface Row {
@@ -145,14 +123,8 @@ const documentIdsIn = (body: unknown): string[] => {
 const sorted = (ids: string[]) => [...ids].sort();
 
 describe('end-users: the condition matrix', () => {
-  const appDir = path.dirname(process.env.ENV_PATH as string);
-  const conditionsDir = path.join(appDir, 'src', 'end-users', 'conditions');
-  const conditionFile = path.join(conditionsDir, 'shared-notes.js');
-  const endUsersDir = path.join(appDir, 'src', 'end-users');
-  const endUsersDirExisted = fs.existsSync(endUsersDir);
-
-  let strapi;
-  let rq;
+  let ctx: TestApp;
+  let rq: Client;
   let users: Array<{ token: string; documentId: string }>;
   let userA: { token: string; documentId: string };
   let seeded: SeedResult;
@@ -165,7 +137,7 @@ describe('end-users: the condition matrix', () => {
   }>;
 
   const applySet = (rows: Row[], folderProperties: Record<string, unknown> = {}) =>
-    setRolePermissions(strapi, 'authenticated', [
+    setRolePermissions(ctx.server, 'authenticated', [
       ...commonRows(folderProperties),
       ...rows,
     ] as never);
@@ -180,13 +152,12 @@ describe('end-users: the condition matrix', () => {
     const separator = url.includes('?') ? '&' : '?';
 
     for (let page = 1; ; page += 1) {
-      // eslint-disable-next-line no-await-in-loop
       const res = await get(
         `${url}${separator}pagination[page]=${page}&pagination[pageSize]=100`,
         token
       );
 
-      expect({ url, status: res.statusCode }).toEqual({ url, status: 200 });
+      expect({ url, status: res.status }).toEqual({ url, status: 200 });
       entries.push(...res.body.data);
 
       if (page >= res.body.meta.pagination.pageCount) {
@@ -211,7 +182,6 @@ describe('end-users: the condition matrix', () => {
     const entries: Array<Record<string, any>> = [];
 
     for (let page = 1; ; page += 1) {
-      // eslint-disable-next-line no-await-in-loop
       const data = await gql(
         token,
         `{ ${name}(pagination: { page: ${page}, pageSize: 100 }) ${selection} }`
@@ -249,9 +219,11 @@ describe('end-users: the condition matrix', () => {
   const dbTruth = async (set: SetName, caller: { documentId: string }) => {
     const owned = { owner: { documentId: caller.documentId } };
     const filters = set === 'owner-or-shared' ? { $or: [owned, { shared: true }] } : owned;
-    const notes = await strapi
-      .documents(NOTE_UID)
-      .findMany({ filters, fields: ['documentId'], limit: -1 });
+    const notes = await documents<Array<{ documentId: string }>>(ctx.server, NOTE_UID, 'findMany', {
+      filters,
+      fields: ['documentId'],
+      limit: -1,
+    });
 
     return documentIds(notes);
   };
@@ -259,49 +231,57 @@ describe('end-users: the condition matrix', () => {
   /** What the seed says a caller may read under `owner-or-shared` */
   const visibleToA = (note: SeededNote) => note.owner === userA.documentId || note.shared;
 
-  const emptyTables = async () => {
-    for (const uid of [PAGE_UID, NOTE_UID, FOLDER_UID, ARTICLE_UID, TAG_UID, PROFILE_UID]) {
-      // eslint-disable-next-line no-await-in-loop
-      await strapi.db.query(uid).deleteMany({ where: {} });
-    }
-
-    for (const uid of ENGINE_UIDS) {
-      // eslint-disable-next-line no-await-in-loop
-      await strapi.db.query(uid).deleteMany({ where: {} });
-    }
-  };
-
   beforeAll(async () => {
-    // The project's condition is read when the app loads, so it is there before the instance starts
-    fs.mkdirSync(conditionsDir, { recursive: true });
-    fs.writeFileSync(
-      conditionFile,
-      `module.exports = ${JSON.stringify(SHARED_NOTES_CONDITION, null, 2)};\n`
-    );
+    ctx = await setupEndUsersApp({
+      name: 'end-users-condition-matrix',
+      pluginConfig: { trustedOrigins: [TEST_ORIGIN] },
+      seed: { adminUsers: [SUPER_ADMIN] },
+      scaffold(app) {
+        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldEndUsersFixtures(app);
+        scaffoldServerScript(app, path.join(__dirname, 'server/condition-matrix.js'));
+        scaffoldFixtureTypes(app, { noteAttributes: NOTE_ARTICLE_ATTRIBUTE });
+        // A component whose only attribute is a one-way link to a note
+        scaffoldComponent(app, {
+          uid: 'matrix.note-ref',
+          displayName: 'note-ref',
+          attributes: { note: { type: 'relation', relation: 'oneToOne', target: NOTE_UID } },
+        });
+        // Two links to notes, and a dynamic zone of components that link to one
+        scaffoldContentType(app, {
+          singularName: 'page',
+          displayName: 'Page',
+          attributes: {
+            title: { type: 'string' },
+            primary: { type: 'relation', relation: 'oneToOne', target: NOTE_UID },
+            secondary: { type: 'relation', relation: 'oneToOne', target: NOTE_UID },
+            blocks: { type: 'dynamiczone', components: ['matrix.note-ref'] },
+          },
+        });
 
-    strapi = await createFixturesInstance({
-      builder: createTestBuilder()
-        .addComponent(seoComponent)
-        // Each type after the ones it points at
-        .addContentTypes([tagModel, organizationModel, folderModel, articleModel, matrixNoteModel])
-        .addComponent(noteRefComponent)
-        .addContentType(pageModel),
+        // The project's condition is read when the app loads, so it is there before the boot
+        const conditionsDir = path.join(app.dir, 'src', 'end-users', 'conditions');
+
+        fs.mkdirSync(conditionsDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(conditionsDir, 'shared-notes.js'),
+          `module.exports = ${JSON.stringify(SHARED_NOTES_CONDITION, null, 2)};\n`
+        );
+      },
     });
-    rq = createRequest({ strapi });
+    rq = createClient(ctx.server);
 
-    await emptyTables();
-    await setRolePermissions(strapi, 'public', []);
+    await setRolePermissions(ctx.server, 'public', []);
 
     users = [];
 
     for (let index = 1; index <= 5; index += 1) {
-      // eslint-disable-next-line no-await-in-loop
       users.push(await createSignedInUser(rq, `matrix-${index}@example.com`));
     }
 
     [userA] = users;
 
-    seeded = await seedNotes(strapi, {
+    seeded = await seedNotes(ctx.server, {
       users: users.map(({ documentId }) => documentId),
       folders: 20,
       notes: 500,
@@ -320,38 +300,31 @@ describe('end-users: the condition matrix', () => {
 
     for (let index = 1; index <= 60; index += 1) {
       const [primary, secondary, block] = [pick(index * 7), pick(index * 11), pick(index * 13)];
-      // eslint-disable-next-line no-await-in-loop
-      const { documentId } = await strapi.documents(PAGE_UID).create({
-        data: {
-          title: `page ${index}`,
-          primary: { connect: [{ documentId: primary.documentId }] },
-          secondary: { connect: [{ documentId: secondary.documentId }] },
-          blocks: [
-            {
-              __component: 'matrix.note-ref',
-              note: { connect: [{ documentId: block.documentId }] },
-            },
-          ],
-        },
-      });
+
+      const { documentId } = await documents<{ documentId: string }>(
+        ctx.server,
+        PAGE_UID,
+        'create',
+        {
+          data: {
+            title: `page ${index}`,
+            primary: { connect: [{ documentId: primary.documentId }] },
+            secondary: { connect: [{ documentId: secondary.documentId }] },
+            blocks: [
+              {
+                __component: 'matrix.note-ref',
+                note: { connect: [{ documentId: block.documentId }] },
+              },
+            ],
+          },
+        }
+      );
 
       pages.push({ documentId, primary, secondary, block });
     }
   });
 
-  afterAll(async () => {
-    await emptyTables();
-    await setRolePermissions(strapi, 'public', []);
-    await setRolePermissions(strapi, 'authenticated', [...DEFAULT_AUTHENTICATED_PERMISSIONS]);
-    await strapi.destroy();
-
-    // Only what this wrote: the whole folder when it was not there before, the file when it was
-    if (endUsersDirExisted) {
-      fs.rmSync(conditionFile, { force: true });
-    } else {
-      fs.rmSync(endUsersDir, { recursive: true, force: true });
-    }
-  });
+  afterAll(stopAllServers);
 
   describe('four paths, one answer', () => {
     it.each(['owner', 'owner-or-shared', 'owner-hidden-secret'] as SetName[])(
@@ -366,7 +339,6 @@ describe('end-users: the condition matrix', () => {
         expect(expected.length).toBeLessThan(seeded.notes.length);
 
         for (const [name, read] of Object.entries(paths)) {
-          // eslint-disable-next-line no-await-in-loop
           const ids = await read(userA.token);
 
           expect({ path: name, ids: sorted(ids) }).toEqual({ path: name, ids: sorted(expected) });
@@ -378,9 +350,8 @@ describe('end-users: the condition matrix', () => {
       await applySet(SETS.owner);
 
       for (const user of users.slice(1, 3)) {
-        // eslint-disable-next-line no-await-in-loop
         const expected = await dbTruth('owner', user);
-        // eslint-disable-next-line no-await-in-loop
+
         const ids = await paths.restList(user.token);
 
         expect(sorted(ids)).toEqual(sorted(expected));
@@ -389,14 +360,12 @@ describe('end-users: the condition matrix', () => {
 
     it('reports the same total on REST meta and GraphQL pageInfo', async () => {
       for (const set of ['owner', 'owner-or-shared'] as SetName[]) {
-        // eslint-disable-next-line no-await-in-loop
         await applySet(SETS[set]);
 
-        // eslint-disable-next-line no-await-in-loop
         const expected = (await dbTruth(set, userA)).length;
-        // eslint-disable-next-line no-await-in-loop
+
         const rest = await get('/api/notes?pagination[pageSize]=1', userA.token);
-        // eslint-disable-next-line no-await-in-loop
+
         const graphql = await gql(
           userA.token,
           '{ notes_connection(pagination: { page: 1, pageSize: 1 }) { pageInfo { total } } }'
@@ -478,10 +447,10 @@ describe('end-users: the condition matrix', () => {
       const [mine] = ownedBy(userA);
       const theirs = seeded.notes.find((note) => note.owner !== userA.documentId) as SeededNote;
 
-      expect((await get(`/api/notes/${mine.documentId}`, userA.token)).statusCode).toBe(200);
-      expect((await get(`/api/notes/${theirs.documentId}`, userA.token)).statusCode).toBe(404);
+      expect((await get(`/api/notes/${mine.documentId}`, userA.token)).status).toBe(200);
+      expect((await get(`/api/notes/${theirs.documentId}`, userA.token)).status).toBe(404);
 
-      await setRolePermissions(strapi, 'public', [
+      await setRolePermissions(ctx.server, 'public', [
         row(`${NOTE_UID}.find`, NOTE_UID, {}, [ownerCondition]),
         row(`${FOLDER_UID}.find`, FOLDER_UID),
       ]);
@@ -489,7 +458,7 @@ describe('end-users: the condition matrix', () => {
       try {
         const res = await get('/api/notes');
 
-        expect(res.statusCode).toBe(200);
+        expect(res.status).toBe(200);
         expect(res.body.data).toEqual([]);
         expect(res.body.meta.pagination.total).toBe(0);
 
@@ -500,7 +469,7 @@ describe('end-users: the condition matrix', () => {
         expect(folders.every(({ notes }) => notes.length === 0)).toBe(true);
         expect((await get('/api/folders?filters[notes][id][$notNull]=true')).body.data).toEqual([]);
       } finally {
-        await setRolePermissions(strapi, 'public', []);
+        await setRolePermissions(ctx.server, 'public', []);
       }
     });
 
@@ -520,14 +489,14 @@ describe('end-users: the condition matrix', () => {
         '/api/notes?populate=folder.notes',
       ]) {
         const url = template.replace('<A>', userA.documentId).replace('<B>', userB.documentId);
-        // eslint-disable-next-line no-await-in-loop
+
         const res = await get(
           `${url}${url.includes('?') ? '&' : '?'}pagination[pageSize]=100`,
           userA.token
         );
 
         // The URL rides inside the asserted objects, so a failure names it
-        expect({ template, status: res.statusCode }).toEqual({ template, status: 200 });
+        expect({ template, status: res.status }).toEqual({ template, status: 200 });
         expect({
           template,
           leaked: documentIdsIn(res.body.data).filter((id) => hidden.has(id)),
@@ -551,7 +520,7 @@ describe('end-users: the condition matrix', () => {
         userA.token
       );
 
-      expect(byTitle.statusCode).toBe(200);
+      expect(byTitle.status).toBe(200);
       expect(byTitle.body.data).toHaveLength(0);
 
       // A prefix matches only the folders that hold one of A's notes with that prefix
@@ -591,7 +560,7 @@ describe('end-users: the condition matrix', () => {
     it('refuses a $not above notes, so it never lists the folders holding other users` notes, and keeps one over unconditioned folders and the fields of notes', async () => {
       const res = await get('/api/folders?filters[$not][notes][id][$notNull]=true', userA.token);
 
-      expect(res.statusCode).toBe(400);
+      expect(res.status).toBe(400);
       expect(res.body.data ?? null).toBeNull();
       expect(res.body.error).toMatchObject({
         name: 'ValidationError',
@@ -603,7 +572,7 @@ describe('end-users: the condition matrix', () => {
         userA.token
       );
 
-      expect(nested.statusCode).toBe(400);
+      expect(nested.status).toBe(400);
       expect(nested.body.error.details).toMatchObject({
         key: 'notes',
         path: 'folder.notes',
@@ -615,7 +584,7 @@ describe('end-users: the condition matrix', () => {
         userA.token
       );
 
-      expect(populated.statusCode).toBe(400);
+      expect(populated.status).toBe(400);
       expect(populated.body.error.details).toMatchObject({
         key: 'notes',
         path: 'folder.notes',
@@ -636,14 +605,14 @@ describe('end-users: the condition matrix', () => {
 
       const byFolder = await get('/api/notes?filters[$not][folder][name][$null]=true', userA.token);
 
-      expect(byFolder.statusCode).toBe(200);
+      expect(byFolder.status).toBe(200);
       expect(documentIdsIn(byFolder.body.data).filter((id) => hiddenFromA().has(id))).toEqual([]);
     });
 
     it('answers 400 to a sort through notes, on folders and inside populate', async () => {
       const onFolders = await get('/api/folders?sort=notes.title', userA.token);
 
-      expect(onFolders.statusCode).toBe(400);
+      expect(onFolders.status).toBe(400);
       expect(onFolders.body.error).toMatchObject({
         name: 'ValidationError',
         details: { key: 'notes', path: 'notes', source: 'query', param: 'sort' },
@@ -651,7 +620,7 @@ describe('end-users: the condition matrix', () => {
 
       const inPopulate = await get('/api/notes?populate[folder][sort]=notes.title', userA.token);
 
-      expect(inPopulate.statusCode).toBe(400);
+      expect(inPopulate.status).toBe(400);
       expect(inPopulate.body.error).toMatchObject({
         name: 'ValidationError',
         details: { key: 'notes', path: 'folder.notes', param: 'populate' },
@@ -677,7 +646,7 @@ describe('end-users: the condition matrix', () => {
           .map((note) => note.documentId)
           .sort();
 
-        expect(folder.notes.map((note) => note.documentId).sort()).toEqual(share);
+        expect(folder.notes.map((note: Entry) => note.documentId).sort()).toEqual(share);
       }
     });
   });
@@ -691,7 +660,7 @@ describe('end-users: the condition matrix', () => {
         userA.token
       );
 
-      expect(res.statusCode).toBe(400);
+      expect(res.status).toBe(400);
       expect(res.body.error.name).toBe('ValidationError');
 
       const graphql = await gqlRaw(
@@ -722,8 +691,8 @@ describe('end-users: the condition matrix', () => {
       const entries = await pageAll('/api/pages?populate[0]=blocks.note', userA.token);
       const returned = entries.flatMap(({ blocks }) =>
         (blocks ?? [])
-          .map(({ note }) => note?.documentId as string | undefined)
-          .filter((id): id is string => typeof id === 'string')
+          .map(({ note }: Entry) => note?.documentId as string | undefined)
+          .filter((id: string | undefined): id is string => typeof id === 'string')
       );
       const expected = pages
         .filter(({ block }) => visibleToA(block))
@@ -737,8 +706,8 @@ describe('end-users: the condition matrix', () => {
       const entries = await pageAll('/api/pages?populate[blocks][populate]=*', userA.token);
       const returned = entries.flatMap(({ blocks }) =>
         (blocks ?? [])
-          .map(({ note }) => note?.documentId as string | undefined)
-          .filter((id): id is string => typeof id === 'string')
+          .map(({ note }: Entry) => note?.documentId as string | undefined)
+          .filter((id: string | undefined): id is string => typeof id === 'string')
       );
       const hidden = new Set(
         seeded.notes.filter((note) => !visibleToA(note)).map(({ documentId }) => documentId)
@@ -748,21 +717,21 @@ describe('end-users: the condition matrix', () => {
     });
 
     it('shows a relation filter into a type with draft & publish only its published versions', async () => {
-      const published = await strapi.documents(ARTICLE_UID).create({
+      const published = await documents<{ documentId: string }>(ctx.server, ARTICLE_UID, 'create', {
         status: 'published',
         data: { title: 'matrix published article' },
       });
-      const draft = await strapi.documents(ARTICLE_UID).create({
+      const draft = await documents<{ documentId: string }>(ctx.server, ARTICLE_UID, 'create', {
         status: 'draft',
         data: { title: 'matrix draft-only article' },
       });
       const own = seeded.notes.filter((note) => note.owner === userA.documentId).slice(0, 2);
 
-      await strapi.documents(NOTE_UID).update({
+      await documents(ctx.server, NOTE_UID, 'update', {
         documentId: own[0].documentId,
         data: { article: { connect: [{ documentId: published.documentId }] } },
       });
-      await strapi.documents(NOTE_UID).update({
+      await documents(ctx.server, NOTE_UID, 'update', {
         documentId: own[1].documentId,
         data: { article: { connect: [{ documentId: draft.documentId }] } },
       });
@@ -774,7 +743,7 @@ describe('end-users: the condition matrix', () => {
         userA.token
       );
 
-      expect(byDraftTitle.statusCode).toBe(200);
+      expect(byDraftTitle.status).toBe(200);
       expect(byDraftTitle.body.data).toEqual([]);
       expect(byDraftTitle.body.meta.pagination.total).toBe(0);
 
@@ -783,9 +752,11 @@ describe('end-users: the condition matrix', () => {
         userA.token
       );
 
-      expect(byPublishedTitle.statusCode).toBe(200);
+      expect(byPublishedTitle.status).toBe(200);
       expect(
-        byPublishedTitle.body.data.every(({ documentId }) => documentId === own[0].documentId)
+        byPublishedTitle.body.data.every(
+          ({ documentId }: Entry) => documentId === own[0].documentId
+        )
       ).toBe(true);
     });
 
@@ -795,21 +766,16 @@ describe('end-users: the condition matrix', () => {
       // user A holds as well (several roles per user, access is the union)
       await applySet(noteRows([ownerCondition]));
 
-      const roles = strapi.plugin('end-users').service('role');
-      const titles = await roles.create({ name: `Shared titles ${Date.now()}` });
-
-      await strapi
-        .plugin('end-users')
-        .service('permission')
-        .applyDiff(titles.documentId, {
-          create: noteRows([sharedCondition], { fields: ['title'] }),
-          update: [],
-          delete: [],
-        });
-      await strapi.documents(USER_UID).update({
-        documentId: userA.documentId,
-        data: { roles: { connect: [titles.documentId] } },
-      });
+      const titles = await runInServer<{ documentId: string }>(
+        ctx.server,
+        'condition-matrix',
+        'addRole',
+        {
+          userDocumentId: userA.documentId,
+          name: `Shared titles ${Date.now()}`,
+          rows: noteRows([sharedCondition], { fields: ['title'] }),
+        }
+      );
 
       try {
         const bySeed = new Map(seeded.notes.map((note) => [note.documentId, note]));
@@ -837,11 +803,10 @@ describe('end-users: the condition matrix', () => {
           });
         }
       } finally {
-        await strapi.documents(USER_UID).update({
-          documentId: userA.documentId,
-          data: { roles: { disconnect: [titles.documentId] } },
+        await runInServer(ctx.server, 'condition-matrix', 'dropRole', {
+          userDocumentId: userA.documentId,
+          roleDocumentId: titles.documentId,
         });
-        await roles.delete(titles.documentId);
         await applySet(SETS['owner-or-shared']);
       }
     });
@@ -858,8 +823,8 @@ describe('end-users: the condition matrix', () => {
         );
 
         expect(data.folders.length).toBeGreaterThan(0);
-        expect(data.folders.every(({ name }) => typeof name === 'string')).toBe(true);
-        expect(data.folders.map(({ notes }) => notes)).toEqual(data.folders.map(() => []));
+        expect(data.folders.every(({ name }: Entry) => typeof name === 'string')).toBe(true);
+        expect(data.folders.map(({ notes }: Entry) => notes)).toEqual(data.folders.map(() => []));
       } finally {
         await applySet(SETS['owner-or-shared']);
       }

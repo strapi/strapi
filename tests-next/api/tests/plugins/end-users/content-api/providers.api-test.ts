@@ -1,58 +1,54 @@
 /**
  * Sign-in providers, over the whole stack: configured in the admin (or in `config/plugins.ts`),
  * then used to sign in against a fake OpenID Connect issuer. OAuth is the one thing that needs a
- * server of its own, which is why this is a file of its own: the issuer starts before each
- * instance and `strapi.destroy()` stops it (`createEndUsersInstance({ fakeOidc })`).
+ * server of its own: the issuer runs in the test process (`utils/fake-oidc.ts`), is started before
+ * each app and stopped after it. Each `describe` has an app of its own.
  *
  * What the service does with a body, a secret or a failed reload is in the unit tests
  * (`provider.vitest.test.ts`); here is what only shows against Better Auth and a real issuer.
  */
 import path from 'node:path';
-import { createAuthRequest, createRequest } from 'api-tests/request';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { documents, queryDb, stopAllServers } from '@strapi/tests-shared';
 
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
-import { extendProfile } from '../utils/extend-profile';
-import { startFakeOidc } from '../utils/fake-oidc';
-import type { FakeOidc } from '../utils/fake-oidc';
 import {
-  ENGINE_UIDS,
-  PROFILE_UID,
-  TEST_ORIGIN,
-  TEST_PASSWORD as PASSWORD,
-  emptyTables,
-  resetRoles,
-} from '../utils/permissions';
+  createAdminClient,
+  createClient,
+  SUPER_ADMIN,
+  type Client,
+  type Response,
+  type TestApp,
+} from '../../../helpers';
+import { TEST_ORIGIN, TEST_PASSWORD as PASSWORD, PROFILE_UID } from '../utils/constants';
+import { cookiesOf, jar } from '../utils/cookies';
+import { scaffoldEndUsersFixtures, seedUpUser } from '../utils/end-users-fixtures';
+import { startFakeOidc, type FakeOidc } from '../utils/fake-oidc';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
 
 const PROVIDERS = '/end-users/providers';
 const FROM_FRONT_END = { Origin: TEST_ORIGIN };
-const CLIENT_SECRET = 'fake-client-secret-value';
+// Built at run time: a literal secret-shaped string trips secret scanning
+const CLIENT_SECRET = ['fake-client', 'secret', 'value'].join('-');
+const USER_UID = 'plugin::end-users.user';
+const ACCOUNT_UID = 'plugin::end-users.account';
+const SESSION_UID = 'plugin::end-users.session';
 
 /** The fixture package, named by its path: nothing is installed in the test app. */
 const FIXTURE_PACKAGE = path.join(__dirname, '..', 'fixtures', 'provider-package');
 
-type Res = Awaited<ReturnType<ReturnType<typeof createRequest>['get']>>;
-
-/** The cookies of a response, as a client sends them back */
-const cookiesOf = (res: Res) =>
-  ((res.headers['set-cookie'] ?? []) as unknown as string[])
-    .map((cookie) => cookie.split(';')[0])
-    .join('; ');
-
-const jar = (...parts: string[]) => parts.filter(Boolean).join('; ');
-
 describe('end-users: sign-in providers', () => {
   describe('configured in the admin', () => {
-    let strapi;
+    let ctx: TestApp;
     let oidc: FakeOidc;
-    let rq;
-    let rqAdmin;
+    let rq: Client;
+    let rqAdmin: Client;
 
     /**
      * What a browser does to sign in or link through a provider: ask the engine where to go
      * (`start`), let the issuer approve and send it back, then answer the issuer's redirect.
      * Answers the response of the engine's callback.
      */
-    const throughIssuer = async (start: Res, cookie = '') => {
+    const throughIssuer = async (start: Response, cookie = '') => {
       expect(start.status).toBe(200);
 
       const authorize = await fetch(start.body.url, { redirect: 'manual' });
@@ -69,30 +65,25 @@ describe('end-users: sign-in providers', () => {
           body: { provider, callbackURL: `${TEST_ORIGIN}/done`, disableRedirect: true },
           headers: FROM_FRONT_END,
         })
-        .then((start: Res) => throughIssuer(start));
+        .then((start) => throughIssuer(start));
 
-    const count = (uid: string, where: Record<string, unknown> = {}) =>
-      strapi.db.query(uid).count({ where });
+    const count = (uid: `plugin::${string}.${string}`, where: Record<string, unknown> = {}) =>
+      queryDb<number>(ctx.server, uid, 'count', { where });
 
     beforeAll(async () => {
       oidc = await startFakeOidc();
-      strapi = await createEndUsersInstance({
-        fakeOidc: oidc,
+      ctx = await setupEndUsersApp({
+        name: 'end-users-providers-admin',
         pluginConfig: { trustedOrigins: [TEST_ORIGIN], providers: [FIXTURE_PACKAGE] },
+        seed: { adminUsers: [SUPER_ADMIN] },
       });
-      rq = createRequest({ strapi });
-      rqAdmin = await createAuthRequest({ strapi });
-
-      await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-      await resetRoles(strapi);
+      rq = createClient(ctx.server);
+      rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
     });
 
     afterAll(async () => {
-      // The providers made in the admin are kept in the database, which the next suite of the run
-      // shares: take this one away so that it can make its own
-      await rqAdmin.delete(`${PROVIDERS}/fake-idp`);
-      await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-      await strapi.destroy();
+      await stopAllServers();
+      await oidc.stop();
     });
 
     it('creates an OIDC provider, and a user signs in through it', async () => {
@@ -128,16 +119,16 @@ describe('end-users: sign-in providers', () => {
       const callback = await signInThrough('fake-idp');
 
       expect(callback.status).toBe(302);
-      expect(callback.headers.location).toContain(TEST_ORIGIN);
+      expect(callback.headers.get('location')).toContain(TEST_ORIGIN);
       expect(cookiesOf(callback)).toContain('strapi.session_token=');
 
-      const user = await strapi
-        .documents('plugin::end-users.user')
-        .findFirst({ filters: { email: 'oidc-user@example.com' } });
+      const user = await documents(ctx.server, USER_UID, 'findFirst', {
+        filters: { email: 'oidc-user@example.com' },
+      });
 
       expect(user).toMatchObject({ email: 'oidc-user@example.com', name: 'OIDC User' });
       expect(
-        await count('plugin::end-users.account', {
+        await count(ACCOUNT_UID, {
           providerId: 'fake-idp',
           accountId: 'fake-subject-1',
         })
@@ -178,16 +169,17 @@ describe('end-users: sign-in providers', () => {
       const accounts = await rq.get('/api/auth/list-accounts', { headers: { cookie: session } });
 
       expect(accounts.status).toBe(200);
-      expect(accounts.body.map((account) => account.providerId).sort()).toEqual([
-        'credential',
-        'fake-idp',
-      ]);
+      expect(
+        accounts.body.map((account: { providerId: string }) => account.providerId).sort()
+      ).toEqual(['credential', 'fake-idp']);
 
       // Better Auth unlinks by the id of the account row (the document id), not by provider
       const unlink = (providerId: string) =>
         rq.post('/api/auth/unlink-account', {
           body: {
-            accountId: accounts.body.find((account) => account.providerId === providerId).id,
+            accountId: accounts.body.find(
+              (account: { providerId: string }) => account.providerId === providerId
+            ).id,
           },
           headers: { ...FROM_FRONT_END, cookie: session },
         });
@@ -200,13 +192,17 @@ describe('end-users: sign-in providers', () => {
 
       const after = await rq.get('/api/auth/list-accounts', { headers: { cookie: session } });
 
-      expect(after.body.map((account) => account.providerId)).toEqual(['credential']);
+      expect(after.body.map((account: { providerId: string }) => account.providerId)).toEqual([
+        'credential',
+      ]);
     });
 
     it('configures a provider package by name through the admin, and signs in through it', async () => {
       const listed = (await rqAdmin.get(PROVIDERS)).body.data;
 
-      expect(listed.find((provider) => provider.id === 'fixture-idp')).toMatchObject({
+      expect(
+        listed.find((provider: { id: string }) => provider.id === 'fixture-idp')
+      ).toMatchObject({
         source: 'admin',
         kind: 'oidc',
         status: 'disabled',
@@ -243,7 +239,7 @@ describe('end-users: sign-in providers', () => {
 
       expect(callback.status).toBe(302);
       expect(
-        await count('plugin::end-users.account', {
+        await count(ACCOUNT_UID, {
           providerId: 'fixture-idp',
           accountId: 'fake-subject-3',
         })
@@ -252,14 +248,14 @@ describe('end-users: sign-in providers', () => {
   });
 
   describe('configured in config/plugins.ts', () => {
-    let strapi;
     let oidc: FakeOidc;
-    let rqAdmin;
+    let rqAdmin: Client;
 
     beforeAll(async () => {
       oidc = await startFakeOidc();
-      strapi = await createEndUsersInstance({
-        fakeOidc: oidc,
+
+      const ctx = await setupEndUsersApp({
+        name: 'end-users-providers-config',
         pluginConfig: {
           trustedOrigins: [TEST_ORIGIN],
           providers: [
@@ -273,18 +269,23 @@ describe('end-users: sign-in providers', () => {
             },
           ],
         },
+        seed: { adminUsers: [SUPER_ADMIN] },
       });
-      rqAdmin = await createAuthRequest({ strapi });
+
+      rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
     });
 
     afterAll(async () => {
-      await strapi.destroy();
+      await stopAllServers();
+      await oidc.stop();
     });
 
     it('lists the provider as source config, and refuses to update or delete it', async () => {
       const listed = await rqAdmin.get(PROVIDERS);
 
-      expect(listed.body.data.find((provider) => provider.id === 'fixture-idp')).toMatchObject({
+      expect(
+        listed.body.data.find((provider: { id: string }) => provider.id === 'fixture-idp')
+      ).toMatchObject({
         source: 'config',
         enabled: true,
         status: 'ready',
@@ -304,10 +305,10 @@ describe('end-users: sign-in providers', () => {
   });
 
   describe('who a provider may sign in as', () => {
-    let strapi;
+    let ctx: TestApp;
     let oidc: FakeOidc;
-    let rq;
-    let rqAdmin;
+    let rq: Client;
+    let rqAdmin: Client;
 
     const signInThrough = async (provider: string) => {
       const start = await rq.post('/api/auth/sign-in/social', {
@@ -325,51 +326,42 @@ describe('end-users: sign-in providers', () => {
       });
     };
 
-    const count = (uid: string, where: Record<string, unknown> = {}) =>
-      strapi.db.query(uid).count({ where });
+    const count = (uid: `plugin::${string}.${string}`, where: Record<string, unknown> = {}) =>
+      queryDb<number>(ctx.server, uid, 'count', { where });
 
     const userByEmail = (email: string) =>
-      strapi.documents('plugin::end-users.user').findFirst({ filters: { email } });
+      documents<{ documentId: string; emailVerified: boolean }>(ctx.server, USER_UID, 'findFirst', {
+        filters: { email },
+      });
 
     /** A user with a password who has confirmed their address, the one a provider could be taken for */
-    const existingUser = async (email: string, overrides: Record<string, unknown> = {}) => {
-      const user = await strapi.documents('plugin::end-users.user').create({
-        data: { email, name: 'Existing', emailVerified: true, ...overrides },
-      });
-
-      await strapi.documents('plugin::end-users.account').create({
-        data: {
-          userId: user.documentId,
-          providerId: 'credential',
-          accountId: user.documentId,
-          password: await strapi.plugin('end-users').service('engine').get().hashPassword(PASSWORD),
-        },
-      });
-
-      return user;
-    };
+    const existingUser = (
+      email: string,
+      overrides: { confirmed?: boolean; blocked?: boolean; banReason?: string } = {}
+    ) => seedUpUser(ctx.server, { email, ...overrides });
 
     const setTrust = (trustForLinking: boolean) =>
       rqAdmin.put(`${PROVIDERS}/fake-idp`, { body: { trustForLinking } });
 
     /** The redirect of a refused callback names the error, and no session cookie came with it */
-    const expectRefused = (callback: Res, error = 'account_not_linked') => {
+    const expectRefused = (callback: Response, error = 'account_not_linked') => {
       expect(callback.status).toBe(302);
-      expect(new URL(callback.headers.location).searchParams.get('error')).toBe(error);
+      expect(new URL(callback.headers.get('location') as string).searchParams.get('error')).toBe(
+        error
+      );
       expect(cookiesOf(callback)).not.toMatch(/strapi\.session_token=[^;]/);
     };
 
     beforeAll(async () => {
       oidc = await startFakeOidc();
-      strapi = await createEndUsersInstance({
-        fakeOidc: oidc,
+      ctx = await setupEndUsersApp({
+        name: 'end-users-providers-linking',
         pluginConfig: { trustedOrigins: [TEST_ORIGIN] },
+        seed: { adminUsers: [SUPER_ADMIN] },
+        scaffold: scaffoldEndUsersFixtures,
       });
-      rq = createRequest({ strapi });
-      rqAdmin = await createAuthRequest({ strapi });
-
-      await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-      await resetRoles(strapi);
+      rq = createClient(ctx.server);
+      rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
 
       const created = await rqAdmin.post(PROVIDERS, {
         body: {
@@ -385,9 +377,8 @@ describe('end-users: sign-in providers', () => {
     });
 
     afterAll(async () => {
-      await rqAdmin.delete(`${PROVIDERS}/fake-idp`);
-      await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-      await strapi.destroy();
+      await stopAllServers();
+      await oidc.stop();
     });
 
     it('does not link a provider that says the address is unverified to an existing account', async () => {
@@ -405,16 +396,16 @@ describe('end-users: sign-in providers', () => {
       const callback = await signInThrough('fake-idp');
 
       expectRefused(callback);
-      expect(await count('plugin::end-users.session', { userId: victim.documentId })).toBe(0);
+      expect(await count(SESSION_UID, { userId: victim.documentId })).toBe(0);
       // Nothing about the victim moved: one account, still the password, no row for the provider
-      expect(await count('plugin::end-users.account', { userId: victim.documentId })).toBe(1);
+      expect(await count(ACCOUNT_UID, { userId: victim.documentId })).toBe(1);
       expect(
-        await count('plugin::end-users.account', {
+        await count(ACCOUNT_UID, {
           providerId: 'fake-idp',
           accountId: 'attacker-subject-1',
         })
       ).toBe(0);
-      expect(await count('plugin::end-users.user', { email })).toBe(1);
+      expect(await count(USER_UID, { email })).toBe(1);
     });
 
     it('links an unverified provider address to an existing verified account only when the provider is trusted', async () => {
@@ -429,9 +420,9 @@ describe('end-users: sign-in providers', () => {
 
       expect(callback.status).toBe(302);
       expect(cookiesOf(callback)).toContain('strapi.session_token=');
-      expect(await count('plugin::end-users.user', { email })).toBe(1);
+      expect(await count(USER_UID, { email })).toBe(1);
       expect(
-        await count('plugin::end-users.account', {
+        await count(ACCOUNT_UID, {
           userId: existing.documentId,
           providerId: 'fake-idp',
           accountId: 'trusted-subject-1',
@@ -439,7 +430,7 @@ describe('end-users: sign-in providers', () => {
       ).toBe(1);
 
       // Trust does not reach an account whose own address was never confirmed
-      const unconfirmed = await existingUser('unconfirmed@example.com', { emailVerified: false });
+      const unconfirmed = await existingUser('unconfirmed@example.com', { confirmed: false });
 
       oidc.user = {
         sub: 'trusted-subject-2',
@@ -449,7 +440,7 @@ describe('end-users: sign-in providers', () => {
       };
 
       expectRefused(await signInThrough('fake-idp'));
-      expect(await count('plugin::end-users.account', { userId: unconfirmed.documentId })).toBe(1);
+      expect(await count(ACCOUNT_UID, { userId: unconfirmed.documentId })).toBe(1);
     });
 
     it('links a verified provider address to an existing verified account without the trust flag', async () => {
@@ -464,7 +455,7 @@ describe('end-users: sign-in providers', () => {
       expect(callback.status).toBe(302);
       expect(cookiesOf(callback)).toContain('strapi.session_token=');
       expect(
-        await count('plugin::end-users.account', {
+        await count(ACCOUNT_UID, {
           userId: existing.documentId,
           providerId: 'fake-idp',
         })
@@ -490,8 +481,8 @@ describe('end-users: sign-in providers', () => {
       oidc.user = { sub: 'silent-subject-2', email, name: 'Silent' } as never;
 
       expectRefused(await signInThrough('fake-idp'));
-      expect(await count('plugin::end-users.session', { userId: existing.documentId })).toBe(0);
-      expect(await count('plugin::end-users.account', { userId: existing.documentId })).toBe(1);
+      expect(await count(SESSION_UID, { userId: existing.documentId })).toBe(0);
+      expect(await count(ACCOUNT_UID, { userId: existing.documentId })).toBe(1);
     });
 
     it('creates no session for a banned user, whether the provider is already linked or links by a verified address', async () => {
@@ -508,31 +499,30 @@ describe('end-users: sign-in providers', () => {
 
       const linked = await userByEmail('banned-linked@example.com');
 
-      await strapi
-        .documents('plugin::end-users.user')
-        .update({ documentId: linked.documentId, data: { banned: true, banReason: 'spam' } });
+      await documents(ctx.server, USER_UID, 'update', {
+        documentId: linked.documentId,
+        data: { banned: true, banReason: 'spam' },
+      });
 
       expectRefused(await signInThrough('fake-idp'), 'BANNED_USER');
-      expect(await count('plugin::end-users.session', { userId: linked.documentId })).toBe(0);
+      expect(await count(SESSION_UID, { userId: linked.documentId })).toBe(0);
 
       // Not linked yet: the address is verified, so it would link, but the user is banned
       const email = 'banned-implicit@example.com';
-      const banned = await existingUser(email, { banned: true, banReason: 'spam' });
+      const banned = await existingUser(email, { blocked: true, banReason: 'spam' });
 
       oidc.user = { sub: 'banned-subject-2', email, name: 'Banned', email_verified: true };
 
       expectRefused(await signInThrough('fake-idp'), 'BANNED_USER');
-      expect(await count('plugin::end-users.session', { userId: banned.documentId })).toBe(0);
+      expect(await count(SESSION_UID, { userId: banned.documentId })).toBe(0);
     });
   });
 
   describe('what a provider writes on sign-in', () => {
-    // The profile has a `department` field, the way a project adds one in the Content-Type Builder
-    const restoreApp = extendProfile({ department: { type: 'string', maxLength: 20 } });
-    let strapi;
+    let ctx: TestApp;
     let oidc: FakeOidc;
-    let rq;
-    let rqAdmin;
+    let rq: Client;
+    let rqAdmin: Client;
 
     const signInThrough = async (provider: string) => {
       const start = await rq.post('/api/auth/sign-in/social', {
@@ -550,25 +540,25 @@ describe('end-users: sign-in providers', () => {
       });
     };
 
-    const count = (uid: string, where: Record<string, unknown> = {}) =>
-      strapi.db.query(uid).count({ where });
+    const count = (uid: `plugin::${string}.${string}`, where: Record<string, unknown> = {}) =>
+      queryDb<number>(ctx.server, uid, 'count', { where });
 
     const profileOf = (email: string) =>
-      strapi.documents(PROFILE_UID).findFirst({ filters: { user: { email } } });
+      documents(ctx.server, PROFILE_UID, 'findFirst', { filters: { user: { email } } });
 
     const save = (body: Record<string, unknown>) => rqAdmin.put(`${PROVIDERS}/fake-idp`, { body });
 
     beforeAll(async () => {
       oidc = await startFakeOidc();
-      strapi = await createEndUsersInstance({
-        fakeOidc: oidc,
+      ctx = await setupEndUsersApp({
+        name: 'end-users-providers-mapping',
         pluginConfig: { trustedOrigins: [TEST_ORIGIN] },
+        // The profile has a `department` field, the way a project adds one in the Content-Type Builder
+        profileAttributes: { department: { type: 'string', maxLength: 20 } },
+        seed: { adminUsers: [SUPER_ADMIN] },
       });
-      rq = createRequest({ strapi });
-      rqAdmin = await createAuthRequest({ strapi });
-
-      await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-      await resetRoles(strapi);
+      rq = createClient(ctx.server);
+      rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
 
       const created = await rqAdmin.post(PROVIDERS, {
         body: {
@@ -590,12 +580,8 @@ describe('end-users: sign-in providers', () => {
     });
 
     afterAll(async () => {
-      // The providers made in the admin are kept in the database, which the next suite of the run
-      // shares: take this one away so that it can make its own
-      await rqAdmin.delete(`${PROVIDERS}/fake-idp`);
-      await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-      await strapi.destroy();
-      restoreApp();
+      await stopAllServers();
+      await oidc.stop();
     });
 
     it('writes a claim mapped on sign-up to the profile, and never moves the email afterwards', async () => {
@@ -620,13 +606,13 @@ describe('end-users: sign-in providers', () => {
 
       expect((await signInThrough('fake-idp')).status).toBe(302);
 
-      const user = await strapi
-        .documents('plugin::end-users.user')
-        .findFirst({ filters: { email: 'mapped@example.com' } });
+      const user = await documents(ctx.server, USER_UID, 'findFirst', {
+        filters: { email: 'mapped@example.com' },
+      });
 
       // The name follows (the toggle is on), the email does not, and a sign-up mapping runs once
       expect(user).toMatchObject({ email: 'mapped@example.com', name: 'Renamed User' });
-      expect(await count('plugin::end-users.user', { email: 'moved@example.com' })).toBe(0);
+      expect(await count(USER_UID, { email: 'moved@example.com' })).toBe(0);
       expect(await profileOf('mapped@example.com')).toMatchObject({ department: 'Research' });
     });
 

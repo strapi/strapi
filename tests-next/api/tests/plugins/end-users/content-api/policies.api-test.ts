@@ -2,68 +2,51 @@
  * The route policies a project puts on its own REST routes (`is-authenticated`, `has-role`,
  * `is-verified`, `has-two-factor`), over the whole stack: a custom route per policy, called by an
  * anonymous caller, an API token and signed-in users the policy lets through or refuses. What each
- * policy decides is in its unit test (`server/src/policies/__tests__`).
+ * policy decides is in its unit test (`server/src/policies/__tests__`). The routes are added by a
+ * server script (`server/policies.js`).
  */
-import { createAuthRequest, createRequest } from 'api-tests/request';
-
-import { createEndUsersInstance } from '../utils/create-end-users-instance';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  ENGINE_UIDS,
-  PROFILE_UID,
-  TEST_ORIGIN,
-  bearer,
-  createSignedInUser,
-  emptyTables,
-  resetRoles,
-} from '../utils/permissions';
+  documents,
+  queryDb,
+  runInServer,
+  scaffoldServerScript,
+  stopAllServers,
+  type App,
+} from '@strapi/tests-shared';
 
-const USER_UID = 'plugin::end-users.user';
+import {
+  createAdminClient,
+  createClient,
+  SUPER_ADMIN,
+  type Client,
+  type Response,
+  type TestApp,
+} from '../../../helpers';
+import { bearer, TEST_ORIGIN, USER_UID } from '../utils/constants';
+import { createSignedInUser } from '../utils/end-users-fixtures';
+import { setupEndUsersApp } from '../utils/setup-end-users-app';
+
 const SESSION_UID = 'plugin::end-users.session';
 const ROLE_UID = 'plugin::end-users.role';
-const PERMISSION_UID = 'plugin::end-users.permission';
 const BASE = '/end-users-test/policies';
+const ROUTE_NAMES = ['authenticated', 'editor', 'editor-and-reviewer', 'verified', 'two-factor'];
 
-/**
- * One route per policy. The scope is one the end-users strategy lets any of its callers through
- * (`permissions.forCaller`), so the Public role reaches the policy too: a project would grant its
- * own action to the roles that may call the route, Public included.
- */
-const ROUTES: Record<string, unknown[]> = {
-  authenticated: ['plugin::end-users.is-authenticated'],
-  editor: [{ name: 'plugin::end-users.has-role', config: { roles: ['Editors'] } }],
-  'editor-and-reviewer': [
-    {
-      name: 'plugin::end-users.has-role',
-      config: { roles: ['Editors', 'Reviewers'], mode: 'all' },
-    },
-  ],
-  verified: ['plugin::end-users.is-verified'],
-  'two-factor': ['plugin::end-users.has-two-factor'],
+const scaffoldPolicyRoutes = (app: App) => {
+  scaffoldServerScript(app, path.join(__dirname, 'server/policies.js'));
 };
 
-const routesFor = (policies: Record<string, unknown[]>) =>
-  Object.entries(policies).map(([name, list]) => ({
-    method: 'GET',
-    path: `${BASE}/${name}`,
-    handler(ctx) {
-      ctx.body = { passed: name, user: ctx.state.user?.documentId ?? null };
-    },
-    config: {
-      auth: { scope: ['plugin::end-users.permissions.forCaller'] },
-      policies: list,
-    },
-  }));
-
 /** A 403 with the policy's code, as a front end reads it */
-const refused = (res, code: string) => {
-  expect(res.statusCode).toBe(403);
+const refused = (res: Response, code: string) => {
+  expect(res.status).toBe(403);
   expect(res.body.error).toMatchObject({ status: 403, name: 'PolicyError', details: { code } });
 };
 
 describe('end-users: the route policies on a project`s own routes', () => {
-  let strapi;
-  let rq;
-  let rqAdmin;
+  let ctx: TestApp;
+  let rq: Client;
+  let rqAdmin: Client;
   let signUps = 0;
 
   /** A user who signed up, with the roles named, verified or not, with two-factor or not */
@@ -77,12 +60,14 @@ describe('end-users: the route policies on a project`s own routes', () => {
     const { token, documentId } = await createSignedInUser(rq, `policy-${signUps}@example.com`);
 
     if (roles.length > 0) {
-      const all = (await strapi.db.query(ROLE_UID).findMany({})) as Array<{
-        documentId: string;
-        name: string;
-      }>;
+      const all = await queryDb<Array<{ documentId: string; name: string }>>(
+        ctx.server,
+        ROLE_UID,
+        'findMany',
+        {}
+      );
 
-      await strapi.documents(USER_UID).update({
+      await documents(ctx.server, USER_UID, 'update', {
         documentId,
         data: {
           roles: { set: all.filter((role) => roles.includes(role.name)).map((r) => r.documentId) },
@@ -91,9 +76,10 @@ describe('end-users: the route policies on a project`s own routes', () => {
     }
 
     // Straight to the row: these are what the engine sets once a user verifies or enrols
-    await strapi.db
-      .query(USER_UID)
-      .update({ where: { documentId }, data: { emailVerified, twoFactorEnabled } });
+    await queryDb(ctx.server, USER_UID, 'update', {
+      where: { documentId },
+      data: { emailVerified, twoFactorEnabled },
+    });
 
     return { token, documentId };
   };
@@ -102,35 +88,23 @@ describe('end-users: the route policies on a project`s own routes', () => {
     rq.get(`/api${BASE}/${route}`, { headers });
 
   beforeAll(async () => {
-    strapi = await createEndUsersInstance({
+    ctx = await setupEndUsersApp({
+      name: 'end-users-policies',
       pluginConfig: { trustedOrigins: [TEST_ORIGIN] },
-      // Once the plugins are loaded: a route's policies are resolved when it is added
-      async bootstrap({ strapi: instance }) {
-        instance.server.routes({ type: 'content-api', routes: routesFor(ROUTES) });
-      },
+      seed: { adminUsers: [SUPER_ADMIN] },
+      scaffold: scaffoldPolicyRoutes,
     });
-    rq = createRequest({ strapi });
-    rqAdmin = await createAuthRequest({ strapi });
+    rq = createClient(ctx.server);
+    rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
 
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-    await resetRoles(strapi);
-
-    const roles = strapi.plugin('end-users').service('role');
-
-    await roles.create({ name: 'Editors' });
-    await roles.create({ name: 'Reviewers' });
+    await runInServer(ctx.server, 'policies', 'createRole', { name: 'Editors' });
+    await runInServer(ctx.server, 'policies', 'createRole', { name: 'Reviewers' });
   });
 
-  afterAll(async () => {
-    await emptyTables(strapi, [PROFILE_UID, ...ENGINE_UIDS]);
-    await strapi.db.query(PERMISSION_UID).deleteMany({ where: { role: { type: 'custom' } } });
-    await strapi.db.query(ROLE_UID).deleteMany({ where: { type: 'custom' } });
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   it('refuses an anonymous caller on every route, as one who has to sign in', async () => {
-    for (const route of Object.keys(ROUTES)) {
-      // eslint-disable-next-line no-await-in-loop
+    for (const route of ROUTE_NAMES) {
       const res = await get(route);
 
       refused(res, 'AUTHENTICATION_REQUIRED');
@@ -163,7 +137,7 @@ describe('end-users: the route policies on a project`s own routes', () => {
     const { token, documentId } = await userWith();
     const res = await get('authenticated', bearer(token));
 
-    expect(res.statusCode).toBe(200);
+    expect(res.status).toBe(200);
     expect(res.body).toEqual({ passed: 'authenticated', user: documentId });
   });
 
@@ -171,7 +145,7 @@ describe('end-users: the route policies on a project`s own routes', () => {
     const editor = await userWith({ roles: ['Authenticated', 'Editors'] });
     const reviewer = await userWith({ roles: ['Authenticated', 'Reviewers'] });
 
-    expect((await get('editor', bearer(editor.token))).statusCode).toBe(200);
+    expect((await get('editor', bearer(editor.token))).status).toBe(200);
 
     const res = await get('editor', bearer(reviewer.token));
 
@@ -184,7 +158,7 @@ describe('end-users: the route policies on a project`s own routes', () => {
     const both = await userWith({ roles: ['Editors', 'Reviewers'] });
     const one = await userWith({ roles: ['Editors'] });
 
-    expect((await get('editor-and-reviewer', bearer(both.token))).statusCode).toBe(200);
+    expect((await get('editor-and-reviewer', bearer(both.token))).status).toBe(200);
     refused(await get('editor-and-reviewer', bearer(one.token)), 'ROLE_REQUIRED');
   });
 
@@ -192,7 +166,7 @@ describe('end-users: the route policies on a project`s own routes', () => {
     const verified = await userWith({ emailVerified: true });
     const unverified = await userWith({ emailVerified: false });
 
-    expect((await get('verified', bearer(verified.token))).statusCode).toBe(200);
+    expect((await get('verified', bearer(verified.token))).status).toBe(200);
     refused(await get('verified', bearer(unverified.token)), 'EMAIL_NOT_VERIFIED');
   });
 
@@ -204,34 +178,33 @@ describe('end-users: the route policies on a project`s own routes', () => {
     refused(await get('two-factor', bearer(enrolled.token)), 'TWO_FACTOR_REQUIRED');
 
     // Once the session has passed it, as a code at the challenge records, the user is let in
-    await strapi.db
-      .query(SESSION_UID)
-      .updateMany({ where: { userId: enrolled.documentId }, data: { twoFactorVerified: true } });
+    await queryDb(ctx.server, SESSION_UID, 'updateMany', {
+      where: { userId: enrolled.documentId },
+      data: { twoFactorVerified: true },
+    });
 
-    expect((await get('two-factor', bearer(enrolled.token))).statusCode).toBe(200);
+    expect((await get('two-factor', bearer(enrolled.token))).status).toBe(200);
     refused(await get('two-factor', bearer(without.token)), 'TWO_FACTOR_REQUIRED');
 
     // Read on each request: turning it off refuses the very next one
-    await strapi.db
-      .query(USER_UID)
-      .update({ where: { documentId: enrolled.documentId }, data: { twoFactorEnabled: false } });
+    await queryDb(ctx.server, USER_UID, 'update', {
+      where: { documentId: enrolled.documentId },
+      data: { twoFactorEnabled: false },
+    });
 
     refused(await get('two-factor', bearer(enrolled.token)), 'TWO_FACTOR_REQUIRED');
   });
 });
 
 describe('end-users: has-role with no roles', () => {
+  afterAll(stopAllServers);
+
   it('stops the start, so a route is never open to everyone by mistake', async () => {
     await expect(
-      createEndUsersInstance({
-        async bootstrap({ strapi: instance }) {
-          instance.server.routes({
-            type: 'content-api',
-            routes: routesFor({
-              misconfigured: [{ name: 'plugin::end-users.has-role', config: { roles: [] } }],
-            }),
-          });
-        },
+      setupEndUsersApp({
+        name: 'end-users-policies-misconfigured',
+        env: { END_USERS_POLICY_ROUTES: 'misconfigured' },
+        scaffold: scaffoldPolicyRoutes,
       })
     ).rejects.toThrow('Invalid config passed to "plugin::end-users.has-role" policy.');
   });
