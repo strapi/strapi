@@ -193,7 +193,6 @@ describe('security-settings: service', () => {
       actor?: Record<string, unknown>;
       enrolled?: boolean;
       exempt?: boolean;
-      passwordOk?: boolean;
       transactionFails?: 'open' | 'commit';
       /** `false` stands in for a deployment with no `ENCRYPTION_KEY`. */
       canEncrypt?: boolean;
@@ -251,14 +250,18 @@ describe('security-settings: service', () => {
       stored = value;
     });
     const emit = vi.fn();
-    const assertPasswordAndFactor = vi.fn<
-      (id: string, password: string, code: string) => Promise<void>
-    >(() => Promise.resolve());
     const clearAllTrustedDevices = vi.fn(() => Promise.resolve(0));
     const clearAllPasskeys = vi.fn(() => Promise.resolve(0));
-    const validatePassword = vi.fn<(password: string, hash: string) => Promise<boolean>>(() =>
-      Promise.resolve(options.passwordOk ?? true)
-    );
+    // Stands in for the controller's `mfa.consumeStepUp(ctx, 'security-settings.downgrade')`:
+    // a request carries a usable token or it does not, whoever the caller is
+    let hasToken = false;
+    const consumeStepUp = vi.fn(async () => {
+      if (!hasToken) {
+        throw new errors.ValidationError('This action needs a step-up re-authentication', {
+          code: MFA_ERROR_CODES.REAUTH_REQUIRED,
+        });
+      }
+    });
     // `transactionFails` gives this double failure semantics instead of rollback semantics: a
     // callback that never runs cannot call anything ('open'), and a callback whose transaction
     // fails on commit has already called everything inside it ('commit'). That lets a test pin a
@@ -357,27 +360,6 @@ describe('security-settings: service', () => {
       }),
     };
 
-    // Stands in for `mfa.assertActorReauth`: password, then a code when enrolled
-    const assertActorReauth = vi.fn(
-      async (actorId: string, credentials: { password?: string; code?: string }) => {
-        const row = await userQuery.findOne({ where: { id: actorId } });
-        if (!row?.password) return;
-        if (!credentials.password) {
-          throw new errors.ValidationError('Your password is required for this action');
-        }
-        if (options.enrolled) {
-          if (!credentials.code) {
-            throw new errors.ValidationError('A two-factor code is required for this action');
-          }
-          await assertPasswordAndFactor(actorId, credentials.password, credentials.code);
-          return;
-        }
-        if (!(await validatePassword(credentials.password, row.password))) {
-          throw new errors.ValidationError('Invalid credentials');
-        }
-      }
-    );
-
     const strapi = {
       store: vi.fn(() => ({ get: storeGet, set: storeSet })),
       log: { warn: vi.fn(), error: vi.fn() },
@@ -399,7 +381,6 @@ describe('security-settings: service', () => {
             isExemptFromMfa: vi.fn(() => Promise.resolve(options.exempt ?? false)),
             isEnrolled: vi.fn(() => Promise.resolve(options.enrolled ?? false)),
             canEncryptSecrets: vi.fn(() => options.canEncrypt ?? true),
-            assertActorReauth,
             clearAllTrustedDevices,
             clearAllPasskeys,
           };
@@ -409,7 +390,19 @@ describe('security-settings: service', () => {
       features: { future: { isEnabled: vi.fn(() => true) } },
     } as unknown as Core.Strapi;
 
-    const service = createSecuritySettingsService({ strapi });
+    const real = createSecuritySettingsService({ strapi });
+    /** `updateSettings` as the controller calls it, with or without a step-up token. */
+    const service = {
+      ...real,
+      updateSettings(
+        input: Parameters<typeof real.updateSettings>[0],
+        caller: { id: number },
+        { withToken = false }: { withToken?: boolean } = {}
+      ) {
+        hasToken = withToken;
+        return real.updateSettings(input, caller, { consumeStepUp });
+      },
+    };
     return {
       service,
       roles,
@@ -418,10 +411,9 @@ describe('security-settings: service', () => {
       requirementQuery,
       storeSet,
       emit,
-      assertPasswordAndFactor,
+      consumeStepUp,
       clearAllTrustedDevices,
       clearAllPasskeys,
-      validatePassword,
       transaction,
       queryBuilder,
       lockChain,
@@ -458,7 +450,7 @@ describe('security-settings: service', () => {
     });
   });
 
-  test('saving off over a stored optional with no role flagged needs no re-authentication', async () => {
+  test('saving off over a stored optional with no role flagged needs no step-up', async () => {
     const { service, roles, storeSet } = setup({ stored: { mfa: { mode: 'optional' } } });
     roles[1].mfaRequired = false;
 
@@ -543,7 +535,7 @@ describe('security-settings: service', () => {
     expect(storeSet).not.toHaveBeenCalled();
   });
 
-  test('a save that is still a raise at write time commits without credentials', async () => {
+  test('a save that is still a raise at write time commits without a step-up', async () => {
     const { service, storeSet } = setup({ stored: { mfa: { mode: 'off' } }, enrolled: true });
 
     await service.updateSettings(
@@ -583,19 +575,25 @@ describe('security-settings: service', () => {
     ).resolves.toMatchObject({ mfa: { mode: 'required' } });
   });
 
-  test('an exempt (SSO-only) caller has no local password to re-authenticate a downgrade with', async () => {
-    const { service, storeSet } = setup({
+  // The all-SSO dead end is gone: an SSO-only administrator steps up with a recent login, so a
+  // downgrade costs them a token like anyone else, and nothing more
+  test('an exempt (SSO-only) caller relaxes enforcement with a step-up like anyone else', async () => {
+    const { service, storeSet, consumeStepUp } = setup({
       stored: { mfa: { mode: 'required' } },
       exempt: true,
       actor: { password: null },
     });
-    await expect(
-      service.updateSettings(
-        { mfa: { mode: 'optional', graceDays: 7, requiredRoles: ['2'] } },
-        actor
-      )
-    ).rejects.toThrow(/no local password/i);
+    const body = { mfa: { mode: 'optional' as const, graceDays: 7, requiredRoles: ['2'] } };
+
+    await expect(service.updateSettings(body, actor)).rejects.toMatchObject({
+      details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED },
+    });
     expect(storeSet).not.toHaveBeenCalled();
+
+    await expect(service.updateSettings(body, actor, { withToken: true })).resolves.toMatchObject({
+      mfa: { mode: 'optional' },
+    });
+    expect(consumeStepUp).toHaveBeenCalledTimes(2);
   });
 
   test.each([
@@ -621,14 +619,9 @@ describe('security-settings: service', () => {
       canEncrypt: false,
     });
 
-    await service.updateSettings(
-      {
-        mfa: { mode: 'off', graceDays: 7, requiredRoles: [] },
-        password: 'pw',
-        code: '123456',
-      },
-      actor
-    );
+    await service.updateSettings({ mfa: { mode: 'off', graceDays: 7, requiredRoles: [] } }, actor, {
+      withToken: true,
+    });
 
     expect(storeSet).toHaveBeenCalled();
   });
@@ -690,40 +683,45 @@ describe('security-settings: service', () => {
     });
   });
 
-  test('lowering the mode needs the password, plus a code when the caller is enrolled', async () => {
-    const enrolled = setup({ stored: { mfa: { mode: 'required' } }, enrolled: true });
+  test('lowering the mode spends a step-up, and nothing is written without one', async () => {
+    const { service, storeSet, consumeStepUp } = setup({
+      stored: { mfa: { mode: 'required' } },
+      enrolled: true,
+    });
     const body = { mfa: { mode: 'optional' as const, graceDays: 7, requiredRoles: ['2'] } };
-    await expect(enrolled.service.updateSettings(body, actor)).rejects.toThrow(
-      /password is required/i
-    );
-    expect(enrolled.storeSet).not.toHaveBeenCalled();
-    await expect(
-      enrolled.service.updateSettings({ ...body, password: 'pw' }, actor)
-    ).rejects.toThrow(/code is required/i);
-    expect(enrolled.storeSet).not.toHaveBeenCalled();
-    await expect(
-      enrolled.service.updateSettings({ ...body, password: 'pw', code: '123456' }, actor)
-    ).resolves.toMatchObject({ mfa: { mode: 'optional' } });
-    expect(enrolled.assertPasswordAndFactor).toHaveBeenCalledWith('7', 'pw', '123456');
 
-    const unenrolled = setup({ stored: { mfa: { mode: 'optional' } }, passwordOk: false });
+    await expect(service.updateSettings(body, actor)).rejects.toMatchObject({
+      details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED },
+    });
+    expect(storeSet).not.toHaveBeenCalled();
+
+    await expect(service.updateSettings(body, actor, { withToken: true })).resolves.toMatchObject({
+      mfa: { mode: 'optional' },
+    });
+    expect(consumeStepUp).toHaveBeenCalledTimes(2);
+  });
+
+  test('a raise refused for a reason of its own spends no step-up', async () => {
+    const { service, consumeStepUp } = setup();
+
     await expect(
-      unenrolled.service.updateSettings(
-        { mfa: { mode: 'off', graceDays: 7, requiredRoles: ['2'] }, password: 'wrong' },
-        actor
+      service.updateSettings(
+        { mfa: { mode: 'required', graceDays: 7, requiredRoles: ['2'] } },
+        actor,
+        { withToken: true }
       )
-    ).rejects.toThrow(/invalid credentials/i);
-    expect(unenrolled.storeSet).not.toHaveBeenCalled();
+    ).rejects.toThrow(/Enrol in two-factor/);
+    expect(consumeStepUp).not.toHaveBeenCalled();
   });
 
   test('removing a required role is a downgrade too', async () => {
     const { service } = setup({ stored: { mfa: { mode: 'optional' } }, enrolled: true });
     await expect(
       service.updateSettings({ mfa: { mode: 'optional', graceDays: 7, requiredRoles: [] } }, actor)
-    ).rejects.toThrow(/password is required/i);
+    ).rejects.toMatchObject({ details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED } });
   });
 
-  test('dropping every required role while the mode stays required needs no re-authentication', async () => {
+  test('dropping every required role while the mode stays required needs no step-up', async () => {
     const { service } = setup({ stored: { mfa: { mode: 'required' } }, enrolled: true });
     await expect(
       service.updateSettings({ mfa: { mode: 'required', graceDays: 7, requiredRoles: [] } }, actor)
@@ -738,21 +736,24 @@ describe('security-settings: service', () => {
     const { service, storeSet } = setup({ stored: { mfa: { mode: 'required' } }, enrolled: true });
     await expect(
       service.updateSettings({ mfa: { mode: 'optional', graceDays: 7, requiredRoles: [] } }, actor)
-    ).rejects.toThrow(/password is required/i);
+    ).rejects.toMatchObject({ details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED } });
     expect(storeSet).not.toHaveBeenCalled();
   });
 
-  test('increasing graceDays is a downgrade: needs the password (and a code when enrolled)', async () => {
-    const enrolled = setup({ stored: { mfa: { mode: 'optional', graceDays: 7 } }, enrolled: true });
+  test('increasing graceDays is a downgrade: it spends a step-up', async () => {
+    const { service, storeSet, consumeStepUp } = setup({
+      stored: { mfa: { mode: 'optional', graceDays: 7 } },
+      enrolled: true,
+    });
     const body = { mfa: { mode: 'optional' as const, graceDays: 14, requiredRoles: ['2'] } };
-    await expect(enrolled.service.updateSettings(body, actor)).rejects.toThrow(
-      /password is required/i
-    );
-    expect(enrolled.storeSet).not.toHaveBeenCalled();
-    await expect(
-      enrolled.service.updateSettings({ ...body, password: 'pw', code: '123456' }, actor)
-    ).resolves.toMatchObject({ mfa: { graceDays: 14 } });
-    expect(enrolled.assertPasswordAndFactor).toHaveBeenCalledWith('7', 'pw', '123456');
+    await expect(service.updateSettings(body, actor)).rejects.toMatchObject({
+      details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED },
+    });
+    expect(storeSet).not.toHaveBeenCalled();
+    await expect(service.updateSettings(body, actor, { withToken: true })).resolves.toMatchObject({
+      mfa: { graceDays: 14 },
+    });
+    expect(consumeStepUp).toHaveBeenCalled();
   });
 
   test('decreasing or keeping graceDays is not a downgrade', async () => {
@@ -933,58 +934,48 @@ describe('security-settings: service', () => {
   test('a body with none of the three objects is rejected before anything is read or written', async () => {
     const { service, storeSet } = setup();
 
-    await expect(service.updateSettings({ password: 'pw' }, actor)).rejects.toThrow(
+    await expect(service.updateSettings({}, actor)).rejects.toThrow(
       /mfa, trustedDevices or passkeys/
     );
     expect(storeSet).not.toHaveBeenCalled();
   });
 
-  test('enabling trusted devices is a downgrade: needs the password (and a code when enrolled)', async () => {
-    const unenrolled = setup({ stored: { trustedDevices: { enabled: false, days: 30 } } });
+  test('enabling trusted devices is a downgrade: it spends a step-up', async () => {
+    const { service, storeSet, consumeStepUp } = setup({
+      stored: { trustedDevices: { enabled: false, days: 30 } },
+    });
     const body = { trustedDevices: { enabled: true, days: 30 } };
 
-    await expect(unenrolled.service.updateSettings(body, actor)).rejects.toThrow(
-      /password is required/i
-    );
-    expect(unenrolled.storeSet).not.toHaveBeenCalled();
-    await expect(
-      unenrolled.service.updateSettings({ ...body, password: 'pw' }, actor)
-    ).resolves.toMatchObject({ trustedDevices: { enabled: true } });
-    expect(unenrolled.validatePassword).toHaveBeenCalledWith('pw', 'hashed');
-
-    const enrolled = setup({
-      stored: { trustedDevices: { enabled: false, days: 30 } },
-      enrolled: true,
+    await expect(service.updateSettings(body, actor)).rejects.toMatchObject({
+      details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED },
     });
-    await expect(
-      enrolled.service.updateSettings({ ...body, password: 'pw' }, actor)
-    ).rejects.toThrow(/code is required/i);
-    await expect(
-      enrolled.service.updateSettings({ ...body, password: 'pw', code: '123456' }, actor)
-    ).resolves.toMatchObject({ trustedDevices: { enabled: true } });
-    expect(enrolled.assertPasswordAndFactor).toHaveBeenCalledWith('7', 'pw', '123456');
+    expect(storeSet).not.toHaveBeenCalled();
+    await expect(service.updateSettings(body, actor, { withToken: true })).resolves.toMatchObject({
+      trustedDevices: { enabled: true },
+    });
+    expect(consumeStepUp).toHaveBeenCalledTimes(2);
   });
 
   test('raising days while enabled is a downgrade; raising them while disabled is not', async () => {
     const enabled = setup({ stored: { trustedDevices: { enabled: true, days: 30 } } });
     await expect(
       enabled.service.updateSettings({ trustedDevices: { enabled: true, days: 60 } }, actor)
-    ).rejects.toThrow(/password is required/i);
+    ).rejects.toMatchObject({ details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED } });
     await expect(
-      enabled.service.updateSettings(
-        { trustedDevices: { enabled: true, days: 60 }, password: 'pw' },
-        actor
-      )
+      enabled.service.updateSettings({ trustedDevices: { enabled: true, days: 60 } }, actor, {
+        withToken: true,
+      })
     ).resolves.toMatchObject({ trustedDevices: { days: 60 } });
 
     const disabled = setup({ stored: { trustedDevices: { enabled: false, days: 30 } } });
     await expect(
       disabled.service.updateSettings({ trustedDevices: { enabled: false, days: 60 } }, actor)
     ).resolves.toMatchObject({ trustedDevices: { enabled: false, days: 60 } });
+    expect(disabled.consumeStepUp).not.toHaveBeenCalled();
   });
 
   test('lowering days or disabling is not a downgrade', async () => {
-    const { service, validatePassword, assertPasswordAndFactor } = setup({
+    const { service, consumeStepUp } = setup({
       stored: { trustedDevices: { enabled: true, days: 30 } },
       enrolled: true,
     });
@@ -995,8 +986,7 @@ describe('security-settings: service', () => {
     await expect(
       service.updateSettings({ trustedDevices: { enabled: false, days: 7 } }, actor)
     ).resolves.toMatchObject({ trustedDevices: { enabled: false } });
-    expect(validatePassword).not.toHaveBeenCalled();
-    expect(assertPasswordAndFactor).not.toHaveBeenCalled();
+    expect(consumeStepUp).not.toHaveBeenCalled();
   });
 
   test('the update event carries both objects in previous and next', async () => {
@@ -1066,7 +1056,7 @@ describe('security-settings: service', () => {
       stored: { passkeys: { enabled: true } },
     });
 
-    await service.updateSettings({ passkeys: { enabled: false }, password: 'pw' }, actor);
+    await service.updateSettings({ passkeys: { enabled: false } }, actor, { withToken: true });
 
     expect(clearAllPasskeys).not.toHaveBeenCalled();
     expect(storeSet).toHaveBeenCalledWith(
@@ -1103,7 +1093,7 @@ describe('security-settings: service', () => {
     });
   });
 
-  test('turning passkeys ON needs no credentials: it strengthens the second factor', async () => {
+  test('turning passkeys ON needs no step-up: it strengthens the second factor', async () => {
     const { service, storeSet } = setup({ stored: { passkeys: { enabled: false } } });
 
     await expect(
@@ -1112,112 +1102,57 @@ describe('security-settings: service', () => {
     expect(storeSet).toHaveBeenCalled();
   });
 
-  test('turning passkeys OFF needs the password, and a code when the caller is enrolled', async () => {
-    const unenrolled = setup({ stored: { passkeys: { enabled: true } } });
+  test('turning passkeys OFF spends a step-up', async () => {
+    const { service, storeSet, consumeStepUp } = setup({ stored: { passkeys: { enabled: true } } });
     const body = { passkeys: { enabled: false } };
 
-    await expect(unenrolled.service.updateSettings(body, actor)).rejects.toThrow(
-      /password is required/i
-    );
-    expect(unenrolled.storeSet).not.toHaveBeenCalled();
+    await expect(service.updateSettings(body, actor)).rejects.toMatchObject({
+      details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED },
+    });
+    expect(storeSet).not.toHaveBeenCalled();
 
-    await expect(
-      unenrolled.service.updateSettings({ ...body, password: 'pw' }, actor)
-    ).resolves.toMatchObject({ passkeys: { enabled: false } });
-    expect(unenrolled.validatePassword).toHaveBeenCalledWith('pw', 'hashed');
-
-    const enrolled = setup({ stored: { passkeys: { enabled: true } }, enrolled: true });
-    await expect(
-      enrolled.service.updateSettings({ ...body, password: 'pw' }, actor)
-    ).rejects.toThrow(/code is required/i);
-    await expect(
-      enrolled.service.updateSettings({ ...body, password: 'pw', code: '123456' }, actor)
-    ).resolves.toMatchObject({ passkeys: { enabled: false } });
-    expect(enrolled.assertPasswordAndFactor).toHaveBeenCalledWith('7', 'pw', '123456');
+    await expect(service.updateSettings(body, actor, { withToken: true })).resolves.toMatchObject({
+      passkeys: { enabled: false },
+    });
+    expect(consumeStepUp).toHaveBeenCalledTimes(2);
   });
 
   test('re-sending passkeys off when they are already off is not a transition and needs nothing', async () => {
-    const { service, storeSet, validatePassword } = setup({
+    const { service, storeSet, consumeStepUp } = setup({
       stored: { passkeys: { enabled: false } },
     });
 
     await expect(
       service.updateSettings({ passkeys: { enabled: false } }, actor)
     ).resolves.toMatchObject({ passkeys: { enabled: false } });
-    expect(validatePassword).not.toHaveBeenCalled();
+    expect(consumeStepUp).not.toHaveBeenCalled();
     expect(storeSet).toHaveBeenCalled();
   });
 
-  test('the re-authentication messages are neutral: disabling passkeys is not "lowering requirements"', async () => {
-    const { service } = setup({ stored: { passkeys: { enabled: true } } });
+  // The old password-less exemption let an SSO-only caller turn passkeys off on session authority
+  // alone. With the step-up, an SSO-only caller gets a token from a recent login instead, and no
+  // caller is exempt.
+  test('a password-less (SSO-only) caller turning passkeys off spends a step-up too', async () => {
+    const { service, storeSet, consumeStepUp } = setup({
+      stored: { passkeys: { enabled: true } },
+      actor: { password: null },
+      exempt: true,
+    });
 
-    await expect(service.updateSettings({ passkeys: { enabled: false } }, actor)).rejects.toThrow(
-      /password is required for this action/
-    );
     await expect(
       service.updateSettings({ passkeys: { enabled: false } }, actor)
-    ).rejects.not.toThrow(/lower two-factor authentication requirements/);
-  });
-
-  test('a password-less (SSO-only) caller may disable passkeys, but not alongside a downgrade', async () => {
-    // In an SSO-only organisation every administrator is password-less, so the enforcement refusal
-    // would make this a setting nobody could ever change, and the CLI offers no escape. Accepted
-    // cost: a stolen SSO session can wipe the organisation's passkeys -- everything that session
-    // could do instead (resetting each user's MFA through `admin::users.update`) is already worse.
-    //
-    // Note: this does not mean the passkeys-only save is the *only* thing a password-less caller
-    // may change credential-free -- the exemption keys on the triggering-term set, so a
-    // non-downgrading mfa/trustedDevices change (e.g. shortening trust `days`) may ride along too.
-    // That is a pre-existing property of the endpoint, unrelated to passkeys, and is not what this
-    // test asserts.
-    const passwordless = { password: null };
-
-    const only = setup({
-      stored: { passkeys: { enabled: true } },
-      actor: passwordless,
-      exempt: true,
-    });
+    ).rejects.toMatchObject({ details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED } });
+    expect(storeSet).not.toHaveBeenCalled();
     await expect(
-      only.service.updateSettings({ passkeys: { enabled: false } }, actor)
+      service.updateSettings({ passkeys: { enabled: false } }, actor, { withToken: true })
     ).resolves.toMatchObject({ passkeys: { enabled: false } });
-    expect(only.validatePassword).not.toHaveBeenCalled();
-
-    // Combined with a real downgrade of lowersEnforcement it is refused exactly as today.
-    const combined = setup({
-      stored: { mfa: { mode: 'required', graceDays: 7 }, passkeys: { enabled: true } },
-      actor: passwordless,
-      exempt: true,
-    });
-    await expect(
-      combined.service.updateSettings(
-        { mfa: { mode: 'off', graceDays: 7, requiredRoles: [] }, passkeys: { enabled: false } },
-        actor
-      )
-    ).rejects.toThrow(/no local password/);
-    expect(combined.storeSet).not.toHaveBeenCalled();
-
-    // Combined with widensTrust -- the *other* downgrade arm the refusal guards -- it is refused
-    // too. Without this the guard could regress to only checking lowersEnforcement and the suite
-    // would not notice.
-    const widened = setup({
-      stored: { trustedDevices: { enabled: false, days: 30 }, passkeys: { enabled: true } },
-      actor: passwordless,
-      exempt: true,
-    });
-    await expect(
-      widened.service.updateSettings(
-        { trustedDevices: { enabled: true, days: 30 }, passkeys: { enabled: false } },
-        actor
-      )
-    ).rejects.toThrow(/no local password/);
-    expect(widened.storeSet).not.toHaveBeenCalled();
+    expect(consumeStepUp).toHaveBeenCalledTimes(2);
   });
 
   /**
    * An absent object is left as stored at write time. Rewritten from the read at the top instead,
-   * a passkeys-only save would put back whatever `mode` a concurrent save had just set -- and since
-   * the password-less caller is allowed to make this save on session authority alone, that revert
-   * would be a downgrade made by someone who proved nothing.
+   * a passkeys-only save would put back whatever `mode` a concurrent save had just set: a downgrade
+   * nobody stepped up for.
    */
   test('a passkeys-only save leaves a concurrent raise in place rather than reverting it', async () => {
     const concurrent = setup({
@@ -1229,7 +1164,9 @@ describe('security-settings: service', () => {
       },
     });
 
-    await concurrent.service.updateSettings({ passkeys: { enabled: false } }, actor);
+    await concurrent.service.updateSettings({ passkeys: { enabled: false } }, actor, {
+      withToken: true,
+    });
 
     expect(concurrent.storeSet).toHaveBeenCalledWith({
       key: 'security-settings',
@@ -1267,14 +1204,11 @@ describe('security-settings: service', () => {
     const { service, roles } = setup({ enrolled: true });
     const before = roles.map((role) => ({ ...role }));
 
-    // Dropping a required role is a relaxation, so it costs credentials like any other.
+    // Dropping a required role is a relaxation, so it spends a step-up like any other.
     await service.updateSettings(
-      {
-        mfa: { mode: 'optional', graceDays: 7, requiredRoles: [] },
-        password: 'pw',
-        code: '123456',
-      },
-      actor
+      { mfa: { mode: 'optional', graceDays: 7, requiredRoles: [] } },
+      actor,
+      { withToken: true }
     );
 
     // Role 3 was already `false` and role 1 was `null`: neither is a row this save should touch.

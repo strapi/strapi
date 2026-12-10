@@ -53,10 +53,9 @@ export default {
     const body = ctx.request.body as UpdateSecuritySettings.Request['body'];
 
     ctx.body = {
-      data: await getService('security-settings').updateSettings(
-        { ...body, code: body.code?.trim() },
-        ctx.state.user
-      ),
+      data: await getService('security-settings').updateSettings(body, ctx.state.user, {
+        consumeStepUp: () => getService('mfa').consumeStepUp(ctx, 'security-settings.downgrade'),
+      }),
     } satisfies UpdateSecuritySettings.Response;
   },
 };

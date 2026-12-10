@@ -335,9 +335,15 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
     }
   };
 
+  /**
+   * `consumeStepUp` spends the caller's step-up for `security-settings.downgrade`. It is called
+   * only when the save relaxes protection, after every refusal that needs no proof, so a raise
+   * never needs a token and a refused save does not burn one.
+   */
   const updateSettings = async (
     input: UpdateSecuritySettings.Request['body'],
-    actor: { id: Data.ID }
+    actor: { id: Data.ID },
+    { consumeStepUp }: { consumeStepUp: () => Promise<void> }
   ): Promise<SecuritySettings> => {
     // Per-object: a present key replaces its object whole, an absent one is left as stored.
     if (!input.mfa && !input.trustedDevices && !input.passkeys) {
@@ -394,8 +400,8 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
       );
     }
 
-    // Security downgrades need re-authentication, exactly like `/mfa/disable`: session authority
-    // alone is not enough when the session may be the thing an attacker holds.
+    // Security downgrades need a step-up, exactly like `/mfa/disable`: session authority alone is
+    // not enough when the session may be the thing that was taken.
     const nextValues = {
       mfa: nextMfa,
       requiredRoles,
@@ -407,29 +413,13 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
       nextValues
     );
 
-    if (lowersEnforcement || widensTrust || disablesPasskeys) {
-      // An SSO-only account has no local credential to present. That dead end is acceptable for
-      // lowering enforcement on your own account, but not for a feature toggle: in an SSO-only
-      // organisation nobody could ever turn passkeys off. So `disablesPasskeys` alone proceeds on
-      // session authority; combined with either other term it is refused.
-      if (!actorRow.password && (lowersEnforcement || widensTrust)) {
-        throw new ValidationError(
-          'Your account has no local password, so it cannot lower two-factor authentication requirements. Ask an administrator who signs in with a password.',
-          { code: MFA_ERROR_CODES.NO_LOCAL_PASSWORD_DOWNGRADE }
-        );
-      }
-      // Password, then a code when enrolled; a password-less actor passes through
-      await mfa().assertActorReauth(String(actorRow.id), {
-        password: input.password,
-        code: input.code,
-      });
+    // Every caller steps up the same way: a second factor when enrolled, else the password, else
+    // (an SSO-only account) a recent login. So an SSO-only organisation can still relax its
+    // settings, and no account relaxes them on session authority alone.
+    const stepUpSpent = lowersEnforcement || widensTrust || disablesPasskeys;
+    if (stepUpSpent) {
+      await consumeStepUp();
     }
-
-    // What the caller actually proved. A password-less actor reaching here presented nothing --
-    // the `disablesPasskeys`-only branch above lets them through on session authority -- so their
-    // save is still unverified however it is re-evaluated below.
-    const credentialsVerified =
-      Boolean(actorRow.password) && (lowersEnforcement || widensTrust || disablesPasskeys);
 
     await strapi.db.transaction(async ({ trx }) => {
       // Serialises every save on Postgres and MySQL, the way `createFirstAdmin` serialises itself:
@@ -447,14 +437,8 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
         .execute();
 
       // A concurrent save since the read at the top can turn what looked like a raise into a
-      // relaxation. The credential check is not repeated -- bcrypt would hold the transaction open --
-      // so a save whose requirement appeared only now is refused and the caller retries.
-      //
-      // The test is the same one the pre-check applied, against the settings as they are now: a
-      // password holder was asked for credentials if anything relaxed, while a password-less
-      // actor is allowed `disablesPasskeys` and nothing else. Asking only whether *something*
-      // relaxes would refuse the uncontested SSO-only passkey toggle the branch above exists to
-      // permit.
+      // relaxation. The step-up is not asked for inside the transaction, so a save whose
+      // requirement appeared only now is refused and the caller retries with a token.
       const current = await getSettings();
 
       // An absent object is "left as stored" -- as stored *now*, not as read at the top. Written
@@ -468,12 +452,7 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
         passkeys: input.passkeys ? nextPasskeys : current.passkeys,
       };
 
-      const now = relaxingChanges(current, write);
-      const needsCredentials = actorRow.password
-        ? now.any
-        : now.lowersEnforcement || now.widensTrust;
-
-      if (needsCredentials && !credentialsVerified) {
+      if (relaxingChanges(current, write).any && !stepUpSpent) {
         throw new ValidationError(
           'Two-factor settings changed while this save was in flight. Review the current settings and try again.',
           { code: MFA_ERROR_CODES.SETTINGS_CONFLICT }
@@ -501,8 +480,8 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
       }
 
       // Passkeys are not deleted when the policy goes off: they stop being offered and accepted,
-      // and turning the policy back on restores them. Still a downgrade, so this `PUT` carries
-      // credentials: it turns off the factor that cannot be phished.
+      // and turning the policy back on restores them. Still a downgrade, so this `PUT` spends a
+      // step-up: it turns off the factor that cannot be phished.
 
       if (input.mfa) {
         // An empty `requiredRoles` removes every requirement: `$notIn: []` is not something to

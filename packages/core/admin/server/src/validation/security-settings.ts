@@ -59,8 +59,6 @@ const updateSecuritySettingsSchema = yup
     mfa: mfaSchema.optional(),
     trustedDevices: trustedDevicesSchema.optional(),
     passkeys: passkeysSchema.optional(),
-    password: yup.string().optional(),
-    code: yup.string().min(6).max(32).optional(),
   })
   .required()
   .noUnknown()
