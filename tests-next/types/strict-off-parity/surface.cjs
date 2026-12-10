@@ -54,12 +54,52 @@ const GENERIC =
 
 const has = (flags, mask) => (flags & mask) !== 0;
 
-// A text substituted into a type position: parenthesized unless it is a name or a call of one.
-const wrap = (text) => (/^[\w$.]+(<.*>)?(\[\])?$/.test(text) ? text : `(${text})`);
-const unwrap = (text) =>
-  text.startsWith('(') && text.endsWith(')') && wrap(text.slice(1, -1)) === text
-    ? text.slice(1, -1)
+// Parses `text` as one type, or returns `undefined`.
+const parseType = (text) => {
+  const source = ts.createSourceFile(
+    '__wrap__.ts',
+    `type __T = ${text};`,
+    ts.ScriptTarget.Latest,
+    true
+  );
+
+  return source.parseDiagnostics.length === 0 && source.statements.length === 1
+    ? { node: source.statements[0].type, source }
+    : undefined;
+};
+
+const isKeyword = (node) =>
+  node.kind >= ts.SyntaxKind.FirstKeyword && node.kind <= ts.SyntaxKind.LastKeyword;
+
+// A text substituted into a type position, parenthesized unless it is one operand already (a
+// reference, an array, a keyword, a literal…): `A<X> | B<Y>` in `keyof T` reads `keyof (A<X> | B<Y>)`.
+const wrap = (text) => {
+  const parsed = parseType(text);
+  const operand =
+    parsed !== undefined &&
+    (ts.isTypeReferenceNode(parsed.node) ||
+      ts.isArrayTypeNode(parsed.node) ||
+      ts.isIndexedAccessTypeNode(parsed.node) ||
+      ts.isTypeQueryNode(parsed.node) ||
+      ts.isImportTypeNode(parsed.node) ||
+      ts.isLiteralTypeNode(parsed.node) ||
+      ts.isTemplateLiteralTypeNode(parsed.node) ||
+      ts.isTupleTypeNode(parsed.node) ||
+      ts.isTypeLiteralNode(parsed.node) ||
+      ts.isParenthesizedTypeNode(parsed.node) ||
+      isKeyword(parsed.node));
+
+  return operand ? text : `(${text})`;
+};
+
+// `text` without the parentheses around the whole type, if any.
+const unwrap = (text) => {
+  const parsed = parseType(text);
+
+  return parsed !== undefined && ts.isParenthesizedTypeNode(parsed.node)
+    ? parsed.node.type.getText(parsed.source)
     : text;
+};
 
 /**
  * Rewrites printed type text through the TypeScript parser. `kind` is `type`, or `signature` for a
@@ -802,6 +842,9 @@ function main() {
 }
 
 module.exports = {
+  wrap,
+  unwrap,
+  trimDefaults,
   checkSurfaceParity,
   compareSurfaces,
   createPrinter,
