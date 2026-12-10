@@ -23,7 +23,7 @@ function createContext(repoRoot: string): MigrationContext {
     V4_APP_DIR: path.join(migrationRoot, 'v4-app'),
     SQLITE_PATH: path.join(migrationRoot, 'migration.sqlite'),
     DOCKER_COMPOSE_FILE: path.join(complexDir, 'docker-compose.dev.yml'),
-    DOTENV_PATH: path.join(repoRoot, 'tests', 'migration', 'v5', '.env'),
+    DOTENV_PATH: path.join(repoRoot, 'tests-next', 'migration', 'v5', '.env'),
   };
 }
 

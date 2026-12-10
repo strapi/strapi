@@ -15,8 +15,6 @@ backend:
   - 'vitest.config.ts'
   - 'packages/core/database/**'
   - 'jest-preset.unit.js'
-  - 'tests/helpers/**'
-  - 'tests/setup/unit.setup.js'
   - 'tests/setup/timezone-environment.js'
 frontend:
   - 'packages/**/shared/**'
@@ -50,13 +48,13 @@ test_helpers:
 # jobs run on this filter and on `backend`, `frontend` and `global`.
 tests_next:
   - 'tests-next/**'
-# Umzug migration sources + v4→v5 integration harness (fixture app at examples/complex; runner at tests/migration/)
-# Fixture paths may move under tests/migration/ later; keep both globs in sync until then (see tests/migration/README.md).
+# Umzug migration sources + v4→v5 integration harness (fixture app at examples/complex; runner at tests-next/migration/)
+# Fixture paths may move under tests-next/migration/ later; keep both globs in sync until then (see tests-next/migration/README.md).
 # packages/core/database is included because the upgrade runs that code, and this job is the MariaDB leg.
 migrations:
   - 'packages/**/migrations/**'
   - 'packages/core/database/**'
-  - 'tests/migration/**'
+  - 'tests-next/migration/**'
   - 'examples/complex/docker-compose.dev.yml'
   - 'examples/complex/scripts/**'
   - 'examples/complex/config/**'

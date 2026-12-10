@@ -2,7 +2,7 @@
 
 **Canonical Strapi app for v4→v5 migration integration tests and benchmarks.** It ships rich schemas (relations, dynamic zones, i18n, draft/publish, stress cases), seed scripts, `validate-migration.ts`, and database tooling used by CI and local workflows.
 
-> **Location:** this directory stays at `examples/complex` (Yarn workspace name `complex`) for historical reasons. It is **test infrastructure**, not a casual demo like `getstarted`. Test orchestration lives in [`tests/migration/`](../../tests/migration/README.md). **Future:** we may relocate the app under `tests/migration/` (e.g. `tests/migration/fixture/`) so ownership and CI path filters are clearer; until then, treat changes here as changes to the migration-test contract.
+> **Location:** this directory stays at `examples/complex` (Yarn workspace name `complex`) for historical reasons. It is **test infrastructure**, not a casual demo like `getstarted`. Test orchestration lives in [`tests-next/migration/`](../../tests-next/migration/README.md). **Future:** we may relocate the app under `tests-next/migration/` (e.g. `tests-next/migration/fixture/`) so ownership and CI path filters are clearer; until then, treat changes here as changes to the migration-test contract.
 
 ## Content Types
 
@@ -179,31 +179,31 @@ Full flow after `yarn build` (or `--skip-build` when dist is current):
 yarn test:migrations --initial legacy --database sqlite --skip-build
 ```
 
-You must pass **`--initial <4.x semver>`** (or use **`--scenario tests/migration/scenarios/v4-to-head.json`**): v4 baseline npm version. The **last step is always workspace** (this monorepo). There is **no** final Strapi version flag.
+You must pass **`--initial <4.x semver>`** (or use **`--scenario tests-next/migration/scenarios/v4-to-head.json`**): v4 baseline npm version. The **last step is always workspace** (this monorepo). There is **no** final Strapi version flag.
 
-The orchestrator (`tests/migration/scripts/run-migration-scenario.ts`) wipes `examples/complex/.migration-v5/`, scaffolds a disposable v4 app via `scripts/setup-v4-project.ts`, seeds it, then validates on the same database against workspace Strapi. **Postgres / MySQL / MariaDB** legs start DB containers via `examples/complex/docker-compose.dev.yml`; **sqlite** uses a local file and needs no Docker. Compose project `strapi_migration_v5` by default. **Instant dry-run:** `yarn test:migrations:plan --initial legacy`.
+The orchestrator (`tests-next/migration/scripts/run-migration-scenario.ts`) wipes `examples/complex/.migration-v5/`, scaffolds a disposable v4 app via `scripts/setup-v4-project.ts`, seeds it, then validates on the same database against workspace Strapi. **Postgres / MySQL / MariaDB** legs start DB containers via `examples/complex/docker-compose.dev.yml`; **sqlite** uses a local file and needs no Docker. Compose project `strapi_migration_v5` by default. **Instant dry-run:** `yarn test:migrations:plan --initial legacy`.
 
-**CI:** [`tests/migration/README.md`](../../tests/migration/README.md) (`migration_v5` job, Node 20, latest v4 from `@strapi/strapi@legacy`).
+**CI:** [`tests-next/migration/README.md`](../../tests-next/migration/README.md) (`migration_v5` job, Node 20, latest v4 from `@strapi/strapi@legacy`).
 
 Options:
 
 - `--initial <4.x semver>` — required without `--scenario`
-- `--scenario <path>` — JSON scenario (default: `tests/migration/scenarios/v4-to-head.json`)
+- `--scenario <path>` — JSON scenario (default: `tests-next/migration/scenarios/v4-to-head.json`)
 - `--initial-node` / `--workspace-node` — optional host Node major guard (single process; aliases must match)
 - `--database sqlite` (default locally) | `postgres` | `mysql` | `mariadb`
 - `--multiplier N`, `--build`, `--skip-build`
 
-Optional env: [`tests/migration/v5/.env.example`](../../tests/migration/v5/.env.example). Strapi v4 scaffold targets **Node ≤ 20** (CI passes `--initial-node 20`). Env defaults (`DATABASE_CLIENT`, `MIGRATION_MULTIPLIER` / `SEED_MULTIPLIER`) apply when the matching CLI flag is omitted.
+Optional env: [`tests-next/migration/v5/.env.example`](../../tests-next/migration/v5/.env.example). Strapi v4 scaffold targets **Node ≤ 20** (CI passes `--initial-node 20`). Env defaults (`DATABASE_CLIENT`, `MIGRATION_MULTIPLIER` / `SEED_MULTIPLIER`) apply when the matching CLI flag is omitted.
 
 Pass flags after the script name (avoid an extra `--` before `--database` or Yarn may not forward options).
 
 Examples:
 
 - `yarn test:migrations --initial legacy --database sqlite --skip-build`
-- `yarn test:migrations --scenario tests/migration/scenarios/v4-to-head.json`
+- `yarn test:migrations --scenario tests-next/migration/scenarios/v4-to-head.json`
 - `yarn test:migrations --initial-node 20` — fail fast if Node major ≠ 20
 
-Checkpoints: [`tests/migration/CHECKPOINTS.md`](../../tests/migration/CHECKPOINTS.md).
+Checkpoints: [`tests-next/migration/CHECKPOINTS.md`](../../tests-next/migration/CHECKPOINTS.md).
 
 ## Migration performance benchmark
 
