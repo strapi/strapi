@@ -4,7 +4,7 @@ import { createStrapiInstance, superAdmin } from 'api-tests/strapi';
 import { createAuthRequest, createRequest } from 'api-tests/request';
 import { createUtils } from 'api-tests/utils';
 import { base32Decode, generateTotp } from '../../../utils/totp';
-import { resetSharedMfaState } from './utils/mfa-state';
+import { readUserState, resetSharedMfaState } from './utils/mfa-state';
 
 jest.setTimeout(300_000);
 
@@ -54,13 +54,17 @@ describe('Admin MFA passkeys', () => {
     rq({ url: '/admin/security-settings', method: 'PUT', body });
 
   const passkeyRows = (userId: number | string) =>
-    strapi.db.query('admin::mfa-passkey').findMany({ where: { userId: String(userId) } });
+    strapi.db
+      .query('admin::mfa-factor')
+      .findMany({ where: { userId: Number(userId), type: 'passkey' } });
 
   /** A stored credential, inserted directly: registering one for real needs an authenticator. */
   const seedPasskey = (userId: number | string, index: number) =>
-    strapi.db.query('admin::mfa-passkey').create({
+    strapi.db.query('admin::mfa-factor').create({
       data: {
-        userId: String(userId),
+        userId: Number(userId),
+        type: 'passkey',
+        status: 'active',
         credentialId: `seeded-credential-${userId}-${index}`,
         publicKey: 'AQIDBA',
         counter: 0,
@@ -206,7 +210,7 @@ describe('Admin MFA passkeys', () => {
     const countChallengeFailures = () =>
       strapi.db
         .query('admin::mfa-event')
-        .count({ where: { userId: String(editor.id), type: 'challenge_failed' } });
+        .count({ where: { userId: editor.id, type: 'challenge_failed' } });
 
     const before = await countChallengeFailures();
 
@@ -258,8 +262,8 @@ describe('Admin MFA passkeys', () => {
     });
 
     // The challenge really is stored against the user, and never leaves as anything else.
-    const row = await strapi.db.query('admin::user').findOne({ where: { id: editor.id } });
-    expect(row.mfaPasskeyChallenge).toBe(options.body.data.challenge);
+    const state = await readUserState(strapi, editor.id);
+    expect(state.passkeyRegistrationChallenge).toBe(options.body.data.challenge);
 
     // A structurally plausible response carrying the real challenge gets past the consume and
     // fails at verification -- one generic message, and the ceremony is spent either way.
@@ -369,6 +373,9 @@ describe('Admin MFA passkeys', () => {
     // Ownership, not just existence: the row is real, it is simply not the caller's.
     expect(foreign.statusCode).toBe(404);
     expect(await passkeyRows(superAdminId)).toHaveLength(1);
+    // A passkey is a factor: left behind, it would enrol the super admin, who has no authenticator
+    // app, and the later tests rely on it re-authenticating with the password alone
+    await strapi.db.query('admin::mfa-factor').deleteMany({ where: { id: foreignRow.id } });
 
     const deleted = await remove(String(mine.id));
     expect(deleted.statusCode).toBe(204);
@@ -476,8 +483,17 @@ describe('Admin MFA passkeys', () => {
   });
 
   test('the settings round-trip: turning passkeys off needs credentials and deletes every row', async () => {
+    // Another account's passkey too, not the super admin's: a passkey is a factor, and would make
+    // the acting super admin enrolled and ask it for a code it cannot give
+    const bystander = await utils.createUser({
+      email: 'mfa-passkeys-bystander@strapi.io',
+      firstname: 'By',
+      lastname: 'Stander',
+      password: 'Password123',
+      roles: [editorRole.id],
+    });
     await seedPasskey(editor.id, 600);
-    await seedPasskey(superAdminId, 601);
+    await seedPasskey(bystander.id, 601);
 
     const noCredentials = await putSettings({ passkeys: { enabled: false } });
     expect(noCredentials.statusCode).toBe(400);
@@ -492,7 +508,8 @@ describe('Admin MFA passkeys', () => {
     expect(off.statusCode).toBe(200);
     expect(off.body.data.passkeys).toEqual({ enabled: false });
     expect(await passkeyRows(editor.id)).toHaveLength(0);
-    expect(await passkeyRows(superAdminId)).toHaveLength(0);
+    expect(await passkeyRows(bystander.id)).toHaveLength(0);
+    await utils.deleteUsersById([bystander.id]);
 
     // While off: the list reads empty, the administrator count reads zero, and the challenge
     // stops advertising the passkey path.
@@ -573,8 +590,8 @@ describe('Admin MFA passkeys', () => {
 
     expect(res.statusCode).toBe(204);
     expect(await passkeyRows(editor.id)).toHaveLength(0);
-    const row = await strapi.db.query('admin::user').findOne({ where: { id: editor.id } });
-    expect(row.mfaPasskeyChallenge).toBeNull();
-    expect(row.mfaPasskeyChallengeExpiresAt).toBeNull();
+    const state = await readUserState(strapi, editor.id);
+    expect(state?.passkeyRegistrationChallenge ?? null).toBeNull();
+    expect(state?.passkeyRegistrationChallengeExpiresAt ?? null).toBeNull();
   });
 });

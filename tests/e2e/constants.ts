@@ -35,11 +35,14 @@ export const ALLOWED_CONTENT_TYPES = [
   'admin::permission',
   'admin::api-token',
   'admin::transfer-token',
+  // Two-factor internal models, registered only with the unstableAdminMfa future flag on
+  'admin::mfa-factor',
+  'admin::mfa-user-state',
+  'admin::mfa-role-requirement',
   'admin::mfa-challenge',
   'admin::mfa-recovery-code',
   'admin::mfa-event',
   'admin::mfa-trusted-device',
-  'admin::mfa-passkey',
   ...APP_TEMPLATE_CONTENT_TYPES,
   'plugin::content-manager.history-version',
   /**

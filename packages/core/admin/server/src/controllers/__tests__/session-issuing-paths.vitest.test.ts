@@ -272,11 +272,6 @@ describe('session issuing paths', () => {
       id: 9,
       email: 'reset-mfa@example.com',
       isActive: true,
-      // Carried on the fixture so `sanitizeUser` has something to strip: this test asserts on
-      // the exact emitted payload.
-      mfaSecret: 'encrypted-secret-ciphertext',
-      mfaEnabledAt: '2026-01-01T00:00:00.000Z',
-      mfaLastUsedStep: 3,
     };
 
     // The auth service staged the password: an enrolled account's reset commits only at
@@ -321,13 +316,6 @@ describe('session issuing paths', () => {
       user: { id: user.id, email: user.email, isActive: user.isActive },
       provider: 'local',
     });
-
-    const [, mfaRequiredPayload] = emit.mock.calls.find(
-      ([eventName]) => eventName === 'admin.auth.mfa_required'
-    )!;
-    expect(mfaRequiredPayload.user).not.toHaveProperty('mfaSecret');
-    expect(mfaRequiredPayload.user).not.toHaveProperty('mfaEnabledAt');
-    expect(mfaRequiredPayload.user).not.toHaveProperty('mfaLastUsedStep');
 
     expect(emit).not.toHaveBeenCalledWith('admin.auth.success', expect.anything());
   });

@@ -285,27 +285,41 @@ describe('security-settings: service', () => {
       return result;
     });
 
+    // `mfaRequired` on a role and `mfaGraceUntil`/`mfaLockedAt` on a user are this fixture's
+    // own bookkeeping: the service reads and writes them through `admin::mfa-role-requirement`
+    // and `admin::mfa-user-state`, whose doubles below project these arrays.
     const roleQuery = {
       findMany: vi.fn(async ({ where }: any) => {
-        if (where?.mfaRequired === true)
-          return roles.filter((r) => r.mfaRequired === true).map((r) => ({ id: r.id }));
         if (where?.id?.$in)
           return roles
             .filter((r) => where.id.$in.map(String).includes(String(r.id)))
             .map((r) => ({ id: r.id }));
-        return roles.map((r) => ({ ...r }));
+        return roles.map((r) => ({ id: r.id }));
       }),
-      updateMany: vi.fn(async ({ where, data }: any) => {
+    };
+    // One row per required role
+    const requirementQuery = {
+      findMany: vi.fn(async () =>
+        roles.filter((r) => r.mfaRequired === true).map((r) => ({ roleId: r.id }))
+      ),
+      deleteMany: vi.fn(async ({ where }: any) => {
         let count = 0;
         for (const role of roles) {
-          const inList = (list: unknown[]) => list.map(String).includes(String(role.id));
-          if (where?.id?.$in && !inList(where.id.$in)) continue;
-          if (where?.id?.$notIn && inList(where.id.$notIn)) continue;
-          if (where?.mfaRequired !== undefined && role.mfaRequired !== where.mfaRequired) continue;
-          Object.assign(role, data);
+          if (role.mfaRequired !== true) continue;
+          if (where?.roleId?.$notIn?.map(String).includes(String(role.id))) continue;
+          role.mfaRequired = false;
           count += 1;
         }
         return { count };
+      }),
+      createMany: vi.fn(async ({ data }: any) => {
+        for (const { roleId } of data) {
+          const role = roles.find((r) => String(r.id) === String(roleId));
+          if (!role) throw new Error(`foreign key: no role ${roleId}`);
+          if (role.mfaRequired === true) throw new Error(`unique: role ${roleId}`);
+          role.mfaRequired = true;
+        }
+        return { count: data.length };
       }),
     };
     const userQuery = {
@@ -315,17 +329,28 @@ describe('security-settings: service', () => {
       }),
       findMany: vi.fn(async ({ where }: any) =>
         users
-          .filter((user) => !(where.mfaLockedAt === null && user.mfaLockedAt !== null))
-          .filter((user) => !(where.mfaGraceUntil?.$notNull && user.mfaGraceUntil === null))
+          .filter((user) => where.id.$in.map(String).includes(String(user.id)))
           .map((user) => ({ id: user.id, roles: user.roles.map((role) => ({ ...role })) }))
+      ),
+    };
+    // One row per user with any enforcement stamp
+    const matchesState = (user: (typeof users)[number], where: any) => {
+      if (where.userId?.$in && !where.userId.$in.map(String).includes(String(user.id)))
+        return false;
+      if (where.lockedAt === null && user.mfaLockedAt !== null) return false;
+      if (where.graceUntil?.$notNull && user.mfaGraceUntil === null) return false;
+      return true;
+    };
+    const stateQuery = {
+      findMany: vi.fn(async ({ where }: any) =>
+        users.filter((user) => matchesState(user, where)).map((user) => ({ userId: user.id }))
       ),
       updateMany: vi.fn(async ({ where, data }: any) => {
         let count = 0;
         for (const user of users) {
-          if (where.id?.$in && !where.id.$in.map(String).includes(String(user.id))) continue;
-          if (where.mfaLockedAt === null && user.mfaLockedAt !== null) continue;
-          if (where.mfaGraceUntil?.$notNull && user.mfaGraceUntil === null) continue;
-          Object.assign(user, data);
+          if (!matchesState(user, where)) continue;
+          if ('graceUntil' in data) user.mfaGraceUntil = data.graceUntil;
+          if ('lockedAt' in data) user.mfaLockedAt = data.lockedAt;
           count += 1;
         }
         return { count };
@@ -363,6 +388,8 @@ describe('security-settings: service', () => {
         query: vi.fn((uid: string) => {
           if (uid === 'admin::role') return roleQuery;
           if (uid === 'admin::user') return userQuery;
+          if (uid === 'admin::mfa-role-requirement') return requirementQuery;
+          if (uid === 'admin::mfa-user-state') return stateQuery;
           throw new Error(`unexpected uid ${uid}`);
         }),
       },
@@ -379,6 +406,7 @@ describe('security-settings: service', () => {
         }
         throw new Error(`unexpected service ${uid}`);
       }),
+      features: { future: { isEnabled: vi.fn(() => true) } },
     } as unknown as Core.Strapi;
 
     const service = createSecuritySettingsService({ strapi });
@@ -387,6 +415,7 @@ describe('security-settings: service', () => {
       roles,
       users,
       roleQuery,
+      requirementQuery,
       storeSet,
       emit,
       assertPasswordAndFactor,
@@ -853,7 +882,7 @@ describe('security-settings: service', () => {
   });
 
   test('a body with only trustedDevices leaves mfa and the role flags untouched', async () => {
-    const { service, roles, roleQuery, storeSet } = setup({
+    const { service, roles, requirementQuery, storeSet } = setup({
       stored: { mfa: { mode: 'required', graceDays: 3 } },
       enrolled: true,
     });
@@ -870,7 +899,8 @@ describe('security-settings: service', () => {
     expect(roles.find((r) => r.id === 3)!.mfaRequired).toBe(false);
     // The role flags being unchanged above is consistent with either "left alone" or "rewritten
     // to the same values" -- this is the assertion that actually distinguishes them.
-    expect(roleQuery.updateMany).not.toHaveBeenCalled();
+    expect(requirementQuery.deleteMany).not.toHaveBeenCalled();
+    expect(requirementQuery.createMany).not.toHaveBeenCalled();
     expect(storeSet).toHaveBeenCalledWith({
       key: SECURITY_SETTINGS_KEY,
       value: {
@@ -1078,7 +1108,7 @@ describe('security-settings: service', () => {
   });
 
   test('a body with only passkeys leaves mfa, the role flags and trustedDevices untouched', async () => {
-    const { service, roles, roleQuery, storeSet } = setup({
+    const { service, roles, requirementQuery, storeSet } = setup({
       stored: {
         mfa: { mode: 'required', graceDays: 3 },
         trustedDevices: { enabled: false, days: 14 },
@@ -1094,7 +1124,8 @@ describe('security-settings: service', () => {
 
     expect(roles.find((r) => r.id === 2)!.mfaRequired).toBe(true);
     // Distinguishes "left alone" from "rewritten to the same values".
-    expect(roleQuery.updateMany).not.toHaveBeenCalled();
+    expect(requirementQuery.deleteMany).not.toHaveBeenCalled();
+    expect(requirementQuery.createMany).not.toHaveBeenCalled();
     expect(storeSet).toHaveBeenCalledWith({
       key: SECURITY_SETTINGS_KEY,
       value: {

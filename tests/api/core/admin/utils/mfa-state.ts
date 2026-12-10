@@ -15,7 +15,7 @@ export const resetSharedMfaState = async (
     },
   });
 
-  await strapi.db.query('admin::role').updateMany({ where: {}, data: { mfaRequired: false } });
+  await strapi.db.query('admin::mfa-role-requirement').deleteMany({ where: {} });
 
   for (const userId of options.userIds ?? []) {
     // eslint-disable-next-line no-await-in-loop
@@ -23,5 +23,29 @@ export const resetSharedMfaState = async (
   }
 
   await strapi.db.query('admin::mfa-trusted-device').deleteMany({ where: {} });
-  await strapi.db.query('admin::mfa-passkey').deleteMany({ where: {} });
+  await strapi.db.query('admin::mfa-factor').deleteMany({ where: { type: 'passkey' } });
 };
+
+/** The user's `admin::mfa-user-state` row (enforcement stamps, pending passkey ceremony), if any. */
+export const readUserState = (strapi: any, userId: number | string): Promise<any> =>
+  strapi.db.query('admin::mfa-user-state').findOne({ where: { userId: Number(userId) } });
+
+/** Writes fields of the user's `admin::mfa-user-state` row, creating it if needed. */
+export const writeUserState = async (
+  strapi: any,
+  userId: number | string,
+  data: Record<string, unknown>
+): Promise<void> => {
+  const query = strapi.db.query('admin::mfa-user-state');
+  if (await readUserState(strapi, userId)) {
+    await query.update({ where: { userId: Number(userId) }, data });
+    return;
+  }
+  await query.create({ data: { userId: Number(userId), ...data } });
+};
+
+/** The user's active TOTP factor, if any. */
+export const readTotpFactor = (strapi: any, userId: number | string): Promise<any> =>
+  strapi.db
+    .query('admin::mfa-factor')
+    .findOne({ where: { userId: Number(userId), type: 'totp', status: 'active' } });

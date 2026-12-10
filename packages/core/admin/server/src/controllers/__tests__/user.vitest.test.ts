@@ -1,4 +1,4 @@
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
 import { errors } from '@strapi/utils';
 // @ts-expect-error - types are not generated for this file
 // eslint-disable-next-line import/no-relative-packages
@@ -159,22 +159,20 @@ describe('User Controller', () => {
     });
 
     test('appends the MFA state for a caller who may update users', async () => {
-      const user = {
-        id: 1,
-        email: 'a@b.c',
-        mfaEnabledAt: null,
-        mfaGraceUntil: '2026-09-11T10:00:00.000Z',
-        mfaLockedAt: null,
-        mfaSecret: 'enc:x',
-        mfaPendingSecret: 'enc:y',
-      };
+      const user = { id: 1, email: 'a@b.c' };
+      const graceUntil = new Date('2026-09-11T10:00:00.000Z');
       const findOne = vi.fn(() => Promise.resolve(user));
       const sanitizeUser = vi.fn(() => ({ id: 1, email: 'a@b.c' }));
+      const summariseUsers = vi.fn(async () => [{ enabledAt: null, graceUntil, lockedAt: null }]);
       global.strapi = {
         admin: {
           services: {
             user: { findOne, sanitizeUser },
-            mfa: { isEnabled: () => true, requiredForUsers: vi.fn(async () => [true]) },
+            mfa: {
+              isEnabled: () => true,
+              requiredForUsers: vi.fn(async () => [true]),
+              summariseUsers,
+            },
           },
         },
       } as any;
@@ -186,13 +184,14 @@ describe('User Controller', () => {
       await userController.findOne(ctx);
 
       expect(findOne).toHaveBeenCalledWith(1);
+      expect(summariseUsers).toHaveBeenCalledWith([1]);
       expect(ctx.state.userAbility.can).toHaveBeenCalledWith('admin::users.update');
       expect(ctx.body).toEqual({
         data: {
           id: 1,
           email: 'a@b.c',
           mfaEnabledAt: null,
-          mfaGraceUntil: '2026-09-11T10:00:00.000Z',
+          mfaGraceUntil: graceUntil,
           mfaLockedAt: null,
           mfaRequired: true,
         },
@@ -200,20 +199,22 @@ describe('User Controller', () => {
     });
 
     test('appends only the lock for a read-only caller', async () => {
-      const user = {
-        id: 1,
-        email: 'a@b.c',
-        mfaEnabledAt: null,
-        mfaGraceUntil: '2026-09-11T10:00:00.000Z',
-        mfaLockedAt: '2026-09-12T10:00:00.000Z',
-      };
+      const user = { id: 1, email: 'a@b.c' };
+      const lockedAt = new Date('2026-09-12T10:00:00.000Z');
       const findOne = vi.fn(() => Promise.resolve(user));
       const sanitizeUser = vi.fn(() => ({ id: 1, email: 'a@b.c' }));
+      const requiredForUsers = vi.fn();
       global.strapi = {
         admin: {
           services: {
             user: { findOne, sanitizeUser },
-            mfa: { isEnabled: () => true },
+            mfa: {
+              isEnabled: () => true,
+              requiredForUsers,
+              summariseUsers: vi.fn(async () => [
+                { enabledAt: null, graceUntil: new Date('2026-09-11T10:00:00.000Z'), lockedAt },
+              ]),
+            },
           },
         },
       } as any;
@@ -226,26 +227,20 @@ describe('User Controller', () => {
 
       expect(findOne).toHaveBeenCalledWith(1);
       // The lock is a login state shown in the user status; the two-factor state stays hidden.
-      expect(ctx.body).toEqual({
-        data: { id: 1, email: 'a@b.c', mfaLockedAt: '2026-09-12T10:00:00.000Z' },
-      });
+      expect(ctx.body).toEqual({ data: { id: 1, email: 'a@b.c', mfaLockedAt: lockedAt } });
+      expect(requiredForUsers).not.toHaveBeenCalled();
     });
 
-    test('flag off: appends nothing even for a caller who may update users', async () => {
-      const user = {
-        id: 1,
-        email: 'a@b.c',
-        mfaEnabledAt: null,
-        mfaGraceUntil: '2026-09-11T10:00:00.000Z',
-        mfaLockedAt: null,
-      };
+    test('flag off: appends nothing, and reads no two-factor state, even for a caller who may update users', async () => {
+      const user = { id: 1, email: 'a@b.c' };
       const findOne = vi.fn(() => Promise.resolve(user));
       const sanitizeUser = vi.fn(() => ({ id: 1, email: 'a@b.c' }));
+      const summariseUsers = vi.fn();
       global.strapi = {
         admin: {
           services: {
             user: { findOne, sanitizeUser },
-            mfa: { isEnabled: () => false },
+            mfa: { isEnabled: () => false, summariseUsers },
           },
         },
       } as any;
@@ -257,6 +252,7 @@ describe('User Controller', () => {
       await userController.findOne(ctx);
 
       expect(ctx.body).toEqual({ data: { id: 1, email: 'a@b.c' } });
+      expect(summariseUsers).not.toHaveBeenCalled();
     });
   });
 
@@ -371,24 +367,20 @@ describe('User Controller', () => {
    * administrator watching grace periods run out sees every account on one page.
    */
   describe('Find users: two-factor state', () => {
+    afterEach(() => {
+      vi.clearAllMocks();
+    });
+
     const rows = [
-      {
-        id: 1,
-        email: 'a@b.c',
-        mfaEnabledAt: '2026-09-01T10:00:00.000Z',
-        mfaGraceUntil: null,
-        mfaLockedAt: null,
-        mfaSecret: 'enc:x',
-      },
-      {
-        id: 2,
-        email: 'd@e.f',
-        mfaEnabledAt: null,
-        mfaGraceUntil: '2026-09-11T10:00:00.000Z',
-        mfaLockedAt: null,
-        mfaPendingSecret: 'enc:y',
-      },
+      { id: 1, email: 'a@b.c' },
+      { id: 2, email: 'd@e.f' },
     ];
+    const enabledAt = new Date('2026-09-01T10:00:00.000Z');
+    const graceUntil = new Date('2026-09-11T10:00:00.000Z');
+    const summariseUsers = vi.fn(async () => [
+      { enabledAt, graceUntil: null, lockedAt: null },
+      { enabledAt: null, graceUntil, lockedAt: null },
+    ]);
 
     const run = async ({ enabled, canUpdate }: { enabled: boolean; canUpdate: boolean }) => {
       const pagination = { page: 1, pageSize: 10, pageCount: 1, total: 2 };
@@ -405,7 +397,11 @@ describe('User Controller', () => {
               findPage: vi.fn(() => ({ results: rows, pagination })),
               sanitizeUser: vi.fn(({ id, email }) => ({ id, email })),
             },
-            mfa: { isEnabled: () => enabled, requiredForUsers: vi.fn(async () => [false, true]) },
+            mfa: {
+              isEnabled: () => enabled,
+              requiredForUsers: vi.fn(async () => [false, true]),
+              summariseUsers,
+            },
             permission: {
               createPermissionsManager: vi.fn(() => ({
                 ability: state.userAbility,
@@ -426,7 +422,7 @@ describe('User Controller', () => {
         {
           id: 1,
           email: 'a@b.c',
-          mfaEnabledAt: '2026-09-01T10:00:00.000Z',
+          mfaEnabledAt: enabledAt,
           mfaGraceUntil: null,
           mfaLockedAt: null,
           mfaRequired: false,
@@ -435,11 +431,14 @@ describe('User Controller', () => {
           id: 2,
           email: 'd@e.f',
           mfaEnabledAt: null,
-          mfaGraceUntil: '2026-09-11T10:00:00.000Z',
+          mfaGraceUntil: graceUntil,
           mfaLockedAt: null,
           mfaRequired: true,
         },
       ]);
+      // One call for the whole page
+      expect(summariseUsers).toHaveBeenCalledTimes(1);
+      expect(summariseUsers).toHaveBeenCalledWith([1, 2]);
     });
 
     test('appends only the lock for a read-only caller', async () => {
@@ -454,6 +453,7 @@ describe('User Controller', () => {
         { id: 1, email: 'a@b.c' },
         { id: 2, email: 'd@e.f' },
       ]);
+      expect(summariseUsers).not.toHaveBeenCalled();
     });
   });
 

@@ -13,16 +13,14 @@ const setStrapi = (value: object) => {
 const DEFAULT_USER = {
   id: 7,
   roles: [],
-  mfaEnabledAt: null,
-  mfaSecret: null,
-  mfaLastUsedStep: null,
 };
 
+/** What `summariseUser` reports for an account with no two-factor state. */
+const NO_SUMMARY = () => Promise.resolve({ enabledAt: null, graceUntil: null, lockedAt: null });
+
 /**
- * Mirrors `buildCtx` in `authentication.vitest.test.ts` / `session-issuing-paths.vitest.test.ts`: a real
- * `admin::user` row (carrying the private MFA columns, see `strategies/admin.ts`) is placed on
- * `ctx.state.user` the way the admin auth strategy actually does it, so `me`'s read of
- * `ctx.state.user.mfaEnabledAt` is exercised against a non-vacuous fixture.
+ * Mirrors `buildCtx` in `authentication.vitest.test.ts` / `session-issuing-paths.vitest.test.ts`: a
+ * real `admin::user` row is placed on `ctx.state.user` the way the admin auth strategy does it.
  */
 const buildCtx = (
   body: Record<string, unknown> = {},
@@ -96,6 +94,7 @@ describe('mfa controller', () => {
   // `policies/__tests__/isMfaEnabled.vitest.test.ts`.
 
   test('GET /mfa/me never returns the secret', async () => {
+    const enabledAt = '2026-01-01T00:00:00.000Z';
     const isEnrolled = vi.fn(() => Promise.resolve(true));
     const countUnusedRecoveryCodes = vi.fn(() => Promise.resolve(3));
     const areCodesAcknowledged = vi.fn(() => Promise.resolve(true));
@@ -110,6 +109,9 @@ describe('mfa controller', () => {
             countUnusedRecoveryCodes,
             areCodesAcknowledged,
             isMfaRequiredFor,
+            summariseUser: vi.fn(() =>
+              Promise.resolve({ enabledAt: new Date(enabledAt), graceUntil: null, lockedAt: null })
+            ),
             trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
             passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
             passkeysConfigured: vi.fn(() => true),
@@ -118,11 +120,8 @@ describe('mfa controller', () => {
       },
     });
 
-    const enabledAt = '2026-01-01T00:00:00.000Z';
-    const { ctx } = buildCtx(
-      {},
-      { mfaEnabledAt: enabledAt, mfaSecret: 'enc:top-secret-ciphertext', mfaLastUsedStep: 5 }
-    );
+    // A row carrying a field the response must never echo, whatever it is called
+    const { ctx } = buildCtx({}, { secret: 'enc:top-secret-ciphertext' });
 
     await mfaController.me(ctx);
 
@@ -147,6 +146,7 @@ describe('mfa controller', () => {
 
   describe('me (enforcement fields)', () => {
     test('reports required and the grace deadline for a required, unenrolled user', async () => {
+      const graceUntil = new Date('2026-09-11T10:00:00.000Z');
       const isMfaRequiredFor = vi.fn(() => Promise.resolve(true));
       setStrapi({
         admin: {
@@ -155,6 +155,9 @@ describe('mfa controller', () => {
               isEnabled: () => true,
               isEnrolled: vi.fn(() => Promise.resolve(false)),
               isMfaRequiredFor,
+              summariseUser: vi.fn(() =>
+                Promise.resolve({ enabledAt: null, graceUntil, lockedAt: null })
+              ),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
               passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
               passkeysConfigured: vi.fn(() => true),
@@ -162,8 +165,7 @@ describe('mfa controller', () => {
           },
         },
       });
-      const graceUntil = new Date('2026-09-11T10:00:00.000Z');
-      const { ctx } = buildCtx({}, { mfaGraceUntil: graceUntil });
+      const { ctx } = buildCtx();
 
       await mfaController.me(ctx);
 
@@ -191,6 +193,7 @@ describe('mfa controller', () => {
               isEnabled: () => true,
               isEnrolled: vi.fn(() => Promise.resolve(false)),
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+              summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
               passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
               passkeysConfigured: vi.fn(() => true),
@@ -213,6 +216,7 @@ describe('mfa controller', () => {
               isEnabled: () => true,
               isEnrolled: vi.fn(() => Promise.resolve(false)),
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+              summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: false, days: 30 })),
               passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
               passkeysConfigured: vi.fn(() => true),
@@ -235,6 +239,7 @@ describe('mfa controller', () => {
               isEnabled: () => true,
               isEnrolled: vi.fn(() => Promise.resolve(false)),
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+              summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
               passkeySettings: vi.fn(() => Promise.resolve({ enabled: false })),
             },
@@ -260,6 +265,7 @@ describe('mfa controller', () => {
               isEnabled: () => true,
               isEnrolled: vi.fn(() => Promise.resolve(false)),
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+              summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
               passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
               passkeysConfigured,
@@ -287,6 +293,7 @@ describe('mfa controller', () => {
               isEnabled: () => true,
               isEnrolled: vi.fn(() => Promise.resolve(false)),
               isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+              summariseUser: vi.fn(NO_SUMMARY),
               trustedDeviceSettings: vi.fn(() => Promise.resolve({ enabled: true, days: 30 })),
               passkeySettings: vi.fn(() => Promise.resolve({ enabled: true })),
               passkeysConfigured: vi.fn(() => true),
@@ -1183,7 +1190,7 @@ describe('mfa controller', () => {
   describe('passkeys', () => {
     const buildStrapiWithPasskeys = (overrides: Record<string, unknown> = {}) => {
       const passkeySettings = vi.fn(() => Promise.resolve({ enabled: true }));
-      const isEnrolled = vi.fn(() => Promise.resolve(true));
+      const hasActiveTotp = vi.fn(() => Promise.resolve(true));
       const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
       const passkeyRegistrationOptions = vi.fn(() =>
         Promise.resolve({
@@ -1207,7 +1214,7 @@ describe('mfa controller', () => {
       const mfa = {
         isEnabled: () => true,
         passkeySettings,
-        isEnrolled,
+        hasActiveTotp,
         assertPasswordAndFactor,
         passkeyRegistrationOptions,
         registerPasskey,
@@ -1229,7 +1236,7 @@ describe('mfa controller', () => {
       // key must see the same function the controller reached through `getService('mfa')`.
       return {
         passkeySettings: mfa.passkeySettings,
-        isEnrolled: mfa.isEnrolled,
+        hasActiveTotp: mfa.hasActiveTotp,
         assertPasswordAndFactor: mfa.assertPasswordAndFactor,
         passkeyRegistrationOptions: mfa.passkeyRegistrationOptions,
         registerPasskey: mfa.registerPasskey,
@@ -1259,9 +1266,9 @@ describe('mfa controller', () => {
       expect(doubles.passkeyRegistrationOptions).not.toHaveBeenCalled();
     });
 
-    test("options refuses an unenrolled caller: a passkey is never a user's only factor", async () => {
+    test("options refuses a caller with no authenticator app: a passkey is never a user's only factor", async () => {
       const doubles = buildStrapiWithPasskeys({
-        isEnrolled: vi.fn(() => Promise.resolve(false)),
+        hasActiveTotp: vi.fn(() => Promise.resolve(false)),
       });
       const { ctx } = buildCtx({ password: 'pw', code: '123456' });
 

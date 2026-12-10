@@ -1,6 +1,6 @@
 import type { errors } from '@strapi/utils';
 
-/** `requiredRoles` lives on `admin::role.mfaRequired`, not in the stored document, but is read
+/** `requiredRoles` lives in `admin::mfa-role-requirement`, not in the stored document, but is read
  * and written through the same endpoint. */
 export type MfaEnforcementMode = 'off' | 'optional' | 'required';
 

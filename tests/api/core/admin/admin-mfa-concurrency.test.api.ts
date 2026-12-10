@@ -5,7 +5,7 @@ import { createAuthRequest, createRequest } from 'api-tests/request';
 import { createUtils } from 'api-tests/utils';
 import { base32Decode, generateTotp } from '../../../utils/totp';
 
-import { resetSharedMfaState } from './utils/mfa-state';
+import { readUserState, resetSharedMfaState } from './utils/mfa-state';
 
 jest.setTimeout(180_000);
 
@@ -169,10 +169,8 @@ describe('Admin MFA: single use under concurrent requests', () => {
       expect(stamps[0]).toEqual(expect.any(String));
       expect(stamps[1]).toBe(stamps[0]);
 
-      const row = await strapi.db
-        .query('admin::user')
-        .findOne({ where: { id: other.id }, select: ['mfaGraceUntil'] });
-      expect(new Date(row.mfaGraceUntil).toISOString()).toBe(stamps[0]);
+      const state = await readUserState(strapi, other.id);
+      expect(new Date(state.graceUntil).toISOString()).toBe(stamps[0]);
     } finally {
       await resetSharedMfaState(strapi, { userIds: [superAdminId] });
       await utils.deleteUsersById([other.id]);

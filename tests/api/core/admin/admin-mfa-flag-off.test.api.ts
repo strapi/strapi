@@ -44,13 +44,6 @@ describe('Admin MFA with the feature off', () => {
       password,
       roles: [role.id],
     });
-
-    // Enrolled while the feature was on, then the feature was switched off: the case that must
-    // degrade to password-only rather than lock anyone out.
-    await strapi.db.query('admin::user').update({
-      where: { id: enrolled.id },
-      data: { mfaEnabledAt: new Date(), mfaSecret: 'enc:not-read-while-off' },
-    });
   });
 
   afterAll(async () => {
@@ -69,7 +62,7 @@ describe('Admin MFA with the feature off', () => {
     expect(strapi.features.future.isEnabled('unstableAdminMfa')).toBe(false);
   });
 
-  test('an enrolled account signs in with its password alone, and gets a session', async () => {
+  test('an account signs in with its password alone, and gets a session', async () => {
     const res = await createRequest({ strapi }).post('/admin/login', {
       body: { email: enrolled.email, password },
     });

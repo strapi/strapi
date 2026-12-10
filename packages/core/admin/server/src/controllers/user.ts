@@ -24,6 +24,7 @@ import {
   type AdminUserMfaState,
 } from '../../../shared/contracts/user';
 import { AdminUser } from '../../../shared/contracts/shared';
+import type { MfaUserSummary } from '../services/mfa';
 
 const { ApplicationError } = errors;
 
@@ -43,25 +44,44 @@ const mfaStateScope = (ctx: Context): MfaStateScope => {
   return ctx.state.userAbility?.can('admin::users.update') ? 'full' : 'lock';
 };
 
+/**
+ * The state `withMfaState` shows, for a page of users: two queries for the page, and none at all
+ * when the scope shows nothing (with the flag off the models do not exist).
+ */
+const loadMfaState = async (
+  users: AdminUser[],
+  scope: MfaStateScope
+): Promise<{ summaries: MfaUserSummary[]; required: boolean[] }> => {
+  if (scope === 'none') {
+    return { summaries: [], required: [] };
+  }
+  const mfa = getService('mfa');
+  const [summaries, required] = await Promise.all([
+    mfa.summariseUsers(users.map((user) => user.id)),
+    scope === 'full' ? mfa.requiredForUsers(users) : Promise.resolve([]),
+  ]);
+  return { summaries, required };
+};
+
 /** Appended after sanitising, like `registrationToken` in `create`; never the secrets. */
 const withMfaState = <T extends object>(
   sanitized: T,
-  user: AdminUser,
+  summary: MfaUserSummary | undefined,
   scope: MfaStateScope,
   required = false
 ): T & AdminUserMfaState => {
   if (scope === 'full') {
     return {
       ...sanitized,
-      mfaEnabledAt: user.mfaEnabledAt ?? null,
-      mfaGraceUntil: user.mfaGraceUntil ?? null,
-      mfaLockedAt: user.mfaLockedAt ?? null,
+      mfaEnabledAt: summary?.enabledAt ?? null,
+      mfaGraceUntil: summary?.graceUntil ?? null,
+      mfaLockedAt: summary?.lockedAt ?? null,
       mfaRequired: required,
     };
   }
 
   if (scope === 'lock') {
-    return { ...sanitized, mfaLockedAt: user.mfaLockedAt ?? null };
+    return { ...sanitized, mfaLockedAt: summary?.lockedAt ?? null };
   }
 
   return sanitized;
@@ -127,13 +147,12 @@ export default {
     const { results, pagination } = await userService.findPage(sanitizedQuery);
 
     const mfaScope = mfaStateScope(ctx);
-    const required: boolean[] =
-      mfaScope === 'full' ? await getService('mfa').requiredForUsers(results) : [];
+    const { summaries, required } = await loadMfaState(results, mfaScope);
 
     ctx.body = {
       data: {
         results: results.map((user: AdminUser, index: number) =>
-          withMfaState(userService.sanitizeUser(user), user, mfaScope, required[index])
+          withMfaState(userService.sanitizeUser(user), summaries[index], mfaScope, required[index])
         ),
         pagination,
       },
@@ -151,14 +170,11 @@ export default {
 
     const sanitized = getService('user').sanitizeUser(user as AdminUser);
     const mfaScope = mfaStateScope(ctx);
-    const [required] =
-      mfaScope === 'full' ? await getService('mfa').requiredForUsers([user]) : [false];
-    const data: FindOne.Response['data'] = withMfaState(
-      sanitized,
-      user as AdminUser,
-      mfaScope,
-      required
-    );
+    const {
+      summaries: [summary],
+      required: [required],
+    } = await loadMfaState([user as AdminUser], mfaScope);
+    const data: FindOne.Response['data'] = withMfaState(sanitized, summary, mfaScope, required);
 
     ctx.body = { data } satisfies FindOne.Response;
   },

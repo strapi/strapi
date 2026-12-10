@@ -7,7 +7,7 @@ import { MFA_ERROR_CODES } from '../../../../shared/utils/mfa-error-codes';
 import createMfaService, { MAX_EVENTS_PER_USER, RECENT_EVENTS_LIMIT } from '../mfa';
 import { base32Decode, base32Encode, generateTotp, generateTotpSecret } from '../../utils/totp';
 import { hashTrustToken, MAX_TRUSTED_DEVICES_PER_USER } from '../mfa-trusted-devices';
-import { PASSKEY_UID, PASSKEY_CAP_MESSAGE, MAX_PASSKEYS_PER_USER } from '../mfa-passkeys';
+import { PASSKEY_CAP_MESSAGE, MAX_PASSKEYS_PER_USER } from '../mfa-passkeys';
 import { MFA_DEFAULTS } from '../../config/mfa';
 import { resetSecuritySettingsWarnings } from '../security-settings';
 
@@ -31,11 +31,12 @@ const CHALLENGE_UID = 'admin::mfa-challenge';
 const CHALLENGE_ATTEMPTS_COLUMN = 'attempts';
 const EVENT_UID = 'admin::mfa-event';
 const TRUSTED_UID = 'admin::mfa-trusted-device';
-// `PASSKEY_UID` is imported from `../mfa-passkeys` rather than re-declared here as its own
-// literal, which let the two silently drift.
+const FACTOR_UID = 'admin::mfa-factor';
+const USER_STATE_UID = 'admin::mfa-user-state';
+const ROLE_REQUIREMENT_UID = 'admin::mfa-role-requirement';
 // The physical table name asserted against below, in the unique-constraint-translation test: the
 // dialect error names it, and the generic message the caller actually sees must not.
-const PASSKEY_TABLE = 'strapi_admin_mfa_passkeys';
+const PASSKEY_TABLE = 'strapi_admin_mfa_factors';
 
 type UserRow = Record<string, unknown>;
 
@@ -136,7 +137,7 @@ const asComparable = (value: unknown): number => {
  * (logical combinators over nested `where` fragments), plain equality, and a bare `null`/
  * `undefined` condition (shorthand for "column is null"). Inside a per-field condition object it
  * understands `$in`/`$notIn` (membership, both sides compared with `String()`), `$ne`
- * (inequality), `$notNull`/`$null` (presence -- `admin::role`'s `mfaRequired` scan and enforcement's
+ * (inequality), `$notNull`/`$null` (presence -- the enforcement stamps' scans and enforcement's
  * enforcement queries), and the four ordering operators `$gt`/`$gte`/`$lt`/`$lte` (the challenge
  * and event queries, plus `lockAccount`'s `mfaGraceUntil` check) -- which fail closed (`false`,
  * never a thrown comparison) against a null/undefined column, mirroring how SQL treats a `NULL`
@@ -316,22 +317,201 @@ interface FixtureOptions {
  *  - every conditional write (`updateMany`, `deleteMany`, the attempts increment) evaluates its
  *    `where` against live rows at the moment the statement runs, and reports a true count.
  */
+/**
+ * The two-factor columns the suites read and write on a user row. They are not columns: the
+ * service stores them in `admin::mfa-factor` (the TOTP factor) and `admin::mfa-user-state`, and
+ * the fixture's user rows expose them as accessors onto those two stores, so a test can still say
+ * `users.get('1')!.mfaSecret = ...` and read back what the service wrote to the tables.
+ *
+ *  - `mfaSecret`, `mfaEnabledAt`, `mfaLastUsedStep`: the active TOTP factor. Setting a secret
+ *    creates it (its `activatedAt` is a staged `mfaEnabledAt`, or now); setting either to null
+ *    deletes it. `mfaLastUsedStep` reads the pending factor's watermark while there is no active
+ *    one, as the single column did.
+ *  - `mfaPendingSecret`: the pending TOTP factor.
+ *  - `mfaGraceUntil`, `mfaLockedAt`, `mfaPasskeyChallenge`, `mfaPasskeyChallengeExpiresAt`: the
+ *    user state row, created on the first non-null write.
+ */
+const MFA_VIEW_FIELDS = [
+  'mfaSecret',
+  'mfaEnabledAt',
+  'mfaLastUsedStep',
+  'mfaPendingSecret',
+  'mfaGraceUntil',
+  'mfaLockedAt',
+  'mfaPasskeyChallenge',
+  'mfaPasskeyChallengeExpiresAt',
+] as const;
+
+const STATE_FIELD: Record<string, string> = {
+  mfaGraceUntil: 'graceUntil',
+  mfaLockedAt: 'lockedAt',
+  mfaPasskeyChallenge: 'passkeyRegistrationChallenge',
+  mfaPasskeyChallengeExpiresAt: 'passkeyRegistrationChallengeExpiresAt',
+};
+
+interface FactorRow {
+  id: number;
+  userId: number | string;
+  type: 'totp' | 'passkey';
+  status: 'pending' | 'active';
+  secret?: string | null;
+  lastUsedStep?: number | string | null;
+  activatedAt?: Date | null;
+  createdAt: Date;
+  [key: string]: unknown;
+}
+
+interface StateRow {
+  id: number;
+  userId: number | string;
+  [key: string]: unknown;
+}
+
 const buildMfaFixture = (options: FixtureOptions = {}) => {
   const challengeAttemptsColumn = options.challengeAttemptsColumn ?? CHALLENGE_ATTEMPTS_COLUMN;
 
-  const users = new Map<string, UserRow>();
+  // TOTP factors here; passkeys in `passkeyRows` below. `admin::mfa-factor` reads both.
+  const totpRows: FactorRow[] = [];
+  let nextFactorId = 1000;
+  const takeFactorId = () => {
+    nextFactorId += 1;
+    return nextFactorId - 1;
+  };
+  const stateRows: StateRow[] = [];
+  let nextStateId = 1;
+  const takeStateId = () => {
+    nextStateId += 1;
+    return nextStateId - 1;
+  };
+  /** The roles `admin::mfa-role-requirement` holds. */
+  const requiredRoleIds = new Set<string>();
+  /** `mfaEnabledAt` written before the secret, applied when the secret creates the factor. */
+  const stagedEnabledAt = new Map<string, Date>();
+
+  const sameUser = (row: { userId: unknown }, id: string) => String(row.userId) === id;
+  const totpOf = (id: string, status: 'pending' | 'active') =>
+    totpRows.find((row) => sameUser(row, id) && row.status === status);
+  const removeTotp = (id: string, status: 'pending' | 'active') => {
+    for (let i = totpRows.length - 1; i >= 0; i -= 1) {
+      if (sameUser(totpRows[i], id) && totpRows[i].status === status) totpRows.splice(i, 1);
+    }
+  };
+  const stateOf = (id: string) => stateRows.find((row) => sameUser(row, id));
+
+  const readView = (id: string, field: (typeof MFA_VIEW_FIELDS)[number]): unknown => {
+    const active = totpOf(id, 'active');
+    switch (field) {
+      case 'mfaSecret':
+        return active?.secret ?? null;
+      case 'mfaEnabledAt':
+        return active ? (active.activatedAt ?? null) : null;
+      case 'mfaLastUsedStep':
+        return (active ?? totpOf(id, 'pending'))?.lastUsedStep ?? null;
+      case 'mfaPendingSecret':
+        return totpOf(id, 'pending')?.secret ?? null;
+      default:
+        return stateOf(id)?.[STATE_FIELD[field]] ?? null;
+    }
+  };
+
+  const writeView = (id: string, field: (typeof MFA_VIEW_FIELDS)[number], value: any) => {
+    const active = totpOf(id, 'active');
+    switch (field) {
+      case 'mfaSecret':
+        if (value === null || value === undefined) {
+          removeTotp(id, 'active');
+        } else if (active) {
+          active.secret = value;
+        } else {
+          totpRows.push({
+            id: takeFactorId(),
+            userId: Number(id),
+            type: 'totp',
+            status: 'active',
+            secret: value,
+            lastUsedStep: null,
+            activatedAt: stagedEnabledAt.get(id) ?? new Date(),
+            createdAt: new Date(),
+          });
+          stagedEnabledAt.delete(id);
+        }
+        return;
+      case 'mfaEnabledAt':
+        if (value === null || value === undefined) {
+          stagedEnabledAt.delete(id);
+          removeTotp(id, 'active');
+        } else if (active) {
+          active.activatedAt = value;
+        } else {
+          stagedEnabledAt.set(id, value);
+        }
+        return;
+      case 'mfaLastUsedStep': {
+        const target = active ?? totpOf(id, 'pending');
+        if (target) target.lastUsedStep = value;
+        return;
+      }
+      case 'mfaPendingSecret':
+        removeTotp(id, 'pending');
+        if (value !== null && value !== undefined) {
+          totpRows.push({
+            id: takeFactorId(),
+            userId: Number(id),
+            type: 'totp',
+            status: 'pending',
+            secret: value,
+            lastUsedStep: null,
+            createdAt: new Date(),
+          });
+        }
+        return;
+      default: {
+        let state = stateOf(id);
+        if (!state) {
+          if (value === null || value === undefined) return;
+          state = { id: takeStateId(), userId: Number(id), createdAt: new Date() };
+          stateRows.push(state);
+        }
+        state[STATE_FIELD[field]] = value;
+      }
+    }
+  };
+
+  /** A user row whose two-factor fields are accessors onto the stores (see `MFA_VIEW_FIELDS`). */
+  const withMfaView = (id: string, row: UserRow): UserRow => {
+    const plain: UserRow = {};
+    const assigned: Array<[(typeof MFA_VIEW_FIELDS)[number], unknown]> = [];
+    for (const [key, value] of Object.entries(row)) {
+      const field = MFA_VIEW_FIELDS.find((name) => name === key);
+      if (field) assigned.push([field, value]);
+      else plain[key] = value;
+    }
+    for (const field of MFA_VIEW_FIELDS) {
+      Object.defineProperty(plain, field, {
+        enumerable: true,
+        configurable: true,
+        get: () => readView(id, field),
+        set: (value) => writeView(id, field, value),
+      });
+    }
+    // The secret last, so a staged `mfaEnabledAt` lands on the factor it creates
+    assigned.sort(([a], [b]) => Number(a === 'mfaSecret') - Number(b === 'mfaSecret'));
+    for (const [field, value] of assigned) plain[field] = value;
+    return plain;
+  };
+
+  /** A `Map` whose `set` puts the two-factor fields into the stores. */
+  class UserStore extends Map<string, UserRow> {
+    set(id: string, row: UserRow) {
+      return super.set(id, withMfaView(id, row));
+    }
+  }
+
+  const users = new UserStore();
   users.set('1', {
     id: 1,
     email: 'kai@doe.com',
     password: 'hashed',
-    mfaSecret: null,
-    mfaEnabledAt: null,
-    mfaLastUsedStep: null,
-    mfaPendingSecret: null,
-    mfaGraceUntil: null,
-    mfaLockedAt: null,
-    mfaPasskeyChallenge: null,
-    mfaPasskeyChallengeExpiresAt: null,
   });
 
   // Only the challenge attempts column is ever resolved: the increment is the one statement the
@@ -687,6 +867,100 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
     ),
   };
 
+  /**
+   * `admin::mfa-factor` over both stores. A passkey row a test pushes without `type`/`status` reads
+   * as an active passkey. Reads match a view of the row; writes mutate the stored row.
+   */
+  const factorView = (row: Record<string, unknown>) =>
+    'type' in row ? row : { type: 'passkey', status: 'active', ...row };
+  const allFactors = (): Array<Record<string, unknown>> => [...totpRows, ...passkeyRows];
+  const matchingFactors = (where: any) =>
+    allFactors().filter((r) => matchesWhere(factorView(r), where));
+  const factorMocks = {
+    create: vi.fn(async ({ data }: any) => {
+      if (data.type === 'passkey') return passkeyMocks.create({ data });
+      const row: FactorRow = {
+        id: takeFactorId(),
+        createdAt: new Date(),
+        lastUsedStep: null,
+        ...data,
+      };
+      totpRows.push(row);
+      return { ...row };
+    }),
+    findOne: vi.fn(async ({ where, orderBy }: any) => {
+      const [row] = applyOrderBy(matchingFactors(where), orderBy);
+      return row ? { ...factorView(row) } : null;
+    }),
+    findMany: vi.fn(async ({ where, orderBy }: any = {}) =>
+      applyOrderBy(matchingFactors(where), orderBy).map((r) => ({ ...factorView(r) }))
+    ),
+    count: vi.fn(async ({ where }: any = {}) => matchingFactors(where).length),
+    update: vi.fn(async ({ where, data }: any) => {
+      const [row] = matchingFactors(where);
+      if (!row) return null;
+      Object.assign(row, data);
+      return { ...row };
+    }),
+    updateMany: vi.fn(async ({ where, data }: any) => {
+      const rows = matchingFactors(where);
+      for (const row of rows) Object.assign(row, data);
+      return { count: rows.length };
+    }),
+    deleteMany: vi.fn(async ({ where }: any) => {
+      let count = 0;
+      for (const store of [totpRows, passkeyRows] as Array<Array<Record<string, unknown>>>) {
+        for (let i = store.length - 1; i >= 0; i -= 1) {
+          if (matchesWhere(factorView(store[i]), where)) {
+            store.splice(i, 1);
+            count += 1;
+          }
+        }
+      }
+      return { count };
+    }),
+  };
+
+  // `admin::mfa-user-state`: `userId` is unique, as the column is
+  const stateMocks = {
+    create: vi.fn(async ({ data }: any) => {
+      if (stateRows.some((row) => String(row.userId) === String(data.userId))) {
+        throw new Error('UNIQUE constraint failed: strapi_admin_mfa_user_states.user_id');
+      }
+      const row: StateRow = { id: takeStateId(), createdAt: new Date(), ...data };
+      stateRows.push(row);
+      return { ...row };
+    }),
+    findOne: vi.fn(async ({ where }: any) => {
+      const row = stateRows.find((r) => matchesWhere(r, where));
+      return row ? { ...row } : null;
+    }),
+    findMany: vi.fn(async ({ where }: any = {}) =>
+      stateRows.filter((r) => matchesWhere(r, where)).map((r) => ({ ...r }))
+    ),
+    updateMany: vi.fn(async ({ where, data }: any) => {
+      const rows = stateRows.filter((r) => matchesWhere(r, where));
+      for (const row of rows) Object.assign(row, data);
+      return { count: rows.length };
+    }),
+    deleteMany: vi.fn(async ({ where }: any) => {
+      let count = 0;
+      for (let i = stateRows.length - 1; i >= 0; i -= 1) {
+        if (matchesWhere(stateRows[i], where)) {
+          stateRows.splice(i, 1);
+          count += 1;
+        }
+      }
+      return { count };
+    }),
+  };
+
+  const requirementMocks = {
+    findMany: vi.fn(async () =>
+      Array.from(requiredRoleIds, (roleId) => ({ roleId: Number(roleId) }))
+    ),
+  };
+
   const challengeQueryBuilder = buildChallengeQueryBuilder(challenges, challengeAttemptsColumn);
 
   // Depth, not a boolean: `issueRecoveryCodes`' transaction nests inside `completeEnrolment`'s.
@@ -727,8 +1001,12 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
             return eventMocks;
           case TRUSTED_UID:
             return trustedMocks;
-          case PASSKEY_UID:
-            return passkeyMocks;
+          case FACTOR_UID:
+            return factorMocks;
+          case USER_STATE_UID:
+            return stateMocks;
+          case ROLE_REQUIREMENT_UID:
+            return requirementMocks;
           default:
             throw new Error(`Unexpected query uid in mock: ${uid}`);
         }
@@ -750,12 +1028,23 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
       },
       transaction: vi.fn(async (run: (args: { trx: unknown }) => Promise<unknown>) => {
         transactionDepth += 1;
-        const usersSnapshot = new Map(Array.from(users.entries(), ([id, row]) => [id, { ...row }]));
+        // The plain columns only: the two-factor fields are restored with their stores below
+        const plainColumns = (row: UserRow) =>
+          Object.fromEntries(
+            Object.entries(row).filter(
+              ([key]) => !(MFA_VIEW_FIELDS as readonly string[]).includes(key)
+            )
+          );
+        const usersSnapshot = new Map(
+          Array.from(users.entries(), ([id, row]) => [id, plainColumns(row)])
+        );
         const recoverySnapshot = recoveryRows.map((row) => ({ ...row }));
         const challengesSnapshot = challenges.map((row) => ({ ...row }));
         const eventsSnapshot = events.map((row) => ({ ...row }));
         const trustedSnapshot = trustedRows.map((row) => ({ ...row }));
         const passkeySnapshot = passkeyRows.map((row) => ({ ...row }));
+        const totpSnapshot = totpRows.map((row) => ({ ...row }));
+        const stateSnapshot = stateRows.map((row) => ({ ...row }));
 
         try {
           return await run({ trx: {} });
@@ -767,6 +1056,8 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
           events.splice(0, events.length, ...eventsSnapshot);
           trustedRows.splice(0, trustedRows.length, ...trustedSnapshot);
           passkeyRows.splice(0, passkeyRows.length, ...passkeySnapshot);
+          totpRows.splice(0, totpRows.length, ...totpSnapshot);
+          stateRows.splice(0, stateRows.length, ...stateSnapshot);
           throw error;
         } finally {
           transactionDepth -= 1;
@@ -798,6 +1089,11 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
     trustedMocks,
     passkeyRows,
     passkeyMocks,
+    totpRows,
+    stateRows,
+    factorMocks,
+    stateMocks,
+    requiredRoleIds,
   };
 };
 
@@ -891,21 +1187,21 @@ describe('mfa service: enrolment', () => {
     expect(users.get('1')).toEqual(snapshot);
   });
 
-  // `beginEnrolment` gates on `isEnrolled` -- both `mfaEnabledAt` AND `mfaSecret` -- not on
-  // `mfaEnabledAt` alone. A half-written row (`mfaEnabledAt` set, `mfaSecret` null: reachable
-  // through direct DB tampering, a partial write elsewhere, or a hand-edited row) is not enrolled
-  // for login purposes, so no challenge is ever issued for it. Gating on `mfaEnabledAt` alone
-  // would also refuse re-enrolment, leaving that account permanently locked out with no path back
-  // except the CLI reset. A genuinely enrolled account (both columns set) is still refused above.
-  test('allows re-enrolment for a half-written row (mfaEnabledAt set, mfaSecret null), no code required', async () => {
-    const { strapi, users } = buildStrapi();
-    const existing = users.get('1')!;
-    existing.mfaSecret = null;
-    existing.mfaEnabledAt = new Date('2026-01-01T00:00:00.000Z');
-    // Snapshotted before the call: the fixture's `update` mutates `existing` in place, so
-    // asserting against `existing.mfaEnabledAt` *after* the call would silently compare the same
-    // live object with itself and pass even if `beginEnrolment` reset the field.
-    const enabledAtBeforeCall = existing.mfaEnabledAt;
+  // `beginEnrolment` gates on an active TOTP factor *with a secret*. A tampered row (active, no
+  // secret) cannot verify a code, so demanding one before re-enrolling would leave that account with
+  // no path back but the CLI reset or a recovery code.
+  test('allows re-enrolment for an active TOTP factor with no secret, no code required', async () => {
+    const { strapi, users, totpRows } = buildStrapi();
+    const activatedAt = new Date('2026-01-01T00:00:00.000Z');
+    totpRows.push({
+      id: 1,
+      userId: 1,
+      type: 'totp',
+      status: 'active',
+      secret: null,
+      activatedAt,
+      createdAt: activatedAt,
+    });
 
     const service = createMfaService(defaultDeps(strapi));
 
@@ -915,12 +1211,12 @@ describe('mfa service: enrolment', () => {
         otpauthUri: expect.stringContaining('otpauth://totp/'),
       })
     );
-    // A fresh secret was actually issued, not just accepted without writing, and to the pending
-    // column -- `isEnrolled` is false here (no `mfaSecret`), so this is the fresh-enrolment path,
-    // not a replacement, and `mfaEnabledAt` is left exactly as it was (untouched by beginEnrolment).
-    expect(users.get('1')!.mfaEnabledAt).toEqual(enabledAtBeforeCall);
-    expect(users.get('1')!.mfaSecret).toBeNull();
+    // A fresh pending factor, and the active row left as it was
     expect(String(users.get('1')!.mfaPendingSecret)).toMatch(/^enc:/);
+    expect(totpRows.find((row) => row.status === 'active')).toMatchObject({
+      secret: null,
+      activatedAt,
+    });
   });
 
   test('begins enrolment successfully for a never-enrolled user', async () => {
@@ -1024,6 +1320,8 @@ describe('mfa service: enrolment', () => {
 
   test('the replay guard rejects a second, sequential attempt to consume the same step', async () => {
     const { strapi, users } = buildStrapi();
+    // The watermark lives on the active TOTP factor
+    users.get('1')!.mfaSecret = 'enc:secret';
     const service = createMfaService(defaultDeps(strapi));
 
     const step = 123456;
@@ -1037,6 +1335,8 @@ describe('mfa service: enrolment', () => {
 
   test('the replay guard allows only one winner when two requests race for the same step', async () => {
     const { strapi, users } = buildStrapi();
+    // The watermark lives on the active TOTP factor
+    users.get('1')!.mfaSecret = 'enc:secret';
     const service = createMfaService(defaultDeps(strapi));
 
     const step = 123456;
@@ -1178,8 +1478,8 @@ describe('mfa service: enrolment', () => {
     // that committed independently and the promotion then failed, this user would keep their old
     // working authenticator while every recovery code had been rotated to values the errored
     // response never returned -- a live second factor with no usable way back in. The promotion
-    // is the one `updateMany` whose `where` carries `mfaPendingSecret`, so failing exactly that
-    // statement puts the failure after the codes are written and before the secret is swapped.
+    // is the one factor `updateMany` that writes `status: 'active'`, so failing exactly that
+    // statement puts the failure after the codes are written and before the factor is swapped.
     test('a failed promotion rolls the recovery codes back rather than rotating them into the void', async () => {
       const { service, strapi, users, recoveryRows, secret } = await enrol();
 
@@ -1193,10 +1493,11 @@ describe('mfa service: enrolment', () => {
         const current = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
         const { secret: pending } = await service.beginEnrolment('1', 'pw', current);
 
-        const updateMany = (strapi.db.query('admin::user') as { updateMany: Mock }).updateMany;
+        const updateMany = (strapi.db.query('admin::mfa-factor') as { updateMany: Mock })
+          .updateMany;
         const real = updateMany.getMockImplementation()!;
-        updateMany.mockImplementation(async (args: { where?: Record<string, unknown> }) => {
-          if (args?.where && 'mfaPendingSecret' in args.where) {
+        updateMany.mockImplementation(async (args: { data?: Record<string, unknown> }) => {
+          if (args?.data?.status === 'active') {
             throw new Error('promotion failed');
           }
           return real(args);
@@ -1393,7 +1694,8 @@ describe('mfa service: enrolment', () => {
     test('a completed replacement revokes every trusted device; a first enrolment touches none', async () => {
       const stored = { trustedDevices: { enabled: true, days: 30 } };
       const store = vi.fn(() => ({ get: vi.fn(async () => stored), set: vi.fn() }));
-      const { strapi, trustedRows } = buildStrapi({ store });
+      const { strapi, trustedRows, users } = buildStrapi({ store });
+      users.set('2', { id: 2, email: 'other@doe.com', password: 'hashed' });
       const service = createMfaService(defaultDeps(strapi));
 
       // First enrolment: nothing to revoke, and the row created before it must survive.
@@ -1425,7 +1727,7 @@ describe('mfa service: enrolment', () => {
         vi.useRealTimers();
       }
 
-      expect(trustedRows.map((r) => r.userId)).toEqual(['2']);
+      expect(trustedRows.map((r) => String(r.userId))).toEqual(['2']);
     });
 
     test('a failing trust clear rolls back the promotion, leaving the old authenticator in place', async () => {
@@ -1591,7 +1893,7 @@ describe('mfa service: enrolment', () => {
 });
 
 describe('mfa service: reconcileOrphanedRows', () => {
-  /** Users 1 (enrolled) and 2 (not enrolled), plus rows for both and for a deleted user 3. */
+  /** Users 1 (enrolled) and 2 (no factor), plus rows for both and for a deleted user 3. */
   const setup = () => {
     const users = new Map<string, Record<string, unknown>>();
     const fixture = buildMfaFixture({
@@ -1620,17 +1922,19 @@ describe('mfa service: reconcileOrphanedRows', () => {
         lastUsedAt: null,
         createdAt,
       });
-      fixture.passkeyRows.push({
-        id: Number(userId),
-        userId,
-        credentialId: `c${userId}`,
-        publicKey: 'k',
-        counter: 0,
-        transports: null,
-        name: 'Key',
-        lastUsedAt: null,
-        createdAt,
-      });
+      // A passkey is a factor: user 2 has none, or it would count as enrolled
+      if (userId !== '2')
+        fixture.passkeyRows.push({
+          id: Number(userId),
+          userId,
+          credentialId: `c${userId}`,
+          publicKey: 'k',
+          counter: 0,
+          transports: null,
+          name: 'Key',
+          lastUsedAt: null,
+          createdAt,
+        });
       fixture.challenges.push({
         id: Number(userId),
         token: `x${userId}`,
@@ -1658,17 +1962,19 @@ describe('mfa service: reconcileOrphanedRows', () => {
     return { ...fixture, service };
   };
 
-  test('keeps only credentials of enrolled users, and events of existing ones', async () => {
+  test('keeps only credentials of enrolled users, and factors and events of existing ones', async () => {
     const { service, recoveryRows, trustedRows, passkeyRows, challenges, events } = setup();
 
-    await expect(service.reconcileOrphanedRows()).resolves.toBe(9);
+    // Users 2 and 3: a recovery code, a trusted device and a challenge each; user 3: a passkey and
+    // an event
+    await expect(service.reconcileOrphanedRows()).resolves.toBe(8);
 
-    expect(recoveryRows.map((r) => r.userId)).toEqual(['1']);
-    expect(trustedRows.map((r) => r.userId)).toEqual(['1']);
-    expect(passkeyRows.map((r) => r.userId)).toEqual(['1']);
-    expect(challenges.map((r) => r.userId)).toEqual(['1']);
+    expect(recoveryRows.map((r) => String(r.userId))).toEqual(['1']);
+    expect(trustedRows.map((r) => String(r.userId))).toEqual(['1']);
+    expect(passkeyRows.map((r) => String(r.userId))).toEqual(['1']);
+    expect(challenges.map((r) => String(r.userId))).toEqual(['1']);
     // A notice is history, not a credential: an unenrolled user keeps theirs.
-    expect(events.map((r) => r.userId)).toEqual(['1', '2']);
+    expect(events.map((r) => String(r.userId))).toEqual(['1', '2']);
   });
 
   test('is a no-op on a consistent table', async () => {
@@ -2014,7 +2320,7 @@ describe('mfa service: challenge lifecycle', () => {
     // Unconsumed and unattempted: creating a challenge must not be, or imply, a passed factor.
     expect(row.consumedAt).toBeNull();
     expect(row.attempts).toBe(0);
-    expect(row.userId).toBe('1');
+    expect(row.userId).toBe(1);
     expect(row.expiresAt.getTime()).toBeGreaterThan(Date.now());
     expect(row.expiresAt.getTime()).toBeLessThanOrEqual(
       Date.now() + MFA_DEFAULTS.challengeTtl * 1000
@@ -2234,7 +2540,7 @@ describe('mfa service: challenge lifecycle', () => {
 
     const recorded = events.filter((e) => e.type === 'recovery_code_used');
     expect(recorded).toHaveLength(1);
-    expect(recorded[0].userId).toBe('1');
+    expect(recorded[0].userId).toBe(1);
     // The event is a notice, not an audit of the secret material. A recorded code is a stored
     // credential in a table nobody thinks of as credential storage.
     const serialised = JSON.stringify(recorded[0]);
@@ -2485,7 +2791,7 @@ describe('mfa service: events from the current login', () => {
 
     await act('session-a', () => service.recordEvent('1', 'disabled'));
 
-    expect(events[0].sessionId).toBe('family-a');
+    expect(events[0].familyId).toBe('family-a');
   });
 
   test('an event recorded outside any request or session is left untagged', async () => {
@@ -2493,7 +2799,7 @@ describe('mfa service: events from the current login', () => {
 
     await service.recordEvent('1', 'locked');
 
-    expect(events[0].sessionId ?? null).toBeNull();
+    expect(events[0].familyId ?? null).toBeNull();
   });
 
   test('a login still recognises its own events after a refresh rotated its session id', async () => {
@@ -2519,7 +2825,7 @@ describe('mfa service: events from the current login', () => {
     const notices = await service.unseenEvents('1', 'session-a');
 
     expect(notices.map((n) => n.type).sort()).toEqual(['enabled', 'unlocked']);
-    expect(notices[0]).not.toHaveProperty('sessionId');
+    expect(notices[0]).not.toHaveProperty('familyId');
   });
 
   test('markEventsSeen with no ids leaves its own login’s events for the other logins', async () => {
@@ -2578,12 +2884,12 @@ describe('mfa service: events from the current login', () => {
 
     await service.claimRequestEvents('family-new');
 
-    expect(events.map((e) => e.sessionId)).toEqual(['family-new', 'family-new']);
+    expect(events.map((e) => e.familyId)).toEqual(['family-new', 'family-new']);
     // A later request with its own context starts clean.
     const other: { state: Record<string, unknown> } = { state: {} };
     (request as any).state = other.state;
     await service.claimRequestEvents('family-other');
-    expect(events.map((e) => e.sessionId)).toEqual(['family-new', 'family-new']);
+    expect(events.map((e) => e.familyId)).toEqual(['family-new', 'family-new']);
   });
 
   test('claimRequestEvents queries nothing with the future flag off', async () => {
@@ -2662,7 +2968,7 @@ describe('mfa service: recentEvents (the profile history)', () => {
     expect(events.map((e) => e.type).sort()).toEqual(['passkey_registered', 'recovery_code_used']);
     // The caller already knows: listed, but nothing for "Mark all as seen" to clear.
     expect(events.every((e) => e.isNew === false && e.canMarkSeen === false)).toBe(true);
-    expect(events[0]).not.toHaveProperty('sessionId');
+    expect(events[0]).not.toHaveProperty('familyId');
   });
 
   test("marks another login's unseen events as new, and seen ones as not new", async () => {
@@ -2767,7 +3073,7 @@ describe('mfa service: notices and acknowledgement', () => {
     await service.recordEvent('1', 'disabled');
     await service.recordEvent('2', 'enabled');
     // Already seen: must not come back from `unseenEvents`.
-    events.find((e) => e.userId === '1' && e.type === 'disabled')!.seenAt = new Date();
+    events.find((e) => String(e.userId) === '1' && e.type === 'disabled')!.seenAt = new Date();
 
     const notices = await service.unseenEvents('1');
 
@@ -2816,24 +3122,24 @@ describe('mfa service: notices and acknowledgement', () => {
     await service.markEventsSeen('1');
 
     const callerNotices = events.filter(
-      (e) => e.userId === '1' && e.type !== 'recovery_codes_issued'
+      (e) => String(e.userId) === '1' && e.type !== 'recovery_codes_issued'
     );
     expect(callerNotices.every((e) => e.seenAt instanceof Date)).toBe(true);
     expect(
-      events.find((e) => e.userId === '1' && e.type === 'recovery_codes_issued')!.seenAt
+      events.find((e) => String(e.userId) === '1' && e.type === 'recovery_codes_issued')!.seenAt
     ).toBeNull();
-    expect(events.find((e) => e.userId === '2')!.seenAt).toBeNull();
+    expect(events.find((e) => String(e.userId) === '2')!.seenAt).toBeNull();
   });
 
   test("markEventsSeen with ids only touches the calling user's rows, even when a foreign id is included", async () => {
     const { service, events } = setup();
     await service.recordEvent('1', 'enabled');
     await service.recordEvent('2', 'enabled');
-    const callerEvent = events.find((e) => e.userId === '1')!;
+    const callerEvent = events.find((e) => String(e.userId) === '1')!;
     // An id genuinely belonging to another user, deliberately included in the caller's own
     // request -- the property this test exists to prove is that `userId` is always part of the
     // `where`, so an `ids` array can only ever narrow the caller's own rows, never reach past them.
-    const foreignEvent = events.find((e) => e.userId === '2')!;
+    const foreignEvent = events.find((e) => String(e.userId) === '2')!;
 
     await service.markEventsSeen('1', [callerEvent.id, foreignEvent.id]);
 
@@ -2844,7 +3150,7 @@ describe('mfa service: notices and acknowledgement', () => {
   test('markEventsSeen with only a foreign id touches nothing', async () => {
     const { service, events } = setup();
     await service.recordEvent('2', 'enabled');
-    const foreignEvent = events.find((e) => e.userId === '2')!;
+    const foreignEvent = events.find((e) => String(e.userId) === '2')!;
 
     await service.markEventsSeen('1', [foreignEvent.id]);
 
@@ -3100,8 +3406,8 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       expect(user.mfaSecret).toBeNull();
       expect(user.mfaEnabledAt).toBeNull();
       expect(user.mfaLastUsedStep).toBeNull();
-      expect(recoveryRows.filter((r) => r.userId === '1')).toHaveLength(0);
-      expect(challenges.filter((c) => c.userId === '1')).toHaveLength(0);
+      expect(recoveryRows.filter((r) => String(r.userId) === '1')).toHaveLength(0);
+      expect(challenges.filter((c) => String(c.userId) === '1')).toHaveLength(0);
     });
 
     test("disabling one account leaves another account's recovery codes and challenges alone", async () => {
@@ -3113,30 +3419,24 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
 
       await service.disable('1');
 
-      expect(recoveryRows.filter((r) => r.userId === '2').length).toBeGreaterThan(0);
-      expect(challenges.filter((c) => c.userId === '2')).toHaveLength(1);
+      expect(recoveryRows.filter((r) => String(r.userId) === '2').length).toBeGreaterThan(0);
+      expect(challenges.filter((c) => String(c.userId) === '2')).toHaveLength(1);
     });
 
-    test('a failing user update rolls back the recovery-code and challenge deletes, so there is no permanent lockout', async () => {
-      // The last of `disable`'s statements, the user update, is made to reject. Without a
-      // transaction the deletes before it would already have committed by the time this throws, leaving
-      // the account with `mfaEnabledAt`/`mfaSecret` still set (a code is still demanded) and zero
-      // recovery codes -- and `beginEnrolment` refuses to re-enrol while `mfaEnabledAt` is set, so
-      // that combination is a permanent lockout with no path back but the CLI reset.
+    test('a failing last statement rolls back the recovery-code and challenge deletes, so there is no permanent lockout', async () => {
+      // The last of `disable`'s statements, the user state update, is made to reject. Without a
+      // transaction the deletes before it would already have committed by the time this throws,
+      // leaving the account half torn down: its factors gone or kept, but its recovery codes gone.
       //
       // Also seeds one trusted-device row for this user: `disable` runs the trusted-device clear
       // inside the same transaction as the recovery-code and challenge deletes, and this
-      // is the only test that proves the rollback actually reaches it -- a failure of the user
-      // update here must leave the trust in place, exactly as it leaves the recovery codes and
+      // is the only test that proves the rollback actually reaches it -- a failure of the last
+      // statement here must leave the trust in place, exactly as it leaves the recovery codes and
       // challenges in place. Seeded directly through `trustedMocks.create`, bypassing
       // `trustDevice`'s settings/store lookup, since the delete this proves has no such dependency.
-      const { strapi, recoveryRows, challenges, trustedRows, trustedMocks } = buildMfaFixture({
-        userOverrides: {
-          update: vi.fn(async () => {
-            throw new Error('connection dropped');
-          }),
-        },
-      });
+      const { strapi, recoveryRows, challenges, trustedRows, trustedMocks, stateMocks } =
+        buildMfaFixture();
+      stateMocks.updateMany.mockRejectedValue(new Error('connection dropped'));
       const service = createMfaService(defaultDeps(strapi));
 
       await service.issueRecoveryCodes('1');
@@ -3151,20 +3451,20 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
           lastUsedAt: null,
         },
       });
-      const codesBefore = recoveryRows.filter((r) => r.userId === '1').length;
-      const challengesBefore = challenges.filter((c) => c.userId === '1').length;
+      const codesBefore = recoveryRows.filter((r) => String(r.userId) === '1').length;
+      const challengesBefore = challenges.filter((c) => String(c.userId) === '1').length;
       expect(codesBefore).toBeGreaterThan(0);
       expect(challengesBefore).toBeGreaterThan(0);
-      expect(trustedRows.filter((r) => r.userId === '1')).toHaveLength(1);
+      expect(trustedRows.filter((r) => String(r.userId) === '1')).toHaveLength(1);
 
       await expect(service.disable('1')).rejects.toThrow(/connection dropped/);
 
       // Rolled back, not merely "not yet deleted": a real transaction undoes the earlier deletes
       // too when the final statement fails -- the trusted-device row included, since it is deleted
       // inside the very same transaction callback.
-      expect(recoveryRows.filter((r) => r.userId === '1')).toHaveLength(codesBefore);
-      expect(challenges.filter((c) => c.userId === '1')).toHaveLength(challengesBefore);
-      expect(trustedRows.filter((r) => r.userId === '1')).toHaveLength(1);
+      expect(recoveryRows.filter((r) => String(r.userId) === '1')).toHaveLength(codesBefore);
+      expect(challenges.filter((c) => String(c.userId) === '1')).toHaveLength(challengesBefore);
+      expect(trustedRows.filter((r) => String(r.userId) === '1')).toHaveLength(1);
     });
 
     test('deletes the trusted devices too', async () => {
@@ -3174,13 +3474,14 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
           store: vi.fn(() => ({ get: vi.fn(async () => stored), set: vi.fn() })),
         },
       });
+      fixture.users.set('2', { id: 2, email: 'other@doe.com', password: 'hashed' });
       const service = createMfaService(defaultDeps(fixture.strapi));
       await service.trustDevice('1', {});
       await service.trustDevice('2', {});
 
       await service.disable('1');
 
-      expect(fixture.trustedRows.map((r) => r.userId)).toEqual(['2']);
+      expect(fixture.trustedRows.map((r) => String(r.userId))).toEqual(['2']);
     });
 
     test('disable deletes the account passkeys and the pending ceremony', async () => {
@@ -3213,22 +3514,17 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
 
       await service.disable('1');
 
-      expect(passkeyRows.map((r) => r.userId)).toEqual(['2']);
+      expect(passkeyRows.map((r) => String(r.userId))).toEqual(['2']);
       expect(users.get('1')!.mfaPasskeyChallenge).toBeNull();
       expect(users.get('1')!.mfaPasskeyChallengeExpiresAt).toBeNull();
       expect(recoveryRows).toHaveLength(0);
       expect(challenges).toHaveLength(0);
     });
 
-    test('a failing user update rolls the passkey deletion back with everything else', async () => {
+    test('a failing last statement rolls the passkey deletion back with everything else', async () => {
       // Same reason `disable` is wrapped: all of it lands or none does.
-      const { strapi, passkeyRows } = buildMfaFixture({
-        userOverrides: {
-          update: vi.fn(async () => {
-            throw new Error('connection dropped');
-          }),
-        },
-      });
+      const { strapi, passkeyRows, stateMocks } = buildMfaFixture();
+      stateMocks.updateMany.mockRejectedValue(new Error('connection dropped'));
       const service = createMfaService(defaultDeps(strapi));
       passkeyRows.push({
         id: 1,
@@ -3617,7 +3913,7 @@ describe('mfa service: event pruning', () => {
 
     // The insert itself is unaffected: `recordEvent` still writes the row before `pruneEvents`
     // ever runs, and the prune failure is caught rather than propagated.
-    expect(events.some((e) => e.userId === '1' && e.type === 'enabled')).toBe(true);
+    expect(events.some((e) => String(e.userId) === '1' && e.type === 'enabled')).toBe(true);
     expect(strapi.log.error).toHaveBeenCalledWith(
       'Failed to prune admin::mfa-event rows',
       expect.any(Error)
@@ -3626,7 +3922,8 @@ describe('mfa service: event pruning', () => {
 });
 
 describe('mfa service: enforcement policy', () => {
-  type Role = { id: number; mfaRequired: boolean | null };
+  /** `required` stands for a row in `admin::mfa-role-requirement`. */
+  type Role = { id: number; required: boolean };
 
   const setup = (
     options: {
@@ -3637,8 +3934,8 @@ describe('mfa service: enforcement policy', () => {
     } = {}
   ) => {
     const roles = new Map<number, Role>([
-      [1, { id: 1, mfaRequired: null }],
-      [2, { id: 2, mfaRequired: true }],
+      [1, { id: 1, required: false }],
+      [2, { id: 2, required: true }],
     ]);
     const storeGet = vi.fn(async ({ key }: { key: string }) => {
       if (key === 'security-settings') return options.stored ?? null;
@@ -3656,8 +3953,11 @@ describe('mfa service: enforcement policy', () => {
     fixture.userMocks.load = vi.fn(async (user: { id: number }, field: string) => {
       if (field !== 'roles') throw new Error(`unexpected load of ${field}`);
       const row = fixture.users.get(String(user.id)) as { roleIds?: number[] } | undefined;
-      return (row?.roleIds ?? []).map((id) => ({ ...roles.get(id)! }));
+      return (row?.roleIds ?? []).map((id) => ({ id: roles.get(id)!.id }));
     });
+    for (const role of roles.values()) {
+      if (role.required) fixture.requiredRoleIds.add(String(role.id));
+    }
     const service = createMfaService(defaultDeps(fixture.strapi));
     return { ...fixture, service, roles, storeGet };
   };
@@ -3666,8 +3966,6 @@ describe('mfa service: enforcement policy', () => {
     id: 1,
     email: 'kai@doe.com',
     password: 'hashed',
-    mfaSecret: null,
-    mfaEnabledAt: null,
     ...overrides,
   });
 
@@ -3678,19 +3976,13 @@ describe('mfa service: enforcement policy', () => {
 
   test('off mode requires nobody, even with a required role', async () => {
     const { service } = setup({ stored: { mfa: { mode: 'off' } } });
-    await expect(
-      service.isMfaRequiredFor(user({ roles: [{ id: 2, mfaRequired: true }] }))
-    ).resolves.toBe(false);
+    await expect(service.isMfaRequiredFor(user({ roles: [{ id: 2 }] }))).resolves.toBe(false);
   });
 
   test('optional mode requires a user holding a flagged role and nobody else', async () => {
     const { service } = setup({ stored: { mfa: { mode: 'optional' } } });
-    await expect(
-      service.isMfaRequiredFor(user({ roles: [{ id: 2, mfaRequired: true }] }))
-    ).resolves.toBe(true);
-    await expect(
-      service.isMfaRequiredFor(user({ roles: [{ id: 1, mfaRequired: null }] }))
-    ).resolves.toBe(false);
+    await expect(service.isMfaRequiredFor(user({ roles: [{ id: 2 }] }))).resolves.toBe(true);
+    await expect(service.isMfaRequiredFor(user({ roles: [{ id: 1 }] }))).resolves.toBe(false);
   });
 
   test('roles are loaded when the row does not carry them (the login path user has none)', async () => {
@@ -3699,7 +3991,7 @@ describe('mfa service: enforcement policy', () => {
 
     await expect(service.isMfaRequiredFor(user())).resolves.toBe(true);
     expect(userMocks.load).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), 'roles', {
-      select: ['id', 'mfaRequired'],
+      select: ['id'],
     });
   });
 
@@ -3726,10 +4018,10 @@ describe('mfa service: enforcement policy', () => {
 
     await expect(
       service.requiredForUsers([
-        user({ roles: [{ id: 2, mfaRequired: true }] }),
-        user({ id: 2, roles: [{ id: 1, mfaRequired: null }] }),
-        user({ id: 3, password: null, roles: [{ id: 2, mfaRequired: true }] }),
-        user({ id: 4, roles: [{ id: 9, mfaRequired: true }] }),
+        user({ roles: [{ id: 2 }] }),
+        user({ id: 2, roles: [{ id: 1 }] }),
+        user({ id: 3, password: null, roles: [{ id: 2 }] }),
+        user({ id: 4, roles: [{ id: 9 }] }),
       ])
     ).resolves.toEqual([true, false, false, false]);
     expect(storeGet.mock.calls.filter(([{ key }]) => key === 'security-settings')).toHaveLength(1);
@@ -3745,10 +4037,7 @@ describe('mfa service: enforcement policy', () => {
     });
     await expect(service.exemptRoleIds()).resolves.toEqual(['9']);
     await expect(
-      service.requiredForUsers([
-        user({ roles: [{ id: 9, mfaRequired: null }] }),
-        user({ id: 2, roles: [{ id: 4, mfaRequired: null }] }),
-      ])
+      service.requiredForUsers([user({ roles: [{ id: 9 }] }), user({ id: 2, roles: [{ id: 4 }] })])
     ).resolves.toEqual([false, true]);
 
     const withoutSso = setup({ stored: { mfa: { mode: 'required' } }, ssoLockedRoles: ['9'] });
@@ -3778,12 +4067,8 @@ describe('mfa service: enforcement policy', () => {
       ssoEnabled: true,
       ssoLockedRoles: ['2'],
     });
-    await expect(
-      service.isMfaRequiredFor(user({ roles: [{ id: 2, mfaRequired: true }] }))
-    ).resolves.toBe(false);
-    await expect(
-      service.isMfaRequiredFor(user({ roles: [{ id: 1, mfaRequired: null }] }))
-    ).resolves.toBe(true);
+    await expect(service.isMfaRequiredFor(user({ roles: [{ id: 2 }] }))).resolves.toBe(false);
+    await expect(service.isMfaRequiredFor(user({ roles: [{ id: 1 }] }))).resolves.toBe(true);
   });
 
   test('a numeric ssoLockedRoles entry does not exempt -- EE itself would not lock that role either', async () => {
@@ -3792,12 +4077,8 @@ describe('mfa service: enforcement policy', () => {
       ssoEnabled: true,
       ssoLockedRoles: [2],
     });
-    await expect(
-      service.isExemptFromMfa(user({ roles: [{ id: 2, mfaRequired: true }] }))
-    ).resolves.toBe(false);
-    await expect(
-      service.isMfaRequiredFor(user({ roles: [{ id: 2, mfaRequired: true }] }))
-    ).resolves.toBe(true);
+    await expect(service.isExemptFromMfa(user({ roles: [{ id: 2 }] }))).resolves.toBe(false);
+    await expect(service.isMfaRequiredFor(user({ roles: [{ id: 2 }] }))).resolves.toBe(true);
   });
 
   test('ssoLockedRoles is ignored when the sso feature is off', async () => {
@@ -3805,9 +4086,7 @@ describe('mfa service: enforcement policy', () => {
       stored: { mfa: { mode: 'required' } },
       ssoLockedRoles: ['2'],
     });
-    await expect(
-      service.isMfaRequiredFor(user({ roles: [{ id: 2, mfaRequired: true }] }))
-    ).resolves.toBe(true);
+    await expect(service.isMfaRequiredFor(user({ roles: [{ id: 2 }] }))).resolves.toBe(true);
     expect(storeGet).not.toHaveBeenCalledWith({ key: 'auth' });
   });
 
@@ -3950,7 +4229,7 @@ describe('mfa service: stale grace stamps', () => {
 
     await service.clearGraceIfStale({
       ...users.get('1')!,
-      roles: [{ id: 5, mfaRequired: false }],
+      roles: [{ id: 5 }],
     } as never);
 
     expect(users.get('1')!.mfaGraceUntil).toBeNull();
@@ -4033,14 +4312,14 @@ describe('mfa service: enforce', () => {
   });
 
   test('not required in optional mode, nothing stamped: none, and no UPDATE is even attempted', async () => {
-    const { service, userMocks } = setup({ stored: { mfa: { mode: 'optional' } } });
+    const { service, stateMocks } = setup({ stored: { mfa: { mode: 'optional' } } });
 
     await expect(service.enforce({ id: 1 })).resolves.toEqual({ outcome: 'none' });
-    // Pins the `if (row.mfaGraceUntil || row.mfaLockedAt)` guard in front of
+    // Pins the `if (state?.graceUntil || state?.lockedAt)` guard in front of
     // `clearEnforcementStamps`: without it, every optional-mode login would fire a write, and this
     // is the one test that would catch deleting the guard -- every other "not required" case here
     // already has a stamp to clear.
-    expect(userMocks.updateMany).not.toHaveBeenCalled();
+    expect(stateMocks.updateMany).not.toHaveBeenCalled();
   });
 
   test('enrolled: nothing, whatever is stamped', async () => {
@@ -4067,7 +4346,7 @@ describe('mfa service: enforce', () => {
     expect(users.get('1')!.mfaGraceUntil).toEqual(new Date(graceUntil));
     expect(events).toEqual([
       expect.objectContaining({
-        userId: '1',
+        userId: 1,
         type: 'grace_started',
         metadata: { graceUntil: new Date(graceUntil).toISOString() },
       }),
@@ -4140,13 +4419,13 @@ describe('mfa service: enforce', () => {
   });
 
   test('a lock that loses the race to an unlock does not record locked', async () => {
-    const { service, users, events, userMocks } = setup({
+    const { service, users, events, stateMocks } = setup({
       user: { mfaGraceUntil: new Date(Date.now() - 1000) },
     });
     // Simulate an administrator unlocking between the read and the conditional lock: the
-    // precondition (`mfaGraceUntil <= now`) no longer holds at statement time.
-    const realUpdateMany = userMocks.updateMany;
-    userMocks.updateMany = vi.fn(async (args: any) => {
+    // precondition (`graceUntil <= now`) no longer holds at statement time.
+    const realUpdateMany = stateMocks.updateMany;
+    stateMocks.updateMany = vi.fn(async (args: any) => {
       users.get('1')!.mfaGraceUntil = null;
       return realUpdateMany(args);
     });
@@ -4160,11 +4439,11 @@ describe('mfa service: enforce', () => {
   });
 
   test('two lost races in a row on a required user with no grace fail closed rather than loop', async () => {
-    const { service, userMocks, strapi } = setup();
-    userMocks.updateMany = vi.fn(async () => ({ count: 0 }));
+    const { service, stateMocks, strapi } = setup();
+    stateMocks.updateMany = vi.fn(async () => ({ count: 0 }));
 
     await expect(service.enforce({ id: 1 })).resolves.toEqual({ outcome: 'refused' });
-    expect(userMocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(stateMocks.updateMany).toHaveBeenCalledTimes(2);
     // The retry itself is silent; only giving up after it warns, and only once.
     expect((strapi as any).log.warn).toHaveBeenCalledTimes(1);
     expect((strapi as any).log.warn).toHaveBeenCalledWith(expect.stringContaining('admin user 1'));
@@ -4223,17 +4502,19 @@ describe('mfa service: enforce', () => {
       expect(events).toHaveLength(0);
     });
 
-    // The row is about to be deleted, so nulling its MFA columns is pointless work -- and it
-    // bumps `updatedAt`, which changes the row the delete response echoes back. `admin-user`'s
-    // API suite compares that response against the user it captured beforehand.
-    test('does not write to the user row it is about to have deleted', async () => {
-      const { service, users, userMocks } = setup({
-        user: { mfaEnabledAt: new Date(), mfaSecret: 'enc:SECRET' },
+    // Writing to the row about to be deleted bumps `updatedAt`, which changes the row the delete
+    // response echoes back. `admin-user`'s API suite compares that response against the user it
+    // captured beforehand.
+    test('deletes the two-factor rows and does not write to the user row it is about to have deleted', async () => {
+      const { service, users, userMocks, totpRows, stateRows } = setup({
+        user: { mfaEnabledAt: new Date(), mfaSecret: 'enc:SECRET', mfaGraceUntil: new Date() },
       });
 
       await service.purgeUser('1');
 
-      expect(users.get('1')!.mfaSecret).toBe('enc:SECRET');
+      expect(users.get('1')!.mfaSecret).toBeNull();
+      expect(totpRows).toHaveLength(0);
+      expect(stateRows).toHaveLength(0);
       expect(userMocks.update).not.toHaveBeenCalled();
       expect(userMocks.updateMany).not.toHaveBeenCalled();
     });
@@ -4322,6 +4603,7 @@ describe('mfa service: trusted devices', () => {
         store: vi.fn(() => ({ get: vi.fn(async () => stored), set: vi.fn() })),
       },
     });
+    fixture.users.set('2', { id: 2, email: 'other@doe.com', password: 'hashed-2' });
     const service = createMfaService(defaultDeps(fixture.strapi));
     return { ...fixture, service, stored };
   };
@@ -4340,7 +4622,7 @@ describe('mfa service: trusted devices', () => {
     expect(granted!.token).toMatch(/^[0-9a-f]{64}$/);
     expect(trustedRows).toHaveLength(1);
     const [row] = trustedRows;
-    expect(row.userId).toBe('1');
+    expect(row.userId).toBe(1);
     expect(row.tokenHash).not.toBe(granted!.token);
     expect(row.tokenHash).toBe(hashTrustToken(granted!.token));
     expect(row.deviceId).toBe('dev-1');
@@ -4352,7 +4634,7 @@ describe('mfa service: trusted devices', () => {
 
     const event = events.find((e) => e.type === 'device_trusted');
     expect(event).toMatchObject({
-      userId: '1',
+      userId: 1,
       metadata: { days: 30, deviceName: row.deviceName },
     });
     expect(JSON.stringify(events)).not.toContain(granted!.token);
@@ -4529,7 +4811,7 @@ describe('mfa service: trusted devices', () => {
     await service.trustDevice('2', {});
     const idOf = (token: string) =>
       String(trustedRows.find((r) => r.tokenHash === hashTrustToken(token))!.id);
-    const theirsId = String(trustedRows.find((r) => r.userId === '2')!.id);
+    const theirsId = String(trustedRows.find((r) => String(r.userId) === '2')!.id);
 
     await expect(service.revokeTrustedDevice('1', theirsId, mine.token)).resolves.toEqual({
       revoked: false,
@@ -4544,7 +4826,7 @@ describe('mfa service: trusted devices', () => {
     await expect(service.revokeTrustedDevice('1', idOf(other.token), other.token)).resolves.toEqual(
       { revoked: true, current: true }
     );
-    expect(trustedRows.map((r) => r.userId)).toEqual(['2']);
+    expect(trustedRows.map((r) => String(r.userId))).toEqual(['2']);
     expect(events.filter((e) => e.type === 'device_trust_revoked')).toHaveLength(2);
   });
 
@@ -4556,9 +4838,9 @@ describe('mfa service: trusted devices', () => {
 
     await expect(service.revokeAllTrustedDevices('1', { byUserId: '9' })).resolves.toBe(2);
 
-    expect(trustedRows.map((r) => r.userId)).toEqual(['2']);
+    expect(trustedRows.map((r) => String(r.userId))).toEqual(['2']);
     expect(events.find((e) => e.type === 'device_trust_revoked')).toMatchObject({
-      userId: '1',
+      userId: 1,
       metadata: { count: 2, byUserId: '9' },
     });
     expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.device.trust.revoked', {
@@ -4617,8 +4899,8 @@ describe('mfa service: passkey registration', () => {
    *
    * `enrolled` defaults to `true`: the registration pair's enrolment invariant lives in the
    * service itself, so every test in this block that expects to reach *past* that guard needs the
-   * fixture user to already hold a TOTP factor -- `isEnrolled` only checks `mfaSecret` and
-   * `mfaEnabledAt` for truthiness, never decrypts either, so placeholders are enough. Only the
+   * fixture user to already hold an active TOTP factor -- the guard only checks that it has a
+   * secret, never decrypts it, so a placeholder is enough. Only the
    * tests that are specifically about the new guard pass `enrolled: false`.
    */
   const setup = ({
@@ -4887,7 +5169,7 @@ describe('mfa service: passkey registration', () => {
 
     expect(passkeyRows).toHaveLength(1);
     const [row] = passkeyRows;
-    expect(row.userId).toBe('1');
+    expect(row.userId).toBe(1);
     expect(row.credentialId).toBe('cred-1');
     expect(row.publicKey).toBe(isoBase64URL.fromBuffer(new Uint8Array([1, 2, 3, 4])));
     expect(row.counter).toBe(0);
@@ -4904,7 +5186,7 @@ describe('mfa service: passkey registration', () => {
     );
 
     expect(events.find((e) => e.type === 'passkey_registered')).toMatchObject({
-      userId: '1',
+      userId: 1,
       metadata: { deviceName: 'Work laptop' },
     });
     expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.passkey.registered', {
@@ -5126,7 +5408,7 @@ describe('mfa service: passkey registration', () => {
     await expect(service.deletePasskey('1', mine)).resolves.toBe(true);
     expect(passkeyRows).toHaveLength(1);
     expect(events.find((e) => e.type === 'passkey_removed')).toMatchObject({
-      userId: '1',
+      userId: 1,
       metadata: { deviceName: 'Seeded 0' },
     });
     expect(strapi.eventHub.emit).toHaveBeenCalledWith('admin.mfa.passkey.removed', {
@@ -5135,7 +5417,7 @@ describe('mfa service: passkey registration', () => {
   });
 
   test("deletePasskey's write is scoped by userId as well as id, not id alone", async () => {
-    const { service, passkeyMocks, passkeyRows } = setup();
+    const { service, factorMocks, passkeyRows } = setup();
     seedPasskeys(passkeyRows, '1', 1);
     const row = passkeyRows[0];
 
@@ -5144,8 +5426,8 @@ describe('mfa service: passkey registration', () => {
     // The row was already fetched scoped to the caller, but the read and the write are two
     // statements: this asserts the write itself carries `userId` too, rather than trusting the
     // read's scope to still hold by the time the delete runs.
-    expect(passkeyMocks.deleteMany).toHaveBeenCalledWith({
-      where: { id: row.id, userId: '1' },
+    expect(factorMocks.deleteMany).toHaveBeenCalledWith({
+      where: { id: row.id, userId: 1, type: 'passkey' },
     });
   });
 
@@ -5480,7 +5762,7 @@ describe('mfa service: passkey login', () => {
   // alone is not enough: the write must repeat it. This one matters most, because it advances
   // the clone-detection counter.
   test("a successful assertion's counter/lastUsedAt write is scoped by userId as well as id, not id alone", async () => {
-    const { service, passkeyRows, passkeyMocks } = setup();
+    const { service, passkeyRows, factorMocks } = setup();
     const row = seedCredential(passkeyRows, '1');
     const { token } = await service.createChallenge('1');
     await service.authenticationOptions(token);
@@ -5490,8 +5772,8 @@ describe('mfa service: passkey login', () => {
       service.verifyAssertion(token, assertionFor(row.credentialId) as never)
     ).resolves.toEqual({ userId: '1' });
 
-    expect(passkeyMocks.update).toHaveBeenCalledWith({
-      where: { id: row.id, userId: '1' },
+    expect(factorMocks.update).toHaveBeenCalledWith({
+      where: { id: row.id, userId: 1, type: 'passkey' },
       data: { counter: 6, lastUsedAt: expect.any(Date) },
     });
   });

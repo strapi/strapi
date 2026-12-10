@@ -193,7 +193,7 @@ describe('Admin MFA: the TOTP factor end to end', () => {
     // tests' logins are still live, so their notices are cleared first.
     await strapi.db
       .query('admin::mfa-event')
-      .updateMany({ where: { userId: String(user.id) }, data: { seenAt: new Date() } });
+      .updateMany({ where: { userId: user.id }, data: { seenAt: new Date() } });
     const headers = await bearer();
     const challenge = await login();
     await completeChallenge(challenge.body.data.challengeToken, '000000');
@@ -216,7 +216,7 @@ describe('Admin MFA: the TOTP factor end to end', () => {
     // unseen for every other session; start from nothing.
     await strapi.db
       .query('admin::mfa-event')
-      .updateMany({ where: { userId: String(user.id) }, data: { seenAt: new Date() } });
+      .updateMany({ where: { userId: user.id }, data: { seenAt: new Date() } });
     // Each login spends a recovery code, so each records one `recovery_code_used`.
     const sessionA = await bearer();
     const sessionB = await bearer();
@@ -248,7 +248,7 @@ describe('Admin MFA: the TOTP factor end to end', () => {
     // rotated session must still not be told about its own login, and other logins still must.
     await strapi.db
       .query('admin::mfa-event')
-      .updateMany({ where: { userId: String(user.id) }, data: { seenAt: new Date() } });
+      .updateMany({ where: { userId: user.id }, data: { seenAt: new Date() } });
     const typesFor = async (headers: Record<string, string>) =>
       (await createRequest({ strapi }).get('/admin/mfa/notices', { headers })).body.data.map(
         (n: any) => n.type
@@ -278,7 +278,7 @@ describe('Admin MFA: the TOTP factor end to end', () => {
   test('a newer login cannot clear a notice from before it began while an older login is live', async () => {
     await strapi.db
       .query('admin::mfa-event')
-      .updateMany({ where: { userId: String(user.id) }, data: { seenAt: new Date() } });
+      .updateMany({ where: { userId: user.id }, data: { seenAt: new Date() } });
     const failedTypes = async (headers: Record<string, string>) =>
       (await createRequest({ strapi }).get('/admin/mfa/notices', { headers })).body.data
         .map((n: any) => n.type)

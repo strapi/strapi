@@ -55,7 +55,7 @@ const assertPasskeyRegistrationAllowed = async (mfa: MfaService, userId: string)
   if (!(await mfa.passkeySettings()).enabled) {
     throw new ValidationError(PASSKEYS_DISABLED);
   }
-  if (!(await mfa.isEnrolled(userId))) {
+  if (!(await mfa.hasActiveTotp(userId))) {
     throw new ValidationError(PASSKEY_NEEDS_TOTP);
   }
 };
@@ -99,18 +99,18 @@ export default {
     const user = ctx.state.user as AdminUser;
     const userId = String(user.id);
     const enrolled = await mfa.isEnrolled(userId);
+    const summary = await mfa.summariseUser(user.id);
 
     // The secret and otpauth URI are returned only by /mfa/enrol, once, and never again.
     ctx.body = {
       data: {
         enabled: enrolled,
-        // Normalised like `graceUntil` below: the raw column is whatever the driver returned for a
-        // datetime, so two adjacent timestamps could otherwise reach the client in two shapes.
-        enabledAt: enrolled && user.mfaEnabledAt ? new Date(user.mfaEnabledAt).toISOString() : null,
+        // When the earliest active factor was activated
+        enabledAt: enrolled && summary.enabledAt ? summary.enabledAt.toISOString() : null,
         recoveryCodesRemaining: enrolled ? await mfa.countUnusedRecoveryCodes(userId) : 0,
         codesAcknowledged: enrolled ? await mfa.areCodesAcknowledged(userId) : false,
         required: await mfa.isMfaRequiredFor(user),
-        graceUntil: user.mfaGraceUntil ? new Date(user.mfaGraceUntil).toISOString() : null,
+        graceUntil: summary.graceUntil ? summary.graceUntil.toISOString() : null,
         trustedDevicesEnabled: (await mfa.trustedDeviceSettings()).enabled,
         // Not the org policy alone: an IP-literal `admin.absoluteUrl` (the default production shape)
         // would otherwise advertise a section whose "Add a passkey" button cannot work.
@@ -308,7 +308,7 @@ export default {
 
     // Administrator recovery, for *another* account. Turned on yourself it is a cheaper
     // `/mfa/disable`: no password, no code, and no `isMfaRequiredFor` refusal. Under
-    // `mode: 'required'` that is an escape hatch -- `disable()` leaves `mfaGraceUntil` null, so the
+    // `mode: 'required'` that is an escape hatch -- `disable()` leaves `graceUntil` null, so the
     // next login stamps a fresh grace and the holder has the full window of password-only access
     // again, repeatable. It also lets a stolen session strip the factor that session should have
     // needed. Anyone entitled to drop their own factor can do it through `/mfa/disable`, which

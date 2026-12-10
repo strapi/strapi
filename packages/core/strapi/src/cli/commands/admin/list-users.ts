@@ -6,24 +6,31 @@ import { createStrapi, compileStrapi } from '@strapi/core';
 import { runAction } from '../../utils/helpers';
 import type { StrapiCommand } from '../../types';
 
+interface MfaUserSummary {
+  enabledAt: Date | null;
+  graceUntil: Date | null;
+  lockedAt: Date | null;
+}
+
 interface MfaService {
   isEnabled(): boolean;
   requiredForUsers(users: unknown[]): Promise<boolean[]>;
+  summariseUsers(userIds: unknown[]): Promise<MfaUserSummary[]>;
 }
 
 const formatDate = (value: string | Date) => new Date(value).toISOString();
 
-/** The same fields the admin panel's user list shows, from the same service call. */
-const formatMfaState = (user: any, required: boolean) => {
-  if (user.mfaLockedAt) {
-    return chalk.red(`locked (${formatDate(user.mfaLockedAt)})`);
+/** The same fields the admin panel's user list shows, from the same service calls. */
+const formatMfaState = (summary: MfaUserSummary | undefined, required: boolean) => {
+  if (summary?.lockedAt) {
+    return chalk.red(`locked (${formatDate(summary.lockedAt)})`);
   }
-  if (user.mfaEnabledAt) {
+  if (summary?.enabledAt) {
     return chalk.green('enrolled');
   }
   if (required) {
     return chalk.yellow(
-      user.mfaGraceUntil ? `required (grace until ${formatDate(user.mfaGraceUntil)})` : 'required'
+      summary?.graceUntil ? `required (grace until ${formatDate(summary.graceUntil)})` : 'required'
     );
   }
   return '-';
@@ -48,13 +55,17 @@ const action = async () => {
       'isActive',
       'blocked',
       // Read for the 2FA column, never printed: the exemption check needs the password field
-      ...(showMfa ? ['password', 'mfaEnabledAt', 'mfaGraceUntil', 'mfaLockedAt'] : []),
+      ...(showMfa ? ['password'] : []),
     ],
     populate: ['roles'],
     pageSize: 100,
   });
 
+  // Only with the feature on: with its future flag off the two-factor models do not exist
   const required = showMfa ? await mfa.requiredForUsers(list.results) : [];
+  const summaries = showMfa
+    ? await mfa.summariseUsers(list.results.map((user: { id: unknown }) => user.id))
+    : [];
 
   const infoTable = new CLITable({
     head: [
@@ -79,7 +90,7 @@ const action = async () => {
       user.isActive === true ? chalk.green('true') : chalk.red('false'),
       user.blocked === true ? chalk.red('true') : chalk.green('false'),
       roles.length > 0 ? roles : chalk.yellow('No roles assigned'),
-      ...(showMfa ? [formatMfaState(user, required[index])] : []),
+      ...(showMfa ? [formatMfaState(summaries[index], required[index])] : []),
     ]);
   });
 

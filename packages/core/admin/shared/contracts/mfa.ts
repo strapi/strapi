@@ -6,14 +6,13 @@ import type {
 } from '@simplewebauthn/browser';
 import type { Data } from '@strapi/types';
 import type { LoginMfa } from './authentication';
-import type { AdminUser } from './shared';
 
 /** Never carries the secret, an otpauth URI or a recovery code. */
 export declare namespace Me {
   export interface Response {
     data: {
       enabled: boolean;
-      enabledAt: AdminUser['mfaEnabledAt'];
+      enabledAt: string | null;
       recoveryCodesRemaining: number;
       codesAcknowledged: boolean;
       required: boolean;

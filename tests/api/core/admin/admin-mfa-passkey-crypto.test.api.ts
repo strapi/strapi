@@ -123,8 +123,8 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
     expect(registered.body.data.name).toBe('Software key');
 
     const row = await strapi.db
-      .query('admin::mfa-passkey')
-      .findOne({ where: { userId: String(user.id) } });
+      .query('admin::mfa-factor')
+      .findOne({ where: { userId: user.id, type: 'passkey' } });
     expect(row.credentialId).toBe(authenticator.credentialId);
     expect(row.publicKey).toEqual(expect.any(String));
   });
@@ -142,7 +142,9 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
 
     expect(again.statusCode).toBe(400);
     expect(
-      await strapi.db.query('admin::mfa-passkey').count({ where: { userId: String(user.id) } })
+      await strapi.db
+        .query('admin::mfa-factor')
+        .count({ where: { userId: user.id, type: 'passkey' } })
     ).toBe(1);
   });
 

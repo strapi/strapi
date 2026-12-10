@@ -61,12 +61,6 @@ describe('authentication controller', () => {
       email: 'admin@example.com',
       password: 'hashed',
       isActive: true,
-      // Carried on every fixture so a test that switches to `realSanitizeUser` (below) has a
-      // non-vacuous fixture to strip them from -- present here, and only here, matters for
-      // tests that actually invoke the real sanitizer.
-      mfaSecret: 'encrypted-secret-ciphertext',
-      mfaEnabledAt: '2026-01-01T00:00:00.000Z',
-      mfaLastUsedStep: 42,
     };
     const sanitizedUser = { id: 7, email: 'admin@example.com' };
 
@@ -237,13 +231,6 @@ describe('authentication controller', () => {
         provider: 'local',
       });
 
-      const [, mfaRequiredPayload] = emit.mock.calls.find(
-        ([eventName]) => eventName === 'admin.auth.mfa_required'
-      )!;
-      expect(mfaRequiredPayload.user).not.toHaveProperty('mfaSecret');
-      expect(mfaRequiredPayload.user).not.toHaveProperty('mfaEnabledAt');
-      expect(mfaRequiredPayload.user).not.toHaveProperty('mfaLastUsedStep');
-
       expect(emit).not.toHaveBeenCalledWith('admin.auth.success', expect.anything());
     });
 
@@ -271,9 +258,6 @@ describe('authentication controller', () => {
       expect(ctx.body).toEqual({
         data: { token: 'access-token', accessToken: 'access-token', user: expectedUser },
       });
-      expect((ctx.body as any).data.user).not.toHaveProperty('mfaSecret');
-      expect((ctx.body as any).data.user).not.toHaveProperty('mfaEnabledAt');
-      expect((ctx.body as any).data.user).not.toHaveProperty('mfaLastUsedStep');
 
       expect(emit).toHaveBeenCalledWith('admin.auth.success', {
         user: expectedUser,

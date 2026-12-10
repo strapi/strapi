@@ -83,7 +83,7 @@ describe('Admin MFA trusted devices', () => {
   };
 
   const trustedRows = () =>
-    strapi.db.query('admin::mfa-trusted-device').findMany({ where: { userId: String(editor.id) } });
+    strapi.db.query('admin::mfa-trusted-device').findMany({ where: { userId: editor.id } });
 
   const putSettings = (body: Record<string, unknown>) =>
     rq({ url: '/admin/security-settings', method: 'PUT', body });
@@ -349,7 +349,7 @@ describe('Admin MFA trusted devices', () => {
       // "not found for a made-up id".
       const foreignRow = await strapi.db.query('admin::mfa-trusted-device').create({
         data: {
-          userId: String(superAdminId),
+          userId: superAdminId,
           tokenHash: 'not-a-real-hash-super-admin',
           deviceId: null,
           deviceName: null,
@@ -452,7 +452,7 @@ describe('Admin MFA trusted devices', () => {
     expect(await trustedRows()).toHaveLength(0);
 
     const events = await strapi.db.query('admin::mfa-event').findMany({
-      where: { userId: String(editor.id), type: 'device_trust_revoked' },
+      where: { userId: editor.id, type: 'device_trust_revoked' },
       orderBy: { id: 'desc' },
     });
     expect(events[0].metadata).toMatchObject({ count: 1, byUserId: String(superAdminId) });

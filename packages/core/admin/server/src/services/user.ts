@@ -3,7 +3,7 @@ import _, { defaults } from 'lodash';
 import { arrays, errors, emitAudit } from '@strapi/utils';
 import type { Data } from '@strapi/types';
 import { createUser, hasSuperAdminRole } from '../domain/user';
-import constants, { PRIVATE_MFA_FIELDS } from './constants';
+import constants from './constants';
 import {
   AUDITED_EVENTS,
   LEGACY_USER_EVENTS,
@@ -64,7 +64,6 @@ const sanitizeUser = (user: AdminUser): SanitizedAdminUser => {
       'resetPasswordTokenExpiresAt',
       'registrationToken',
       'roles',
-      ...PRIVATE_MFA_FIELDS,
     ]),
     roles: user.roles && user.roles.map(sanitizeUserRoles),
   };

@@ -5,16 +5,32 @@ import createMfaService from '../mfa';
 type Row = {
   id: number;
   password: string | null;
-  mfaEnabledAt: string | null;
-  mfaSecret: string | null;
-  roles: Array<{ id: number; mfaRequired?: boolean }>;
+  enrolled: boolean;
+  roles: Array<{ id: number }>;
 };
 
 const build = (
   rows: Row[],
-  { ssoLockedRoles = [] as string[], storedMode = undefined as string | undefined } = {}
+  {
+    ssoLockedRoles = [] as string[],
+    storedMode = undefined as string | undefined,
+    requiredRoleIds = [] as number[],
+  } = {}
 ) => {
-  const findMany = vi.fn(async () => rows.map((row) => ({ ...row, roles: [...row.roles] })));
+  const findMany = vi.fn(async () =>
+    rows.map(({ enrolled: _, ...row }) => ({ ...row, roles: [...row.roles] }))
+  );
+  // The active factors and the stored role requirements, each read once per call
+  const factorFindMany = vi.fn(async () =>
+    rows.filter((row) => row.enrolled).map((row) => ({ userId: row.id }))
+  );
+  const requirementFindMany = vi.fn(async () => requiredRoleIds.map((roleId) => ({ roleId })));
+  const query = (uid: string) => {
+    if (uid === 'admin::user') return { findMany };
+    if (uid === 'admin::mfa-factor') return { findMany: factorFindMany };
+    if (uid === 'admin::mfa-role-requirement') return { findMany: requirementFindMany };
+    throw new Error(`Unexpected query uid in mock: ${uid}`);
+  };
   const storeGet = vi.fn(async ({ key }: { key: string }) =>
     key === 'security-settings'
       ? { mfa: storedMode ? { mode: storedMode } : {} }
@@ -22,7 +38,7 @@ const build = (
   );
 
   const strapi = {
-    db: { query: () => ({ findMany }) },
+    db: { query },
     ee: { features: { isEnabled: (name: string) => name === 'sso' && ssoLockedRoles.length > 0 } },
     store: () => ({ get: storeGet }),
     config: { get: (_key: string, fallback: unknown) => fallback },
@@ -39,8 +55,8 @@ const build = (
   return { service, findMany, storeGet };
 };
 
-const enrolled = { mfaEnabledAt: '2026-09-01T00:00:00.000Z', mfaSecret: 'enc:x' };
-const notEnrolled = { mfaEnabledAt: null, mfaSecret: null };
+const enrolled = { enrolled: true };
+const notEnrolled = { enrolled: false };
 
 /**
  * The numbers the "require two-factor authentication?" confirmation shows before a raise is
@@ -110,11 +126,11 @@ describe('enforcementImpact', () => {
   });
 
   test('counts only the accounts the change adds, not those already required', async () => {
-    const withFlags: Row[] = [
-      { id: 1, password: 'hash', ...enrolled, roles: [{ id: 2, mfaRequired: true }] },
-      { id: 2, password: 'hash', ...notEnrolled, roles: [{ id: 4, mfaRequired: false }] },
+    const withRequirements: Row[] = [
+      { id: 1, password: 'hash', ...enrolled, roles: [{ id: 2 }] },
+      { id: 2, password: 'hash', ...notEnrolled, roles: [{ id: 4 }] },
     ];
-    const { service } = build(withFlags, { storedMode: 'optional' });
+    const { service } = build(withRequirements, { storedMode: 'optional', requiredRoleIds: [2] });
 
     // Role 3 has no users: requiring it alongside role 2 adds nobody.
     await expect(

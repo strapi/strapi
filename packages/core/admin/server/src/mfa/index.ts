@@ -8,6 +8,7 @@ import { MFA_ACTION_UIDS } from '../services/permission/dormant-actions';
 import { persistTablesWithPrefix } from '../../../ee/server/src/services/persist-tables';
 import { isMfaFlagOn } from './flag';
 import { registerMfaModelHooks } from './model-hooks';
+import { MFA_MODELS } from './models';
 
 export { FUTURE_FLAG, isMfaFlagOn } from './flag';
 
@@ -41,6 +42,8 @@ export default {
       return;
     }
 
+    // Before the database loads its schema, like the Content Manager's history model
+    MFA_MODELS.forEach((model) => strapi.get('models').add(model));
     strapi.get('policies').add('admin::', { isMfaEnabled });
     strapi.get('middlewares').add('admin::', { 'mfa-rate-limit': mfaRateLimit });
   },

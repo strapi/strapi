@@ -5,7 +5,7 @@ import { createAuthRequest, createRequest } from 'api-tests/request';
 import { createUtils } from 'api-tests/utils';
 import { base32Decode, generateTotp } from '../../../utils/totp';
 
-import { resetSharedMfaState } from './utils/mfa-state';
+import { readUserState, resetSharedMfaState, writeUserState } from './utils/mfa-state';
 
 jest.setTimeout(120_000);
 
@@ -65,7 +65,7 @@ describe('Admin MFA enforcement', () => {
     createRequest({ strapi }).post('/admin/login', { body: { email, password } });
 
   const setGrace = (userId: number, when: Date | null) =>
-    strapi.db.query('admin::user').update({ where: { id: userId }, data: { mfaGraceUntil: when } });
+    writeUserState(strapi, userId, { graceUntil: when });
 
   test('defaults: off, 7 days, no required roles', async () => {
     const res = await rq({ url: '/admin/security-settings', method: 'GET' });
@@ -179,8 +179,8 @@ describe('Admin MFA enforcement', () => {
       expect(graceUntil).toBeGreaterThan(Date.now() + 47 * 60 * 60 * 1000);
       expect(graceUntil).toBeLessThan(Date.now() + 49 * 60 * 60 * 1000);
 
-      const row = await strapi.db.query('admin::user').findOne({ where: { id: editor.id } });
-      expect(new Date(row.mfaGraceUntil).getTime()).toBe(graceUntil);
+      const state = await readUserState(strapi, editor.id);
+      expect(new Date(state.graceUntil).getTime()).toBe(graceUntil);
     });
 
     // Only the accounts the change adds are counted.

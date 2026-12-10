@@ -33,18 +33,23 @@ import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_TOTP } from './mfa-pas
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { sessionFamilyOf, type AdminSessionFamily } from '../../../shared/utils/session-auth';
 import { FUTURE_FLAG, isMfaFlagOn } from '../mfa/flag';
+import { createMfaQuery } from '../mfa/query';
+import {
+  CHALLENGE_UID,
+  EVENT_UID,
+  FACTOR_UID,
+  RECOVERY_CODE_UID,
+  ROLE_REQUIREMENT_UID,
+  TRUSTED_DEVICE_UID,
+  USER_STATE_UID,
+} from '../mfa/models';
 
 const { ApplicationError, RateLimitError, ValidationError } = errors;
 
 export { FUTURE_FLAG };
 
 const USER_UID = 'admin::user';
-const RECOVERY_CODE_UID = 'admin::mfa-recovery-code';
-const CHALLENGE_UID = 'admin::mfa-challenge';
-const EVENT_UID = 'admin::mfa-event';
 const SESSION_UID = 'admin::session';
-const TRUSTED_DEVICE_UID = 'admin::mfa-trusted-device';
-const PASSKEY_UID = 'admin::mfa-passkey';
 
 const MAX_TOTP_CODE_LENGTH = 8;
 
@@ -109,12 +114,42 @@ export type EnforceOutcome =
 export type AdminUserRow = {
   id: Data.ID;
   password?: string | null;
-  roles?: Array<{ id: Data.ID; mfaRequired?: boolean | null }> | null;
-  mfaSecret?: string | null;
-  mfaEnabledAt?: string | Date | null;
-  mfaGraceUntil?: string | Date | null;
-  mfaLockedAt?: string | Date | null;
+  roles?: Array<{ id: Data.ID }> | null;
 };
+
+/** A row of `admin::mfa-user-state`: the enforcement stamps and the pending passkey ceremony. */
+export type MfaUserStateRow = {
+  id: Data.ID;
+  userId: Data.ID;
+  graceUntil?: string | Date | null;
+  lockedAt?: string | Date | null;
+  passkeyRegistrationChallenge?: string | null;
+  passkeyRegistrationChallengeExpiresAt?: string | Date | null;
+};
+
+/** What the users list, `/mfa/me` and the CLI show of an account's two-factor state. */
+export type MfaUserSummary = {
+  /** When the account's earliest active factor was activated; null when it has none. */
+  enabledAt: Date | null;
+  graceUntil: Date | null;
+  lockedAt: Date | null;
+};
+
+type TotpFactorRow = {
+  id: Data.ID;
+  userId: Data.ID;
+  status: 'pending' | 'active';
+  secret?: string | null;
+  /** `biginteger` reads back as a string on some dialects. */
+  lastUsedStep?: string | number | null;
+  activatedAt?: string | Date | null;
+};
+
+const toDate = (value: string | Date | null | undefined): Date | null =>
+  value ? new Date(value) : null;
+
+/** `userId` columns are integers referencing `admin_users.id`. */
+const userIdOf = (userId: Data.ID): number => Number(userId);
 
 interface EncryptionLike {
   encrypt(value: string): string | null;
@@ -162,6 +197,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     strapi.features.future.isEnabled(FUTURE_FLAG) && config().enabled;
 
   const userQuery = () => strapi.db.query(USER_UID);
+  const mfaQuery = createMfaQuery(strapi);
+  const factorQuery = () => mfaQuery(FACTOR_UID);
+  const stateQuery = () => mfaQuery(USER_STATE_UID);
+  const roleRequirementQuery = () => mfaQuery(ROLE_REQUIREMENT_UID);
 
   const loadUser = async (userId: string) => {
     const user = await userQuery().findOne({ where: { id: userId } });
@@ -171,20 +210,71 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     return user;
   };
 
+  /**
+   * Whether the account has an active factor, which is what makes `/login` answer with a
+   * challenge. Only TOTP factors activate an account so far: a passkey can be added only beside
+   * one. False with the flag off, when the models do not exist.
+   */
   const isEnrolled = async (userId: string): Promise<boolean> => {
-    const user = await userQuery().findOne({ where: { id: userId } });
-    return Boolean(user?.mfaEnabledAt && user?.mfaSecret);
+    if (!isMfaFlagOn(strapi)) {
+      return false;
+    }
+    const count = await factorQuery().count({
+      where: { userId: userIdOf(userId), status: 'active' },
+    });
+    return count > 0;
+  };
+
+  const findTotp = (userId: string, status: 'pending' | 'active') =>
+    factorQuery().findOne({
+      where: { userId: userIdOf(userId), type: 'totp', status },
+      orderBy: [{ id: 'desc' }],
+    }) as Promise<TotpFactorRow | null>;
+
+  const hasActiveTotp = async (userId: string): Promise<boolean> =>
+    Boolean((await findTotp(userId, 'active'))?.secret);
+
+  const findState = (userId: string) =>
+    stateQuery().findOne({
+      where: { userId: userIdOf(userId) },
+    }) as Promise<MfaUserStateRow | null>;
+
+  /**
+   * The user's state row, created on first use. Two first uses can race: the loser's insert hits
+   * the unique `user_id` and it reads the winner's row. Never called inside a transaction, where
+   * that failed insert would abort the transaction on Postgres.
+   */
+  const ensureState = async (userId: string): Promise<MfaUserStateRow> => {
+    const existing = await findState(userId);
+    if (existing) {
+      return existing;
+    }
+    try {
+      return (await stateQuery().create({ data: { userId: userIdOf(userId) } })) as MfaUserStateRow;
+    } catch (error) {
+      const raced = await findState(userId);
+      if (raced) {
+        return raced;
+      }
+      throw error;
+    }
+  };
+
+  /** The roles whose holders `optional` enforcement requires. */
+  const readRequiredRoleIds = async (): Promise<Set<string>> => {
+    const rows = (await roleRequirementQuery().findMany({ select: ['roleId'] })) as Array<{
+      roleId: Data.ID;
+    }>;
+    return new Set(rows.map((row) => String(row.roleId)));
   };
 
   /** Memoised onto the row: `isMfaRequiredFor` can need roles twice in one call and both reads
    * must agree. */
-  const loadRoles = async (
-    user: AdminUserRow
-  ): Promise<Array<{ id: Data.ID; mfaRequired?: boolean | null }>> => {
+  const loadRoles = async (user: AdminUserRow): Promise<Array<{ id: Data.ID }>> => {
     if (Array.isArray(user.roles)) {
       return user.roles;
     }
-    const loaded = await userQuery().load(user, 'roles', { select: ['id', 'mfaRequired'] });
+    const loaded = await userQuery().load(user, 'roles', { select: ['id'] });
     const roles = Array.isArray(loaded) ? loaded : [];
     user.roles = roles;
     return roles;
@@ -233,6 +323,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     // No store read for a password-less account: it is exempt whatever SSO says.
     !user.password || isExemptGiven(user, await readSsoLockedRoles());
 
+  const holdsRequiredRole = async (user: AdminUserRow, required: Set<string>) =>
+    (await loadRoles(user)).some((role) => required.has(String(role.id)));
+
   const isMfaRequiredFor = async (
     user: AdminUserRow,
     enforcement?: MfaEnforcement
@@ -253,14 +346,13 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       return true;
     }
 
-    const roles = await loadRoles(user);
-    return roles.some((role) => role.mfaRequired === true);
+    return holdsRequiredRole(user, await readRequiredRoleIds());
   };
 
   /**
-   * `isMfaRequiredFor` for a page of users, with the enforcement settings and the SSO-locked roles
-   * read once rather than once per row. For the users list, which shows a required account that has
-   * not started its grace period yet, and must not cost two store reads a row to do it.
+   * `isMfaRequiredFor` for a page of users, with the enforcement settings, the required roles and
+   * the SSO-locked roles read once rather than once per row. For the users list, which shows a
+   * required account that has not started its grace period yet.
    */
   const requiredForUsers = async (users: AdminUserRow[]): Promise<boolean[]> => {
     if (!isEnabled() || users.length === 0) {
@@ -273,6 +365,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }
 
     const lockedRoles = await readSsoLockedRoles();
+    const required = mode === 'optional' ? await readRequiredRoleIds() : new Set<string>();
     return Promise.all(
       users.map(async (user) => {
         if (await isExemptGiven(user, lockedRoles)) {
@@ -281,16 +374,64 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
         if (mode === 'required') {
           return true;
         }
-        const roles = await loadRoles(user);
-        return roles.some((role) => role.mfaRequired === true);
+        return holdsRequiredRole(user, required);
       })
     );
   };
 
-  const DAY_MS = 24 * 60 * 60 * 1000;
+  /**
+   * The two-factor state of a page of users, in their order: two queries for the whole page. With
+   * the flag off every account reads as having none.
+   */
+  const summariseUsers = async (userIds: Data.ID[]): Promise<MfaUserSummary[]> => {
+    const empty = (): MfaUserSummary => ({ enabledAt: null, graceUntil: null, lockedAt: null });
+    if (!isMfaFlagOn(strapi) || userIds.length === 0) {
+      return userIds.map(empty);
+    }
 
-  const isEnrolledRow = (user: AdminUserRow): boolean =>
-    Boolean(user.mfaEnabledAt && user.mfaSecret);
+    const ids = userIds.map(userIdOf);
+    const [factors, states] = await Promise.all([
+      factorQuery().findMany({
+        where: { userId: { $in: ids }, status: 'active' },
+        select: ['userId', 'activatedAt', 'createdAt'],
+      }) as Promise<
+        Array<{
+          userId: Data.ID;
+          activatedAt?: Date | string | null;
+          createdAt?: Date | string | null;
+        }>
+      >,
+      stateQuery().findMany({
+        where: { userId: { $in: ids } },
+        select: ['userId', 'graceUntil', 'lockedAt'],
+      }) as Promise<MfaUserStateRow[]>,
+    ]);
+
+    const enabledAt = new Map<string, Date>();
+    for (const factor of factors) {
+      const at = toDate(factor.activatedAt ?? factor.createdAt);
+      const key = String(factor.userId);
+      const earliest = enabledAt.get(key);
+      if (at && (!earliest || at < earliest)) {
+        enabledAt.set(key, at);
+      }
+    }
+    const stateOf = new Map(states.map((state) => [String(state.userId), state]));
+
+    return userIds.map((id) => {
+      const state = stateOf.get(String(id));
+      return {
+        enabledAt: enabledAt.get(String(id)) ?? null,
+        graceUntil: toDate(state?.graceUntil),
+        lockedAt: toDate(state?.lockedAt),
+      };
+    });
+  };
+
+  const summariseUser = async (userId: Data.ID): Promise<MfaUserSummary> =>
+    (await summariseUsers([userId]))[0];
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
 
   /**
    * How many active accounts a proposed enforcement would put on the clock, and how many of those
@@ -299,7 +440,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    *
    * Decided per user with the same rules `isMfaRequiredFor` applies -- an account with no local
    * password is exempt, and so is one holding an SSO-locked role -- but against the *proposed*
-   * roles rather than the stored flags. Iterated in memory: admin user tables are small, and
+   * roles rather than the stored ones. Iterated in memory: admin user tables are small, and
    * exact parity with the enforcement path matters more than a clever query that could drift
    * from it. Inactive accounts cannot sign in at all, so they are nobody's problem here.
    *
@@ -322,11 +463,18 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     const users = (await userQuery().findMany({
       where: { isActive: true },
-      select: ['id', 'password', 'mfaEnabledAt', 'mfaSecret'],
-      populate: { roles: { select: ['id', 'mfaRequired'] } },
+      select: ['id', 'password'],
+      populate: { roles: { select: ['id'] } },
     })) as AdminUserRow[];
 
+    const activeFactors = (await factorQuery().findMany({
+      where: { status: 'active' },
+      select: ['userId'],
+    })) as Array<{ userId: Data.ID }>;
+    const enrolledIds = new Set(activeFactors.map((factor) => String(factor.userId)));
+
     const required = new Set(proposal.requiredRoles.map(String));
+    const storedRequired = currentMode === 'optional' ? await readRequiredRoleIds() : new Set();
     const lockedRoles = await readSsoLockedRoles();
     let affected = 0;
     let enrolled = 0;
@@ -338,13 +486,12 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       const roles = Array.isArray(user.roles) ? user.roles : [];
       const subject =
         proposal.mode === 'required' || roles.some((role) => required.has(String(role.id)));
-      const alreadyRequired =
-        currentMode === 'optional' && roles.some((role) => role.mfaRequired === true);
+      const alreadyRequired = roles.some((role) => storedRequired.has(String(role.id)));
       if (!subject || alreadyRequired) {
         continue;
       }
       affected += 1;
-      if (isEnrolledRow(user)) {
+      if (enrolledIds.has(String(user.id))) {
         enrolled += 1;
       }
     }
@@ -355,18 +502,19 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   /** One conditional UPDATE each; read-then-write would let a refresh-path lock race an
    * administrator's unlock and silently win. */
   const stampGrace = async (userId: string, graceUntil: Date): Promise<boolean> => {
-    const { count } = await userQuery().updateMany({
-      where: { id: userId, mfaGraceUntil: null, mfaLockedAt: null },
-      data: { mfaGraceUntil: graceUntil },
+    await ensureState(userId);
+    const { count } = await stateQuery().updateMany({
+      where: { userId: userIdOf(userId), graceUntil: null, lockedAt: null },
+      data: { graceUntil },
     });
     return count === 1;
   };
 
-  /** The `$lte now` precondition fails the lock if anything rewrote `mfaGraceUntil` since the read. */
+  /** The `$lte now` precondition fails the lock if anything rewrote `graceUntil` since the read. */
   const lockAccount = async (userId: string, now: Date): Promise<boolean> => {
-    const { count } = await userQuery().updateMany({
-      where: { id: userId, mfaLockedAt: null, mfaGraceUntil: { $lte: now } },
-      data: { mfaLockedAt: now },
+    const { count } = await stateQuery().updateMany({
+      where: { userId: userIdOf(userId), lockedAt: null, graceUntil: { $lte: now } },
+      data: { lockedAt: now },
     });
     return count === 1;
   };
@@ -379,15 +527,19 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * `previous` is the row before the change, with its roles.
    */
   const clearGraceIfStale = async (previous: AdminUserRow): Promise<void> => {
-    if (!previous.mfaGraceUntil || previous.mfaLockedAt) {
+    if (!isMfaFlagOn(strapi)) {
+      return;
+    }
+    const state = await findState(String(previous.id));
+    if (!state?.graceUntil || state.lockedAt) {
       return;
     }
     if (await isMfaRequiredFor(previous)) {
       return;
     }
-    await userQuery().updateMany({
-      where: { id: String(previous.id), mfaLockedAt: null },
-      data: { mfaGraceUntil: null },
+    await stateQuery().updateMany({
+      where: { userId: userIdOf(previous.id), lockedAt: null },
+      data: { graceUntil: null },
     });
   };
 
@@ -413,9 +565,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }
 
     if (enabled && stored?.enabled !== true) {
-      await userQuery().updateMany({
-        where: { mfaLockedAt: null, mfaGraceUntil: { $notNull: true } },
-        data: { mfaGraceUntil: null },
+      await stateQuery().updateMany({
+        where: { lockedAt: null, graceUntil: { $notNull: true } },
+        data: { graceUntil: null },
       });
     }
     if (stored?.enabled !== enabled) {
@@ -424,9 +576,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   const clearEnforcementStamps = async (userId: string): Promise<void> => {
-    await userQuery().updateMany({
-      where: { id: userId },
-      data: { mfaGraceUntil: null, mfaLockedAt: null },
+    await stateQuery().updateMany({
+      where: { userId: userIdOf(userId) },
+      data: { graceUntil: null, lockedAt: null },
     });
   };
 
@@ -465,24 +617,26 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       return { outcome: 'none' };
     }
 
+    const state = await findState(userId);
+
     if (!(await isMfaRequiredFor(row, enforcement))) {
-      if (row.mfaGraceUntil || row.mfaLockedAt) {
+      if (state?.graceUntil || state?.lockedAt) {
         await clearEnforcementStamps(userId);
       }
       return { outcome: 'none' };
     }
 
-    if (isEnrolledRow(row)) {
+    if (await isEnrolled(userId)) {
       return { outcome: 'none' };
     }
 
-    if (row.mfaLockedAt) {
+    if (state?.lockedAt) {
       return { outcome: 'refused' };
     }
 
     const now = new Date();
 
-    if (!row.mfaGraceUntil) {
+    if (!state?.graceUntil) {
       const graceUntil = new Date(now.getTime() + enforcement.graceDays * DAY_MS);
       if (await stampGrace(userId, graceUntil)) {
         await recordEvent(userId, 'grace_started', { graceUntil: graceUntil.toISOString() });
@@ -498,7 +652,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       return evaluateEnforcement(user, true);
     }
 
-    const graceUntil = new Date(row.mfaGraceUntil);
+    const graceUntil = new Date(state.graceUntil);
     if (graceUntil > now) {
       return { outcome: 'grace', graceUntil };
     }
@@ -530,9 +684,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     userId: string,
     actor: { byUserId?: string; via?: 'cli' }
   ): Promise<boolean> => {
-    const { count } = await userQuery().updateMany({
-      where: { id: userId, mfaLockedAt: { $notNull: true } },
-      data: { mfaLockedAt: null, mfaGraceUntil: null },
+    const { count } = await stateQuery().updateMany({
+      where: { userId: userIdOf(userId), lockedAt: { $notNull: true } },
+      data: { lockedAt: null, graceUntil: null },
     });
     if (count !== 1) {
       return false;
@@ -547,18 +701,23 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   /**
-   * Everything this feature stored about a user, for when the user itself is deleted. Not
-   * `disable`: that nulls the MFA columns on the user row, which bumps its `updatedAt` and so
-   * changes the row the delete response echoes back -- pointless work on a row about to go. The
-   * event rows are included here and not in `disable`, where the notice feed still needs them.
+   * Everything this feature stored about a user, for when the user itself is deleted. The foreign
+   * keys cascade the same rows; this keeps the delete independent of whether the database enforces
+   * them. With the flag off there is nothing to purge: the models do not exist, and the cascade
+   * and the boot reconcile cover what a deleted user leaves behind.
    */
   const purgeUser = async (userId: string): Promise<void> => {
+    if (!isMfaFlagOn(strapi)) {
+      return;
+    }
+    const where = { userId: userIdOf(userId) };
     await strapi.db.transaction(async () => {
-      await recoveryQuery().deleteMany({ where: { userId: String(userId) } });
-      await challengeQuery().deleteMany({ where: { userId: String(userId) } });
+      await recoveryQuery().deleteMany({ where });
+      await challengeQuery().deleteMany({ where });
       await trustedDevices.clearTrustedDevices(userId);
-      await passkeys.clearPasskeys(userId);
-      await eventQuery().deleteMany({ where: { userId: String(userId) } });
+      await factorQuery().deleteMany({ where });
+      await stateQuery().deleteMany({ where });
+      await eventQuery().deleteMany({ where });
     });
   };
 
@@ -637,7 +796,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     // The password alone is the credential 2FA exists to back up, so it cannot authorise swapping
     // the factor.
-    if (user.mfaEnabledAt && user.mfaSecret) {
+    if (await hasActiveTotp(userId)) {
       if (!code) {
         throw new ValidationError(
           'A current two-factor code or a recovery code is required to replace your authenticator'
@@ -656,10 +815,14 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       );
     }
 
-    // Pending, never active: the next attempt overwrites it, so an abandoned flow needs no cleanup.
-    await userQuery().update({
-      where: { id: userId },
-      data: { mfaPendingSecret: encrypted },
+    // Pending, never active: the next attempt replaces it, so an abandoned flow needs no cleanup.
+    await strapi.db.transaction(async () => {
+      await factorQuery().deleteMany({
+        where: { userId: userIdOf(userId), type: 'totp', status: 'pending' },
+      });
+      await factorQuery().create({
+        data: { userId: userIdOf(userId), type: 'totp', status: 'pending', secret: encrypted },
+      });
     });
 
     return {
@@ -675,8 +838,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   const verifyTotpForUser = async (userId: string, code: string) => {
-    const user = await loadUser(userId);
-    const secret = readSecret(userId, user.mfaSecret);
+    const factor = await findTotp(userId, 'active');
+    const secret = readSecret(userId, factor?.secret);
     const { digits, step, window } = config();
 
     return verifyTotp({ secret, code, digits, step, window });
@@ -687,12 +850,14 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   const consumeTotpStep = async (userId: string, step: number): Promise<boolean> => {
     // A single watermark, not a set of spent steps: with `window.back` set, a legitimate code for
     // an earlier step is refused once a later one has been spent.
-    const { count } = await userQuery().updateMany({
+    const { count } = await factorQuery().updateMany({
       where: {
-        id: userId,
-        $or: [{ mfaLastUsedStep: null }, { mfaLastUsedStep: { $lt: step } }],
+        userId: userIdOf(userId),
+        type: 'totp',
+        status: 'active',
+        $or: [{ lastUsedStep: null }, { lastUsedStep: { $lt: step } }],
       },
-      data: { mfaLastUsedStep: step },
+      data: { lastUsedStep: step },
     });
 
     return count === 1;
@@ -718,12 +883,12 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     code: string,
     attempt: AttemptReservation
   ) => {
-    const user = await loadUser(userId);
-    if (!user.mfaPendingSecret) {
+    const pendingRow = await findTotp(userId, 'pending');
+    if (!pendingRow?.secret) {
       throw new ValidationError('No enrolment in progress', { code: MFA_ERROR_CODES.NO_ENROLMENT });
     }
 
-    const pending = readSecret(userId, user.mfaPendingSecret);
+    const pending = readSecret(userId, pendingRow.secret);
     const { digits, step, window } = config();
     const result = verifyTotp({
       secret: pending,
@@ -737,35 +902,45 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       throw new ValidationError('Invalid code', { code: MFA_ERROR_CODES.INVALID_CODE });
     }
 
-    // Steps are wall-clock indices shared by both secrets, so one guard covers both. A
-    // replacement must not reset `mfaLastUsedStep`, or a code accepted here replays at login.
-    const consumed = await consumeTotpStep(userId, result.step);
-    if (!consumed) {
+    // Steps are wall-clock indices shared by both secrets, so the replay guard carries over: the
+    // pending row takes the active one's watermark, and a code spent on either is refused on the
+    // other. Conditional, like `consumeTotpStep`, so the same code cannot confirm twice.
+    const active = await findTotp(userId, 'active');
+    const activeStep = active?.lastUsedStep == null ? null : Number(active.lastUsedStep);
+    if (activeStep !== null && activeStep >= result.step) {
+      attempt.spend();
+      throw new ValidationError('Invalid code', { code: MFA_ERROR_CODES.INVALID_CODE });
+    }
+    const { count: stepped } = await factorQuery().updateMany({
+      where: {
+        id: pendingRow.id,
+        status: 'pending',
+        $or: [{ lastUsedStep: null }, { lastUsedStep: { $lt: result.step } }],
+      },
+      data: { lastUsedStep: result.step },
+    });
+    if (stepped !== 1) {
       attempt.spend();
       throw new ValidationError('Invalid code', { code: MFA_ERROR_CODES.INVALID_CODE });
     }
 
-    const replaced = Boolean(user.mfaEnabledAt && user.mfaSecret);
+    const replaced = Boolean(active?.secret);
 
     // `storeRecoveryCodes` deletes the existing set first, so committing it alone would rotate a
-    // replacing user's codes to values the errored response never returned. `mfaPendingSecret` is in
-    // the `where`, so a `disable` racing in between is not silently undone. The codes are hashed
-    // before the transaction opens, for the reason `hashRecoveryCodes` gives.
+    // replacing user's codes to values the errored response never returned. The pending row is
+    // matched by id and status, so a `disable` racing in between is not silently undone. The codes
+    // are hashed before the transaction opens, for the reason `hashRecoveryCodes` gives.
     const { codes, rows } = await hashRecoveryCodes(userId);
 
     const recoveryCodes = await strapi.db.transaction(async () => {
       await storeRecoveryCodes(userId, rows);
 
-      const { count } = await userQuery().updateMany({
-        where: { id: userId, mfaPendingSecret: user.mfaPendingSecret },
+      const { count } = await factorQuery().updateMany({
+        where: { id: pendingRow.id, status: 'pending' },
         data: {
-          mfaSecret: user.mfaPendingSecret,
-          mfaPendingSecret: null,
-          mfaEnabledAt: replaced ? user.mfaEnabledAt : new Date(),
-          // Enrolling satisfies any enforcement requirement. Clearing the lock is defensive: it
-          // cannot be set on an account holding a session.
-          mfaGraceUntil: null,
-          mfaLockedAt: null,
+          status: 'active',
+          // A replacement keeps the date 2FA was first turned on
+          activatedAt: replaced ? (active?.activatedAt ?? new Date()) : new Date(),
         },
       });
 
@@ -775,16 +950,25 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
         });
       }
 
+      // At most one active TOTP: the retired authenticator, and any pending row left by a racing
+      // enrolment, go now
+      await factorQuery().deleteMany({
+        where: { userId: userIdOf(userId), type: 'totp', id: { $ne: pendingRow.id } },
+      });
+
+      // Enrolling satisfies any enforcement requirement. Clearing the lock is defensive: it cannot
+      // be set on an account holding a session.
+      await clearEnforcementStamps(userId);
+
       // The trusts on file were granted against the authenticator just retired. On a first
       // enrolment there should be none, nor any passkey or challenge: anything found belongs to an
-      // earlier enrolment whose columns were lost (a rollback drops the `mfa*` columns on
-      // `admin_users` but keeps these tables), and must not be honoured against this one. A
-      // replacement keeps its passkeys: they are separate credentials the user still holds.
-      // Recovery codes need nothing here: `issueRecoveryCodes` above replaced the whole set.
+      // earlier enrolment and must not be honoured against this one. A replacement keeps its
+      // passkeys: they are separate credentials the user still holds. Recovery codes need nothing
+      // here: `storeRecoveryCodes` above replaced the whole set.
       await trustedDevices.clearTrustedDevices(userId);
       if (!replaced) {
         await passkeys.clearPasskeys(userId);
-        await challengeQuery().deleteMany({ where: { userId: String(userId) } });
+        await challengeQuery().deleteMany({ where: { userId: userIdOf(userId) } });
       }
 
       return codes;
@@ -795,7 +979,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   // --- Recovery codes ---------------------------------------------------
 
-  const recoveryQuery = () => strapi.db.query(RECOVERY_CODE_UID);
+  const recoveryQuery = () => mfaQuery(RECOVERY_CODE_UID);
 
   /** bcrypt-hashed rather than encrypted, so a rotated `ENCRYPTION_KEY` cannot take the escape hatch
    * with it -- rotation is the exact moment a user needs these (ASVS 6.5.2). Hashed apart from the
@@ -805,7 +989,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const codes = generateRecoveryCodes(config().recoveryCodeCount);
     const rows = await Promise.all(
       codes.map(async (code) => ({
-        userId: String(userId),
+        userId: userIdOf(userId),
         codeHash: await auth.hashPassword(code),
         usedAt: null,
       }))
@@ -815,12 +999,12 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   const storeRecoveryCodes = async (
     userId: string,
-    rows: Array<{ userId: string; codeHash: string; usedAt: null }>
+    rows: Array<{ userId: number; codeHash: string; usedAt: null }>
   ): Promise<void> => {
     // One transaction: a `createMany` failure after the delete commits would leave the account
     // with zero recovery codes and no way to get any.
     await strapi.db.transaction(async () => {
-      await recoveryQuery().deleteMany({ where: { userId: String(userId) } });
+      await recoveryQuery().deleteMany({ where: { userId: userIdOf(userId) } });
 
       // `recoveryCodeCount: 0` is valid config. Rather than trust every query engine to no-op on
       // an empty `createMany`, skip it.
@@ -841,7 +1025,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   const countUnusedRecoveryCodes = (userId: string): Promise<number> =>
-    recoveryQuery().count({ where: { userId: String(userId), usedAt: null } });
+    recoveryQuery().count({ where: { userId: userIdOf(userId), usedAt: null } });
 
   /** Verification is separated from the consume, which is `consumeTotpStep`'s conditional UPDATE. */
   const consumeRecoveryCode = async (userId: string, code: string): Promise<boolean> => {
@@ -851,7 +1035,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }
 
     const candidates = await recoveryQuery().findMany({
-      where: { userId: String(userId), usedAt: null },
+      where: { userId: userIdOf(userId), usedAt: null },
     });
 
     for (const candidate of candidates) {
@@ -880,8 +1064,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   // (NIST SP 800-63B). Expiry is enforced lazily on read, so a sweep that never runs cannot make a
   // stale challenge usable.
 
-  const challengeQuery = () => strapi.db.query(CHALLENGE_UID);
-  const eventQuery = () => strapi.db.query(EVENT_UID);
+  const challengeQuery = () => mfaQuery(CHALLENGE_UID);
+  const eventQuery = () => mfaQuery(EVENT_UID);
 
   /** A migration problem must surface as an error, not as an UPDATE that affects nothing and so
    * reads as "cap already reached". */
@@ -944,7 +1128,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   /** Metadata is neutral context only: these rows are readable wherever admin data is. The
-   * `sessionId` column holds the login family whose request caused the event, so that family is
+   * `familyId` column holds the login family whose request caused the event, so that family is
    * not notified of its own actions. */
   const recordEvent = async (
     userId: string,
@@ -953,17 +1137,17 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     { seen = false }: { seen?: boolean } = {}
   ): Promise<Data.ID | undefined> => {
     const request = currentRequest();
-    const sessionId = await currentFamilyId();
+    const familyId = await currentFamilyId();
     const row = await eventQuery().create({
       data: {
-        userId: String(userId),
+        userId: userIdOf(userId),
         type,
         metadata,
         seenAt: seen ? new Date() : null,
-        sessionId,
+        familyId,
       },
     });
-    if (request && !sessionId && row?.id !== undefined) {
+    if (request && !familyId && row?.id !== undefined) {
       pendingRequestEvents.set(request, [...(pendingRequestEvents.get(request) ?? []), row.id]);
     }
 
@@ -1160,13 +1344,13 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    *    Pruning one early lets an attacker outlast the throttle by generating other traffic.
    */
   const pruneEvents = async (userId: string): Promise<void> => {
-    const total = await eventQuery().count({ where: { userId: String(userId) } });
+    const total = await eventQuery().count({ where: { userId: userIdOf(userId) } });
     if (total <= MAX_EVENTS_PER_USER) {
       return;
     }
 
     const [cutoff] = await eventQuery().findMany({
-      where: { userId: String(userId) },
+      where: { userId: userIdOf(userId) },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       offset: MAX_EVENTS_PER_USER - 1,
       limit: 1,
@@ -1178,7 +1362,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     // The newest marker is the only one `areCodesAcknowledged` reads, so the only one worth keeping.
     const newestMarker = await eventQuery().findOne({
-      where: { userId: String(userId), type: 'recovery_codes_issued' },
+      where: { userId: userIdOf(userId), type: 'recovery_codes_issued' },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
 
@@ -1187,7 +1371,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     await eventQuery().deleteMany({
       where: {
-        userId: String(userId),
+        userId: userIdOf(userId),
         createdAt: { $lt: new Date(cutoff.createdAt) },
         $and: [
           newestMarker
@@ -1225,7 +1409,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   /** Matches every event except the ones login family `familyId` caused. Spelled with the null
    * branch because SQL's `<>` never matches a NULL column. */
   const notFromFamily = (familyId?: string) =>
-    familyId ? { $or: [{ sessionId: null }, { sessionId: { $ne: familyId } }] } : {};
+    familyId ? { $or: [{ familyId: null }, { familyId: { $ne: familyId } }] } : {};
 
   /** Called once a login has issued its session: the events it recorded on the way (a recovery
    * code, a device trusted) were caused by that login's family. */
@@ -1241,8 +1425,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }
     pendingRequestEvents.delete(request);
     await eventQuery().updateMany({
-      where: { id: { $in: ids }, sessionId: null },
-      data: { sessionId: familyId },
+      where: { id: { $in: ids }, familyId: null },
+      data: { familyId },
     });
   };
 
@@ -1254,7 +1438,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const family = await sessionFamily(currentSessionId);
     const rows = await eventQuery().findMany({
       where: {
-        userId: String(userId),
+        userId: userIdOf(userId),
         seenAt: null,
         type: NOT_ACKNOWLEDGEMENT_MARKER,
         ...notFromFamily(family?.familyId ?? currentSessionId),
@@ -1289,13 +1473,13 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const family = await sessionFamily(currentSessionId);
     const ownFamily = family?.familyId ?? currentSessionId;
     const rows = await eventQuery().findMany({
-      where: { userId: String(userId), type: NOT_ACKNOWLEDGEMENT_MARKER },
+      where: { userId: userIdOf(userId), type: NOT_ACKNOWLEDGEMENT_MARKER },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       limit: RECENT_EVENTS_LIMIT,
     });
 
     const isNewRow = (row: (typeof rows)[number]) =>
-      !row.seenAt && !(ownFamily && row.sessionId === ownFamily);
+      !row.seenAt && !(ownFamily && row.familyId === ownFamily);
     // Read once, and only when it can matter: the session list is not free.
     const olderLive =
       family && rows.some(isNewRow) ? await hasOlderLiveFamily(userId, family) : false;
@@ -1347,7 +1531,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   ): Promise<void> => {
     const family = await sessionFamily(currentSessionId);
     const where: Record<string, unknown> = {
-      userId: String(userId),
+      userId: userIdOf(userId),
       type: NOT_ACKNOWLEDGEMENT_MARKER,
       ...notFromFamily(family?.familyId ?? currentSessionId),
     };
@@ -1367,7 +1551,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    */
   const areCodesAcknowledged = async (userId: string): Promise<boolean> => {
     const latest = await eventQuery().findOne({
-      where: { userId: String(userId), type: 'recovery_codes_issued' },
+      where: { userId: userIdOf(userId), type: 'recovery_codes_issued' },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
 
@@ -1376,7 +1560,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
   const acknowledgeCodes = async (userId: string): Promise<void> => {
     await eventQuery().updateMany({
-      where: { userId: String(userId), type: 'recovery_codes_issued', seenAt: null },
+      where: { userId: userIdOf(userId), type: 'recovery_codes_issued', seenAt: null },
       data: { seenAt: new Date() },
     });
   };
@@ -1391,7 +1575,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     const failures = await eventQuery().count({
       where: {
-        userId: String(userId),
+        userId: userIdOf(userId),
         type: { $in: [...ATTEMPT_EVENT_TYPES] },
         createdAt: { $gt: since },
       },
@@ -1426,7 +1610,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const since = new Date(Date.now() - userAttemptWindow * 1000);
     const failures = await eventQuery().count({
       where: {
-        userId: String(userId),
+        userId: userIdOf(userId),
         type: { $in: [...ATTEMPT_EVENT_TYPES] },
         createdAt: { $gt: since },
       },
@@ -1466,6 +1650,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     notify,
     isAccountThrottled,
     reserveAttempt,
+    ensureUserState: ensureState,
   });
 
   /**
@@ -1476,12 +1661,12 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     if (!(await readPasskeySettings(strapi)).enabled) {
       throw new ValidationError(PASSKEYS_DISABLED);
     }
-    if (!(await isEnrolled(userId))) {
+    if (!(await hasActiveTotp(userId))) {
       throw new ValidationError(PASSKEY_NEEDS_TOTP);
     }
   };
 
-  /** `pendingPasswordHash` stages a password reset on the challenge (see the content type). */
+  /** `pendingPasswordHash` stages a password reset on the challenge (see the model). */
   const createChallenge = async (
     userId: string,
     options: { pendingPasswordHash?: string } = {}
@@ -1499,9 +1684,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     await challengeQuery().create({
       data: {
         token: hashTrustToken(token),
-        userId: String(userId),
-        // Not `'totp'`: nothing reads this column to dispatch, and either factor may satisfy the row.
-        factorType: 'any',
+        userId: userIdOf(userId),
+        purpose: 'login',
         attempts: 0,
         expiresAt: new Date(Date.now() + challengeTtl * 1000),
         consumedAt: null,
@@ -1524,13 +1708,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     if (count !== 1) {
       return { ok: false as const, reason: 'unusable' as const };
     }
+    const userId = String(challenge.userId);
     return challenge.pendingPasswordHash
-      ? {
-          ok: true as const,
-          userId: challenge.userId,
-          pendingPasswordHash: challenge.pendingPasswordHash,
-        }
-      : { ok: true as const, userId: challenge.userId };
+      ? { ok: true as const, userId, pendingPasswordHash: challenge.pendingPasswordHash }
+      : { ok: true as const, userId };
   };
 
   /**
@@ -1699,7 +1880,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
         code: MFA_ERROR_CODES.REAUTH_REQUIRED,
       });
     }
-    if (isEnrolledRow(actor)) {
+    if (await isEnrolled(actorId)) {
       if (!credentials.code) {
         throw new ValidationError('A two-factor code is required for this action', {
           code: MFA_ERROR_CODES.REAUTH_REQUIRED,
@@ -1712,56 +1893,55 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   /**
-   * One transaction, all of it: a failure on the user `update` alone leaves `mfaEnabledAt` set with
-   * the recovery codes already deleted -- a permanent lockout with no way back but the CLI reset.
+   * One transaction, all of it: a failure part way through leaves no account with its factors gone
+   * but its recovery codes kept, or the reverse.
    */
   const disable = async (userId: string): Promise<void> => {
+    const where = { userId: userIdOf(userId) };
     await strapi.db.transaction(async () => {
-      await recoveryQuery().deleteMany({ where: { userId: String(userId) } });
-      await challengeQuery().deleteMany({ where: { userId: String(userId) } });
+      await recoveryQuery().deleteMany({ where });
+      await challengeQuery().deleteMany({ where });
       await trustedDevices.clearTrustedDevices(userId);
-      // A passkey that still satisfied challenges would be a second factor on an account that has
-      // none. The pending-ceremony columns are nulled in the same update.
-      await passkeys.clearPasskeys(userId);
-      await userQuery().update({
-        where: { id: userId },
-        data: {
-          mfaSecret: null,
-          mfaPendingSecret: null,
-          mfaEnabledAt: null,
-          mfaLastUsedStep: null,
-          mfaPasskeyChallenge: null,
-          mfaPasskeyChallengeExpiresAt: null,
-        },
+      // Every factor, the passkeys included: a passkey that still satisfied challenges would be a
+      // second factor on an account that has none.
+      await factorQuery().deleteMany({ where });
+      await stateQuery().updateMany({
+        where,
+        data: { passkeyRegistrationChallenge: null, passkeyRegistrationChallengeExpiresAt: null },
       });
     });
   };
 
   /**
-   * Boot-time repair for rows the user table no longer vouches for. The `strapi_admin_mfa*` tables
-   * are persisted across a rollback while the `mfa*` columns on `admin_users` are not, so a roll
-   * forward can find recovery codes, trusted devices, passkeys and challenges for accounts that are
-   * no longer enrolled, and rows for accounts that no longer exist. None of those may be honoured,
-   * so they are deleted. Events are kept for any existing user: they are the notice history, not a
-   * credential.
+   * Boot-time repair. The foreign keys remove a deleted user's rows; this covers a database where
+   * they did not fire. And credentials that only make sense beside an active factor (recovery
+   * codes, trusted devices, pending challenges) are removed for accounts that have none, so an
+   * earlier enrolment's leftovers are never honoured. Events are kept for any existing user: they
+   * are the notice history, not a credential.
    */
   const reconcileOrphanedRows = async (): Promise<number> => {
-    const users = (await userQuery().findMany({
-      select: ['id', 'mfaSecret', 'mfaEnabledAt'],
-    })) as AdminUserRow[];
-    const allIds = users.map((user) => String(user.id));
-    const enrolledIds = users.filter(isEnrolledRow).map((user) => String(user.id));
+    const users = (await userQuery().findMany({ select: ['id'] })) as Array<{ id: Data.ID }>;
+    const allIds = users.map((user) => userIdOf(user.id));
 
     // `$notIn: []` is not something to trust every dialect with; no ids means every row goes.
-    const notIn = (ids: string[]) => (ids.length > 0 ? { userId: { $notIn: ids } } : {});
+    const notIn = (ids: number[]) => (ids.length > 0 ? { userId: { $notIn: ids } } : {});
 
     let removed = 0;
-    for (const uid of [RECOVERY_CODE_UID, CHALLENGE_UID, TRUSTED_DEVICE_UID, PASSKEY_UID]) {
-      const result = await strapi.db.query(uid).deleteMany({ where: notIn(enrolledIds) });
+    // Deleted users first, so a factor of theirs does not count as an enrolment below
+    for (const uid of [FACTOR_UID, USER_STATE_UID, EVENT_UID]) {
+      const result = await mfaQuery(uid).deleteMany({ where: notIn(allIds) });
       removed += result?.count ?? 0;
     }
-    const events = await eventQuery().deleteMany({ where: notIn(allIds) });
-    removed += events?.count ?? 0;
+
+    const activeFactors = (await factorQuery().findMany({
+      where: { status: 'active' },
+      select: ['userId'],
+    })) as Array<{ userId: Data.ID }>;
+    const enrolledIds = Array.from(new Set(activeFactors.map((factor) => userIdOf(factor.userId))));
+    for (const uid of [RECOVERY_CODE_UID, CHALLENGE_UID, TRUSTED_DEVICE_UID]) {
+      const result = await mfaQuery(uid).deleteMany({ where: notIn(enrolledIds) });
+      removed += result?.count ?? 0;
+    }
 
     return removed;
   };
@@ -1839,6 +2019,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     canEncryptSecrets,
     config,
     isEnrolled,
+    hasActiveTotp,
+    summariseUser,
+    summariseUsers,
     isExemptFromMfa,
     isMfaRequiredFor,
     requiredForUsers,

@@ -11,6 +11,8 @@ import type {
 } from '../../../shared/contracts/security-settings';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { SUPER_ADMIN_CODE } from '../../../shared/utils/super-admin';
+import { createMfaQuery } from '../mfa/query';
+import { ROLE_REQUIREMENT_UID, USER_STATE_UID } from '../mfa/models';
 import {
   enforcedRoleIds,
   isPasskeysDisable,
@@ -225,21 +227,27 @@ export interface SecuritySettingsDeps {
 }
 
 /**
- * Owner of the `security-settings` store document and of `admin::role.mfaRequired`. The role flag
- * is written only here -- never through the role API -- so the guard and the downgrade
- * re-authentication have exactly one place to live, and the Super Admin role (which the role API
- * refuses to edit at all) is handled like any other.
+ * Owner of the `security-settings` store document and of `admin::mfa-role-requirement`. The role
+ * requirements are written only here -- never through the role API -- so the guard and the
+ * downgrade re-authentication have exactly one place to live, and the Super Admin role (which the
+ * role API refuses to edit at all) is handled like any other.
  */
 export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) => {
   const roleQuery = () => strapi.db.query('admin::role');
   const userQuery = () => strapi.db.query('admin::user');
+  const mfaQuery = createMfaQuery(strapi);
+  const requirementQuery = () => mfaQuery(ROLE_REQUIREMENT_UID);
+  const stateQuery = () => mfaQuery(USER_STATE_UID);
   // Resolved lazily through the injected instance: the mfa service reads these settings, so
   // neither can be handed to the other at construction time.
   const mfa = () => strapi.service('admin::mfa') as unknown as MfaService;
 
   const listRequiredRoleIds = async (): Promise<string[]> => {
-    const roles = await roleQuery().findMany({ where: { mfaRequired: true }, select: ['id'] });
-    return roles.map((role: { id: Data.ID }) => String(role.id));
+    const rows = await requirementQuery().findMany({
+      select: ['roleId'],
+      orderBy: [{ roleId: 'asc' }],
+    });
+    return rows.map((row: { roleId: Data.ID }) => String(row.roleId));
   };
 
   /**
@@ -279,10 +287,10 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
     if (nextMode === 'off') {
       return;
     }
-    const stale = { mfaLockedAt: null, mfaGraceUntil: { $notNull: true } };
+    const stale = { lockedAt: null, graceUntil: { $notNull: true } };
 
     if (current.mode === 'off') {
-      await userQuery().updateMany({ where: stale, data: { mfaGraceUntil: null } });
+      await stateQuery().updateMany({ where: stale, data: { graceUntil: null } });
       return;
     }
     if (current.mode === 'required') {
@@ -295,8 +303,16 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
       return;
     }
 
-    const graced = (await userQuery().findMany({
+    const gracedStates = (await stateQuery().findMany({
       where: stale,
+      select: ['userId'],
+    })) as Array<{ userId: Data.ID }>;
+    if (gracedStates.length === 0) {
+      return;
+    }
+
+    const graced = (await userQuery().findMany({
+      where: { id: { $in: gracedStates.map((state) => state.userId) } },
       select: ['id'],
       populate: { roles: { select: ['id'] } },
     })) as Array<{ id: Data.ID; roles?: Array<{ id: Data.ID }> | null }>;
@@ -312,9 +328,9 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
       .map((user) => user.id);
 
     if (ids.length > 0) {
-      await userQuery().updateMany({
-        where: { ...stale, id: { $in: ids } },
-        data: { mfaGraceUntil: null },
+      await stateQuery().updateMany({
+        where: { ...stale, userId: { $in: ids.map(Number) } },
+        data: { graceUntil: null },
       });
     }
   };
@@ -490,22 +506,24 @@ export const createSecuritySettingsService = ({ strapi }: SecuritySettingsDeps) 
       }
 
       if (input.mfa) {
-        if (requiredRoles.length > 0) {
-          await roleQuery().updateMany({
-            where: { id: { $in: requiredRoles } },
-            data: { mfaRequired: true },
+        // An empty `requiredRoles` removes every requirement: `$notIn: []` is not something to
+        // trust every dialect with
+        await requirementQuery().deleteMany({
+          where: requiredRoles.length > 0 ? { roleId: { $notIn: requiredRoles.map(Number) } } : {},
+        });
+        const kept = new Set(
+          (
+            (await requirementQuery().findMany({ select: ['roleId'] })) as Array<{
+              roleId: Data.ID;
+            }>
+          ).map((row) => String(row.roleId))
+        );
+        const added = requiredRoles.filter((id) => !kept.has(id));
+        if (added.length > 0) {
+          await requirementQuery().createMany({
+            data: added.map((id) => ({ roleId: Number(id) })),
           });
         }
-        // `where: {}` would be every role in the table: an empty `requiredRoles` clears them all.
-        // Only rows actually flagged are written, so a save does not bump `updatedAt` on every role
-        // whose flag was already off.
-        await roleQuery().updateMany({
-          where:
-            requiredRoles.length > 0
-              ? { id: { $notIn: requiredRoles }, mfaRequired: true }
-              : { mfaRequired: true },
-          data: { mfaRequired: false },
-        });
 
         await restartStaleGrace(current.mfa, write.mfa.mode, write.requiredRoles);
       }

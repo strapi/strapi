@@ -21,13 +21,12 @@ import type { MfaConfig } from '../config/mfa';
 import type { AttemptReservation, MfaEventMetadata, MfaEventType } from './mfa';
 import { warnOnce } from './security-settings';
 import { hashTrustToken } from './mfa-trusted-devices';
+import { createMfaQuery } from '../mfa/query';
+import { CHALLENGE_UID, FACTOR_UID, USER_STATE_UID } from '../mfa/models';
 
 const { RateLimitError, ValidationError } = errors;
 
 const USER_UID = 'admin::user';
-const CHALLENGE_UID = 'admin::mfa-challenge';
-
-export const PASSKEY_UID = 'admin::mfa-passkey';
 
 /** Refuses the eleventh rather than evicting the oldest, unlike trusted devices: deleting a
  * security key somebody may be holding in their hand is not ours to do. */
@@ -359,9 +358,10 @@ export const resolveWebauthnRp = (strapi: Core.Strapi): WebauthnRp => {
   return { rpId, origins };
 };
 
+/** A row of `admin::mfa-factor` with `type: 'passkey'`. */
 export interface PasskeyRow {
   id: Data.ID;
-  userId: string;
+  userId: Data.ID;
   credentialId: string;
   publicKey: string;
   /** `biginteger` reads back from the database as a string, so every use passes `Number(...)`. */
@@ -393,6 +393,8 @@ export interface PasskeyDeps {
   isAccountThrottled: (userId: string) => Promise<boolean>;
   /** See `reserveAttempt` in `mfa.ts`: the exact per-account tier on the verify path. */
   reserveAttempt: (userId: string) => Promise<AttemptReservation | null>;
+  /** Creates the user's `admin::mfa-user-state` row if it does not exist yet. */
+  ensureUserState: (userId: string) => Promise<unknown>;
 }
 
 // `new Date(undefined).toISOString()` throws, so a hand-edited row must not turn a list read into
@@ -444,15 +446,21 @@ export const createPasskeys = ({
   notify,
   isAccountThrottled,
   reserveAttempt,
+  ensureUserState,
 }: PasskeyDeps) => {
-  const query = () => strapi.db.query(PASSKEY_UID);
+  const mfaQuery = createMfaQuery(strapi);
+  // Passkeys are the `passkey` rows of the factor table: every `where` below goes through `owned`
+  // or names the type, so no statement here can reach a TOTP factor.
+  const query = () => mfaQuery(FACTOR_UID);
+  const stateQuery = () => mfaQuery(USER_STATE_UID);
   const userQuery = () => strapi.db.query(USER_UID);
+  const owned = (userId: string) => ({ userId: Number(userId), type: 'passkey' });
+  const ALL_PASSKEYS = { type: 'passkey' };
 
   /** The true row count, policy or no policy: the cap must not depend on the setting. */
-  const countRows = (userId: string): Promise<number> =>
-    query().count({ where: { userId: String(userId) } });
+  const countRows = (userId: string): Promise<number> => query().count({ where: owned(userId) });
 
-  const challengeQuery = () => strapi.db.query(CHALLENGE_UID);
+  const challengeQuery = () => mfaQuery(CHALLENGE_UID);
 
   /** The physical attempts column, for the one statement the query engine cannot express as
    * `updateMany`: an increment. A migration problem surfaces here as an error, not as an UPDATE
@@ -521,7 +529,7 @@ export const createPasskeys = ({
     }
 
     const rows = (await query().findMany({
-      where: { userId },
+      where: owned(userId),
       select: ['credentialId', 'transports'],
     })) as Array<Pick<PasskeyRow, 'credentialId' | 'transports'>>;
 
@@ -650,7 +658,7 @@ export const createPasskeys = ({
 
     // Owner-scoped in the `where` itself, so a valid assertion from another account finds no row.
     const row = (await query().findOne({
-      where: { userId, credentialId },
+      where: { ...owned(userId), credentialId },
     })) as PasskeyRow | null;
     if (!row) {
       return fail();
@@ -708,7 +716,7 @@ export const createPasskeys = ({
     // Scoped by `userId` as well as `id`: an owner check that lives only on the read is one
     // reordering away from being no check at all.
     await query().update({
-      where: { id: row.id, userId },
+      where: { id: row.id, ...owned(userId) },
       data: {
         counter: verification.authenticationInfo.newCounter,
         lastUsedAt: new Date(),
@@ -742,7 +750,7 @@ export const createPasskeys = ({
     const { rpId } = resolveWebauthnRp(strapi);
 
     const existing = (await query().findMany({
-      where: { userId: String(userId) },
+      where: owned(userId),
       select: ['credentialId', 'transports'],
     })) as Array<Pick<PasskeyRow, 'credentialId' | 'transports'>>;
 
@@ -790,13 +798,16 @@ export const createPasskeys = ({
       },
     });
 
-    // One pending registration per user; a new options call overwrites it, the way
-    // `mfaPendingSecret` carries one pending TOTP enrolment.
-    await userQuery().update({
-      where: { id: userId },
+    // One pending registration per user; a new options call overwrites it, the way a new
+    // enrolment replaces the pending TOTP factor.
+    await ensureUserState(userId);
+    await stateQuery().updateMany({
+      where: { userId: Number(userId) },
       data: {
-        mfaPasskeyChallenge: options.challenge,
-        mfaPasskeyChallengeExpiresAt: new Date(Date.now() + PASSKEY_CEREMONY_TTL_SECONDS * 1000),
+        passkeyRegistrationChallenge: options.challenge,
+        passkeyRegistrationChallengeExpiresAt: new Date(
+          Date.now() + PASSKEY_CEREMONY_TTL_SECONDS * 1000
+        ),
       },
     });
 
@@ -808,12 +819,12 @@ export const createPasskeys = ({
     name: string,
     registration: RegistrationResponseJSON
   ): Promise<Passkey> => {
-    const user = await userQuery().findOne({ where: { id: userId } });
+    const state = await stateQuery().findOne({ where: { userId: Number(userId) } });
 
     // Redundant while the statement below binds `submitted` rather than the read value. It stays
     // because rebinding it to the read value turns a `null` column into `IS NULL`, and this would
     // then be the only thing between that edit and a replay.
-    if (!user?.mfaPasskeyChallenge) {
+    if (!state?.passkeyRegistrationChallenge) {
       throw new ValidationError(PASSKEY_REGISTRATION_FAILED);
     }
 
@@ -824,11 +835,11 @@ export const createPasskeys = ({
 
     // Spent before anything is verified, so two submissions of the same ceremony cannot both land.
     // Bound as a non-null string, so a response signed over a different challenge matches nothing.
-    // Nulls `mfaPasskeyChallengeExpiresAt` in the same statement as the challenge itself, so a
-    // spent ceremony never leaves an expiry stamp behind for the next one to trip over.
-    const { count: affected } = await userQuery().updateMany({
-      where: { id: userId, mfaPasskeyChallenge: submitted },
-      data: { mfaPasskeyChallenge: null, mfaPasskeyChallengeExpiresAt: null },
+    // Nulls the expiry in the same statement as the challenge itself, so a spent ceremony never
+    // leaves an expiry stamp behind for the next one to trip over.
+    const { count: affected } = await stateQuery().updateMany({
+      where: { userId: Number(userId), passkeyRegistrationChallenge: submitted },
+      data: { passkeyRegistrationChallenge: null, passkeyRegistrationChallengeExpiresAt: null },
     });
 
     if (affected !== 1) {
@@ -836,7 +847,7 @@ export const createPasskeys = ({
     }
 
     // Fails closed: without the NaN guard a hand-edited stamp is a ceremony that never expires.
-    const expiresAt = new Date(user.mfaPasskeyChallengeExpiresAt);
+    const expiresAt = new Date(state.passkeyRegistrationChallengeExpiresAt);
     if (Number.isNaN(expiresAt.getTime()) || expiresAt <= new Date()) {
       throw new ValidationError(PASSKEY_REGISTRATION_FAILED);
     }
@@ -881,12 +892,14 @@ export const createPasskeys = ({
       created = await strapi.db.transaction(async () => {
         const row = (await query().create({
           data: {
-            userId: String(userId),
+            ...owned(userId),
+            status: 'active',
             credentialId: credential.id,
             publicKey: isoBase64URL.fromBuffer(credential.publicKey),
             counter: credential.counter,
             transports: transports.length > 0 ? transports.join(',') : null,
             name,
+            activatedAt: new Date(),
             lastUsedAt: null,
           },
         })) as PasskeyRow;
@@ -929,7 +942,7 @@ export const createPasskeys = ({
     }
 
     const rows = (await query().findMany({
-      where: { userId: String(userId) },
+      where: owned(userId),
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     })) as PasskeyRow[];
 
@@ -947,12 +960,12 @@ export const createPasskeys = ({
 
   /** No policy check: this is what turning the policy off would delete, so it must count the rows
    * whatever the policy currently says. */
-  const countAllPasskeys = async (): Promise<number> => query().count({});
+  const countAllPasskeys = async (): Promise<number> => query().count({ where: ALL_PASSKEYS });
 
   /** No policy check: removing a credential is never the dangerous direction, and TOTP survives it. */
   const deletePasskey = async (userId: string, id: string): Promise<boolean> => {
     const row = (await query().findOne({
-      where: { id, userId: String(userId) },
+      where: { id, ...owned(userId) },
     })) as PasskeyRow | null;
 
     if (!row) {
@@ -960,7 +973,7 @@ export const createPasskeys = ({
     }
 
     // Scoped by `userId` too: a check that lives only on the read survives only until a reorder.
-    await query().deleteMany({ where: { id: row.id, userId: String(userId) } });
+    await query().deleteMany({ where: { id: row.id, ...owned(userId) } });
     await recordEvent(userId, 'passkey_removed', { deviceName: row.name });
     notify(userId, 'passkey_removed');
 
@@ -969,13 +982,13 @@ export const createPasskeys = ({
 
   /** Silent: the caller's own event (`disabled`, or the administrator handler) covers it. */
   const clearPasskeys = async (userId: string): Promise<number> => {
-    const result = await query().deleteMany({ where: { userId: String(userId) } });
+    const result = await query().deleteMany({ where: owned(userId) });
     return result?.count ?? 0;
   };
 
   /** Silent, every user: the transition to `passkeys.enabled: false`. */
   const clearAllPasskeys = async (): Promise<number> => {
-    const result = await query().deleteMany({ where: {} });
+    const result = await query().deleteMany({ where: ALL_PASSKEYS });
     return result?.count ?? 0;
   };
 

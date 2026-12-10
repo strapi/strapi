@@ -2,6 +2,7 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { persistTablesWithPrefix } from '../../../../ee/server/src/services/persist-tables';
 import mfaFeature from '..';
+import { MFA_MODELS } from '../models';
 
 vi.mock('../../../../ee/server/src/services/persist-tables', () => ({
   persistTablesWithPrefix: vi.fn(() => Promise.resolve()),
@@ -10,6 +11,7 @@ vi.mock('../../../../ee/server/src/services/persist-tables', () => ({
 const setup = ({ flagOn, killSwitchOn = true }: { flagOn: boolean; killSwitchOn?: boolean }) => {
   const policiesAdd = vi.fn();
   const middlewaresAdd = vi.fn();
+  const modelsAdd = vi.fn();
   const subscribe = vi.fn();
   const registerMany = vi.fn(() => Promise.resolve());
   const mfa = {
@@ -19,6 +21,7 @@ const setup = ({ flagOn, killSwitchOn = true }: { flagOn: boolean; killSwitchOn?
   const registries: Record<string, { add: typeof policiesAdd }> = {
     policies: { add: policiesAdd },
     middlewares: { add: middlewaresAdd },
+    models: { add: modelsAdd },
   };
 
   const strapi = {
@@ -40,7 +43,15 @@ const setup = ({ flagOn, killSwitchOn = true }: { flagOn: boolean; killSwitchOn?
   };
   global.strapi = strapi as any;
 
-  return { strapi: strapi as any, policiesAdd, middlewaresAdd, subscribe, registerMany, mfa };
+  return {
+    strapi: strapi as any,
+    policiesAdd,
+    middlewaresAdd,
+    modelsAdd,
+    subscribe,
+    registerMany,
+    mfa,
+  };
 };
 
 describe('admin two-factor feature registration', () => {
@@ -54,11 +65,12 @@ describe('admin two-factor feature registration', () => {
   });
 
   describe('with the future flag off', () => {
-    test('register adds no policy and no middleware', () => {
-      const { strapi, policiesAdd, middlewaresAdd } = setup({ flagOn: false });
+    test('register adds no model, no policy and no middleware', () => {
+      const { strapi, policiesAdd, middlewaresAdd, modelsAdd } = setup({ flagOn: false });
 
       mfaFeature.register({ strapi });
 
+      expect(modelsAdd).not.toHaveBeenCalled();
       expect(policiesAdd).not.toHaveBeenCalled();
       expect(middlewaresAdd).not.toHaveBeenCalled();
     });
@@ -78,10 +90,15 @@ describe('admin two-factor feature registration', () => {
   });
 
   describe('with the future flag on', () => {
-    test('register adds the admin::isMfaEnabled policy and the admin::mfa-rate-limit middleware', () => {
-      const { strapi, policiesAdd, middlewaresAdd } = setup({ flagOn: true });
+    test('register adds the models, the admin::isMfaEnabled policy and the admin::mfa-rate-limit middleware', () => {
+      const { strapi, policiesAdd, middlewaresAdd, modelsAdd } = setup({ flagOn: true });
 
       mfaFeature.register({ strapi });
+
+      expect(modelsAdd).toHaveBeenCalledTimes(MFA_MODELS.length);
+      for (const model of MFA_MODELS) {
+        expect(modelsAdd).toHaveBeenCalledWith(model);
+      }
 
       expect(policiesAdd).toHaveBeenCalledWith('admin::', {
         isMfaEnabled: expect.objectContaining({ name: 'admin::isMfaEnabled' }),

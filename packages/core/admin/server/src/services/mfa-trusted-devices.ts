@@ -4,8 +4,11 @@ import type { Core, Data } from '@strapi/types';
 import type { TrustedDevice } from '../../../shared/contracts/mfa';
 import type { TrustedDeviceSettings } from '../../../shared/contracts/security-settings';
 import type { MfaEventMetadata, MfaEventType } from './mfa';
+import { createMfaQuery } from '../mfa/query';
+import { isMfaFlagOn } from '../mfa/flag';
+import { TRUSTED_DEVICE_UID } from '../mfa/models';
 
-export const TRUSTED_DEVICE_UID = 'admin::mfa-trusted-device';
+export { TRUSTED_DEVICE_UID };
 
 /** Transiently eleven under concurrent grants; the next grant heals it. */
 export const MAX_TRUSTED_DEVICES_PER_USER = 10;
@@ -17,7 +20,7 @@ export type TrustedDeviceNotice = 'device_trusted' | 'device_trust_revoked' | 't
 
 export interface TrustedDeviceRow {
   id: Data.ID;
-  userId: string;
+  userId: Data.ID;
   tokenHash: string;
   deviceId?: string | null;
   deviceName?: string | null;
@@ -76,7 +79,7 @@ export const createTrustedDevices = ({
   recordEvent,
   notify,
 }: TrustedDeviceDeps) => {
-  const query = () => strapi.db.query(TRUSTED_DEVICE_UID);
+  const query = () => createMfaQuery(strapi)(TRUSTED_DEVICE_UID);
 
   const deleteRows = async (ids: Data.ID[]): Promise<void> => {
     if (ids.length === 0) {
@@ -104,7 +107,7 @@ export const createTrustedDevices = ({
     await strapi.db.transaction(async () => {
       await query().create({
         data: {
-          userId: String(userId),
+          userId: Number(userId),
           tokenHash: hashTrustToken(token),
           deviceId: context.deviceId ?? null,
           deviceName,
@@ -114,7 +117,7 @@ export const createTrustedDevices = ({
       });
 
       const rows = (await query().findMany({
-        where: { userId: String(userId) },
+        where: { userId: Number(userId) },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: ['id'],
       })) as Array<Pick<TrustedDeviceRow, 'id'>>;
@@ -175,7 +178,7 @@ export const createTrustedDevices = ({
   ): Promise<TrustedDevice[]> => {
     const current = await settings();
     const rows = (await query().findMany({
-      where: { userId: String(userId) },
+      where: { userId: Number(userId) },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     })) as TrustedDeviceRow[];
 
@@ -201,9 +204,13 @@ export const createTrustedDevices = ({
     );
   };
 
-  /** Silent: the caller's own event covers it. */
+  /** Silent: the caller's own event covers it. Nothing to clear with the flag off, when the model
+   * does not exist. */
   const clearTrustedDevices = async (userId: string): Promise<number> => {
-    const result = await query().deleteMany({ where: { userId: String(userId) } });
+    if (!isMfaFlagOn(strapi)) {
+      return 0;
+    }
+    const result = await query().deleteMany({ where: { userId: Number(userId) } });
     return result?.count ?? 0;
   };
 
@@ -220,7 +227,7 @@ export const createTrustedDevices = ({
     presentedToken?: string
   ): Promise<{ revoked: boolean; current: boolean }> => {
     const row = (await query().findOne({
-      where: { id, userId: String(userId) },
+      where: { id, userId: Number(userId) },
     })) as TrustedDeviceRow | null;
     if (!row) {
       return { revoked: false, current: false };
