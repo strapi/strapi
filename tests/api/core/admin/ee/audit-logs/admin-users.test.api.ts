@@ -306,7 +306,8 @@ describeOnCondition(edition === 'EE')('Admin accounts in audit logs (api)', () =
       const res = await rq({
         url: `/admin/users/${invited.id}`,
         method: 'PUT',
-        body: { password: 'Password456' },
+        // The acting admin confirms a credential change with their own password
+        body: { password: 'Password456', currentPassword: actingAdmin.password },
       });
       expect(res.statusCode).toBe(200);
 
