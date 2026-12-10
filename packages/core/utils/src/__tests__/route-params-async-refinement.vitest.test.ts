@@ -73,3 +73,36 @@ describe('a route param with an asynchronous refinement', () => {
     ).resolves.toEqual({ title: 't' });
   });
 });
+
+describe('a route param schema without safeParseAsync', () => {
+  // A duck-typed or mocked schema, which the helpers accepted before they parsed asynchronously.
+  const legacy = {
+    parse: (value: unknown) => z.string().parse(value),
+    safeParse: (value: unknown) => z.string().safeParse(value),
+  };
+  const legacyRoute = {
+    ...route,
+    request: {
+      query: { code: legacy },
+      body: { 'application/json': { shape: { data: z.object({}), code: legacy } } },
+    },
+  } as any;
+
+  test('the query helpers parse it synchronously', async () => {
+    await expect(
+      validators.query({ code: 'free' }, model, { route: legacyRoute, strictParams: true })
+    ).resolves.toBeUndefined();
+    await expect(
+      sanitizers.query({ code: 'free' }, model, { route: legacyRoute })
+    ).resolves.toEqual({ code: 'free' });
+  });
+
+  test('the input helpers parse it synchronously', async () => {
+    await expect(
+      validators.input({ title: 't', code: 'free' }, model, { route: legacyRoute })
+    ).resolves.toBeUndefined();
+    await expect(
+      sanitizers.input({ title: 't', code: 'free' }, model, { route: legacyRoute })
+    ).resolves.toEqual({ title: 't', code: 'free' });
+  });
+});
