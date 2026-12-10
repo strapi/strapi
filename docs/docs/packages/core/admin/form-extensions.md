@@ -126,6 +126,8 @@ The `upload-folder` form is the dialog of the Media Library that creates a folde
 
 On the server, the steps get the body without `plugins`, so `beforeSave` gets `data` with `name` and `parent` (create), and on rename the `name` and `parent` the admin sends. The dialog sends the folder's parent on every rename, as it did before plugins, so a plugin that handles a move differently compares `parent` with the stored folder, which it loads from `entityId`. `validate` gets no `data`: a plugin that checks the parent folder, for example to refuse a value a subfolder must inherit, does it in `beforeSave`. On create, when an `afterSave` fails, core deletes the new folder with the folder service, which emits `media-folder.delete`.
 
+`beforeSave` changes only `name` and `parent`: core validates the folder after it, and any other key answers 400. To save a value of its own in the same insert, a plugin uses a `beforeCreate` lifecycle on `plugin::upload.folder`, which runs after `beforeSave`. It reads its values from the request, which core has checked by then, and checks the route as for [Save as copy](#save-as-copy), since folders are created elsewhere too. `afterSave` is a second write. `folder-form-extensions.test.api.ts` checks this order.
+
 The steps run on every request to these routes, also when no plugin field was shown: with the `useLegacyMediaLibrary` feature flag, the legacy folder dialog creates and edits folders without plugin fields, and API clients can leave `plugins` out. A plugin treats missing values as "no field was shown", for example with a default, rather than refusing the save.
 
 Without a plugin, the folder routes answer as before, except:
@@ -139,7 +141,7 @@ Without a plugin, the folder routes answer as before, except:
 
 "Save as copy" in the crop editor uploads a new file. The admin now sends `fileInfo.copyOf`, the id of the copied file, so a plugin can give the copy the original's settings, for example its space. No form extension runs: the copy is a plain `POST /upload/files`.
 
-- Core checks `copyOf` when it is set, and saves nothing when the check fails: it must be the id of an existing file, else 400 at `fileInfo.copyOf`, and the user must be able to read that file, with the conditions of their read permission such as "is creator", else 403. The checks are database queries, so query scopes apply: a file a scope hides counts as missing. Core does not save it, and the answer is the same as without it.
+- Core checks `copyOf` when it is set, and saves nothing when the check fails: it must be the id of an existing file, else 400 at `fileInfo.copyOf` with the message `FileToCopyNotFound`, a code the admin translates, and the user must be able to read that file, with the conditions of their read permission such as "is creator", else 403. The checks are database queries, so query scopes apply: a file a scope hides counts as missing. Core does not save it, and the answer is the same as without it.
 - A plugin reads it from the request, after core checked it, for example in a `beforeCreate` lifecycle of `plugin::upload.file`. Read it on `POST /upload/files` only: other routes that create files do not check it. `fileInfo` comes as a JSON string in the multipart body; core also accepts it as an object, or a list whose first item it uses:
 
 ```ts

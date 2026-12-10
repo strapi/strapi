@@ -15,9 +15,10 @@ const mockCreateFolder = jest.fn().mockReturnValue({ unwrap: mockUnwrap });
 const mockUpdateUnwrap = jest.fn();
 const mockUpdateFolder = jest.fn().mockReturnValue({ unwrap: mockUpdateUnwrap });
 const mockTrackUsage = jest.fn();
+let mockIsCreating = false;
 
 jest.mock('../../../../services/folders', () => ({
-  useCreateFolderMutation: () => [mockCreateFolder, { isLoading: false }],
+  useCreateFolderMutation: () => [mockCreateFolder, { isLoading: mockIsCreating }],
   useUpdateFolderMutation: () => [mockUpdateFolder, { isLoading: false }],
 }));
 
@@ -51,6 +52,7 @@ const renameProps = {
 describe('FolderFormDialog', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsCreating = false;
     mockUnwrap.mockResolvedValue({});
     mockUpdateUnwrap.mockResolvedValue({});
   });
@@ -392,9 +394,16 @@ describe('FolderFormDialog', () => {
   });
 
   describe('plugin fields', () => {
-    const SpaceField = ({ value, error, onChange, entityId, parentFolderId }: FormFieldsProps) => (
+    const SpaceField = ({
+      value,
+      error,
+      onChange,
+      disabled,
+      entityId,
+      parentFolderId,
+    }: FormFieldsProps) => (
       <>
-        <button type="button" onClick={() => onChange({ space: 'france' })}>
+        <button type="button" disabled={disabled} onClick={() => onChange({ space: 'france' })}>
           {`Space of ${entityId ?? 'new'} in ${parentFolderId ?? 'home'}: ${JSON.stringify(value ?? null)}`}
         </button>
         {error ? <p>{`Space error: ${JSON.stringify(error)}`}</p> : null}
@@ -576,6 +585,61 @@ describe('FolderFormDialog', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Space of new in home: null' }));
 
       expect(screen.queryByText('Refused') !== null).toBe(kept);
+    });
+
+    it('clears the error of a field when its plugin changes its value', async () => {
+      mockUnwrap.mockRejectedValue({
+        name: 'ValidationError',
+        message: 'This space is not allowed',
+        details: {
+          errors: [{ path: ['plugins', 'spaces'], message: 'This space is not allowed' }],
+        },
+      });
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+      expect(await screen.findByText(/Space error/)).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /^Space of/ }));
+
+      expect(screen.queryByText(/Space error/)).not.toBeInTheDocument();
+    });
+
+    it('disables the fields while the folder is saved', () => {
+      mockIsCreating = true;
+      renderWithFields(<FolderFormDialog {...createProps} />, spaces);
+
+      expect(screen.getByRole('button', { name: 'Space of new in home: null' })).toBeDisabled();
+    });
+
+    it('mounts the fields once with no value when the dialog opens again', async () => {
+      const mountedWith = jest.fn();
+      const SpaceOnMount = (props: FormFieldsProps) => {
+        React.useEffect(() => {
+          mountedWith(props.value);
+          // eslint-disable-next-line react-hooks/exhaustive-deps
+        }, []);
+
+        return <SpaceField {...props} />;
+      };
+      const { rerender } = renderWithFields(<FolderFormDialog {...createProps} />, [
+        { pluginId: 'spaces', Component: SpaceOnMount },
+      ]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Space of new in home: null' }));
+      rerender(<FolderFormDialog {...createProps} open={false} />);
+      rerender(<FolderFormDialog {...createProps} open={true} />);
+
+      expect(mountedWith.mock.calls).toEqual([[undefined], [undefined]]);
+
+      // The value of the cancelled dialog is not sent with the next create
+      fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Campaigns' } });
+      fireEvent.click(screen.getByRole('button', { name: /create folder/i }));
+
+      await waitFor(() => {
+        expect(mockCreateFolder).toHaveBeenCalledWith({ name: 'Campaigns', parent: null });
+      });
     });
 
     it('asks for confirmation on close once a plugin value is set', async () => {

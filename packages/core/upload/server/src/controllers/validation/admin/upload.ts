@@ -49,7 +49,8 @@ const uploadFileSchema = yup.object({
     copyOf: yup
       .strapiID()
       .nullable()
-      .test('file-exists', 'the file to copy does not exist', async (fileId) => {
+      // A code the admin translates, as for `FileTooBig`
+      .test('file-exists', 'FileToCopyNotFound', async (fileId) => {
         if (fileId == null) {
           return true;
         }

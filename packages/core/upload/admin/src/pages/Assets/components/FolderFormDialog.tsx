@@ -93,6 +93,8 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
     if (open) {
       setName(initialName);
       setFieldError(undefined);
+    } else {
+      // On close, so plugin fields mount with no value when the dialog opens again
       setPluginValues(undefined);
       setPluginErrors(undefined);
       setPluginErrorOnName(undefined);

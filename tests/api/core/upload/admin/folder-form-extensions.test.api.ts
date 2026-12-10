@@ -153,10 +153,10 @@ describe('Upload folder form extensions and copies (api)', () => {
     });
 
     test.each([
-      ['a missing file', 999999, 'the file to copy does not exist'],
-      ['not an integer', 'abc', 'the file to copy does not exist'],
-      ['an exponent', '7e0', 'the file to copy does not exist'],
-      ['a hexadecimal', '0x0A', 'the file to copy does not exist'],
+      ['a missing file', 999999, 'FileToCopyNotFound'],
+      ['not an integer', 'abc', 'FileToCopyNotFound'],
+      ['an exponent', '7e0', 'FileToCopyNotFound'],
+      ['a hexadecimal', '0x0A', 'FileToCopyNotFound'],
       [
         'a negative id',
         -1,
@@ -167,7 +167,7 @@ describe('Upload folder form extensions and copies (api)', () => {
 
       const res = await uploadFile({ name: `${prefix}_bad_copy.jpg`, copyOf });
 
-      expect(res.status).toBe(400);
+      expect([res.status, res.body.error?.message]).toEqual([400, message]);
       expect(fieldErrors(res)).toEqual([[['fileInfo', 'copyOf'], message]]);
       expect(await strapi.db.query(FILE_UID).count()).toBe(before);
       expect(copyOfRequests).not.toHaveBeenCalled();
@@ -243,6 +243,7 @@ describe('Upload folder form extensions and copies (api)', () => {
   describe('with a plugin', () => {
     const afterSave = jest.fn();
     const validated = jest.fn();
+    const steps = jest.fn();
     const spacesSchema = zod.object({ space: zod.string().min(1) });
 
     beforeAll(() => {
@@ -263,6 +264,8 @@ describe('Upload folder form extensions and copies (api)', () => {
           },
           // The plugin checks the parent folder, which only beforeSave gets
           beforeSave: ({ values, data }) => {
+            steps('beforeSave');
+
             if (values?.space === 'not-in-parent' && data.parent != null) {
               throw new errors.ValidationError('Subfolders follow their top-level folder', {
                 errors: [{ path: ['space'], message: 'Inherited from the parent folder' }],
@@ -274,6 +277,22 @@ describe('Upload folder form extensions and copies (api)', () => {
           afterSave,
         },
       });
+
+      // How a plugin saves its own value in the folder's insert: `beforeSave` only changes core values
+      strapi.db.lifecycles.subscribe({
+        models: [FOLDER_UID],
+        beforeCreate(event) {
+          const request = strapi.requestContext.get()?.request;
+          if (request?.method !== 'POST' || request.path !== '/upload/folders') {
+            return;
+          }
+
+          steps('beforeCreate');
+          if (request.body?.plugins?.spaces?.space === 'stamped') {
+            event.params.data.name = `${event.params.data.name}_stamped`;
+          }
+        },
+      });
     });
 
     beforeEach(async () => {
@@ -281,6 +300,20 @@ describe('Upload folder form extensions and copies (api)', () => {
       await updateFolder(folderId, { name: `${prefix}_target` });
       afterSave.mockReset();
       validated.mockReset();
+      steps.mockReset();
+    });
+
+    test('runs beforeSave before the insert, where a beforeCreate lifecycle can add a value', async () => {
+      const res = await createFolder({
+        name: `${prefix}_stamp`,
+        parent: null,
+        plugins: { spaces: { space: 'stamped' } },
+      });
+
+      expect(res.status).toBe(201);
+      expect(steps.mock.calls).toEqual([['beforeSave'], ['beforeCreate']]);
+      expect(res.body.data.name).toBe(`${prefix}_stamp_stamped`);
+      expect(afterSave).toHaveBeenCalledTimes(1);
     });
 
     const routes = [
