@@ -65,7 +65,7 @@ const runScheduledRelease = async (strapi, releaseId) => {
     await spec.job.invoke();
     return { outcome: 'released' };
   } catch (error) {
-    const { stack, ...serialized } = serializeError(error);
+    const { stack: _stack, ...serialized } = serializeError(error);
     return { outcome: 'failed', error: serialized };
   } finally {
     scheduling.cancel(releaseId);
