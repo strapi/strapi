@@ -261,59 +261,6 @@ export const gotoAdminPath = async (
 };
 
 /**
- * Waits until the homepage guided tour card is rendered (depends on guided-tour-meta and dev mode).
- * Call before interacting with tour links to avoid racing login / RTK hydration.
- */
-export const waitForGuidedTourOverviewReady = async (page: Page): Promise<void> => {
-  await expect(page.getByRole('heading', { name: 'Discover your application!' })).toBeVisible();
-};
-
-/**
- * Clicks "Next" in a guided-tour step (`role="dialog"`).
- * Tour popovers are often fixed to the viewport edge; Playwright may report the button as visible but
- * still refuse to click with "outside of the viewport" after scroll (differs from headless CI vs local
- * window chrome, DPI, or panel height). `force` skips the viewport intersection check while still hitting
- * the real element.
- */
-export const clickGuidedTourDialogNext = async (page: Page, dialogAccessibleName: string) => {
-  await page
-    .getByRole('dialog', { name: dialogAccessibleName })
-    .getByRole('button', { name: 'Next' })
-    .click({ force: true });
-};
-
-const STRAPI_GUIDED_TOUR_KEY = 'STRAPI_GUIDED_TOUR';
-
-/**
- * Wait until the guided tour state in localStorage marks a tour completed.
- * Use before `page.goto('/admin')` (or any full reload): the UI can show "Done" from React
- * while `usePersistentState` is still flushing; reloading rehydrates from storage and can
- * briefly (or persistently) show stale progress if this wait is skipped.
- */
-export const waitForGuidedTourCompletedInStorage = async (
-  page: Page,
-  tourName: 'strapiCloud' | 'contentTypeBuilder' | 'contentManager' | 'apiTokens'
-): Promise<void> => {
-  await page.waitForFunction(
-    ({ key, name }) => {
-      const raw = localStorage.getItem(key);
-      if (!raw) return false;
-      try {
-        const parsed = JSON.parse(raw) as { tours?: Record<string, { isCompleted?: boolean }> };
-        return parsed.tours?.[name]?.isCompleted === true;
-      } catch {
-        return false;
-      }
-    },
-    { key: STRAPI_GUIDED_TOUR_KEY, name: tourName },
-    { timeout: 15_000 }
-  );
-};
-
-/** @deprecated Renamed to `waitForGuidedTourCompletedInStorage`. */
-export const waitForGuidedTourTourCompletedInStorage = waitForGuidedTourCompletedInStorage;
-
-/**
  * Look for an element containing text, and then click a sibling close button
  */
 
@@ -429,29 +376,4 @@ export const ensureCheckbox = async (locator: Locator, checked: boolean) => {
   if (isChecked !== checked) {
     await locator.click();
   }
-};
-
-/**
- * Confirm the CTB "Preserve data for renamed fields?" modal that appears after Save
- * when `renameMigrations.attributes` is `prompt-before-save` (the default).
- *
- * @param preserve - Click "Preserve data" so a rename migration is generated.
- *   Pass `false` to click "Don't preserve data" (field dropped and recreated empty —
- *   the pre-rename-migration behavior history tests still need).
- */
-export const confirmRenameMigration = async (
-  page: Page,
-  { preserve = true }: { preserve?: boolean } = {}
-) => {
-  const dialog = page.getByRole('dialog').filter({
-    hasText: /Preserve data for renamed fields/i,
-  });
-  await expect(dialog).toBeVisible();
-
-  await dialog
-    .getByRole('button', {
-      name: preserve ? 'Preserve data' : "Don't preserve data",
-      exact: true,
-    })
-    .click();
 };

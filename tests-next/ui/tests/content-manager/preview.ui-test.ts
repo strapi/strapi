@@ -1,5 +1,5 @@
 import { BASE_SEED, CREDENTIALS, expect, test } from '../../fixtures';
-import { Notifications } from '../../components';
+import { ConfirmDialog, Notifications } from '../../components';
 import { EditViewPage, HomePage, ListViewPage, PreviewPage } from '../../pages';
 
 const WEST_HAM = 'West Ham post match analysis';
@@ -9,14 +9,13 @@ const WEST_HAM = 'West Ham post match analysis';
  * Product has a preview URL. West Ham post match analysis relates to Coach Beard, a draft, so
  * publishing it asks for a confirmation.
  *
- * Advanced preview (EE, `cms-advanced-preview`) is still tested in
- * tests/e2e/tests/content-manager/preview.spec.ts: the EE runs of this suite check the license
- * online, and its feature list doesn't have it.
- *
- * `@smoke`: these tests ran in both editions, and run in EE too.
+ * `Preview`: `@smoke`, these tests ran in both editions, and run in EE too. `Advanced Preview`: EE
+ * only, with the `cms-advanced-preview` license feature. The EE runs of this suite check the
+ * license offline, so a gold license has it (see License in the ui README).
  */
-test.describe('Preview', { tag: '@smoke' }, () => {
-  // The legacy spec reset before each test: tests publish and edit the article.
+
+// The legacy specs reset before each test: tests publish and edit the article.
+const useSeededArticles = () => {
   test.use({ seedPlan: BASE_SEED, resetScope: 'test' });
 
   test.beforeEach(async ({ page, seeded }) => {
@@ -24,6 +23,10 @@ test.describe('Preview', { tag: '@smoke' }, () => {
     expect(seeded.entries).not.toHaveLength(0);
     await new HomePage(page).goto(CREDENTIALS.admin.firstname);
   });
+};
+
+test.describe('Preview', { tag: '@smoke' }, () => {
+  useSeededArticles();
 
   test('Preview button should appear for configured content types', async ({ page }) => {
     const list = new ListViewPage(page);
@@ -159,5 +162,66 @@ test.describe('Preview', { tag: '@smoke' }, () => {
     await expect(
       new Notifications(page).get('There are validation errors in your document')
     ).not.toBeVisible();
+  });
+});
+
+test.describe('Advanced Preview', { tag: '@ee' }, () => {
+  test.use({ requires: { ee: ['cms-advanced-preview'] } });
+  useSeededArticles();
+
+  test('I can edit the form to save the document as draft, modified, or published', async ({
+    page,
+  }) => {
+    const list = new ListViewPage(page);
+    const entry = new EditViewPage(page);
+    const preview = new PreviewPage(page);
+    const titleBox = entry.textField('title');
+
+    // Open an edit view for a content type that has preview
+    await list.open('Article');
+    await list.openEntry(WEST_HAM);
+    await entry.waitFor(WEST_HAM);
+
+    // Open the preview page
+    await preview.open();
+
+    // Confirm initial state
+    await expect(titleBox).toHaveValue(/west ham post match/i);
+    await expect(preview.status('draft')).toBeVisible();
+    await expect(preview.draftTab).toHaveAttribute('aria-selected', 'true');
+    await expect(preview.draftTab).toBeEnabled();
+    await expect(preview.publishedTab).toHaveAttribute('aria-selected', 'false');
+    await expect(preview.publishedTab).toBeDisabled();
+
+    // Update and save
+    await titleBox.fill('West Ham pre match pep talk');
+    await expect(entry.saveButton).toBeEnabled();
+    await entry.saveAndWait();
+    await expect(titleBox).toHaveValue(/west ham pre match pep talk/i);
+    await expect(preview.status('draft')).toBeVisible();
+
+    // Publish
+    await expect(preview.publishButton).toBeEnabled();
+    await preview.publish();
+    await expect(titleBox).toHaveValue(/west ham pre match pep talk/i);
+    await expect(preview.status(/published/i)).toBeVisible();
+    await expect(preview.publishedTab).toBeEnabled();
+    await preview.selectTab(preview.publishedTab);
+    await expect(titleBox).toBeDisabled();
+
+    // Modify
+    await preview.selectTab(preview.draftTab);
+    await titleBox.fill('West Ham pre match jokes');
+    await expect(entry.saveButton).toBeEnabled();
+    await entry.saveAndWait();
+    await expect(titleBox).toHaveValue(/west ham pre match jokes/i);
+    await expect(preview.status(/modified/i)).toBeVisible();
+
+    // Edit form again and try switching tab without saving
+    await titleBox.fill('West Ham pre match jokes and banter');
+    await preview.publishedTab.click();
+    const confirmationDialog = new ConfirmDialog(page);
+    await expect(confirmationDialog.root).toBeVisible();
+    await confirmationDialog.cancel();
   });
 });
