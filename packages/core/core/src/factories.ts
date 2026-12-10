@@ -232,11 +232,13 @@ type CreatedRoute<
  *   parsed request: read them from `ctx.query` and `ctx.request.body`.
  * - The parsed request is validated, not sanitized. Sanitize it before it reaches the Document
  *   Service, for example with `this.sanitizeInput` in a core controller action.
+ * - Import `z` from `@strapi/utils`: Strapi parses and documents the schemas with the same zod. With
+ *   pnpm, add `@strapi/utils` to the app's dependencies, at the version of `@strapi/strapi`.
  *
  * @example
  * // src/api/order/routes/order.ts
  * import { factories } from '@strapi/strapi';
- * import { z } from 'zod/v4';
+ * import { z } from '@strapi/utils';
  *
  * export const refundRoute = factories.createRoute({
  *   method: 'POST',

@@ -4,7 +4,7 @@
  * marks the uses that must keep failing.
  */
 import type { Core } from '@strapi/types';
-import { z } from 'zod/v4';
+import { z } from '@strapi/utils';
 
 import { createCoreController, createRoute } from '../factories';
 
