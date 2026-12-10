@@ -2,6 +2,7 @@ import type { Core } from '@strapi/types';
 import { MCP_SESSION_ORIGIN } from './constants';
 import { McpOAuthConfiguration } from './configuration';
 import { createClientStore } from './services/client-store';
+import { createClientMetadataDocumentResolver } from './services/client-metadata-document';
 import { createCodeStore } from './services/code-store';
 import { createGrantSessionService } from './services/grant-session';
 import { createMcpOAuthTokenAuthenticator } from './accessTokenAuthenticator';
@@ -27,7 +28,15 @@ export type McpOAuthModule = ReturnType<typeof createMcpOAuthModule>;
  * endpoints, the session origin for grants, and the /mcp bearer authenticator.
  */
 export const createMcpOAuthModule = (strapi: Core.Strapi, config: McpOAuthConfiguration) => {
-  const clientStore = createClientStore(strapi);
+  const clientStore = createClientStore(strapi, {
+    ...(config.isClientIdMetadataDocumentEnabled()
+      ? {
+          resolveMetadataDocumentClient: createClientMetadataDocumentResolver({
+            logger: strapi.log,
+          }),
+        }
+      : {}),
+  });
   const codeStore = createCodeStore(strapi);
 
   let jwtSecret: string | null = null;

@@ -59,6 +59,9 @@ export const createGetAuthorizationRequestHandler =
           name: client.name ?? client.clientId,
           ...(client.clientUri !== null ? { uri: client.clientUri } : {}),
           ...(client.logoUri !== null ? { logoUri: client.logoUri } : {}),
+          ...(client.registrationSource === 'metadata-document'
+            ? { verifiedHost: new URL(client.clientId).host }
+            : {}),
         },
         redirectUri: payload.redirectUri,
         redirectHost,

@@ -39,6 +39,32 @@ describe('client store', () => {
     });
   });
 
+  describe('findByClientId with a metadata document URL', () => {
+    const url = 'https://claude.ai/oauth/client';
+
+    test('resolves through the metadata document resolver, never the database', async () => {
+      const resolved = { clientId: url, registrationSource: 'metadata-document' };
+      const resolveMetadataDocumentClient = vi.fn().mockResolvedValue(resolved);
+      const query = { findOne: vi.fn() };
+      const strapi = {
+        config: { get: vi.fn() },
+        db: { query: vi.fn(() => query) },
+      } as unknown as Core.Strapi;
+      const store = createClientStore(strapi, { resolveMetadataDocumentClient });
+
+      await expect(store.findByClientId(url)).resolves.toBe(resolved);
+      expect(resolveMetadataDocumentClient).toHaveBeenCalledWith(url);
+      expect(query.findOne).not.toHaveBeenCalled();
+    });
+
+    test('returns null when metadata documents are disabled', async () => {
+      const { store, query } = makeSetup();
+
+      await expect(store.findByClientId(url)).resolves.toBeNull();
+      expect(query.findOne).not.toHaveBeenCalled();
+    });
+  });
+
   describe('register', () => {
     test('creates a confidential client with a hashed secret', async () => {
       const { store, query } = makeSetup();
@@ -119,6 +145,14 @@ describe('client store', () => {
       where: { clientId: 'client-1' },
       data: { lastGrantedAt: expect.any(Date) },
     });
+  });
+
+  test('markGranted skips metadata document clients, which have no row', async () => {
+    const { store, query } = makeSetup();
+
+    await store.markGranted('https://claude.ai/oauth/client');
+
+    expect(query.update).not.toHaveBeenCalled();
   });
 
   test('cleanupUnusedDynamicClients deletes dynamic clients never granted within the window', async () => {

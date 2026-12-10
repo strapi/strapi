@@ -6,6 +6,10 @@ import {
   SUPPORTED_RESPONSE_TYPES,
   type TokenEndpointAuthMethod,
 } from '../constants';
+import {
+  looksLikeClientIdMetadataDocumentUrl,
+  type ClientMetadataDocumentResolver,
+} from './client-metadata-document';
 
 export interface McpOAuthClient {
   id: Data.ID;
@@ -19,7 +23,11 @@ export interface McpOAuthClient {
   scope: string | null;
   clientUri: string | null;
   logoUri: string | null;
-  registrationSource: 'dynamic' | 'config';
+  /**
+   * 'metadata-document' clients are never stored: their client_id is the URL of their
+   * metadata document, resolved on each use.
+   */
+  registrationSource: 'dynamic' | 'config' | 'metadata-document';
   lastGrantedAt: string | Date | null;
 }
 
@@ -41,7 +49,15 @@ export interface RegisterClientInput {
 
 export type McpOAuthClientStore = ReturnType<typeof createClientStore>;
 
-export const createClientStore = (strapi: Core.Strapi) => {
+export const createClientStore = (
+  strapi: Core.Strapi,
+  {
+    resolveMetadataDocumentClient,
+  }: {
+    /** Set when client ID metadata documents are enabled. */
+    resolveMetadataDocumentClient?: ClientMetadataDocumentResolver;
+  } = {}
+) => {
   const getSalt = (): string => {
     const salt = strapi.config.get<string>('admin.apiToken.salt');
 
@@ -63,6 +79,12 @@ export const createClientStore = (strapi: Core.Strapi) => {
     findByClientId(clientId: string): Promise<McpOAuthClient | null> {
       if (typeof clientId !== 'string' || clientId.length === 0) {
         return Promise.resolve(null);
+      }
+
+      if (looksLikeClientIdMetadataDocumentUrl(clientId)) {
+        return resolveMetadataDocumentClient
+          ? resolveMetadataDocumentClient(clientId)
+          : Promise.resolve(null);
       }
 
       return strapi.db.query(MCP_OAUTH_CLIENT_UID).findOne({ where: { clientId } });
@@ -98,6 +120,11 @@ export const createClientStore = (strapi: Core.Strapi) => {
     },
 
     async markGranted(clientId: string): Promise<void> {
+      if (looksLikeClientIdMetadataDocumentUrl(clientId)) {
+        // Metadata document clients have no row to mark.
+        return;
+      }
+
       await strapi.db
         .query(MCP_OAUTH_CLIENT_UID)
         .update({ where: { clientId }, data: { lastGrantedAt: new Date() } });

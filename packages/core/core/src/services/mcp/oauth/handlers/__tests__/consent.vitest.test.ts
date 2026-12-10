@@ -99,6 +99,21 @@ describe('consent handlers', () => {
       });
     });
 
+    test('shows the verified host of a metadata document client', async () => {
+      const metadataClientId = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+      findByClientId.mockResolvedValue({
+        ...client,
+        clientId: metadataClientId,
+        registrationSource: 'metadata-document',
+      });
+      const handler = createGetAuthorizationRequestHandler(deps);
+      const ctx = makeCtx({ query: { ticket: makeTicket({ clientId: metadataClientId }) } });
+
+      await handler(ctx, vi.fn());
+
+      expect(ctx.body.data.client).toEqual({ name: 'Claude', verifiedHost: 'claude.ai' });
+    });
+
     test('answers 400 for a bad ticket', async () => {
       const handler = createGetAuthorizationRequestHandler(deps);
       const ctx = makeCtx({ query: { ticket: 'garbage' } });

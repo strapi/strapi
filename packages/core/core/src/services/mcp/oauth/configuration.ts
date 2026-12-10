@@ -86,6 +86,16 @@ export class McpOAuthConfiguration {
   }
 
   /**
+   * Client ID Metadata Documents: clients may use an https URL as client_id, and the
+   * server fetches their metadata from it instead of requiring registration.
+   */
+  isClientIdMetadataDocumentEnabled(): boolean {
+    return (
+      this.#strapi.config.get<boolean>('server.mcp.oauth.clientIdMetadataDocuments', true) !== false
+    );
+  }
+
+  /**
    * Overrides for the registration endpoint's rate limit: `enabled: false` to turn it off
    * (handled by the admin::rateLimit middleware), plus koa2-ratelimit options such as `max`
    * and `interval`. The default of 5 requests per 5 minutes per IP is too strict behind a

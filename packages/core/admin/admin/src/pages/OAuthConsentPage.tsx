@@ -163,6 +163,17 @@ const OAuthConsentPage = () => {
               }
             )}
           </Typography>
+          {authorizationRequest.client.verifiedHost ? (
+            <Typography variant="epsilon" textColor="neutral600" tag="p">
+              {formatMessage(
+                {
+                  id: 'mcp.oauth.consent.verified-host',
+                  defaultMessage: 'Its client information is published by {host}.',
+                },
+                { host: authorizationRequest.client.verifiedHost }
+              )}
+            </Typography>
+          ) : null}
           <Typography variant="epsilon" textColor="neutral600" tag="p">
             {formatMessage(
               {

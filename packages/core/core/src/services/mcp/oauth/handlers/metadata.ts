@@ -32,6 +32,9 @@ export const createAuthorizationServerMetadataHandler =
       ...(config.isDynamicClientRegistrationEnabled()
         ? { registration_endpoint: config.registrationEndpoint }
         : {}),
+      ...(config.isClientIdMetadataDocumentEnabled()
+        ? { client_id_metadata_document_supported: true }
+        : {}),
       revocation_endpoint: config.revocationEndpoint,
       response_types_supported: ['code'],
       grant_types_supported: [...SUPPORTED_GRANT_TYPES],

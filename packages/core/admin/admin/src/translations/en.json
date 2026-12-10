@@ -945,6 +945,7 @@
   "mcp.oauth.consent.redirecting": "Taking you back to {host}…",
   "mcp.oauth.consent.security-note": "Only approve if you started this connection from a tool you trust.",
   "mcp.oauth.consent.title": "Authorize MCP access to Strapi?",
+  "mcp.oauth.consent.verified-host": "Its client information is published by {host}.",
   "notification.contentType.relations.conflict": "Content type has conflicting relations",
   "notification.default.title": "Information:",
   "notification.error": "An error occurred",

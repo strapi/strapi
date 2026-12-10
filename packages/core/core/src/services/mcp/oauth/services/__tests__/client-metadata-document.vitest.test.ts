@@ -1,0 +1,276 @@
+import dns from 'node:dns';
+import { describe, test, expect, vi, afterEach } from 'vitest';
+import {
+  createClientMetadataDocumentResolver,
+  DEFAULT_METADATA_DOCUMENT_CACHE_TTL_MS,
+  FAILED_METADATA_DOCUMENT_CACHE_TTL_MS,
+  getCacheTtlMs,
+  isPublicAddress,
+  isValidClientIdMetadataDocumentUrl,
+  looksLikeClientIdMetadataDocumentUrl,
+  MAX_METADATA_DOCUMENT_CACHE_TTL_MS,
+  MIN_METADATA_DOCUMENT_CACHE_TTL_MS,
+  parseMetadataDocument,
+  publicOnlyLookup,
+} from '../client-metadata-document';
+
+const CLIENT_ID = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+
+const makeDocument = (overrides: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    client_id: CLIENT_ID,
+    client_name: 'Claude',
+    client_uri: 'https://claude.ai',
+    redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+    token_endpoint_auth_method: 'none',
+    ...overrides,
+  });
+
+describe('client ID metadata documents', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('looksLikeClientIdMetadataDocumentUrl', () => {
+    test('matches URLs and not dynamically registered ids', () => {
+      expect(looksLikeClientIdMetadataDocumentUrl(CLIENT_ID)).toBe(true);
+      expect(looksLikeClientIdMetadataDocumentUrl('http://example.com/client')).toBe(true);
+      expect(looksLikeClientIdMetadataDocumentUrl('aGVsbG8td29ybGQtY2xpZW50LWlk')).toBe(false);
+    });
+  });
+
+  describe('isValidClientIdMetadataDocumentUrl', () => {
+    test.each([
+      CLIENT_ID,
+      'https://example.com/client.json',
+      'https://example.com/client?version=2',
+    ])('accepts %s', (url) => {
+      expect(isValidClientIdMetadataDocumentUrl(url)).toBe(true);
+    });
+
+    test.each([
+      ['plain http', 'http://example.com/client'],
+      ['no path', 'https://example.com'],
+      ['root path', 'https://example.com/'],
+      ['fragment', 'https://example.com/client#x'],
+      ['credentials', 'https://user:pass@example.com/client'],
+      ['dot segment', 'https://example.com/a/../client'],
+      ['encoded dot segment', 'https://example.com/a/%2e%2e/client'],
+      ['single dot segment', 'https://example.com/./client'],
+      ['explicit port', 'https://example.com:8443/client'],
+      ['IPv4 literal', 'https://127.0.0.1/client'],
+      ['IPv6 literal', 'https://[::1]/client'],
+      ['too long', `https://example.com/${'a'.repeat(250)}`],
+      ['not a URL', 'https://'],
+    ])('rejects %s', (_label, url) => {
+      expect(isValidClientIdMetadataDocumentUrl(url)).toBe(false);
+    });
+  });
+
+  describe('isPublicAddress', () => {
+    test.each(['8.8.8.8', '104.18.0.1', '2606:4700::1111'])('allows %s', (address) => {
+      expect(isPublicAddress(address)).toBe(true);
+    });
+
+    test.each([
+      '127.0.0.1',
+      '10.1.2.3',
+      '172.16.0.1',
+      '192.168.1.1',
+      '169.254.169.254',
+      '100.64.0.1',
+      '0.0.0.0',
+      '224.0.0.1',
+      '::1',
+      '::',
+      'fc00::1',
+      'fd12:3456::1',
+      'fe80::1',
+      '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+      'not-an-ip',
+    ])('refuses %s', (address) => {
+      expect(isPublicAddress(address)).toBe(false);
+    });
+  });
+
+  describe('publicOnlyLookup', () => {
+    const mockLookup = (addresses: Array<{ address: string; family: number }>) =>
+      vi
+        .spyOn(dns, 'lookup')
+        .mockImplementation(((
+          _hostname: string,
+          _options: unknown,
+          callback: (...args: unknown[]) => void
+        ) => callback(null, addresses)) as unknown as typeof dns.lookup);
+
+    const lookup = (options: Record<string, unknown>) =>
+      new Promise<unknown[]>((resolve) => {
+        publicOnlyLookup('example.com', options as any, (...args: unknown[]) => resolve(args));
+      });
+
+    test('resolves a public address', async () => {
+      mockLookup([{ address: '93.184.216.34', family: 4 }]);
+
+      await expect(lookup({})).resolves.toEqual([null, '93.184.216.34', 4]);
+    });
+
+    test('returns every address when asked for all of them', async () => {
+      const addresses = [
+        { address: '93.184.216.34', family: 4 },
+        { address: '2606:2800:220:1::1', family: 6 },
+      ];
+      mockLookup(addresses);
+
+      await expect(lookup({ all: true })).resolves.toEqual([null, addresses]);
+    });
+
+    test('refuses a host when any resolved address is private', async () => {
+      mockLookup([
+        { address: '93.184.216.34', family: 4 },
+        { address: '169.254.169.254', family: 4 },
+      ]);
+
+      const [error] = await lookup({});
+
+      expect(error).toMatchObject({ code: 'ENOTPUBLIC' });
+    });
+  });
+
+  describe('getCacheTtlMs', () => {
+    test('defaults without Cache-Control', () => {
+      expect(getCacheTtlMs(undefined)).toBe(DEFAULT_METADATA_DOCUMENT_CACHE_TTL_MS);
+      expect(getCacheTtlMs('public')).toBe(DEFAULT_METADATA_DOCUMENT_CACHE_TTL_MS);
+    });
+
+    test('follows max-age within bounds', () => {
+      expect(getCacheTtlMs('public, max-age=600')).toBe(600_000);
+      expect(getCacheTtlMs('max-age=1')).toBe(MIN_METADATA_DOCUMENT_CACHE_TTL_MS);
+      expect(getCacheTtlMs('max-age=99999999')).toBe(MAX_METADATA_DOCUMENT_CACHE_TTL_MS);
+    });
+
+    test('uses the minimum for no-store and no-cache', () => {
+      expect(getCacheTtlMs('no-store')).toBe(MIN_METADATA_DOCUMENT_CACHE_TTL_MS);
+      expect(getCacheTtlMs('private, no-cache')).toBe(MIN_METADATA_DOCUMENT_CACHE_TTL_MS);
+    });
+  });
+
+  describe('parseMetadataDocument', () => {
+    test('builds a public client from a valid document', () => {
+      const result = parseMetadataDocument(CLIENT_ID, makeDocument());
+
+      expect(result).toEqual({
+        ok: true,
+        client: expect.objectContaining({
+          clientId: CLIENT_ID,
+          clientSecretHash: null,
+          name: 'Claude',
+          clientUri: 'https://claude.ai',
+          redirectUris: ['https://claude.ai/api/mcp/auth_callback'],
+          tokenEndpointAuthMethod: 'none',
+          registrationSource: 'metadata-document',
+        }),
+      });
+    });
+
+    test('defaults token_endpoint_auth_method to none', () => {
+      const result = parseMetadataDocument(
+        CLIENT_ID,
+        makeDocument({ token_endpoint_auth_method: undefined })
+      );
+
+      expect(result.ok).toBe(true);
+    });
+
+    test.each([
+      ['invalid JSON', '{'],
+      ['an array', '[]'],
+      ['a mismatched client_id', makeDocument({ client_id: 'https://evil.example/client' })],
+      ['a client secret', makeDocument({ client_secret: 'shh' })],
+      ['a secret auth method', makeDocument({ token_endpoint_auth_method: 'client_secret_basic' })],
+      ['no redirect URIs', makeDocument({ redirect_uris: [] })],
+      // eslint-disable-next-line no-script-url
+      ['a dangerous redirect URI', makeDocument({ redirect_uris: ['javascript:alert(1)'] })],
+      ['an unsupported grant type', makeDocument({ grant_types: ['client_credentials'] })],
+    ])('rejects %s', (_label, body) => {
+      expect(parseMetadataDocument(CLIENT_ID, body).ok).toBe(false);
+    });
+  });
+
+  describe('createClientMetadataDocumentResolver', () => {
+    const makeResolver = (fetchDocument = vi.fn(async () => ({ body: makeDocument() }))) => {
+      let time = 1_000_000;
+      const logger = { warn: vi.fn() };
+      const resolve = createClientMetadataDocumentResolver({
+        logger,
+        fetchDocument,
+        now: () => time,
+      });
+
+      return {
+        resolve,
+        fetchDocument,
+        logger,
+        advance(ms: number) {
+          time += ms;
+        },
+      };
+    };
+
+    test('never fetches an invalid URL', async () => {
+      const { resolve, fetchDocument } = makeResolver();
+
+      await expect(resolve('https://127.0.0.1/client')).resolves.toBeNull();
+      expect(fetchDocument).not.toHaveBeenCalled();
+    });
+
+    test('fetches and caches a valid document', async () => {
+      const { resolve, fetchDocument, advance } = makeResolver();
+
+      await expect(resolve(CLIENT_ID)).resolves.toMatchObject({ clientId: CLIENT_ID });
+      await resolve(CLIENT_ID);
+      expect(fetchDocument).toHaveBeenCalledTimes(1);
+
+      advance(DEFAULT_METADATA_DOCUMENT_CACHE_TTL_MS + 1);
+      await resolve(CLIENT_ID);
+      expect(fetchDocument).toHaveBeenCalledTimes(2);
+    });
+
+    test('shares one fetch between concurrent lookups', async () => {
+      const { resolve, fetchDocument } = makeResolver();
+
+      await Promise.all([resolve(CLIENT_ID), resolve(CLIENT_ID), resolve(CLIENT_ID)]);
+
+      expect(fetchDocument).toHaveBeenCalledTimes(1);
+    });
+
+    test('caches failures briefly and logs them', async () => {
+      const fetchDocument = vi.fn(async () => {
+        throw new Error('Unexpected status 404');
+      });
+      const { resolve, logger, advance } = makeResolver(fetchDocument);
+
+      await expect(resolve(CLIENT_ID)).resolves.toBeNull();
+      await expect(resolve(CLIENT_ID)).resolves.toBeNull();
+      expect(fetchDocument).toHaveBeenCalledTimes(1);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Unexpected status 404'));
+
+      advance(FAILED_METADATA_DOCUMENT_CACHE_TTL_MS + 1);
+      await resolve(CLIENT_ID);
+      expect(fetchDocument).toHaveBeenCalledTimes(2);
+    });
+
+    test('rejects an invalid document and logs why', async () => {
+      const { resolve, logger } = makeResolver(
+        vi.fn(async () => ({ body: makeDocument({ client_id: 'https://other.example/x' }) }))
+      );
+
+      await expect(resolve(CLIENT_ID)).resolves.toBeNull();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining('client_id does not match the document URL')
+      );
+    });
+  });
+});

@@ -41,6 +41,18 @@ describe('McpOAuthConfiguration', () => {
     ).toBe(false);
   });
 
+  test('client ID metadata documents default to enabled', () => {
+    expect(
+      new McpOAuthConfiguration(makeStrapi(), '/mcp').isClientIdMetadataDocumentEnabled()
+    ).toBe(true);
+    expect(
+      new McpOAuthConfiguration(
+        makeStrapi({ 'server.mcp.oauth.clientIdMetadataDocuments': false }),
+        '/mcp'
+      ).isClientIdMetadataDocumentEnabled()
+    ).toBe(false);
+  });
+
   test('derives issuer-based URLs from server.absoluteUrl', () => {
     const config = new McpOAuthConfiguration(
       makeStrapi({ 'server.absoluteUrl': 'https://api.example.com/' }),

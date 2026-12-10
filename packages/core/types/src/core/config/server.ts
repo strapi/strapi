@@ -88,6 +88,11 @@ export interface McpOAuthConfig {
   enabled?: boolean;
   /** Allows MCP clients to self-register (RFC 7591). Defaults to true. */
   dynamicClientRegistration?: boolean;
+  /**
+   * Accepts https URLs as client_id and fetches the client's metadata from them (OAuth Client
+   * ID Metadata Documents, the MCP spec's preferred registration method). Defaults to true.
+   */
+  clientIdMetadataDocuments?: boolean;
   /** Access token lifespan in seconds. Defaults to 1 800 (30 minutes). */
   accessTokenLifespan?: number;
   /** Idle refresh token lifespan in seconds. Defaults to 1 209 600 (14 days). */

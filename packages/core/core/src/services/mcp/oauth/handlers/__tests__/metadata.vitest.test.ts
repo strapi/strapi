@@ -55,6 +55,7 @@ describe('metadata handlers', () => {
       authorization_endpoint: 'http://localhost:1337/mcp/oauth/authorize',
       token_endpoint: 'http://localhost:1337/mcp/oauth/token',
       registration_endpoint: 'http://localhost:1337/mcp/oauth/register',
+      client_id_metadata_document_supported: true,
       revocation_endpoint: 'http://localhost:1337/mcp/oauth/revoke',
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -73,5 +74,16 @@ describe('metadata handlers', () => {
     await handler(ctx, vi.fn());
 
     expect(ctx.body).not.toHaveProperty('registration_endpoint');
+  });
+
+  test('omits client_id_metadata_document_supported when metadata documents are off', async () => {
+    const handler = createAuthorizationServerMetadataHandler({
+      config: makeConfig({ 'server.mcp.oauth.clientIdMetadataDocuments': false }),
+    } as unknown as McpOAuthHandlerDependencies);
+    const ctx = makeCtx();
+
+    await handler(ctx, vi.fn());
+
+    expect(ctx.body).not.toHaveProperty('client_id_metadata_document_supported');
   });
 });

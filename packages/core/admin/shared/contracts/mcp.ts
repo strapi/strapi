@@ -8,6 +8,11 @@ export interface McpOAuthAuthorizationRequestData {
     name: string;
     uri?: string;
     logoUri?: string;
+    /**
+     * Host serving the client's metadata document, set only for clients that use a client ID
+     * metadata document. Unlike the name, it is verified: the document was fetched from it.
+     */
+    verifiedHost?: string;
   };
   redirectUri: string;
   redirectHost: string;
