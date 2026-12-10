@@ -22,6 +22,7 @@ export interface TrustedDeviceRow {
   id: Data.ID;
   userId: Data.ID;
   tokenHash: string;
+  passwordBinding?: string | null;
   deviceId?: string | null;
   deviceName?: string | null;
   expiresAt: Date | string;
@@ -33,6 +34,22 @@ export interface TrustedDeviceRow {
  * Recovery codes are bcrypted because those carry 50. */
 export const hashTrustToken = (token: string): string =>
   crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+
+/**
+ * Ties a trust to the password it was granted under: the sha256 of the stored password hash, so the
+ * row holds nothing a password could be checked against. An account with no local password binds
+ * to the empty string, which a later password then breaks.
+ */
+export const passwordBindingOf = (passwordHash: string | null | undefined): string =>
+  crypto
+    .createHash('sha256')
+    .update(passwordHash ?? '', 'utf8')
+    .digest('hex');
+
+const bindingMatches = (stored: string | null | undefined, current: string): boolean =>
+  typeof stored === 'string' &&
+  stored.length === current.length &&
+  crypto.timingSafeEqual(Buffer.from(stored), Buffer.from(current));
 
 /** The stored expiry is the promise made at grant and never slides; the ceiling is current policy.
  * So lowering `days` cuts every trust immediately with no row rewrite, and raising it extends
@@ -81,6 +98,13 @@ export const createTrustedDevices = ({
 }: TrustedDeviceDeps) => {
   const query = () => createMfaQuery(strapi)(TRUSTED_DEVICE_UID);
 
+  const currentBinding = async (userId: string): Promise<string | null> => {
+    const user = await strapi.db
+      .query('admin::user')
+      .findOne({ where: { id: userId }, select: ['id', 'password'] });
+    return user ? passwordBindingOf(user.password) : null;
+  };
+
   const deleteRows = async (ids: Data.ID[]): Promise<void> => {
     if (ids.length === 0) {
       return;
@@ -100,6 +124,11 @@ export const createTrustedDevices = ({
       return null;
     }
 
+    const passwordBinding = await currentBinding(userId);
+    if (passwordBinding === null) {
+      return null;
+    }
+
     const token = crypto.randomBytes(TRUST_TOKEN_BYTES).toString('hex');
     const expiresAt = new Date(Date.now() + current.days * DAY_MS);
     const deviceName = getDeviceName(context.userAgent) ?? null;
@@ -111,6 +140,7 @@ export const createTrustedDevices = ({
           tokenHash: hashTrustToken(token),
           deviceId: context.deviceId ?? null,
           deviceName,
+          passwordBinding,
           expiresAt,
           lastUsedAt: null,
         },
@@ -137,7 +167,9 @@ export const createTrustedDevices = ({
   };
 
   /** A dead row is deleted here, so a later raise of `days` cannot revive a trust an earlier cut
-   * killed. A row owned by someone else is left alone and refused. */
+   * killed, and so is a row granted under another password: a password change revokes trust even
+   * when it happened while nothing could revoke it (the future flag off, so no lifecycle ran). A
+   * row owned by someone else is left alone and refused. */
   const consumeTrustedDevice = async (userId: string, token: string): Promise<boolean> => {
     const current = await settings();
     if (!current.enabled) {
@@ -152,6 +184,12 @@ export const createTrustedDevices = ({
     }
 
     if (!isLive(row, current)) {
+      await deleteRows([row.id]);
+      return false;
+    }
+
+    const binding = await currentBinding(userId);
+    if (binding === null || !bindingMatches(row.passwordBinding, binding)) {
       await deleteRows([row.id]);
       return false;
     }
@@ -205,7 +243,7 @@ export const createTrustedDevices = ({
   };
 
   /** Silent: the caller's own event covers it. Nothing to clear with the flag off, when the model
-   * does not exist. */
+   * does not exist: the password binding refuses those trusts once it is back on. */
   const clearTrustedDevices = async (userId: string): Promise<number> => {
     if (!isMfaFlagOn(strapi)) {
       return 0;

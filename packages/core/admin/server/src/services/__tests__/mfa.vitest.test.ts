@@ -6,7 +6,11 @@ import { verifyRegistrationResponse, verifyAuthenticationResponse } from '@simpl
 import { MFA_ERROR_CODES } from '../../../../shared/utils/mfa-error-codes';
 import createMfaService, { MAX_EVENTS_PER_USER, RECENT_EVENTS_LIMIT } from '../mfa';
 import { base32Decode, base32Encode, generateTotp, generateTotpSecret } from '../../utils/totp';
-import { hashTrustToken, MAX_TRUSTED_DEVICES_PER_USER } from '../mfa-trusted-devices';
+import {
+  hashTrustToken,
+  MAX_TRUSTED_DEVICES_PER_USER,
+  passwordBindingOf,
+} from '../mfa-trusted-devices';
 import { PASSKEY_CAP_MESSAGE, MAX_PASSKEYS_PER_USER } from '../mfa-passkeys';
 import { MFA_DEFAULTS } from '../../config/mfa';
 import { resetSecuritySettingsWarnings } from '../security-settings';
@@ -4610,6 +4614,54 @@ describe('mfa service: trusted devices', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  describe('password binding', () => {
+    test('a trust records a digest of the password hash it was granted under, never the hash', async () => {
+      const { service, trustedRows } = setup();
+
+      await service.trustDevice('1', {});
+
+      expect(trustedRows[0].passwordBinding).toBe(passwordBindingOf('hashed'));
+      expect(trustedRows[0].passwordBinding).not.toContain('hashed');
+    });
+
+    test('a password change since the grant refuses the trust and deletes it', async () => {
+      // Whatever changed the password: with the future flag off no lifecycle revokes the trust
+      const { service, trustedRows, users, strapi } = setup();
+      const { token } = (await service.trustDevice('1', {}))!;
+      users.get('1')!.password = 'a-new-hash';
+
+      await expect(service.consumeTrustedDevice('1', token)).resolves.toBe(false);
+      expect(trustedRows).toHaveLength(0);
+      expect(strapi.eventHub.emit).not.toHaveBeenCalledWith(
+        'admin.mfa.trusted.device.used',
+        expect.anything()
+      );
+    });
+
+    test('a trust with no binding is refused', async () => {
+      const { service, trustedRows } = setup();
+      const { token } = (await service.trustDevice('1', {}))!;
+      trustedRows[0].passwordBinding = null;
+
+      await expect(service.consumeTrustedDevice('1', token)).resolves.toBe(false);
+      expect(trustedRows).toHaveLength(0);
+    });
+
+    test('an unchanged password keeps the trust usable', async () => {
+      const { service } = setup();
+      const { token } = (await service.trustDevice('1', {}))!;
+
+      await expect(service.consumeTrustedDevice('1', token)).resolves.toBe(true);
+    });
+
+    test('a user that does not exist is granted no trust', async () => {
+      const { service, trustedRows } = setup();
+
+      await expect(service.trustDevice('404', {})).resolves.toBeNull();
+      expect(trustedRows).toHaveLength(0);
+    });
   });
 
   test('trustDevice stores only a hash, with the label and an absolute expiry, and returns the token once', async () => {
