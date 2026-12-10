@@ -5,44 +5,10 @@ import { getService } from '../utils';
 import { normalizeEmail } from '../utils/normalize-email';
 import { validateProfileUpdateInput } from '../validation/user';
 import { getCallingAdminToken } from '../services/permission/ceiling-requester';
-import emailChangedTemplate from '../config/email-templates/email-changed';
+import { sendEmailChangedNotice } from '../utils/email-changed-notice';
 import { GetMe, GetOwnPermissions, UpdateMe } from '../../../shared/contracts/users';
 import { getSessionManager } from '../../../shared/utils/session-auth';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
-
-/**
- * Tells the previous address that the account's email changed. Fire and forget, like the other
- * account notices: many self-hosted instances configure no email provider, so a failed send must
- * not fail the update.
- */
-const sendEmailChangedNotice = (user: AdminUser, newEmail: string): void => {
-  if (!user.email) {
-    return;
-  }
-
-  Promise.resolve()
-    .then(() =>
-      strapi
-        .plugin('email')
-        .service('email')
-        .sendTemplatedEmail(
-          {
-            to: user.email,
-            from: strapi.config.get('admin.forgotPassword.from'),
-            replyTo: strapi.config.get('admin.forgotPassword.replyTo'),
-          },
-          emailChangedTemplate,
-          {
-            user: { email: user.email, firstname: user.firstname },
-            newEmail,
-            changedAt: new Date().toISOString(),
-          }
-        )
-    )
-    .catch((error: unknown) => {
-      strapi.log.error('Failed to send the email change notification', error);
-    });
-};
 
 export default {
   async getMe(ctx: Context) {
