@@ -1,10 +1,9 @@
 // Strict mode with a generated `middlewares.ts`, written by the consumer test from `app/src`.
+import { expectTypeOf } from 'expect-type';
 import { factories, type Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
 
-type Equals<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 /** `true` only for `unknown`: `any` and every other type give `false`. */
 declare function exactlyUnknown<T>(
   value: T
@@ -13,24 +12,28 @@ type Config<TUID extends keyof Strapi.Registries.AppMiddlewares> =
   Strapi.Registries.AppMiddlewares[TUID];
 
 // The registered value is the config contract: the factory's first parameter.
-true satisfies Equals<Config<'global::rateLimit'>, { max: number }>;
-true satisfies Equals<Config<'api::article.audit-log'>, { level?: 'info' | 'warn' } | undefined>;
+expectTypeOf<Config<'global::rateLimit'>>().branded.toEqualTypeOf<{ max: number }>();
+expectTypeOf<Config<'api::article.audit-log'>>().branded.toEqualTypeOf<
+  { level?: 'info' | 'warn' } | undefined
+>();
 // No parameter takes no config; an untyped JS middleware accepts any config.
-true satisfies Equals<Config<'global::timer'>, undefined>;
+expectTypeOf<Config<'global::timer'>>().branded.toEqualTypeOf<undefined>();
 declare const legacy: Config<'global::legacy'>;
-exactlyUnknown(legacy) satisfies true;
+expectTypeOf(exactlyUnknown(legacy)).branded.toEqualTypeOf<true>();
 // A plain Koa handler is not a factory: no config can be passed to it.
-true satisfies Equals<Config<'global::koaHandler'>, never>;
+expectTypeOf<Config<'global::koaHandler'>>().branded.toEqualTypeOf<never>();
 // Nor is a handler with only a context: its first parameter is a Koa context.
-true satisfies Equals<Config<'global::ctxHandler'>, never>;
+expectTypeOf<Config<'global::ctxHandler'>>().branded.toEqualTypeOf<never>();
 
 // Lookups receive the config contract.
 const rateLimit = app.middleware('global::rateLimit');
-rateLimit satisfies Core.MiddlewareFactory<{ max: number }>;
+expectTypeOf(rateLimit).branded.toEqualTypeOf<Core.MiddlewareFactory<{ max: number }>>();
 rateLimit({ max: 10 }, { strapi: app });
 // @ts-expect-error The registered config contract is checked.
 rateLimit({ max: '10' }, { strapi: app });
-app.middlewares['global::timer'] satisfies Core.MiddlewareFactory<undefined>;
+expectTypeOf(app.middlewares['global::timer']).branded.toEqualTypeOf<
+  Core.MiddlewareFactory<undefined>
+>();
 
 type Controllers = { article: { find: Core.ControllerHandler } };
 

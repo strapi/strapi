@@ -1,3 +1,4 @@
+// @program strapi-strict.d.ts
 import type { Core } from '@strapi/strapi';
 
 declare global {

@@ -1,5 +1,6 @@
 // Strict-off parity: the root `Core.Strapi` lookups and maps as develop apps use them.
 // Compiled against develop too, so every expected error below is one develop reports.
+import { expectTypeOf } from 'expect-type';
 import type { Core, UID } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
@@ -58,7 +59,9 @@ strapi.controller('parity.example');
 
 // Results keep the legacy types, and annotations do not narrow them.
 strapi.service('api::parity.example').anything();
-strapi.controller('api::parity.example').anything satisfies Core.ControllerHandler;
+expectTypeOf(
+  strapi.controller('api::parity.example').anything
+).branded.toEqualTypeOf<Core.ControllerHandler>();
 // @ts-expect-error TS2741 `find` is missing in `Service`
 const annotatedService: MyService = strapi.service('api::parity.example');
 // @ts-expect-error TS2741 `index` is missing in `Controller`

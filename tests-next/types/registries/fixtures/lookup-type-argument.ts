@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type {} from '@strapi/admin/strapi-server';
 import type {} from '@strapi/content-manager/strapi-server';
 import type {} from '@strapi/i18n/strapi-server';
@@ -17,18 +19,22 @@ type Other = { other(): string };
 type OtherController = { other: Core.ControllerHandler };
 
 // The registered contract itself compiles, through the root and the plugin lookups.
-app.service<LocaleService>('plugin::i18n.locales').getDefaultLocale() satisfies Promise<
-  string | null
->;
-app.plugin('i18n').service<LocaleService>('locales').find satisfies LocaleService['find'];
+expectTypeOf(
+  app.service<LocaleService>('plugin::i18n.locales').getDefaultLocale()
+).branded.toEqualTypeOf<Promise<string | null>>();
+expectTypeOf(app.plugin('i18n').service<LocaleService>('locales').find).branded.toEqualTypeOf<
+  LocaleService['find']
+>();
 app.plugin('i18n').controller<LocalesController>('locales').listLocales satisfies unknown;
 
 // A subtype with more members compiles, and the lookup returns it.
 type ExtendedLocaleService = LocaleService & { extra(): number };
-app.service<ExtendedLocaleService>('plugin::i18n.locales').extra() satisfies number;
+expectTypeOf(
+  app.service<ExtendedLocaleService>('plugin::i18n.locales').extra()
+).branded.toEqualTypeOf<number>();
 const extended = app.plugin('i18n').service<ExtendedLocaleService>('locales');
-extended.extra() satisfies number;
-extended satisfies ExtendedLocaleService;
+expectTypeOf(extended.extra()).branded.toEqualTypeOf<number>();
+expectTypeOf(extended).branded.toEqualTypeOf<ExtendedLocaleService>();
 
 // `any` extends every contract and is returned, on purpose: GraphQL's own lookups pass it so that
 // their published types stay develop's `any`.
@@ -37,13 +43,17 @@ anyService.anything satisfies unknown;
 
 // An unrelated type fails, through the root and the plugin lookups.
 const rootService = app.service<Other>('plugin::i18n.locales');
-rootService satisfies Core.TypeArgumentOnRegisteredName<'plugin::i18n.locales'>;
+expectTypeOf(rootService).branded.toEqualTypeOf<
+  Core.TypeArgumentOnRegisteredName<'plugin::i18n.locales'>
+>();
 // @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
 rootService.other();
 // @ts-expect-error The result is not the type argument.
 rootService satisfies Other;
 const pluginService = app.plugin('i18n').service<Other>('locales');
-pluginService satisfies Core.TypeArgumentOnRegisteredName<'plugin::i18n.locales'>;
+expectTypeOf(pluginService).branded.toEqualTypeOf<
+  Core.TypeArgumentOnRegisteredName<'plugin::i18n.locales'>
+>();
 // @ts-expect-error The type argument must extend the registered contract of `plugin::i18n.locales`.
 pluginService.other();
 // @ts-expect-error The registered contract is not returned either.
@@ -74,30 +84,50 @@ app
   .call(undefined);
 
 // Without a type argument, a registered name resolves to its contract.
-app.service('plugin::i18n.locales').getDefaultLocale() satisfies Promise<string | null>;
-app.plugin('i18n').service('locales').getDefaultLocale() satisfies Promise<string | null>;
-app.plugin('i18n').controller('locales').listLocales satisfies Core.ControllerHandler;
+expectTypeOf(app.service('plugin::i18n.locales').getDefaultLocale()).branded.toEqualTypeOf<
+  Promise<string | null>
+>();
+expectTypeOf(app.plugin('i18n').service('locales').getDefaultLocale()).branded.toEqualTypeOf<
+  Promise<string | null>
+>();
+expectTypeOf(
+  app.plugin('i18n').controller('locales').listLocales
+).branded.toEqualTypeOf<Core.ControllerHandler>();
 // An expected type, of an annotation or a cast, is not a type argument: the contract still applies.
 const annotated: LocaleService = app.service('plugin::i18n.locales');
-annotated satisfies LocaleService;
+expectTypeOf(annotated).branded.toEqualTypeOf<LocaleService>();
 const cast = app.plugin('i18n').service('locales') as ExtendedLocaleService;
-cast.extra() satisfies number;
+expectTypeOf(cast.extra()).branded.toEqualTypeOf<number>();
 
 // A name without a registered contract keeps any type argument, and is `unknown` without one.
-app.service<Other>('plugin::i18n.unregistered').other() satisfies string;
-app.plugin('i18n').service<Other>('unregistered').other() satisfies string;
+expectTypeOf(
+  app.service<Other>('plugin::i18n.unregistered').other()
+).branded.toEqualTypeOf<string>();
+expectTypeOf(
+  app.plugin('i18n').service<Other>('unregistered').other()
+).branded.toEqualTypeOf<string>();
 app.controller<OtherController>('api::unregistered.unregistered').other satisfies unknown;
-app.policy<TypedPolicy>('global::unregistered') satisfies TypedPolicy;
-app.middleware<TypedFactory>('global::unregistered') satisfies TypedFactory;
+// The lookups return `NoInfer<T>`, which expect-type's equality reads as another structure than
+// `T` for a union such as a policy: the policy is checked assignable both ways instead.
+const unregisteredPolicy = app.policy<TypedPolicy>('global::unregistered');
+expectTypeOf(unregisteredPolicy).not.toBeAny();
+expectTypeOf(unregisteredPolicy).toExtend<TypedPolicy>();
+expectTypeOf<TypedPolicy>().toExtend<typeof unregisteredPolicy>();
+expectTypeOf(app.middleware<TypedFactory>('global::unregistered')).not.toBeAny();
+expectTypeOf(app.middleware<TypedFactory>('global::unregistered')).toEqualTypeOf<TypedFactory>();
 const unregistered = app.service('plugin::i18n.unregistered');
 // @ts-expect-error Without a type argument, a name without a contract is `unknown`.
 unregistered.other();
 declare const dynamicUid: `plugin::${string}.${string}`;
-app.service<Other>(dynamicUid).other() satisfies string;
+expectTypeOf(app.service<Other>(dynamicUid).other()).branded.toEqualTypeOf<string>();
 
 // Users-permissions is JavaScript and registers no service or controller contracts: its lookups keep
 // any type argument.
-app.plugin('users-permissions').service<Other>('jwt').other() satisfies string;
-app.service<Other>('plugin::users-permissions.jwt').other() satisfies string;
+expectTypeOf(
+  app.plugin('users-permissions').service<Other>('jwt').other()
+).branded.toEqualTypeOf<string>();
+expectTypeOf(
+  app.service<Other>('plugin::users-permissions.jwt').other()
+).branded.toEqualTypeOf<string>();
 app.plugin('users-permissions').controller<OtherController>('auth').other satisfies unknown;
 app.controller<OtherController>('plugin::users-permissions.auth').other satisfies unknown;

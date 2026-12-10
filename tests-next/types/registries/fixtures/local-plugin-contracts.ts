@@ -7,6 +7,7 @@
 //   its built server declaration, which re-exports them.
 // - The application declares the names below: a policy and a middleware it adds to the `ratings`
 //   plugin, which declares no contracts, and its own config for a `reviews` policy.
+import { expectTypeOf } from 'expect-type';
 import { factories, type Core } from '@strapi/strapi';
 
 declare global {
@@ -48,7 +49,7 @@ factories.createCoreRouter('api::article.article', {
         'global::timer',
         // An inline handler keeps its typed context next to them.
         (ctx, next) => {
-          ctx.status satisfies number;
+          expectTypeOf(ctx.status).branded.toEqualTypeOf<number>();
           return next();
         },
       ],

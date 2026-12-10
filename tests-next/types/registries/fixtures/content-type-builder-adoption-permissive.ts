@@ -1,3 +1,4 @@
+// @program
 import type { Core } from '@strapi/strapi';
 import type {} from '@strapi/content-type-builder/strapi-server';
 

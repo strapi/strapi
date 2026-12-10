@@ -1,3 +1,4 @@
+// @program
 /* oxlint-disable typescript/prefer-namespace-keyword -- what applications write */
 // Readonly arrays in Document Service params without strict types: develop's params, which reject
 // them. Its own program. Each form is accepted with strict types (`document-readonly.ts`); the

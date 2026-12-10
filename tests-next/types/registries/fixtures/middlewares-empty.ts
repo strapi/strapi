@@ -1,10 +1,12 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/types';
 
 // No provider is loaded, so no middleware is registered.
 declare const noMiddlewares: [keyof Strapi.Registries.PackageMiddlewares] extends [never]
   ? true
   : false;
-noMiddlewares satisfies true;
+expectTypeOf(noMiddlewares).branded.toEqualTypeOf<true>();
 
 declare const inline: Core.MiddlewareHandler;
 

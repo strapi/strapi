@@ -1,5 +1,6 @@
 // Strict-off parity: `Core.Plugin` (`strapi.plugin(name)`, `strapi.plugins`) as develop apps use it.
 // Compiled against develop too, so every expected error below is one develop reports.
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 declare const strapi: Core.Strapi;
@@ -35,12 +36,12 @@ const annotatedController: MyController = strapi.plugin('parity').controller('ex
 // Results and maps keep the legacy types. Members outside `Module`, such as `policy`, are `any`.
 const plugin = strapi.plugin('parity');
 plugin.service('example').anything();
-plugin.controller('example').anything satisfies Core.ControllerHandler;
+expectTypeOf(plugin.controller('example').anything).branded.toEqualTypeOf<Core.ControllerHandler>();
 plugin.services.example.anything();
-plugin.controllers.example.anything satisfies Core.ControllerHandler;
-plugin.policies.hasRole satisfies Core.Policy;
+expectTypeOf(plugin.controllers.example.anything).branded.toEqualTypeOf<Core.ControllerHandler>();
+expectTypeOf(plugin.policies.hasRole).branded.toEqualTypeOf<Core.Policy>();
 plugin.policy('is-owner');
-plugin.routes satisfies Core.Route[] | Record<string, Core.Router>;
+expectTypeOf(plugin.routes).branded.toEqualTypeOf<Core.Route[] | Record<string, Core.Router>>();
 plugin.customField.whatever();
 plugin.contentTypes.thing.schema satisfies unknown;
 strapi.plugins.parity.service('example').anything();
