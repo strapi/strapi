@@ -1,16 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { scaffoldConfig, stopAllServers } from '@strapi/tests-shared';
+import { queryDb, scaffoldConfig, stopAllServers } from '@strapi/tests-shared';
 
 import { request, type TestApp } from '../../helpers';
 import {
   createRequest,
   createSuperAdminRequest,
   createUser,
+  MFA_MODEL,
+  readUserState,
   resetSharedMfaState,
   role,
   setupMfaApp,
   totpFor,
+  waitForNextTotpStep,
 } from './utils/mfa';
 
 /**
@@ -33,8 +36,10 @@ describe('Admin MFA: throttling over HTTP', () => {
 
   let superAdminId: number;
   const password = 'Password123';
-  const accounts: Record<string, { user: { id: number; email: string }; recoveryCodes: string[] }> =
-    {};
+  const accounts: Record<
+    string,
+    { user: { id: number; email: string }; recoveryCodes: string[]; secret: string }
+  > = {};
 
   const login = (email: string) => http().post('/admin/login', { body: { email, password } });
 
@@ -56,7 +61,11 @@ describe('Admin MFA: throttling over HTTP', () => {
       body: { code: totpFor(enrol.body.data.secret) },
       headers,
     });
-    accounts[key] = { user, recoveryCodes: verify.body.data.recoveryCodes };
+    accounts[key] = {
+      user,
+      recoveryCodes: verify.body.data.recoveryCodes,
+      secret: enrol.body.data.secret,
+    };
     return accounts[key];
   };
 
@@ -95,9 +104,75 @@ describe('Admin MFA: throttling over HTTP', () => {
     await enrolled('beta');
     await enrolled('gamma');
     await enrolled('delta');
+    await enrolled('epsilon');
   });
 
+  /** The account's `admin::mfa-event` rows, of `type` when given. */
+  const countEvents = (userId: number, type?: string) =>
+    queryDb<number>(ctx.server, MFA_MODEL.event, 'count', {
+      where: type ? { userId, type } : { userId },
+    });
+
+  /** The account's attempt counter on its `admin::mfa-user-state` row. */
+  const failedAttempts = async (userId: number) =>
+    Number((await readUserState(ctx.server, userId))?.failedAttempts ?? 0);
+
   afterAll(stopAllServers);
+
+  /**
+   * The attempt counter is a column on the account's state row. A reservation that ends in a
+   * success is given back, so a successful login writes nothing an account holder could see.
+   */
+  test('a successful login writes no event row and leaves no attempt counted', async () => {
+    const account = accounts.epsilon;
+    const before = await countEvents(account.user.id);
+
+    // Enrolment spent the current step
+    await waitForNextTotpStep();
+    const challenge = await login(account.user.email);
+    const done = await completeChallenge(
+      challenge.body.data.challengeToken,
+      totpFor(account.secret)
+    );
+
+    expect(done.statusCode).toBe(200);
+    expect(await countEvents(account.user.id)).toBe(before);
+    expect(await failedAttempts(account.user.id)).toBe(0);
+  });
+
+  test('a wrong login code counts one attempt and writes one challenge_failed notice', async () => {
+    const account = accounts.epsilon;
+    const before = await countEvents(account.user.id, 'challenge_failed');
+    const counted = await failedAttempts(account.user.id);
+
+    const challenge = await login(account.user.email);
+    const wrong = await completeChallenge(challenge.body.data.challengeToken, '000000');
+
+    expect(wrong.statusCode).toBe(400);
+    expect(await countEvents(account.user.id, 'challenge_failed')).toBe(before + 1);
+    expect(await failedAttempts(account.user.id)).toBe(counted + 1);
+  });
+
+  /** A typo while scanning the QR code is not a security event, but it still costs an attempt. */
+  test('a wrong setup code counts one attempt and writes no event row', async () => {
+    const user = await createUser(ctx.server, 'mfa-throttle-setup@strapi.io', password, [
+      'mfa-throttle-editor',
+    ]);
+    const first = await login(user.email);
+    const headers = { Authorization: `Bearer ${first.body.data.token}` };
+    const enrol = await http().post('/admin/mfa/enrol', { body: { password }, headers });
+    expect(enrol.statusCode).toBe(200);
+    const before = await countEvents(user.id);
+
+    const wrong = await http().post('/admin/mfa/enrol/verify', {
+      body: { code: '000000' },
+      headers,
+    });
+
+    expect(wrong.statusCode).toBe(400);
+    expect(await failedAttempts(user.id)).toBe(1);
+    expect(await countEvents(user.id)).toBe(before);
+  });
 
   test('a credential route refuses the attempt past the limit with 429', async () => {
     const headers = await bearerFor('alpha');

@@ -127,6 +127,56 @@ describe('Admin MFA: single use under concurrent requests', { timeout: 180_000 }
   });
 
   /**
+   * The account tier is one conditional increment on the account's state row, so the requests of a
+   * burst cannot all read the same count and each verify. Fired across enough fresh challenges that
+   * the per-challenge cap never decides it: at most `maxUserAttempts` codes are checked.
+   */
+  test('a burst of wrong codes never exceeds the account cap', async () => {
+    const maxUserAttempts = 10;
+    const maxChallengeAttempts = 5;
+    const burst = maxUserAttempts * 3;
+    const target = await createUser(ctx.server, 'mfa-concurrency-burst@strapi.io', password, [
+      'mfa-concurrency-editor',
+    ]);
+    try {
+      const headers = await bearerFor(ctx.server, target.email);
+      const enrol = await http().post('/admin/mfa/enrol', { body: { password }, headers });
+      const verify = await http().post('/admin/mfa/enrol/verify', {
+        body: { code: totpFor(enrol.body.data.secret) },
+        headers,
+      });
+      expect(verify.statusCode).toBe(200);
+
+      const signIn = () => http().post('/admin/login', { body: { email: target.email, password } });
+      const challenges = await Promise.all(
+        Array.from({ length: Math.ceil(burst / maxChallengeAttempts) }, signIn)
+      );
+      const tokens = challenges.map((res) => res.body.data.challengeToken as string);
+
+      const results = await Promise.all(
+        Array.from({ length: burst }, (_, i) =>
+          completeChallenge(tokens[i % tokens.length], '000000')
+        )
+      );
+
+      // A checked wrong code answers 400; a throttled one 429
+      const checked = results.filter((res) => res.statusCode === 400).length;
+      expect(checked).toBeLessThanOrEqual(maxUserAttempts);
+      expect(results.filter((res) => res.statusCode === 429).length).toBeGreaterThan(0);
+
+      const state = await readUserState(ctx.server, target.id);
+      expect(Number(state.failedAttempts)).toBeLessThanOrEqual(maxUserAttempts);
+      expect(
+        await queryDb(ctx.server, MFA_MODEL.event, 'count', {
+          where: { userId: target.id, type: 'challenge_failed' },
+        })
+      ).toBeLessThanOrEqual(maxUserAttempts);
+    } finally {
+      await resetSharedMfaState(ctx.server, { userIds: [superAdminId, target.id] });
+    }
+  });
+
+  /**
    * A required user's first sessions stamp the grace deadline. Two at once must agree on one
    * deadline rather than each stamping its own, or the later one silently extends the grace.
    */

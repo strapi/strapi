@@ -195,14 +195,16 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
   });
 
   test('a wrong password is refused without spending a factor attempt', async () => {
-    // The account-scoped throttle (`isAccountThrottled`) is a count of `challenge_failed`
-    // `admin::mfa-event` rows for this user. `assertPasswordAndFactor` throws on a bad password
-    // before `assertFactor` -- the only place that records one -- ever runs, so that count must
-    // not move. Reading it directly is the actual mechanism, not a proxy for it.
-    const countChallengeFailures = () =>
-      queryDb(ctx.server, MFA_MODEL.event, 'count', {
+    // The account-scoped throttle counts on the `failedAttempts` column of the user's
+    // `admin::mfa-user-state` row, and a wrong code also writes a `challenge_failed` notice.
+    // `assertPasswordAndFactor` throws on a bad password before `assertFactor` -- the only place
+    // that charges either -- ever runs, so neither may move.
+    const countChallengeFailures = async () => ({
+      notices: await queryDb(ctx.server, MFA_MODEL.event, 'count', {
         where: { userId: editor.id, type: 'challenge_failed' },
-      });
+      }),
+      counted: Number((await readUserState(ctx.server, editor.id))?.failedAttempts ?? 0),
+    });
 
     const before = await countChallengeFailures();
 
@@ -213,7 +215,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
 
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.body)).toContain('Invalid credentials');
-    expect(await countChallengeFailures()).toBe(before);
+    expect(await countChallengeFailures()).toEqual(before);
   });
 
   test('a password with no code is refused', async () => {
