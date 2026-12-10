@@ -201,6 +201,8 @@ describe('Upload - asset references', () => {
       body: { fileIds: Object.values(files) },
     });
 
+    await strapi.db.query('plugin::i18n.locale').deleteMany({ where: { code: { $ne: 'en' } } });
+
     await strapi.destroy();
     await builder.cleanup();
   });
