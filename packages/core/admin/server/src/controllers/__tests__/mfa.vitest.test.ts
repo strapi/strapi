@@ -1143,7 +1143,7 @@ describe('mfa controller', () => {
         const doubles = build({ actorRoles: [EDITOR], targetRoles: [SUPER] });
 
         await expect(mfaController[handler](doubles.ctx)).rejects.toMatchObject({
-          name: 'ForbiddenError',
+          name: 'PolicyError',
           details: { code: 'MFA_SUPER_ADMIN_TARGET' },
         });
         // Refused before the step-up, so no token is spent on it.

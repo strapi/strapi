@@ -23,7 +23,11 @@ import { hashTrustToken } from './mfa-trusted-devices';
 
 export { STEP_UP_UID };
 
-const { ForbiddenError, ValidationError } = errors;
+/**
+ * A refusal that carries a code is a `PolicyError`: the route's authorize step turns any other
+ * `ForbiddenError` thrown below it into a bare 403, dropping the code the admin panel reads.
+ */
+const { ForbiddenError, PolicyError, ValidationError } = errors;
 
 /** The hub event a step-up emits, for the EE audit log. No notice row: a step-up changes nothing. */
 export const REAUTH_EVENT = MFA_REAUTH_EVENT;
@@ -66,7 +70,7 @@ const reauthRequired = () =>
   });
 
 const reauthInvalid = () =>
-  new ForbiddenError('The step-up token is expired, already used, or not valid for this action', {
+  new PolicyError('The step-up token is expired, already used, or not valid for this action', {
     code: MFA_ERROR_CODES.REAUTH_INVALID,
   });
 
@@ -193,7 +197,7 @@ export const createStepUp = (deps: StepUpDeps) => {
       !user.password &&
       !(await deps.isEnrolled(userId))
     ) {
-      throw new ForbiddenError('Sign in again to confirm this action', {
+      throw new PolicyError('Sign in again to confirm this action', {
         code: MFA_ERROR_CODES.REAUTH_STALE_LOGIN,
       });
     }

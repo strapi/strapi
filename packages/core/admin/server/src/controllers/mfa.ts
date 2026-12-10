@@ -165,7 +165,9 @@ const authorizeActionOnUser = async (
 ): Promise<void> => {
   const actor = ctx.state.user as AdminUser;
   if (hasSuperAdminRole(target) && !hasSuperAdminRole(actor)) {
-    throw new ForbiddenError(
+    // A `PolicyError`, not a bare `ForbiddenError`: the route's authorize step turns those into a
+    // 403 without the code the admin panel reads
+    throw new errors.PolicyError(
       'Only a super admin can change the two-factor settings of a super admin',
       {
         code: MFA_ERROR_CODES.SUPER_ADMIN_TARGET,

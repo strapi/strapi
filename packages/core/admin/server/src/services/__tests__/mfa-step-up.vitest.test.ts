@@ -261,7 +261,7 @@ describe('step-up: the method matrix', () => {
     await expect(
       stepUp.issue(ctxOf('2'), { action: 'security-settings.downgrade', method: 'recent-login' })
     ).rejects.toMatchObject({
-      name: 'ForbiddenError',
+      name: 'PolicyError',
       details: { code: 'MFA_REAUTH_STALE_LOGIN' },
     });
     expect(rows).toHaveLength(0);
@@ -293,7 +293,7 @@ describe('step-up: spending', () => {
 
     await expect(stepUp.consume(ctxOf('1', { token }), 'mfa.disable')).resolves.toBeUndefined();
     await expect(stepUp.consume(ctxOf('1', { token }), 'mfa.disable')).rejects.toMatchObject({
-      name: 'ForbiddenError',
+      name: 'PolicyError',
       details: { code: 'MFA_REAUTH_INVALID' },
     });
   });
