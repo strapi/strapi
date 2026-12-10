@@ -4,7 +4,8 @@ description: 'How TOTP second-factor authentication works for the admin panel: e
 status: needs-review
 review_notes:
   - Corrected on 2026-10-16 against a code review of the branch, which found fifteen statements that no longer matched the code. The corrections are checked; the rest of the page has not been re-verified claim by claim, and needs a maintainer pass before the status is removed.
-  - 2026-12-10, feature gating rewritten for registration-time gating on the future flag (routes, policy, middleware, actions, lifecycles, persisted tables, audit events, CLI). The data model section still describes the content types; it changes when they move to internal models.
+  - 2026-12-10, feature gating rewritten for registration-time gating on the future flag (routes, policy, middleware, actions, lifecycles, persisted tables, audit events, CLI).
+  - 2026-12-10, data model rewritten for the move from content types and `admin::user`/`admin::role` columns to internal models (factor table, user state, role requirements, foreign keys, password binding, reconcile). Checked against the code.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -45,6 +46,9 @@ return early when `strapi.features.future.isEnabled('unstableAdminMfa')` is fals
   deep-merges the EE routes into that one.
 - `/reset-password` is exactly the route on develop. It is built by the `reset-password` router
   callback, which adds `admin::mfa-rate-limit` only with the flag on.
+- no model: the seven internal models of the [data model](#data-model) are added to the model
+  registry in `register`, before the database loads its schema, so with the flag off none of their
+  tables is created and nothing can query them.
 - no `admin::isMfaEnabled` policy and no `admin::mfa-rate-limit` middleware (`register`).
 - no `security-settings.*` permission action, no `admin::user` lifecycle subscriber
   (`server/src/mfa/model-hooks.ts`), no `strapi_admin_mfa` entry in the persisted tables, no daily
@@ -54,10 +58,15 @@ return early when `strapi.features.future.isEnabled('unstableAdminMfa')` is fals
 - the CLI commands refuse to run (see [CLI](#cli)).
 
 The services and controllers stay registered, as in custom order: nothing reaches a controller
-without a route. A service method that an ungated path reaches checks the flag before it queries
-a two-factor model; `claimRequestEvents`, called on every admin login, is one. The content types
-are still registered in every flag state; moving them to internal models registered with the flag
-is a separate change.
+without a route. A service method that an ungated path reaches checks the flag and returns before
+it queries a two-factor model: `isEnrolled`, `enforce`, `claimRequestEvents` (the login paths),
+`summariseUsers` and `requiredForUsers` (the users list and `admin:list-users`), `purgeUser`,
+`clearTrustedDevices` and `clearGraceIfStale` (the `admin::user` lifecycles) and
+`syncFeatureState` (the boot). Every query on a two-factor model goes through `createMfaQuery`
+(`server/src/mfa/query.ts`), which throws an error naming the flag when it is off, so a path that
+misses its check fails clearly rather than deep in the query engine.
+`server/src/mfa/__tests__/flag-off.vitest.test.ts` calls each ungated entry point with the flag off
+and a database that throws on any two-factor model.
 
 The flag is read when the server starts. A test or script that turns it on through
 `strapi.config.set` must do so before the register phase (the API suites use the `register` hook
@@ -107,8 +116,13 @@ once** and never again.
 replaces the authenticator, and the current factor has to be proved. It is ignored on a fresh
 enrolment, where there is no factor yet.
 
-The secret lands in `mfaPendingSecret` and is promoted to `mfaSecret` only by a successful
-`/mfa/enrol/verify`, so an abandoned enrolment never leaves a half-enabled account.
+The secret lands in a `pending` TOTP factor and is activated only by a successful
+`/mfa/enrol/verify`, so an abandoned enrolment never leaves a half-enabled account. A new
+`/mfa/enrol` replaces any pending factor. Verifying activates the pending factor and deletes the
+previous active one in one transaction, so a user has at most one active TOTP factor. The replay
+guard (`lastUsedStep`) carries over: the pending factor takes the step of the code that confirmed
+it, which is never below the retired factor's watermark, so a code spent on either is refused on
+the other.
 
 `/mfa/recovery-codes/ack` exists so the UI can stop nagging. `codesAcknowledged` on `/mfa/me`
 reflects it.
@@ -254,40 +268,73 @@ with an explicit error rather than storing a plaintext secret.
 
 ## Data model
 
-All five content types are hidden from the Content Manager and the Content-Type Builder, and every
-attribute is `private`.
+The feature stores everything in seven **internal models** (`server/src/mfa/models/`), not content
+types: they are never exposed through the Content Manager, the Content-Type Builder or the content
+APIs, and they get no `documentId`, locale or publication columns. They are registered only with
+the future flag on (see [Feature gating](#feature-gating)). `admin::user` and `admin::role` carry
+no two-factor column.
 
-| UID                         | Table                              | Holds                                                |
-| --------------------------- | ---------------------------------- | ---------------------------------------------------- |
-| `admin::mfa-challenge`      | `strapi_admin_mfa_challenges`      | Pending challenges. Grants no access on its own      |
-| `admin::mfa-recovery-code`  | `strapi_admin_mfa_recovery_codes`  | One row per code, bcrypt-hashed                      |
-| `admin::mfa-event`          | `strapi_admin_mfa_events`          | In-app notices, and the account attempt counter      |
-| `admin::mfa-trusted-device` | `strapi_admin_mfa_trusted_devices` | See [Trusted devices](./14-admin-trusted-devices.md) |
-| `admin::mfa-passkey`        | `strapi_admin_mfa_passkeys`        | See [Passkeys](./15-admin-passkeys.md)               |
+| UID                           | Table                                | Holds                                                                                        |
+| ----------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `admin::mfa-factor`           | `strapi_admin_mfa_factors`           | One row per factor: the TOTP authenticator (`type: totp`) and each passkey (`type: passkey`) |
+| `admin::mfa-user-state`       | `strapi_admin_mfa_user_states`       | At most one row per user: enforcement stamps and the pending passkey registration            |
+| `admin::mfa-role-requirement` | `strapi_admin_mfa_role_requirements` | The roles `optional` enforcement requires, see [Enforcement](./13-admin-mfa-enforcement.md)  |
+| `admin::mfa-recovery-code`    | `strapi_admin_mfa_recovery_codes`    | One row per code, bcrypt-hashed                                                              |
+| `admin::mfa-challenge`        | `strapi_admin_mfa_challenges`        | Pending challenges. Grants no access on its own                                              |
+| `admin::mfa-event`            | `strapi_admin_mfa_events`            | In-app notices, and the account attempt counter                                              |
+| `admin::mfa-trusted-device`   | `strapi_admin_mfa_trusted_devices`   | See [Trusted devices](./14-admin-trusted-devices.md)                                         |
 
-On `admin::user`:
+The `admin::` uid prefix keeps every model in the data transfer's protected set, and the
+`strapi_admin_mfa_` table prefix keeps every table in the persisted tables (below).
 
-| Field                                                 | Purpose                                                              |
-| ----------------------------------------------------- | -------------------------------------------------------------------- |
-| `mfaSecret`                                           | Encrypted TOTP secret. Present means enrolled                        |
-| `mfaPendingSecret`                                    | Enrolment in progress, not yet verified                              |
-| `mfaEnabledAt`                                        | Enrolment timestamp. `mfaSecret` **and** this means enrolled         |
-| `mfaLastUsedStep`                                     | Replay guard: a step cannot be reused                                |
-| `mfaGraceUntil`, `mfaLockedAt`                        | Enforcement stamps, see [Enforcement](./13-admin-mfa-enforcement.md) |
-| `mfaPasskeyChallenge`, `mfaPasskeyChallengeExpiresAt` | The one pending passkey registration ceremony                        |
+**`admin::mfa-factor`.** `status` is `pending` or `active`. A TOTP row holds the encrypted secret
+(`secret`) and the replay guard (`lastUsedStep`, a `biginteger` that some dialects read back as a
+string). A passkey row holds `credentialId` (unique across the table), `publicKey`, `counter`,
+`transports` and `name`; the columns for the authenticator's details (`aaguid`, `deviceType`,
+`backupEligible`, `backedUp`) exist but are not written yet. `activatedAt` is when the factor became
+active. An account is **enrolled** (`isEnrolled`) when it has an active factor, which is what makes
+`/login` answer with a challenge. Only a TOTP factor can be the first one: passkey registration
+requires an active TOTP factor (`hasActiveTotp`), so in practice an enrolled account has one.
+
+**`admin::mfa-user-state`.** `graceUntil` and `lockedAt` are the enforcement stamps. The
+`passkeyRegistrationChallenge` columns hold the one pending passkey registration. The row is created
+the first time something needs it (`ensureState`: an insert, and a re-read when a concurrent first
+use won the unique `user_id`). `webauthnUserHandle`, `failedAttempts` and
+`failedAttemptsWindowStartedAt` exist for later changes and are not read yet.
+
+**What the API shows.** `GET /admin/users[/:id]` and `GET /admin/mfa/me` keep their response
+fields. `summariseUsers` computes them for a page of users with two queries: `mfaEnabledAt` (and
+`/mfa/me`'s `enabledAt`) is the `activatedAt` of the earliest active factor, and `mfaGraceUntil`
+and `mfaLockedAt` come from the user state.
+
+**User ids and foreign keys.** Every `userId` is an unsigned integer with a foreign key to
+`admin_users(id)` and `ON DELETE CASCADE` (`roleId` references `admin_roles(id)` the same way), so
+a user's rows go with the user even while the flag is off and the `admin::user` lifecycles that
+purge them are not subscribed. The schema builder creates the keys from each model's
+`foreignKeys`. On SQLite the cascade needs `PRAGMA foreign_keys`, which the dialect turns on for
+every connection; `tests/api/core/admin/admin-mfa-models.test.api.ts` deletes a user and a role
+row directly and checks the cascade. `purgeUser` still deletes the rows on a user delete with the
+flag on, so the delete does not depend on the database enforcing the keys.
 
 With the flag on, the feature's bootstrap adds every `strapi_admin_mfa*` table to the persisted
-tables, the way the admin bootstrap does for `strapi_audit_logs`. A rollback to a version without this feature then
-keeps the tables instead of dropping them at its first boot. Persisting works on whole tables only:
-the columns above and `mfaRequired` on `admin::role` are still dropped by such a rollback, so a later
-roll forward finds every user unenrolled and the role flags cleared.
+tables, the way the admin bootstrap does for `strapi_audit_logs`. A boot with the flag off, or a
+rollback to a version without this feature, then keeps the tables instead of dropping them. The
+rows of a user deleted meanwhile go with the foreign keys.
 
-The kept rows must then not be honoured. At every boot with the feature on,
-`reconcileOrphanedRows` deletes recovery codes, challenges, trusted devices and passkeys of any
-user who is not enrolled, and events of users who no longer exist. A first enrolment also deletes
-the user's trusted devices, passkeys and challenges, and `issueRecoveryCodes` replaces the whole
-code set, so nothing from an earlier enrolment survives into the new one. A replacement of the
-authenticator keeps the passkeys and clears only the trusted devices.
+At every boot with the feature on, `reconcileOrphanedRows` deletes the factors, user state and
+events of users that no longer exist (for a database where the cascade did not fire), then the
+recovery codes, challenges and trusted devices of users with no active factor. A first enrolment
+also deletes the user's trusted devices, passkeys and challenges, and the recovery codes are
+replaced as a set, so nothing from an earlier enrolment survives into the new one. A replacement of
+the authenticator keeps the passkeys and clears only the trusted devices.
+
+**Dev databases from earlier builds of this branch.** Nothing has shipped, so there is no
+migration. A database that ran an earlier build keeps its `strapi_admin_mfa_*` tables (they are
+persisted), including `strapi_admin_mfa_passkeys`, which nothing uses any more, and an earlier
+`user_id` column was a string, which PostgreSQL cannot convert to an integer while rows exist.
+Reset such a database, or drop the `strapi_admin_mfa_*` tables and remove them from the
+`persisted_tables` entry in `strapi_core_store_settings`. The `mfa_*` columns on `admin_users` and
+`mfa_required` on `admin_roles` are dropped by the next boot.
 
 Expired challenge and trusted-device rows are swept at bootstrap and again daily at 03:30
 (`bootstrap` in `server/src/services/mfa.ts`, called from the feature's bootstrap in `server/src/mfa/index.ts`, through `strapi.cron.add`). The sweep is wrapped in a `try`/`catch` so
@@ -310,7 +357,7 @@ Two functions in `server/src/services/mfa.ts` record what happens:
   `enabled`, `disabled`, `reset` and `authenticator_replaced`. `trusted_device_used` and
   `passkey_used` are emitted with no row.
 
-Each row records, in its `sessionId` column, the **login family** of the request that caused it.
+Each row records, in its `familyId` column, the **login family** of the request that caused it.
 A family is one login and every session a refresh rotates out of it: `issueSession` (and the EE
 SSO callback) store a random `familyId` and the `loginAt` time in the session's `metadata`
 (`buildAdminSessionMetadata` in `shared/utils/session-auth.ts`), and the session manager copies

@@ -4,6 +4,7 @@ description: 'How a browser earns the right to skip the admin second factor for 
 status: needs-review
 review_notes:
   - Corrected on 2026-10-16 after a code review (sweep schedule, cascades). The rest of the page has not been re-verified claim by claim.
+  - 2026-12-10, password binding and the foreign key cascade added; checked against the code.
 ---
 
 A trusted device is a browser allowed to skip the second factor until an absolute expiry. It
@@ -46,7 +47,10 @@ What happens on a grant, all inside one transaction:
 
 1. A 256-bit random token is minted; only its **sha256** is stored. A plain hash, not bcrypt: the
    token is full-entropy random, so there is nothing to slow down a guesser about
-2. A row is written with `expiresAt = now + days`, plus a device name parsed from the user agent
+2. A row is written with `expiresAt = now + days`, a device name parsed from the user agent, and
+   the **password binding**: the sha256 of the user's stored password hash (`passwordBindingOf`),
+   so the row holds nothing a password could be checked against. A user that does not exist is
+   granted no trust
 3. The per-user cap is applied, evicting the oldest rows beyond `MAX_TRUSTED_DEVICES_PER_USER`
    (10)
 4. `device_trusted` is recorded
@@ -87,6 +91,12 @@ account is refused before anything else). Trust is consumed only for a live row 
 user who just proved the password**. A row owned by someone else is left alone and simply refused,
 so presenting a stolen cookie neither works nor destroys the real owner's trust.
 
+The row must also carry the binding of the password the user has **now**. A row granted under
+another password, or with no binding, is deleted and refused. This is what revokes a trust on a
+password change made while the future flag was off, when no lifecycle ran to revoke it (see
+[Cascades](#cascades)); `tests/api/core/admin/admin-mfa-flag-toggle.test.api.ts` covers it across
+three boots.
+
 On success the row's `lastUsedAt` is stamped, an audit-only `trusted_device_used` notice is
 raised, and the login returns a session with no challenge. A cookie that is stale, dead, foreign,
 or refused because the setting is now disabled is cleared from the browser.
@@ -124,11 +134,14 @@ Trust is destroyed, not merely expired, when:
 - The user moves to a new authenticator app: the trusts were granted against the old one
 - The user's password changes by any route: a reset (`/reset-password`), the profile, an
   administrator, or the `admin:reset-user-password` CLI. The `admin::user` `afterUpdate` lifecycle
-  in `bootstrap.ts` does it for every one of them, CE and EE alike: a browser trusted under the old password must not skip the second factor
-  under the new one. With the feature on the rows are revoked, with a notice; with it off they are
-  deleted silently
-- The account is deleted (`purgeUser`, called from the `admin::user` `beforeDelete` lifecycle, next
-  to the admin API token cleanup)
+  in `mfa/model-hooks.ts` does it for every one of them, CE and EE alike: a browser trusted under
+  the old password must not skip the second factor under the new one. With the kill switch on the
+  rows are revoked, with a notice; with it off they are deleted silently. The lifecycle is
+  subscribed only with the future flag on; a change made while the flag is off leaves the rows,
+  and the password binding refuses and deletes each one the next time it is presented
+- The account is deleted: `purgeUser`, called from the `admin::user` `beforeDelete` lifecycle,
+  and the foreign key from `user_id` to `admin_users` with `ON DELETE CASCADE`, which also covers a
+  delete while the flag is off
 - An administrator revokes their devices
 - The organisation turns the setting off (every row is cleared)
 

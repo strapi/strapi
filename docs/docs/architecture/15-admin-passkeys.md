@@ -4,6 +4,7 @@ description: 'WebAuthn credentials as an admin second factor: relying-party reso
 status: needs-review
 review_notes:
   - Corrected on 2026-10-16 after a code review (refusal messages, public-suffix check, counter, removal route). The rest of the page has not been re-verified claim by claim.
+  - 2026-12-10, data model and pending ceremony updated for the factor table and the user state; checked against the code.
 ---
 
 A passkey is a WebAuthn credential registered as a second factor. The private key never leaves the
@@ -173,9 +174,10 @@ The cap is a **contract constant**, exported from `shared/contracts/mfa.ts`, pre
 panel can stop offering "Add a passkey" rather than spend a password and a live code on a
 guaranteed rejection.
 
-The pending ceremony lives on `admin::user.mfaPasskeyChallenge` with its own
-`mfaPasskeyChallengeExpiresAt`, mirroring how `mfaPendingSecret` handles a pending enrolment. Only
-one registration ceremony can be in flight per account.
+The pending ceremony lives on the user's `admin::mfa-user-state` row
+(`passkeyRegistrationChallenge`, with its own `passkeyRegistrationChallengeExpiresAt`), created
+when the options are first requested. A new options call overwrites it, as a new enrolment replaces
+the pending TOTP factor. Only one registration ceremony can be in flight per account.
 
 `name` is user-supplied, trimmed, 1..50 characters. There is no rename route.
 
@@ -240,18 +242,24 @@ A listed passkey carries exactly four fields: `id`, `name`, `createdAt`, `lastUs
 
 ## Data model
 
-`admin::mfa-passkey`, table `strapi_admin_mfa_passkeys`. All attributes `private`, hidden from the
-Content Manager and Content-Type Builder.
+A passkey is a row of `admin::mfa-factor` (table `strapi_admin_mfa_factors`, an internal model;
+see the [data model](./12-admin-two-factor.md#data-model)) with `type: 'passkey'` and
+`status: 'active'`. Every query in `services/mfa-passkeys.ts` scopes on the type as well as the
+user, so no statement there can reach the TOTP factor.
 
-| Attribute      | Type               | Notes                                                                                                   |
-| -------------- | ------------------ | ------------------------------------------------------------------------------------------------------- |
-| `userId`       | `string`           |                                                                                                         |
-| `credentialId` | `string`, unique   | Base64URL                                                                                               |
-| `publicKey`    | `text`             | Base64URL of the COSE key. **`text`, not `string`**: an RS256 COSE key does not fit in a varchar column |
-| `counter`      | `biginteger`       | Reads back as a string, so every use passes it through `Number(...)`                                    |
-| `transports`   | `string`           |                                                                                                         |
-| `name`         | `string`, required |                                                                                                         |
-| `lastUsedAt`   | `datetime`         |                                                                                                         |
+| Column                                               | Type               | Notes                                                                                                   |
+| ---------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------- |
+| `userId`                                             | unsigned `integer` | Foreign key to `admin_users(id)`, `ON DELETE CASCADE`                                                   |
+| `credentialId`                                       | `string`, unique   | Base64URL. Unique across the table, so one authenticator cannot be registered twice                     |
+| `publicKey`                                          | `text`             | Base64URL of the COSE key. **`text`, not `string`**: an RS256 COSE key does not fit in a varchar column |
+| `counter`                                            | `biginteger`       | Reads back as a string, so every use passes it through `Number(...)`                                    |
+| `transports`                                         | `string`           | Comma-joined                                                                                            |
+| `name`                                               | `string`           |                                                                                                         |
+| `activatedAt`, `lastUsedAt`, `createdAt`             | `datetime`         |                                                                                                         |
+| `aaguid`, `deviceType`, `backupEligible`, `backedUp` | various            | Not written yet                                                                                         |
+
+A passkey can only be added beside an active TOTP factor (`PASSKEY_NEEDS_TOTP`), so an account's
+first factor is always TOTP.
 
 Passkeys are cascaded away when the user disables 2FA, when their factor is reset, when an
 administrator clears them, and when the organisation turns the setting off.

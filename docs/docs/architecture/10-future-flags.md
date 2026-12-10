@@ -60,13 +60,25 @@ Gate where they are registered, not inside each handler:
   registered ([`register-routes.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/register-routes.ts)).
   Return no route when the flag is off. In the admin, add a separate router key: the `admin` router
   is deep-merged with the EE routes, and a callback there would break the merge.
+- Models: store the feature's data in internal models added with `strapi.get('models').add` in
+  `register`, as content history and two-factor authentication do
+  ([`mfa/models/`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/server/src/mfa/models/index.ts)),
+  rather than in content types or columns on existing ones. With the flag off the tables are not
+  created and nothing can query them. A foreign key with `ON DELETE CASCADE` to the owning row
+  keeps the data consistent while the feature's lifecycles are not subscribed.
 - Services and controllers can stay registered: nothing reaches a controller without a route. A
   service method that an ungated path calls must check the flag before it touches the feature's
-  models.
+  models. Two-factor authentication routes every such query through a helper that throws an error
+  naming the flag (`mfa/query.ts`), so a missed check fails clearly.
 
 The routes are registered after the register phase and before the bootstrap phase. A test that
 turns a flag on with `strapi.config.set` must do it before register (the `register` option of the
 API tests' `createStrapiInstance`), not in a `bootstrap` hook.
+
+A test that boots several instances in one file with the flag in different states needs a fresh
+module registry for each (`jest.resetModules()`, then `require` the API test helpers): a plugin's
+router callbacks are evaluated by the first boot that loads the plugin, and a later boot in the
+same registry reuses that boot's routes.
 
 A CLI command is registered before the application configuration can be read, so it cannot be
 left out when the flag is off. Check the flag right after the application loads and exit with an

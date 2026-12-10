@@ -4,6 +4,7 @@ description: 'How the admin panel requires two-factor authentication: enforcemen
 status: needs-review
 review_notes:
   - Corrected on 2026-10-16 after a code review (lock mail, refresh status, line anchors, users list, the save path). The rest of the page has not been re-verified claim by claim.
+  - 2026-12-10, storage updated for the internal models (role requirements, user state, `summariseUsers`). The rest of the page was not re-checked in that pass.
 ---
 
 Enrolment on its own is opt-in. Enforcement is the policy that makes it mandatory, runs a grace
@@ -19,15 +20,18 @@ deployment setting.
 | Mode            | Who must enrol                                     |
 | --------------- | -------------------------------------------------- |
 | `off` (default) | Nobody. No grace runs, existing locks stay dormant |
-| `optional`      | Members of roles flagged `mfaRequired`             |
+| `optional`      | Members of the required roles                      |
 | `required`      | Everyone with a local password                     |
 
 `graceDays` (integer 1..30, default 7) is how long a required user has between their first session
 and the lock.
 
 The stored document holds `{ mfa: { mode, graceDays }, trustedDevices, passkeys }`. The per-role
-flag is **not** in it: `requiredRoles` is read from and written to `admin::role.mfaRequired`, and
-the endpoint presents both together.
+requirement is **not** in it: `requiredRoles` is read from and written to the
+`admin::mfa-role-requirement` model (one row per required role, with a cascading foreign key to
+`admin_roles`), and the endpoint presents both together. A model rather than a list in the
+document, because the document travels with a data transfer's configuration stage and role ids do
+not match across instances.
 
 `optional` with no role flagged requires nobody, so `GET` reports it as `off` rather than as a
 configured state with nothing selected. This is normalised on read only (`getSettings`): the
@@ -81,8 +85,9 @@ gets the 403. The refresh validates the token, enforces, and only then rotates. 
 never spends the token, and an enforcement error (a 500) leaves the presented token valid for the
 retry instead of signing the browser out.
 
-The first session of a required, unenrolled user stamps `mfaGraceUntil`. Once that deadline passes,
-the next session attempt sets `mfaLockedAt`, **invalidates every session for the account**, records
+The first session of a required, unenrolled user stamps `graceUntil` on the user's
+`admin::mfa-user-state` row, creating the row if needed. Once that deadline passes, the next
+session attempt sets `lockedAt`, **invalidates every session for the account**, records
 a `locked` event and emits `admin.mfa.locked`, then refuses. A lock is **not** emailed: the
 user learns of it at the login screen, and the audit log carries it.
 
@@ -96,7 +101,7 @@ on their next session so a stale lock cannot outlive the policy that created it.
 
 Grace clocks keep running while the mode is `off`. So that resuming enforcement after a pause
 longer than `graceDays` does not lock every previously graced user at their next session, a save
-that moves the mode from `off` to anything else clears `mfaGraceUntil` on every unlocked account,
+that moves the mode from `off` to anything else clears `graceUntil` on every unlocked account,
 in the same transaction. Each user gets a fresh window and a banner.
 
 The same applies to any account a change makes **newly required**, because its stamp may be left
@@ -106,7 +111,7 @@ from an earlier requirement whose clock kept running:
   unlocked account it newly requires: everyone when raising `optional` to `required` who held no
   enforced role, and under `optional` the holders of an added role who held no enforced role
   before. Accounts already required keep their running deadline.
-- A role change on a user (the `admin::user` `beforeUpdate` lifecycle in `bootstrap.ts`) calls
+- A role change on a user (the `admin::user` `beforeUpdate` lifecycle in `mfa/model-hooks.ts`) calls
   `clearGraceIfStale` with the row as it was. If the account was not required before the change, its stamp is stale and is cleared.
 - The future flag and `admin.auth.mfa.enabled` need a restart to change. `syncFeatureState` runs at
   every boot and keeps `mfa-feature-state` in the admin `core_store`. The first boot with the
@@ -308,7 +313,9 @@ password-less administrator into a dialog they cannot complete.
 
 `GET /admin/users` and `GET /admin/users/:id` append `mfaEnabledAt`, `mfaGraceUntil`,
 `mfaLockedAt` and `mfaRequired` for a caller holding `admin::users.update` (`withMfaState` in
-`controllers/user.ts`), so the list shows state without a call per row. Other readers get
+`controllers/user.ts`), so the list shows state without a call per row. The first three are
+computed by `summariseUsers` in `services/mfa.ts` from the factors and the user state, with two
+queries for the page and none while the feature is off. Other readers get
 `mfaLockedAt` alone, because the lock is a login state shown in the user status, and the
 two-factor column and panel stay hidden from them. `mfaRequired` comes from
 `requiredForUsers` in `services/mfa.ts`, the same rules as `isMfaRequiredFor` with exemptions
