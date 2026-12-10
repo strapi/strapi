@@ -221,25 +221,7 @@ Validation runs first, so a client gets a clear 400 for bad input. Sanitization 
 The Zod schemas in `route.request` and `route.response` document a route. `createCoreRouter` builds them with `CoreContentTypeRouteValidator` from the content type schema, and `@strapi/openapi` uses them to generate the OpenAPI document. Strapi does not parse a request with them, except for two uses:
 
 - The content API validators and sanitizers check the extra params added with `addQueryParams` and `addInputParams`, and accept those keys in strict mode.
-- A route created with `factories.createRoute` parses its request with the schemas it declares (below).
-
-A route opts in to request parsing when it is created with `factories.createRoute` ([`factories.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/factories.ts)). The helper checks the schemas when it creates the route and returns the route with a `parseInput(ctx)` function that is not enumerable, so route listings, serialization and copies of the route do not carry it.
-
-- With a function handler, the helper wraps the handler. The wrapper puts the parsed request on `ctx.input`, then calls the handler. Strapi generates no scope for a function handler. Unless the route sets `config.auth.scope` or a policy, any logged-in `users-permissions` user and any full-access API token pass, and read-only and custom API tokens get a 403.
-- With a string handler, the route keeps the scope Strapi generates from the handler name (see [Route config](#route-config)). The controller action calls `await route.parseInput(ctx)` with the route it imports from the routes file.
-
-Both parse inside the handler, so after the policies and the route middlewares (step 7 of [the route chain](#the-route-chain)). A request that fails authentication gets its 401 or 403 before any 400. The parser in [`services/server/validated-input.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/validated-input.ts) works as follows:
-
-- `createRoute` builds it once, from the `request` the route declares. Registration then replaces `route.request` to merge the params of `addQueryParams` and `addInputParams`: these params are documented, but the parser does not see them. They are not required and not in the parsed request. Read them from `ctx.query` and `ctx.request.body`.
-- It strips unknown `params` and `query` keys and coerces only what the schema coerces.
-- It chooses the body schema by the request media type, without its parameters. Body keys are written as the media type alone, such as `application/json`: `createRoute` throws for `application/json; charset=utf-8`. A request without a body, or with an empty one, parses an `undefined` body with the first declared schema. A body of an undeclared media type gets a 415. A route that declares no body has no `body` in the parsed request.
-- It runs asynchronous refinements. On failure, it rejects with a `ValidationError` (400) whose `details.errors[].path` starts with `params`, `query` or `body`. Do not put an asynchronous refinement on a query param, or on a root key of a body passed to `sanitizeInput` or `validateInput`: the content API sanitize and validate helpers parse these keys synchronously, and the request answers 500.
-
-The parsed request is validated, not sanitized. A value the schema accepts can still be one that `sanitizeInput` removes, such as `id` in a loose object. Sanitize it before it reaches the Document Service, for example with `this.sanitizeInput` in a core controller action.
-
-`createRoute` also throws when a `params`, `query` or form body schema can never parse a string (such as `z.number()` or `z.coerce.boolean()`), when a body media type is not exact (such as `application/*`), and when OpenAPI cannot convert a schema (such as `.transform()`).
-
-`ctx.params`, `ctx.query` and `ctx.request.body` keep their raw values. Routes not created with the helper are not parsed.
+- A route created with `factories.createRoute` parses its request with the schemas it declares (see [Routes created with `factories.createRoute`](#routes-created-with-factoriescreateroute)).
 
 The query schemas check shapes only and leave attribute names to `validateQuery`. The body schemas check the type of each attribute and the rules the entity validator applies to drafts too: `max`, `maxLength` and enumeration values. The rules it applies on publish only stay with it: `min`, `minLength`, entry counts of repeatable components and dynamic zones, and the email format. `required` is the exception: the body schemas still apply it (see below). `fields`, `populate`, `sort` and `filters` accept `null`, which a bare `?populate` parses to. `fields`, `populate` and `sort` accept a string, a comma-separated list, an array, or an object for `populate` and `sort`. Sort directions are case-insensitive. `filters` accepts an object with any key, including relations, `id`, `documentId` and logical operators.
 
@@ -252,6 +234,35 @@ The body schemas do not follow every runtime rule. When the entity validator val
 The Document Service runs the entity validator on every write. See [Document write path](./05-document-write-path.md#validation).
 
 Admin controllers do not use `strapi.contentAPI`. The content-manager controllers build a permission checker from `ctx.state.userAbility` and use it to sanitize the query and the output.
+
+### Routes created with `factories.createRoute`
+
+A route opts in to request parsing when it is created with `factories.createRoute` ([`factories.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/factories.ts)). The helper checks the schemas when it creates the route and returns the route with a `parseInput(ctx)` function that is not enumerable, so route listings, serialization and copies of the route do not carry it.
+
+- With a function handler, the helper wraps the handler. The wrapper puts the parsed request on `ctx.input`, then calls the handler. Strapi generates no scope for a function handler. Unless the route sets `config.auth.scope` or a policy, any logged-in `users-permissions` user and any full-access API token pass, and read-only and custom API tokens get a 403.
+- With a string handler, the route keeps the scope Strapi generates from the handler name (see [Route config](#route-config)). The controller action calls `await route.parseInput(ctx)` with the route it imports from the routes file.
+
+Both parse inside the handler, so after the policies and the route middlewares (step 7 of [the route chain](#the-route-chain)). A request that fails authentication gets its 401 or 403 before any 400. The parser in [`services/server/validated-input.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/core/src/services/server/validated-input.ts) works as follows:
+
+- `createRoute` builds it once, from the `request` the route declares. Registration then replaces `route.request` to merge the params of `addQueryParams` and `addInputParams`: these params are documented, but the parser does not see them. They are not required and not in the parsed request. Read them from `ctx.query` and `ctx.request.body`.
+- It strips unknown `params` and `query` keys and coerces only what the schema coerces.
+- It chooses the body schema by the request media type, without its parameters. Body keys are written as the media type alone, such as `application/json`: `createRoute` throws for `application/json; charset=utf-8`. A request without a body, or with an empty one, parses an `undefined` body with the first declared schema. A body of an undeclared media type gets a 415. A route that declares no body has no `body` in the parsed request.
+- `strapi::body` (koa-body) parses the bodies of POST, PUT and PATCH requests only, unless its `parsedMethods` config adds other methods. On a GET, HEAD or DELETE route with the default config, a body that the request sends reaches the schema as `{}`.
+- It runs asynchronous refinements, and so do the content API sanitize and validate helpers when they check a route's extra keys. On failure, it rejects with a `ValidationError` (400) whose `details.errors[].path` starts with `params`, `query` or `body`. `details.errors` lists the first 100 issues, and `details.total` counts them all when there are more. When zod overflows the stack while it collects the issues (from about 120,000), the error has one root issue, "Too many validation errors". Bounding arrays with `.max()` avoids both: zod checks the length before it parses the items.
+
+The parsed request is validated, not sanitized. A value the schema accepts can still be one that `sanitizeInput` removes, such as `id` in a loose object. Sanitize it before it reaches the Document Service, for example with `this.sanitizeInput` in a core controller action.
+
+`createRoute` also throws when:
+
+- a `params`, `query` or form body schema can never parse a string, such as `z.number()`, `z.coerce.boolean()` or `z.bigint()`;
+- a part is not a record of zod 4 schemas, such as a `z.object()` in place of `params`, or a zod 3 schema;
+- a body media type is not exact (such as `application/*`), or `strapi::body` does not parse it (such as `application/xml`). It parses JSON types, forms, multipart and `text/*`;
+- a `params` key has no `:name` parameter in the route path;
+- OpenAPI cannot convert a schema (such as `.transform()`).
+
+The check walks recursive schemas written with getters once per schema.
+
+`ctx.params`, `ctx.query` and `ctx.request.body` keep their raw values. Routes not created with the helper are not parsed.
 
 ## Response and errors
 
