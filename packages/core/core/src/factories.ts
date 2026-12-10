@@ -5,6 +5,7 @@ import { createController } from './core-api/controller';
 import { CoreContentTypeRouteValidator } from './core-api/routes/validation';
 import { createService } from './core-api/service';
 import { createRoutes } from './core-api/routes';
+import { assertRouteRequest, createValidatedInputParser } from './services/server/validated-input';
 
 const symbols = {
   CustomController: Symbol('StrapiCustomCoreController'),
@@ -164,11 +165,157 @@ const createUploadProvider = <
   module: TModule & Providers.Upload.Factory<TOptions>
 ): TModule => module;
 
+// The request a controller action receives, as `parseInput` accepts it.
+type RouteContext = Parameters<Core.MiddlewareHandler>[0];
+
+// The route keeps its `config` and a string handler as written, not widened to `Core.RouteConfig`
+// and `string`.
+type CreateRouteConfig<
+  TRequest extends Core.RouteRequest,
+  TConfig extends Core.RouteConfig,
+  THandler extends Core.HandlerReference,
+> = Omit<Core.RouteInput, 'handler' | 'request' | 'config'> & {
+  request?: TRequest;
+  config?: TConfig;
+  handler: THandler | Core.ValidatedRouteHandler<TRequest>;
+};
+
+type CreatedRoute<
+  TRequest extends Core.RouteRequest,
+  TConfig extends Core.RouteConfig,
+  THandler extends Core.HandlerReference,
+> = Omit<Core.RouteInput, 'handler' | 'request' | 'config'> & {
+  request: TRequest;
+  config?: TConfig;
+  handler: [THandler] extends [never] ? Core.MiddlewareHandler : THandler;
+  /**
+   * Parses the request with the `request` schemas the route declares and resolves to the values,
+   * typed from the schemas' output. Rejects with a `ValidationError` (400) when the request does not
+   * match. Not enumerable: route listings, serialization and copies of the route do not carry it.
+   */
+  readonly parseInput: (ctx: RouteContext) => Promise<Core.ValidatedRouteInput<TRequest>>;
+};
+
+/**
+ * Creates a route whose request is parsed with the route's `request` schemas, typed from the
+ * schemas' output. The same schemas document the route in OpenAPI.
+ *
+ * - With a function handler, the handler receives the parsed request on `ctx.input`. Strapi generates
+ *   no permission scope for a function handler: unless the route sets `config.auth.scope` or a
+ *   policy, any logged-in users-permissions user and any full-access API token pass.
+ * - With a controller action (`'api::order.order.pay'`), the route keeps the permission scope that
+ *   Strapi generates from the handler name, and the action parses with `await route.parseInput(ctx)`.
+ *
+ * Opt-in and additive: `ctx.params`, `ctx.query` and `ctx.request.body` keep their raw values, and
+ * routes not created with this helper are not parsed.
+ *
+ * - `params` and `query` values arrive as strings. Coerce them in the schema: `z.coerce.number()`,
+ *   `z.stringbool()` for booleans. Schemas that never accept a string, such as `z.number()`, and
+ *   schemas that OpenAPI cannot document, such as `.transform()`, throw here.
+ * - Unknown `params` and `query` keys are stripped from the parsed request.
+ * - The body schema is the one of the request media type. Another media type answers 415. Write body
+ *   keys as the media type alone, such as `application/json`.
+ * - A request that does not match answers 400 with a `ValidationError`, after authentication,
+ *   policies and route middlewares ran. Asynchronous refinements run. Do not put one on a query param,
+ *   or on a root key of a body passed to `sanitizeInput` or `validateInput`: the content API sanitize
+ *   and validate helpers parse these keys synchronously, and the request answers 500.
+ * - The parse uses the schemas the route declares. The params that `addQueryParams` and
+ *   `addInputParams` add at registration are documented, but they are not parsed and not in the
+ *   parsed request: read them from `ctx.query` and `ctx.request.body`.
+ * - The parsed request is validated, not sanitized. Sanitize it before it reaches the Document
+ *   Service, for example with `this.sanitizeInput` in a core controller action.
+ *
+ * @example
+ * // src/api/order/routes/order.ts
+ * import { factories } from '@strapi/strapi';
+ * import { z } from 'zod/v4';
+ *
+ * export const refundRoute = factories.createRoute({
+ *   method: 'POST',
+ *   path: '/orders/:id/refunds',
+ *   request: {
+ *     params: { id: z.coerce.number().int() },
+ *     body: { 'application/json': z.object({ amount: z.number().positive() }) },
+ *   },
+ *   // A function handler gets no generated scope: reuse the permission of an existing action.
+ *   config: { auth: { scope: ['api::order.order.update'] } },
+ *   async handler(ctx) {
+ *     const { params, body } = ctx.input; // { id: number }, { amount: number }
+ *     return { orderId: params.id, amount: body.amount };
+ *   },
+ * });
+ *
+ * export const payRoute = factories.createRoute({
+ *   method: 'POST',
+ *   path: '/orders/:id/pay',
+ *   handler: 'api::order.order.pay',
+ *   request: { params: { id: z.coerce.number().int() } },
+ * });
+ *
+ * export default { type: 'content-api', routes: [refundRoute, payRoute] };
+ *
+ * // src/api/order/controllers/order.ts
+ * export default factories.createCoreController('api::order.order', {
+ *   async pay(ctx) {
+ *     const { params } = await payRoute.parseInput(ctx); // { id: number }
+ *   },
+ * });
+ */
+const createRoute = <
+  const TRequest extends Core.RouteRequest = Record<never, never>,
+  const TConfig extends Core.RouteConfig = Core.RouteConfig,
+  const THandler extends Core.HandlerReference = never,
+>(
+  route: CreateRouteConfig<TRequest, TConfig, THandler>
+): CreatedRoute<TRequest, TConfig, THandler> => {
+  const { handler } = route;
+  const request = (route.request ?? {}) as TRequest;
+  const label = `createRoute ${route.method} ${route.path}`;
+
+  if (typeof handler !== 'function' && typeof handler !== 'string') {
+    throw new TypeError(`${label}: the handler must be a function or a controller action name`);
+  }
+
+  let parser: ReturnType<typeof createValidatedInputParser>;
+
+  try {
+    assertRouteRequest(request);
+    parser = createValidatedInputParser(request);
+  } catch (error) {
+    if (error instanceof Error) {
+      error.message = `${label}: ${error.message}`;
+    }
+
+    throw error;
+  }
+
+  const createdRoute = { ...route, request } as CreatedRoute<TRequest, TConfig, THandler>;
+
+  // Built from the declared `request`. Registration replaces `createdRoute.request` to add the params
+  // of `addQueryParams` and `addInputParams`: they are documented, not parsed.
+  const parse = (ctx: RouteContext) => parser(ctx) as Promise<Core.ValidatedRouteInput<TRequest>>;
+
+  Object.defineProperty(createdRoute, 'parseInput', { value: parse, enumerable: false });
+
+  if (typeof handler === 'function') {
+    const validatedHandler: Core.MiddlewareHandler = async (ctx, next) => {
+      ctx.input = await parse(ctx);
+
+      return handler(ctx as Core.ValidatedRouteContext<TRequest>, next);
+    };
+
+    Object.assign(createdRoute, { handler: validatedHandler });
+  }
+
+  return createdRoute;
+};
+
 export {
   createCoreController,
   createCoreService,
   createCoreRouter,
   createCoreValidator,
   createUploadProvider,
+  createRoute,
   isCustomController,
 };

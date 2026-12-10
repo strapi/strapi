@@ -34,6 +34,24 @@ export const validateZodSchema =
     }
   };
 
+/**
+ * `validateZodSchema` for schemas with asynchronous refinements or transforms, which a synchronous
+ * parse rejects with a zod error that is not a `ZodError`. Throws the same `ValidationError`.
+ */
+export const validateZodSchemaAsync =
+  <T extends z.Schema>(schema: T) =>
+  async (data: unknown, errorMessage?: string): Promise<z.infer<T>> => {
+    const result = await schema.safeParseAsync(data);
+
+    if (result.success === false) {
+      const { message, errors } = formatZodErrors(result.error);
+      const useMessage = errorMessage === undefined || errorMessage === '';
+      throw new ValidationError(useMessage ? message : errorMessage, { errors });
+    }
+
+    return result.data;
+  };
+
 const formatZodErrors = (zodError: z.ZodError) => ({
   errors: zodError.issues.map((issue) => {
     return {
