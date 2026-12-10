@@ -472,26 +472,30 @@ export default {
         return ctx.internalServerError();
       }
 
-      // Enforcement before rotation, so a failure here does not spend the presented token. A
-      // refusal is a bare 401 that invalidates every refresh token and clears the cookie.
-      const validation = await sessionManager('admin').validateRefreshToken(refreshToken);
-      if (!validation.isValid || !validation.userId) {
-        return ctx.unauthorized('Invalid refresh token');
-      }
-
       const mfa = getService('mfa');
-      // A login an identity provider authenticated is exempt, as it was at the SSO callback: the
-      // provider owns the second factor (see `buildAdminSessionMetadata`).
-      const family = await mfa.sessionFamily(validation.sessionId);
-      if (!family?.sso) {
-        const enforcement = await mfa.enforce({ id: validation.userId });
-        if (enforcement.outcome === 'refused') {
-          await sessionManager('admin').invalidateRefreshToken(validation.userId);
-          ctx.cookies.set(REFRESH_COOKIE_NAME, '', {
-            ...getRefreshCookieOptions(ctx.request.secure),
-            expires: new Date(0),
-          });
+      // With the feature off this is exactly the develop flow: nothing below is read, so nothing
+      // in it can turn a refresh into a 500.
+      if (mfa.isEnabled()) {
+        // Enforcement before rotation, so a failure here does not spend the presented token. A
+        // refusal is a bare 401 that invalidates every refresh token and clears the cookie.
+        const validation = await sessionManager('admin').validateRefreshToken(refreshToken);
+        if (!validation.isValid || !validation.userId) {
           return ctx.unauthorized('Invalid refresh token');
+        }
+
+        // A login an identity provider authenticated is exempt, as it was at the SSO callback: the
+        // provider owns the second factor (see `buildAdminSessionMetadata`).
+        const family = await mfa.sessionFamily(validation.sessionId);
+        if (!family?.sso) {
+          const enforcement = await mfa.enforce({ id: validation.userId });
+          if (enforcement.outcome === 'refused') {
+            await sessionManager('admin').invalidateRefreshToken(validation.userId);
+            ctx.cookies.set(REFRESH_COOKIE_NAME, '', {
+              ...getRefreshCookieOptions(ctx.request.secure),
+              expires: new Date(0),
+            });
+            return ctx.unauthorized('Invalid refresh token');
+          }
         }
       }
 

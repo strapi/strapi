@@ -1267,7 +1267,7 @@ describe('authentication controller', () => {
   describe('accessToken with enforcement', () => {
     const buildRefreshStrapi = (
       enforceResult: unknown,
-      options: { sso?: boolean; enforceThrows?: boolean } = {}
+      options: { sso?: boolean; enforceThrows?: boolean; mfaEnabled?: boolean } = {}
     ) => {
       const calls: string[] = [];
       const validateRefreshToken = vi.fn(() =>
@@ -1303,9 +1303,14 @@ describe('authentication controller', () => {
           generateAccessToken,
           invalidateRefreshToken,
         })),
-        admin: { services: { mfa: { enforce, sessionFamily } } },
+        admin: {
+          services: {
+            mfa: { isEnabled: vi.fn(() => options.mfaEnabled ?? true), enforce, sessionFamily },
+          },
+        },
       });
       return {
+        validateRefreshToken,
         rotateRefreshToken,
         generateAccessToken,
         invalidateRefreshToken,
@@ -1382,6 +1387,25 @@ describe('authentication controller', () => {
 
       expect(ctx.internalServerError).toHaveBeenCalled();
       expect(rotateRefreshToken).not.toHaveBeenCalled();
+    });
+
+    test('with the feature off, refresh does exactly what it did before: no validation, family or enforcement read', async () => {
+      // Throwing doubles: with the feature off none of them may be reached, so an unexpected
+      // failure in them can never turn a refresh into a 500.
+      const { validateRefreshToken, sessionFamily, enforce, generateAccessToken } =
+        buildRefreshStrapi(undefined, { enforceThrows: true, mfaEnabled: false });
+      sessionFamily.mockImplementation(() => Promise.reject(new Error('no such table')));
+      const { ctx, cookiesSet } = buildRefreshCtx();
+
+      await authenticationController.accessToken(ctx);
+
+      expect(validateRefreshToken).not.toHaveBeenCalled();
+      expect(sessionFamily).not.toHaveBeenCalled();
+      expect(enforce).not.toHaveBeenCalled();
+      expect(ctx.internalServerError).not.toHaveBeenCalled();
+      expect(generateAccessToken).toHaveBeenCalledWith('rotated');
+      expect(cookiesSet).toHaveBeenCalledWith(REFRESH_COOKIE_NAME, 'rotated', expect.any(Object));
+      expect(ctx.body).toEqual({ data: { token: 'access-token' } });
     });
 
     test('an SSO login is not enforced on refresh: the identity provider owns its second factor', async () => {
