@@ -87,9 +87,9 @@ yarn test:e2e --domains <domain> -- <file>.spec.ts --debug
 
 ### Concurrency / parallelization
 
-The runner uses `min(number of selected domains, concurrency)` **test apps** (`test-apps/e2e/test-app-*`), each bound to port `E2E_PORT_BASE + index`. `E2E_PORT_BASE` defaults to `8000`; set another base (for example `E2E_PORT_BASE=8300`) to run two e2e runs on one machine, such as from two worktrees. **`concurrency` defaults** to the number of domain folders under `tests/e2e/tests/` (not the count after `--domains`). The test apps run **in parallel**: each one takes the next domain as soon as it is free, heaviest domains first. A failing domain doesn't stop the others; the run fails at the end. CI runs two test apps per job (`--concurrency=2` in `.github/actions/run-e2e-tests/script.sh`). Spec files **inside** a domain are **serial** (`workers: 1`, `fullyParallel: false` in `playwright.base.config.js`).
+The runner uses `min(number of selected domains, concurrency)` **test apps** (`test-apps/e2e/test-app-*`), each bound to port `E2E_PORT_BASE + index`. `E2E_PORT_BASE` defaults to `8000`; set another base (for example `E2E_PORT_BASE=8300`) to run two e2e runs on one machine, such as from two worktrees. **`concurrency` defaults** to the number of domain folders under `tests/e2e/tests/` (not the count after `--domains`). The test apps run **in parallel**: each one takes the next domain as soon as it is free, heaviest domains first. A failing domain doesn't stop the others; the run fails at the end. `.github/actions/run-e2e-tests/script.sh` runs two test apps (`--concurrency=2`), but no CI job calls it any more (see CI below). Spec files **inside** a domain are **serial** (`workers: 1`, `fullyParallel: false` in `playwright.base.config.js`).
 
-The runner skips a domain whose specs are all gated off for the run, so it doesn't start Strapi just to skip every test: the Enterprise-only domains (`EE_ONLY_DOMAINS`) in the Community Edition. The list lives in `tests/utils/runners/e2e-domains.js`, and `tests/utils/__tests__/e2e-domains.test.ts` fails if a spec in those domains isn't gated the same way.
+The runner skips a domain whose specs are all gated off for the run, so it doesn't start Strapi just to skip every test: the Enterprise-only domains (`EE_ONLY_DOMAINS`) in the Community Edition. The list is empty now that the last domains moved to the ui suite. It lives in `tests/utils/runners/e2e-domains.js`, and `tests/utils/__tests__/e2e-domains.test.ts` fails if a spec in those domains isn't gated the same way.
 
 ```shell
 # run at most one domain at a time (simplest logs; fully serial domains)
@@ -101,9 +101,9 @@ yarn test:e2e -c 3
 
 ### Sharding by duration
 
-CI passes `--shard=i/n` after the inner `--`. When `tests/e2e/shard-weights.json` has weights for the edition and browser, the runner splits the spec files itself instead of letting Playwright split each domain by file count: `tests/utils/runners/shard-plan.js` packs every `(domain, spec file)` pair, weighted by its measured seconds, into `n × test apps` lanes, heaviest first. Each domain a lane runs also costs about 20 seconds to start and stop Strapi, so short files join a lane that already runs their domain. Every shard computes the same plan, so each file runs exactly once. A spec with no weight yet counts as a typical (median) file. Without weights, the runner falls back to Playwright's own `--shard`.
+A sharded run passes `--shard=i/n` after the inner `--`, as the removed CI jobs did. When `tests/e2e/shard-weights.json` has weights for the edition and browser, the runner splits the spec files itself instead of letting Playwright split each domain by file count: `tests/utils/runners/shard-plan.js` packs every `(domain, spec file)` pair, weighted by its measured seconds, into `n × test apps` lanes, heaviest first. Each domain a lane runs also costs about 20 seconds to start and stop Strapi, so short files join a lane that already runs their domain. Every shard computes the same plan, so each file runs exactly once. A spec with no weight yet counts as a typical (median) file. Without weights, the runner falls back to Playwright's own `--shard`.
 
-The weights go stale as specs are added, split or sped up. The e2e jobs upload their JUnit reports as `<edition>-e2e-junit-<browser>-<job index>` artifacts (kept 7 days). To regenerate the file, download them from a few recent develop runs with no flaky retries and average them:
+The weights go stale as specs are added, split or sped up. The removed e2e jobs uploaded their JUnit reports as `<edition>-e2e-junit-<browser>-<job index>` artifacts (kept 7 days). To regenerate the file from such reports, download them from a few develop runs with no flaky retries and average them:
 
 ```shell
 gh run download <run-id> --repo strapi/strapi --pattern '*-e2e-junit-*' --dir /tmp/junit-<run-id>
@@ -134,7 +134,7 @@ If you add anything to the template, be sure to add this information to [the doc
 
 Create **`tests/e2e/.env`** next to the e2e tests (see **`tests/e2e/.env.example`**). **`tests/scripts/run-tests.js`** loads that file with `dotenv` when it exists, then **`tests/utils/e2e-edition.ts`** applies CE vs EE so the runner, Playwright, and Strapi agree. Do not rely on the **repository root** `.env` for e2e — it is not loaded unless you change the runner.
 
-Optional: **`STRAPI_DISABLE_LICENSE_PING=true`** in the same file can match CI EE jobs when your license is offline-only (see `.github/actions/run-e2e-tests/script.sh`). The EE jobs of the ui suite (`tests_next_ui`) set it too, so a gold license gets the gold default features there; see [License](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md#license) in the ui suite README.
+Optional: **`STRAPI_DISABLE_LICENSE_PING=true`** in the same file checks an offline-only license the way the removed CI EE job did (see `.github/actions/run-e2e-tests/script.sh`). The EE jobs of the ui suite (`tests_next_ui`) set it too, so a gold license gets the gold default features there; see [License](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md#license) in the ui suite README.
 
 ### `STRAPI_E2E_EDITION` (recommended mental model)
 
@@ -150,13 +150,9 @@ Optional: **`STRAPI_DISABLE_LICENSE_PING=true`** in the same file can match CI E
 3. **`STRAPI_E2E_EDITION`** set to **`ce`** or **`ee`** (after `tests/e2e/.env` is loaded, plus CI `script.sh` or your shell) — use that edition (`ee` without a license falls back to CE with a warning unless you used `test:e2e:ee`, which fails instead).
 4. Else **auto**: EE if `STRAPI_LICENSE` is non-empty, else CE.
 
-**CI:** `.github/workflows/tests.yml` defines one e2e job for this suite, 10 with the matrix:
+**CI:** no job in `.github/workflows/tests.yml` runs this suite any more. Every domain moved to the ui suite (`tests-next/ui`, the `tests_next_ui` job), so `tests/e2e/tests/` is gone. The runner, `.github/actions/run-e2e-tests` and its `script.sh` stay until the cutover removes the legacy suite.
 
-- **`e2e_ee`**: `env STRAPI_LICENSE: ${{ secrets.strapiLicense }}` and `runEE: true`, so `script.sh` sets `STRAPI_E2E_EDITION=ee` and `STRAPI_DISABLE_LICENSE_PING=true`. Matrix: 4 Chromium shards and 6 WebKit shards.
-
-There is no CE job any more: the domains left in this suite are Enterprise only, so a CE run would skip them all. The CE tests run in the ui suite (`tests-next/ui`, the `tests_next_ui` job).
-
-CI runs **`script.sh`**, which exports **`STRAPI_E2E_EDITION`** (`ce` vs `ee`) before `yarn test:e2e`. **`e2e-edition.ts`** reads that (and **`STRAPI_LICENSE`**, **`STRAPI_DISABLE_LICENSE_PING`**, etc.) so the runner matches the job. Locally, the same applies: if you **`export STRAPI_E2E_EDITION=ce`** (or `ee`), that explicit value is respected when you run `yarn test:e2e`. If you want **pure auto** (license only: EE when `STRAPI_LICENSE` is set, else CE), **`unset STRAPI_E2E_EDITION`** so it is not set in your shell.
+`script.sh` exports **`STRAPI_E2E_EDITION`** (`ce` vs `ee`) before `yarn test:e2e`. **`e2e-edition.ts`** reads that (and **`STRAPI_LICENSE`**, **`STRAPI_DISABLE_LICENSE_PING`**, etc.) so the runner matches the job. Locally, the same applies: if you **`export STRAPI_E2E_EDITION=ce`** (or `ee`), that explicit value is respected when you run `yarn test:e2e`. If you want **pure auto** (license only: EE when `STRAPI_LICENSE` is set, else CE), **`unset STRAPI_E2E_EDITION`** so it is not set in your shell.
 
 **Local — Yarn scripts** (`package.json`):
 

@@ -52,9 +52,9 @@ e2e:
   - 'tests/scripts/generate-test-app.js'
   - '.github/actions/run-e2e-tests/**'
 # Unit tests of the test tooling that the root vitest config runs in `unit_back_vitest`: the e2e
-# helpers (tests/utils), the spec folders that `e2e-domains.test.ts` reads (the Enterprise-only
-# domains of tests/utils/runners/e2e-domains.js), and tests-next/shared. Other spec changes don't
-# affect these tests.
+# helpers (tests/utils) and tests-next/shared. `e2e-domains.test.ts` also reads the spec folders
+# of the Enterprise-only domains of tests/utils/runners/e2e-domains.js; add a folder here if that
+# list gets one again.
 test_helpers:
   - 'tests/utils/**'
   - 'tests-next/shared/**'
