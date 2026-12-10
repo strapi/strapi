@@ -21,7 +21,7 @@ describe('Admin MFA with the feature off', () => {
   let rq: any;
   let utils: any;
   let role: any;
-  let enrolled: any;
+  let user: any;
   const password = 'Password123';
   const previousFlag = process.env.UNSTABLE_ADMIN_MFA;
 
@@ -37,7 +37,9 @@ describe('Admin MFA with the feature off', () => {
     utils = createUtils(strapi);
 
     role = await utils.createRole({ name: 'mfa_flag_off_editor', description: 'test' });
-    enrolled = await utils.createUser({
+    // An account with a factor from a flag-on boot signs in with its password alone once the
+    // flag is off: `admin-mfa-flag-toggle` covers that across boots
+    user = await utils.createUser({
       email: 'mfa-flag-off@strapi.io',
       firstname: 'Flag',
       lastname: 'Off',
@@ -47,7 +49,7 @@ describe('Admin MFA with the feature off', () => {
   });
 
   afterAll(async () => {
-    await utils.deleteUsersById([enrolled.id]);
+    await utils.deleteUsersById([user.id]);
     await utils.deleteRolesById([role.id]);
     await strapi.destroy();
 
@@ -64,7 +66,7 @@ describe('Admin MFA with the feature off', () => {
 
   test('an account signs in with its password alone, and gets a session', async () => {
     const res = await createRequest({ strapi }).post('/admin/login', {
-      body: { email: enrolled.email, password },
+      body: { email: user.email, password },
     });
 
     expect(res.statusCode).toBe(200);
@@ -106,8 +108,13 @@ describe('Admin MFA with the feature off', () => {
   });
 
   test('the user endpoints carry no enforcement state', async () => {
-    const one = await rq({ method: 'GET', url: `/admin/users/${enrolled.id}` });
-    const list = await rq({ method: 'GET', url: '/admin/users' });
+    const one = await rq({ method: 'GET', url: `/admin/users/${user.id}` });
+    // Searched for, not read off the first page: other suites' users share the database and can
+    // push this one off it
+    const list = await rq({
+      method: 'GET',
+      url: `/admin/users?_q=${encodeURIComponent(user.email)}`,
+    });
 
     expect(one.statusCode).toBe(200);
     for (const field of [
@@ -119,7 +126,8 @@ describe('Admin MFA with the feature off', () => {
     ]) {
       expect(one.body.data).not.toHaveProperty(field);
     }
-    const row = list.body.data.results.find((user: any) => user.id === enrolled.id);
+    expect(list.statusCode).toBe(200);
+    const row = list.body.data.results.find((result: any) => result.id === user.id);
     expect(row).toBeDefined();
     for (const field of [
       'mfaEnabledAt',
@@ -165,6 +173,40 @@ describe('Admin MFA with the feature off', () => {
 
       expect(resetRoutes).toHaveLength(1);
       expect(resetRoutes[0].config.middlewares).toBeUndefined();
+    });
+
+    test('no two-factor model is registered, and the user and role tables carry no column of it', async () => {
+      expect(
+        strapi
+          .get('models')
+          .get()
+          .filter((model: { uid: string }) => model.uid.startsWith('admin::mfa-'))
+      ).toEqual([]);
+      expect(strapi.db.metadata.has('admin::mfa-factor')).toBe(false);
+
+      const { schemaInspector } = strapi.db.dialect;
+      for (const table of ['admin_users', 'admin_roles']) {
+        // eslint-disable-next-line no-await-in-loop
+        const columns = (await schemaInspector.getColumns(table)).map(
+          (column: { name: string }) => column.name
+        );
+        expect(columns.filter((name: string) => name.startsWith('mfa_'))).toEqual([]);
+      }
+    });
+
+    test('a two-factor table exists only where a boot with the flag on persisted it', async () => {
+      // The suites share one database, so a flag-on suite may have created the tables, and
+      // `persistTablesWithPrefix` keeps them through this boot. Nothing else creates one.
+      const tables = (await strapi.db.dialect.schemaInspector.getTables()) as string[];
+      const persisted = (
+        ((await strapi.store.get({ type: 'core', key: 'persisted_tables' })) ?? []) as Array<
+          string | { name: string }
+        >
+      ).map((table) => (typeof table === 'string' ? table : table.name));
+
+      for (const table of tables.filter((name) => name.startsWith('strapi_admin_mfa_'))) {
+        expect(persisted).toContain(table);
+      }
     });
 
     test('the two-factor policy, middleware and actions are not registered', () => {
