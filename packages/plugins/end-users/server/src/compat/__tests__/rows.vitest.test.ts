@@ -7,11 +7,20 @@ import { COMPAT_ROW_TESTS } from './utils/compat-row-tests';
 
 const testsOf = (row: number) => COMPAT_ROW_TESTS[row] ?? [];
 
-/** The repository root: the nearest folder above this one that holds the API tests. */
+/** Where the API tests of the compat mode and of a migrated database live, in either API suite. */
+const API_TEST_FOLDERS = [
+  'tests/api/plugins/end-users/',
+  'tests-next/api/tests/plugins/end-users/',
+];
+
+const isApiTestIn = (file: string, folder: 'compat' | 'migration') =>
+  API_TEST_FOLDERS.some((root) => file.startsWith(`${root}${folder}/`));
+
+/** The repository root: the nearest folder above this one that holds the plugin's package. */
 const repositoryRoot = (): string => {
   let dir = __dirname;
 
-  while (!existsSync(join(dir, 'tests/api/plugins/end-users'))) {
+  while (!existsSync(join(dir, 'packages/plugins/end-users/package.json'))) {
     const parent = dirname(dir);
 
     if (parent === dir) {
@@ -108,9 +117,7 @@ describe('the compat coverage ledger', () => {
     const missing = COMPAT_ROWS.filter(
       (entry) =>
         entry.class === 'must-keep' &&
-        !testsOf(entry.row).some(({ file }) =>
-          file.startsWith('tests/api/plugins/end-users/migration/')
-        )
+        !testsOf(entry.row).some(({ file }) => isApiTestIn(file, 'migration'))
     ).map((entry) => entry.row);
 
     expect(missing).toEqual([]);
@@ -123,8 +130,8 @@ describe('the compat coverage ledger', () => {
 
     for (const file of files) {
       expect(
-        file.startsWith('tests/api/plugins/end-users/compat/') ||
-          file.startsWith('tests/api/plugins/end-users/migration/') ||
+        isApiTestIn(file, 'compat') ||
+          isApiTestIn(file, 'migration') ||
           file.startsWith('packages/plugins/end-users/'),
         file
       ).toBe(true);
