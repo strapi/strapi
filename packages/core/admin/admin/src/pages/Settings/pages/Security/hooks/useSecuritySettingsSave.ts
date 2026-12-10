@@ -143,7 +143,10 @@ const useSecuritySettingsSave = ({
   );
 
   const submit = async (credentials?: DowngradeCredentials): Promise<string | undefined> => {
-    const body: UpdateSecuritySettings.Request['body'] = { ...credentials };
+    // TEMPORARY, until the step-up client lands: the server now refuses these credentials
+    const body: UpdateSecuritySettings.Request['body'] & Partial<DowngradeCredentials> = {
+      ...credentials,
+    };
     changedSections.forEach((section) => {
       Object.assign(body, { [section]: next[section] });
     });

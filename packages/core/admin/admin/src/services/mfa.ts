@@ -3,8 +3,6 @@ import { adminApi } from './api';
 import type {
   DeletePasskey,
   DeleteUserPasskeys,
-  Disable,
-  RemoveTotp,
   Enrol,
   ListPasskeys,
   ListTrustedDevices,
@@ -23,6 +21,14 @@ import type {
   UnlockUser,
   VerifyEnrolment,
 } from '../../../shared/contracts/mfa';
+
+/**
+ * TEMPORARY, until the step-up client lands: the inline credentials these mutations still send.
+ * The server now refuses them and expects a step-up token from `POST /mfa/reauth` in the
+ * `X-Strapi-Reauth` header instead (see `REAUTH_HEADER` in the contracts). Replace every use with
+ * a `reauthToken` argument sent as that header.
+ */
+type LegacyReauthBody = { password?: string; code?: string };
 
 /** The only responses carrying a secret or a recovery code are `enrol`, `verifyEnrolment` and
  * `regenerateRecoveryCodes`. Those land in the mutation cache like any other, which is why each
@@ -48,7 +54,7 @@ const mfaService = adminApi
         },
         providesTags: ['Mfa'],
       }),
-      enrolMfa: builder.mutation<Enrol.Response['data'], Enrol.Request['body']>({
+      enrolMfa: builder.mutation<Enrol.Response['data'], LegacyReauthBody>({
         query: (body) => ({ method: 'POST', url: '/admin/mfa/enrol', data: body }),
         transformResponse(res: Enrol.Response) {
           return res.data;
@@ -68,7 +74,7 @@ const mfaService = adminApi
       }),
       regenerateRecoveryCodes: builder.mutation<
         RegenerateRecoveryCodes.Response['data'],
-        RegenerateRecoveryCodes.Request['body']
+        LegacyReauthBody
       >({
         query: (body) => ({ method: 'POST', url: '/admin/mfa/recovery-codes', data: body }),
         transformResponse(res: RegenerateRecoveryCodes.Response) {
@@ -82,12 +88,12 @@ const mfaService = adminApi
         query: () => ({ method: 'POST', url: '/admin/mfa/recovery-codes/ack' }),
         invalidatesTags: ['Mfa'],
       }),
-      disableMfa: builder.mutation<void, Disable.Request['body']>({
+      disableMfa: builder.mutation<void, LegacyReauthBody>({
         query: (body) => ({ method: 'POST', url: '/admin/mfa/disable', data: body }),
         invalidatesTags: ['Mfa', 'MfaNotices', 'TrustedDevices', 'Passkeys'],
       }),
       /** The authenticator app only; the passkeys stay. As the last factor, a disable. */
-      removeTotp: builder.mutation<void, RemoveTotp.Request['body']>({
+      removeTotp: builder.mutation<void, LegacyReauthBody>({
         query: (body) => ({ method: 'POST', url: '/admin/mfa/totp/remove', data: body }),
         invalidatesTags: ['Mfa', 'MfaNotices', 'TrustedDevices', 'Passkeys'],
       }),
@@ -112,7 +118,7 @@ const mfaService = adminApi
         invalidatesTags: ['MfaNotices'],
       }),
       /** The `User` tag makes the edit page re-read `mfaLockedAt`/`mfaGraceUntil` without a reload. */
-      unlockUserMfa: builder.mutation<void, UnlockUser.Params & UnlockUser.Request['body']>({
+      unlockUserMfa: builder.mutation<void, UnlockUser.Params & LegacyReauthBody>({
         query: ({ id, ...credentials }) => ({
           method: 'POST',
           url: `/admin/mfa/users/${id}/unlock`,
@@ -121,7 +127,7 @@ const mfaService = adminApi
         invalidatesTags: (_res, _err, { id }) => [{ type: 'User', id }],
       }),
       /** Both device tags too, because the reset clears trusted devices and passkeys with the factor. */
-      resetUserMfa: builder.mutation<void, ResetUser.Params & ResetUser.Request['body']>({
+      resetUserMfa: builder.mutation<void, ResetUser.Params & LegacyReauthBody>({
         query: ({ id, ...credentials }) => ({
           method: 'POST',
           url: `/admin/mfa/users/${id}/reset`,
@@ -181,7 +187,7 @@ const mfaService = adminApi
        * code, so it must never be cached, deduplicated or refetched. */
       passkeyRegistrationOptions: builder.mutation<
         PasskeyRegistrationOptions.Response['data'],
-        PasskeyRegistrationOptions.Request['body']
+        LegacyReauthBody
       >({
         query: (body) => ({ method: 'POST', url: '/admin/mfa/passkeys/options', data: body }),
         transformResponse(res: PasskeyRegistrationOptions.Response) {
@@ -202,7 +208,7 @@ const mfaService = adminApi
       }),
       /** Costs the password and a live code, exactly as registering one does. Removing the last
        * factor is a disable, so the status and trusted devices refresh too. */
-      deletePasskey: builder.mutation<void, DeletePasskey.Request['body']>({
+      deletePasskey: builder.mutation<void, DeletePasskey.Request['body'] & LegacyReauthBody>({
         query: (body) => ({
           method: 'POST',
           url: '/admin/mfa/passkeys/remove',
@@ -221,10 +227,7 @@ const mfaService = adminApi
       /** Both passkey tags, as `revokeUserTrustedDevices` does: an administrator may be on their own
        * user page. */
       /** POST with a body, not DELETE: it carries the administrator's own credentials. */
-      deleteUserPasskeys: builder.mutation<
-        void,
-        DeleteUserPasskeys.Params & DeleteUserPasskeys.Request['body']
-      >({
+      deleteUserPasskeys: builder.mutation<void, DeleteUserPasskeys.Params & LegacyReauthBody>({
         query: ({ id, ...credentials }) => ({
           method: 'POST',
           url: `/admin/mfa/users/${id}/passkeys/remove`,

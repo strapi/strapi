@@ -51,7 +51,9 @@ const securitySettingsService = adminApi
       }),
       updateSecuritySettings: builder.mutation<
         UpdateSecuritySettings.Response['data'],
-        UpdateSecuritySettings.Request['body']
+        // TEMPORARY, until the step-up client lands: the server refuses `password`/`code` and
+        // expects a step-up token for `security-settings.downgrade` in the `X-Strapi-Reauth` header.
+        UpdateSecuritySettings.Request['body'] & { password?: string; code?: string }
       >({
         query: (body) => ({ method: 'PUT', url: '/admin/security-settings', data: body }),
         transformResponse(res: UpdateSecuritySettings.Response) {

@@ -33,11 +33,6 @@ const CODE_MESSAGES: Record<MfaErrorCode, MessageDescriptor> = {
     defaultMessage:
       'You log in through single sign-on, so two-factor authentication is managed by your identity provider.',
   },
-  [MFA_ERROR_CODES.NO_LOCAL_PASSWORD_DOWNGRADE]: {
-    id: 'Settings.security.mfa.error.noPasswordDowngrade',
-    defaultMessage:
-      'Your account has no password, so it cannot lower two-factor requirements. Ask an administrator who logs in with a password.',
-  },
   [MFA_ERROR_CODES.ENROL_FIRST]: {
     id: 'Settings.security.mfa.enrolFirst',
     defaultMessage:
@@ -53,8 +48,20 @@ const CODE_MESSAGES: Record<MfaErrorCode, MessageDescriptor> = {
       'Two-factor authentication cannot be required yet: nobody could set it up, because the server has no encryption key. Set ENCRYPTION_KEY and restart the server.',
   },
   [MFA_ERROR_CODES.REAUTH_REQUIRED]: {
-    id: 'Settings.permissions.users.mfa.reauth.required',
-    defaultMessage: 'Confirm your own password, and a code if you use two-factor authentication.',
+    id: 'Settings.mfa.stepUp.error.required',
+    defaultMessage: 'Confirm it is you before you continue.',
+  },
+  [MFA_ERROR_CODES.REAUTH_INVALID]: {
+    id: 'Settings.mfa.stepUp.error.invalid',
+    defaultMessage: 'Your confirmation expired or was already used. Confirm it is you again.',
+  },
+  [MFA_ERROR_CODES.REAUTH_METHOD_NOT_ALLOWED]: {
+    id: 'Settings.mfa.stepUp.error.methodNotAllowed',
+    defaultMessage: 'Your account cannot confirm it is you that way. Choose another method.',
+  },
+  [MFA_ERROR_CODES.REAUTH_STALE_LOGIN]: {
+    id: 'Settings.mfa.stepUp.error.staleLogin',
+    defaultMessage: 'Sign in again to confirm it is you, then retry.',
   },
   [MFA_ERROR_CODES.SUPER_ADMIN_TARGET]: {
     id: 'Settings.permissions.users.mfa.superAdminOnly',
