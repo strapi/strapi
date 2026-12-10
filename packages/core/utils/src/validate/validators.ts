@@ -16,6 +16,7 @@ import {
   traverseQueryFields,
   traverseQueryPopulate,
 } from '../traverse';
+import { isOperatorMapSchema } from '../traverse/query-filters';
 import { throwPassword, throwPrivate, throwDynamicZones, throwMorphToRelations } from './visitors';
 import { isOperator } from '../operators';
 import { asyncCurry, throwInvalidKey } from './utils';
@@ -265,8 +266,9 @@ export const validateFilters = asyncCurry(
     // keys that are not attributes or valid operators
     if (include.includes('nonAttributesOperators')) {
       functionsToApply.push(
-        traverseQueryFilters(({ key, attribute, path, value, parent }) => {
-          const isIdKey = [ID_ATTRIBUTE, DOC_ID_ATTRIBUTE].includes(key);
+        traverseQueryFilters(({ key, attribute, path, value, parent, schema }) => {
+          const isIdKey =
+            [ID_ATTRIBUTE, DOC_ID_ATTRIBUTE].includes(key) && !isOperatorMapSchema(schema);
           // An operator at the root of the filters, e.g. `{ $not: { $eq: ... } }`, applies to no
           // attribute, so the attribute checks below never see its operand
           const isRootOperator = parent === undefined && isOperator(key) === true;

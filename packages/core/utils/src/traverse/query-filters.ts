@@ -8,6 +8,11 @@ import type { Model } from '../types';
 
 const isObj = (value: unknown): value is Record<string, unknown> => isObject(value);
 
+const operatorMapSchemas = new WeakSet<Model>();
+
+export const isOperatorMapSchema = (schema: Model | undefined) =>
+  schema !== undefined && operatorMapSchemas.has(schema);
+
 /** True if this object should be walked as a filter subtree (operators / attributes), not an opaque operand. */
 const isFilterLikeObject = (value: Record<string, unknown>, schema?: Model) =>
   Object.keys(value).some((k) => isOperator(k) || Boolean(schema?.attributes?.[k]));
@@ -143,8 +148,13 @@ const filters = traverseFactory()
       Boolean(isScalarAttribute(attribute)) && isObj(value) && !Array.isArray(value),
     async ({ key, visitor, path, value, schema, getModel, attribute }, { set, recurse }) => {
       const parent: Parent = { key, path, schema, attribute };
+      const operatorMapSchema: Model = { ...schema, attributes: {} };
+      operatorMapSchemas.add(operatorMapSchema);
 
-      set(key, await recurse(visitor, { schema, path, getModel, parent }, value));
+      set(
+        key,
+        await recurse(visitor, { schema: operatorMapSchema, path, getModel, parent }, value)
+      );
     }
   );
 
