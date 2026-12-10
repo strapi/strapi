@@ -18,6 +18,7 @@ yarn build                              # once, and again after changing anythin
 yarn nx run @strapi/tests-api:test
 yarn nx run @strapi/tests-cli:test
 yarn nx run @strapi/tests-e2e:test      # builds the admin of its app when it changed, about 10 s
+yarn nx run @strapi/tests-shared:test:unit:vitest  # unit tests of the shared foundation, no app
 ```
 
 The ui suite also runs with `npx playwright test`, UI mode (`--ui`) and the VS Code extension,
@@ -46,8 +47,11 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   suite snapshots its SQLite database when the worker starts, then restores it before each spec
   file (`resetScope: 'file'`, default) or each test (`test.use({ resetScope: 'test' })`). The
   reset runs before the file's `beforeAll`, and never before its `afterAll`, which sees what the
-  tests wrote. The restore needs the snapshot's schema: specs that change the schema
-  (Content-Type Builder) aren't supported yet, and will come with the first such spec.
+  tests wrote. Each `--repeat-each` run of a file starts on the snapshot too: Playwright gives
+  each repeat its own worker, which boots its own server (about 5 s per extra repeat). The restore
+  needs the snapshot's schema: tests that change it in the Content-Type Builder say so with
+  `test.use({ changesSchema: true })`, and the next reset also restores the app's files and
+  restarts its server (see [Tests that change the schema](./ui/README.md#tests-that-change-the-schema)).
   - **File scope** shares what a file's `beforeAll` wrote, not data between its tests: a test
     must pass alone (`--grep`, shard), and a failed test restarts the worker on a fresh snapshot.
     Write shared data in `beforeAll`, or use `test.describe.configure({ mode: 'serial' })` for
@@ -63,7 +67,6 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   (`shared/src/edition`) for every suite. `ee` needs `STRAPI_LICENSE`; without it, or when
   Strapi rejects the license and boots as CE, the run fails instead of testing CE. A CE run
   removes any license from the app env. See [Edition](#edition).
-- **One ui worker** for now: each worker will need its own app and database first (CMS-2483).
 - **Windows** is not supported yet: stopping a server signals its process group.
 
 ## Postgres and MySQL
@@ -113,9 +116,11 @@ const server = await startServer(app, { port, database });
 await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Live' } }] });
 ```
 
-A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, entries and
-API tokens (content API and admin). The test plugin runs it in that order, so `seedApp` and
-`seed` behave the same. Media and entries can have a `ref`, a name unique in the plan, and
+A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, review
+workflows (EE), entries and API tokens (content API and admin). The test plugin runs it in that
+order, so `seedApp` and `seed` behave the same. A review workflow the instance has, by name (the
+`Default` one an EE app creates), gets the plan's content types; another name creates one with
+its stages. Media and entries can have a `ref`, a name unique in the plan, and
 entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's documentId):
 
 ```ts

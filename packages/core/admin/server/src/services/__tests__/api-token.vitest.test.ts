@@ -930,7 +930,7 @@ describe('API Token', () => {
 
       expect(mockedFindOne).toHaveBeenCalledWith({
         where: { id: token.id },
-        select: ['id'],
+        select: ['id', 'kind'],
         populate: ['adminPermissions'],
       });
       expect(emitAuditMock).toHaveBeenCalledWith(
@@ -1034,6 +1034,9 @@ describe('API Token', () => {
       const res = await revoke(adminToken.id);
 
       expect(res).not.toBeNull();
+      if (!res) {
+        throw new Error('Expected admin token response');
+      }
       expect(res.kind).toBe('admin');
       if (res.kind !== 'admin') {
         throw new Error('Expected admin token response');
@@ -1417,6 +1420,62 @@ describe('API Token', () => {
 
       expect(res).not.toBeNull();
       expect(res?.kind).toBe('content-api');
+    });
+
+    test('revoke should only match content-api and legacy null-kind tokens', async () => {
+      const service = createTokenService('content-api');
+      const findOne = vi.fn().mockResolvedValue(null);
+      const deleteToken = vi.fn().mockResolvedValue(null);
+
+      global.strapi = {
+        db: {
+          query() {
+            return { findOne, delete: deleteToken };
+          },
+        },
+      } as any;
+
+      const res = await service.revoke(42);
+
+      expect(res).toBeNull();
+      expect(findOne).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 42, $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
+          select: ['id', 'kind'],
+        })
+      );
+      expect(deleteToken).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 42, $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
+        })
+      );
+    });
+
+    test('revoke should not delete an admin token', async () => {
+      const service = createTokenService('content-api');
+      const adminToken = { id: 7, kind: 'admin', adminPermissions: [{ id: 101 }] };
+      const findOne = vi.fn().mockResolvedValue(adminToken);
+      const deleteToken = vi.fn();
+      const deleteByIds = vi.fn();
+
+      global.strapi = {
+        db: {
+          query() {
+            return { findOne, delete: deleteToken };
+          },
+        },
+        admin: {
+          services: {
+            permission: { deleteByIds },
+          },
+        },
+      } as any;
+
+      const res = await service.revoke(7);
+
+      expect(res).toBeNull();
+      expect(deleteByIds).not.toHaveBeenCalled();
+      expect(deleteToken).not.toHaveBeenCalled();
     });
   });
 

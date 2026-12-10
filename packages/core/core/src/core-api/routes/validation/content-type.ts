@@ -1,6 +1,6 @@
 import type { Schema, UID } from '@strapi/types';
 
-import { contentTypes } from '@strapi/utils';
+import { contentTypes, hasSort } from '@strapi/utils';
 import * as z from 'zod/v4';
 
 // eslint-disable-next-line import/no-cycle
@@ -19,6 +19,70 @@ export type QueryParam =
   | 'pagination'
   | 'filters'
   | '_q';
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  return typeof value === 'object' && value !== null && Array.isArray(value) === false;
+};
+
+const isSortDirection = (value: string) => /^(?:asc|desc)$/i.test(value.trim());
+
+/**
+ * Whether a sort string is valid for the runtime (`convertStringSortQueryParam`): each
+ * comma-separated segment is `field` or `field:direction`. Blank segments are ignored.
+ */
+const isValidSortString = (sort: string) => {
+  return sort
+    .split(',')
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0 && segment.split(':')[0].trim().length > 0)
+    .every((segment) => isSortDirection(segment.split(':')[1] ?? 'asc'));
+};
+
+/**
+ * Whether a sort object is valid for the runtime (`convertNestedSortQueryParam`): each value is a
+ * direction, a blank string (ignored), or a nested sort object.
+ */
+const isValidSortObject = (sort: Record<string, unknown>): boolean => {
+  return Object.values(sort).every((order) => {
+    if (typeof order === 'string') {
+      return order.trim().length === 0 || isSortDirection(order);
+    }
+
+    return isPlainRecord(order) === true && isValidSortObject(order);
+  });
+};
+
+/**
+ * Whether a sort that holds a field to sort on is valid for the runtime (`convertSortQueryParams`).
+ */
+const isValidSort = (sort: unknown): boolean => {
+  if (typeof sort === 'string') {
+    return isValidSortString(sort);
+  }
+
+  if (Array.isArray(sort) === true) {
+    const items = sort as unknown[];
+
+    if (items.every((item) => typeof item === 'string') === true) {
+      return items.every((item) => isValidSortString(item as string));
+    }
+
+    return items.every((item) => isPlainRecord(item) === true && isValidSortObject(item));
+  }
+
+  return isPlainRecord(sort) === true && isValidSortObject(sort);
+};
+
+/**
+ * A query parameter that can be absent or `null`. The description moves to the outer schema, so
+ * the OpenAPI document keeps it on the parameter.
+ */
+const nullableQueryParam = (schema: z.ZodType) => {
+  return schema
+    .nullable()
+    .optional()
+    .describe(schema.description ?? '');
+};
 
 /**
  * A validator for core content-type routes.
@@ -105,62 +169,126 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
   }
 
   /**
-   * Schema-aware fields validation that restricts to actual model fields
+   * Lists the given field names for a query parameter description.
+   */
+  private describeFieldNames(description: string, fieldNames: string[]) {
+    if (fieldNames.length === 0) {
+      return description;
+    }
+
+    return `${description}. Available fields: ${fieldNames.join(', ')}`;
+  }
+
+  /**
+   * Fields validation.
+   *
+   * Accepts every shape the content API reads (`convert-query-params`): a field name, a
+   * comma-separated list, or an array of either. Field names are checked by the query validator,
+   * which also accepts `id` and `documentId`.
    */
   protected get schemaAwareQueryFields() {
-    return this.scalarFieldsArray
-      .readonly()
+    return z
+      .union([
+        z.string().describe('A field name, or a comma-separated list of field names'),
+        z.array(z.string()).describe('A list of field names'),
+      ])
       .describe(
-        `The fields to return, this doesn't include populatable fields like relations, components, files, or dynamic zones`
+        this.describeFieldNames(
+          `The fields to return, this doesn't include populatable fields like relations, components, files, or dynamic zones`,
+          ['id', 'documentId', ...Object.keys(this._scalarFields)]
+        )
       );
   }
 
   /**
-   * Schema-aware populate validation that restricts to actual populatable fields
+   * Populate validation.
+   *
+   * Accepts every shape the content API reads (`convert-query-params`): `*`, a field name, a
+   * comma-separated list, an array of those, or an object that configures each populated field
+   * (`fields`, `filters`, `sort`, nested `populate`, `on` for dynamic zones, or `true`).
    */
   protected get schemaAwareQueryPopulate() {
     const wildcardPopulate = z
       .literal('*')
-      .readonly()
       .describe(
         'Populate all the first level relations, components, files, and dynamic zones for the entry'
       );
 
-    const singleFieldPopulate = this.populatableFieldsEnum
-      .readonly()
-      .describe('Populate a single relation, component, file, or dynamic zone');
+    const stringPopulate = z
+      .string()
+      .describe(
+        'Populate a relation, component, file, or dynamic zone, or a comma-separated list of them'
+      );
 
-    const multiPopulate = this.populatableFieldsArray.describe(
-      'Populate a selection of multiple relations, components, files, or dynamic zones'
-    );
+    const multiPopulate = z
+      .array(z.string())
+      .describe('Populate a selection of multiple relations, components, files, or dynamic zones');
 
-    return z.union([wildcardPopulate, singleFieldPopulate, multiPopulate]);
+    const objectPopulate = z
+      .record(z.string(), z.unknown())
+      .describe(
+        'Populate relations, components, files, or dynamic zones, with options for each of them'
+      );
+
+    return z
+      .union([wildcardPopulate, stringPopulate, multiPopulate, objectPopulate])
+      .describe(
+        this.describeFieldNames(
+          'The relations, components, files, or dynamic zones to populate',
+          Object.keys(this._populatableFields)
+        )
+      );
   }
 
   /**
-   * Schema-aware sort validation that restricts to actual model fields
+   * Sort validation.
+   *
+   * Accepts every shape the content API reads (`convert-query-params`): `field`, `field:desc`, a
+   * comma-separated list, an array of those, or `{ field: 'desc' }` objects, nested for relations.
+   * A sort with no field to sort on (`sort[title]=`, a bare `sort[]`) is ignored by the runtime,
+   * so it passes. Otherwise the directions must be valid, as the runtime throws on any other.
    */
   protected get schemaAwareQuerySort() {
-    const orderDirection = z.enum(['asc', 'desc']);
+    const sortObject = z
+      .record(z.string(), z.union([z.string(), z.record(z.string(), z.unknown())]).nullable())
+      .describe('Sort directions by field, nested for relations: { title: "desc" }');
 
-    // TODO: Handle nested sorts but very low priority, very little usage
     return z
       .union([
-        this.scalarFieldsEnum, // 'name' | 'title'
-        this.scalarFieldsArray, // ['name', 'title']
-        this.fieldRecord(orderDirection), // { name: 'desc' } | { title: 'asc' }
-        z.array(this.fieldRecord(orderDirection)), // [{ name: 'desc'}, { title: 'asc' }]
+        z.string().describe('A field, with an optional direction: "title" or "title:desc"'),
+        z
+          .array(z.string().nullable())
+          .describe('A list of fields, each with an optional direction'),
+        sortObject,
+        z.array(sortObject.nullable()),
       ])
-      .describe('Sort the result');
+      .refine(
+        (sort) => hasSort(sort) === false || isValidSort(sort),
+        'Invalid sort: directions must be asc or desc'
+      )
+      .describe(
+        this.describeFieldNames(
+          'Sort the result. Separate several fields with commas: "title:asc,createdAt:desc"',
+          ['id', 'documentId', ...Object.keys(this._scalarFields)]
+        )
+      );
   }
 
   /**
-   * Schema-aware filters validation that restricts to actual model fields
+   * Filters validation.
+   *
+   * Filters can use attributes, relations, `id`, `documentId` and logical operators (`$and`,
+   * `$or`, `$not`) as keys. The query validator checks them against the model.
    */
   protected get schemaAwareFilters() {
     return z
-      .partialRecord(this.scalarFieldsEnum, z.any())
-      .describe('Filters to apply to the query');
+      .record(z.string(), z.unknown())
+      .describe(
+        this.describeFieldNames(
+          'Filters to apply to the query, by attribute, relation, `id` or `documentId`, combined with `$and`, `$or` and `$not`',
+          ['id', 'documentId', ...Object.keys(this._scalarFields)]
+        )
+      );
   }
 
   get locale() {
@@ -238,11 +366,13 @@ export class CoreContentTypeRouteValidator extends AbstractCoreRouteValidator<UI
    * ```
    */
   queryParams(params: QueryParam[]): Partial<Record<QueryParam, z.Schema>> {
+    // A bare `?fields`, `?populate`, `?sort` or `?filters` is `null` (the query parser uses
+    // `strictNullHandling`), and the runtime ignores it
     const map: Record<QueryParam, () => z.Schema> = {
-      fields: () => this.schemaAwareQueryFields.optional(),
-      populate: () => this.schemaAwareQueryPopulate.optional(),
-      sort: () => this.schemaAwareQuerySort.optional(),
-      filters: () => this.schemaAwareFilters.optional(),
+      fields: () => nullableQueryParam(this.schemaAwareQueryFields),
+      populate: () => nullableQueryParam(this.schemaAwareQueryPopulate),
+      sort: () => nullableQueryParam(this.schemaAwareQuerySort),
+      filters: () => nullableQueryParam(this.schemaAwareFilters),
       locale: () => this.locale.optional(),
       pagination: () => this.pagination.optional(),
       status: () => this.status.optional(),
