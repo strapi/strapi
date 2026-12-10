@@ -1,30 +1,47 @@
 import { createLocalStrapiDestinationProvider } from '../index';
 
-describe('local destination close', () => {
-  test('re-enables lifecycles and destroys the instance when end rejects', async () => {
-    const enable = jest.fn();
-    const destroy = jest.fn(async () => undefined);
-    const provider = createLocalStrapiDestinationProvider({
-      getStrapi: async () => ({}) as any,
-      strategy: 'restore',
-      restore: {},
-    });
+const createProvider = () => {
+  const provider = createLocalStrapiDestinationProvider({
+    getStrapi: async () => ({}) as any,
+    strategy: 'restore',
+    restore: {},
+  });
 
-    provider.strapi = {
-      db: { lifecycles: { enable } },
-      destroy,
-    } as any;
+  const enable = jest.fn();
+  const destroy = jest.fn(async () => undefined);
+  provider.strapi = {
+    db: { lifecycles: { enable } },
+    destroy,
+  } as any;
+
+  return { provider, enable, destroy };
+};
+
+describe('local destination close', () => {
+  test('re-enables lifecycles and destroys the instance when the commit fails', async () => {
+    const { provider, enable, destroy } = createProvider();
     let rejectCommit: (error: Error) => void = () => undefined;
     const commit = new Promise<void>((_resolve, reject) => {
       rejectCommit = reject;
     });
     provider.transaction = {
-      end: () => commit,
+      commit: () => commit,
     } as any;
 
     const closing = provider.close();
     rejectCommit(new Error('commit failed'));
     await expect(closing).rejects.toThrow('commit failed');
+    expect(enable).toHaveBeenCalledTimes(1);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('re-enables lifecycles and destroys the instance after a successful commit', async () => {
+    const { provider, enable, destroy } = createProvider();
+    provider.transaction = {
+      commit: async () => undefined,
+    } as any;
+
+    await expect(provider.close()).resolves.toBeUndefined();
     expect(enable).toHaveBeenCalledTimes(1);
     expect(destroy).toHaveBeenCalledTimes(1);
   });
