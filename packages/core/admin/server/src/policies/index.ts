@@ -1,6 +1,6 @@
 import isAuthenticatedAdmin from './isAuthenticatedAdmin';
 import hasPermissions from './hasPermissions';
-import isMfaEnabled from './isMfaEnabled';
 import isTelemetryEnabled from './isTelemetryEnabled';
 
-export default { isAuthenticatedAdmin, hasPermissions, isMfaEnabled, isTelemetryEnabled };
+// `admin::isMfaEnabled` is registered by the two-factor feature, only with its flag on (`mfa/index.ts`)
+export default { isAuthenticatedAdmin, hasPermissions, isTelemetryEnabled };

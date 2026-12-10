@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import routes from '../mfa';
+import adminRouters from '../index';
 import { accountRateLimitKey } from '../../middlewares/mfa-rate-limit';
 
 type RouteEntry = {
@@ -119,5 +120,61 @@ describe('mfa routes (rate limiting)', () => {
       (r) => r.method === 'GET' && r.config.middlewares !== undefined
     );
     expect(limitedReads).toEqual([]);
+  });
+});
+
+/**
+ * Gating at registration time: with the future flag off the `mfa` router holds no route, so the
+ * install has none of the two-factor endpoints, and `/reset-password` is the route on develop.
+ */
+describe('the two-factor routers follow the future flag', () => {
+  type Router = { type: string; routes: RouteEntry[] };
+  type RouterCallback = (args: { strapi: unknown }) => Router;
+
+  const strapiWith = (flagOn: boolean) => ({
+    features: { future: { isEnabled: (name: string) => name === 'unstableAdminMfa' && flagOn } },
+  });
+  const build = (key: 'mfa' | 'reset-password', flagOn: boolean) =>
+    (adminRouters[key] as unknown as RouterCallback)({ strapi: strapiWith(flagOn) });
+  const staticPaths = (adminRouters.admin.routes as unknown as RouteEntry[]).map((r) => r.path);
+
+  test('with the flag off the mfa router is empty', () => {
+    expect(build('mfa', false)).toEqual({ type: 'admin', routes: [] });
+  });
+
+  test('with the flag on the mfa router holds every two-factor route', () => {
+    const paths = build('mfa', true).routes.map((r) => `${r.method} ${r.path}`);
+
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        'POST /login/mfa',
+        'POST /login/mfa/webauthn/options',
+        'POST /login/mfa/webauthn',
+        'GET /mfa/me',
+        'GET /security-settings',
+        'PUT /security-settings',
+      ])
+    );
+    for (const r of build('mfa', true).routes) {
+      expect(r.config.policies).toContain('admin::isMfaEnabled');
+    }
+  });
+
+  test('the static admin router holds none of them, whatever the flag', () => {
+    expect(
+      staticPaths.filter((path) => /^\/(mfa|security-settings|login\/mfa)/.test(path))
+    ).toEqual([]);
+    expect(staticPaths).not.toContain('/reset-password');
+  });
+
+  test.each([
+    [false, undefined],
+    [true, [{ name: 'admin::mfa-rate-limit', config: { max: 20 } }]],
+  ])('with the flag on: %s, /reset-password carries %j', (flagOn, middlewares) => {
+    const { routes: resetRoutes } = build('reset-password', flagOn);
+
+    expect(resetRoutes).toHaveLength(1);
+    expect(resetRoutes[0].path).toBe('/reset-password');
+    expect(resetRoutes[0].config.middlewares).toEqual(middlewares);
   });
 });

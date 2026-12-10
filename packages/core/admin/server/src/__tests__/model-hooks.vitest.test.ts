@@ -25,6 +25,7 @@ const setup = ({
 }) => {
   const subscribers: Subscriber[] = [];
   const deleteTokensForUser = vi.fn(() => Promise.resolve());
+  // Not called: the two-factor hooks are a separate subscriber, registered only with the flag on
   const purgeUser = vi.fn(() => Promise.resolve());
   const findOneUser = vi.fn(({ where }: { where: Record<string, unknown> }) =>
     Promise.resolve(
@@ -102,8 +103,8 @@ describe('admin::user beforeDelete', () => {
 
     expect(deleteTokensForUser).toHaveBeenCalledTimes(1);
     expect(deleteTokensForUser).toHaveBeenCalledWith(2);
-    // The two-factor rows of the same user go with it
-    expect(purgeUser).toHaveBeenCalledWith('2');
+    // The two-factor rows are the feature's own subscriber's job (`mfa/model-hooks.ts`)
+    expect(purgeUser).not.toHaveBeenCalled();
   });
 
   test('deletes the tokens of the user matched by a where without id', async () => {

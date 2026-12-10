@@ -12,6 +12,7 @@ import adminActions from './config/admin-actions';
 import adminConditions from './config/admin-conditions';
 import { MFA_ACTION_UIDS } from './services/permission/dormant-actions';
 import constants from './services/constants';
+import mfa from './mfa';
 import { persistTablesWithPrefix } from '../../ee/server/src/services/persist-tables';
 import {
   DEFAULT_MAX_REFRESH_TOKEN_LIFESPAN,
@@ -29,10 +30,8 @@ const defaultAdminAuthSettings = {
 };
 
 const registerPermissionActions = async () => {
-  const mfaEnabled = getService('mfa').isEnabled();
-  const actions = adminActions.actions.filter(
-    (action) => mfaEnabled || !MFA_ACTION_UIDS.has(action.uid)
-  );
+  // The two-factor actions are registered by the feature's own bootstrap (`mfa/index.ts`)
+  const actions = adminActions.actions.filter((action) => !MFA_ACTION_UIDS.has(action.uid));
   await getService('permission').actionProvider.registerMany(actions);
 };
 
@@ -59,19 +58,6 @@ export const registerModelHooks = () => {
       const user = await strapi.db.query('admin::user').findOne({ where, select: ['id'] });
       if (user !== null) {
         await getService('api-token-admin').deleteTokensForUser(user.id);
-        // The two-factor rows exist whether or not the feature is on
-        await getService('mfa').purgeUser(String(user.id));
-      }
-    },
-    async beforeUpdate(event) {
-      // A role change can take the account off the two-factor clock; the check needs the old roles
-      if (event.params.data?.roles !== undefined) {
-        const previous = await strapi.db
-          .query('admin::user')
-          .findOne({ where: event.params.where, populate: ['roles'] });
-        if (previous) {
-          await getService('mfa').clearGraceIfStale(previous);
-        }
       }
     },
     async afterUpdate(event) {
@@ -81,14 +67,6 @@ export const registerModelHooks = () => {
       if (event.params.data?.roles !== undefined) {
         // We re-sync token permissions for all owner users with their role when the user is updated
         await getService('api-token-admin').syncPermissionsForUser(event.result.id);
-      }
-      if (event.params.data?.password !== undefined && event.result) {
-        // A browser trusted under the old password must not skip the second factor under the new one
-        const mfa = getService('mfa');
-        const userId = String(event.result.id);
-        await (mfa.isEnabled()
-          ? mfa.revokeAllTrustedDevices(userId)
-          : mfa.clearTrustedDevices(userId));
       }
     },
   });
@@ -289,12 +267,12 @@ export default async ({ strapi }: { strapi: Core.Strapi }) => {
 
   // The audit-log content type is registered in every edition: persist its table with it
   await persistTablesWithPrefix('strapi_audit_logs');
-  // Same for the two-factor tables, whatever the state of `unstableAdminMfa`
-  await persistTablesWithPrefix('strapi_admin_mfa');
 
   await registerAdminConditions();
   await registerPermissionActions();
   registerModelHooks();
+  // Two-factor authentication: its actions, lifecycles and boot work, only with its future flag on
+  await mfa.bootstrap({ strapi });
 
   const permissionService = getService('permission');
   const userService = getService('user');
@@ -329,6 +307,4 @@ export default async ({ strapi }: { strapi: Core.Strapi }) => {
   tokenService.checkSecretIsDefined();
 
   await createDefaultAPITokensIfNeeded();
-
-  await getService('mfa').bootstrap();
 };

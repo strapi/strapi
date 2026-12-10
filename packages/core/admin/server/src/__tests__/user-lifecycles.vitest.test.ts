@@ -1,6 +1,7 @@
 import { describe, test, expect, vi } from 'vitest';
 
 import { registerModelHooks } from '../bootstrap';
+import { registerMfaModelHooks } from '../mfa/model-hooks';
 
 const setup = ({ mfaEnabled = true, previous = { id: 1, roles: [] } as unknown } = {}) => {
   const subscribers: Array<{ models: string[]; [hook: string]: unknown }> = [];
@@ -30,7 +31,7 @@ const setup = ({ mfaEnabled = true, previous = { id: 1, roles: [] } as unknown }
     },
   } as any;
 
-  registerModelHooks();
+  registerMfaModelHooks();
   const hooks = subscribers.find((s) => s.models.includes('admin::user')) as Record<
     string,
     (event: unknown) => Promise<void>
@@ -39,7 +40,7 @@ const setup = ({ mfaEnabled = true, previous = { id: 1, roles: [] } as unknown }
   return { hooks, mfa, findOne };
 };
 
-describe('admin::user lifecycles: two-factor cleanup', () => {
+describe('admin::user lifecycles: two-factor cleanup (registered with the flag on)', () => {
   test('deleting a user purges their two-factor rows', async () => {
     const { hooks, mfa } = setup({ previous: { id: 7 } });
 
@@ -94,5 +95,40 @@ describe('admin::user lifecycles: two-factor cleanup', () => {
 
     expect(mfa.revokeAllTrustedDevices).not.toHaveBeenCalled();
     expect(mfa.clearTrustedDevices).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The core `admin::user` hooks run whatever the flag. With it off the two-factor subscriber is not
+ * registered, so none of these may reach the mfa service.
+ */
+describe('admin::user lifecycles: the core hooks leave two-factor alone', () => {
+  const coreHooks = () => {
+    const { mfa } = setup();
+    const subscribers: Array<{ models: string[]; [hook: string]: unknown }> = [];
+    (global.strapi as any).db.lifecycles.subscribe = vi.fn((subscriber) =>
+      subscribers.push(subscriber)
+    );
+    registerModelHooks();
+    const hooks = subscribers.find((s) => s.models.includes('admin::user')) as Record<
+      string,
+      (event: unknown) => Promise<void>
+    >;
+    return { hooks, mfa };
+  };
+
+  test('deleting a user, changing roles or changing the password calls no mfa method', async () => {
+    const { hooks, mfa } = coreHooks();
+
+    await hooks.beforeDelete({ params: { where: { id: 7 } } });
+    expect(hooks.beforeUpdate).toBeUndefined();
+    await hooks.afterUpdate({
+      params: { where: { id: 7 }, data: { password: 'hash', roles: [3] } },
+      result: { id: 7 },
+    });
+
+    for (const method of Object.values(mfa)) {
+      expect(method).not.toHaveBeenCalled();
+    }
   });
 });

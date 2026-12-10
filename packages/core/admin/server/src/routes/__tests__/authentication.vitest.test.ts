@@ -1,5 +1,7 @@
 import { describe, test, expect } from 'vitest';
-import routes from '../authentication';
+import authentication from '../authentication';
+import loginMfa from '../login-mfa';
+import { resetPasswordRoutes } from '../reset-password';
 
 type RouteEntry = {
   method: string;
@@ -11,6 +13,10 @@ type RouteEntry = {
     middlewares?: Array<string | { name: string; config?: unknown }>;
   };
 };
+
+/** The unauthenticated surface with the two-factor future flag on: the static routes plus the
+ * `mfa` and `reset-password` routers of `routes/index.ts`. */
+const routes = [...authentication, ...loginMfa, ...resetPasswordRoutes(true)];
 
 const route = (method: string, path: string): RouteEntry | undefined =>
   (routes as unknown as RouteEntry[]).find((r) => r.method === method && r.path === path);
@@ -33,6 +39,27 @@ const hasRateLimitEntry = (
 ): boolean => middlewares.some((m) => limiterName(m) !== undefined);
 
 describe('authentication routes', () => {
+  // With the flag off, the routers in `routes/index.ts` give these instead
+  describe('with the two-factor future flag off', () => {
+    test('POST /reset-password is exactly the route on develop, with no limiter', () => {
+      expect(resetPasswordRoutes(false)).toEqual([
+        {
+          method: 'POST',
+          path: '/reset-password',
+          handler: 'authentication.resetPassword',
+          config: { auth: false },
+        },
+      ]);
+    });
+
+    test('the static authentication routes hold no two-factor or reset-password route', () => {
+      const paths = (authentication as unknown as RouteEntry[]).map((r) => r.path);
+
+      expect(paths.filter((path) => path.startsWith('/login/mfa'))).toEqual([]);
+      expect(paths).not.toContain('/reset-password');
+    });
+  });
+
   // Every route whose bucket collapses onto the source IP, because its body carries a token rather
   // than an email. Leaving one at the middleware default is the regression this pins.
   describe.each([
