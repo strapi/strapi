@@ -1,7 +1,30 @@
-import { createTransaction } from '../transaction';
+import { createTransaction, transactionCommit } from '../transaction';
+
+// Waits a full turn of the event loop, so any work scheduled with setImmediate has run.
+const nextTurn = () =>
+  new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+
+const databaseTransaction = (options: { commitError?: Error; rollback?: jest.Mock } = {}) => ({
+  db: {
+    async transaction(
+      handler: (params: { trx: object; rollback: () => Promise<void> }) => Promise<void>
+    ) {
+      await handler({
+        trx: {},
+        rollback: options.rollback ?? jest.fn().mockResolvedValue(undefined),
+      });
+
+      if (options.commitError) {
+        throw options.commitError;
+      }
+    },
+  },
+});
 
 describe('createTransaction', () => {
-  test('end waits for the database transaction to settle', async () => {
+  test('commit waits for the database transaction to settle', async () => {
     let settleTransaction: () => void = () => {};
     const transactionSettled = new Promise<void>((resolve) => {
       settleTransaction = resolve;
@@ -20,34 +43,89 @@ describe('createTransaction', () => {
     const transaction = createTransaction(strapi as any);
     await transaction.attach(async () => undefined);
 
-    let ended = false;
-    const ending = transaction.end().then(() => {
-      ended = true;
+    let committed = false;
+    const committing = transaction.commit().then(() => {
+      committed = true;
     });
 
-    await Promise.resolve();
-    expect(ended).toBe(false);
+    await nextTurn();
+    expect(committed).toBe(false);
 
     settleTransaction();
-    await ending;
-    expect(ended).toBe(true);
+    await committing;
+    expect(committed).toBe(true);
   });
 
-  test('attach resolves with the callback result', async () => {
+  test('commit rejects when the database commit fails', async () => {
+    const transaction = createTransaction(
+      databaseTransaction({ commitError: new Error('commit failed') }) as any
+    );
+    await transaction.attach(async () => undefined);
+
+    await expect(transaction.commit()).rejects.toThrow('commit failed');
+  });
+
+  test('rollback after a failed commit resolves instead of hanging', async () => {
+    const transaction = createTransaction(
+      databaseTransaction({ commitError: new Error('commit failed') }) as any
+    );
+    await transaction.attach(async () => undefined);
+    await expect(transaction.commit()).rejects.toThrow('commit failed');
+
+    await expect(transaction.rollback()).resolves.toBe(false);
+  });
+
+  test('rollback after a successful commit resolves instead of hanging', async () => {
+    const transaction = createTransaction(databaseTransaction() as any);
+    await transaction.attach(async () => undefined);
+    await transaction.commit();
+
+    await expect(transaction.rollback()).resolves.toBe(false);
+  });
+
+  test('commit after a rollback resolves without committing', async () => {
+    const rollback = jest.fn().mockResolvedValue(undefined);
+    const transaction = createTransaction(databaseTransaction({ rollback }) as any);
+    await transaction.attach(async () => undefined);
+
+    await expect(transaction.rollback()).resolves.toBe(true);
+    await expect(transaction.commit()).resolves.toBeUndefined();
+    expect(rollback).toHaveBeenCalledTimes(1);
+  });
+
+  test('commit after a failed start resolves once the start failure is rolled back', async () => {
     const strapi = {
       db: {
-        async transaction(
-          handler: (params: { trx: object; rollback: () => Promise<void> }) => void
-        ) {
-          await handler({ trx: {}, rollback: jest.fn().mockResolvedValue(undefined) });
-        },
+        transaction: () => Promise.reject(new Error('pool is closed')),
       },
     };
 
     const transaction = createTransaction(strapi as any);
 
+    await expect(transaction.attach(async () => 'ran')).rejects.toThrow('pool is closed');
+    await expect(transaction.rollback()).resolves.toBe(false);
+    await expect(transaction.commit()).resolves.toBeUndefined();
+  });
+
+  test('end signals the loop and returns a boolean without waiting for the commit', async () => {
+    const transaction = createTransaction(databaseTransaction() as any);
+    await transaction.attach(async () => undefined);
+
+    expect(transaction.end()).toBe(true);
+  });
+
+  test('the transactionCommit symbol still settles with the commit', async () => {
+    const transaction = createTransaction(databaseTransaction() as any);
+    await transaction.attach(async () => undefined);
+
+    await expect(transaction[transactionCommit]()).resolves.toBeUndefined();
+  });
+
+  test('attach resolves with the callback result', async () => {
+    const transaction = createTransaction(databaseTransaction() as any);
+
     await expect(transaction.attach(async () => ({ id: 1 }))).resolves.toEqual({ id: 1 });
-    await transaction.end();
+    await transaction.commit();
   });
 
   test('attach rejects when the database transaction fails to start', async () => {
@@ -62,17 +140,5 @@ describe('createTransaction', () => {
     await expect(transaction.attach(async () => 'ran')).rejects.toThrow('pool is closed');
     await expect(transaction.attach(async () => 'again')).rejects.toThrow('pool is closed');
     await expect(transaction.rollback()).resolves.toBe(false);
-  });
-
-  test('end rejects when the database transaction rejects', async () => {
-    const strapi = {
-      db: {
-        transaction: () => Promise.reject(new Error('commit failed')),
-      },
-    };
-
-    const transaction = createTransaction(strapi as any);
-
-    await expect(transaction.end()).rejects.toThrow('commit failed');
   });
 });
