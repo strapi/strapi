@@ -93,10 +93,10 @@
     "test:coverage": "yarn test:unit:coverage && yarn test:front:coverage",
     "test:unit:vitest": "vitest run",
     "test:unit:vitest:watch": "vitest --watch",
-    "test:migrations": "node --import tsx tests/migration/scripts/run-migration-scenario.ts",
-    "test:migrations:plan": "node --import tsx tests/migration/scripts/run-migration-scenario.ts --print-plan",
-    "test:migrations:smoke": "node --import tsx tests/migration/scripts/run-migration-scenario.ts --initial legacy --database sqlite --skip-build",
-    "test:migrations:unit": "jest --config tests/migration/fixture/jest.config.js"
+    "test:migrations": "node --import tsx tests-next/migration/scripts/run-migration-scenario.ts",
+    "test:migrations:plan": "node --import tsx tests-next/migration/scripts/run-migration-scenario.ts --print-plan",
+    "test:migrations:smoke": "node --import tsx tests-next/migration/scripts/run-migration-scenario.ts --initial legacy --database sqlite --skip-build",
+    "test:migrations:unit": "jest --config tests-next/migration/fixture/jest.config.js"
   },
   "resolutions": {
     "ajv@^8.0.0": "8.20.0",

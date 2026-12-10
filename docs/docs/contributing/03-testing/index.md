@@ -35,26 +35,16 @@ yarn test:ts   # all packages, front-end and back-end
 
 ## API integration tests
 
-The integration tests live in `tests/api/`. They need a generated Strapi test app. Always regenerate the app with `yarn test:generate-app` instead of reusing an old one. An old app causes misleading failures.
-
-```bash
-yarn test:api                 # SQLite
-yarn test:api --db=postgres
-yarn test:api --db=mysql
-yarn test:api -u              # update snapshots
-yarn test:api --workers=4     # SQLite only: 4 Jest workers, each with its own copy of the app
-```
-
-Set `API_TEST_PROFILE` to a file path to get one JSON line per timed step (each boot, builder step and database reset). Set `API_TEST_SNAPSHOT` to record, for each instance a test boots itself, the schema files, SQLite schema and row counts it starts from, so that two runs of a helper change can be compared.
-
-[CONTRIBUTING.md](https://github.com/strapi/strapi/blob/develop/CONTRIBUTING.md) describes how to generate the app for each database and how to run the suite for the Enterprise Edition with `STRAPI_LICENSE`.
-
-The suite moves to `tests-next/api/` domain by domain. The migrated domains (`core/admin`, `core/database`, `core/review-workflows`, `core/content-releases`, `core/mcp`, `core/data-transfer`, `core/strapi`, `core/content-manager`, `core/upload`, `plugins/content-releases`, `plugins/graphql`, `plugins/i18n`, `plugins/users-permissions`) run with Vitest, one app per test file. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
+The API integration tests live in `tests-next/api/tests/`, one folder per domain, and run with Vitest, one app per test file. Run `yarn build` first: the generated apps run the workspace packages from their `dist`. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
 
 ```bash
 yarn workspace @strapi/tests-api test                                   # SQLite, CE
+TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
+TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
+
+The legacy suite in `tests/api/` has no tests left. Its runner (`yarn test:api`) goes with the rest of `tests/` at the cutover.
 
 ## CLI tests
 

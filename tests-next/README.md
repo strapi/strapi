@@ -3,12 +3,13 @@
 The new test suites of the Test Infrastructure Overhaul. They replace `/tests` domain by domain,
 and the folder is renamed `/tests` at the cutover.
 
-| Workspace | Package                | Runner                                                                  |
-| --------- | ---------------------- | ----------------------------------------------------------------------- |
-| `shared/` | `@strapi/tests-shared` | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin |
-| `ui/`     | `@strapi/tests-e2e`    | Playwright, `*.ui-test.ts`                                              |
-| `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts` ([helpers](api/README.md))                      |
-| `cli/`    | `@strapi/tests-cli`    | Vitest, `*.cli-test.ts`                                                 |
+| Workspace    | Package                   | Runner                                                                                        |
+| ------------ | ------------------------- | --------------------------------------------------------------------------------------------- |
+| `shared/`    | `@strapi/tests-shared`    | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin                       |
+| `ui/`        | `@strapi/tests-e2e`       | Playwright, `*.ui-test.ts`                                                                    |
+| `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                            |
+| `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts`                                                                       |
+| `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `yarn test:migrations` ([README](migration/README.md)) |
 
 ## Run
 

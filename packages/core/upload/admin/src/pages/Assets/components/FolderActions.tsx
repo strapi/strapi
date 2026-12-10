@@ -111,7 +111,7 @@ export const FolderActions = ({
           defaultMessage: 'Copy link to folder',
         })}
       </Menu.Item>
-      {/* TODO: gate Rename, Move and Delete on `assets.canUpdate` CMS-387 */}
+      {/* TODO: gate Rename, Move and Delete on `assets.canUpdate` */}
       {!folder.readOnly && (
         <>
           <Menu.Separator />
