@@ -47,6 +47,19 @@ export interface IRestoreOptions {
 }
 ```
 
+#### Excluded models
+
+`deleteEntitiesRecords` (`strategies/restore/index.ts`) clears every content type in `strapi.contentTypes` and every internal model registered through `strapi.get('models')` (for example `strapi::core-store` or `admin::mfa-factor`), unless the options leave it out. Internal models run `deleteMany({})` directly. `include` narrows the set, and `exclude` always wins over `include`: a uid in both lists is kept.
+
+The provider adds no exclusion of its own, so a caller that passes no `entities` options clears every model. The callers in Strapi exclude the protected types themselves:
+
+- The CLI (`strapi import`, and `strapi transfer` into the local instance) builds the options with `parseRestoreFromOptions` (`packages/core/strapi/src/cli/utils/data-transfer.ts`). Its `exclude` lists the protected transfer uids from `getProtectedTransferUIDs` (`transfer-policy.ts`): every `admin::` content type and every `admin::` internal model. It also lists the official ignored types (content releases) and `--exclude-content-types`. Because `exclude` wins, the `include` lists built for `--only content`, `--exclude config` and `--only-content-types` can never clear them either.
+- A remote push into this instance goes through `normalizeRemoteRestoreOptions` (`transfer-policy.ts`), which adds the same uids to `exclude` and drops `admin::` uids from `include`.
+
+The `admin::` internal models are not in `strapi.contentTypes`, so no source streams them and the `admin::` entity filter never sees them. Without the exclusion, a restore would clear them and nothing would write them back: for example, every admin user's two-factor factors and recovery codes. See [Admin two-factor authentication](../../../../../architecture/12-admin-two-factor.md).
+
+The configuration stage is separate: with `configuration.coreStore`, the restore replaces every `strapi::core-store` row with the source's. That includes the admin `security-settings` entry (two-factor enforcement mode, grace days, trusted devices, passkeys), which is organisation policy and travels with the configuration on purpose. Skip the configuration stage (`--exclude config`) to keep the destination's settings.
+
 ### Rollbacks
 
 This local Strapi destination provider automatically provides a rollback mechanism on error.

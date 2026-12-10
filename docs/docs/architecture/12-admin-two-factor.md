@@ -7,6 +7,7 @@ review_notes:
   - 2026-12-10, feature gating rewritten for registration-time gating on the future flag (routes, policy, middleware, actions, lifecycles, persisted tables, audit events, CLI).
   - 2026-12-10, data model rewritten for the move from content types and `admin::user`/`admin::role` columns to internal models (factor table, user state, role requirements, foreign keys, password binding, reconcile). Checked against the code.
   - 2026-12-10, separate factors (enrolled and usable, removing the authenticator app, the challenge `factors`, `/mfa/me` `factors`, recovery codes and the last factor) checked against the code.
+  - 2026-12-10, data transfer paragraph added for the restore exclusions and the security settings in the configuration stage. Checked against the code.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -335,6 +336,17 @@ no two-factor column.
 
 The `admin::` uid prefix keeps every model in the data transfer's protected set, and the
 `strapi_admin_mfa_` table prefix keeps every table in the persisted tables (below).
+
+**Data transfer.** The models are not content types, so no export streams them. The protected set
+(`getProtectedTransferUIDs`) is added to the restore `exclude` list by the CLI
+(`parseRestoreFromOptions`, for `strapi import` and `strapi transfer` into the local instance) and by
+a remote push (`normalizeRemoteRestoreOptions`), so a restore keeps the destination's rows: its own
+admin users keep their factors, recovery codes and locks. See the
+[local destination](../packages/core/data-transfer/02-providers/04-local-strapi/02-destination.md#excluded-models).
+The admin `security-settings` core-store entry (enforcement mode, grace days, trusted devices,
+passkeys) is organisation policy and does travel with the configuration stage: a transfer with that
+stage replaces the destination's settings with the source's, while the role requirements stay. Use
+`--exclude config` to keep the destination's settings.
 
 **`admin::mfa-factor`.** `status` is `pending` or `active`. A TOTP row holds the encrypted secret
 (`secret`) and the replay guard (`lastUsedStep`, a `biginteger` that some dialects read back as a
