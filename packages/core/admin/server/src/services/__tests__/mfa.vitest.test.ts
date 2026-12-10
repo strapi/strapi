@@ -2585,6 +2585,19 @@ describe('mfa service: events from the current login', () => {
     await service.claimRequestEvents('family-other');
     expect(events.map((e) => e.sessionId)).toEqual(['family-new', 'family-new']);
   });
+
+  test('claimRequestEvents queries nothing with the future flag off', async () => {
+    // Every admin login reaches it; with the flag off no two-factor model may be touched
+    const { service, strapi } = setup();
+    const query = vi.fn(() => {
+      throw new Error('no two-factor query with the flag off');
+    });
+    (strapi as any).db.query = query;
+    (strapi.features.future.isEnabled as Mock).mockReturnValue(false);
+
+    await expect(service.claimRequestEvents('family-new')).resolves.toBeUndefined();
+    expect(query).not.toHaveBeenCalled();
+  });
 });
 
 describe('mfa service: recentEvents (the profile history)', () => {
@@ -3822,7 +3835,9 @@ describe('mfa service: enforcement policy', () => {
 });
 
 describe('mfa service: stale grace stamps', () => {
-  const setup = (options: { enabled?: boolean; marker?: unknown; mode?: string } = {}) => {
+  const setup = (
+    options: { enabled?: boolean; killSwitchOn?: boolean; marker?: unknown; mode?: string } = {}
+  ) => {
     let marker: unknown = options.marker ?? null;
     const set = vi.fn(async ({ value }: { value: unknown }) => {
       marker = value;
@@ -3838,6 +3853,7 @@ describe('mfa service: stale grace stamps', () => {
         ee: { features: { isEnabled: vi.fn(() => false) } },
         features: { future: { isEnabled: vi.fn(() => options.enabled ?? true) } },
       },
+      mfaConfig: options.killSwitchOn === false ? { enabled: false } : undefined,
     });
     const graced = new Date(0);
     fixture.users.set('1', { ...fixture.users.get('1')!, roles: [], mfaGraceUntil: graced });
@@ -3877,6 +3893,29 @@ describe('mfa service: stale grace stamps', () => {
     await service.syncFeatureState();
 
     expect(users.get('1')!.mfaGraceUntil).toEqual(graced);
+    expect(set).toHaveBeenCalledWith({ key: 'mfa-feature-state', value: { enabled: false } });
+  });
+
+  // An install that never turned the flag on must get no write at all, as before the feature
+  test.each([
+    ['no marker', null],
+    ['a marker already saying off', { enabled: false }],
+  ])('a boot with the flag off and %s writes nothing', async (_label, marker) => {
+    const { service, users, set, graced, strapi } = setup({ enabled: false, marker });
+
+    await service.syncFeatureState();
+
+    expect(set).not.toHaveBeenCalled();
+    expect(users.get('1')!.mfaGraceUntil).toEqual(graced);
+    expect(strapi.db.query).not.toHaveBeenCalled();
+  });
+
+  test('with the flag on, the kill switch off and no marker, the off state is recorded', async () => {
+    // So the boot that flips the kill switch back on knows grace clocks ran meanwhile
+    const { service, set } = setup({ killSwitchOn: false });
+
+    await service.syncFeatureState();
+
     expect(set).toHaveBeenCalledWith({ key: 'mfa-feature-state', value: { enabled: false } });
   });
 

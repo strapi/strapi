@@ -32,10 +32,11 @@ import { createTrustedDevices, hashTrustToken } from './mfa-trusted-devices';
 import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_TOTP } from './mfa-passkeys';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { sessionFamilyOf, type AdminSessionFamily } from '../../../shared/utils/session-auth';
+import { FUTURE_FLAG, isMfaFlagOn } from '../mfa/flag';
 
 const { ApplicationError, RateLimitError, ValidationError } = errors;
 
-export const FUTURE_FLAG = 'unstableAdminMfa';
+export { FUTURE_FLAG };
 
 const USER_UID = 'admin::user';
 const RECOVERY_CODE_UID = 'admin::mfa-recovery-code';
@@ -404,6 +405,12 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     const stored = (await store.get({ key: FEATURE_STATE_KEY })) as
       { enabled?: unknown } | null | undefined;
     const enabled = isEnabled();
+
+    // With the flag off, write only to record that a feature which was on is now off. An install
+    // that never turned the flag on gets no write at all, as on a version without the feature.
+    if (!isMfaFlagOn(strapi) && stored?.enabled !== true) {
+      return;
+    }
 
     if (enabled && stored?.enabled !== true) {
       await userQuery().updateMany({
@@ -1223,6 +1230,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   /** Called once a login has issued its session: the events it recorded on the way (a recovery
    * code, a device trusted) were caused by that login's family. */
   const claimRequestEvents = async (familyId: string): Promise<void> => {
+    // Reached on every admin login: with the flag off, nothing may touch a two-factor model
+    if (!isMfaFlagOn(strapi)) {
+      return;
+    }
     const request = currentRequest();
     const ids = request ? pendingRequestEvents.get(request) : undefined;
     if (!request || !ids?.length) {
