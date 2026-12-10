@@ -6,11 +6,11 @@
  *
  * Usage (repo root):
  *   yarn test:migrations --initial <4.x semver> [options]
- *   yarn test:migrations --scenario tests/migration/scenarios/v4-to-head.json
+ *   yarn test:migrations --scenario tests-next/migration/scenarios/v4-to-head.json
  *
  * Examples:
  *   yarn test:migrations --initial legacy --database sqlite --skip-build
- *   yarn test:migrations --scenario tests/migration/scenarios/v4-to-head.json
+ *   yarn test:migrations --scenario tests-next/migration/scenarios/v4-to-head.json
  *   yarn test:migrations --initial legacy --initial-node 20
  *
  * When --scenario is omitted, you must pass **--initial** (no default). When --scenario is set,
@@ -95,7 +95,7 @@ const argv = yargs(hideBin(process.argv))
   .option('validators', {
     type: 'string',
     describe:
-      'Comma-separated workspace validators (default: full, or full-ladder if any --via). See tests/migration/framework/validators.ts',
+      'Comma-separated workspace validators (default: full, or full-ladder if any --via). See tests-next/migration/framework/validators.ts',
   })
   .option('database', {
     alias: 'd',
