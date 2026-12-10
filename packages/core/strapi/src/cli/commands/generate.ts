@@ -182,8 +182,8 @@ const HELP_TEXT = [
   'With flags, the generator does not prompt: it uses the flags and the defaults, and fails with',
   'an error that names a missing or invalid flag. In CI, without a terminal or with',
   '--non-interactive, it never prompts, even without flags. It never replaces an existing file.',
-  'Positional answers without flags, for example "strapi generate migration add-x", go to the',
-  'prompts as before.',
+  'In a terminal, positional answers, for example "strapi generate migration add-x", go to the',
+  'prompts as before. Otherwise, one positional answer is used as --name.',
   '',
   'Example:',
   `  ${GENERATORS.find((generator) => generator.name === 'content-type')!.example}`,
@@ -277,31 +277,45 @@ const createGeneratorCommand = (
 
     const hasAnswerFlags = definition.flags.some(({ key }) => options[key] !== undefined);
     const promptMode = resolvePromptMode(options);
+    const [firstArg, secondArg] = cmd.args;
 
-    // Positional arguments are Plop bypass answers, for example `strapi generate migration add-x`.
-    // Before flags existed, they reached Plop in every environment, and scripts in CI rely on
-    // that. Keep it unless the user asked for flag mode with --non-interactive.
-    const hasBypassAnswers = cmd.args.length > 0 && options.nonInteractive !== true;
-
-    if (!hasAnswerFlags && (promptMode.interactive || hasBypassAnswers)) {
-      return runInteractive(argv, [definition.name, ...cmd.args]);
-    }
-
-    if (cmd.args.length > 0) {
+    if (firstArg !== undefined && hasAnswerFlags) {
       fail(
         ctx,
-        `Unexpected argument "${cmd.args[0]}": flags and positional answers cannot be used together. Give the answers as flags, for example --name ${cmd.args[0]}.`,
-        'Without --non-interactive and without answer flags, positional answers go to the prompts.'
+        `Unexpected argument "${firstArg}": flags and positional answers cannot be used together. Give the answers as flags, for example --name ${firstArg}.`
       );
     }
 
-    if (!hasAnswerFlags && !promptMode.interactive && promptMode.reason !== 'flag') {
+    // Positional arguments are Plop bypass answers, for example `strapi generate migration add-x`.
+    // Plop prompts for every answer they leave out, so they go to Plop only when it can prompt.
+    if (!hasAnswerFlags && promptMode.interactive) {
+      return runInteractive(argv, [definition.name, ...cmd.args]);
+    }
+
+    if (promptMode.interactive) {
+      return runWithFlags(ctx, definition, options, { canPrompt: true });
+    }
+
+    // The generator cannot prompt from here. Before flags existed, scripts in CI ran commands such
+    // as `strapi generate migration add-x`, so the first positional answer, which is the name in
+    // every generator, is used as --name. Other answers have no fixed order, so they must be flags.
+    if (secondArg !== undefined) {
+      fail(
+        ctx,
+        `Unexpected argument "${secondArg}": ${NON_INTERACTIVE_REASONS[promptMode.reason]}, so only the name can be given as a positional answer. Give the other answers as flags.`,
+        `Run "strapi generate ${definition.name} --help" to list the flags. Example: ${definition.example}`
+      );
+    }
+
+    const flagOptions = firstArg !== undefined ? { ...options, name: firstArg } : options;
+
+    if (!hasAnswerFlags && promptMode.reason !== 'flag') {
       ctx.logger.info(
         `${NON_INTERACTIVE_REASONS[promptMode.reason]}. Running in --non-interactive mode: the generator uses your flags and the defaults. To show the prompts, use --interactive.`
       );
     }
 
-    return runWithFlags(ctx, definition, options, { canPrompt: promptMode.interactive });
+    return runWithFlags(ctx, definition, flagOptions, { canPrompt: false });
   });
 };
 
