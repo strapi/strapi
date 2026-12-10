@@ -96,7 +96,6 @@ declare const unregisteredChecks: [
       { documentId: string; id: Data.ID } & { [key: string]: any }
     >
   >,
-  Expect<Equal<IsAny<Modules.Documents.AnyDocument[string]>, true>>,
   Expect<Equal<IsAny<Modules.Documents.Params.Data.Input<UID.ContentType>[string]>, true>>,
 ];
 unregisteredChecks satisfies unknown;
@@ -105,8 +104,6 @@ unregisteredChecks satisfies unknown;
 // `AnyDocument` result.
 type TransformData = Core.Strapi['documents']['utils']['transformData'];
 declare const transformDataChecks: [
-  Expect<Equal<IsAny<Parameters<TransformData>[0]>, true>>,
-  Expect<Equal<IsAny<Parameters<TransformData>[1]>, true>>,
   Expect<Equal<Awaited<ReturnType<TransformData>>, Modules.Documents.AnyDocument>>,
 ];
 transformDataChecks satisfies unknown;

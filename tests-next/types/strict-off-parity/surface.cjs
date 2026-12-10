@@ -735,7 +735,9 @@ function surfaceText(surface) {
   return lines.join('\n');
 }
 
-function checkSurfaceParity(baseline) {
+function checkSurfaceParity(baselineFolder) {
+  // Real path: the baseline's own imports resolve through real paths (macOS `/var` is `/private/var`).
+  const baseline = fs.realpathSync(baselineFolder);
   const { probes, preferred } = probesOf(baseline);
   const before = collect(baseline, probes, { baseline, preferred });
   const after = collect(repository, probes, { baseline: undefined, preferred });

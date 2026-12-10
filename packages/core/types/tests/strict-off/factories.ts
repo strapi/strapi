@@ -1,14 +1,14 @@
 import type { Core, UID } from '../../src';
-import type { Equal, Expect } from './helpers';
+import type { DevelopService, Equal, Expect } from './helpers';
 
 // Without strict types, `Core.IsStrict` is `false` and a service factory may return any service, as
 // on develop, for registered, inferred and unregistered UIDs.
 type ServiceFactoryChecks = [
   Expect<Equal<Core.IsStrict, false>>,
   Expect<Equal<Core.ServiceFactoryUID, UID.Service>>,
-  Expect<Equal<ReturnType<Core.ServiceFactory<'plugin::legacy.example'>>, Core.Service>>,
-  Expect<Equal<ReturnType<Core.ServiceFactory<'api::unregistered.example'>>, Core.Service>>,
-  Expect<Equal<ReturnType<Core.ServiceFactory<'api::legacy.inferred'>>, Core.Service>>,
+  Expect<Equal<ReturnType<Core.ServiceFactory<'plugin::legacy.example'>>, DevelopService>>,
+  Expect<Equal<ReturnType<Core.ServiceFactory<'api::unregistered.example'>>, DevelopService>>,
+  Expect<Equal<ReturnType<Core.ServiceFactory<'api::legacy.inferred'>>, DevelopService>>,
 ];
 declare const serviceFactoryChecks: ServiceFactoryChecks;
 serviceFactoryChecks satisfies unknown;

@@ -23,7 +23,6 @@ declare const providerStrapi: Core.Strapi;
 const legacyProvider = providerStrapi.plugin('upload').provider;
 const registeredProvider = providerStrapi.plugin('legacy-provider').provider;
 declare const providerChecks: [
-  Expect<Equal<Core.Plugin['provider'], any>>,
   Expect<Equal<Core.PluginOf<'upload'>['provider'], any>>,
   Expect<Equal<typeof legacyProvider, any>>,
   Expect<Equal<typeof registeredProvider, any>>,

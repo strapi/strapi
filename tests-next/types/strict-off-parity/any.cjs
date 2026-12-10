@@ -16,8 +16,10 @@
 // A pin that compiles to `false` is a narrowed `any`; one that does not compile is a position the
 // head no longer has. Both fail.
 //
-// Usage: node tests-next/types/strict-off-parity/any.cjs [baseline options of base.cjs]
+// Usage: node tests-next/types/strict-off-parity/any.cjs [baseline options of base.cjs] [--list]
+// `--list` prints every position it pins.
 
+const fs = require('node:fs');
 const path = require('node:path');
 
 const { parseOptions, resolveBaseline } = require('./base.cjs');
@@ -180,7 +182,9 @@ function headTypeText(program, statement) {
  * Compiles one pin per baseline `any` position against the head. Returns the positions, and those
  * that failed: `narrowed` (no longer `any`) or `missing` (the head has no such position).
  */
-function checkAnyParity(baseline) {
+function checkAnyParity(baselineFolder) {
+  // Real path: the baseline's own imports resolve through real paths (macOS `/var` is `/private/var`).
+  const baseline = fs.realpathSync(baselineFolder);
   const positions = [...baselinePositions(baseline).keys()];
   const label = (position) => position.replace(/\bB([ST])\./g, '');
   const lines = [
@@ -236,12 +240,14 @@ function checkAnyParity(baseline) {
 
 function main() {
   const started = Date.now();
-  const { directory, description } = resolveBaseline(parseOptions());
+  const values = parseOptions({ list: { type: 'boolean', default: false } });
+  const { directory, description } = resolveBaseline(values);
   const { positions, narrowed, missing, other } = checkAnyParity(directory);
   const seconds = Math.round((Date.now() - started) / 100) / 10;
 
   console.log(`Baseline: ${description}`);
   console.log(`${positions.length} any positions in the baseline's exported types (${seconds}s)`);
+  if (values.list === true) for (const position of positions) console.log(`  ${position}`);
 
   for (const message of other) console.error(`Pins file error: ${message}`);
 
