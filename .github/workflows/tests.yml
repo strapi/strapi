@@ -216,6 +216,11 @@ jobs:
           YARN_ENABLE_GLOBAL_CACHE: 'false'
           YARN_CACHE_FOLDER: ${{ github.workspace }}/.yarn/cache
           YARN_NM_MODE: 'hardlinks-local'
+      # The exported types of the merge base may only gain exports, optional members and
+      # defaulted type parameters with strict types off (reuses the merge base build above)
+      - name: Strict-off surface parity with the merge base
+        if: matrix.node == 22
+        run: yarn test:types:strict-off:surface
       # nx ignores examples (.nxignore), so the affected targets above never run this one
       - name: Strict types example application
         run: yarn test:types:example
