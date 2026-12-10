@@ -6,13 +6,31 @@ jest.mock('ci-info', () => ({ __esModule: true, default: { isCI: false } }));
 const ci = ciInfo as { isCI: boolean };
 
 const setTTY = (stdin: boolean | undefined, stdout: boolean | undefined) => {
-  Object.defineProperty(process.stdin, 'isTTY', { value: stdin, configurable: true });
-  Object.defineProperty(process.stdout, 'isTTY', { value: stdout, configurable: true });
+  // Writable, because other test files in the same Jest worker assign `process.stdin.isTTY`.
+  Object.defineProperty(process.stdin, 'isTTY', {
+    value: stdin,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(process.stdout, 'isTTY', {
+    value: stdout,
+    configurable: true,
+    writable: true,
+  });
+};
+
+// Puts back the property exactly as it was: without a terminal, the stream has no own `isTTY`.
+const restoreProperty = (stream: object, descriptor: PropertyDescriptor | undefined) => {
+  if (descriptor) {
+    Object.defineProperty(stream, 'isTTY', descriptor);
+  } else {
+    delete (stream as { isTTY?: boolean }).isTTY;
+  }
 };
 
 describe('resolvePromptMode', () => {
-  const { isTTY: stdinTTY } = process.stdin;
-  const { isTTY: stdoutTTY } = process.stdout;
+  const stdinDescriptor = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  const stdoutDescriptor = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
 
   beforeEach(() => {
     ci.isCI = false;
@@ -20,7 +38,8 @@ describe('resolvePromptMode', () => {
   });
 
   afterAll(() => {
-    setTTY(stdinTTY, stdoutTTY);
+    restoreProperty(process.stdin, stdinDescriptor);
+    restoreProperty(process.stdout, stdoutDescriptor);
   });
 
   test('prompts in a terminal outside CI', () => {
