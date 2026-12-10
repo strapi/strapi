@@ -52,3 +52,6 @@ export { ReleaseDetailsPage } from './content-releases/release-details-page';
 export { ReleasesPage, type ReleaseSchedule } from './content-releases/releases-page';
 export { SkippedEntriesDrawer } from './content-releases/skipped-entries-drawer';
 export { ReleasesColumn } from './content-releases/releases-column';
+export { ReviewWorkflowsPanel } from './content-manager/review-workflows-panel';
+export { WorkflowPage } from './settings/review-workflows/workflow-page';
+export { WorkflowsPage } from './settings/review-workflows/workflows-page';

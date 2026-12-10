@@ -157,6 +157,31 @@ false satisfies IsEqual<
   Providers.Upload.ActionOptions | undefined
 >;
 
+// An unannotated `replace` options parameter gets the contract's type.
+export const replaceOptions = {
+  init: () => ({
+    upload() {},
+    delete() {},
+    replace(newFile, oldFile, options) {
+      true satisfies IsEqual<typeof options, Providers.Upload.ActionOptions | undefined>;
+    },
+    replaceStream(newFile, oldFile, options) {
+      true satisfies IsEqual<typeof options, Providers.Upload.ActionOptions | undefined>;
+    },
+  }),
+} satisfies Providers.Upload.Factory;
+
+export const primitiveReplaceOptions = {
+  init: () => ({
+    upload() {},
+    delete() {},
+    // @ts-expect-error the third `replace` argument is the options object, not a primitive.
+    replace(newFile: OwnFile, oldFile: OwnFile, acl?: string) {
+      newFile.url = `${oldFile.url}?acl=${acl}`;
+    },
+  }),
+} satisfies Providers.Upload.Factory;
+
 export const missingDelete = {
   // @ts-expect-error a provider must implement `delete`.
   init: () => ({ upload() {} }),

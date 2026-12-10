@@ -11,7 +11,7 @@
  * Permissions does.
  */
 import { createAuthRequest, createRequest } from 'api-tests/request';
-import { createMockResponse, withMockedFetch } from 'api-tests/mock-fetch';
+import { createMockResponse, withMockedFetch } from '../utils/mock-fetch';
 import type { Core } from '@strapi/types';
 
 import {

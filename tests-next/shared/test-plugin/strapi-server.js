@@ -24,6 +24,8 @@
  * - POST /db/query { uid, method, params }    strapi.db.query(uid)[method](params) (lib/data.js)
  * - POST /documents { uid, method, params }   strapi.documents(uid)[method](params)
  * - POST /scripts/run { script, action, args } an action of a server script (lib/scripts.js)
+ * - POST /content-releases/run-scheduled { releaseId }  run now the job the scheduler armed for a
+ *                                  release, as its cron would (lib/scheduled-release.js)
  *
  * The server scripts of the app (`test-scripts/*.js`, see lib/scripts.js) are loaded in
  * `register`, and their own `register` and `bootstrap` run in the plugin's.
@@ -40,6 +42,7 @@ const sqliteSnapshot = require('./lib/sqlite-snapshot');
 const { runSeed } = require('./lib/seed');
 const { runDocuments, runQuery } = require('./lib/data');
 const serverScripts = require('./lib/scripts');
+const { runScheduledRelease } = require('./lib/scheduled-release');
 
 /** Changes on every worker start, so a restart can be told apart from the previous worker. */
 const BOOT_ID = `${process.pid}-${Date.now()}`;
@@ -137,6 +140,7 @@ module.exports = {
         route('POST', '/db/query', 'query'),
         route('POST', '/documents', 'documents'),
         route('POST', '/scripts/run', 'runScript'),
+        route('POST', '/content-releases/run-scheduled', 'runScheduledRelease'),
       ],
     },
   },
@@ -256,6 +260,10 @@ module.exports = {
         await answerData(ctx, () => serverScripts.runScript(strapi, scripts, ctx.request.body), {
           stack: true,
         });
+      },
+
+      async runScheduledRelease(ctx) {
+        await answerData(ctx, () => runScheduledRelease(strapi, ctx.request.body?.releaseId));
       },
 
       clearAiCalls(ctx) {
