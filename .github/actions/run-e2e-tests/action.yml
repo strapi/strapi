@@ -20,5 +20,4 @@ runs:
         DISABLE_LICENSE_PING: ${{ inputs.disableLicensePing }}
         JEST_OPTIONS: ${{ inputs.jestOptions }}
         DOMAINS: ${{ inputs.domains }}
-        STRAPI_FEATURES_UNSTABLE_PREVIEW_SIDE_EDITOR: true
       shell: bash

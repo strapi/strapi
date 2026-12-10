@@ -9,7 +9,7 @@
  */
 
 /** Enterprise-only features: every spec is `describeOnCondition(edition === 'EE')`. */
-const EE_ONLY_DOMAINS = ['content-releases', 'review-workflows'];
+const EE_ONLY_DOMAINS = ['content-releases'];
 
 /**
  * @param {string[]} domains the selected domains
