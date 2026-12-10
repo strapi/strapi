@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 import type { OverrideService } from '@strapi/plugin-documentation/strapi-server';
 
@@ -6,13 +8,13 @@ declare const context: Parameters<Core.ControllerHandler>[0];
 declare const next: Parameters<Core.ControllerHandler>[1];
 
 const override = app.plugin('documentation').service('override');
-override satisfies OverrideService;
+expectTypeOf(override).branded.toEqualTypeOf<OverrideService>();
 // Plugins register their OpenAPI parts as objects or as YAML text.
 const registered = override.registerOverride('openapi: 3.0.0', {
   pluginOrigin: 'users-permissions',
   excludeFromGeneration: ['users-permissions'],
 });
-registered satisfies void;
+expectTypeOf(registered).branded.toEqualTypeOf<void>();
 app
   .service('plugin::documentation.override')
   .registerOverride({ paths: {} }, { excludeFromGeneration: ['homepage'] });
@@ -24,7 +26,7 @@ override.missing();
 
 const documentation = app.plugin('documentation').service('documentation');
 const generated = documentation.generateFullDoc();
-generated satisfies Promise<void>;
+expectTypeOf(generated).branded.toEqualTypeOf<Promise<void>>();
 // @ts-expect-error Registered services have no arbitrary members.
 app.service('plugin::documentation.documentation').missing();
 

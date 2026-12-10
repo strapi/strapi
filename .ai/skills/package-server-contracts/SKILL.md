@@ -76,5 +76,5 @@ node_modules/.bin/oxlint --format json --config packages/utils/oxlint-config/oxl
 yarn build                                # the type gates below read dist/
 yarn test:types:registries
 yarn test:types:contract-any              # NEW / GONE / NO REASON
-yarn test:types:strict-off --build-base   # fails on any strict-off difference; read the providers report too
+yarn test:types:strict-off --build-base   # fails when a strict-off type of the merge base narrows or changes
 ```

@@ -1,5 +1,7 @@
+// @program settings.d.ts package-schemas.d.ts package-schemas-generated.d.ts
 // Strict mode with package and generated schemas: the generated entry wins for the same UID, the
 // package entry fills the UIDs type generation did not write.
+import { expectTypeOf } from 'expect-type';
 import type { Core, Schema, UID } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
@@ -34,7 +36,7 @@ checks satisfies unknown;
 
 if (product !== null) {
   // The attribute the application added at runtime.
-  product.credit satisfies string | null;
+  expectTypeOf(product.credit).branded.toEqualTypeOf<string | null>();
 }
 // @ts-expect-error The UID union is closed once type generation ran.
 void app.documents('api::article.article');

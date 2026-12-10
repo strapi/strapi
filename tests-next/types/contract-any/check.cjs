@@ -86,7 +86,7 @@ const SCOPES = {
   ],
   unknown: [],
 };
-/** The options of `tests-next/types/registries/consumer.test.cjs`, Bundler resolution. */
+/** The options of the consumer programs (`tests-next/types/registries/harness.cjs`), Bundler resolution. */
 const OPTIONS = {
   noEmit: true,
   strict: true,

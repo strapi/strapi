@@ -1,12 +1,9 @@
+// @program settings.d.ts
 // A core service whose UID has a registered contract: the methods of the config take their
 // parameter types from the contract, as `Core.ServiceImplementation` does for package services. A
 // method that the contract does not declare keeps the types of the config.
+import { expectTypeOf } from 'expect-type';
 import { factories, type Core, type Schema, type Struct } from '@strapi/strapi';
-
-// Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)
-// would otherwise make the comparison true for any other operand.
-type Equal<T, U> =
-  (<V>() => V extends [T] ? 1 : 2) extends <V>() => V extends [U] ? 1 : 2 ? true : false;
 
 interface WidgetSchema extends Struct.CollectionTypeSchema {
   collectionName: 'widgets';
@@ -41,21 +38,21 @@ declare global {
 
 export const widgetService = factories.createCoreService('api::widget.widget', ({ strapi }) => ({
   async total({ boxId, factor }) {
-    true satisfies Equal<typeof boxId, string>;
-    true satisfies Equal<typeof factor, number>;
+    expectTypeOf<typeof boxId>().branded.toEqualTypeOf<string>();
+    expectTypeOf<typeof factor>().branded.toEqualTypeOf<number>();
     // @ts-expect-error `factor` is a number: the contract types the parameters of the method.
     factor.thisMethodDoesNotExist(boxId);
     const widgets = await strapi.documents('api::widget.widget').findMany();
     return widgets.length * factor;
   },
   label(prefix) {
-    true satisfies Equal<typeof prefix, string | undefined>;
+    expectTypeOf<typeof prefix>().branded.toEqualTypeOf<string | undefined>();
     return `${prefix ?? ''}${this.total.name}`;
   },
   // A method whose returned value reads `this`: the contract members of `this` keep their types.
   async doubled() {
     const total = await this.total({ boxId: 'a', factor: 2 });
-    true satisfies Equal<typeof total, number>;
+    expectTypeOf<typeof total>().branded.toEqualTypeOf<number>();
     return total * 2;
   },
   // Not in the contract: the config types it.

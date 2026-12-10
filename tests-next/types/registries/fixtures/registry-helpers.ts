@@ -1,3 +1,4 @@
+// @program settings.d.ts
 import type {} from '@strapi/admin/strapi-server';
 import type {} from '@strapi/content-manager/strapi-server';
 import type { Core } from '@strapi/strapi';

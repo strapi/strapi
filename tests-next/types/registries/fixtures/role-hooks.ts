@@ -1,3 +1,5 @@
+// @program strapi-strict.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
@@ -22,10 +24,12 @@ typed satisfies unknown;
 // A handler reads the permissions it receives.
 hooks.willResetSuperAdminPermissions.register(async (permissions) =>
   permissions.map((permission) => {
-    permission.action satisfies string;
-    permission.subject satisfies string | null | undefined;
-    permission.conditions satisfies string[];
-    permission.properties.locales satisfies string[] | null | undefined;
+    expectTypeOf(permission.action).branded.toEqualTypeOf<string>();
+    expectTypeOf(permission.subject).branded.toEqualTypeOf<string | null | undefined>();
+    expectTypeOf(permission.conditions).branded.toEqualTypeOf<string[]>();
+    expectTypeOf(permission.properties.locales).branded.toEqualTypeOf<
+      string[] | null | undefined
+    >();
 
     return { ...permission, properties: { ...permission.properties, locales: ['en'] } };
   })

@@ -1,3 +1,4 @@
+// @program strapi-strict.d.ts
 // A router typed `Core.RouterInput`, with strict types: its policy and middleware references are
 // checked against the registries, as under `Core.RouterInputFor`. A middleware takes the
 // `{ name, config }` form the runtime accepts. Relative policy names are accepted in any API or

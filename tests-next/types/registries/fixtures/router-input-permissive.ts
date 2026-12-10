@@ -1,3 +1,4 @@
+// @program
 // A router typed `Core.RouterInput`, without strict types: develop's route config, unchanged. Any
 // policy name is accepted, and a middleware is a name or an inline handler only.
 import type { Core } from '@strapi/strapi';

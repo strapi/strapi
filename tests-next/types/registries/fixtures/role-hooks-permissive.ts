@@ -1,3 +1,4 @@
+// @program
 import type {} from '@strapi/strapi';
 import type {} from '@strapi/admin/strapi-server';
 

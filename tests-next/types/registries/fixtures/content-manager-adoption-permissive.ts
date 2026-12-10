@@ -1,3 +1,5 @@
+// @program
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 import type { Controllers } from '@strapi/content-manager/strapi-server';
 
@@ -12,18 +14,20 @@ app.service('plugin::content-manager.populate-builder').custom();
 app.service('plugin::content-manager.history').findVersionsPage({ query: {} });
 app.plugin('content-manager').service('preview').getPreviewUrl('anything', {});
 app.service('plugin::content-manager.permission').canConfigureContentType({ userAbility: {} });
-app
-  .plugin('content-manager')
-  .service('permission-checker')
-  .create({})
-  .sanitizeOutput(1) satisfies Promise<string>;
+// Without strict types, the result is any, as on develop.
+expectTypeOf(
+  app.plugin('content-manager').service('permission-checker').create({}).sanitizeOutput(1)
+).toBeAny();
 app.plugin('content-manager').service('content-types').findContentTypesByKind({ kind: 'nope' });
-app.plugin('content-manager').controller('collection-types').custom satisfies
-  Core.ControllerHandler | undefined;
-app.controller('plugin::content-manager.homepage').custom satisfies
-  Core.ControllerHandler | undefined;
-app.controller('plugin::content-manager.history-version').custom satisfies
-  Core.ControllerHandler | undefined;
+expectTypeOf(
+  app.plugin('content-manager').controller('collection-types').custom
+).branded.toEqualTypeOf<Core.ControllerHandler | undefined>();
+expectTypeOf(app.controller('plugin::content-manager.homepage').custom).branded.toEqualTypeOf<
+  Core.ControllerHandler | undefined
+>();
+expectTypeOf(
+  app.controller('plugin::content-manager.history-version').custom
+).branded.toEqualTypeOf<Core.ControllerHandler | undefined>();
 
 ({
   type: 'admin',

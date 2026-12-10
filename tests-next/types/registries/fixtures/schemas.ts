@@ -1,3 +1,4 @@
+// @program settings.d.ts
 // Strict mode with generated schemas. Its own program: the entries narrow every schema lookup.
 import type { Schema, Struct, UID } from '@strapi/strapi';
 

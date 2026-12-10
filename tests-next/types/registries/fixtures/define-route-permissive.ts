@@ -1,13 +1,10 @@
+// @program
 // A user-land `defineRoute` with a plain `Core.RouteConfig` fits `Core.RouterInput` without strict
 // types too (CMS-2543). Its own program. The strict variants are in `define-route.ts`.
+import { expectTypeOf } from 'expect-type';
 import type { Context } from 'koa';
 import type { Core } from '@strapi/strapi';
 import type { z as Z } from 'zod/v4';
-
-// Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)
-// would otherwise make the comparison true for any other operand.
-type Equal<T, U> =
-  (<V>() => V extends [T] ? 1 : 2) extends <V>() => V extends [U] ? 1 : 2 ? true : false;
 
 declare const z: typeof Z;
 
@@ -41,8 +38,8 @@ const plainPayRoute = definePlainRoute({
   },
   config: { policies: ['global::is-owner'] },
   async handler(ctx) {
-    true satisfies Equal<typeof ctx.input.params.id, number>;
-    true satisfies Equal<typeof ctx.input.body.amount, number>;
+    expectTypeOf<typeof ctx.input.params.id>().branded.toEqualTypeOf<number>();
+    expectTypeOf<typeof ctx.input.body.amount>().branded.toEqualTypeOf<number>();
     // @ts-expect-error The parsed body has only the keys its schema declares.
     ctx.input.body.nope satisfies unknown;
     ctx.body = { id: ctx.input.params.id, amount: ctx.input.body.amount };

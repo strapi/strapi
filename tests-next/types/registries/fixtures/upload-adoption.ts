@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core } from '@strapi/strapi';
 import type {
   AIMetadataJobRow,
@@ -18,54 +20,58 @@ declare const context: Parameters<Core.ControllerHandler>[0];
 declare const next: Parameters<Core.ControllerHandler>[1];
 
 const metrics = app.plugin('upload').service('metrics');
-metrics satisfies MetricsService;
+expectTypeOf(metrics).branded.toEqualTypeOf<MetricsService>();
 const tracked = metrics.trackUsage('didUploadImage', { eventProperties: { totalAssetNumber: 1 } });
-tracked satisfies Promise<boolean>;
+expectTypeOf(tracked).branded.toEqualTypeOf<Promise<boolean>>();
 // @ts-expect-error Event properties are an object.
 app.service('plugin::upload.metrics').trackUsage('didUploadImage', 'properties');
 // @ts-expect-error Registered services have no arbitrary members.
 metrics.missing();
 
 const fileName = app.service('plugin::upload.image-manipulation').generateFileName('cover.png');
-fileName satisfies string;
+expectTypeOf(fileName).branded.toEqualTypeOf<string>();
 const schedule = app.plugin('upload').service('weeklyMetrics').ensureWeeklyStoredCronSchedule();
-schedule satisfies Promise<string>;
+expectTypeOf(schedule).branded.toEqualTypeOf<Promise<string>>();
 // @ts-expect-error Registered services have no arbitrary members.
 app.plugin('upload').service('provider').missing();
 
 const jobs = app.plugin('upload').service('aiMetadataJobs');
-jobs satisfies AIMetadataJobsService;
+expectTypeOf(jobs).branded.toEqualTypeOf<AIMetadataJobsService>();
 const latestJob = jobs.getLatestActiveJob();
-latestJob satisfies Promise<AIMetadataJobRow | null>;
+expectTypeOf(latestJob).branded.toEqualTypeOf<Promise<AIMetadataJobRow | null>>();
 // @ts-expect-error A job is looked up by its numeric ID.
 app.service('plugin::upload.aiMetadataJobs').getJob('1');
 const hasProvider = app.plugin('upload').service('aiMetadataProvider').hasProvider();
-hasProvider satisfies boolean;
+expectTypeOf(hasProvider).branded.toEqualTypeOf<boolean>();
 // @ts-expect-error Registered services have no arbitrary members.
 app.service('plugin::upload.aiMetadata').missing();
 
 const folders = app.plugin('upload').service('folder');
-folders satisfies FolderService;
+expectTypeOf(folders).branded.toEqualTypeOf<FolderService>();
 const structure = folders.getStructure();
-structure satisfies Promise<FolderStructureNode[]>;
+expectTypeOf(structure).branded.toEqualTypeOf<Promise<FolderStructureNode[]>>();
 // @ts-expect-error The structure holds folders, not IDs.
 app.service('plugin::upload.folder').getStructure() satisfies Promise<number[]>;
 const apiFolder = app.plugin('upload').service('api-upload-folder').getAPIUploadFolder();
-apiFolder satisfies Promise<Folder>;
+expectTypeOf(apiFolder).branded.toEqualTypeOf<Promise<Folder>>();
 const folderPath = app.service('plugin::upload.file').getFolderPath(1);
-folderPath satisfies Promise<string>;
+expectTypeOf(folderPath).branded.toEqualTypeOf<Promise<string>>();
 
 const uploadService = app.plugin('upload').service('upload');
-uploadService satisfies UploadService;
+expectTypeOf(uploadService).branded.toEqualTypeOf<UploadService>();
 const settings = uploadService.getSettings();
-settings satisfies Promise<{
-  sizeOptimization: boolean;
-  responsiveDimensions: boolean;
-  autoOrientation?: boolean | undefined;
-  aiMetadata?: boolean | undefined;
-} | null>;
+expectTypeOf(settings).branded.toEqualTypeOf<
+  Promise<{
+    sizeOptimization: boolean;
+    responsiveDimensions: boolean;
+    autoOrientation?: boolean | undefined;
+    aiMetadata?: boolean | undefined;
+  } | null>
+>();
 const configuration = app.service('plugin::upload.upload').getConfiguration();
-configuration satisfies Promise<{ pageSize: number; sort?: string | undefined } | null>;
+expectTypeOf(configuration).branded.toEqualTypeOf<
+  Promise<{ pageSize: number; sort?: string | undefined } | null>
+>();
 // @ts-expect-error The sort is a string.
 app.service('plugin::upload.upload').setConfiguration({ pageSize: 10, sort: 1 });
 const filesQuery = {
@@ -78,20 +84,22 @@ app.plugin('upload').service('upload').findOne(1, ['folder']);
 // @ts-expect-error `findPage` pages from flat `page` and `pageSize`.
 app.service('plugin::upload.upload').findPage({ pagination: { page: 1 } });
 const foundFile = uploadService.findOne(1);
-foundFile satisfies Promise<File | null>;
+expectTypeOf(foundFile).branded.toEqualTypeOf<Promise<File | null>>();
 // @ts-expect-error No file may have this ID.
 app.plugin('upload').service('upload').findOne(1) satisfies Promise<File>;
 const files = app.service('plugin::upload.upload').findMany();
-files satisfies Promise<File[]>;
+expectTypeOf(files).branded.toEqualTypeOf<Promise<File[]>>();
 const filesPage = uploadService.findAndCountPage(filesQuery);
-filesPage satisfies Promise<{ results: File[] }>;
+// Loose on purpose: the fixture checks the members it reads from the counted page.
+expectTypeOf(filesPage).not.toBeAny();
+expectTypeOf(filesPage).toExtend<Promise<{ results: File[] }>>();
 declare const fileRow: File;
 const removed = uploadService.remove(fileRow);
-removed satisfies Promise<File | null>;
+expectTypeOf(removed).branded.toEqualTypeOf<Promise<File | null>>();
 const deletedFiles = app.service('plugin::upload.file').deleteByIds([1]);
-deletedFiles satisfies Promise<File[]>;
+expectTypeOf(deletedFiles).branded.toEqualTypeOf<Promise<File[]>>();
 const provider = app.plugin('upload').service('provider');
-provider satisfies ProviderService;
+expectTypeOf(provider).branded.toEqualTypeOf<ProviderService>();
 declare const fileFormat: FileFormat;
 declare const newFile: Parameters<ProviderService['replace']>[0];
 provider.replace(newFile, fileFormat);

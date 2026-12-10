@@ -1,3 +1,5 @@
+// @program settings.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Core, Struct } from '@strapi/strapi';
 import type {
   ApiHandlerService,
@@ -18,35 +20,37 @@ declare const context: Parameters<Core.ControllerHandler>[0];
 declare const next: Parameters<Core.ControllerHandler>[1];
 
 const apiHandler = app.plugin('content-type-builder').service('api-handler');
-apiHandler satisfies ApiHandlerService;
-apiHandler.finalize('api::article.article') satisfies Promise<void>;
+expectTypeOf(apiHandler).branded.toEqualTypeOf<ApiHandlerService>();
+expectTypeOf(apiHandler.finalize('api::article.article')).branded.toEqualTypeOf<Promise<void>>();
 // @ts-expect-error API folders are backed up by content type uid.
 apiHandler.backup(1);
 
 const builder = app.service('plugin::content-type-builder.builder');
-builder satisfies BuilderService;
-builder.getReservedNames().models satisfies string[];
+expectTypeOf(builder).branded.toEqualTypeOf<BuilderService>();
+expectTypeOf(builder.getReservedNames().models).branded.toEqualTypeOf<string[]>();
 // @ts-expect-error Registered services have no arbitrary members.
 builder.missing();
 
 const categories = app.plugin('content-type-builder').service('component-categories');
-categories satisfies ComponentCategoriesService;
+expectTypeOf(categories).branded.toEqualTypeOf<ComponentCategoriesService>();
 const renamed = categories.editCategory('shared', { name: 'common' });
-renamed satisfies Promise<string | undefined>;
+expectTypeOf(renamed).branded.toEqualTypeOf<Promise<string | undefined>>();
 // @ts-expect-error An unchanged name resolves to `undefined`.
 renamed satisfies Promise<string>;
 
 const contentStructure = app.service('plugin::content-type-builder.content-structure');
-contentStructure satisfies ContentStructureService;
-contentStructure.commitFromUpdate({
-  incomingStructure: undefined,
-  deletedUids: new Set(['api::article.article']),
-}) satisfies Promise<boolean>;
+expectTypeOf(contentStructure).branded.toEqualTypeOf<ContentStructureService>();
+expectTypeOf(
+  contentStructure.commitFromUpdate({
+    incomingStructure: undefined,
+    deletedUids: new Set(['api::article.article']),
+  })
+).branded.toEqualTypeOf<Promise<boolean>>();
 // @ts-expect-error Deleted uids are a set.
 contentStructure.commitFromUpdate({ deletedUids: ['api::article.article'] });
 
 const contentTypes = app.plugin('content-type-builder').service('content-types');
-contentTypes satisfies ContentTypesService;
+expectTypeOf(contentTypes).branded.toEqualTypeOf<ContentTypesService>();
 const created = contentTypes.createContentType({
   contentType: {
     displayName: 'Article',
@@ -55,33 +59,44 @@ const created = contentTypes.createContentType({
     attributes: { title: { type: 'string' } },
   },
 });
-created satisfies Promise<ContentTypeHandler>;
+expectTypeOf(created).branded.toEqualTypeOf<Promise<ContentTypeHandler>>();
 created.then((handler) => {
   // @ts-expect-error Mutation results have no handler methods.
   handler.rollback();
 });
-app
-  .service('plugin::content-type-builder.content-types')
-  .formatContentType(app.contentType('api::article.article')).schema.visible satisfies boolean;
+expectTypeOf(
+  app
+    .service('plugin::content-type-builder.content-types')
+    .formatContentType(app.contentType('api::article.article')).schema.visible
+).branded.toEqualTypeOf<boolean>();
 contentTypes.createContentType({
   // @ts-expect-error A content type payload sends its attributes.
   contentType: { displayName: 'Tag', singularName: 'tag', pluralName: 'tags' },
 });
 
 const components = app.plugin('content-type-builder').service('components');
-components satisfies ComponentsService;
-components.createComponent({
-  component: { category: 'shared', displayName: 'Seo', attributes: { title: { type: 'string' } } },
-}) satisfies Promise<ComponentHandler>;
+expectTypeOf(components).branded.toEqualTypeOf<ComponentsService>();
+expectTypeOf(
+  components.createComponent({
+    component: {
+      category: 'shared',
+      displayName: 'Seo',
+      attributes: { title: { type: 'string' } },
+    },
+  })
+).branded.toEqualTypeOf<Promise<ComponentHandler>>();
 declare const seo: Struct.ComponentSchema;
-app.service('plugin::content-type-builder.components').formatComponent(seo).schema
-  .description satisfies string;
+expectTypeOf(
+  app.service('plugin::content-type-builder.components').formatComponent(seo).schema.description
+).branded.toEqualTypeOf<string>();
 // @ts-expect-error An update sends the builder payload, with the `info` fields at the top level.
 components.editComponent('shared.seo', { component: seo });
 
 const schema = app.service('plugin::content-type-builder.schema');
-schema satisfies SchemaService;
-schema.renameAttribute('api::article.article', 'title', 'heading') satisfies Promise<void>;
+expectTypeOf(schema).branded.toEqualTypeOf<SchemaService>();
+expectTypeOf(
+  schema.renameAttribute('api::article.article', 'title', 'heading')
+).branded.toEqualTypeOf<Promise<void>>();
 
 // `updateSchema` takes a schema update as the controller's validation returns it, with `options` and
 // `pluginOptions` defaulted to `{}`. A plugin that calls the service directly can send neither: the
@@ -97,10 +112,12 @@ type PluginContentType = {
   attributes: [];
 };
 declare const tagCreate: PluginContentType;
-schema.updateSchema({
-  components: [],
-  contentTypes: [{ ...tagCreate, options: {}, pluginOptions: {} }],
-}) satisfies Promise<void>;
+expectTypeOf(
+  schema.updateSchema({
+    components: [],
+    contentTypes: [{ ...tagCreate, options: {}, pluginOptions: {} }],
+  })
+).branded.toEqualTypeOf<Promise<void>>();
 // @ts-expect-error The contract takes the validated payload, with the defaults filled in.
 schema.updateSchema({ components: [], contentTypes: [tagCreate] });
 type PluginSchemaService = {
@@ -123,14 +140,16 @@ app.eventHub.on('component.delete', ({ component }) => {
     return;
   }
 
-  component.category satisfies string | undefined;
+  expectTypeOf(component.category).branded.toEqualTypeOf<string | undefined>();
   // @ts-expect-error Event payloads have no handler methods.
   component.rollback();
 });
 
 app.plugin('content-type-builder').controller('content-types').getContentType(context, next);
 app.controller('plugin::content-type-builder.components').updateComponent(context, next);
-app.plugin('content-type-builder').controller('schema') satisfies SchemaController;
+expectTypeOf(
+  app.plugin('content-type-builder').controller('schema')
+).branded.toEqualTypeOf<SchemaController>();
 // @ts-expect-error Registry controller actions do not accept misspelled names.
 app.controller('plugin::content-type-builder.builder').getReservedName(context, next);
 

@@ -1,3 +1,5 @@
+// @program strapi-strict.d.ts
+import { expectTypeOf } from 'expect-type';
 import type { Context } from 'koa';
 import type { Core } from '@strapi/strapi';
 import type { RateLimitOptions } from '@strapi/email/strapi-server';
@@ -178,7 +180,7 @@ const appMiddlewares: Core.Config.Middlewares = [
     config: {
       // A function origin receives the Koa context.
       origin(ctx) {
-        true satisfies Equal<[typeof ctx], [Context]>;
+        expectTypeOf<[typeof ctx]>().branded.toEqualTypeOf<[Context]>();
         return ctx.request.header.origin ?? '*';
       },
     },

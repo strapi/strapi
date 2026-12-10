@@ -1,3 +1,4 @@
+import { expectTypeOf } from 'expect-type';
 import { factories, type Core } from '@strapi/strapi';
 
 declare const app: Core.Strapi;
@@ -7,12 +8,18 @@ app.plugin('i18n').service('locales').anything();
 app.service('plugin::i18n.locales').anything();
 app.plugin('sentry').service('sentry').anything();
 strapi.plugin('sentry').service('sentry').anything();
-app.plugin('i18n').controller('locales').anything satisfies Core.ControllerHandler | undefined;
-app.controller('plugin::i18n.settings').anything satisfies Core.ControllerHandler | undefined;
+expectTypeOf(app.plugin('i18n').controller('locales').anything).branded.toEqualTypeOf<
+  Core.ControllerHandler | undefined
+>();
+expectTypeOf(app.controller('plugin::i18n.settings').anything).branded.toEqualTypeOf<
+  Core.ControllerHandler | undefined
+>();
 // Unregistered literal names keep the permissive signature without the switch.
 app.service('plugin::i18n.unregistered').anything();
 app.plugin('unregistered').service('greeting').anything();
-app.plugin('i18n').controller('unregistered').anything satisfies Core.ControllerHandler | undefined;
+expectTypeOf(app.plugin('i18n').controller('unregistered').anything).branded.toEqualTypeOf<
+  Core.ControllerHandler | undefined
+>();
 
 // Dynamic names keep the permissive signature without the switch.
 declare const dynamicName: string;
@@ -27,8 +34,8 @@ const dsn = app.plugin('sentry').config('dsn');
 dsn satisfies string | null;
 const contextualConfig: number = app.config.get('plugin::sentry.dsn');
 const contextualPluginConfig: number = app.plugin('sentry').config('dsn');
-contextualConfig satisfies number;
-contextualPluginConfig satisfies number;
+expectTypeOf(contextualConfig).branded.toEqualTypeOf<number>();
+expectTypeOf(contextualPluginConfig).branded.toEqualTypeOf<number>();
 app.config.get('plugin::sentry.sendMetadata', 'yes');
 app.plugin('sentry').config('sendMetadata', 'yes');
 // Defaults infer widening literals, as before registries, even for loaded provider contracts.
@@ -54,12 +61,14 @@ app.service<{ greet(): string }>('plugin::i18n.unregistered');
 app.services['plugin::i18n.locales']?.anything();
 app.plugin('i18n').services.locales?.anything();
 app.plugins.i18n?.services.locales?.anything();
-app.controllers['plugin::i18n.locales']?.anything satisfies Core.ControllerHandler | undefined;
+expectTypeOf(app.controllers['plugin::i18n.locales']?.anything).branded.toEqualTypeOf<
+  Core.ControllerHandler | undefined
+>();
 // @ts-expect-error Registered keys are not narrowed without the switch.
 app.services['plugin::i18n.locales'].anything();
 const pluralServices: Record<string, Core.Service> = app.services;
 const legacyPluralServices: typeof app.services = pluralServices;
-legacyPluralServices satisfies Record<string, Core.Service>;
+expectTypeOf(legacyPluralServices).branded.toEqualTypeOf<Record<string, Core.Service>>();
 
 // Policy and API module lookups keep their previous types without the switch.
 // Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)
@@ -83,7 +92,7 @@ declare const lookupChecks: [
 ];
 lookupChecks satisfies unknown;
 const contextualApiService: { greet(): string } = app.api('article').service('article');
-contextualApiService.greet() satisfies string;
+expectTypeOf(contextualApiService.greet()).branded.toEqualTypeOf<string>();
 
 // A core service without config, as `strapi generate` writes it, keeps develop's type without the
 // switch: the factory's default override (`Core.CoreAPI.Service.Extendable`) and the core service.

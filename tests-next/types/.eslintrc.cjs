@@ -13,13 +13,7 @@ const config = {
     'node/no-unsupported-features/es-builtins': 'off',
     'node/no-unsupported-features/es-syntax': 'off',
   },
-  ignorePatterns: [
-    'node_modules/',
-    '.eslintrc.cjs',
-    'lint-staged.config.mjs',
-    // The fixture application: copied to a temporary folder and type checked by run.cjs.
-    'strict-off-parity/app/',
-  ],
+  ignorePatterns: ['node_modules/', '.eslintrc.cjs', 'lint-staged.config.mjs'],
   overrides: [
     {
       // The runners are CommonJS scripts run by Node.js.
@@ -28,7 +22,7 @@ const config = {
     },
     {
       // TypeScript flags (`ts.TypeFlags`, `ts.TypeFormatFlags`…) are bit masks.
-      files: ['strict-off-parity/run.cjs'],
+      files: ['strict-off-parity/*.cjs'],
       rules: { 'no-bitwise': 'off' },
     },
   ],

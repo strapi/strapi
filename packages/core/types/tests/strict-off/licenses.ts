@@ -1,15 +1,15 @@
 import type { Core } from '../../src';
-import type { Equal, Expect } from './helpers';
+import type { DevelopController, DevelopService, Equal, Expect } from './helpers';
 
 // License gates are strict-only: without strict types, gated lookups keep develop's types, even in a
 // declared license scope.
 type LicenseChecks = [
   Expect<Equal<Core.LicenseScope, 'declared'>>,
-  Expect<Equal<Core.ServiceFor<'plugin::legacy.licensed'>, Core.Service>>,
-  Expect<Equal<Core.ServiceFor<'plugin::legacy.unlicensed'>, Core.Service>>,
-  Expect<Equal<Core.ControllerFor<'plugin::legacy.licensed'>, Core.Controller>>,
-  Expect<Equal<Core.Strapi['services']['plugin::legacy.licensed'], Core.Service>>,
-  Expect<Equal<Core.Strapi['controllers']['plugin::legacy.licensed'], Core.Controller>>,
+  Expect<Equal<Core.ServiceFor<'plugin::legacy.licensed'>, DevelopService>>,
+  Expect<Equal<Core.ServiceFor<'plugin::legacy.unlicensed'>, DevelopService>>,
+  Expect<Equal<Core.ControllerFor<'plugin::legacy.licensed'>, DevelopController>>,
+  Expect<Equal<Core.Strapi['services']['plugin::legacy.licensed'], DevelopService>>,
+  Expect<Equal<Core.Strapi['controllers']['plugin::legacy.licensed'], DevelopController>>,
 ];
 declare const licenseChecks: LicenseChecks;
 licenseChecks satisfies unknown;
