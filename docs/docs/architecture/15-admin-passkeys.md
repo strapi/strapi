@@ -6,7 +6,8 @@ review_notes:
   - Corrected on 2026-10-16 after a code review (refusal messages, public-suffix check, counter, removal route). The rest of the page has not been re-verified claim by claim.
   - 2026-12-10, data model and pending ceremony updated for the factor table and the user state; checked against the code.
   - 2026-12-10, separate factors (non-destructive setting, user handle, authenticator details, registration beside any factor, last-factor removal) checked against the code. The e2e paths still name the old runner.
-  - 2026-12-10, registration, removal and the settings exemption rewritten for the step-up token, and the passkey step-up ceremony added. Checked against the server code. The admin panel still collects the inline credentials until its step-up client lands.
+  - 2026-12-10, registration, removal and the settings exemption rewritten for the step-up token, and the passkey step-up ceremony added. Checked against the server code.
+  - 2026-12-10, the admin panel's registration and removal dialogs updated for the step-up client. Checked against the code.
 ---
 
 A passkey is a WebAuthn credential registered as a second factor. The private key never leaves the
@@ -356,6 +357,9 @@ use `role="gridcell"`, not `cell`.
 - Model: `packages/core/admin/server/src/mfa/models/mfa-factor.ts`
 - Contracts: `packages/core/admin/shared/contracts/mfa.ts`
 - Admin panel: `admin/src/utils/webauthn.ts` (browser-support detection and the ceremony wrappers),
-  `pages/Profile/{Passkeys,AddPasskeyDialog}.tsx`,
+  `pages/Profile/{Passkeys,AddPasskeyDialog,RemovePasskeyDialog}.tsx` (`AddPasskeyDialog` steps up for
+  `mfa.passkeys.add`, sends the token to the options and register routes, and retries a cancelled
+  browser prompt with the same token for up to a minute; `RemovePasskeyDialog` is a `StepUpDialog`
+  for `mfa.passkeys.remove`), the step-up client in `components/StepUp/`,
   `pages/Auth/components/MfaChallenge.tsx`,
   `pages/Settings/pages/Security/components/PasskeysCard.tsx`

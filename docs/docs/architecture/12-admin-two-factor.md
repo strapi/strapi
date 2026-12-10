@@ -9,7 +9,8 @@ review_notes:
   - 2026-12-10, separate factors (enrolled and usable, removing the authenticator app, the challenge `factors`, `/mfa/me` `factors`, recovery codes and the last factor) checked against the code.
   - 2026-12-10, data transfer paragraph added for the restore exclusions and the security settings in the configuration stage. Checked against the code.
   - 2026-12-10, throttling rewritten for the attempt counter column on `admin::mfa-user-state` (fixed window, refunds bound to their window, no row for a success or a setup typo). Checked against the code.
-  - 2026-12-10, step-up re-authentication section added and the enrolment, disabling, removal, recovery-code, status and data model sections updated for the step-up token that replaced the inline password and code. Checked against the code. The admin panel still sends the inline credentials until its step-up client lands.
+  - 2026-12-10, step-up re-authentication section added and the enrolment, disabling, removal, recovery-code, status and data model sections updated for the step-up token that replaced the inline password and code. Checked against the code.
+  - 2026-12-10, the admin panel's step-up client (`useStepUp`, `StepUpFields`, `StepUpDialog`) described under step-up re-authentication. Checked against the code.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -221,6 +222,28 @@ acting on the session alone. With the feature off neither route asks for a step-
 
 **CORS.** `X-Strapi-Reauth` is in the default allowed headers of `strapi::cors`. A deployment that
 serves the admin from another origin and sets its own `headers` list must add it.
+
+**In the admin panel.** `admin/src/components/StepUp/useStepUp.ts` is the client side. A component
+calls `useStepUp(action, { subjectId })` and renders `StepUpFields` inside its own dialog, so one
+dialog both says what the action does and proves it is the user. `StepUpDialog` wraps both for a
+plain confirmation. The fields offer only what `/mfa/me` reports in `reauthMethods`:
+
+- one code field for an authenticator code or a recovery code (six digits are sent as `totp`,
+  anything else as `recovery`), with "Use a passkey instead" when a passkey is offered;
+- the passkey ceremony (`/mfa/reauth/options`, the browser prompt, then `/mfa/reauth`), offered
+  only when the browser can run it, and first when the server lists it first;
+- the password, for an account with no factor;
+- nothing to type for a recent login, and "Sign in again" (a logout) once it is older than five
+  minutes, or after a 403 `MFA_REAUTH_STALE_LOGIN`.
+
+On submit, `requestToken()` returns a fresh token, which the caller sends at once through the
+service mutation's `reauthToken` argument (it becomes the header) and then drops. The hook resets
+the `/mfa/reauth` request as soon as it reads the token, so the token never stays in the store. A
+refused request (for example 403 `MFA_REAUTH_INVALID`) shows in the step-up's error slot and the
+next submit obtains a new token. `AddPasskeyDialog` is the one caller that keeps a token: after a
+cancelled or failed browser prompt it retries with the same unspent token for up to a minute,
+since the options route only checks it. With the feature off no component renders the step-up, and
+an email or password change sends the current password alone.
 
 ## Enrolment
 
@@ -718,6 +741,7 @@ Server:
 Admin panel:
 
 - Data layer: `packages/core/admin/admin/src/services/mfa.ts`
+- Step-up: `packages/core/admin/admin/src/components/StepUp/{useStepUp.ts,StepUpFields.tsx,StepUpDialog.tsx}`
 - Profile: `packages/core/admin/admin/src/pages/Profile/TwoFactorSection.tsx`
 - Login: `packages/core/admin/admin/src/pages/Auth/components/MfaChallenge.tsx`
 - Notices: `packages/core/admin/admin/src/features/MfaNotices.tsx`

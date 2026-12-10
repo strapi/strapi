@@ -6,7 +6,8 @@ review_notes:
   - Corrected on 2026-10-16 after a code review (lock mail, refresh status, line anchors, users list, the save path). The rest of the page has not been re-verified claim by claim.
   - 2026-12-10, storage updated for the internal models (role requirements, user state, `summariseUsers`). The rest of the page was not re-checked in that pass.
   - 2026-12-10, a usable factor (not any stored one) now satisfies enforcement; the impact counts, the last-factor refusal and the users pages updated and checked against the code.
-  - 2026-12-10, administrator actions and downgrades rewritten for the step-up token (no inline credentials, no password-less exemptions, recent login for SSO-only admins). Checked against the server code. The admin panel paragraphs still describe the inline-credential dialogs until the step-up client lands.
+  - 2026-12-10, administrator actions and downgrades rewritten for the step-up token (no inline credentials, no password-less exemptions, recent login for SSO-only admins). Checked against the server code.
+  - 2026-12-10, the admin panel paragraphs updated for the step-up client (`ConfirmDowngradeDialog` on `StepUpDialog`, no client exemption). Checked against the code.
 ---
 
 Enrolment on its own is opt-in. Enforcement is the policy that makes it mandatory, runs a grace
@@ -154,8 +155,8 @@ the target is found and before anything is spent:
   is 400 `MFA_REAUTH_REQUIRED`; a token for another action or user is 403 `MFA_REAUTH_INVALID`.
 
 The routes take no body. The rate limiter sits on `/mfa/reauth`, which checks the secrets. In the
-panel, `TwoFactorPanel` collects the acting administrator's credentials through
-`ConfirmDowngradeDialog`. The CLI commands need none of this: whoever runs them already has the
+panel, `TwoFactorPanel` and `UserLockStatus` step the acting administrator up through
+`ConfirmDowngradeDialog`, which passes the action and the user's id to `StepUpDialog`. The CLI commands need none of this: whoever runs them already has the
 server.
 
 ## Unlocking
@@ -282,8 +283,9 @@ off.
 
 The server and the admin panel import the same downgrade rules from
 `packages/core/admin/shared/utils/security-downgrade.ts`, so the UI never asks for a step-up the
-server would not have asked for. The panel's own password-less exemption in
-`pages/Settings/pages/Security/utils/isSecurityDowngrade.ts` goes with its step-up client.
+server would not have asked for. The panel has no exemption of its own: every downgrade opens the
+step-up dialog, and `useSecuritySettingsSave` sends the `security-settings.downgrade` token with the
+save.
 
 ## What the UI shows
 
