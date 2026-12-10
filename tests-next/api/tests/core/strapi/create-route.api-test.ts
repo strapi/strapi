@@ -15,6 +15,8 @@ import { createContentAPIClient, setupApp, type Client, type TestApp } from '../
  * - `pay` references a core controller action, which parses with `await payRoute.parseInput(ctx)`
  *   and then calls `this.sanitizeInput`. The route keeps its string handler, so Strapi generates its
  *   scope.
+ * - `ship` references a controller action that never calls `parseInput`: the route chain still
+ *   parses the request, after its policy.
  *
  * The app adds a required query param and an input param to these routes at registration, as a
  * plugin can.
@@ -23,6 +25,7 @@ const API_NAME = 'validated-order';
 const UID = `api::${API_NAME}.${API_NAME}`;
 const PAY_ACTION = `${UID}.pay`;
 const STATUS_ACTION = `${UID}.status`;
+const SHIP_ACTION = `${UID}.ship`;
 const POLICY = `api::${API_NAME}.is-allowed`;
 
 const files = {
@@ -133,6 +136,18 @@ const files = {
       handler: echo,
     });
 
+    // The action never calls \`parseInput\`. A policy runs before the parse.
+    const shipRoute = factories.createRoute({
+      method: 'POST',
+      path: '/validated-orders/:id/ship',
+      handler: '${SHIP_ACTION}',
+      request: {
+        params: { id: z.coerce.number().int() },
+        body: { 'application/json': z.object({ carrier: z.string() }) },
+      },
+      config: { auth: false, policies: ['${POLICY}'] },
+    });
+
     module.exports = {
       payRoute,
       statusRoute,
@@ -145,6 +160,7 @@ const files = {
         showRoute,
         statusRoute,
         cancelRoute,
+        shipRoute,
       ],
     };
   `,
@@ -164,6 +180,9 @@ const files = {
       },
       async status(ctx) {
         return { input: await statusRoute.parseInput(ctx) };
+      },
+      async ship(ctx) {
+        return { raw: { params: ctx.params, body: ctx.request.body } };
       },
     }));
   `,
@@ -424,5 +443,34 @@ describe('with a controller action', () => {
       expect(res.status).toBe(200);
       expect(res.body.input.query).toEqual({});
     });
+  });
+});
+
+describe('with a controller action that never calls parseInput', () => {
+  test('answers 403 to a request the policy denies, whatever its values', async () => {
+    const res = await api.post('/validated-orders/abc/ship', { body: { carrier: 5 } });
+
+    expect(res.status).toBe(403);
+  });
+
+  test('answers 400 after the policy, before the action runs', async () => {
+    const res = await api.post('/validated-orders/abc/ship', {
+      body: { carrier: 5 },
+      headers: { 'x-allow': 'yes' },
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.name).toBe('ValidationError');
+    expect(pathsOf(res)).toEqual(['params.id', 'body.carrier']);
+  });
+
+  test('runs the action with the raw values of a valid request', async () => {
+    const res = await api.post('/validated-orders/7/ship', {
+      body: { carrier: 'ups' },
+      headers: { 'x-allow': 'yes' },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ raw: { params: { id: '7' }, body: { carrier: 'ups' } } });
   });
 });
