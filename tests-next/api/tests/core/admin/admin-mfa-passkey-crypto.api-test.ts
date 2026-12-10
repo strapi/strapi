@@ -7,6 +7,7 @@ import {
   createRequest,
   createSuperAdminRequest,
   MFA_MODEL,
+  readUserState,
   resetSharedMfaState,
   role,
   setCookieFor,
@@ -19,6 +20,9 @@ import { createSoftwareAuthenticator } from './utils/software-authenticator';
 
 const RP_ID = 'localhost';
 const ORIGIN = 'http://localhost:1337';
+/** A recognisable AAGUID, as a synced platform authenticator would report one. */
+const AAGUID_HEX = 'adce000235bcc60a648b0b25f1f05503';
+const AAGUID = 'adce0002-35bc-c60a-648b-0b25f1f05503';
 
 /**
  * Passkeys against real cryptography. Every unit test mocks `@simplewebauthn/server`'s
@@ -38,7 +42,13 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
   let superAdminId: number;
   let headers: Record<string, string>;
   const password = 'Password123';
-  const authenticator = createSoftwareAuthenticator({ rpId: RP_ID, origin: ORIGIN });
+  const authenticator = createSoftwareAuthenticator({
+    rpId: RP_ID,
+    origin: ORIGIN,
+    aaguid: new Uint8Array(Buffer.from(AAGUID_HEX, 'hex')),
+    backupEligible: true,
+    backedUp: true,
+  });
 
   const login = () => http().post('/admin/login', { body: { email: user.email, password } });
 
@@ -81,7 +91,7 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
 
     [, user] = ctx.seeded.adminUsers;
 
-    // TOTP is the mandatory base factor, so enrol it first.
+    // The v1 profile starts every account with an authenticator app, so enrol it first.
     const first = await login();
     headers = { Authorization: `Bearer ${first.body.data.token}` };
     const enrol = await http().post('/admin/mfa/enrol', {
@@ -116,6 +126,19 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
     });
     expect(row.credentialId).toBe(authenticator.credentialId);
     expect(row.publicKey).toEqual(expect.any(String));
+    // The authenticator details, from the verified attestation
+    expect(row).toMatchObject({
+      aaguid: AAGUID,
+      deviceType: 'multiDevice',
+      backupEligible: true,
+      backedUp: true,
+    });
+
+    // The WebAuthn user handle is the account's stored random one, not its database id
+    const handle = options.body.data.user.id;
+    expect((await readUserState(ctx.server, user.id))?.webauthnUserHandle).toBe(handle);
+    expect(Buffer.from(handle, 'base64url')).toHaveLength(32);
+    expect(Buffer.from(handle, 'base64url').toString('utf8')).not.toBe(String(user.id));
   });
 
   test('refuses to register the same authenticator twice', async () => {
@@ -155,6 +178,42 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
 
     expect(res.statusCode).toBe(200);
     expect(setCookieFor(res, TRUST_COOKIE)).toBeDefined();
+  });
+
+  test('the user handle stays the same across ceremonies', async () => {
+    const options = await http().post('/admin/mfa/passkeys/options', {
+      body: { password, code: recoveryCodes.shift() },
+      headers,
+    });
+
+    expect(options.body.data.user.id).toBe(
+      (await readUserState(ctx.server, user.id))?.webauthnUserHandle
+    );
+  });
+
+  test('refuses an assertion carrying another user handle', async () => {
+    const { challengeToken, options } = await passkeyChallenge();
+
+    const res = await verifyAssertion(
+      challengeToken,
+      authenticator.authenticate(options, {
+        userHandle: Buffer.from('another-account').toString('base64url'),
+      })
+    );
+
+    expect(res.statusCode).toBe(400);
+    expect(res.body.data?.token).toBeUndefined();
+  });
+
+  test('accepts an assertion that carries no user handle', async () => {
+    const { challengeToken, options } = await passkeyChallenge();
+
+    const res = await verifyAssertion(
+      challengeToken,
+      authenticator.authenticate(options, { userHandle: null })
+    );
+
+    expect(res.statusCode).toBe(200);
   });
 
   /** A signature counter that does not advance is the mark of a cloned authenticator. */

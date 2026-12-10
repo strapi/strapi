@@ -38,6 +38,11 @@ module.exports = {
       await strapi.db.query('admin::mfa-factor').deleteMany({ where: { type: 'passkey' } });
     },
 
+    /** What enforcement decides for a user at their next session: the service's own outcome. */
+    async enforce({ strapi }, { userId }) {
+      return strapi.service('admin::mfa').enforce({ id: userId });
+    },
+
     /** Writes the stored security settings as they are, past the controller's validation. */
     async setSecuritySettings({ strapi }, { value }) {
       await strapi.store(SECURITY_SETTINGS).set({ key: 'security-settings', value });

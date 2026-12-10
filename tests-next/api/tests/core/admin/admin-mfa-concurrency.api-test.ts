@@ -1,10 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { stopAllServers } from '@strapi/tests-shared';
+import { queryDb, stopAllServers } from '@strapi/tests-shared';
 
 import type { TestApp } from '../../helpers';
 import {
+  bearerFor,
   createRequest,
+  MFA_MODEL,
+  setServerConfig,
   createSuperAdminRequest,
   createUser,
   readUserState,
@@ -150,6 +153,69 @@ describe('Admin MFA: single use under concurrent requests', { timeout: 180_000 }
       expect(new Date(state.graceUntil).toISOString()).toBe(stamps[0]);
     } finally {
       await resetSharedMfaState(ctx.server, { userIds: [superAdminId] });
+    }
+  });
+
+  /**
+   * Removing the authenticator app and the only passkey at once: each request reads the other
+   * factor as still there before either deletes. The service decides again after its delete,
+   * inside a transaction that first locks the account's state row, so a required account keeps at
+   * least one factor.
+   */
+  test('two concurrent factor removals never leave a required account with no factor', async () => {
+    const owner = await createUser(ctx.server, 'mfa-concurrency-factors@strapi.io', password, [
+      'mfa-concurrency-editor',
+    ]);
+    try {
+      // A relying party, so the passkey counts as usable and the app may be removed beside it
+      await setServerConfig(ctx.server, 'admin.auth.mfa.webauthn', {
+        rpId: 'localhost',
+        origins: ['http://localhost:1337'],
+      });
+      const headers = await bearerFor(ctx.server, owner.email);
+      const post = (url: string, body: Record<string, unknown>) =>
+        http()({ url: `/admin${url}`, method: 'POST', body, headers });
+      const enrol = await post('/mfa/enrol', { password });
+      const ownerSecret = enrol.body.data.secret;
+      const verify = await post('/mfa/enrol/verify', { code: totpFor(ownerSecret) });
+      const [recovery] = verify.body.data.recoveryCodes;
+      const passkey = await queryDb<any>(ctx.server, MFA_MODEL.factor, 'create', {
+        data: {
+          userId: owner.id,
+          type: 'passkey',
+          status: 'active',
+          credentialId: 'concurrency-factors-credential',
+          publicKey: 'AQIDBA',
+          counter: 0,
+          name: 'Key',
+          activatedAt: new Date(),
+        },
+      });
+      await setSecuritySettings(ctx.server, {
+        mfa: { mode: 'required', graceDays: 7 },
+        trustedDevices: { enabled: true, days: 30 },
+        passkeys: { enabled: true },
+      });
+      await waitForNextTotpStep();
+
+      const results = await Promise.all([
+        post('/mfa/totp/remove', { password, code: totpFor(ownerSecret) }),
+        post('/mfa/passkeys/remove', { id: String(passkey.id), password, code: recovery }),
+      ]);
+
+      // At most one removal lands, and the loser is the required refusal
+      expect(results.filter((res) => res.statusCode === 204).length).toBeLessThanOrEqual(1);
+      for (const res of results.filter((r) => r.statusCode !== 204)) {
+        expect(res.body.error.details.code).toBe('MFA_REQUIRED');
+      }
+      expect(
+        await queryDb(ctx.server, MFA_MODEL.factor, 'count', {
+          where: { userId: owner.id, status: 'active' },
+        })
+      ).toBeGreaterThanOrEqual(1);
+    } finally {
+      await setServerConfig(ctx.server, 'admin.auth.mfa.webauthn', undefined);
+      await resetSharedMfaState(ctx.server, { userIds: [superAdminId, owner.id] });
     }
   });
 });

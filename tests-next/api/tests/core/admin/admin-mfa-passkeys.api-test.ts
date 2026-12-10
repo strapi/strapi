@@ -180,7 +180,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     }
   });
 
-  test('a caller with no authenticator app cannot register a passkey', async () => {
+  test('a caller with no factor cannot register a passkey', async () => {
     // The super admin is unenrolled after the reset.
     const res = await rq({
       url: '/admin/mfa/passkeys/options',
@@ -190,7 +190,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
 
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.body)).toContain(
-      'Set up an authenticator app before adding a passkey.'
+      'Set up two-factor authentication before adding a passkey.'
     );
   });
 
@@ -333,10 +333,14 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(serialised).not.toContain('seeded-credential');
   });
 
-  test('the challenge response advertises passkeyAvailable', async () => {
+  test('the challenge response names the factors the account can answer with', async () => {
     const res = await loginEditor();
     expect(res.statusCode).toBe(200);
-    expect(res.body.data).toMatchObject({ mfaRequired: true, passkeyAvailable: true });
+    expect(res.body.data).toMatchObject({
+      mfaRequired: true,
+      factors: { totp: true, passkey: true, recoveryCode: true },
+    });
+    expect(res.body.data).not.toHaveProperty('passkeyAvailable');
   });
 
   /** Removing a credential costs the password and a live code, exactly as registering one does. */
@@ -389,6 +393,15 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
       password: editorPassword,
     });
     expect(deleteAsEditor.statusCode).toBe(403);
+
+    // Administrator recovery is for another account: on their own, the profile is the way
+    const self = await rq({
+      url: `/admin/mfa/users/${superAdminId}/passkeys/remove`,
+      method: 'POST',
+      body: { password: superAdminLoginInfo.password },
+    });
+    expect(self.statusCode).toBe(400);
+    expect(JSON.stringify(self.body)).toContain('remove your own passkeys');
 
     const unknownDelete = await rq({
       url: '/admin/mfa/users/999999/passkeys/remove',
@@ -480,7 +493,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     }
   });
 
-  test('the settings round-trip: turning passkeys off needs credentials and deletes every row', async () => {
+  test('the settings round-trip: turning passkeys off needs credentials and keeps every row', async () => {
     // Another account's passkey too, not the super admin's: a passkey is a factor, and would make
     // the acting super admin enrolled and ask it for a code it cannot give
     const bystander = await createUser(
@@ -491,6 +504,15 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     );
     await seedPasskey(editor.id, 600);
     await seedPasskey(bystander.id, 601);
+    const editorKept = (await passkeyRows(editor.id)).length;
+    const stored = await queryDb<number>(ctx.server, MFA_MODEL.factor, 'count', {
+      where: { type: 'passkey' },
+    });
+
+    // What turning them off would affect: the bystander's passkey is its only factor
+    const impact = await rq({ url: '/admin/security-settings/passkeys-impact', method: 'GET' });
+    expect(impact.statusCode).toBe(200);
+    expect(impact.body.data).toEqual({ count: stored, passkeyOnlyUsers: 1 });
 
     const noCredentials = await putSettings({ passkeys: { enabled: false } });
     expect(noCredentials.statusCode).toBe(400);
@@ -504,20 +526,36 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     });
     expect(off.statusCode).toBe(200);
     expect(off.body.data.passkeys).toEqual({ enabled: false });
-    expect(await passkeyRows(editor.id)).toHaveLength(0);
-    expect(await passkeyRows(bystander.id)).toHaveLength(0);
+    // Kept, not deleted
+    expect(await passkeyRows(editor.id)).toHaveLength(editorKept);
+    expect(await passkeyRows(bystander.id)).toHaveLength(1);
+
+    // The bystander is still enrolled: its login challenges, and only a recovery code can answer
+    const bystanderLogin = await http().post('/admin/login', {
+      body: { email: bystander.email, password: 'Password123' },
+    });
+    expect(bystanderLogin.body.data).toMatchObject({
+      mfaRequired: true,
+      factors: { totp: false, passkey: false },
+    });
     expect((await rq({ url: `/admin/users/${bystander.id}`, method: 'DELETE' })).statusCode).toBe(
       200
     );
 
-    // While off: the list reads empty, the administrator count reads zero, and the challenge
-    // stops advertising the passkey path.
+    // While off: the list reads empty, the challenge stops offering the passkey path, and the
+    // administrator count and /mfa/me still count the kept rows
     expect((await editorRq('/mfa/passkeys', 'GET')).body.data).toEqual([]);
     expect(
       (await rq({ url: `/admin/mfa/users/${editor.id}/passkeys`, method: 'GET' })).body.data
-    ).toEqual({ count: 0 });
-    expect((await loginEditor()).body.data.passkeyAvailable).toBe(false);
-    expect((await editorRq('/mfa/me', 'GET')).body.data.passkeysEnabled).toBe(false);
+    ).toEqual({ count: editorKept });
+    expect((await loginEditor()).body.data.factors).toEqual({
+      totp: true,
+      passkey: false,
+      recoveryCode: true,
+    });
+    const me = (await editorRq('/mfa/me', 'GET')).body.data;
+    expect(me.passkeysEnabled).toBe(false);
+    expect(me.factors).toMatchObject({ passkeys: editorKept, passkeysUsable: false });
 
     const registering = await editorRq('/mfa/passkeys/options', 'POST', {
       password: editorPassword,
@@ -526,27 +564,34 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(registering.statusCode).toBe(400);
     expect(JSON.stringify(registering.body)).toContain('Passkeys are disabled');
 
-    // Removing a credential is never the dangerous direction for the account (the service's own
-    // reasoning for `deletePasskey`/`clearPasskeys`), so both delete routes must keep working while the policy
-    // is off. A row can only exist here through a direct seed -- registration is refused above --
-    // and while it exists the caller's list and the administrator count still agree with each
-    // other (both stay empty/zero), never disagreeing about what is really in the table.
-    const offRowForSelfDelete = await seedPasskey(editor.id, 800);
-    expect((await editorRq('/mfa/passkeys', 'GET')).body.data).toEqual([]);
-    expect(
-      (await rq({ url: `/admin/mfa/users/${editor.id}/passkeys`, method: 'GET' })).body.data
-    ).toEqual({ count: 0 });
+    // With passkeys off the authenticator app is the editor's only usable factor: refused before
+    // any code is checked
+    const removingApp = await editorRq('/mfa/totp/remove', 'POST', {
+      password: editorPassword,
+      code: '000000',
+    });
+    expect(removingApp.statusCode).toBe(400);
+    expect(removingApp.body.error.details.code).toBe('MFA_TOTP_ONLY_USABLE_FACTOR');
 
-    // Still costs credentials while the policy is off: the factor check is about who is asking,
-    // not about whether new passkeys are allowed.
+    // Turning them back on needs nothing: the kept passkey is offered again
+    const on = await putSettings({ passkeys: { enabled: true } });
+    expect(on.statusCode).toBe(200);
+    expect(on.body.data.passkeys).toEqual({ enabled: true });
+    expect((await loginEditor()).body.data.factors).toMatchObject({ passkey: true });
+    expect((await editorRq('/mfa/passkeys', 'GET')).body.data).toHaveLength(editorKept);
+
+    // Removing a credential is never the dangerous direction for the account, so both delete
+    // routes keep working while the policy is off
+    await putSettings({ passkeys: { enabled: false }, password: superAdminLoginInfo.password });
+    const [kept] = await passkeyRows(editor.id);
     const selfDeleteWhileOff = await editorRq('/mfa/passkeys/remove', 'POST', {
-      id: String(offRowForSelfDelete.id),
+      id: String(kept.id),
       password: editorPassword,
       code: nextRecoveryCode(),
     });
     expect(selfDeleteWhileOff.statusCode).toBe(204);
     expect(selfDeleteWhileOff.body).toEqual({});
-    expect(await passkeyRows(editor.id)).toHaveLength(0);
+    expect(await passkeyRows(editor.id)).toHaveLength(editorKept - 1);
 
     await seedPasskey(editor.id, 801);
     const adminDeleteWhileOff = await rq({
@@ -558,10 +603,61 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(adminDeleteWhileOff.body).toEqual({});
     expect(await passkeyRows(editor.id)).toHaveLength(0);
 
-    // Turning them back on needs nothing: it strengthens the second factor and destroys nothing.
-    const on = await putSettings({ passkeys: { enabled: true } });
-    expect(on.statusCode).toBe(200);
-    expect(on.body.data.passkeys).toEqual({ enabled: true });
+    expect((await putSettings({ passkeys: { enabled: true } })).statusCode).toBe(200);
+  });
+
+  test('removing the authenticator app keeps the passkeys; removing the last passkey then disables', async () => {
+    const owner = await createUser(ctx.server, 'mfa-passkeys-owner@strapi.io', 'Password123', [
+      'mfa-passkeys-editor',
+    ]);
+    const headers = await bearerFor(ctx.server, owner.email);
+    const ownerRq = (url: string, body: Record<string, unknown>) =>
+      http()({ url: `/admin${url}`, method: 'POST', body, headers });
+    const enrol = await ownerRq('/mfa/enrol', { password: 'Password123' });
+    const secret = enrol.body.data.secret;
+    const verify = await ownerRq('/mfa/enrol/verify', { code: totpFor(secret) });
+    const codes: string[] = verify.body.data.recoveryCodes;
+    const passkey = await seedPasskey(owner.id, 900);
+    await waitForNextTotpStep();
+
+    const removed = await ownerRq('/mfa/totp/remove', {
+      password: 'Password123',
+      code: totpFor(secret),
+    });
+    expect(removed.statusCode).toBe(204);
+    const factors = await queryDb<any[]>(ctx.server, MFA_MODEL.factor, 'findMany', {
+      where: { userId: owner.id },
+    });
+    expect(factors.map((row) => row.type)).toEqual(['passkey']);
+
+    // Still enrolled, through the passkey; the codes stay
+    const login = await http().post('/admin/login', {
+      body: { email: owner.email, password: 'Password123' },
+    });
+    expect(login.body.data).toMatchObject({
+      mfaRequired: true,
+      factors: { totp: false, passkey: true, recoveryCode: true },
+    });
+    const me = await http()({ url: '/admin/mfa/me', method: 'GET', headers });
+    expect(me.body.data).toMatchObject({ enabled: true, recoveryCodesRemaining: 10 });
+    expect(me.body.data.factors.totp).toBeNull();
+
+    // The last factor going is a disable: the recovery codes go with it
+    const last = await ownerRq('/mfa/passkeys/remove', {
+      id: String(passkey.id),
+      password: 'Password123',
+      code: codes[0],
+    });
+    expect(last.statusCode).toBe(204);
+    expect(
+      await queryDb(ctx.server, MFA_MODEL.recoveryCode, 'count', { where: { userId: owner.id } })
+    ).toBe(0);
+    const after = await http().post('/admin/login', {
+      body: { email: owner.email, password: 'Password123' },
+    });
+    expect(after.body.data.token).toEqual(expect.any(String));
+
+    expect((await rq({ url: `/admin/users/${owner.id}`, method: 'DELETE' })).statusCode).toBe(200);
   });
 
   test('a body with none of the three objects names all three', async () => {

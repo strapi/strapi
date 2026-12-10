@@ -1,12 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { stopAllServers } from '@strapi/tests-shared';
+import { queryDb, stopAllServers } from '@strapi/tests-shared';
 
 import type { TestApp } from '../../helpers';
 import {
   createRequest,
   createRole,
   createSuperAdminRequest,
+  createUser,
+  MFA_MODEL,
+  runMfaAction,
+  setSecuritySettings,
+  setServerConfig,
   readUserState,
   resetSharedMfaState,
   role,
@@ -399,6 +404,97 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
       });
       expect(res.statusCode).toBe(403);
       expect(res.body.error.details.code).toBe('MFA_REQUIRED');
+    });
+
+    describe('an account whose only factor is a passkey', () => {
+      let keyOnly: { id: number; email: string };
+
+      beforeAll(async () => {
+        // A relying party, so a stored passkey can be used; read on every request
+        await setServerConfig(ctx.server, 'admin.auth.mfa.webauthn', {
+          rpId: 'localhost',
+          origins: ['http://localhost:1337'],
+        });
+        keyOnly = await createUser(ctx.server, 'mfa-enforcement-keyonly@strapi.io', 'Password123', [
+          'mfa-enforcement-editor',
+        ]);
+        await queryDb(ctx.server, MFA_MODEL.factor, 'create', {
+          data: {
+            userId: keyOnly.id,
+            type: 'passkey',
+            status: 'active',
+            credentialId: 'enforcement-keyonly-credential',
+            publicKey: 'AQIDBA',
+            counter: 0,
+            name: 'Key',
+            activatedAt: new Date(),
+          },
+        });
+      });
+
+      afterAll(async () => {
+        await setServerConfig(ctx.server, 'admin.auth.mfa.webauthn', undefined);
+      });
+
+      const passkeysOn = (enabled: boolean) =>
+        setSecuritySettings(ctx.server, {
+          mfa: { mode: 'required', graceDays: 2 },
+          trustedDevices: { enabled: true, days: 30 },
+          passkeys: { enabled },
+        });
+
+      test('satisfies the requirement while passkeys are accepted', async () => {
+        await passkeysOn(true);
+
+        await expect(runMfaAction(ctx.server, 'enforce', { userId: keyOnly.id })).resolves.toEqual({
+          outcome: 'none',
+        });
+        const res = await login(keyOnly.email, 'Password123');
+        expect(res.body.data).toMatchObject({
+          mfaRequired: true,
+          factors: { totp: false, passkey: true },
+        });
+      });
+
+      test('gets a grace period, and keeps its challenge, once passkeys are turned off', async () => {
+        await passkeysOn(false);
+
+        await expect(
+          runMfaAction(ctx.server, 'enforce', { userId: keyOnly.id })
+        ).resolves.toMatchObject({ outcome: 'grace' });
+        // Still enrolled: the login challenges, and only a recovery code would answer
+        const res = await login(keyOnly.email, 'Password123');
+        expect(res.body.data).toMatchObject({
+          mfaRequired: true,
+          factors: { totp: false, passkey: false },
+        });
+        expect(
+          await queryDb(ctx.server, MFA_MODEL.factor, 'count', {
+            where: { userId: keyOnly.id, type: 'passkey' },
+          })
+        ).toBe(1);
+      });
+
+      test('the impact of turning passkeys off names the account', async () => {
+        const res = await rq({ url: '/admin/security-settings/passkeys-impact', method: 'GET' });
+        expect(res.body.data).toMatchObject({ passkeyOnlyUsers: 1 });
+      });
+
+      test('a required account cannot remove its last passkey', async () => {
+        await passkeysOn(true);
+        const [row] = await queryDb<any[]>(ctx.server, MFA_MODEL.factor, 'findMany', {
+          where: { userId: keyOnly.id, type: 'passkey' },
+        });
+        const token = await sessionTokenFor(ctx.server, keyOnly.email);
+
+        const res = await http().post('/admin/mfa/passkeys/remove', {
+          body: { id: String(row.id), password: 'Password123', code: '123456' },
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        expect(res.statusCode).toBe(403);
+        expect(res.body.error.details.code).toBe('MFA_REQUIRED');
+      });
     });
   });
 });

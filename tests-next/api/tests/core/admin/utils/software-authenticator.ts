@@ -10,14 +10,30 @@ import { isoBase64URL, isoCBOR } from '@simplewebauthn/server/helpers';
  *
  * `none` attestation, the same as a platform authenticator under the default `attestationType`.
  * The user-presence and user-verification flags are always set; an override exists for each part
- * of the response a test needs to tamper with.
+ * of the response a test needs to tamper with. `aaguid` and the backup flags describe the
+ * authenticator model, as a synced platform passkey would report them. A registration remembers the
+ * user handle the options carried, and every assertion returns it, as a discoverable credential
+ * does.
  */
-export const createSoftwareAuthenticator = ({ rpId, origin }: { rpId: string; origin: string }) => {
+export const createSoftwareAuthenticator = ({
+  rpId,
+  origin,
+  aaguid = new Uint8Array(16),
+  backupEligible = false,
+  backedUp = false,
+}: {
+  rpId: string;
+  origin: string;
+  aaguid?: Uint8Array;
+  backupEligible?: boolean;
+  backedUp?: boolean;
+}) => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const jwk = publicKey.export({ format: 'jwk' }) as { x: string; y: string };
   const credentialId = crypto.randomBytes(32);
   const credentialIdB64 = isoBase64URL.fromBuffer(credentialId);
   let signCount = 0;
+  let userHandle: string | undefined;
 
   const sha256 = (data: Uint8Array | string) =>
     new Uint8Array(crypto.createHash('sha256').update(data).digest());
@@ -33,6 +49,9 @@ export const createSoftwareAuthenticator = ({ rpId, origin }: { rpId: string; or
   const FLAG_UP = 0x01;
   const FLAG_UV = 0x04;
   const FLAG_AT = 0x40;
+  const FLAG_BE = 0x08;
+  const FLAG_BS = 0x10;
+  const backupFlags = (backupEligible ? FLAG_BE : 0) | (backedUp ? FLAG_BS : 0);
 
   const cosePublicKey = () =>
     isoCBOR.encode(
@@ -54,12 +73,13 @@ export const createSoftwareAuthenticator = ({ rpId, origin }: { rpId: string; or
     credentialId: credentialIdB64,
 
     /** Answers `generateRegistrationOptions` output. */
-    register(options: { challenge: string }) {
+    register(options: { challenge: string; user?: { id: string } }) {
+      userHandle = options.user?.id;
       const authData = concat(
         sha256(rpId),
-        new Uint8Array([FLAG_UP | FLAG_UV | FLAG_AT]),
+        new Uint8Array([FLAG_UP | FLAG_UV | FLAG_AT | backupFlags]),
         uint32(signCount),
-        new Uint8Array(16), // AAGUID
+        aaguid,
         new Uint8Array([credentialId.length >> 8, credentialId.length & 0xff]),
         new Uint8Array(credentialId),
         cosePublicKey()
@@ -93,15 +113,22 @@ export const createSoftwareAuthenticator = ({ rpId, origin }: { rpId: string; or
      */
     authenticate(
       options: { challenge: string },
-      overrides: { counter?: number; origin?: string; rpId?: string } = {}
+      overrides: {
+        counter?: number;
+        origin?: string;
+        rpId?: string;
+        /** `null` sends none, as a non-discoverable credential does. */
+        userHandle?: string | null;
+      } = {}
     ) {
       signCount = overrides.counter ?? signCount + 1;
 
       const authenticatorData = concat(
         sha256(overrides.rpId ?? rpId),
-        new Uint8Array([FLAG_UP | FLAG_UV]),
+        new Uint8Array([FLAG_UP | FLAG_UV | backupFlags]),
         uint32(signCount)
       );
+      const handle = overrides.userHandle === undefined ? userHandle : overrides.userHandle;
       const clientDataJSON = clientData('webauthn.get', options.challenge, overrides.origin);
       const signature = crypto.sign(
         'sha256',
@@ -117,6 +144,7 @@ export const createSoftwareAuthenticator = ({ rpId, origin }: { rpId: string; or
           clientDataJSON: isoBase64URL.fromBuffer(clientDataJSON),
           authenticatorData: isoBase64URL.fromBuffer(authenticatorData),
           signature: isoBase64URL.fromBuffer(new Uint8Array(signature)),
+          ...(handle ? { userHandle: handle } : {}),
         },
         clientExtensionResults: {},
         authenticatorAttachment: 'platform' as const,
