@@ -12,6 +12,8 @@ interface CredentialFieldsProps {
    * caller for the password alone. */
   requiresCode?: boolean;
   codeHint?: string;
+  /** The password field's label, "Current password" by default. */
+  passwordLabel?: React.ReactNode;
   /**
    * A refusal from the server. It reads in the error slot of the field the user retypes: the code
    * when there is one (the dialogs clear it and keep the password), the password otherwise. That
@@ -31,6 +33,7 @@ const CredentialFields = ({
   onCodeChange,
   requiresCode = true,
   codeHint,
+  passwordLabel,
   error,
 }: CredentialFieldsProps) => {
   const { formatMessage } = useIntl();
@@ -50,10 +53,11 @@ const CredentialFields = ({
     <>
       <Field.Root name="password" required error={passwordError}>
         <Field.Label>
-          {formatMessage({
-            id: 'Settings.profile.form.section.mfa.enrol.password.label',
-            defaultMessage: 'Current password',
-          })}
+          {passwordLabel ??
+            formatMessage({
+              id: 'Settings.profile.form.section.mfa.enrol.password.label',
+              defaultMessage: 'Current password',
+            })}
         </Field.Label>
         <TextInput
           ref={passwordRef}

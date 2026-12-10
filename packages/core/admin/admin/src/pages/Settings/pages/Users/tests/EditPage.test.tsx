@@ -476,4 +476,146 @@ describe('Users | EditPage', () => {
       ).toBeInTheDocument();
     });
   });
+
+  describe("changing a user's email or password", () => {
+    const storedUser = {
+      id: 1,
+      firstname: 'John',
+      lastname: 'Doe',
+      email: 'john@doe.com',
+      isActive: true,
+      roles: [{ id: 1, code: 'strapi-editor', name: 'Editor' }],
+    };
+
+    const setup = ({ hasLocalPassword = true }: { hasLocalPassword?: boolean } = {}) => {
+      const bodies: Array<Record<string, unknown>> = [];
+
+      server.use(
+        http.get('/admin/users/1', () => HttpResponse.json({ data: storedUser })),
+        http.get('/admin/users/me', () =>
+          HttpResponse.json({
+            data: { id: 7, email: 'me@example.com', firstname: 'Me', roles: [], hasLocalPassword },
+          })
+        ),
+        http.put('/admin/users/1', async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>;
+          bodies.push(body);
+
+          return HttpResponse.json({ data: { ...storedUser, ...body } });
+        })
+      );
+
+      return bodies;
+    };
+
+    const changeEmail = async (user: ReturnType<typeof render>['user']) => {
+      const email = await screen.findByRole('textbox', { name: 'Email' });
+      // Replaced by selecting, not cleared: the form stores an emptied field as null.
+      await user.tripleClick(email);
+      await user.keyboard('new@doe.com');
+    };
+
+    const clickSave = async () => {
+      const save = screen.getByRole('button', { name: 'Save' });
+      await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'));
+      fireEvent.click(save);
+    };
+
+    it('asks for your password before saving a new email', async () => {
+      const bodies = setup();
+      const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      await changeEmail(user);
+      await clickSave();
+
+      expect(await screen.findByText('Confirm this change')).toBeInTheDocument();
+      expect(bodies).toHaveLength(0);
+
+      await user.type(screen.getByLabelText(/^your password/i), 'Secret123');
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ email: 'new@doe.com', currentPassword: 'Secret123' });
+    });
+
+    it('asks for your password before saving a new password', async () => {
+      const bodies = setup();
+      const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      await user.type(await screen.findByLabelText(/^password$/i), 'NewPassword1');
+      await user.type(screen.getByLabelText(/^password confirmation/i), 'NewPassword1');
+      await clickSave();
+
+      expect(await screen.findByText('Confirm this change')).toBeInTheDocument();
+
+      await user.type(screen.getByLabelText(/^your password/i), 'Secret123');
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ password: 'NewPassword1', currentPassword: 'Secret123' });
+    });
+
+    it('saves other fields without asking', async () => {
+      const bodies = setup();
+      const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      const firstname = await screen.findByRole('textbox', { name: 'First name' });
+      await user.tripleClick(firstname);
+      await user.keyboard('Jon');
+      await clickSave();
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ email: 'john@doe.com', firstname: 'Jon' });
+      expect(bodies[0]).not.toHaveProperty('currentPassword');
+      expect(screen.queryByText('Confirm this change')).not.toBeInTheDocument();
+    });
+
+    it('does not ask an admin who has no local password', async () => {
+      const bodies = setup({ hasLocalPassword: false });
+      const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      await changeEmail(user);
+      await clickSave();
+
+      await waitFor(() => expect(bodies).toHaveLength(1));
+      expect(bodies[0]).toMatchObject({ email: 'new@doe.com' });
+      expect(bodies[0]).not.toHaveProperty('currentPassword');
+      expect(screen.queryByText('Confirm this change')).not.toBeInTheDocument();
+    });
+
+    it('keeps the dialog open and shows the error when your password is refused', async () => {
+      const bodies: unknown[] = [];
+      setup();
+      server.use(
+        http.put('/admin/users/1', async ({ request }) => {
+          bodies.push(await request.json());
+
+          return HttpResponse.json(
+            {
+              data: null,
+              error: {
+                status: 400,
+                name: 'ValidationError',
+                message: 'ValidationError',
+                details: { currentPassword: ['Invalid credentials'] },
+              },
+            },
+            { status: 400 }
+          );
+        })
+      );
+      const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      await changeEmail(user);
+      await clickSave();
+
+      await user.type(await screen.findByLabelText(/^your password/i), 'Wrong123');
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
+      expect(screen.getByText('Confirm this change')).toBeInTheDocument();
+      // The dialog's submit sent one request; it did not also submit the user form
+      expect(bodies).toHaveLength(1);
+    });
+  });
 });

@@ -21,12 +21,14 @@ import { useAPIErrorHandler } from '../../../../hooks/useAPIErrorHandler';
 import { useEnterprise } from '../../../../hooks/useEnterprise';
 import { useRBAC } from '../../../../hooks/useRBAC';
 import { selectAdminPermissions } from '../../../../selectors';
+import { useGetMeQuery } from '../../../../services/auth';
 import { useAdminUsers, useUpdateUserMutation } from '../../../../services/users';
 import { isBaseQueryError } from '../../../../utils/baseQuery';
 import { isMfaFeatureEnabled } from '../../../../utils/mfaFeature';
 import { translatedErrors } from '../../../../utils/translatedErrors';
 import { getDisplayName } from '../../../../utils/users';
 
+import { CredentialChangeDialog } from './components/CredentialChangeDialog';
 import { MagicLinkCE } from './components/MagicLinkCE';
 import { SelectRoles } from './components/SelectRoles';
 import { TwoFactorPanel } from './components/TwoFactorPanel';
@@ -86,8 +88,13 @@ const EditPage = () => {
     update: permissions.settings?.users.update ?? [],
   });
 
-  const [updateUser] = useUpdateUserMutation();
+  const [updateUser, { isLoading: isUpdating }] = useUpdateUserMutation();
   const [justUnlocked, setJustUnlocked] = React.useState(false);
+
+  // An admin with no local password signs in through an identity provider and has no password to
+  // confirm a credential change with: the server accepts the change on the session's authority.
+  const { data: me } = useGetMeQuery();
+  const actorHasLocalPassword = me?.hasLocalPassword ?? true;
 
   const {
     data,
@@ -101,6 +108,12 @@ const EditPage = () => {
   );
 
   const [user] = data?.users ?? [];
+
+  const [pendingCredentialChange, setPendingCredentialChange] = React.useState<{
+    body: Omit<InitialData, 'confirmPassword'>;
+    values: InitialData;
+    actions: FormHelpers<InitialData>;
+  } | null>(null);
 
   React.useEffect(() => {
     if (error) {
@@ -142,24 +155,38 @@ const EditPage = () => {
     confirmPassword: '',
   } satisfies InitialData;
 
-  const handleSubmit = async (body: InitialData, actions: FormHelpers<InitialData>) => {
-    const { confirmPassword: _confirmPassword, ...bodyRest } = body;
-
+  /** Resolves to a message for the confirmation dialog, or `undefined` when there is none. */
+  const save = async (
+    bodyRest: Omit<InitialData, 'confirmPassword'>,
+    body: InitialData,
+    actions: FormHelpers<InitialData>,
+    currentPassword?: string
+  ): Promise<string | undefined> => {
     const res = await updateUser({
       id,
       ...bodyRest,
+      ...(currentPassword !== undefined ? { currentPassword } : {}),
     });
 
     if ('error' in res && isBaseQueryError(res.error)) {
       if (res.error.name === 'ValidationError') {
-        actions.setErrors(formatValidationErrors(res.error));
+        const fieldErrors = formatValidationErrors(res.error);
+
+        // A refused password is fixed in the dialog; anything else belongs to the form.
+        if (currentPassword !== undefined && typeof fieldErrors.currentPassword === 'string') {
+          return fieldErrors.currentPassword;
+        }
+
+        actions.setErrors(fieldErrors);
       }
 
+      setPendingCredentialChange(null);
       toggleNotification({
         type: 'danger',
         message: formatAPIError(res.error),
       });
     } else {
+      setPendingCredentialChange(null);
       toggleNotification({
         type: 'success',
         message: formatMessage({ id: 'notification.success.saved', defaultMessage: 'Saved' }),
@@ -171,6 +198,26 @@ const EditPage = () => {
         confirmPassword: '',
       });
     }
+
+    return undefined;
+  };
+
+  const handleSubmit = async (body: InitialData, actions: FormHelpers<InitialData>) => {
+    const { confirmPassword: _confirmPassword, ...bodyRest } = body;
+
+    // Changing a user's email or password is confirmed with your own password first. Resending
+    // the stored email is not a change.
+    const isChangingEmail =
+      typeof bodyRest.email === 'string' &&
+      bodyRest.email.toLowerCase() !== (user.email ?? '').toLowerCase();
+    const isChangingPassword = Boolean(bodyRest.password);
+
+    if (actorHasLocalPassword && (isChangingEmail || isChangingPassword)) {
+      setPendingCredentialChange({ body: bodyRest, values: body, actions });
+      return;
+    }
+
+    await save(bodyRest, body, actions);
   };
 
   return (
@@ -317,6 +364,23 @@ const EditPage = () => {
           );
         }}
       </Form>
+      {/* Outside the form: a submit in the dialog must not also submit the user form. */}
+      <CredentialChangeDialog
+        open={pendingCredentialChange !== null}
+        onClose={() => setPendingCredentialChange(null)}
+        loading={isUpdating}
+        onConfirm={async (currentPassword) => {
+          if (!pendingCredentialChange) {
+            return undefined;
+          }
+          return save(
+            pendingCredentialChange.body,
+            pendingCredentialChange.values,
+            pendingCredentialChange.actions,
+            currentPassword
+          );
+        }}
+      />
     </Page.Main>
   );
 };
