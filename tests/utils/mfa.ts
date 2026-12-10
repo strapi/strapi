@@ -24,8 +24,8 @@ export const waitForNextTotpStep = async (): Promise<void> => {
 
 export const enrolViaUi = async (page: Page, password: string) => {
   await page.goto('/admin/me');
-  await page.getByRole('button', { name: 'Enable two-factor authentication' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Enable two-factor authentication' });
+  await page.getByRole('button', { name: 'Set up two-factor authentication' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Set up two-factor authentication' });
   await dialog.getByLabel('Current password*').fill(password);
   await dialog.getByRole('button', { name: 'Continue' }).click();
 
