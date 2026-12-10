@@ -139,7 +139,7 @@ const createAPIValidators = (opts: APIOptions) => {
             if (key === 'data' || !(key in dataObj)) continue;
             const zodSchema = shape[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
-              const result = (zodSchema as z.ZodTypeAny).safeParse(dataObj[key]);
+              const result = await (zodSchema as z.ZodTypeAny).safeParseAsync(dataObj[key]);
               if (!result.success) {
                 throw new ValidationError(
                   (result.error?.message as string) ?? 'Validation failed',
@@ -195,7 +195,7 @@ const createAPIValidators = (opts: APIOptions) => {
           if (key in query) {
             const zodSchema = routeQuerySchema[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
-              const result = (zodSchema as z.ZodTypeAny).safeParse(query[key]);
+              const result = await (zodSchema as z.ZodTypeAny).safeParseAsync(query[key]);
               if (!result.success) {
                 throw new ValidationError(
                   (result.error?.message as string) ?? 'Invalid query param',
