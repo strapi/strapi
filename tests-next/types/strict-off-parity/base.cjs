@@ -210,6 +210,17 @@ function buildBase(sha, directory) {
   }
 }
 
+// Fills a baseline folder from a built checkout of commit `sha`.
+function fillFromCheckout(checkout, directory, sha) {
+  assertBaselineFolder(directory);
+  fs.rmSync(directory, { recursive: true, force: true });
+  fs.mkdirSync(directory, { recursive: true });
+  // Marks the folder as one this helper fills: an interrupted copy is replaced by the next run.
+  fs.writeFileSync(path.join(directory, BUILT_MARKER), 'building\n');
+  copySlim(checkout, directory);
+  fs.writeFileSync(path.join(directory, BUILT_MARKER), `${sha}\n`);
+}
+
 /**
  * The baseline to compare with, from the options of a check:
  * - `--baseline <checkout>`: a checkout built by hand, or a baseline folder;
@@ -247,10 +258,7 @@ function resolveBaseline(values) {
       const directory = path.resolve(given);
 
       if (isBuilt(directory, base.output) === false) {
-        assertBaselineFolder(directory);
-        fs.rmSync(directory, { recursive: true, force: true });
-        copySlim(repository, directory);
-        fs.writeFileSync(path.join(directory, BUILT_MARKER), `${base.output}\n`);
+        fillFromCheckout(repository, directory, base.output);
       }
     }
 
@@ -291,6 +299,8 @@ module.exports = {
   builtWorkspaces,
   parseOptions,
   resolveBaseline,
+  fillFromCheckout,
+  isBuilt,
 };
 
 if (require.main === module) {

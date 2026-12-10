@@ -7,8 +7,8 @@
     "test": "yarn test:registries && yarn test:contract-any",
     "test:contract-any": "node --test contract-any/check.test.cjs && node contract-any/check.cjs",
     "test:registries": "node --test registries/consumer.test.cjs registries/program-shape.test.cjs",
-    "test:strict-off": "node --test strict-off-parity/any.test.cjs strict-off-parity/surface.test.cjs && node strict-off-parity/run.cjs",
-    "test:strict-off:any": "node --test strict-off-parity/any.test.cjs && node strict-off-parity/any.cjs",
+    "test:strict-off": "node --test strict-off-parity/base.test.cjs strict-off-parity/any.test.cjs strict-off-parity/surface.test.cjs && node strict-off-parity/run.cjs",
+    "test:strict-off:any": "node --test strict-off-parity/base.test.cjs strict-off-parity/any.test.cjs && node strict-off-parity/any.cjs",
     "test:strict-off:surface": "node --test strict-off-parity/surface.test.cjs && node strict-off-parity/surface.cjs",
     "test:strict-off:typegen": "node strict-off-parity/typegen.cjs"
   },
