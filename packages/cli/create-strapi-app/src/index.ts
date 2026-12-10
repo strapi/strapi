@@ -23,6 +23,7 @@ const { version } = fse.readJSONSync(join(__dirname, '..', 'package.json'));
 
 const NON_INTERACTIVE_REASONS: Record<NonInteractiveReason, string> = {
   flag: `You used ${chalk.bold('--non-interactive')}`,
+  agent: 'A coding agent is running the CLI',
   ci: 'A CI environment was detected',
   'no-tty': 'The input or the output is not a terminal',
 };
@@ -180,7 +181,11 @@ async function run(args: string[]): Promise<void> {
     );
   }
 
-  const promptMode = resolvePromptMode(options);
+  // Detected before the prompt mode: a coding agent gets no prompts, as in CI.
+  const { invocation, agentName, agentSession } = await detectInvocation({
+    agentFlag: options.agent,
+  });
+  const promptMode = resolvePromptMode({ ...options, agentSession });
 
   if (!promptMode.interactive) {
     const reasonText = NON_INTERACTIVE_REASONS[promptMode.reason];
@@ -217,7 +222,6 @@ async function run(args: string[]): Promise<void> {
   const randomUUID = crypto.randomUUID();
   const uuid = (process.env.STRAPI_UUID_PREFIX || '') + randomUUID;
   const installId = installID(uuid);
-  const { invocation, agentName } = await detectInvocation({ agentFlag: options.agent });
 
   const scope: Scope = {
     rootPath,
