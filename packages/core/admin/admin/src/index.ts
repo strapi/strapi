@@ -95,6 +95,10 @@ export {
 } from './hooks/usePersistentState';
 /** @internal */
 export { useSettingsListPluginParams } from './hooks/useSettingsListExtensions';
+/** @internal */
+export { usePluginListHeaders, usePluginToolbarFilters } from './hooks/usePluginListExtensions';
+/** @internal */
+export type { PluginListHeader, ResolvedPluginListHeader } from './hooks/usePluginListExtensions';
 export { useAdminUsers } from './services/users';
 export { useGetCountDocumentsQuery } from './services/homepage';
 

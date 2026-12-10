@@ -3,12 +3,17 @@
  * @jest-environment @strapi/admin-test-utils/environment
  * @jest-environment-options {"strapi": {"tz": "Europe/Paris"}}
  */
-import { adminApi } from '@strapi/admin/strapi-admin';
+import {
+  adminApi,
+  unstable_SettingsListToolbarSelect as SettingsListToolbarSelect,
+} from '@strapi/admin/strapi-admin';
 import { within } from '@testing-library/react';
 import { defaultTestStoreConfig, fireEvent, render, server, screen, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
+import { useLocation } from 'react-router-dom';
 
-import { ReleasesPage } from '../ReleasesPage';
+import { HOOKS } from '../../constants';
+import { ReleasesPage, type InjectReleasesColumnsArgs } from '../ReleasesPage';
 
 import { mockReleasesPageData } from './mockReleasesPageData';
 
@@ -908,5 +913,314 @@ describe('Releases home page', () => {
     await screen.findByText('17 releases');
     expect(screen.getByRole('button', { name: /new release/i })).toBeEnabled();
     expect(screen.queryByText(/pending releases limit/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('Releases home page plugin extensions', () => {
+  type ToolbarFilterProps = { value: string; onChange: (value: string) => void };
+
+  const SpaceFilter = (props: ToolbarFilterProps) => (
+    <SettingsListToolbarSelect
+      {...props}
+      label="Space"
+      placeholder="All spaces"
+      options={[
+        { label: 'France', value: 'france' },
+        { label: 'R&D', value: 'r&d' },
+      ]}
+    />
+  );
+
+  const TeamFilter = (props: ToolbarFilterProps) => (
+    <SettingsListToolbarSelect
+      {...props}
+      label="Team"
+      placeholder="All teams"
+      options={[{ label: 'Blue', value: 'blue' }]}
+    />
+  );
+
+  const SPACE = { placement: 'toolbar', pluginId: 'spaces', name: 'space', Component: SpaceFilter };
+  const TEAM = { placement: 'toolbar', pluginId: 'teams', name: 'team', Component: TeamFilter };
+
+  const LocationProbe = () => {
+    const { pathname, search } = useLocation();
+
+    return (
+      <>
+        <span data-testid="location-pathname">{pathname}</span>
+        <span data-testid="location-search">{search}</span>
+      </>
+    );
+  };
+
+  const decodedSearch = () =>
+    decodeURIComponent(screen.getByTestId('location-search').textContent ?? '');
+
+  /** The `plugins` params of every list request */
+  const capturePluginParams = () => {
+    const requests: Array<Record<string, string>> = [];
+    server.use(
+      http.get('/content-releases', ({ request }) => {
+        requests.push(
+          Object.fromEntries(
+            [...new URL(request.url).searchParams].filter(([key]) => key.startsWith('plugins'))
+          )
+        );
+
+        return HttpResponse.json(mockReleasesPageData.releasesByStatus);
+      })
+    );
+
+    return requests;
+  };
+
+  const renderPage = (
+    search = '',
+    runHookWaterfall: (name: string, value: unknown) => unknown = (_name, value) => value
+  ) =>
+    render(
+      <>
+        <ReleasesPage />
+        <LocationProbe />
+      </>,
+      { initialEntries: [`/${search}`], providerOptions: { runHookWaterfall } }
+    );
+
+  const getHeaderLabels = () =>
+    within(screen.getAllByRole('row')[0])
+      .getAllByRole('gridcell')
+      .map((cell) => cell.textContent);
+
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it('changes nothing without a plugin, even with a plugins param in the link', async () => {
+    const requests = capturePluginParams();
+
+    renderPage('?plugins[spaces][space]=france');
+
+    await screen.findByRole('link', { name: 'Holiday newsletter' });
+    expect(getHeaderLabels()).toEqual(['name', 'status', 'schedule', 'entries', 'release mode']);
+    expect(screen.queryByRole('combobox', { name: 'Space' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear all' })).not.toBeInTheDocument();
+    expect(requests.at(-1)).toEqual({});
+  });
+
+  it('adds plugin columns in the order the hook returns, keeping name first', async () => {
+    capturePluginParams();
+    const cellFormatter = jest.fn((release: { name: string }) => `Scope of ${release.name}`);
+    const addColumn = (name: string, value: unknown) => {
+      if (name !== HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE) {
+        return value;
+      }
+
+      const [releaseName, ...headers] = (value as InjectReleasesColumnsArgs).displayedHeaders;
+
+      return {
+        displayedHeaders: [
+          ...headers,
+          {
+            name: 'spaces.scope',
+            label: { id: 'spaces.scope', defaultMessage: 'scope' },
+            cellFormatter,
+          },
+          releaseName,
+        ],
+      };
+    };
+
+    renderPage('', addColumn);
+
+    await screen.findByRole('link', { name: 'Holiday newsletter' });
+    expect(getHeaderLabels()).toEqual([
+      'name',
+      'status',
+      'schedule',
+      'entries',
+      'release mode',
+      'scope',
+    ]);
+    const firstRow = screen.getAllByRole('row')[1];
+    expect(within(firstRow).getByText(/^Scope of /)).toBeInTheDocument();
+    expect(cellFormatter).toHaveBeenCalledWith(expect.objectContaining({ id: expect.anything() }));
+  });
+
+  it('opens the release from a plugin cell, but not from a control in it', async () => {
+    capturePluginParams();
+    const onAction = jest.fn();
+    const addColumn = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE
+        ? {
+            displayedHeaders: [
+              ...(value as InjectReleasesColumnsArgs).displayedHeaders,
+              {
+                name: 'spaces.scope',
+                label: 'scope',
+                cellFormatter: () => (
+                  <span>
+                    France{' '}
+                    <button type="button" onClick={onAction}>
+                      Open space
+                    </button>
+                  </span>
+                ),
+              },
+            ],
+          }
+        : value;
+    const { user } = renderPage('', addColumn);
+
+    await screen.findByRole('link', { name: 'Holiday newsletter' });
+    const firstRow = screen.getAllByRole('row')[1];
+
+    await user.click(within(firstRow).getByRole('button', { name: 'Open space' }));
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('location-pathname')).toHaveTextContent(/^\/$/);
+
+    await user.click(within(firstRow).getByText(/^France/));
+    expect(screen.getByTestId('location-pathname')).not.toHaveTextContent(/^\/$/);
+  });
+
+  it('lets a plugin relabel the name column, which stays first', async () => {
+    capturePluginParams();
+    const relabel = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE
+        ? {
+            displayedHeaders: (value as InjectReleasesColumnsArgs).displayedHeaders
+              .reverse()
+              .map((header) => (header.name === 'name' ? { ...header, label: 'release' } : header)),
+          }
+        : value;
+
+    renderPage('', relabel);
+
+    await screen.findByRole('link', { name: 'Holiday newsletter' });
+    expect(getHeaderLabels()).toEqual(['release', 'release mode', 'entries', 'schedule', 'status']);
+  });
+
+  it('skips entries that are not headers or repeat a shown name, with a warning', async () => {
+    capturePluginParams();
+    const addOddHeaders = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE
+        ? {
+            displayedHeaders: [
+              ...(value as InjectReleasesColumnsArgs).displayedHeaders,
+              null,
+              { name: 'spaces.noId', label: { defaultMessage: 'No id' } },
+              // A core name: its core cell renders, not the formatter
+              { name: 'status', label: 'Status again', cellFormatter: () => 'replaced' },
+            ],
+          }
+        : value;
+
+    renderPage('', addOddHeaders);
+
+    await screen.findByRole('link', { name: 'Holiday newsletter' });
+    expect(getHeaderLabels()).toEqual(['name', 'status', 'schedule', 'entries', 'release mode']);
+    expect(screen.queryByText('replaced')).not.toBeInTheDocument();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped an entry that is not a header'),
+      null
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped a second header named `status`')
+    );
+  });
+
+  it('keeps the core columns when the last handler returns nothing', async () => {
+    capturePluginParams();
+
+    renderPage('', (name, value) =>
+      name === HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE ? undefined : value
+    );
+
+    await screen.findByRole('link', { name: 'Holiday newsletter' });
+    expect(getHeaderLabels()).toEqual(['name', 'status', 'schedule', 'entries', 'release mode']);
+  });
+
+  it('sends the picked toolbar filter value, and clears it with the other filters', async () => {
+    const requests = capturePluginParams();
+    const addFilter = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_IN_RELEASES_FILTERS ? { displayedFilters: [SPACE] } : value;
+    const { user } = renderPage('?filters[$and][0][status][$eq]=blocked', addFilter);
+
+    await user.click(await screen.findByRole('combobox', { name: 'Space' }));
+    await user.click(await screen.findByRole('option', { name: 'R&D' }));
+
+    await waitFor(() => expect(requests.at(-1)).toEqual({ 'plugins[spaces][space]': 'r&d' }));
+    expect(decodedSearch()).toContain('plugins[spaces][space]=r&d');
+
+    await user.click(screen.getByRole('button', { name: 'Clear all' }));
+
+    await waitFor(() => expect(requests.at(-1)).toEqual({}));
+    expect(decodedSearch()).not.toContain('plugins');
+    expect(decodedSearch()).not.toContain('filters');
+  });
+
+  it('counts a toolbar filter from the link as a filter', async () => {
+    capturePluginParams();
+    const addFilter = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_IN_RELEASES_FILTERS ? { displayedFilters: [SPACE] } : value;
+
+    renderPage('?plugins[spaces][space]=france', addFilter);
+
+    expect(await screen.findByRole('button', { name: 'Clear all' })).toBeInTheDocument();
+  });
+
+  it('sends the values of two plugins, encoded, and only those of registered filters', async () => {
+    const requests = capturePluginParams();
+    const addFilters = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_IN_RELEASES_FILTERS ? { displayedFilters: [SPACE, TEAM] } : value;
+
+    renderPage(
+      '?plugins[spaces][space]=a%26b%25c&plugins[teams][team]=blue&plugins[other][x]=y',
+      addFilters
+    );
+
+    await waitFor(() =>
+      expect(requests.at(-1)).toEqual({
+        'plugins[spaces][space]': 'a&b%c',
+        'plugins[teams][team]': 'blue',
+      })
+    );
+  });
+
+  it('skips a filter that is not a toolbar filter, and a second one with the same key', async () => {
+    capturePluginParams();
+    const addFilters = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_IN_RELEASES_FILTERS
+        ? {
+            displayedFilters: [
+              TEAM,
+              { ...TEAM, Component: SpaceFilter },
+              { ...SPACE, placement: 'popover' },
+              { ...SPACE, pluginId: '123' },
+            ],
+          }
+        : value;
+
+    renderPage('', addFilters);
+
+    expect(await screen.findAllByRole('combobox', { name: 'Team' })).toHaveLength(1);
+    expect(screen.queryByRole('combobox', { name: 'Space' })).not.toBeInTheDocument();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped a second filter for `plugins[teams][team]`')
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped an entry that is not a toolbar filter'),
+      expect.objectContaining({ placement: 'popover' })
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('skipped an entry that is not a toolbar filter'),
+      expect.objectContaining({ pluginId: '123' })
+    );
   });
 });

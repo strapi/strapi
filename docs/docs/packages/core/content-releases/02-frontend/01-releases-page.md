@@ -28,6 +28,8 @@ The two date fields use `ScheduleFilterInput`: a date, and an optional time. A d
 
 Filters live in the URL as `filters[$and]`, like the Content Manager list view, and combine with each other. Applied filters show as removable tags; "Clear all" next to the tags, or "Clear filters" in the empty state, removes them all. A `filters[releasedAt]` left in the URL by the old Pending/Done tabs is ignored, and so is a `filters[$and]` that isn't a list.
 
+Plugins can add a dropdown filter on the right of the filter bar, before Sort, and columns to the table, with the `ContentReleases/pages/Releases/unstable_inject-in-filters` and `ContentReleases/pages/Releases/unstable_inject-column-in-table` hooks. Their values go to the API under `plugins`, which the server drops before it queries. See [List columns and filters](../../admin/list-extensions.md#releases-list).
+
 #### Sort
 
 A "Sort" menu on the right of the filter bar sets the `sort` URL param: scheduled date soonest first (`scheduledAt:asc`, the default) or latest first (`scheduledAt:desc`), most recent updates, oldest updates, most recently created, and name A to Z or Z to A. Both schedule sorts list the unscheduled releases first, whatever the database (see the backend page). They sort by `scheduledAt`, the date the schedule column shows. Changing the sort keeps the applied filters and goes back to the first page; adding or clearing filters and changing page keep the sort. A sort set in the URL that the menu doesn't offer is still sent to the API; the menu then reads just "Sort".

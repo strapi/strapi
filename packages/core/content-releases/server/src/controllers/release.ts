@@ -116,11 +116,14 @@ const releaseController = {
       model: RELEASE_MODEL_UID,
     });
 
-    await permissionsManager.validateQuery(ctx.query);
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...userQuery } = ctx.query;
+
+    await permissionsManager.validateQuery(userQuery);
 
     const releaseService = getService('release', { strapi });
 
-    const query: GetReleases.Request['query'] = await permissionsManager.sanitizeQuery(ctx.query);
+    const query: GetReleases.Request['query'] = await permissionsManager.sanitizeQuery(userQuery);
     const { results, pagination } = await releaseService.findPage(query);
 
     const notReadyCounts = await getService('release-action', { strapi }).countNotReadyByRelease(
