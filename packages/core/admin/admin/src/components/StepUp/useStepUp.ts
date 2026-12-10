@@ -104,8 +104,8 @@ const useStepUp = (
   } = useGetMfaStatusQuery(undefined, {
     skip: !enabled,
   });
-  const [reauth, { reset: resetReauth }] = useReauthMutation();
-  const [reauthOptions, { reset: resetReauthOptions }] = useReauthOptionsMutation();
+  const [reauth] = useReauthMutation();
+  const [reauthOptions] = useReauthOptionsMutation();
 
   const [chosenMode, setChosenMode] = React.useState<'code' | 'passkey'>();
   const [code, setCode] = React.useState('');
@@ -166,8 +166,10 @@ const useStepUp = (
 
   /** Runs the passkey ceremony and returns the body to send, or `null` after showing why not. */
   const passkeyBody = async (): Promise<Reauth.Request['body'] | null> => {
-    const optionsRes = await reauthOptions();
-    resetReauthOptions();
+    const optionsRequest = reauthOptions();
+    const optionsRes = await optionsRequest;
+    // The challenge is single-use; it need not stay in the store
+    optionsRequest.reset();
     if ('error' in optionsRes) {
       setError(toMessage(optionsRes.error));
       return null;
@@ -236,9 +238,10 @@ const useStepUp = (
         return null;
       }
 
-      const res = await reauth(body);
+      const request = reauth(body);
+      const res = await request;
       // The token must not stay in the store
-      resetReauth();
+      request.reset();
       if ('error' in res) {
         const errorCode = isBaseQueryError(res.error)
           ? (res.error as { details?: { code?: unknown } }).details?.code
