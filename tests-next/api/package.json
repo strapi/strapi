@@ -26,6 +26,6 @@
     "jsonwebtoken": "9.0.3",
     "tsconfig": "workspace:*",
     "vitest": "catalog:",
-    "ws": "8.23.0"
+    "ws": "8.23.1"
   }
 }

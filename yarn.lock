@@ -10202,7 +10202,7 @@ __metadata:
     typescript: "npm:5.9.3"
     vitest: "catalog:"
     vitest-config: "npm:5.66.0"
-    ws: "npm:8.23.0"
+    ws: "npm:8.23.1"
   languageName: unknown
   linkType: soft
 
@@ -11004,7 +11004,7 @@ __metadata:
     jsonwebtoken: "npm:9.0.3"
     tsconfig: "workspace:*"
     vitest: "catalog:"
-    ws: "npm:8.23.0"
+    ws: "npm:8.23.1"
   languageName: unknown
   linkType: soft
 
@@ -32220,9 +32220,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:8.23.0":
-  version: 8.23.0
-  resolution: "ws@npm:8.23.0"
+"ws@npm:8.23.1":
+  version: 8.23.1
+  resolution: "ws@npm:8.23.1"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -32231,7 +32231,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10c0/1de9b70701c03cdb1b22abd17a1488dc6d22b4dc36a8c32b173d955356ea3634e78aea8ec734a78201dbb34f5a402d9603df32ef267bd477228cd54ae158e2f8
+  checksum: 10c0/32af99bf5f81d55a76446de997d4335e4a2597f2d70ed6e1955fad2df397f48ed076ccc26595980890b71da68e72bfa87f7a99f7a8d2e8f65f2a998ea32b8c68
   languageName: node
   linkType: hard
 
