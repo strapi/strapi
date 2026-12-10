@@ -122,8 +122,13 @@ const useStepUp = (
   const acceptsRecovery = methods.includes('recovery');
   const switchableModes: Array<'code' | 'passkey'> = [];
   methods.forEach((method) => {
-    const mode = method === 'passkey' ? 'passkey' : method === 'password' ? null : 'code';
-    if ((mode === 'code' || mode === 'passkey') && !switchableModes.includes(mode)) {
+    let mode: 'code' | 'passkey' | null = null;
+    if (method === 'passkey') {
+      mode = 'passkey';
+    } else if (method === 'totp' || method === 'recovery') {
+      mode = 'code';
+    }
+    if (mode && !switchableModes.includes(mode)) {
       switchableModes.push(mode);
     }
   });
