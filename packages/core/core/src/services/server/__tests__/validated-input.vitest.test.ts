@@ -167,6 +167,40 @@ describe('assertRouteRequest', () => {
     );
   });
 
+  test.each([
+    ['params', 'null', null],
+    ['params', 'an array', [z.string()]],
+    ['query', 'a string', 'page'],
+    ['query', 'a number', 5],
+  ])('rejects %s that is %s, not a record', (part, _, value) => {
+    expect(() => assertRouteRequest({ [part]: value } as never)).toThrow(
+      `request.${part} must be a record of zod schemas, such as { id: z.coerce.number() }`
+    );
+  });
+
+  test.each([
+    ['null', null],
+    ['an array', []],
+    ['a string', 'application/json'],
+  ])('rejects a body that is %s, not a record', (_, body) => {
+    expect(() => assertRouteRequest({ body } as never)).toThrow(
+      "request.body must be a record of media types to zod schemas, such as { 'application/json': z.object({ ... }) }"
+    );
+  });
+
+  test('checks every option of a union, even when options share a schema', () => {
+    const page = z.number();
+
+    expect(() => assertRouteRequest({ query: { page: z.union([page, page]) } })).toThrow(
+      'Use z.coerce.number() instead'
+    );
+    expect(() =>
+      assertRouteRequest({
+        query: { range: z.union([z.object({ from: page }), z.object({ to: page })]) },
+      })
+    ).toThrow('Use z.coerce.number() instead');
+  });
+
   test('accepts a recursive schema written with getters', () => {
     const Filter = z.object({
       name: z.string().optional(),

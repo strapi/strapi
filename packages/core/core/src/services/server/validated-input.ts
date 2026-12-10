@@ -32,6 +32,12 @@ const isParsedMediaType = (mediaType: string) =>
 const isZodSchema = (value: unknown): value is z.ZodType =>
   typeof value === 'object' && value !== null && '_zod' in value;
 
+// A plain object: not `null`, an array, a primitive or a class instance such as a zod schema.
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' &&
+  value !== null &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+
 // Mirrors `OPENAPI_SCHEMA_CONVERSION_OPTIONS` in @strapi/openapi, which converts request schemas.
 const OPENAPI_CONVERSION = { target: 'draft-2020-12', io: 'output' } as const;
 
@@ -59,36 +65,49 @@ const WRAPPER_TYPES = new Set([
 
 /**
  * Returns why a schema can never parse the string values of a request correctly, or `undefined`.
- * Walks wrappers, pipes, arrays, objects and unions (a union passes when one option passes). A schema
- * already visited passes, so a recursive schema written with getters ends the walk.
+ * Walks wrappers, pipes, arrays, objects and unions (a union passes when one option passes).
+ *
+ * `ancestors` holds the schemas on the path from the root: a schema that is already on it is a cycle,
+ * such as a recursive schema written with getters, and the walk stops there. A schema reached again
+ * through another branch, such as two union options that share it, is checked again.
  *
  * `z.lazy`, records, tuples and intersections are not walked.
  */
 const findStringIssue = (
   schema: z.ZodType,
   part: InputPart,
-  visited = new Set<z.ZodType>()
+  ancestors = new Set<z.ZodType>()
 ): string | undefined => {
-  if (visited.has(schema)) {
+  if (ancestors.has(schema)) {
     return undefined;
   }
 
-  visited.add(schema);
+  ancestors.add(schema);
+  const issue = findStringIssueIn(schema, part, ancestors);
+  ancestors.delete(schema);
 
+  return issue;
+};
+
+const findStringIssueIn = (
+  schema: z.ZodType,
+  part: InputPart,
+  ancestors: Set<z.ZodType>
+): string | undefined => {
   const def = schema._zod.def as unknown as SchemaDef;
 
   if (WRAPPER_TYPES.has(def.type) && def.innerType !== undefined) {
-    return findStringIssue(def.innerType, part, visited);
+    return findStringIssue(def.innerType, part, ancestors);
   }
 
   switch (def.type) {
     case 'pipe':
-      return def.in === undefined ? undefined : findStringIssue(def.in, part, visited);
+      return def.in === undefined ? undefined : findStringIssue(def.in, part, ancestors);
     case 'array':
-      return def.element === undefined ? undefined : findStringIssue(def.element, part, visited);
+      return def.element === undefined ? undefined : findStringIssue(def.element, part, ancestors);
     case 'object':
       for (const value of Object.values(def.shape ?? {})) {
-        const issue = findStringIssue(value, part, visited);
+        const issue = findStringIssue(value, part, ancestors);
 
         if (issue !== undefined) {
           return issue;
@@ -97,7 +116,7 @@ const findStringIssue = (
 
       return undefined;
     case 'union': {
-      const issues = (def.options ?? []).map((option) => findStringIssue(option, part, visited));
+      const issues = (def.options ?? []).map((option) => findStringIssue(option, part, ancestors));
 
       return issues.every((issue) => issue !== undefined) ? issues[0] : undefined;
     }
@@ -206,9 +225,9 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
   };
 
   for (const part of ['params', 'query'] as const) {
-    if (isZodSchema(request[part])) {
+    if (request[part] !== undefined && isPlainRecord(request[part]) === false) {
       throw new TypeError(
-        `request.${part} must be a record of zod schemas, such as { id: z.coerce.number() }, not a zod schema.`
+        `request.${part} must be a record of zod schemas, such as { id: z.coerce.number() }.`
       );
     }
 
@@ -221,9 +240,9 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
     }
   }
 
-  if (isZodSchema(request.body)) {
+  if (request.body !== undefined && isPlainRecord(request.body) === false) {
     throw new TypeError(
-      "request.body must be a record of media types to zod schemas, such as { 'application/json': z.object({ ... }) }, not a zod schema."
+      "request.body must be a record of media types to zod schemas, such as { 'application/json': z.object({ ... }) }."
     );
   }
 
