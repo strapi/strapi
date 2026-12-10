@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-import { BASE_SEED, expect, test } from '../../fixtures';
+import { BASE_SEED, BASE_SHOP, expect, test } from '../../fixtures';
 import { Navigation } from '../../components';
 import { EditViewPage, ListViewPage, RelationField } from '../../pages';
 
@@ -25,15 +25,46 @@ const UPDATED_PRODUCT_ORDER = [
 ];
 const CAROUSEL = 'Product carousel - 23/24 kits';
 
-/** The published products the dynamic-zone test links, on top of the base seed. */
+const productRef = (name: string) => `relations-${name.toLowerCase().replaceAll(' ', '-')}`;
+
+/** The published products the dynamic-zone tests link, on top of the base seed. */
 const PUBLISHED_PRODUCTS = [...INITIAL_PRODUCT_ORDER, 'Fourth product', 'Fifth product'].map(
   (name) => ({
     uid: 'api::product.product',
+    ref: productRef(name),
     locale: 'en',
     status: 'published' as const,
-    data: { name, slug: `relations-${name.toLowerCase().replaceAll(' ', '-')}` },
+    data: { name, slug: productRef(name) },
   })
 );
+
+/**
+ * The base seed with the UK Shop published and INITIAL_PRODUCT_ORDER linked in its CAROUSEL, as
+ * the UI leaves it after linking them, saving and publishing. The shop comes after the products:
+ * an entry can only refer to the entries before it.
+ */
+const SEED_WITH_LINKED_PRODUCTS = {
+  ...BASE_SEED,
+  entries: [
+    ...BASE_SEED.entries.filter((entry) => entry !== BASE_SHOP),
+    ...PUBLISHED_PRODUCTS,
+    {
+      ...BASE_SHOP,
+      status: 'published' as const,
+      data: {
+        ...BASE_SHOP.data,
+        content: BASE_SHOP.data.content.map((block) =>
+          block.title === '23/24 kits'
+            ? {
+                ...block,
+                products: INITIAL_PRODUCT_ORDER.map((name) => ({ $ref: productRef(name) })),
+              }
+            : block
+        ),
+      },
+    },
+  ],
+};
 
 /**
  * Links a published product and waits for its row: a drag that starts before the row shows
@@ -108,7 +139,7 @@ test.describe('Relations UI - manage relations to existing entries', { tag: ['@e
     await expect(authors.relation(ADDED_AUTHOR)).toHaveCount(0);
   });
 
-  test('preserves newly added relation order in a dynamic-zone component after save and publish', async ({
+  test('keeps the order of relations linked in a dynamic-zone component after save, publish and reload', async ({
     page,
   }) => {
     const entry = new EditViewPage(page);
@@ -130,21 +161,37 @@ test.describe('Relations UI - manage relations to existing entries', { tag: ['@e
     await expect(entry.tab('Draft')).toHaveAttribute('aria-selected', 'true');
     await entry.toggleComponent(CAROUSEL);
     await expectRelationOrder(products, INITIAL_PRODUCT_ORDER);
+  });
 
-    await products.remove('First product');
-    await connectProduct(products, 'Fourth product');
-    await connectProduct(products, 'Fifth product');
-    await products.moveUp('Third product');
-    await expectRelationOrder(products, UPDATED_PRODUCT_ORDER);
+  test.describe('with products already linked in the component', () => {
+    test.use({ seedPlan: SEED_WITH_LINKED_PRODUCTS });
 
-    await entry.saveAndWait();
-    await expectRelationOrder(products, UPDATED_PRODUCT_ORDER);
-    await expect(products.relation('First product')).toHaveCount(0);
+    test('preserves newly added relation order in a dynamic-zone component after save and publish', async ({
+      page,
+    }) => {
+      const entry = new EditViewPage(page);
+      const products = new RelationField(page, 'products');
 
-    await entry.publishAndWait();
-    await entry.tab('Published').click();
-    await entry.toggleComponent(CAROUSEL);
-    await expectRelationOrder(products, UPDATED_PRODUCT_ORDER);
-    await expect(products.relation('First product')).toHaveCount(0);
+      await new Navigation(page).openContentManager('Shop');
+      await entry.waitFor('UK Shop');
+      await entry.toggleComponent(CAROUSEL);
+      await expectRelationOrder(products, INITIAL_PRODUCT_ORDER);
+
+      await products.remove('First product');
+      await connectProduct(products, 'Fourth product');
+      await connectProduct(products, 'Fifth product');
+      await products.moveUp('Third product');
+      await expectRelationOrder(products, UPDATED_PRODUCT_ORDER);
+
+      await entry.saveAndWait();
+      await expectRelationOrder(products, UPDATED_PRODUCT_ORDER);
+      await expect(products.relation('First product')).toHaveCount(0);
+
+      await entry.publishAndWait();
+      await entry.tab('Published').click();
+      await entry.toggleComponent(CAROUSEL);
+      await expectRelationOrder(products, UPDATED_PRODUCT_ORDER);
+      await expect(products.relation('First product')).toHaveCount(0);
+    });
   });
 });

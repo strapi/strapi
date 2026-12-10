@@ -47,7 +47,7 @@ jobs:
         id: filter
         with:
           filters: .github/filters.yaml
-      # E2E jobs run in the Playwright image matching this version (see `e2e_ce`).
+      # E2E jobs run in the Playwright image matching this version (see `tests_next_ui`).
       - name: Read Playwright version
         id: playwright
         run: |
@@ -298,98 +298,6 @@ jobs:
             packages/**/coverage/
           retention-days: 1
 
-  e2e_ce:
-    if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true'
-    timeout-minutes: 60
-    needs: [conditions, build]
-    name: '[CE] e2e (browser: ${{ matrix.project }}) (shard: ${{ matrix.shard }})'
-    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    # Browsers and their system libraries are preinstalled in the Playwright image, so the
-    # job never runs `playwright install --with-deps`, whose apt step can stall for most of
-    # the job timeout on a slow Ubuntu mirror.
-    # `-resolute` is Ubuntu 26.04, which `ubuntu-latest` moves to in November 2026
-    # (actions/runner-images#14748).
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.conditions.outputs.playwright }}-resolute
-      options: --ipc=host --init
-      # The image has no zstd, so actions/cache falls back to gzip there. A gzip cache is a
-      # different cache version, so these jobs missed every cache the build job saves with
-      # zstd and rebuilt the monorepo (about 5 min each). The runner's zstd runs in the image: it
-      # only links libc, zlib, liblzma, liblz4 and libxxhash, which the image's Ubuntu base has.
-      # actions/cache also calls it as unzstd and zstdmt.
-      volumes:
-        - /usr/bin/zstd:/usr/local/bin/zstd:ro
-        - /usr/bin/zstd:/usr/local/bin/unzstd:ro
-        - /usr/bin/zstd:/usr/local/bin/zstdmt:ro
-    strategy:
-      fail-fast: false # remove once tests aren't flaky
-      matrix:
-        project: ['chromium']
-        shard: [1/4, 2/4, 3/4, 4/4]
-        # WebKit takes 1.7 to 1.9 times as long as Chromium for the same tests and sets the
-        # critical path, so it gets more shards. The shards are balanced by duration
-        # (tests/e2e/shard-weights.json).
-        include:
-          - { project: 'webkit', shard: 1/6 }
-          - { project: 'webkit', shard: 2/6 }
-          - { project: 'webkit', shard: 3/6 }
-          - { project: 'webkit', shard: 4/6 }
-          - { project: 'webkit', shard: 5/6 }
-          - { project: 'webkit', shard: 6/6 }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-      - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-      - name: Monorepo build
-        uses: ./.github/actions/run-build
-
-      - name: Run [CE] E2E tests
-        id: e2e
-        continue-on-error: true
-        uses: ./.github/actions/run-e2e-tests
-        with:
-          runEE: false
-          jestOptions: '--project=${{ matrix.project }} --shard=${{ matrix.shard }}'
-        env:
-          PIWI_DASHBOARD_URL: ${{ secrets.PIWI_DASHBOARD_URL }}
-          PIWI_API_KEY: ${{ secrets.PIWI_API_KEY }}
-          PIWI_RUN_LABEL: ${{ github.run_id }}-${{ github.run_attempt }}-ce-${{ matrix.project }}
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ steps.e2e.outcome == 'failure' }}
-        with:
-          name: ce-${{ matrix.project }}--playwright-trace-${{ github.run_id }}-${{ github.job }}
-          path: test-apps/e2e/test-results/**/trace.zip
-          retention-days: 1
-
-      # Per-test timings, to balance the shards by duration instead of by file count.
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ !cancelled() }}
-        with:
-          name: ce-e2e-junit-${{ matrix.project }}-${{ strategy.job-index }}
-          path: test-apps/junit-reports/*.xml
-          retention-days: 7
-          if-no-files-found: ignore
-
-        # Add the Trunk Analytics Uploader step
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
-        run: exit 1
-
   # Checks that changes do not break the Strapi Enterprise plugins, with the oldest version of
   # each plugin that we support and with the latest one.
   # See docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md.
@@ -401,9 +309,10 @@ jobs:
   # - Never run this job from `pull_request_target` or `workflow_run`: code that no maintainer
   #   has reviewed could then read the license and the plugins.
   # - The plugins are installed in $RUNNER_TEMP, outside every path that caches and artifacts
-  #   use. Traces are recorded without snapshots, so they hold no network responses.
+  #   use. Traces are recorded without snapshots, so they hold no network responses. The app of
+  #   the ui suite loads the plugins from there and never copies them.
   e2e_enterprise_plugins:
-    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true')
+    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true' || needs.conditions.outputs.tests_next == 'true')
     continue-on-error: ${{ !startsWith(github.head_ref, 'releases/') && !startsWith(github.base_ref, 'releases/') }}
     timeout-minutes: 30
     needs: [conditions, build]
@@ -445,115 +354,25 @@ jobs:
           tests/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
+      # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
+      # plugins of STRAPI_ENTERPRISE_PLUGINS_PATH in its app before the admin build. Elsewhere the
+      # domain skips without them; here TESTS_REQUIRE_ENTERPRISE_PLUGINS fails the step when the
+      # path is unset or when none of its tests ran.
       - name: Run [EE] e2e enterprise plugins E2E tests
         id: e2e
-        uses: ./.github/actions/run-e2e-tests
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=chromium tests/enterprise-plugins
         env:
+          STRAPI_TEST_EDITION: ee
+          TESTS_REQUIRE_ENTERPRISE_PLUGINS: 'true'
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLAYWRIGHT_TRACE_SNAPSHOTS: 'false'
-        with:
-          runEE: true
-          disableLicensePing: false
-          domains: enterprise-plugins
-          jestOptions: '--project=chromium'
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ failure() && steps.e2e.outcome == 'failure' }}
         with:
-          name: ee-enterprise-plugins-${{ matrix.plugin-versions }}-playwright-trace-${{ github.run_id }}-${{ github.job }}
-          path: test-apps/e2e/test-results/**/trace.zip
+          name: ee-enterprise-plugins-${{ matrix.plugin-versions }}-reports-${{ github.run_id }}-${{ github.job }}
+          path: test-apps/next/reports/ui-html/
           retention-days: 1
-
-  e2e_ee:
-    # Needs the licence secret. On pull requests only local branches have it (is_local, which is
-    # false on every other event), so pushes always run. A fork PR would otherwise run these
-    # jobs as the Community Edition.
-    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true')
-    timeout-minutes: 60
-    needs: [conditions, build]
-    name: '[EE] e2e (browser: ${{ matrix.project }}) (shard: ${{ matrix.shard }})'
-    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    # Browsers and system libraries come from the Playwright image, zstd from the runner (see
-    # `e2e_ce`).
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.conditions.outputs.playwright }}-resolute
-      options: --ipc=host --init
-      volumes:
-        - /usr/bin/zstd:/usr/local/bin/zstd:ro
-        - /usr/bin/zstd:/usr/local/bin/unzstd:ro
-        - /usr/bin/zstd:/usr/local/bin/zstdmt:ro
-    env:
-      STRAPI_LICENSE: ${{ secrets.strapiLicense }}
-    strategy:
-      fail-fast: false # remove once tests aren't flaky
-      matrix:
-        project: ['chromium']
-        shard: [1/4, 2/4, 3/4, 4/4]
-        # WebKit takes 1.7 to 1.9 times as long as Chromium for the same tests and sets the
-        # critical path, so it gets more shards. The shards are balanced by duration
-        # (tests/e2e/shard-weights.json).
-        include:
-          - { project: 'webkit', shard: 1/6 }
-          - { project: 'webkit', shard: 2/6 }
-          - { project: 'webkit', shard: 3/6 }
-          - { project: 'webkit', shard: 4/6 }
-          - { project: 'webkit', shard: 5/6 }
-          - { project: 'webkit', shard: 6/6 }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-
-      - name: Monorepo install
-        uses: ./.github/actions/yarn-nm-install
-
-      - name: Monorepo build
-        uses: ./.github/actions/run-build
-      - name: Run [EE] E2E tests
-        id: e2e
-        continue-on-error: true
-        uses: ./.github/actions/run-e2e-tests
-        with:
-          runEE: true
-          jestOptions: '--project=${{ matrix.project }} --shard=${{ matrix.shard }}'
-        env:
-          PIWI_DASHBOARD_URL: ${{ secrets.PIWI_DASHBOARD_URL }}
-          PIWI_API_KEY: ${{ secrets.PIWI_API_KEY }}
-          PIWI_RUN_LABEL: ${{ github.run_id }}-${{ github.run_attempt }}-ee-${{ matrix.project }}
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ steps.e2e.outcome == 'failure' }}
-        with:
-          name: ee-${{ matrix.project }}--playwright-trace-${{ github.run_id }}-${{ github.job }}
-          path: test-apps/e2e/test-results/**/trace.zip
-          retention-days: 1
-
-      # Per-test timings, to balance the shards by duration instead of by file count.
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ !cancelled() }}
-        with:
-          name: ee-e2e-junit-${{ matrix.project }}-${{ strategy.job-index }}
-          path: test-apps/junit-reports/*.xml
-          retention-days: 7
-          if-no-files-found: ignore
-
-      # Add the Trunk Analytics Uploader step
-      - name: Upload results to trunk
-        id: trunk
-        if: '!cancelled()'
-        uses: trunk-io/analytics-uploader@385f1ccdf345b4532dc4b6c665dd432b702b8e28 # v2.1.2
-        with:
-          junit-paths: test-apps/junit-reports/*.xml
-          org-slug: strapi
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          previous-step-outcome: ${{ steps.e2e.outcome }}
-        continue-on-error: true
-
-      - name: Fail on a non-quarantined E2E failure
-        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' && steps.trunk.outcome != 'success' }}
-        run: exit 1
 
   migration_v5:
     if: needs.conditions.outputs.migrations == 'true'
@@ -870,7 +689,7 @@ jobs:
   # tests are deleted, so they run on the same package filters as the legacy test jobs
   # (`backend`, `frontend`, like `typescript`), plus tests-next/** and `global` changes (CI
   # files, root package.json and its Playwright pin, yarn.lock). nx affected replaces these
-  # filters later (CMS-2242): the suites depend on @strapi/tests-shared, which depends on
+  # filters later: the suites depend on @strapi/tests-shared, which depends on
   # @strapi/strapi, so a change in a tested package triggers them.
   #
   # Editions (RFC D6, tests-next/README.md "Edition"): each suite runs in full as CE, plus an EE
@@ -886,12 +705,19 @@ jobs:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }})"
+    name: "tests-next ui (${{ matrix.edition }}, browser: ${{ matrix.project }}, shard: ${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }})"
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
-    # Same Playwright image and zstd mounts as `e2e_ce`.
+    # Browsers and their system libraries are preinstalled in the Playwright image, so the
+    # job never runs `playwright install --with-deps`, whose apt step can stall for most of
+    # the job timeout on a slow Ubuntu mirror.
     container:
       image: mcr.microsoft.com/playwright:v${{ needs.conditions.outputs.playwright }}-noble
       options: --ipc=host --init
+      # The image has no zstd, so actions/cache falls back to gzip there. A gzip cache is a
+      # different cache version, so these jobs missed every cache the build job saves with
+      # zstd and rebuilt the monorepo (about 5 min each). The runner's zstd runs in the image: it
+      # only links libc, zlib, liblzma, liblz4 and libxxhash, which the image's Ubuntu base has.
+      # actions/cache also calls it as unzstd and zstdmt.
       volumes:
         - /usr/bin/zstd:/usr/local/bin/zstd:ro
         - /usr/bin/zstd:/usr/local/bin/unzstd:ro
@@ -905,14 +731,13 @@ jobs:
         # defined when CI is set). Playwright splits the files of the project across the shards
         # (`--shard`), and runs them on one app per worker in each job.
         project: [chromium, webkit]
-        # CE WebKit runs on six shards, every other leg on two. WebKit runs one worker per job
-        # (see the run step), so on two shards its jobs took about 25 minutes. Playwright splits
-        # by test count, not duration, and six shards keep the longest one near 11 minutes. The
+        # CE WebKit runs on six shards, CE Chromium on four, the EE legs on two. WebKit runs one
+        # worker per job (see the run step), so on two shards its jobs took about 25 minutes.
+        # Playwright splits by test count, not duration, and six shards keep the longest one near
+        # 11 minutes. CE Chromium grew to 16-20 minutes on two shards as domains moved over. The
         # EE legs replay a few tests only. The shard total below must match these lists.
         shard: [1, 2, 3, 4, 5, 6]
         exclude:
-          - { project: chromium, shard: 3 }
-          - { project: chromium, shard: 4 }
           - { project: chromium, shard: 5 }
           - { project: chromium, shard: 6 }
           - { edition: ee, shard: 3 }
@@ -931,13 +756,18 @@ jobs:
       - name: Run tests-next ui
         # WebKit runs one worker per job: two WebKit workers and their two Strapi servers overload
         # the runner, and long tests run past their 30 s budget. Chromium keeps the default (2).
-        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ce' && matrix.project == 'webkit') && 6 || 2 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
+        run: yarn nx run @strapi/tests-e2e:test --skip-nx-cache -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}/${{ (matrix.edition == 'ee' && 2) || (matrix.project == 'webkit' && 6) || 4 }} ${{ matrix.project == 'webkit' && '--workers=1' || '' }}
         env:
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
           STRAPI_LICENSE: ${{ matrix.edition == 'ee' && secrets.strapiLicense || '' }}
-          # Flaky tracking on the Piwi dashboard, like the legacy e2e jobs. Empty without the
-          # secrets (fork PRs), which leaves the reporter off. `tests-next` in the label keeps
-          # these runs apart from the legacy ones of the same workflow run.
+          # EE checks the license offline, like the legacy e2e and API jobs: a gold license then
+          # gets the gold default features (cms-advanced-preview among them) instead of the
+          # registry's list. `e2e_enterprise_plugins` stays online: BYOK needs cms-byok-ai, which
+          # the defaults lack.
+          STRAPI_DISABLE_LICENSE_PING: ${{ matrix.edition == 'ee' && 'true' || '' }}
+          # Flaky tracking on the Piwi dashboard. Empty without the secrets (fork PRs), which
+          # leaves the reporter off. `tests-next` in the label keeps these runs apart from the
+          # runs of the removed legacy e2e jobs.
           PIWI_DASHBOARD_URL: ${{ secrets.PIWI_DASHBOARD_URL }}
           PIWI_API_KEY: ${{ secrets.PIWI_API_KEY }}
           PIWI_RUN_LABEL: ${{ github.run_id }}-${{ github.run_attempt }}-tests-next-${{ matrix.edition }}-${{ matrix.project }}
@@ -955,15 +785,16 @@ jobs:
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true'
     timeout-minutes: 30
     needs: [conditions, build]
-    name: 'tests-next api (${{ matrix.edition }}, ${{ matrix.database }})'
+    name: 'tests-next api (${{ matrix.edition }}, ${{ matrix.database }}, shard: ${{ matrix.shard }}/3)'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        edition: [ce]
+        # `ee` only where the license secret is available (see tests_next_ui).
+        edition: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '["ce","ee"]' || '["ce"]') }}
         database: [sqlite, postgres, mysql]
-        # The EE legs, one per database, where the license secret is available (see tests_next_ui).
-        include: ${{ fromJSON((github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && '[{"edition":"ee","database":"sqlite"},{"edition":"ee","database":"postgres"},{"edition":"ee","database":"mysql"}]' || '[]') }}
+        # Vitest splits the test files across the shards (`--shard`).
+        shard: [1, 2, 3]
     # Same images as the API integration jobs. A service whose image is empty doesn't start, so
     # each matrix entry starts only its own database. Credentials match the TESTS_DATABASE_*
     # defaults (tests-next/shared/src/db/database.ts): the suites create and drop a database per
@@ -1006,7 +837,7 @@ jobs:
       - name: Monorepo build
         uses: ./.github/actions/run-build
       - name: Run tests-next api
-        run: yarn nx run @strapi/tests-api:test --skip-nx-cache
+        run: yarn nx run @strapi/tests-api:test --skip-nx-cache -- --shard=${{ matrix.shard }}/3
         env:
           TESTS_DATABASE: ${{ matrix.database }}
           STRAPI_TEST_EDITION: ${{ matrix.edition }}
@@ -1014,7 +845,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ !cancelled() }}
         with:
-          name: tests-next-api-${{ matrix.edition }}-${{ matrix.database }}-reports
+          name: tests-next-api-${{ matrix.edition }}-${{ matrix.database }}-${{ matrix.shard }}-reports
           path: test-apps/next/reports/junit/
           retention-days: 7
           if-no-files-found: ignore
@@ -1124,8 +955,6 @@ jobs:
         unit_back,
         unit_back_vitest,
         unit_front,
-        e2e_ce,
-        e2e_ee,
         e2e_enterprise_plugins,
         migration_v5,
         api_ce_pg,

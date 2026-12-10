@@ -322,10 +322,18 @@ export class EditViewPage {
     return this.page.getByRole('combobox', { name: label, exact: true });
   }
 
+  /**
+   * An option of the open enumeration field: a value, or `Choose here`, which clears the field
+   * and is disabled when the field is required.
+   */
+  enumOption(value: string): Locator {
+    return this.page.getByRole('option', { name: value, exact: true });
+  }
+
   /** Picks a value in an enumeration field: `selectEnum('personality', 'playful')`. */
   async selectEnum(label: string, value: string) {
     await this.enumField(label).click();
-    await this.page.getByRole('option', { name: value, exact: true }).click();
+    await this.enumOption(value).click();
   }
 
   /** The `There are validation errors in your document` notification of a failed save or publish. */

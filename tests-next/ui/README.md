@@ -32,6 +32,11 @@ npx playwright test --ui                    # UI mode
   that window reuses it. After a `yarn build`, reopen the UI or rerun global setup from its
   Settings panel. Each run starts the Strapi server again, and the Stop button stops it.
 - **VS Code**: see [VS Code](#vs-code).
+- **A failed test**: its report entry has a `server.log` attachment, what the worker's Strapi
+  server printed from the start of the test (its `beforeEach` included) to its end
+  (`serverLogOnFailure` in [`fixtures/app.ts`](./fixtures/app.ts)). Passing tests get none. The
+  server keeps its last 200 KB of output, so a very verbose test loses its first lines. In CI it
+  is in the uploaded HTML report, next to the trace.
 
 Run `npx playwright` from `tests-next/ui`, or pass `--config tests-next/ui/playwright.config.ts`:
 from another folder, it doesn't use this config.
@@ -79,8 +84,8 @@ test('blocks an end user', async ({ seed, unique }) => {
 - **`resetScope`**: the database goes back to the worker's snapshot before each file, and each
   `--repeat-each` run of it (`'file'`, default), so a file's `beforeAll` and tests share data, or
   before each test (`test.use({ resetScope: 'test' })`). See [Resets](../README.md).
-- **Seeding**: a `SeedPlan` (locales, admin roles and users, end users, media, entries, API
-  tokens; see [Set up an app](../README.md#set-up-an-app)) goes through the running server.
+- **Seeding**: a `SeedPlan` (locales, admin roles and users, end users, media, review workflows,
+  entries, API tokens; see [Set up an app](../README.md#set-up-an-app)) goes through the running server.
   - `test.use({ seedPlan })` + `seeded`: seeded on the first use after a reset, then reused:
     once per file with `file` scope, once per test with `test` scope.
   - `seed(plan)`: in a test, `beforeEach` or a file-scope `beforeAll`. It returns the created ids,
@@ -94,6 +99,14 @@ test('blocks an end user', async ({ seed, unique }) => {
   when the instance lacks it; read the instance with the `features` fixture. See
   [Edition](../README.md#edition).
 - **Server**: the `server` fixture is the worker's Strapi server (`server.url`, `server.app`).
+- **Scheduled releases** (Content Releases, EE): `runScheduledRelease(server, releaseId)` from
+  `@strapi/tests-shared` runs now the job the scheduler armed for a release, as its cron would at
+  the release's date (`trigger: 'scheduled'`, in the scheduler's context), then cancels it.
+  Schedule the release at any future date first: no test waits for the real date. It resolves to
+  `{ outcome: 'released' }` or `{ outcome: 'failed', error }` (a blocked release), and throws when
+  the release isn't scheduled or already ran. It goes through the test plugin
+  (`POST /api/tests/content-releases/run-scheduled`). Example:
+  [`releases-page.ui-test.ts`](./tests/content-releases/releases-page.ui-test.ts).
 - **Schema changes**: a test that saves in the Content-Type Builder declares it with
   `test.use({ changesSchema: true })`. See [Tests that change the schema](#tests-that-change-the-schema).
 - **Another app**: a file that needs a feature flag or a plugin the default app doesn't have asks
@@ -274,7 +287,11 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
   ([`FieldDialog`](./pages/content-type-builder/content-type-builder-page.ts)): two kind
   buttons both named `has many` (`data-relation-type` tells them apart), two `Field name` boxes
   (their `name` attribute), and a target menu button named after the current target
-  (`aria-haspopup`). Page objects build on these; specs don't.
+  (`aria-haspopup`). The builder's list of fields also holds the fields of each component
+  field, inside its row and under their own names (`seo` has a `title`, like Article):
+  [`ContentTypeBuilderPage.editField`](./pages/content-type-builder/content-type-builder-page.ts)
+  takes the first `Edit <field>` button, the type's own field, listed before the component's.
+  Page objects build on these; specs don't.
   [`RolesPage.row`](./pages/settings/roles-page.ts) replaces a substring row match,
   [`Navigation.settingsLink`](./components/navigation.ts) replaces the XPath of `navToHeader`.
 - **Waits**: no `networkidle`, no `clickAndWait`, no `waitForTimeout`. After a click, wait for
@@ -397,7 +414,8 @@ fixtures) rebuilds the entries of the legacy `with-admin` data that the specs re
 - the 9 media files, from [`fixtures/media`](./fixtures/media) (`ted_lasso_profile.jpeg`…);
 - 3 authors with their profile pictures, 4 articles (2 `en`, 2 `fr`, each its own document as in
   `with-admin`) with their authors, 3 products (the first with its image, SEO and variations),
-  the `en` shop with its dynamic zone, and the upcoming match. Every entry is a draft.
+  the `en` shop with its dynamic zone (also `BASE_SHOP`, for a plan that seeds it with other
+  data), and the upcoming match. Every entry is a draft.
 
 A file opts in with its `seedPlan`; the others start from an empty database. It costs about 2 s
 per seed (9 uploads), so once per file with `file` scope, once per test with `test` scope:
@@ -419,7 +437,8 @@ test('opens an article', async ({ page, seeded }) => {
 The base seed doesn't rebuild the admin users, roles and API tokens of `with-admin` (the app has
 its own, see [Roles](#roles)), its releases and review workflows (EE), its media folders, or its
 Content Manager view configuration (the app uses the default layouts). A spec that relies on one
-of these seeds it.
+of these seeds it: the review-workflows specs assign the `Default` workflow to articles with
+`reviewWorkflows: [{ name: 'Default', contentTypes: ['api::article.article'] }]`.
 
 ## The app
 
@@ -492,8 +511,8 @@ The server mode (`serverMode`) is a project option, read by the worker fixture i
 [`fixtures/app.ts`](./fixtures/app.ts). A project for another mode only adds an entry to
 `projects`, with no change to the fixtures. Only `develop` exists today.
 
-CI runs each project in two `tests-next ui` jobs, one per shard (`--project=<name>
---shard=<i>/2`).
+CI runs each project in several `tests-next ui` jobs, one per shard (`--project=<name>
+--shard=<i>/<total>`, see [Workers and shards](#workers-and-shards)).
 
 ## Workers and shards
 
@@ -508,7 +527,7 @@ yarn test --workers=4
 yarn test --shard=1/2   # the first half of the files; --shard=2/2 runs the rest
 ```
 
-In CI, CE WebKit runs in 6 shards and every other browser and edition in 2. Chromium jobs use the
+In CI, CE WebKit runs in 6 shards, CE Chromium in 4 and the EE legs in 2. Chromium jobs use the
 default worker count, and WebKit jobs run one worker: on a CI runner, two WebKit workers and their
 servers slow each other down until long tests run out of time. One worker makes WebKit slower,
 hence its extra shards. Playwright splits by test count, not duration, so a shard with the long
@@ -596,15 +615,34 @@ test('as a seeded user', async ({ browser, server, seed, unique }) => {
 
 ## Environment variables
 
-| Variable              | Default | Effect                                                         |
-| --------------------- | ------- | -------------------------------------------------------------- |
-| `TESTS_WEBKIT`        | unset   | `true` adds the `webkit` project locally                       |
-| `CI`                  | unset   | Adds the `webkit` project, forbids `test.only`, JUnit and HTML |
-| `STRAPI_TEST_EDITION` | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                    |
-| `TESTS_PORT_BASE`     | `8600`  | First port of the suites; the ui suite uses the first range    |
-| `TESTS_REGENERATE`    | unset   | `true` regenerates the app and rebuilds its admin panel        |
-| `PIWI_DASHBOARD_URL`  | unset   | Adds the Piwi reporter (flaky tracking), see below             |
-| `PIWI_FIXTURES`       | unset   | `true`, with the reporter: Piwi capture (slows each test)      |
+| Variable                           | Default | Effect                                                                                                                                      |
+| ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TESTS_WEBKIT`                     | unset   | `true` adds the `webkit` project locally                                                                                                    |
+| `CI`                               | unset   | Adds the `webkit` project, forbids `test.only`, JUnit and HTML                                                                              |
+| `STRAPI_TEST_EDITION`              | `ce`    | `ee` runs the `@ee` and `@smoke` tests only                                                                                                 |
+| `STRAPI_LICENSE`                   | unset   | The license of `ee` runs, required there; dropped in `ce` runs                                                                              |
+| `STRAPI_DISABLE_LICENSE_PING`      | unset   | `true` checks a gold license offline, as CI's EE jobs do (see [License](#license))                                                          |
+| `TESTS_PORT_BASE`                  | `8600`  | First port of the suites; the ui suite uses the first range                                                                                 |
+| `TESTS_REGENERATE`                 | unset   | `true` regenerates the app and rebuilds its admin panel                                                                                     |
+| `PIWI_DASHBOARD_URL`               | unset   | Adds the Piwi reporter (flaky tracking), see below                                                                                          |
+| `PIWI_FIXTURES`                    | unset   | `true`, with the reporter: Piwi capture (slows each test)                                                                                   |
+| `STRAPI_ENTERPRISE_PLUGINS_PATH`   | unset   | Enables the plugins installed there in the app ([Enterprise plugins](../../docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md)) |
+| `PLAYWRIGHT_TRACE_SNAPSHOTS`       | unset   | `false` records traces without DOM and network snapshots                                                                                    |
+| `TESTS_REQUIRE_ENTERPRISE_PLUGINS` | unset   | `true` fails the run without the plugins path or when no Enterprise plugins test ran                                                        |
+
+### License
+
+An `ee` run needs `STRAPI_LICENSE`. Strapi reads the license features in one of two ways:
+
+- **Online** (the default): Strapi asks the license registry, and its list of features wins.
+- **Offline**, with `STRAPI_DISABLE_LICENSE_PING=true` and a gold license: Strapi doesn't call the
+  registry. A license with no `features` list gets the gold defaults (`DEFAULT_FEATURES.gold` in
+  `packages/core/core/src/ee/license.ts`), which include `cms-advanced-preview` but not
+  `cms-byok-ai`. An expired license is rejected offline, and the run fails as CE.
+
+The `ee` legs of the `tests-next ui` CI job check the license offline, like the legacy e2e and API
+jobs. Run with `STRAPI_DISABLE_LICENSE_PING=true` to get the same features locally. The
+`e2e_enterprise_plugins` job checks it online, because BYOK needs `cms-byok-ai`.
 
 CI passes `PIWI_DASHBOARD_URL`, `PIWI_API_KEY` and `PIWI_RUN_LABEL`
 (`<run id>-<attempt>-tests-next-<edition>-<project>`) to each `tests-next ui` job, so its flaky
