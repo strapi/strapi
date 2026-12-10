@@ -125,6 +125,8 @@ export const CreateReleaseFromSkippedDrawer = ({
       navigate(`../${response.data.data.id}`, { relative: 'path' });
     } else if (isBaseQueryError(response.error)) {
       toggleNotification({ type: 'danger', message: formatAPIError(response.error) });
+
+      return response.error;
     } else {
       toggleNotification({
         type: 'danger',

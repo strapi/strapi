@@ -95,6 +95,8 @@ export {
 } from './hooks/usePersistentState';
 /** @internal */
 export { useSettingsListPluginParams } from './hooks/useSettingsListExtensions';
+/** @internal */
+export { FormikPluginFormFields } from './components/PluginFormFields';
 export { useClearAdminCache as unstable_useClearAdminCache } from './hooks/useClearAdminCache';
 export { hasUnsavedChanges as unstable_hasUnsavedChanges } from './utils/unsavedChangesRegistry';
 export { useAdminUsers } from './services/users';

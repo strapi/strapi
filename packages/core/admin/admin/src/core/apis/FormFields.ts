@@ -5,7 +5,7 @@ import invariant from 'invariant';
 import type { Data } from '@strapi/types';
 
 /** The admin forms whose body can carry plugin values, under `plugins.<pluginId>` */
-const FORMS = ['role', 'user', 'content-api-token'] as const;
+const FORMS = ['role', 'user', 'content-api-token', 'release'] as const;
 
 type FormFieldsForm = (typeof FORMS)[number];
 
@@ -46,6 +46,7 @@ class FormFields {
     role: [],
     user: [],
     'content-api-token': [],
+    release: [],
   };
 
   private checkFormFields = (form: FormFieldsForm, formFields: FormFieldsArgs[]): void => {

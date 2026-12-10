@@ -6,6 +6,10 @@ const mockFindManyWithoutContentTypeEntryAttached = jest.fn();
 const mockCountActions = jest.fn();
 const mockCountNotReadyByRelease = jest.fn();
 const mockCountByStatus = jest.fn();
+const mockCreate = jest.fn();
+const mockCreateFromSkippedEntries = jest.fn();
+const mockUpdate = jest.fn();
+const mockDelete = jest.fn();
 
 jest.mock('../../utils', () => ({
   getService: jest.fn(() => ({
@@ -16,6 +20,10 @@ jest.mock('../../utils', () => ({
     countActions: mockCountActions,
     countNotReadyByRelease: mockCountNotReadyByRelease,
     countByStatus: mockCountByStatus,
+    create: mockCreate,
+    createFromSkippedEntries: mockCreateFromSkippedEntries,
+    update: mockUpdate,
+    delete: mockDelete,
     getContentTypesDataForActions: jest.fn(),
   })),
   getAllowedContentTypes: jest.fn(() => ['contentTypeA', 'contentTypeB']),
@@ -80,7 +88,80 @@ describe('Release controller', () => {
       expect(ctx.body.meta).toEqual({ pagination: {}, pendingReleasesCount: 2, statusCounts });
     });
   });
+  /**
+   * The admin form extensions as without plugins: `plugins` leaves the body, and `save` saves.
+   * The spies show what the controllers hand them
+   */
+  const mockFormExtensions = ({
+    existing = { id: 1 },
+  }: { existing?: { id: number } | null } = {}) => {
+    const saved: Array<{ entity: unknown; undo?: (entity: unknown) => unknown }> = [];
+    const prepare = jest.fn(async (_form: string, { body }: { body: Record<string, unknown> }) => {
+      const { plugins: _plugins, ...data } = body;
+
+      return {
+        data,
+        save: jest.fn(
+          async (saveEntity: () => Promise<unknown>, undo?: (e: unknown) => unknown) => {
+            const entity = await saveEntity();
+            saved.push({ entity, undo });
+
+            return entity;
+          }
+        ),
+      };
+    });
+    const findOne = jest.fn().mockResolvedValue(existing);
+
+    global.strapi = {
+      admin: {
+        services: {
+          'form-extensions': { internal_prepare: prepare },
+          permission: {
+            createPermissionsManager: () => ({ sanitizeOutput: (value: unknown) => value }),
+          },
+        },
+      },
+      db: { query: jest.fn(() => ({ findOne })) },
+    } as unknown as typeof global.strapi;
+
+    return { prepare, saved, findOne };
+  };
+
   describe('create', () => {
+    beforeEach(() => {
+      mockFormExtensions();
+    });
+
+    it('runs the plugin steps of the release form, and deletes the release if they fail after', async () => {
+      const { prepare, saved } = mockFormExtensions();
+      mockCreate.mockResolvedValue({ id: 7, name: 'Spring' });
+      const ability = {};
+      const ctx = {
+        state: { user: { id: 1 }, userAbility: ability },
+        request: {
+          body: { name: 'Spring', scheduledAt: null, timezone: null, plugins: { spaces: 'fr' } },
+        },
+        created: jest.fn(),
+      };
+
+      // @ts-expect-error partial context
+      await releaseController.create(ctx);
+
+      expect(prepare).toHaveBeenCalledWith('release', {
+        body: ctx.request.body,
+        user: ctx.state.user,
+        ability,
+      });
+      // Core never sees the plugin values
+      expect(mockCreate).toHaveBeenCalledWith(
+        { name: 'Spring', scheduledAt: null, timezone: null },
+        { user: ctx.state.user }
+      );
+      await saved[0].undo?.({ id: 7 });
+      expect(mockDelete).toHaveBeenCalledWith(7);
+    });
+
     it('throws an error given bad request arguments', async () => {
       const ctx = {
         state: {
@@ -97,7 +178,118 @@ describe('Release controller', () => {
     });
   });
 
+  describe('createFromSkippedEntries', () => {
+    it('runs the plugin steps of the release form and keeps the carried over count', async () => {
+      const { prepare, saved } = mockFormExtensions();
+      mockCreateFromSkippedEntries.mockResolvedValue({ release: { id: 9 }, actionsCount: 3 });
+      const ctx = {
+        state: { user: { id: 1 }, userAbility: {} },
+        params: { id: '4' },
+        request: { body: { name: 'Retry', scheduledAt: null, timezone: null, plugins: null } },
+        created: jest.fn(),
+      };
+
+      // @ts-expect-error partial context
+      await releaseController.createFromSkippedEntries(ctx);
+
+      expect(prepare).toHaveBeenCalledWith(
+        'release',
+        expect.objectContaining({ body: ctx.request.body })
+      );
+      expect(mockCreateFromSkippedEntries).toHaveBeenCalledWith(
+        4,
+        { name: 'Retry', scheduledAt: null, timezone: null },
+        { user: ctx.state.user }
+      );
+      expect(ctx.created).toHaveBeenCalledWith({
+        data: { id: 9, actions: { meta: { count: 3 } } },
+      });
+      await saved[0].undo?.({ id: 9 });
+      expect(mockDelete).toHaveBeenCalledWith(9);
+    });
+  });
+
+  describe('createFromSkippedEntries 404', () => {
+    it.each(['7e0', '2147483648'])(
+      'answers 404 for the source %s, before plugins run',
+      async (id) => {
+        const { prepare } = mockFormExtensions();
+        const ctx = { state: { user: {}, userAbility: {} }, params: { id }, request: { body: {} } };
+
+        // @ts-expect-error partial context
+        await expect(releaseController.createFromSkippedEntries(ctx)).rejects.toThrow(
+          'No release found'
+        );
+        expect(prepare).not.toHaveBeenCalled();
+      }
+    );
+
+    it('answers 404 for a missing source, before plugins run', async () => {
+      const { prepare } = mockFormExtensions({ existing: null });
+      const ctx = {
+        state: { user: {}, userAbility: {} },
+        params: { id: '4' },
+        request: { body: {} },
+      };
+
+      // @ts-expect-error partial context
+      await expect(releaseController.createFromSkippedEntries(ctx)).rejects.toThrow(
+        'No release found'
+      );
+      expect(prepare).not.toHaveBeenCalled();
+    });
+  });
+
   describe('update', () => {
+    beforeEach(() => {
+      mockFormExtensions();
+    });
+
+    it('runs the plugin steps with the matched release id', async () => {
+      const { prepare } = mockFormExtensions();
+      mockUpdate.mockResolvedValue({ id: 1 });
+      const ctx = {
+        state: { user: { id: 1 }, userAbility: {} },
+        params: { id: '1' },
+        request: { body: { name: 'Spring', plugins: { spaces: 'fr' } } },
+      };
+
+      // @ts-expect-error partial context
+      await releaseController.update(ctx);
+
+      expect(prepare).toHaveBeenCalledWith('release', expect.objectContaining({ entityId: 1 }));
+      expect(mockUpdate).toHaveBeenCalledWith(1, { name: 'Spring' }, { user: ctx.state.user });
+    });
+
+    it.each(['7e0', '0x01', '2147483648', 'abc'])(
+      'answers 404 for the route id %s, before plugins run',
+      async (id) => {
+        const { prepare } = mockFormExtensions();
+        const ctx = {
+          state: { user: {}, userAbility: {} },
+          params: { id },
+          request: { body: { name: 'Spring' } },
+        };
+
+        // @ts-expect-error partial context
+        await expect(releaseController.update(ctx)).rejects.toThrow('No release found');
+        expect(prepare).not.toHaveBeenCalled();
+      }
+    );
+
+    it('answers 404 for a missing release, before plugins run', async () => {
+      const { prepare } = mockFormExtensions({ existing: null });
+      const ctx = {
+        state: { user: {}, userAbility: {} },
+        params: { id: '5' },
+        request: { body: { name: 'Spring' } },
+      };
+
+      // @ts-expect-error partial context
+      await expect(releaseController.update(ctx)).rejects.toThrow('No release found');
+      expect(prepare).not.toHaveBeenCalled();
+    });
+
     it('throws an error given bad request arguments', async () => {
       const ctx = {
         state: {
@@ -110,7 +302,7 @@ describe('Release controller', () => {
           },
         },
         params: {
-          id: 1,
+          id: '1',
         },
       };
 
@@ -131,7 +323,7 @@ describe('Release controller', () => {
           },
         },
         params: {
-          id: 1,
+          id: '1',
         },
       };
 

@@ -1,8 +1,14 @@
 import * as React from 'react';
 
 import {
+  FormikPluginFormFields,
+  useAPIErrorHandler,
+  useStrapiApp,
+} from '@strapi/admin/strapi-admin';
+import {
   Button,
   Checkbox,
+  Grid,
   Combobox,
   ComboboxOption,
   DatePicker,
@@ -26,10 +32,12 @@ import { Form, Formik, useFormikContext, type FormikHelpers } from 'formik';
 import { useIntl, type MessageDescriptor } from 'react-intl';
 
 import { RELEASE_CONDITIONS } from '../../../shared/constants';
+import { isBaseQueryError, type BaseQueryError } from '../utils/api';
 import { getTimezoneName, getTimezones, getWallClock, type TimezoneOption } from '../utils/time';
 import { RELEASE_SCHEMA } from '../validation/schemas';
 
 import type { ReleaseCondition } from '../../../shared/contracts/releases';
+import type { Data } from '@strapi/types';
 
 /**
  * The release side panels' size: the whole screen but its inset on a phone, 50rem from `sm` up.
@@ -59,6 +67,8 @@ export interface ReleaseDrawerValues {
   // IANA name, e.g. Europe/Paris
   timezone: string | null;
   releaseCondition: ReleaseCondition;
+  /** Values of the fields plugins add, by plugin id. Unset until a plugin field changes */
+  plugins?: Record<string, unknown>;
 }
 
 interface FormValues {
@@ -69,12 +79,16 @@ interface FormValues {
   // A value of the timezone list
   timezone: string | null;
   releaseCondition: ReleaseCondition;
+  plugins?: Record<string, unknown>;
 }
 
 interface ReleaseDrawerProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (values: ReleaseDrawerValues) => Promise<void> | void;
+  /** Return the API error of a refused save: its validation errors show on the fields */
+  onSubmit: (values: ReleaseDrawerValues) => Promise<BaseQueryError | void> | void;
+  /** The edited release, for the plugin fields. Unset when the drawer creates one */
+  releaseId?: Data.ID;
   title: string;
   submitLabel: string;
   initialValues: Omit<ReleaseDrawerValues, 'scheduledAt'> & {
@@ -97,12 +111,18 @@ export const ReleaseDrawer = ({
   title,
   submitLabel,
   initialValues,
+  releaseId,
   defaultTimezone: settingsTimezone,
   isSubmitting = false,
   isSubmitDisabled = false,
   children,
 }: ReleaseDrawerProps) => {
   const { formatMessage } = useIntl();
+  const { _unstableFormatValidationErrors: formatValidationErrors } = useAPIErrorHandler();
+  const hasPluginFields = useStrapiApp(
+    'ReleaseDrawer',
+    (state) => state.formFields.get('release').length > 0
+  );
   const drawerRef = React.useRef<HTMLDivElement>(null);
   const isEscapeForPickerRef = React.useRef(false);
 
@@ -150,11 +170,11 @@ export const ReleaseDrawer = ({
     releaseCondition: initialValues.releaseCondition,
   };
 
-  const handleSubmit = (values: FormValues) => {
+  const handleSubmit = async (values: FormValues, { setErrors }: FormikHelpers<FormValues>) => {
     const timezoneName =
       values.isScheduled && values.timezone ? getTimezoneName(values.timezone) : null;
 
-    return onSubmit({
+    const error = await onSubmit({
       name: values.name,
       scheduledAt:
         values.isScheduled && values.date && values.time && timezoneName
@@ -162,7 +182,19 @@ export const ReleaseDrawer = ({
           : null,
       timezone: timezoneName,
       releaseCondition: values.releaseCondition,
+      // Only once a plugin field changed: plugins load their saved values themselves
+      ...(values.plugins !== undefined && { plugins: values.plugins }),
     });
+
+    // A plugin's errors show on its fields, at `plugins.<pluginId>`
+    if (
+      error &&
+      isBaseQueryError(error) &&
+      error.name === 'ValidationError' &&
+      'details' in error
+    ) {
+      setErrors(formatValidationErrors(error));
+    }
   };
 
   return (
@@ -227,6 +259,16 @@ export const ReleaseDrawer = ({
                 </div>
                 <div className="border-t border-border" />
                 <ReleaseModeField />
+                {hasPluginFields && (
+                  <>
+                    <div className="border-t border-border" />
+                    <div className="p-4">
+                      <Grid.Root gap={4}>
+                        <FormikPluginFormFields form="release" entityId={releaseId} />
+                      </Grid.Root>
+                    </div>
+                  </>
+                )}
               </div>
               <DrawerFooter>
                 <div className="flex justify-between border-t border-border pt-4">
