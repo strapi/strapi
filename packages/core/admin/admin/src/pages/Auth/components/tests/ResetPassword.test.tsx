@@ -121,7 +121,7 @@ describe('ResetPassword', () => {
               challengeToken: 'a'.repeat(64),
               expiresIn: 300,
               trustedDeviceDays: 30,
-              passkeyAvailable: true,
+              factors: { totp: true, passkey: true, recoveryCode: true },
             },
           })
         )
@@ -144,7 +144,9 @@ describe('ResetPassword', () => {
       expect(await findByText(/"pathname":"\/auth\/mfa"/)).toBeInTheDocument();
       expect(await findByText(/"rememberMe":false/)).toBeInTheDocument();
       expect(await findByText(/"trustedDeviceDays":30/)).toBeInTheDocument();
-      expect(await findByText(/"passkeyAvailable":true/)).toBeInTheDocument();
+      expect(
+        await findByText(/"factors":\{"totp":true,"passkey":true,"recoveryCode":true\}/)
+      ).toBeInTheDocument();
       // no session was ever created on the challenge branch
       expect(window.localStorage.getItem('jwtToken')).toBeNull();
     });

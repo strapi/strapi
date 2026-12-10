@@ -21,6 +21,8 @@ import { translatedErrors } from '../../../utils/translatedErrors';
 import { ceremonyErrorKind, passkeyAvailability } from '../../../utils/webauthn';
 import { getRedirectTo } from '../utils';
 
+import type { MfaChallengeFactors } from '../../../../../shared/contracts/authentication';
+
 /** `createBrowserRouter` persists router state in `window.history.state.usr` and restores it on a
  * full reload, so the history-clearing effect below is what makes a refresh return to login. */
 export interface MfaChallengeLocationState {
@@ -29,9 +31,20 @@ export interface MfaChallengeLocationState {
   rememberMe: boolean;
   /** Optional only because an older bundle's state may be in flight; read as null. */
   trustedDeviceDays?: number | null;
-  /** Optional for the same reason; read as false, and the code field always works. */
-  passkeyAvailable?: boolean;
+  /** Optional for the same reason; read as an authenticator app and recovery codes, and the code
+   * field always works. */
+  factors?: MfaChallengeFactors;
 }
+
+/** What an absent `factors` reads as: the code field, as before passkeys could stand alone. */
+const DEFAULT_FACTORS: MfaChallengeFactors = { totp: true, passkey: false, recoveryCode: true };
+
+const isFactors = (value: unknown): value is MfaChallengeFactors =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as MfaChallengeFactors).totp === 'boolean' &&
+  typeof (value as MfaChallengeFactors).passkey === 'boolean' &&
+  typeof (value as MfaChallengeFactors).recoveryCode === 'boolean';
 
 const isChallengeState = (value: unknown): value is MfaChallengeLocationState =>
   typeof value === 'object' &&
@@ -42,8 +55,8 @@ const isChallengeState = (value: unknown): value is MfaChallengeLocationState =>
   (typeof (value as MfaChallengeLocationState).trustedDeviceDays === 'number' ||
     (value as MfaChallengeLocationState).trustedDeviceDays === null ||
     (value as MfaChallengeLocationState).trustedDeviceDays === undefined) &&
-  (typeof (value as MfaChallengeLocationState).passkeyAvailable === 'boolean' ||
-    (value as MfaChallengeLocationState).passkeyAvailable === undefined);
+  (isFactors((value as MfaChallengeLocationState).factors) ||
+    (value as MfaChallengeLocationState).factors === undefined);
 
 // The server's bounds. Which factor it is gets decided server-side.
 const MFA_SCHEMA = yup.object().shape({
@@ -189,7 +202,8 @@ const MfaChallenge = () => {
 
   /** Called per render rather than hoisted: module scope would freeze the answer for the life of
    * the bundle, and defeat the per-test mock. */
-  const availability = challenge.passkeyAvailable === true ? passkeyAvailability() : null;
+  const factors = challenge.factors ?? DEFAULT_FACTORS;
+  const availability = factors.passkey ? passkeyAvailability() : null;
   const showPasskey = availability === 'available';
 
   /** Three steps that must stay in this order: options (which stores the ceremony's challenge on
@@ -268,11 +282,24 @@ const MfaChallenge = () => {
                 textAlign="center"
                 display="block"
               >
-                {formatMessage({
-                  id: 'Auth.form.mfa.subtitle',
-                  defaultMessage:
-                    'Enter the code from your authenticator app, or one of your recovery codes.',
-                })}
+                {/* An account whose only factor is a passkey has no app to read a code from: the
+                    field takes a recovery code, and says so. */}
+                {factors.totp
+                  ? formatMessage({
+                      id: 'Auth.form.mfa.subtitle',
+                      defaultMessage:
+                        'Enter the code from your authenticator app, or one of your recovery codes.',
+                    })
+                  : factors.passkey
+                    ? formatMessage({
+                        id: 'Auth.form.mfa.subtitle.passkey',
+                        defaultMessage: 'Use your passkey, or enter one of your recovery codes.',
+                      })
+                    : formatMessage({
+                        id: 'Auth.form.mfa.subtitle.recoveryOnly',
+                        defaultMessage:
+                          'Your passkeys cannot be used to log in right now. Enter one of your recovery codes.',
+                      })}
               </Typography>
             </Box>
             {expired ? (
@@ -293,10 +320,17 @@ const MfaChallenge = () => {
           >
             <Flex direction="column" alignItems="stretch" gap={6}>
               <InputRenderer
-                label={formatMessage({
-                  id: 'Auth.form.mfa.code.label',
-                  defaultMessage: 'Authentication code',
-                })}
+                label={
+                  factors.totp
+                    ? formatMessage({
+                        id: 'Auth.form.mfa.code.label',
+                        defaultMessage: 'Authentication code',
+                      })
+                    : formatMessage({
+                        id: 'Auth.form.mfa.code.label.recovery',
+                        defaultMessage: 'Recovery code',
+                      })
+                }
                 name="code"
                 required
                 type="string"

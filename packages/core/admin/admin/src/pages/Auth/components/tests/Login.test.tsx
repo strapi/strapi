@@ -68,7 +68,7 @@ describe('ResetPassword', () => {
               challengeToken: 'a'.repeat(64),
               expiresIn: 300,
               trustedDeviceDays: null,
-              passkeyAvailable: false,
+              factors: { totp: true, passkey: false, recoveryCode: true },
             },
           })
         )
@@ -108,7 +108,7 @@ describe('ResetPassword', () => {
               challengeToken: 'a'.repeat(64),
               expiresIn: 300,
               trustedDeviceDays: 30,
-              passkeyAvailable: false,
+              factors: { totp: true, passkey: false, recoveryCode: true },
             },
           })
         )
@@ -129,7 +129,7 @@ describe('ResetPassword', () => {
       expect(await findByText(/"trustedDeviceDays":30/)).toBeInTheDocument();
     });
 
-    it('carries passkeyAvailable into the challenge state', async () => {
+    it('carries the factors into the challenge state', async () => {
       server.use(
         http.post('/admin/login', () =>
           HttpResponse.json({
@@ -138,7 +138,7 @@ describe('ResetPassword', () => {
               challengeToken: 'a'.repeat(64),
               expiresIn: 300,
               trustedDeviceDays: null,
-              passkeyAvailable: true,
+              factors: { totp: true, passkey: true, recoveryCode: true },
             },
           })
         )
@@ -157,7 +157,9 @@ describe('ResetPassword', () => {
       fireEvent.click(getByRole('button', { name: 'Login' }));
 
       // the probe prints JSON.stringify({ pathname, search, state })
-      expect(await findByText(/"passkeyAvailable":true/)).toBeInTheDocument();
+      expect(
+        await findByText(/"factors":\{"totp":true,"passkey":true,"recoveryCode":true\}/)
+      ).toBeInTheDocument();
     });
 
     it('shows the locked-account message when login answers 403 MFA_LOCKED', async () => {

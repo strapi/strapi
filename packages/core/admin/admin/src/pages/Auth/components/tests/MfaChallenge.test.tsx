@@ -39,8 +39,11 @@ const STATE = {
   expiresIn: 300,
   rememberMe: false,
   trustedDeviceDays: null,
-  passkeyAvailable: false,
+  factors: { totp: true, passkey: false, recoveryCode: true },
 };
+
+/** The challenge state of an account holding an authenticator app and a passkey. */
+const WITH_PASSKEY = { totp: true, passkey: true, recoveryCode: true };
 
 const renderChallenge = (state: object | null = STATE, search = '') =>
   render(
@@ -272,18 +275,48 @@ describe('MfaChallenge', () => {
     },
   };
 
+  it('asks a passkey-only account for its passkey or a recovery code', () => {
+    renderChallenge({ ...STATE, factors: { totp: false, passkey: true, recoveryCode: true } });
+
+    expect(
+      screen.getByText('Use your passkey, or enter one of your recovery codes.')
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Recovery code*')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use a passkey' })).toBeInTheDocument();
+  });
+
+  it('asks for a recovery code when the passkeys of a passkey-only account are not accepted', () => {
+    renderChallenge({ ...STATE, factors: { totp: false, passkey: false, recoveryCode: true } });
+
+    expect(
+      screen.getByText(
+        'Your passkeys cannot be used to log in right now. Enter one of your recovery codes.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Recovery code*')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a passkey' })).not.toBeInTheDocument();
+  });
+
+  it('reads a state from an older bundle, with no factors, as an authenticator app', () => {
+    const { factors: _, ...older } = STATE;
+    renderChallenge(older);
+
+    expect(screen.getByLabelText('Authentication code*')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use a passkey' })).not.toBeInTheDocument();
+  });
+
   it('offers the passkey button only when the challenge says a passkey is available', () => {
     const without = renderChallenge(STATE);
     expect(screen.queryByRole('button', { name: 'Use a passkey' })).not.toBeInTheDocument();
     without.unmount();
 
-    renderChallenge({ ...STATE, passkeyAvailable: true });
+    renderChallenge({ ...STATE, factors: WITH_PASSKEY });
     expect(screen.getByRole('button', { name: 'Use a passkey' })).toBeInTheDocument();
   });
 
   it('hides the passkey button in a browser without WebAuthn', () => {
     jest.mocked(browserSupportsWebAuthn).mockReturnValue(false);
-    renderChallenge({ ...STATE, passkeyAvailable: true });
+    renderChallenge({ ...STATE, factors: WITH_PASSKEY });
 
     expect(screen.queryByRole('button', { name: 'Use a passkey' })).not.toBeInTheDocument();
     // The code path is untouched
@@ -309,7 +342,7 @@ describe('MfaChallenge', () => {
       ...STATE,
       rememberMe: true,
       trustedDeviceDays: 30,
-      passkeyAvailable: true,
+      factors: WITH_PASSKEY,
     });
 
     await user.click(screen.getByRole('checkbox', { name: 'Trust this device for 30 days' }));
@@ -344,7 +377,7 @@ describe('MfaChallenge', () => {
     const { user } = renderChallenge({
       ...STATE,
       trustedDeviceDays: 30,
-      passkeyAvailable: true,
+      factors: WITH_PASSKEY,
     });
 
     await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
@@ -362,7 +395,7 @@ describe('MfaChallenge', () => {
       .mocked(startAuthentication)
       .mockRejectedValue(Object.assign(new Error('dismissed'), { name: 'NotAllowedError' }));
 
-    const { user } = renderChallenge({ ...STATE, passkeyAvailable: true });
+    const { user } = renderChallenge({ ...STATE, factors: WITH_PASSKEY });
     await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
 
     await waitFor(() =>
@@ -383,7 +416,7 @@ describe('MfaChallenge', () => {
       .mocked(startAuthentication)
       .mockRejectedValue(Object.assign(new Error('boom'), { name: 'UnknownError' }));
 
-    const { user } = renderChallenge({ ...STATE, passkeyAvailable: true });
+    const { user } = renderChallenge({ ...STATE, factors: WITH_PASSKEY });
     await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
 
     expect(
@@ -410,7 +443,7 @@ describe('MfaChallenge', () => {
       )
     );
 
-    const { user } = renderChallenge({ ...STATE, passkeyAvailable: true });
+    const { user } = renderChallenge({ ...STATE, factors: WITH_PASSKEY });
     await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
 
     await screen.findByText('Could not verify that passkey.');
@@ -446,7 +479,7 @@ describe('MfaChallenge', () => {
       )
     );
 
-    const { user } = renderChallenge({ ...STATE, passkeyAvailable: true });
+    const { user } = renderChallenge({ ...STATE, factors: WITH_PASSKEY });
     await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
 
     await screen.findByText('Could not verify that passkey.');
@@ -482,7 +515,7 @@ describe('MfaChallenge', () => {
       }) as never
     );
 
-    const { user } = renderChallenge({ ...STATE, passkeyAvailable: true });
+    const { user } = renderChallenge({ ...STATE, factors: WITH_PASSKEY });
     await user.click(screen.getByRole('button', { name: 'Use a passkey' }));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled());
@@ -554,7 +587,7 @@ describe('MfaChallenge', () => {
       )
     );
 
-    const { user } = renderChallenge({ ...STATE, passkeyAvailable: true });
+    const { user } = renderChallenge({ ...STATE, factors: WITH_PASSKEY });
     await user.type(screen.getByLabelText('Authentication code*'), '123456');
     submitVerify();
 
@@ -579,7 +612,7 @@ describe('MfaChallenge', () => {
   it('says the attempt has expired once the challenge lapses, and stops offering a submit', async () => {
     jest.useFakeTimers({ advanceTimers: true });
     try {
-      renderChallenge({ ...STATE, expiresIn: 2, passkeyAvailable: true });
+      renderChallenge({ ...STATE, expiresIn: 2, factors: WITH_PASSKEY });
 
       expect(screen.getByRole('button', { name: 'Verify' })).toBeEnabled();
 
@@ -610,7 +643,7 @@ describe('MfaChallenge', () => {
     Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
 
     try {
-      renderChallenge({ ...STATE, passkeyAvailable: true });
+      renderChallenge({ ...STATE, factors: WITH_PASSKEY });
 
       expect(screen.queryByRole('button', { name: 'Use a passkey' })).not.toBeInTheDocument();
       expect(

@@ -127,7 +127,7 @@ const ResetPassword = () => {
           expiresIn: res.data.expiresIn,
           rememberMe: false,
           trustedDeviceDays: res.data.trustedDeviceDays ?? null,
-          passkeyAvailable: res.data.passkeyAvailable === true,
+          factors: res.data.factors,
         };
         navigate('/auth/mfa', { state });
         return;
