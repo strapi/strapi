@@ -47,6 +47,7 @@ export const MFA_MODEL = {
   recoveryCode: 'admin::mfa-recovery-code',
   event: 'admin::mfa-event',
   trustedDevice: 'admin::mfa-trusted-device',
+  stepUp: 'admin::mfa-step-up',
 } as const satisfies Record<string, UID.ContentType>;
 
 /* -------------------------------------------------------------------------------------------------
@@ -187,6 +188,18 @@ export const createRequest = (server: Server, { token }: { token?: string } = {}
   }) as LegacyRequest;
 };
 
+/**
+ * A real `SUPER_ADMIN` login: requests on it, and its `Authorization` header for a step-up that
+ * the same login then spends (a step-up token belongs to the login that obtained it).
+ */
+export const superAdminSession = async (server: Server) => {
+  const token = await adminLogin(server, SUPER_ADMIN.email, SUPER_ADMIN.password);
+  return {
+    rq: createRequest(server, { token }),
+    headers: { Authorization: `Bearer ${token}` } as Record<string, string>,
+  };
+};
+
 /** Requests as `SUPER_ADMIN`, with the token of a real login (`createAuthRequest({ strapi })`). */
 export const createSuperAdminRequest = async (server: Server) =>
   createRequest(server, {
@@ -271,3 +284,62 @@ export const waitForNextTotpStep = () =>
   new Promise((resolve) => {
     setTimeout(resolve, (31 - (Math.floor(Date.now() / 1000) % 30)) * 1000);
   });
+
+/* -------------------------------------------------------------------------------------------------
+ * Step-up re-authentication
+ * -----------------------------------------------------------------------------------------------*/
+
+/** `REAUTH_HEADER` of @strapi/admin: the request header a step-up token travels in. */
+export const REAUTH_HEADER = 'X-Strapi-Reauth';
+
+/** A proof for `POST /admin/mfa/reauth`. A bare string is a code: six digits are a TOTP code,
+ * anything else a recovery code. */
+export type StepUpProof =
+  | string
+  | { method: 'totp' | 'recovery'; code: string }
+  | { method: 'password'; password: string }
+  | { method: 'recent-login' }
+  | { method: 'passkey'; challengeToken: string; assertion: unknown };
+
+const proofBody = (proof: StepUpProof) =>
+  typeof proof === 'string'
+    ? { method: /^\d{6}$/.test(proof.replace(/\s+/g, '')) ? 'totp' : 'recovery', code: proof }
+    : proof;
+
+/** `POST /admin/mfa/reauth` with the session in `headers`, as it answered. */
+export const requestStepUp = (
+  server: Server,
+  headers: Record<string, string>,
+  action: string,
+  proof: StepUpProof,
+  { subjectId }: { subjectId?: Data.ID } = {}
+) =>
+  createRequest(server).post('/admin/mfa/reauth', {
+    headers,
+    body: {
+      action,
+      ...(subjectId !== undefined ? { subjectId } : {}),
+      ...proofBody(proof),
+    },
+  });
+
+/**
+ * `headers` plus a fresh step-up token for `action`, for the request that spends it. Throws with
+ * the server's answer when the step-up is refused, so a test that expects it to pass fails on the
+ * step-up rather than on the request after it.
+ */
+export const withStepUp = async (
+  server: Server,
+  headers: Record<string, string>,
+  action: string,
+  proof: StepUpProof,
+  options: { subjectId?: Data.ID } = {}
+): Promise<Record<string, string>> => {
+  const res = await requestStepUp(server, headers, action, proof, options);
+  if (res.statusCode !== 200) {
+    throw new Error(
+      `Step-up for ${action} was refused with ${res.statusCode}: ${JSON.stringify(res.body)}`
+    );
+  }
+  return { ...headers, [REAUTH_HEADER]: res.body.data.reauthToken };
+};

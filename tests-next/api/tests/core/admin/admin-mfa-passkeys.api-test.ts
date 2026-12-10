@@ -6,19 +6,22 @@ import type { TestApp } from '../../helpers';
 import {
   bearerFor,
   createRequest,
-  createSuperAdminRequest,
   createUser,
   MFA_MODEL,
   readUserState,
+  requestStepUp,
   resetSharedMfaState,
   role,
   setServerConfig,
   setupMfaApp,
   superAdminLoginInfo,
+  superAdminSession,
   totpFor,
   user as seededUser,
   waitForNextTotpStep,
+  withStepUp,
   type LegacyRequest,
+  type StepUpProof,
 } from './utils/mfa';
 import { getServerConfig } from './utils/sessions';
 
@@ -33,6 +36,17 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
   const http = () => createRequest(ctx.server);
 
   let rq: LegacyRequest; // super admin, authenticated
+  /** The super admin's login, for the step-ups it spends. */
+  let superHeaders: Record<string, string>;
+  /** A super admin step-up: it has no factor, so its password. */
+  const superStepUp = (action: string, subjectId?: number) =>
+    withStepUp(
+      ctx.server,
+      superHeaders,
+      action,
+      { method: 'password', password: superAdminLoginInfo.password },
+      { subjectId }
+    );
   let editor: { id: number; email: string };
   const editorPassword = 'Password123';
   let editorRecoveryCodes: string[] = [];
@@ -48,16 +62,29 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
   /** A session minted for the enrolled editor, without a challenge. */
   const editorBearer = () => bearerFor(ctx.server, editor.email);
 
-  const editorRq = async (url: string, method: string, body?: Record<string, unknown>) =>
-    http()({ url: `/admin${url}`, method, body, headers: await editorBearer() });
+  /** On a fresh login unless `headers` names one: a step-up is spent on the login that took it. */
+  const editorRq = async (
+    url: string,
+    method: string,
+    body?: Record<string, unknown>,
+    headers?: Record<string, string>
+  ) => http()({ url: `/admin${url}`, method, body, headers: headers ?? (await editorBearer()) });
+
+  /** A login of the editor with a step-up for `action` from `proof`. */
+  const editorStepUp = async (action: string, proof: string) =>
+    withStepUp(ctx.server, await editorBearer(), action, proof);
 
   const loginEditor = () =>
     http().post('/admin/login', {
       body: { email: editor.email, password: editorPassword },
     });
 
-  const putSettings = (body: Record<string, unknown>) =>
-    rq({ url: '/admin/security-settings', method: 'PUT', body });
+  const putSettings = (body: Record<string, unknown>, headers?: Record<string, string>) =>
+    rq({ url: '/admin/security-settings', method: 'PUT', body, headers });
+
+  /** Turning passkeys off is a downgrade: a step-up, then the save. */
+  const turnPasskeysOff = async () =>
+    putSettings({ passkeys: { enabled: false } }, await superStepUp('security-settings.downgrade'));
 
   const passkeyRows = (userId: number | string) =>
     queryDb<any[]>(ctx.server, MFA_MODEL.factor, 'findMany', {
@@ -96,7 +123,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
         ],
       },
     });
-    rq = await createSuperAdminRequest(ctx.server);
+    ({ rq, headers: superHeaders } = await superAdminSession(ctx.server));
 
     const me = await rq({ url: '/admin/users/me', method: 'GET' });
     superAdminId = me.body.data.id;
@@ -107,9 +134,12 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
 
     // Enrol the editor over HTTP; keep the secret and the recovery codes for later gates.
     const headers = await editorBearer();
+    // No factor yet, so the step-up is the password
     const enrol = await http().post('/admin/mfa/enrol', {
-      body: { password: editorPassword },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', {
+        method: 'password',
+        password: editorPassword,
+      }),
     });
     expect(enrol.statusCode).toBe(200);
     editorSecret = enrol.body.data.secret;
@@ -162,7 +192,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
           await rq({
             url: `${administratorPasskeysUrl}/remove`,
             method: 'POST',
-            body: { password: superAdminLoginInfo.password },
+            body: {},
           })
         ).statusCode
       ).toBe(404);
@@ -182,11 +212,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
 
   test('a caller with no factor cannot register a passkey', async () => {
     // The super admin is unenrolled after the reset.
-    const res = await rq({
-      url: '/admin/mfa/passkeys/options',
-      method: 'POST',
-      body: { password: superAdminLoginInfo.password, code: '123456' },
-    });
+    const res = await rq({ url: '/admin/mfa/passkeys/options', method: 'POST', body: {} });
 
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.body)).toContain(
@@ -194,11 +220,11 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     );
   });
 
-  test('a wrong password is refused without spending a factor attempt', async () => {
+  test('an enrolled account cannot step up with its password, and the refusal spends no attempt', async () => {
     // The account-scoped throttle counts on the `failedAttempts` column of the user's
-    // `admin::mfa-user-state` row, and a wrong code also writes a `challenge_failed` notice.
-    // `assertPasswordAndFactor` throws on a bad password before `assertFactor` -- the only place
-    // that charges either -- ever runs, so neither may move.
+    // `admin::mfa-user-state` row, and a wrong code also writes a `challenge_failed` notice. A
+    // password-only step-up would be the stolen session plus the password the second factor
+    // exists to back up, so it is refused before anything is checked, and neither may move.
     const countChallengeFailures = async () => ({
       notices: await queryDb(ctx.server, MFA_MODEL.event, 'count', {
         where: { userId: editor.id, type: 'challenge_failed' },
@@ -208,44 +234,42 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
 
     const before = await countChallengeFailures();
 
-    const res = await editorRq('/mfa/passkeys/options', 'POST', {
-      password: 'not-the-password',
-      code: '123456',
+    const res = await requestStepUp(ctx.server, await editorBearer(), 'mfa.passkeys.add', {
+      method: 'password',
+      password: editorPassword,
     });
 
     expect(res.statusCode).toBe(400);
-    expect(JSON.stringify(res.body)).toContain('Invalid credentials');
+    expect(res.body.error.details).toEqual({ code: 'MFA_REAUTH_METHOD_NOT_ALLOWED' });
     expect(await countChallengeFailures()).toEqual(before);
   });
 
-  test('a password with no code is refused', async () => {
-    // The registration gate is password *and* a live second factor; a code-less body must be
-    // refused even though this fails at the yup layer (`code` is `.required()`) rather than the
-    // semantic check `assertPasswordAndFactor` makes -- a password alone must never authorise a
-    // new second factor.
-    const res = await editorRq('/mfa/passkeys/options', 'POST', {
-      password: editorPassword,
-    });
+  test('without a step-up no ceremony is issued, and inline credentials are refused', async () => {
+    const bare = await editorRq('/mfa/passkeys/options', 'POST', {});
+    expect(bare.statusCode).toBe(400);
+    expect(bare.body.error.details).toEqual({ code: 'MFA_REAUTH_REQUIRED' });
 
-    expect(res.statusCode).toBe(400);
+    const inline = await editorRq('/mfa/passkeys/options', 'POST', {
+      password: editorPassword,
+      code: '123456',
+    });
+    expect(inline.statusCode).toBe(400);
+    expect((await readUserState(ctx.server, editor.id))?.passkeyRegistrationChallenge ?? null).toBe(
+      null
+    );
   });
 
-  test('a wrong code is refused', async () => {
-    const res = await editorRq('/mfa/passkeys/options', 'POST', {
-      password: editorPassword,
-      code: '000000',
-    });
+  test('a wrong code is refused by the step-up', async () => {
+    const res = await requestStepUp(ctx.server, await editorBearer(), 'mfa.passkeys.add', '000000');
 
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.body)).toContain('Invalid code');
   });
 
-  test('the password and a live factor buy a real ceremony, whose consume then rejects a junk response', async () => {
+  test('a step-up with a live factor buys a real ceremony, whose consume then rejects a junk response', async () => {
     await waitForNextTotpStep();
-    const options = await editorRq('/mfa/passkeys/options', 'POST', {
-      password: editorPassword,
-      code: totpFor(editorSecret),
-    });
+    const headers = await editorStepUp('mfa.passkeys.add', totpFor(editorSecret));
+    const options = await editorRq('/mfa/passkeys/options', 'POST', {}, headers);
 
     expect(options.statusCode).toBe(200);
     expect(options.body.data.rp).toEqual({ id: RP_ID, name: 'Strapi' });
@@ -278,21 +302,26 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
       },
     };
 
-    const register = await editorRq('/mfa/passkeys', 'POST', {
-      name: 'API suite key',
-      registration,
-    });
+    const register = await editorRq(
+      '/mfa/passkeys',
+      'POST',
+      { name: 'API suite key', registration },
+      headers
+    );
 
     expect(register.statusCode).toBe(400);
     expect(JSON.stringify(register.body)).toContain('That passkey could not be verified.');
     expect(await passkeyRows(editor.id)).toHaveLength(0);
 
-    // Spent: replaying it is the same generic message.
-    const replay = await editorRq('/mfa/passkeys', 'POST', {
-      name: 'API suite key',
-      registration,
-    });
-    expect(replay.statusCode).toBe(400);
+    // The register route spent the step-up, so the same token buys nothing more
+    const replay = await editorRq(
+      '/mfa/passkeys',
+      'POST',
+      { name: 'API suite key', registration },
+      headers
+    );
+    expect(replay.statusCode).toBe(403);
+    expect(replay.body.error.details).toEqual({ code: 'MFA_REAUTH_INVALID' });
   });
 
   test.each([
@@ -313,10 +342,8 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     }
 
     await waitForNextTotpStep();
-    const res = await editorRq('/mfa/passkeys/options', 'POST', {
-      password: editorPassword,
-      code: totpFor(editorSecret),
-    });
+    const headers = await editorStepUp('mfa.passkeys.add', totpFor(editorSecret));
+    const res = await editorRq('/mfa/passkeys/options', 'POST', {}, headers);
 
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.body)).toContain('You can register at most 10 passkeys.');
@@ -345,24 +372,26 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(res.body.data).not.toHaveProperty('passkeyAvailable');
   });
 
-  /** Removing a credential costs the password and a live code, exactly as registering one does. */
-  test("removing a passkey: credentials, a non-numeric id, a foreign row and the caller's own", async () => {
-    const remove = (id: string, extra: Record<string, unknown> = {}) =>
-      editorRq('/mfa/passkeys/remove', 'POST', {
-        id,
-        password: editorPassword,
-        code: nextRecoveryCode(),
-        ...extra,
-      });
+  /** Removing a credential takes a step-up, exactly as registering one does. */
+  test("removing a passkey: a step-up, a non-numeric id, a foreign row and the caller's own", async () => {
+    const remove = async (id: string) =>
+      editorRq(
+        '/mfa/passkeys/remove',
+        'POST',
+        { id },
+        await editorStepUp('mfa.passkeys.remove', nextRecoveryCode())
+      );
 
     const mine = (await passkeyRows(editor.id))[0];
 
     // A session alone is not enough.
-    const noCredentials = await editorRq('/mfa/passkeys/remove', 'POST', { id: String(mine.id) });
-    expect(noCredentials.statusCode).toBe(400);
+    const noStepUp = await editorRq('/mfa/passkeys/remove', 'POST', { id: String(mine.id) });
+    expect(noStepUp.statusCode).toBe(400);
+    expect(noStepUp.body.error.details).toEqual({ code: 'MFA_REAUTH_REQUIRED' });
     expect(await passkeyRows(editor.id)).toHaveLength(10);
 
-    const malformed = await remove('not-a-number');
+    // Refused by the body check, before any step-up would be spent
+    const malformed = await editorRq('/mfa/passkeys/remove', 'POST', { id: 'not-a-number' });
     expect(malformed.statusCode).toBe(400);
 
     const foreignRow = await seedPasskey(superAdminId, 99);
@@ -371,7 +400,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(foreign.statusCode).toBe(404);
     expect(await passkeyRows(superAdminId)).toHaveLength(1);
     // A passkey is a factor: left behind, it would enrol the super admin, who has no authenticator
-    // app, and the later tests rely on it re-authenticating with the password alone
+    // app, and the later tests rely on it stepping up with the password alone
     await queryDb(ctx.server, MFA_MODEL.factor, 'deleteMany', { where: { id: foreignRow.id } });
 
     const deleted = await remove(String(mine.id));
@@ -391,16 +420,14 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     // The editor's role holds neither users.read nor users.update.
     const readAsEditor = await editorRq(`/mfa/users/${editor.id}/passkeys`, 'GET');
     expect(readAsEditor.statusCode).toBe(403);
-    const deleteAsEditor = await editorRq(`/mfa/users/${superAdminId}/passkeys/remove`, 'POST', {
-      password: editorPassword,
-    });
+    const deleteAsEditor = await editorRq(`/mfa/users/${superAdminId}/passkeys/remove`, 'POST', {});
     expect(deleteAsEditor.statusCode).toBe(403);
 
     // Administrator recovery is for another account: on their own, the profile is the way
     const self = await rq({
       url: `/admin/mfa/users/${superAdminId}/passkeys/remove`,
       method: 'POST',
-      body: { password: superAdminLoginInfo.password },
+      body: {},
     });
     expect(self.statusCode).toBe(400);
     expect(JSON.stringify(self.body)).toContain('remove your own passkeys');
@@ -408,21 +435,31 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     const unknownDelete = await rq({
       url: '/admin/mfa/users/999999/passkeys/remove',
       method: 'POST',
-      body: { password: superAdminLoginInfo.password },
+      body: {},
     });
     expect(unknownDelete.statusCode).toBe(404);
 
-    // The acting administrator re-authenticates: the super admin here has no second factor, so the
-    // password alone, and nothing is removed without it.
+    // The acting administrator steps up: the super admin here has no second factor, so with the
+    // password, and nothing is removed without it.
     const bare = await rq({ url: `/admin/mfa/users/${editor.id}/passkeys/remove`, method: 'POST' });
     expect(bare.statusCode).toBe(400);
     expect(bare.body.error.details.code).toBe('MFA_REAUTH_REQUIRED');
     expect(await passkeyRows(editor.id)).not.toHaveLength(0);
 
+    // A step-up names its subject: one for another user removes nothing here
+    const forSomeoneElse = await rq({
+      url: `/admin/mfa/users/${editor.id}/passkeys/remove`,
+      method: 'POST',
+      headers: await superStepUp('mfa.users.passkeys.remove', 999999),
+    });
+    expect(forSomeoneElse.statusCode).toBe(403);
+    expect(forSomeoneElse.body.error.details.code).toBe('MFA_REAUTH_INVALID');
+    expect(await passkeyRows(editor.id)).not.toHaveLength(0);
+
     const removed = await rq({
       url: `/admin/mfa/users/${editor.id}/passkeys/remove`,
       method: 'POST',
-      body: { password: superAdminLoginInfo.password },
+      headers: await superStepUp('mfa.users.passkeys.remove', editor.id),
     });
     expect(removed.statusCode).toBe(204);
     expect(removed.body).toEqual({});
@@ -472,10 +509,12 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
 
     try {
       await waitForNextTotpStep();
-      const authenticated = await editorRq('/mfa/passkeys/options', 'POST', {
-        password: editorPassword,
-        code: totpFor(editorSecret),
-      });
+      const authenticated = await editorRq(
+        '/mfa/passkeys/options',
+        'POST',
+        {},
+        await editorStepUp('mfa.passkeys.add', totpFor(editorSecret))
+      );
       expect(authenticated.statusCode).toBe(400);
       expect(JSON.stringify(authenticated.body)).toContain(
         'Passkeys are not configured for this deployment. Set admin.auth.mfa.webauthn.rpId.'
@@ -495,9 +534,9 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     }
   });
 
-  test('the settings round-trip: turning passkeys off needs credentials and keeps every row', async () => {
+  test('the settings round-trip: turning passkeys off takes a step-up and keeps every row', async () => {
     // Another account's passkey too, not the super admin's: a passkey is a factor, and would make
-    // the acting super admin enrolled and ask it for a code it cannot give
+    // the acting super admin enrolled and refuse its password step-up
     const bystander = await createUser(
       ctx.server,
       'mfa-passkeys-bystander@strapi.io',
@@ -516,16 +555,13 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(impact.statusCode).toBe(200);
     expect(impact.body.data).toEqual({ count: stored, passkeyOnlyUsers: 1 });
 
-    const noCredentials = await putSettings({ passkeys: { enabled: false } });
-    expect(noCredentials.statusCode).toBe(400);
-    expect(noCredentials.body.error.details.code).toBe('MFA_REAUTH_REQUIRED');
+    const noStepUp = await putSettings({ passkeys: { enabled: false } });
+    expect(noStepUp.statusCode).toBe(400);
+    expect(noStepUp.body.error.details.code).toBe('MFA_REAUTH_REQUIRED');
     // And it must not say the operator is lowering two-factor requirements.
-    expect(JSON.stringify(noCredentials.body)).not.toContain('lower two-factor');
+    expect(JSON.stringify(noStepUp.body)).not.toContain('lower two-factor');
 
-    const off = await putSettings({
-      passkeys: { enabled: false },
-      password: superAdminLoginInfo.password,
-    });
+    const off = await turnPasskeysOff();
     expect(off.statusCode).toBe(200);
     expect(off.body.data.passkeys).toEqual({ enabled: false });
     // Kept, not deleted
@@ -559,19 +595,13 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(me.passkeysEnabled).toBe(false);
     expect(me.factors).toMatchObject({ passkeys: editorKept, passkeysUsable: false });
 
-    const registering = await editorRq('/mfa/passkeys/options', 'POST', {
-      password: editorPassword,
-      code: '123456',
-    });
+    const registering = await editorRq('/mfa/passkeys/options', 'POST', {});
     expect(registering.statusCode).toBe(400);
     expect(JSON.stringify(registering.body)).toContain('Passkeys are disabled');
 
     // With passkeys off the authenticator app is the editor's only usable factor: refused before
-    // any code is checked
-    const removingApp = await editorRq('/mfa/totp/remove', 'POST', {
-      password: editorPassword,
-      code: '000000',
-    });
+    // any step-up is spent
+    const removingApp = await editorRq('/mfa/totp/remove', 'POST', {});
     expect(removingApp.statusCode).toBe(400);
     expect(removingApp.body.error.details.code).toBe('MFA_TOTP_ONLY_USABLE_FACTOR');
 
@@ -584,13 +614,14 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
 
     // Removing a credential is never the dangerous direction for the account, so both delete
     // routes keep working while the policy is off
-    await putSettings({ passkeys: { enabled: false }, password: superAdminLoginInfo.password });
+    expect((await turnPasskeysOff()).statusCode).toBe(200);
     const [kept] = await passkeyRows(editor.id);
-    const selfDeleteWhileOff = await editorRq('/mfa/passkeys/remove', 'POST', {
-      id: String(kept.id),
-      password: editorPassword,
-      code: nextRecoveryCode(),
-    });
+    const selfDeleteWhileOff = await editorRq(
+      '/mfa/passkeys/remove',
+      'POST',
+      { id: String(kept.id) },
+      await editorStepUp('mfa.passkeys.remove', nextRecoveryCode())
+    );
     expect(selfDeleteWhileOff.statusCode).toBe(204);
     expect(selfDeleteWhileOff.body).toEqual({});
     expect(await passkeyRows(editor.id)).toHaveLength(editorKept - 1);
@@ -599,7 +630,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     const adminDeleteWhileOff = await rq({
       url: `/admin/mfa/users/${editor.id}/passkeys/remove`,
       method: 'POST',
-      body: { password: superAdminLoginInfo.password },
+      headers: await superStepUp('mfa.users.passkeys.remove', editor.id),
     });
     expect(adminDeleteWhileOff.statusCode).toBe(204);
     expect(adminDeleteWhileOff.body).toEqual({});
@@ -613,19 +644,29 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
       'mfa-passkeys-editor',
     ]);
     const headers = await bearerFor(ctx.server, owner.email);
-    const ownerRq = (url: string, body: Record<string, unknown>) =>
-      http()({ url: `/admin${url}`, method: 'POST', body, headers });
-    const enrol = await ownerRq('/mfa/enrol', { password: 'Password123' });
+    const ownerRq = async (
+      url: string,
+      body: Record<string, unknown>,
+      action?: string,
+      proof?: StepUpProof
+    ) =>
+      http()({
+        url: `/admin${url}`,
+        method: 'POST',
+        body,
+        headers: action && proof ? await withStepUp(ctx.server, headers, action, proof) : headers,
+      });
+    const enrol = await ownerRq('/mfa/enrol', {}, 'mfa.enrol', {
+      method: 'password',
+      password: 'Password123',
+    });
     const secret = enrol.body.data.secret;
     const verify = await ownerRq('/mfa/enrol/verify', { code: totpFor(secret) });
     const codes: string[] = verify.body.data.recoveryCodes;
     const passkey = await seedPasskey(owner.id, 900);
     await waitForNextTotpStep();
 
-    const removed = await ownerRq('/mfa/totp/remove', {
-      password: 'Password123',
-      code: totpFor(secret),
-    });
+    const removed = await ownerRq('/mfa/totp/remove', {}, 'mfa.totp.remove', totpFor(secret));
     expect(removed.statusCode).toBe(204);
     const factors = await queryDb<any[]>(ctx.server, MFA_MODEL.factor, 'findMany', {
       where: { userId: owner.id },
@@ -645,11 +686,13 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     expect(me.body.data.factors.totp).toBeNull();
 
     // The last factor going is a disable: the recovery codes go with it
-    const last = await ownerRq('/mfa/passkeys/remove', {
-      id: String(passkey.id),
-      password: 'Password123',
-      code: codes[0],
-    });
+    // Its only factor now is a passkey this suite cannot sign with: a recovery code steps up
+    const last = await ownerRq(
+      '/mfa/passkeys/remove',
+      { id: String(passkey.id) },
+      'mfa.passkeys.remove',
+      codes[0]
+    );
     expect(last.statusCode).toBe(204);
     expect(
       await queryDb(ctx.server, MFA_MODEL.recoveryCode, 'count', { where: { userId: owner.id } })
@@ -663,7 +706,7 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
   });
 
   test('a body with none of the three objects names all three', async () => {
-    const res = await putSettings({ password: superAdminLoginInfo.password });
+    const res = await putSettings({});
     expect(res.statusCode).toBe(400);
     expect(JSON.stringify(res.body)).toContain('Provide mfa, trustedDevices or passkeys');
   });
@@ -680,10 +723,12 @@ describe('Admin MFA passkeys', { timeout: 300_000 }, () => {
     await seedPasskey(editor.id, 700);
     await waitForNextTotpStep();
 
-    const res = await editorRq('/mfa/disable', 'POST', {
-      password: editorPassword,
-      code: totpFor(editorSecret),
-    });
+    const res = await editorRq(
+      '/mfa/disable',
+      'POST',
+      {},
+      await editorStepUp('mfa.disable', totpFor(editorSecret))
+    );
 
     expect(res.statusCode).toBe(204);
     expect(await passkeyRows(editor.id)).toHaveLength(0);

@@ -9,11 +9,13 @@ import {
   createUser,
   MFA_MODEL,
   readUserState,
+  requestStepUp,
   resetSharedMfaState,
   role,
   setupMfaApp,
   totpFor,
   waitForNextTotpStep,
+  withStepUp,
 } from './utils/mfa';
 
 /**
@@ -54,8 +56,7 @@ describe('Admin MFA: throttling over HTTP', () => {
     const first = await login(user.email);
     const headers = { Authorization: `Bearer ${first.body.data.token}` };
     const enrol = await http().post('/admin/mfa/enrol', {
-      body: { password },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', { method: 'password', password }),
     });
     const verify = await http().post('/admin/mfa/enrol/verify', {
       body: { code: totpFor(enrol.body.data.secret) },
@@ -160,7 +161,9 @@ describe('Admin MFA: throttling over HTTP', () => {
     ]);
     const first = await login(user.email);
     const headers = { Authorization: `Bearer ${first.body.data.token}` };
-    const enrol = await http().post('/admin/mfa/enrol', { body: { password }, headers });
+    const enrol = await http().post('/admin/mfa/enrol', {
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', { method: 'password', password }),
+    });
     expect(enrol.statusCode).toBe(200);
     const before = await countEvents(user.id);
 
@@ -176,20 +179,23 @@ describe('Admin MFA: throttling over HTTP', () => {
 
   test('a credential route refuses the attempt past the limit with 429', async () => {
     const headers = await bearerFor('alpha');
-    const disable = () =>
-      http().post('/admin/mfa/disable', {
-        body: { password: 'wrong-password', code: '000000' },
-        headers,
+    // The step-up checks every secret now. A password step-up of an enrolled account is refused
+    // without charging the account's attempts, so only the route limiter can answer 429 here.
+    const stepUp = () =>
+      requestStepUp(ctx.server, headers, 'mfa.disable', {
+        method: 'password',
+        password: 'wrong-password',
       });
 
+    // The password step-up that enrolled the account spent one of its allowance on this route
     const statuses: number[] = [];
-    for (let i = 0; i <= LIMIT; i += 1) {
-      statuses.push((await disable()).statusCode);
+    for (let i = 1; i <= LIMIT; i += 1) {
+      statuses.push((await stepUp()).statusCode);
     }
 
-    expect(statuses).toHaveLength(LIMIT + 1);
-    expect(statuses.slice(0, LIMIT).every((status) => status === 400)).toBe(true);
-    expect(statuses[LIMIT]).toBe(429);
+    expect(statuses).toHaveLength(LIMIT);
+    expect(statuses.slice(0, LIMIT - 1).every((status) => status === 400)).toBe(true);
+    expect(statuses[LIMIT - 1]).toBe(429);
   });
 
   /**
@@ -199,9 +205,9 @@ describe('Admin MFA: throttling over HTTP', () => {
   test('another account behind the same address still has its own allowance', async () => {
     const headers = await bearerFor('beta');
 
-    const res = await http().post('/admin/mfa/disable', {
-      body: { password: 'wrong-password', code: '000000' },
-      headers,
+    const res = await requestStepUp(ctx.server, headers, 'mfa.disable', {
+      method: 'password',
+      password: 'wrong-password',
     });
 
     expect(res.statusCode).toBe(400);

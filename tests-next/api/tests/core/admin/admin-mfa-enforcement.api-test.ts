@@ -6,21 +6,23 @@ import type { TestApp } from '../../helpers';
 import {
   createRequest,
   createRole,
-  createSuperAdminRequest,
   createUser,
   MFA_MODEL,
   runMfaAction,
   setSecuritySettings,
   setServerConfig,
   readUserState,
+  requestStepUp,
   resetSharedMfaState,
   role,
   sessionTokenFor,
   setupMfaApp,
   superAdminLoginInfo,
+  superAdminSession,
   totpFor,
   user as seededUser,
   waitForNextTotpStep,
+  withStepUp,
   writeUserState,
   type LegacyRequest,
 } from './utils/mfa';
@@ -31,6 +33,8 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
   const http = () => createRequest(ctx.server);
 
   let rq: LegacyRequest; // super admin, authenticated
+  /** The super admin's login, for the step-ups it spends. */
+  let superHeaders: Record<string, string>;
   let editorRole: { id: number };
   let editor: { id: number; email: string };
   let superAdminId: number;
@@ -48,7 +52,7 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
         ],
       },
     });
-    rq = await createSuperAdminRequest(ctx.server);
+    ({ rq, headers: superHeaders } = await superAdminSession(ctx.server));
 
     const me = await rq({ url: '/admin/users/me', method: 'GET' });
     superAdminId = me.body.data.id;
@@ -117,19 +121,25 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
     let superAdminSecret: string;
     let superAdminRecoveryCodes: string[] = [];
 
-    /** An administrator acting on another user's factor re-authenticates (Decision A). A recovery
-     * code each time, so no test waits for a fresh TOTP step. */
-    const actorCredentials = () => {
+    const nextRecoveryCode = () => {
       const code = superAdminRecoveryCodes.shift();
       if (!code) throw new Error('test budget of recovery codes exhausted');
-      return { password: superAdminLoginInfo.password, code };
+      return code;
     };
+
+    /** An administrator acting on another user's factor spends a step-up naming that user
+     * (Decision A). A recovery code each time, so no test waits for a fresh TOTP step. */
+    const actorStepUp = (action: string, subjectId?: number) =>
+      withStepUp(ctx.server, superHeaders, action, nextRecoveryCode(), { subjectId });
 
     beforeAll(async () => {
       const enrol = await rq({
         url: '/admin/mfa/enrol',
         method: 'POST',
-        body: { password: superAdminLoginInfo.password },
+        headers: await withStepUp(ctx.server, superHeaders, 'mfa.enrol', {
+          method: 'password',
+          password: superAdminLoginInfo.password,
+        }),
       });
       expect(enrol.statusCode).toBe(200);
       superAdminSecret = enrol.body.data.secret;
@@ -233,42 +243,67 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
       expect(me.statusCode).toBe(401);
     });
 
-    test('unlocking needs the acting administrator’s own password and code', async () => {
+    test('unlocking needs a step-up of the acting administrator with their second factor', async () => {
       const bare = await rq({ url: `/admin/mfa/users/${editor.id}/unlock`, method: 'POST' });
       expect(bare.statusCode).toBe(400);
       expect(bare.body.error.details.code).toBe('MFA_REAUTH_REQUIRED');
 
-      const passwordOnly = await rq({
-        url: `/admin/mfa/users/${editor.id}/unlock`,
-        method: 'POST',
-        body: { password: superAdminLoginInfo.password },
-      });
+      // Enrolled, so the password alone does not step up
+      const passwordOnly = await requestStepUp(
+        ctx.server,
+        superHeaders,
+        'mfa.users.unlock',
+        { method: 'password', password: superAdminLoginInfo.password },
+        { subjectId: editor.id }
+      );
       expect(passwordOnly.statusCode).toBe(400);
-      expect(passwordOnly.body.error.details.code).toBe('MFA_REAUTH_REQUIRED');
+      expect(passwordOnly.body.error.details.code).toBe('MFA_REAUTH_METHOD_NOT_ALLOWED');
 
-      const wrongPassword = await rq({
+      const wrongCode = await requestStepUp(
+        ctx.server,
+        superHeaders,
+        'mfa.users.unlock',
+        '000000',
+        {
+          subjectId: editor.id,
+        }
+      );
+      expect(wrongCode.statusCode).toBe(400);
+
+      // Inline credentials are refused rather than read
+      const inline = await rq({
         url: `/admin/mfa/users/${editor.id}/unlock`,
         method: 'POST',
-        body: { password: 'not-it', code: '000000' },
+        body: { password: superAdminLoginInfo.password, code: '000000' },
       });
-      expect(wrongPassword.statusCode).toBe(400);
+      expect(inline.statusCode).toBe(400);
 
       // Still locked: none of those did anything.
       expect((await login(editor.email, editorPassword)).statusCode).toBe(403);
     });
 
     test('unlocking from the users API lets the editor in again with a fresh grace', async () => {
+      const unlockHeaders = await actorStepUp('mfa.users.unlock', editor.id);
       const twice = await rq({
         url: `/admin/mfa/users/${editor.id}/unlock`,
         method: 'POST',
-        body: actorCredentials(),
+        headers: unlockHeaders,
       });
       expect(twice.statusCode).toBe(204);
+
+      // The token was spent by the unlock
+      const replayed = await rq({
+        url: `/admin/mfa/users/${editor.id}/unlock`,
+        method: 'POST',
+        headers: unlockHeaders,
+      });
+      expect(replayed.statusCode).toBe(403);
+      expect(replayed.body.error.details.code).toBe('MFA_REAUTH_INVALID');
 
       const again = await rq({
         url: `/admin/mfa/users/${editor.id}/unlock`,
         method: 'POST',
-        body: actorCredentials(),
+        headers: await actorStepUp('mfa.users.unlock', editor.id),
       });
       expect(again.statusCode).toBe(400);
       expect(again.body.error.message).toBe('This account is not locked');
@@ -300,12 +335,12 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
       const unlock = await rq({
         url: `/admin/mfa/users/${editor.id}/unlock`,
         method: 'POST',
-        body: actorCredentials(),
+        headers: await actorStepUp('mfa.users.unlock', editor.id),
       });
       expect(unlock.statusCode).toBe(204);
     });
 
-    test('lowering the requirement needs password and code', async () => {
+    test('lowering the requirement needs a step-up', async () => {
       const noAuth = await rq({
         url: '/admin/security-settings',
         method: 'PUT',
@@ -321,11 +356,13 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
       const withAuth = await rq({
         url: '/admin/security-settings',
         method: 'PUT',
-        body: {
-          mfa: { mode: 'optional', graceDays: 2, requiredRoles: [] },
-          password: superAdminLoginInfo.password,
-          code: totpFor(superAdminSecret),
-        },
+        body: { mfa: { mode: 'optional', graceDays: 2, requiredRoles: [] } },
+        headers: await withStepUp(
+          ctx.server,
+          superHeaders,
+          'security-settings.downgrade',
+          totpFor(superAdminSecret)
+        ),
       });
       expect(withAuth.statusCode).toBe(200);
       expect(withAuth.body.data.mfa.requiredRoles).toEqual([]);
@@ -333,7 +370,7 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
       expect(withAuth.body.data.mfa.mode).toBe('off');
     });
 
-    test('increasing graceDays needs password and code', async () => {
+    test('increasing graceDays needs a step-up', async () => {
       const noAuth = await rq({
         url: '/admin/security-settings',
         method: 'PUT',
@@ -347,31 +384,39 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
       const withAuth = await rq({
         url: '/admin/security-settings',
         method: 'PUT',
-        body: {
-          mfa: { mode: 'optional', graceDays: 5, requiredRoles: [] },
-          password: superAdminLoginInfo.password,
-          code: totpFor(superAdminSecret),
-        },
+        body: { mfa: { mode: 'optional', graceDays: 5, requiredRoles: [] } },
+        headers: await withStepUp(
+          ctx.server,
+          superHeaders,
+          'security-settings.downgrade',
+          totpFor(superAdminSecret)
+        ),
       });
       expect(withAuth.statusCode).toBe(200);
       expect(withAuth.body.data.mfa.graceDays).toBe(5);
     });
 
     test('the super admin can replace their authenticator with a recovery code', async () => {
-      // A fresh code set: regenerate needs password + a code; wait for a new step first.
+      // A fresh code set: regenerating takes a step-up; wait for a new step first.
       await waitForNextTotpStep();
       const regen = await rq({
         url: '/admin/mfa/recovery-codes',
         method: 'POST',
-        body: { password: superAdminLoginInfo.password, code: totpFor(superAdminSecret) },
+        headers: await withStepUp(
+          ctx.server,
+          superHeaders,
+          'mfa.recovery-codes.regenerate',
+          totpFor(superAdminSecret)
+        ),
       });
       expect(regen.statusCode).toBe(200);
       const [recoveryCode] = regen.body.data.recoveryCodes;
 
+      // Enrolled, so replacing the authenticator steps up with a second factor
       const enrol = await rq({
         url: '/admin/mfa/enrol',
         method: 'POST',
-        body: { password: superAdminLoginInfo.password, code: recoveryCode },
+        headers: await withStepUp(ctx.server, superHeaders, 'mfa.enrol', recoveryCode),
       });
       expect(enrol.statusCode).toBe(200);
       const newSecret = enrol.body.data.secret;
@@ -396,12 +441,8 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
       });
       expect(put.statusCode).toBe(200);
 
-      await waitForNextTotpStep();
-      const res = await rq({
-        url: '/admin/mfa/disable',
-        method: 'POST',
-        body: { password: superAdminLoginInfo.password, code: totpFor(superAdminSecret) },
-      });
+      // Refused before any step-up is spent
+      const res = await rq({ url: '/admin/mfa/disable', method: 'POST', headers: superHeaders });
       expect(res.statusCode).toBe(403);
       expect(res.body.error.details.code).toBe('MFA_REQUIRED');
     });
@@ -488,7 +529,7 @@ describe('Admin MFA enforcement', { timeout: 180_000 }, () => {
         const token = await sessionTokenFor(ctx.server, keyOnly.email);
 
         const res = await http().post('/admin/mfa/passkeys/remove', {
-          body: { id: String(row.id), password: 'Password123', code: '123456' },
+          body: { id: String(row.id) },
           headers: { Authorization: `Bearer ${token}` },
         });
 

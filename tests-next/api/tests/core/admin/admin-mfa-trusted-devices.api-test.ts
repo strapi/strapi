@@ -6,7 +6,6 @@ import type { TestApp } from '../../helpers';
 import {
   bearerFor,
   createRequest,
-  createSuperAdminRequest,
   MFA_MODEL,
   REFRESH_COOKIE,
   resetSharedMfaState,
@@ -14,10 +13,12 @@ import {
   setCookieFor,
   setupMfaApp,
   superAdminLoginInfo,
+  superAdminSession,
   totpFor,
   TRUST_COOKIE,
   user as seededUser,
   waitForNextTotpStep,
+  withStepUp,
   type LegacyRequest,
 } from './utils/mfa';
 
@@ -40,6 +41,8 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
   const http = () => createRequest(ctx.server);
 
   let rq: LegacyRequest; // super admin, authenticated
+  /** The super admin's login, for the step-ups it spends. */
+  let superHeaders: Record<string, string>;
   let editor: { id: number; email: string };
   let editorPassword = 'Password123';
   let editorRecoveryCodes: string[] = [];
@@ -86,8 +89,22 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
       where: { userId: editor.id },
     });
 
-  const putSettings = (body: Record<string, unknown>) =>
-    rq({ url: '/admin/security-settings', method: 'PUT', body });
+  const putSettings = (body: Record<string, unknown>, headers?: Record<string, string>) =>
+    rq({ url: '/admin/security-settings', method: 'PUT', body, headers });
+
+  /** A downgrade by the enrolled super admin: a step-up with a fresh TOTP code, then the save. */
+  const putSettingsWithStepUp = async (body: Record<string, unknown>) => {
+    await waitForNextTotpStep();
+    return putSettings(
+      body,
+      await withStepUp(
+        ctx.server,
+        superHeaders,
+        'security-settings.downgrade',
+        totpFor(superAdminSecret)
+      )
+    );
+  };
 
   beforeAll(async () => {
     ctx = await setupMfaApp({
@@ -101,7 +118,7 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
         ],
       },
     });
-    rq = await createSuperAdminRequest(ctx.server);
+    ({ rq, headers: superHeaders } = await superAdminSession(ctx.server));
 
     const me = await rq({ url: '/admin/users/me', method: 'GET' });
     superAdminId = me.body.data.id;
@@ -114,8 +131,10 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
     // Enrol the editor over HTTP; keep the recovery codes for every later challenge.
     const headers = await editorBearer();
     const enrol = await http().post('/admin/mfa/enrol', {
-      body: { password: editorPassword },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', {
+        method: 'password',
+        password: editorPassword,
+      }),
     });
     expect(enrol.statusCode).toBe(200);
     const verify = await http().post('/admin/mfa/enrol/verify', {
@@ -150,16 +169,20 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
       passkeys: { enabled: true },
     });
 
-    const neither = await putSettings({ password: superAdminLoginInfo.password });
+    const neither = await putSettings({});
     expect(neither.statusCode).toBe(400);
 
-    // Raising is a downgrade: the (unenrolled) super admin needs the password.
+    // Raising is a downgrade: the (unenrolled) super admin steps up with the password.
     const raiseNoAuth = await putSettings({ trustedDevices: { enabled: true, days: 30 } });
     expect(raiseNoAuth.statusCode).toBe(400);
-    const raise = await putSettings({
-      trustedDevices: { enabled: true, days: 30 },
-      password: superAdminLoginInfo.password,
-    });
+    expect(raiseNoAuth.body.error.details.code).toBe('MFA_REAUTH_REQUIRED');
+    const raise = await putSettings(
+      { trustedDevices: { enabled: true, days: 30 } },
+      await withStepUp(ctx.server, superHeaders, 'security-settings.downgrade', {
+        method: 'password',
+        password: superAdminLoginInfo.password,
+      })
+    );
     expect(raise.statusCode).toBe(200);
     expect(raise.body.data.trustedDevices).toEqual({ enabled: true, days: 30 });
   });
@@ -245,7 +268,10 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
       const enrol = await rq({
         url: '/admin/mfa/enrol',
         method: 'POST',
-        body: { password: superAdminLoginInfo.password },
+        headers: await withStepUp(ctx.server, superHeaders, 'mfa.enrol', {
+          method: 'password',
+          password: superAdminLoginInfo.password,
+        }),
       });
       expect(enrol.statusCode).toBe(200);
       superAdminSecret = enrol.body.data.secret;
@@ -371,13 +397,8 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
     expect(res.body.data.mfaRequired).toBe(true);
     expect(await trustedRows()).toHaveLength(0);
 
-    // Restore. The super admin is enrolled now, so a raise needs password and code.
-    await waitForNextTotpStep();
-    const restore = await putSettings({
-      trustedDevices: { enabled: true, days: 30 },
-      password: superAdminLoginInfo.password,
-      code: totpFor(superAdminSecret),
-    });
+    // Restore. A longer trust is a downgrade, so the enrolled super admin steps up.
+    const restore = await putSettingsWithStepUp({ trustedDevices: { enabled: true, days: 30 } });
     expect(restore.statusCode).toBe(200);
   });
 
@@ -400,13 +421,8 @@ describe('Admin MFA trusted devices', { timeout: 180_000 }, () => {
     expect(setCookieFor(completed, TRUST_COOKIE)).toBeUndefined();
     expect(await trustedRows()).toHaveLength(0);
 
-    // Re-enable: a downgrade, password and code.
-    await waitForNextTotpStep();
-    const on = await putSettings({
-      trustedDevices: { enabled: true, days: 30 },
-      password: superAdminLoginInfo.password,
-      code: totpFor(superAdminSecret),
-    });
+    // Re-enable: a downgrade, so a step-up.
+    const on = await putSettingsWithStepUp({ trustedDevices: { enabled: true, days: 30 } });
     expect(on.statusCode).toBe(200);
   });
 

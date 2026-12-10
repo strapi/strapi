@@ -18,6 +18,7 @@ import {
   totpFor,
   user as seededUser,
   waitForNextTotpStep,
+  withStepUp,
 } from './utils/mfa';
 
 const okCount = (responses: Array<{ statusCode: number }>) =>
@@ -74,8 +75,7 @@ describe('Admin MFA: single use under concurrent requests', { timeout: 180_000 }
     const first = await login();
     const headers = { Authorization: `Bearer ${first.body.data.token}` };
     const enrol = await http().post('/admin/mfa/enrol', {
-      body: { password },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', { method: 'password', password }),
     });
     secret = enrol.body.data.secret;
     const code = totpFor(secret);
@@ -140,7 +140,12 @@ describe('Admin MFA: single use under concurrent requests', { timeout: 180_000 }
     ]);
     try {
       const headers = await bearerFor(ctx.server, target.email);
-      const enrol = await http().post('/admin/mfa/enrol', { body: { password }, headers });
+      const enrol = await http().post('/admin/mfa/enrol', {
+        headers: await withStepUp(ctx.server, headers, 'mfa.enrol', {
+          method: 'password',
+          password,
+        }),
+      });
       const verify = await http().post('/admin/mfa/enrol/verify', {
         body: { code: totpFor(enrol.body.data.secret) },
         headers,
@@ -223,9 +228,16 @@ describe('Admin MFA: single use under concurrent requests', { timeout: 180_000 }
         origins: ['http://localhost:1337'],
       });
       const headers = await bearerFor(ctx.server, owner.email);
-      const post = (url: string, body: Record<string, unknown>) =>
-        http()({ url: `/admin${url}`, method: 'POST', body, headers });
-      const enrol = await post('/mfa/enrol', { password });
+      const post = (
+        url: string,
+        body: Record<string, unknown>,
+        withHeaders: Record<string, string> = headers
+      ) => http()({ url: `/admin${url}`, method: 'POST', body, headers: withHeaders });
+      const enrol = await post(
+        '/mfa/enrol',
+        {},
+        await withStepUp(ctx.server, headers, 'mfa.enrol', { method: 'password', password })
+      );
       const ownerSecret = enrol.body.data.secret;
       const verify = await post('/mfa/enrol/verify', { code: totpFor(ownerSecret) });
       const [recovery] = verify.body.data.recoveryCodes;
@@ -247,10 +259,18 @@ describe('Admin MFA: single use under concurrent requests', { timeout: 180_000 }
         passkeys: { enabled: true },
       });
       await waitForNextTotpStep();
+      // Both step-ups first, one per action, so the two removals race each other and nothing else
+      const removeTotp = await withStepUp(
+        ctx.server,
+        headers,
+        'mfa.totp.remove',
+        totpFor(ownerSecret)
+      );
+      const removePasskey = await withStepUp(ctx.server, headers, 'mfa.passkeys.remove', recovery);
 
       const results = await Promise.all([
-        post('/mfa/totp/remove', { password, code: totpFor(ownerSecret) }),
-        post('/mfa/passkeys/remove', { id: String(passkey.id), password, code: recovery }),
+        post('/mfa/totp/remove', {}, removeTotp),
+        post('/mfa/passkeys/remove', { id: String(passkey.id) }, removePasskey),
       ]);
 
       // At most one removal lands, and the loser is the required refusal

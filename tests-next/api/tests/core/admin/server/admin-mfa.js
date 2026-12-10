@@ -35,6 +35,7 @@ module.exports = {
       }
 
       await strapi.db.query('admin::mfa-trusted-device').deleteMany({ where: {} });
+      await strapi.db.query('admin::mfa-step-up').deleteMany({ where: {} });
       await strapi.db.query('admin::mfa-factor').deleteMany({ where: { type: 'passkey' } });
     },
 

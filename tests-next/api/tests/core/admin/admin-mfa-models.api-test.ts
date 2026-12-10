@@ -19,6 +19,7 @@ const USER_TABLES = [
   'strapi_admin_mfa_challenges',
   'strapi_admin_mfa_events',
   'strapi_admin_mfa_trusted_devices',
+  'strapi_admin_mfa_step_ups',
 ];
 
 /**
@@ -108,6 +109,14 @@ describe('Admin MFA internal models', () => {
       passwordBinding: 'b',
       expiresAt: new Date(Date.now() + 60_000),
     });
+    await create(MFA_MODEL.stepUp, {
+      userId,
+      tokenHash: 'mfa-models-step-up',
+      familyId: 'family',
+      action: 'mfa.disable',
+      method: 'totp',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
 
     const uids = [
       MFA_MODEL.factor,
@@ -116,6 +125,7 @@ describe('Admin MFA internal models', () => {
       MFA_MODEL.challenge,
       MFA_MODEL.event,
       MFA_MODEL.trustedDevice,
+      MFA_MODEL.stepUp,
     ];
     // Each row is there before the delete, so the zeros below come from the cascade
     expect(await runMfaAction(ctx.server, 'countUserRows', { uids, userId })).toEqual(

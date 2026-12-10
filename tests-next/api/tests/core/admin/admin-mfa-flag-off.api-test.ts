@@ -85,6 +85,8 @@ describe('Admin MFA with the feature off', () => {
   test.each([
     ['GET', '/admin/mfa/me'],
     ['POST', '/admin/mfa/enrol'],
+    ['POST', '/admin/mfa/reauth'],
+    ['POST', '/admin/mfa/reauth/options'],
     ['GET', '/admin/mfa/notices'],
     ['GET', '/admin/mfa/events'],
     ['GET', '/admin/mfa/passkeys'],

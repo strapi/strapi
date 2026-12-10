@@ -15,6 +15,7 @@ import {
   totpFor,
   TRUST_COOKIE,
   user as seededUser,
+  withStepUp,
 } from './utils/mfa';
 
 /**
@@ -71,8 +72,7 @@ describe('Admin MFA across a future flag switch', () => {
     const token = await sessionTokenFor(ctx.server, email);
     const headers = { Authorization: `Bearer ${token}` };
     const enrol = await http().post('/admin/mfa/enrol', {
-      body: { password },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', { method: 'password', password }),
     });
     expect(enrol.statusCode).toBe(200);
     const verify = await http().post('/admin/mfa/enrol/verify', {

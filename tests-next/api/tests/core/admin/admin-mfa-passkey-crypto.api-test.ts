@@ -15,6 +15,7 @@ import {
   totpFor,
   TRUST_COOKIE,
   user as seededUser,
+  withStepUp,
 } from './utils/mfa';
 import { createSoftwareAuthenticator } from './utils/software-authenticator';
 
@@ -95,8 +96,7 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
     const first = await login();
     headers = { Authorization: `Bearer ${first.body.data.token}` };
     const enrol = await http().post('/admin/mfa/enrol', {
-      body: { password },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', { method: 'password', password }),
     });
     const verify = await http().post('/admin/mfa/enrol/verify', {
       body: { code: totpFor(enrol.body.data.secret) },
@@ -108,15 +108,18 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
   afterAll(stopAllServers);
 
   test('registers a real credential, and stores its public key', async () => {
-    const options = await http().post('/admin/mfa/passkeys/options', {
-      body: { password, code: recoveryCodes.shift() },
+    const stepUp = await withStepUp(
+      ctx.server,
       headers,
-    });
+      'mfa.passkeys.add',
+      recoveryCodes.shift()!
+    );
+    const options = await http().post('/admin/mfa/passkeys/options', { headers: stepUp });
     expect(options.statusCode).toBe(200);
 
     const registered = await http().post('/admin/mfa/passkeys', {
       body: { name: 'Software key', registration: authenticator.register(options.body.data) },
-      headers,
+      headers: stepUp,
     });
     expect(registered.statusCode).toBe(200);
     expect(registered.body.data.name).toBe('Software key');
@@ -142,14 +145,17 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
   });
 
   test('refuses to register the same authenticator twice', async () => {
-    const options = await http().post('/admin/mfa/passkeys/options', {
-      body: { password, code: recoveryCodes.shift() },
+    const stepUp = await withStepUp(
+      ctx.server,
       headers,
-    });
+      'mfa.passkeys.add',
+      recoveryCodes.shift()!
+    );
+    const options = await http().post('/admin/mfa/passkeys/options', { headers: stepUp });
 
     const again = await http().post('/admin/mfa/passkeys', {
       body: { name: 'Same key', registration: authenticator.register(options.body.data) },
-      headers,
+      headers: stepUp,
     });
 
     expect(again.statusCode).toBe(400);
@@ -182,8 +188,7 @@ describe('Admin MFA: passkeys verified against real cryptography', () => {
 
   test('the user handle stays the same across ceremonies', async () => {
     const options = await http().post('/admin/mfa/passkeys/options', {
-      body: { password, code: recoveryCodes.shift() },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.passkeys.add', recoveryCodes.shift()!),
     });
 
     expect(options.body.data.user.id).toBe(

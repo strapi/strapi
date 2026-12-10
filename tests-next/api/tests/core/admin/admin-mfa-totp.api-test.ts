@@ -13,6 +13,7 @@ import {
   totpFor,
   user as seededUser,
   waitForNextTotpStep,
+  withStepUp,
 } from './utils/mfa';
 
 /**
@@ -75,9 +76,9 @@ describe('Admin MFA: the TOTP factor end to end', { timeout: 180_000 }, () => {
     expect(first.statusCode).toBe(200);
     const headers = { Authorization: `Bearer ${first.body.data.token}` };
 
+    // An account with no factor steps up with its password
     const enrol = await http().post('/admin/mfa/enrol', {
-      body: { password },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.enrol', { method: 'password', password }),
     });
     expect(enrol.statusCode).toBe(200);
     secret = enrol.body.data.secret;
@@ -153,8 +154,12 @@ describe('Admin MFA: the TOTP factor end to end', { timeout: 180_000 }, () => {
     const stale = recoveryCodes[recoveryCodes.length - 1];
 
     const regenerated = await http().post('/admin/mfa/recovery-codes', {
-      body: { password, code: nextRecoveryCode() },
-      headers,
+      headers: await withStepUp(
+        ctx.server,
+        headers,
+        'mfa.recovery-codes.regenerate',
+        nextRecoveryCode()
+      ),
     });
     expect(regenerated.statusCode).toBe(200);
     expect(regenerated.body.data.recoveryCodes).toHaveLength(10);
@@ -326,18 +331,22 @@ describe('Admin MFA: the TOTP factor end to end', { timeout: 180_000 }, () => {
     ).toBe(200);
   }, 120_000);
 
-  test('disabling needs the password and a code, then login stops asking', async () => {
+  test('disabling needs a step-up with a second factor, then login stops asking', async () => {
     const headers = await bearer();
 
-    const noCode = await http().post('/admin/mfa/disable', {
-      body: { password },
+    const noStepUp = await http().post('/admin/mfa/disable', { headers });
+    expect(noStepUp.statusCode).toBe(400);
+    expect(noStepUp.body.error.details).toEqual({ code: 'MFA_REAUTH_REQUIRED' });
+
+    // The old inline credentials are refused, not ignored
+    const inline = await http().post('/admin/mfa/disable', {
+      body: { password, code: 'ABCDE-FGHJK' },
       headers,
     });
-    expect(noCode.statusCode).toBe(400);
+    expect(inline.statusCode).toBe(400);
 
     const disabled = await http().post('/admin/mfa/disable', {
-      body: { password, code: nextRecoveryCode() },
-      headers,
+      headers: await withStepUp(ctx.server, headers, 'mfa.disable', nextRecoveryCode()),
     });
     expect(disabled.statusCode).toBe(204);
 
