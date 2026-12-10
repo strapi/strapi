@@ -787,7 +787,9 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       ...(actor.via ? { via: actor.via } : {}),
     });
 
-    return sendNotice(userId, 'reset', actor.byUserId ? { byUserId: actor.byUserId } : {});
+    // Not awaited, so the HTTP response never waits on the mail provider. The CLI waits for it
+    // through `settlePendingNotices` before it exits.
+    notify(userId, 'reset', actor.byUserId ? { byUserId: actor.byUserId } : {});
   };
 
   /** Both calls must sit inside the guard: `encryption.decrypt` and `base32Decode` throw rather than
@@ -1313,7 +1315,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
    * only to `EmailedNotice` -- mailing every wrong code would let anyone who knows the password
    * flood the account holder's inbox.
    *
-   * The returned promise never rejects; only the CLI awaits it, through `resetUser`. The hub emit
+   * The returned promise never rejects. The hub emit
    * is detached rather than part of it: `eventHub.emit` awaits every subscriber, and with EE audit
    * logging on that means a `findOne` and an insert, either of which can throw. Its failures are
    * logged, not propagated. Request paths use `notify` instead, which does not return the promise.

@@ -3810,9 +3810,9 @@ describe('mfa notifications', () => {
   });
 
   // `sendNotice` must return a promise that tracks the email, not send it from a detached async
-  // IIFE. The CLI reset command awaits it through `resetUser` and then calls `process.exit(0)`,
-  // which tears the process down before an untracked promise resolves -- the reset email silently
-  // never sends.
+  // IIFE. The CLI reset command waits for it through `settlePendingNotices` and then calls
+  // `process.exit(0)`, which tears the process down before an untracked promise resolves -- the
+  // reset email silently never sends.
   test("sendNotice's returned promise resolves only after the email settles", async () => {
     let releaseEmail: (() => void) | undefined;
     const sendTemplatedEmail = vi.fn(
@@ -4837,6 +4837,38 @@ describe('mfa service: enforce', () => {
       expect(invalidate.mock.invocationCallOrder[0]).toBeLessThan(
         create.mock.invocationCallOrder[0]
       );
+    });
+
+    // The HTTP route awaits `resetUser`, so a slow or hung mail provider must not hold the
+    // response open. The notice stays tracked for `settlePendingNotices`.
+    test('resolves without waiting for the notice email, which stays pending', async () => {
+      let releaseEmail: (() => void) | undefined;
+      const sendTemplatedEmail = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseEmail = resolve;
+          })
+      );
+      const { service, strapi } = setup({
+        user: { mfaEnabledAt: new Date(), email: 'kai@doe.com' },
+      });
+      (strapi as any).plugin = vi.fn(() => ({ service: vi.fn(() => ({ sendTemplatedEmail })) }));
+
+      await service.resetUser('1', { byUserId: '9' });
+      await vi.waitFor(() => expect(sendTemplatedEmail).toHaveBeenCalled());
+
+      let settled = false;
+      const settling = service.settlePendingNotices().then(() => {
+        settled = true;
+      });
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      expect(settled).toBe(false);
+
+      releaseEmail!();
+      await settling;
+      expect(settled).toBe(true);
     });
 
     test('the CLI marks its reset with via: cli and no byUserId', async () => {

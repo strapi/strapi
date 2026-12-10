@@ -20,6 +20,7 @@ interface Answers {
 interface MfaService {
   // The same method the route calls, so the CLI and the panel cannot drift apart.
   resetUser(userId: string, actor?: { byUserId?: string; via?: 'cli' }): Promise<void>;
+  settlePendingNotices(options?: { timeoutMs?: number }): Promise<void>;
 }
 
 const promptQuestions: ReadonlyArray<DistinctQuestion<Answers>> = [
@@ -52,9 +53,10 @@ async function resetMfa({ email }: CmdOptions) {
 
   const mfa = app.service('admin::mfa') as MfaService;
 
-  // Awaited, unlike the HTTP caller: the next line is `process.exit(0)`, which would otherwise tear
-  // the process down mid-send.
   await mfa.resetUser(String(user.id), { via: 'cli' });
+  // The notice email is sent in the background; wait for it, since `process.exit(0)` below would
+  // otherwise tear the process down mid-send.
+  await mfa.settlePendingNotices();
 
   console.log(`Two-factor authentication reset for ${user.email}. All sessions were invalidated.`);
   process.exit(0);
