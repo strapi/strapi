@@ -9,6 +9,7 @@ import {
   getExtraRootKeysFromRouteBody,
 } from '../content-api-route-params';
 import { pipe as pipeAsync } from '../async';
+import { safeParseRouteParam } from '../safe-parse-route-param';
 import { throwInvalidKey } from './utils';
 
 import * as visitors from './visitors';
@@ -139,7 +140,7 @@ const createAPIValidators = (opts: APIOptions) => {
             if (key === 'data' || !(key in dataObj)) continue;
             const zodSchema = shape[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
-              const result = await (zodSchema as z.ZodTypeAny).safeParseAsync(dataObj[key]);
+              const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, dataObj[key]);
               if (!result.success) {
                 throw new ValidationError(
                   (result.error?.message as string) ?? 'Validation failed',
@@ -195,7 +196,7 @@ const createAPIValidators = (opts: APIOptions) => {
           if (key in query) {
             const zodSchema = routeQuerySchema[key];
             if (zodSchema && typeof (zodSchema as z.ZodTypeAny).parse === 'function') {
-              const result = await (zodSchema as z.ZodTypeAny).safeParseAsync(query[key]);
+              const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, query[key]);
               if (!result.success) {
                 throw new ValidationError(
                   (result.error?.message as string) ?? 'Invalid query param',
