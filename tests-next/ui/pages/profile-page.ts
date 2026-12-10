@@ -30,4 +30,18 @@ export class ProfilePage {
     await this.page.getByRole('button', { name: 'Save', exact: true }).click();
     await saved;
   }
+
+  /**
+   * Saves a form that changes the email: the profile asks for the current password in a
+   * confirmation dialog before it sends the update.
+   */
+  async saveEmailChange(currentPassword: string) {
+    await this.page.getByRole('button', { name: 'Save', exact: true }).click();
+    const dialog = this.page.getByRole('alertdialog', { name: 'Confirm your email change' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Current password').fill(currentPassword);
+    const saved = adminResponse(this.page, 'PUT', /^\/admin\/users\/me$/);
+    await dialog.getByRole('button', { name: 'Change email' }).click();
+    await saved;
+  }
 }
