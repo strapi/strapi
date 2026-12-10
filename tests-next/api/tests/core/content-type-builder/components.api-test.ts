@@ -1,19 +1,37 @@
-'use strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const fs = require('fs');
-const path = require('path');
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+import type { Data, UID } from '@strapi/types';
 
-const { createAuthRequest, createContentAPIRequest } = require('api-tests/request');
-const { createStrapiInstance } = require('api-tests/strapi');
+import { createContentAPIClient, setupApp, SUPER_ADMIN, type TestApp } from '../../helpers';
+import { asRq, type Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
-let strapi;
-let rq;
+const IMAGE = path.join(__dirname, '../upload/fixtures/rec.jpg');
 
-const restart = async () => {
-  await strapi.destroy();
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
-};
+let ctx: TestApp;
+let rq: Rq;
+let contentApi: Rq;
+
+interface UploadedFile {
+  id: Data.ID;
+}
+
+interface PageNames {
+  category: string;
+  singularName: string;
+  pluralName: string;
+}
+
+interface PageFixture {
+  pageUid: UID.ContentType;
+  pluralName: string;
+  cardUid: UID.Component;
+  wrapperUid: UID.Component;
+  file: UploadedFile;
+}
 
 const CARD = {
   displayName: 'Card',
@@ -24,36 +42,38 @@ const CARD = {
   },
 };
 
-const updateSchema = (data) =>
+const updateSchema = (data: Record<string, unknown>) =>
   rq({ method: 'POST', url: '/content-type-builder/update-schema', body: { data } });
 
-const componentTypes = async (tableName) =>
-  strapi.db.getConnection(tableName).pluck('component_type');
+const componentTypes = (uid: UID.Schema, attribute: string) =>
+  runInServer<string[]>(ctx.server, 'components', 'componentTypes', { uid, attribute });
 
-const uploadImage = async () => {
-  const res = await rq({
-    method: 'POST',
-    url: '/upload',
-    formData: {
-      files: fs.createReadStream(path.join(__dirname, '../upload/utils/rec.jpg')),
-    },
-  });
+const relatedTypes = () => runInServer<string[]>(ctx.server, 'components', 'relatedTypes');
+
+const uploadImage = async (): Promise<UploadedFile> => {
+  const formData = new FormData();
+  formData.append('files', new Blob([fs.readFileSync(IMAGE)], { type: 'image/jpeg' }), 'rec.jpg');
+
+  const res = await rq({ method: 'POST', url: '/upload', formData });
   expect(res.statusCode).toBe(201);
   return res.body[0];
 };
 
-const putComponent = (uid, body) =>
+const putComponent = (uid: UID.Component, body: Record<string, unknown>) =>
   rq({ method: 'PUT', url: `/content-type-builder/components/${uid}`, body });
 
-const getComponent = (uid) => rq({ method: 'GET', url: `/content-type-builder/components/${uid}` });
+const getComponent = (uid: UID.Component) =>
+  rq({ method: 'GET', url: `/content-type-builder/components/${uid}` });
 
-const componentPath = (category, name) =>
-  path.join(strapi.dirs.app.components, category, `${name}.json`);
+const componentsDir = () => path.join(ctx.app.dir, 'src', 'components');
 
-const readComponentFile = (category, name) =>
+const componentPath = (category: string, name: string) =>
+  path.join(componentsDir(), category, `${name}.json`);
+
+const readComponentFile = (category: string, name: string) =>
   JSON.parse(fs.readFileSync(componentPath(category, name), 'utf8'));
 
-const createAttributes = (attributes) =>
+const createAttributes = (attributes: Record<string, Record<string, unknown>>) =>
   Object.entries(attributes).map(([name, properties]) => ({ action: 'create', name, properties }));
 
 /**
@@ -62,19 +82,22 @@ const createAttributes = (attributes) =>
  * one page through the content API with an image on every card. Each caller passes its own
  * category and page names, so that fixtures never collide.
  */
-const seedPageWithCard = async ({ category, singularName, pluralName }) => {
-  const fixture = {
-    pageUid: `api::${singularName}.${singularName}`,
-    pluralName,
-    cardUid: `${category}.card`,
-    wrapperUid: `${category}.wrapper`,
-  };
+const seedPageWithCard = async ({
+  category,
+  singularName,
+  pluralName,
+}: PageNames): Promise<PageFixture> => {
+  const pageUid: UID.ContentType = `api::${singularName}.${singularName}`;
+  const cardUid: UID.Component = `${category}.card`;
+  const wrapperUid: UID.Component = `${category}.wrapper`;
+
+  const previousBootId = await bootId(ctx.server);
 
   const res = await updateSchema({
     components: [
       {
         action: 'create',
-        uid: fixture.cardUid,
+        uid: cardUid,
         category,
         displayName: CARD.displayName,
         icon: CARD.icon,
@@ -82,19 +105,19 @@ const seedPageWithCard = async ({ category, singularName, pluralName }) => {
       },
       {
         action: 'create',
-        uid: fixture.wrapperUid,
+        uid: wrapperUid,
         category,
         displayName: 'Wrapper',
         icon: 'calendar',
         attributes: createAttributes({
-          inner: { type: 'component', repeatable: false, component: fixture.cardUid },
+          inner: { type: 'component', repeatable: false, component: cardUid },
         }),
       },
     ],
     contentTypes: [
       {
         action: 'create',
-        uid: fixture.pageUid,
+        uid: pageUid,
         displayName: singularName,
         singularName,
         pluralName,
@@ -103,35 +126,35 @@ const seedPageWithCard = async ({ category, singularName, pluralName }) => {
         attributes: createAttributes({
           sections: {
             type: 'dynamiczone',
-            components: [fixture.cardUid, fixture.wrapperUid],
+            components: [cardUid, wrapperUid],
           },
-          hero: { type: 'component', repeatable: false, component: fixture.cardUid },
+          hero: { type: 'component', repeatable: false, component: cardUid },
         }),
       },
     ],
   });
   expect(res.statusCode).toBe(200);
 
-  await restart();
+  rq = await waitForRestart(ctx.server, previousBootId);
 
-  fixture.file = await uploadImage();
+  const file = await uploadImage();
 
-  const created = await createContentAPIRequest({ strapi })({
+  const created = await contentApi({
     method: 'POST',
     url: `/${pluralName}`,
     body: {
       data: {
         sections: [
-          { __component: fixture.cardUid, title: 'A', image: fixture.file.id },
-          { __component: fixture.wrapperUid, inner: { title: 'I', image: fixture.file.id } },
+          { __component: cardUid, title: 'A', image: file.id },
+          { __component: wrapperUid, inner: { title: 'I', image: file.id } },
         ],
-        hero: { title: 'H', image: fixture.file.id },
+        hero: { title: 'H', image: file.id },
       },
     },
   });
   expect(created.statusCode).toBe(201);
 
-  return fixture;
+  return { pageUid, pluralName, cardUid, wrapperUid, file };
 };
 
 /**
@@ -140,24 +163,24 @@ const seedPageWithCard = async ({ category, singularName, pluralName }) => {
  * image still resolve through the content API.
  */
 const expectPageOn = async (
-  { pageUid, pluralName, file },
-  { cardUid, wrapperUid, staleCardUid }
+  { pageUid, pluralName, file }: PageFixture,
+  {
+    cardUid,
+    wrapperUid,
+    staleCardUid,
+  }: { cardUid: UID.Component; wrapperUid: UID.Component; staleCardUid: UID.Component }
 ) => {
-  const pageTable = strapi.db.metadata.get(pageUid).attributes.sections.joinTable.name;
-  const wrapperTable = strapi.db.metadata.get(wrapperUid).attributes.inner.joinTable.name;
+  expect((await componentTypes(pageUid, 'sections')).sort()).toEqual(
+    [cardUid, cardUid, wrapperUid].sort()
+  );
+  expect(await componentTypes(wrapperUid, 'inner')).toEqual([cardUid]);
 
-  expect((await componentTypes(pageTable)).sort()).toEqual([cardUid, cardUid, wrapperUid].sort());
-  expect(await componentTypes(wrapperTable)).toEqual([cardUid]);
+  const types = await relatedTypes();
 
-  const morphTable = strapi.db.metadata.get('plugin::upload.file').attributes.related.joinTable;
-  const relatedTypes = await strapi.db
-    .getConnection(morphTable.name)
-    .pluck(morphTable.morphColumn.typeColumn.name);
+  expect(types.filter((type) => type === cardUid)).toHaveLength(3);
+  expect(types).not.toContain(staleCardUid);
 
-  expect(relatedTypes.filter((type) => type === cardUid)).toHaveLength(3);
-  expect(relatedTypes).not.toContain(staleCardUid);
-
-  const { statusCode, body } = await createContentAPIRequest({ strapi })({
+  const { statusCode, body } = await contentApi({
     method: 'GET',
     url: `/${pluralName}`,
     qs: {
@@ -190,26 +213,13 @@ const expectPageOn = async (
 };
 
 /**
- * Deletes what `seedPageWithCard` created, under the uids the components ended with, then
- * restarts so the next describe starts from a registry without them.
- */
-const deleteFixture = async ({ pageUid, file }, componentUids) => {
-  await updateSchema({
-    contentTypes: [{ action: 'delete', uid: pageUid }],
-    components: componentUids.map((uid) => ({ action: 'delete', uid })),
-  });
-
-  if (file) {
-    await rq({ method: 'DELETE', url: `/upload/files/${file.id}` });
-  }
-
-  await restart();
-};
-
-/**
  * The update-schema payload that moves `uid` to `category` and keeps its attributes.
  */
-const moveComponentPayload = (uid, category, attributes) => ({
+const moveComponentPayload = (
+  uid: UID.Component,
+  category: string,
+  attributes: Record<string, Record<string, unknown>>
+) => ({
   action: 'update',
   uid,
   category,
@@ -224,13 +234,24 @@ const moveComponentPayload = (uid, category, attributes) => ({
 
 describe('Content Type Builder - Components', () => {
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
+    ctx = await setupApp({
+      name: 'ctb-components',
+      scaffold(app) {
+        ignoreSchemaFileChanges(app);
+        scaffoldServerScript(app, path.join(__dirname, 'server/components.js'));
+      },
+      seed: {
+        adminUsers: [SUPER_ADMIN],
+        apiTokens: [{ name: 'full-access', type: 'full-access' }],
+      },
+    });
+    rq = await createAdminRq(ctx.server);
+    contentApi = asRq(
+      createContentAPIClient(ctx.server, { token: ctx.seeded.apiTokens[0].accessKey })
+    );
   });
 
-  afterAll(async () => {
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   describe('POST /components', () => {
     test('Validates input and return 400 in case of invalid input', async () => {
@@ -271,6 +292,8 @@ describe('Content Type Builder - Components', () => {
     });
 
     test('Creates a component properly', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/components',
@@ -308,7 +331,7 @@ describe('Content Type Builder - Components', () => {
         },
       });
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Errors on already existing components', async () => {
@@ -343,8 +366,9 @@ describe('Content Type Builder - Components', () => {
       expect(res.body).toMatchObject({
         data: expect.any(Array),
       });
+      expect(res.body.data.length).toBeGreaterThan(0);
 
-      res.body.data.forEach((el) => {
+      res.body.data.forEach((el: unknown) => {
         expect(el).toMatchObject({
           uid: expect.any(String),
           schema: expect.objectContaining({
@@ -522,6 +546,8 @@ describe('Content Type Builder - Components', () => {
     });
 
     test('Updates a component properly', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'PUT',
         url: '/content-type-builder/components/default.some-component',
@@ -551,7 +577,7 @@ describe('Content Type Builder - Components', () => {
         },
       });
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const getRes = await rq({
         method: 'GET',
@@ -589,6 +615,8 @@ describe('Content Type Builder - Components', () => {
     });
 
     test('Deletes a component correctly', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'DELETE',
         url: '/content-type-builder/components/default.some-component',
@@ -601,7 +629,7 @@ describe('Content Type Builder - Components', () => {
         },
       });
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const tryGet = await rq({
         method: 'GET',
@@ -616,12 +644,13 @@ describe('Content Type Builder - Components', () => {
   });
 
   describe('Moving a component to another category keeps its entries', () => {
-    const PAGE_UID = 'api::page.page';
+    const PAGE_UID: UID.ContentType = 'api::page.page';
 
-    let contentApi;
-    let file;
+    let file: UploadedFile;
 
     beforeAll(async () => {
+      const previousBootId = await bootId(ctx.server);
+
       // card nested in a wrapper component, and used both in a dynamic zone and as a single component
       const res = await updateSchema({
         components: [
@@ -681,8 +710,7 @@ describe('Content Type Builder - Components', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
-      contentApi = createContentAPIRequest({ strapi });
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       file = await uploadImage();
 
@@ -702,24 +730,9 @@ describe('Content Type Builder - Components', () => {
       expect(created.statusCode).toBe(201);
     });
 
-    afterAll(async () => {
-      await updateSchema({
-        contentTypes: [{ action: 'delete', uid: PAGE_UID }],
-        components: [
-          { action: 'delete', uid: 'blocks.card' },
-          { action: 'delete', uid: 'default.wrapper' },
-        ],
-      });
-
-      if (file) {
-        await rq({ method: 'DELETE', url: `/upload/files/${file.id}` });
-      }
-
-      // the describes below build their schema from a registry without these
-      await restart();
-    });
-
     test('the dynamic zone and component rows follow the new uid', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'PUT',
         url: '/content-type-builder/components/default.card',
@@ -729,19 +742,14 @@ describe('Content Type Builder - Components', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ data: { uid: 'blocks.card' } });
 
-      await restart();
-      contentApi = createContentAPIRequest({ strapi });
+      rq = await waitForRestart(ctx.server, previousBootId);
 
-      const pageTable = strapi.db.metadata.get(PAGE_UID).attributes.sections.joinTable.name;
-      const wrapperTable =
-        strapi.db.metadata.get('default.wrapper').attributes.inner.joinTable.name;
-
-      expect((await componentTypes(pageTable)).sort()).toEqual([
+      expect((await componentTypes(PAGE_UID, 'sections')).sort()).toEqual([
         'blocks.card',
         'blocks.card',
         'default.wrapper',
       ]);
-      expect(await componentTypes(wrapperTable)).toEqual(['blocks.card']);
+      expect(await componentTypes('default.wrapper', 'inner')).toEqual(['blocks.card']);
 
       const { statusCode, body } = await contentApi({
         method: 'GET',
@@ -760,12 +768,9 @@ describe('Content Type Builder - Components', () => {
 
     test('the media links of the moved component follow the new uid', async () => {
       // the previous test moved the card and restarted
-      const morphTable = strapi.db.metadata.get('plugin::upload.file').attributes.related.joinTable;
-      const typeColumn = morphTable.morphColumn.typeColumn.name;
-
-      const relatedTypes = await strapi.db.getConnection(morphTable.name).pluck(typeColumn);
-      expect(relatedTypes).not.toContain('default.card');
-      expect(relatedTypes.filter((type) => type === 'blocks.card')).toHaveLength(3);
+      const types = await relatedTypes();
+      expect(types).not.toContain('default.card');
+      expect(types.filter((type) => type === 'blocks.card')).toHaveLength(3);
 
       const { statusCode, body } = await contentApi({
         method: 'GET',
@@ -797,7 +802,7 @@ describe('Content Type Builder - Components', () => {
   });
 
   describe('Moving a component through update-schema keeps its entries', () => {
-    let fixture;
+    let fixture: PageFixture;
 
     beforeAll(async () => {
       fixture = await seedPageWithCard({
@@ -807,17 +812,15 @@ describe('Content Type Builder - Components', () => {
       });
     });
 
-    afterAll(async () => {
-      await deleteFixture(fixture, ['schemamoved.card', fixture.wrapperUid]);
-    });
-
     test('the rows and the media links follow the new uid', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await updateSchema({
         components: [moveComponentPayload(fixture.cardUid, 'schemamoved', CARD.attributes)],
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       await expectPageOn(fixture, {
         cardUid: 'schemamoved.card',
@@ -828,7 +831,7 @@ describe('Content Type Builder - Components', () => {
   });
 
   describe('Renaming a component category keeps the entries of its components', () => {
-    let fixture;
+    let fixture: PageFixture;
 
     beforeAll(async () => {
       fixture = await seedPageWithCard({
@@ -838,11 +841,9 @@ describe('Content Type Builder - Components', () => {
       });
     });
 
-    afterAll(async () => {
-      await deleteFixture(fixture, ['catnew.card', 'catnew.wrapper']);
-    });
-
     test('the rows and the media links of every component of the category follow the new uids', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'PUT',
         url: '/content-type-builder/component-categories/catold',
@@ -851,7 +852,7 @@ describe('Content Type Builder - Components', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ name: 'catnew' });
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       await expectPageOn(fixture, {
         cardUid: 'catnew.card',
@@ -859,24 +860,22 @@ describe('Content Type Builder - Components', () => {
         staleCardUid: fixture.cardUid,
       });
 
-      const wrapperTypes = await componentTypes(
-        strapi.db.metadata.get(fixture.pageUid).attributes.sections.joinTable.name
-      );
+      const wrapperTypes = await componentTypes(fixture.pageUid, 'sections');
       expect(wrapperTypes).not.toContain(fixture.wrapperUid);
     });
   });
 
   describe('A save that fails after the row rewrite keeps rows and files on the old uid', () => {
     const MOVED_CATEGORY = 'failmoved';
-    const EXTRA_UID = 'failsrc.extra';
-    let fixture;
-    let groupsPath;
-    let originalGroups;
+    const EXTRA_UID: UID.Component = 'failsrc.extra';
+    let fixture: PageFixture;
+    let groupsPath: string | undefined;
+    let originalGroups: Buffer | null;
 
     // Replaces groups.json with a directory, so the folder commit fails with EISDIR. Does
     // not depend on file modes, which root (CI) ignores.
-    const breakGroupsFile = async () => {
-      groupsPath = path.join(strapi.dirs.app.contentStructure, 'groups.json');
+    const breakGroupsFile = () => {
+      groupsPath = path.join(ctx.app.dir, 'src', 'content-structure', 'groups.json');
       originalGroups = fs.existsSync(groupsPath) ? fs.readFileSync(groupsPath) : null;
       fs.rmSync(groupsPath, { recursive: true, force: true });
       fs.mkdirSync(groupsPath, { recursive: true });
@@ -908,11 +907,6 @@ describe('Content Type Builder - Components', () => {
       restoreGroupsFile();
     });
 
-    afterAll(async () => {
-      restoreGroupsFile();
-      await deleteFixture(fixture, [fixture.cardUid, fixture.wrapperUid, EXTRA_UID]);
-    });
-
     test('a failed folder commit rolls the rows back with the files', async () => {
       const schema = await rq({ method: 'GET', url: '/content-type-builder/schema' });
       expect(schema.statusCode).toBe(200);
@@ -923,7 +917,7 @@ describe('Content Type Builder - Components', () => {
         sections: { collectionTypes: { groups: [] }, singleTypes: { groups: [] } },
       };
 
-      await breakGroupsFile();
+      breakGroupsFile();
 
       const res = await updateSchema({
         components: [moveComponentPayload(fixture.cardUid, MOVED_CATEGORY, CARD.attributes)],
@@ -932,12 +926,8 @@ describe('Content Type Builder - Components', () => {
       expect(res.statusCode).toBeGreaterThanOrEqual(400);
 
       // No restart: the files were restored to the old category...
-      expect(fs.existsSync(path.join(strapi.dirs.app.components, 'failsrc', 'card.json'))).toBe(
-        true
-      );
-      expect(
-        fs.existsSync(path.join(strapi.dirs.app.components, MOVED_CATEGORY, 'card.json'))
-      ).toBe(false);
+      expect(fs.existsSync(path.join(componentsDir(), 'failsrc', 'card.json'))).toBe(true);
+      expect(fs.existsSync(path.join(componentsDir(), MOVED_CATEGORY, 'card.json'))).toBe(false);
 
       // ...and every row still holds the old uid.
       await expectPageOn(fixture, {
@@ -948,6 +938,8 @@ describe('Content Type Builder - Components', () => {
     });
 
     test('the next boot that syncs a schema change keeps the entries', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       // An unrelated schema change, so the next boot syncs the schema and removes orphan
       // component and media rows.
       const res = await updateSchema({
@@ -964,7 +956,7 @@ describe('Content Type Builder - Components', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       await expectPageOn(fixture, {
         cardUid: fixture.cardUid,
@@ -975,12 +967,14 @@ describe('Content Type Builder - Components', () => {
   });
 
   describe('PUT /components/:uid with nested components', () => {
-    const PARENT_UID = 'putnest.parent';
-    const CHILD_UID = 'putnest.child';
+    const PARENT_UID: UID.Component = 'putnest.parent';
+    const CHILD_UID: UID.Component = 'putnest.child';
     // `createComponentUID` derives the uid from the category and the display name
-    const FRESH_UID = 'putnest.fresh-section';
+    const FRESH_UID: UID.Component = 'putnest.fresh-section';
 
     beforeAll(async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await updateSchema({
         components: [
           {
@@ -1003,17 +997,12 @@ describe('Content Type Builder - Components', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
-    });
-
-    afterAll(async () => {
-      await updateSchema({
-        components: [PARENT_UID, CHILD_UID, FRESH_UID].map((uid) => ({ action: 'delete', uid })),
-      });
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('edits a nested component by uid and creates one by tmpUID', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await putComponent(PARENT_UID, {
         component: {
           category: 'putnest',
@@ -1046,7 +1035,7 @@ describe('Content Type Builder - Components', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ data: { uid: PARENT_UID } });
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const parent = await getComponent(PARENT_UID);
       expect(parent.statusCode).toBe(200);
@@ -1072,11 +1061,13 @@ describe('Content Type Builder - Components', () => {
   });
 
   describe('PUT /components/:uid round trip of every field kind', () => {
-    const ITEM_UID = 'putround.item';
-    const PART_UID = 'putround.part';
-    const OWNER_UID = 'api::putround-owner.putround-owner';
+    const ITEM_UID: UID.Component = 'putround.item';
+    const PART_UID: UID.Component = 'putround.part';
+    const OWNER_UID: UID.ContentType = 'api::putround-owner.putround-owner';
 
     beforeAll(async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await updateSchema({
         components: [
           {
@@ -1114,18 +1105,12 @@ describe('Content Type Builder - Components', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
-    });
-
-    afterAll(async () => {
-      await updateSchema({
-        components: [ITEM_UID, PART_UID].map((uid) => ({ action: 'delete', uid })),
-        contentTypes: [{ action: 'delete', uid: OWNER_UID }],
-      });
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('adds media, component and relation fields, sets field pluginOptions and removes a field', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await putComponent(ITEM_UID, {
         component: {
           category: 'putround',
@@ -1144,7 +1129,7 @@ describe('Content Type Builder - Components', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body).toEqual({ data: { uid: ITEM_UID } });
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const item = await getComponent(ITEM_UID);
       expect(item.statusCode).toBe(200);
@@ -1161,26 +1146,26 @@ describe('Content Type Builder - Components', () => {
   });
 
   describe('PUT /components/:uid when a schema file fails to write', () => {
-    const CARD_UID = 'putfail.card';
+    const CARD_UID: UID.Component = 'putfail.card';
     const MOVED_CATEGORY = 'putfailmoved';
-    let blockedPath;
 
     // A directory where the moved component file must go makes its write fail with
     // EISDIR, and the builder rolls the files back. Does not depend on file modes,
     // which root (CI) ignores.
     const blockMovedFile = () => {
-      blockedPath = path.join(strapi.dirs.app.components, MOVED_CATEGORY, 'card.json');
-      fs.mkdirSync(blockedPath, { recursive: true });
+      fs.mkdirSync(componentPath(MOVED_CATEGORY, 'card'), { recursive: true });
     };
 
     const unblockMovedFile = () => {
-      fs.rmSync(path.join(strapi.dirs.app.components, MOVED_CATEGORY), {
+      fs.rmSync(path.join(componentsDir(), MOVED_CATEGORY), {
         recursive: true,
         force: true,
       });
     };
 
     beforeAll(async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await updateSchema({
         components: [
           {
@@ -1195,13 +1180,11 @@ describe('Content Type Builder - Components', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
-    afterAll(async () => {
+    afterAll(() => {
       unblockMovedFile();
-      await updateSchema({ components: [{ action: 'delete', uid: CARD_UID }] });
-      await restart();
     });
 
     test('answers 400 and keeps the component where it was', async () => {
@@ -1225,7 +1208,8 @@ describe('Content Type Builder - Components', () => {
       expect(readComponentFile('putfail', 'card')).toEqual(cardFile);
 
       unblockMovedFile();
-      await restart();
+      await ctx.server.restart();
+      rq = await createAdminRq(ctx.server);
 
       expect((await getComponent(CARD_UID)).statusCode).toBe(200);
       expect((await getComponent(`${MOVED_CATEGORY}.card`)).statusCode).toBe(404);
@@ -1235,10 +1219,10 @@ describe('Content Type Builder - Components', () => {
   describe('PUT /components/:uid with nested components when a schema file fails to write', () => {
     const CATEGORY = 'putnestfail';
     const MOVED_CATEGORY = 'putnestfailmoved';
-    const PARENT_UID = `${CATEGORY}.parent`;
-    const CHILD_UID = `${CATEGORY}.child`;
+    const PARENT_UID: UID.Component = `${CATEGORY}.parent`;
+    const CHILD_UID: UID.Component = `${CATEGORY}.child`;
     // `createComponentUID` derives the uid from the category and the display name
-    const FRESH_UID = `${CATEGORY}.fresh-section`;
+    const FRESH_UID: UID.Component = `${CATEGORY}.fresh-section`;
 
     // A directory where the moved parent file must go makes its write fail with EISDIR
     const blockMovedFile = () => {
@@ -1246,13 +1230,15 @@ describe('Content Type Builder - Components', () => {
     };
 
     const unblockMovedFile = () => {
-      fs.rmSync(path.join(strapi.dirs.app.components, MOVED_CATEGORY), {
+      fs.rmSync(path.join(componentsDir(), MOVED_CATEGORY), {
         recursive: true,
         force: true,
       });
     };
 
     beforeAll(async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await updateSchema({
         components: [
           {
@@ -1278,16 +1264,11 @@ describe('Content Type Builder - Components', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
-    afterAll(async () => {
+    afterAll(() => {
       unblockMovedFile();
-      fs.rmSync(componentPath(CATEGORY, 'fresh-section'), { force: true });
-      await updateSchema({
-        components: [PARENT_UID, CHILD_UID].map((uid) => ({ action: 'delete', uid })),
-      });
-      await restart();
     });
 
     test('answers 400, removes the created component and restores the edited ones as they were', async () => {
@@ -1332,7 +1313,8 @@ describe('Content Type Builder - Components', () => {
       expect(readComponentFile(CATEGORY, 'child')).toEqual(childFile);
 
       unblockMovedFile();
-      await restart();
+      await ctx.server.restart();
+      rq = await createAdminRq(ctx.server);
 
       expect((await getComponent(FRESH_UID)).statusCode).toBe(404);
       expect((await getComponent(CHILD_UID)).body.data.schema.displayName).toBe('Child');
@@ -1341,16 +1323,15 @@ describe('Content Type Builder - Components', () => {
 
   describe('POST /components when the schema file fails to write', () => {
     const CATEGORY = 'postfail';
-    const CARD_UID = `${CATEGORY}.card`;
+    const CARD_UID: UID.Component = `${CATEGORY}.card`;
 
     // A directory where the new component file must go makes its write fail with EISDIR
     const blockCardFile = () => {
       fs.mkdirSync(componentPath(CATEGORY, 'card'), { recursive: true });
     };
 
-    afterAll(async () => {
-      fs.rmSync(path.join(strapi.dirs.app.components, CATEGORY), { recursive: true, force: true });
-      await restart();
+    afterAll(() => {
+      fs.rmSync(path.join(componentsDir(), CATEGORY), { recursive: true, force: true });
     });
 
     test('answers 400 and creates no component', async () => {
@@ -1372,7 +1353,8 @@ describe('Content Type Builder - Components', () => {
       expect(res.statusCode).toBe(400);
       expect(res.body).toEqual({ error: 'Invalid schema edition' });
 
-      await restart();
+      await ctx.server.restart();
+      rq = await createAdminRq(ctx.server);
 
       expect((await getComponent(CARD_UID)).statusCode).toBe(404);
     });
@@ -1389,13 +1371,15 @@ describe('Content Type Builder - Components', () => {
     };
 
     const unblockMovedFile = () => {
-      fs.rmSync(path.join(strapi.dirs.app.components, NEW_CATEGORY), {
+      fs.rmSync(path.join(componentsDir(), NEW_CATEGORY), {
         recursive: true,
         force: true,
       });
     };
 
     beforeAll(async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await updateSchema({
         components: NAMES.map((name) => ({
           action: 'create',
@@ -1408,15 +1392,11 @@ describe('Content Type Builder - Components', () => {
       });
       expect(res.statusCode).toBe(200);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
-    afterAll(async () => {
+    afterAll(() => {
       unblockMovedFile();
-      await updateSchema({
-        components: NAMES.map((name) => ({ action: 'delete', uid: `${CATEGORY}.${name}` })),
-      });
-      await restart();
     });
 
     test('answers 400 and keeps every component of the category where it was', async () => {
@@ -1436,7 +1416,8 @@ describe('Content Type Builder - Components', () => {
       expect(fs.existsSync(componentPath(NEW_CATEGORY, 'alpha'))).toBe(false);
 
       unblockMovedFile();
-      await restart();
+      await ctx.server.restart();
+      rq = await createAdminRq(ctx.server);
 
       for (const name of NAMES) {
         expect((await getComponent(`${CATEGORY}.${name}`)).statusCode).toBe(200);

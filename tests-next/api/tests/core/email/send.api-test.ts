@@ -1,5 +1,15 @@
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest, createContentAPIRequest } from 'api-tests/request';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+
+import {
+  createAdminClient,
+  createContentAPIClient,
+  setupApp,
+  SUPER_ADMIN,
+  type Client,
+  type TestApp,
+} from '../../helpers';
 
 const validBody = {
   to: 'recipient@example.com',
@@ -53,63 +63,66 @@ const passedBodies = [
   ['an object `text`', { ...validBody, text: { value: 'Hello world' } }],
 ] as const;
 
-// Sent as raw JSON text so the request carries exactly this payload. The strict JSON body
-// parser rejects top-level primitives before the controller; the controller rejects arrays.
+// The client sends the body as JSON text, so each value is the whole payload. The strict JSON
+// body parser rejects top-level primitives before the controller; the controller rejects arrays.
 const nonObjectBodies = [
-  ['an array', JSON.stringify([validBody]), 'ValidationError'],
-  ['a string', JSON.stringify('hello'), 'SyntaxError'],
-  ['a null', JSON.stringify(null), 'SyntaxError'],
+  ['an array', [validBody], 'ValidationError'],
+  ['a string', 'hello', 'SyntaxError'],
+  ['a null', null, 'SyntaxError'],
 ] as const;
 
 describe('Email - POST /email', () => {
-  let strapi;
-  let originalProvider;
-  const send = jest.fn();
+  let ctx: TestApp;
+  let fullAccessToken: string;
+
+  const sentOptions = () => runInServer<unknown[]>(ctx.server, 'email-provider', 'calls');
 
   const routes = [
-    ['content API', '/email', () => createContentAPIRequest({ strapi })],
-    ['admin', '/email', () => createAuthRequest({ strapi })],
+    ['content API', '/email', () => createContentAPIClient(ctx.server, { token: fullAccessToken })],
+    ['admin', '/email', () => createAdminClient(ctx.server, SUPER_ADMIN)],
   ] as const;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-
-    // Replace the provider so no real email is sent
-    originalProvider = strapi.plugin('email').provider;
-    strapi.plugin('email').provider = { send };
+    ctx = await setupApp({
+      name: 'email-send',
+      scaffold(app) {
+        // Replace the provider so no real email is sent
+        scaffoldServerScript(app, path.join(__dirname, 'server/email-provider.js'));
+      },
+      seed: {
+        adminUsers: [SUPER_ADMIN],
+        apiTokens: [{ name: 'full-access', type: 'full-access' }],
+      },
+    });
+    fullAccessToken = ctx.seeded.apiTokens[0].accessKey;
   });
 
-  afterAll(async () => {
-    strapi.plugin('email').provider = originalProvider;
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
-  beforeEach(() => {
-    send.mockReset();
-    send.mockResolvedValue(undefined);
+  beforeEach(async () => {
+    await runInServer(ctx.server, 'email-provider', 'reset');
   });
 
   describe.each(routes)('%s route', (_, url, createRequest) => {
-    let rq;
+    let rq: Client;
 
     beforeAll(async () => {
       rq = await createRequest();
     });
 
     test.each(passedBodies)('sends %s to the provider', async (__, body) => {
-      const res = await rq({ method: 'POST', url, body });
+      const res = await rq.post(url, { body });
 
-      expect(res.statusCode).toBe(200);
-      expect(send).toHaveBeenCalledTimes(1);
-      expect(send).toHaveBeenCalledWith(body);
+      expect(res.status).toBe(200);
+      expect(await sentOptions()).toEqual([body]);
     });
 
     test.each(nonObjectBodies)('answers 400 for %s body', async (__, body, errorName) => {
-      const res = await rq({ method: 'POST', url, body });
+      const res = await rq.post(url, { body });
 
-      expect(res.statusCode).toBe(400);
+      expect(res.status).toBe(400);
       expect(res.body.error).toMatchObject({ name: errorName, status: 400 });
-      expect(send).not.toHaveBeenCalled();
+      expect(await sentOptions()).toEqual([]);
     });
   });
 });

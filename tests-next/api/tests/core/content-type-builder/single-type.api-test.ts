@@ -1,48 +1,31 @@
 /**
  * Integration test for the content-type-builder content types management apis
  */
+import type { UID } from '@strapi/types';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { queryDb, stopAllServers } from '@strapi/tests-shared';
 
-'use strict';
+import { setupApp, type TestApp } from '../../helpers';
+import type { Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
-const { createStrapiInstance } = require('api-tests/strapi');
-const { createAuthRequest } = require('api-tests/request');
-const modelsUtils = require('api-tests/models');
-
-let strapi;
-let rq;
-
-const restart = async () => {
-  await strapi.destroy();
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
-};
+let ctx: TestApp;
+let rq: Rq;
 
 describe('Content Type Builder - Content types', () => {
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
+    ctx = await setupApp({ name: 'ctb-single-type', scaffold: ignoreSchemaFileChanges });
+    rq = await createAdminRq(ctx.server);
   });
 
-  afterEach(async () => {
-    await restart();
-  });
-
-  afterAll(async () => {
-    const modelsUIDs = [
-      'api::test-collection.test-collection',
-      'api::test-single-type.test-single-type',
-    ];
-
-    await modelsUtils.cleanupModels(modelsUIDs, { strapi });
-    await modelsUtils.deleteContentTypes(modelsUIDs, { strapi });
-
-    await strapi.destroy();
-  });
+  afterAll(stopAllServers);
 
   describe('Single Types', () => {
-    const singleTypeUID = 'api::test-single-type.test-single-type';
+    const singleTypeUID: UID.ContentType = 'api::test-single-type.test-single-type';
 
     test('Successful creation of a single type', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/content-types',
@@ -77,6 +60,8 @@ describe('Content Type Builder - Content types', () => {
           uid: singleTypeUID,
         },
       });
+
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Get single type returns full schema and information', async () => {
@@ -132,6 +117,8 @@ describe('Content Type Builder - Content types', () => {
     });
 
     test('Cannot switch collectionType to singleType when multiple entries in DB', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const createRes = await rq({
         method: 'POST',
         url: '/content-type-builder/content-types',
@@ -152,13 +139,13 @@ describe('Content Type Builder - Content types', () => {
 
       expect(createRes.statusCode).toBe(201);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
-      const { uid } = createRes.body.data;
+      const { uid }: { uid: UID.ContentType } = createRes.body.data;
 
       // create data
       for (let i = 0; i < 2; i += 1) {
-        await strapi.db.query(uid).create({ data: { title: 'Test' } });
+        await queryDb(ctx.server, uid, 'create', { data: { title: 'Test' } });
       }
 
       const updateRes = await rq({
@@ -184,6 +171,8 @@ describe('Content Type Builder - Content types', () => {
     });
 
     test('Should add a relation field', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'PUT',
         url: `/content-type-builder/content-types/${singleTypeUID}`,
@@ -211,6 +200,8 @@ describe('Content Type Builder - Content types', () => {
           uid: singleTypeUID,
         },
       });
+
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Should contain a private relation field', async () => {

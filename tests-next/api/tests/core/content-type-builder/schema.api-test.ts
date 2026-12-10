@@ -1,38 +1,32 @@
 /**
  * Integration test for the content-type-builder schema management apis
  */
+import path from 'node:path';
 
-'use strict';
+import type { UID } from '@strapi/types';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
-const { createStrapiInstance } = require('api-tests/strapi');
-const { createAuthRequest } = require('api-tests/request');
-const { createTestBuilder } = require('api-tests/builder');
+import { setupApp, type TestApp } from '../../helpers';
+import type { Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
-let strapi;
-let rq;
-
-const restart = async () => {
-  await strapi.destroy();
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
-};
-
-const builder = createTestBuilder();
+let ctx: TestApp;
+let rq: Rq;
 
 describe('Content Type Builder - Schema', () => {
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
+    ctx = await setupApp({
+      name: 'ctb-schema',
+      scaffold(app) {
+        ignoreSchemaFileChanges(app);
+        scaffoldServerScript(app, path.join(__dirname, 'server/reload.js'));
+      },
+    });
+    rq = await createAdminRq(ctx.server);
   });
 
-  afterEach(async () => {
-    await restart();
-  });
-
-  afterAll(async () => {
-    await strapi.destroy();
-    await builder.cleanup();
-  });
+  afterAll(stopAllServers);
 
   describe('GET /content-type-builder/schema', () => {
     test('Get schema', async () => {
@@ -67,8 +61,10 @@ describe('Content Type Builder - Schema', () => {
                   singularName: 'schema-test',
                   pluralName: 'schema-tests',
                   kind: 'collectionType',
+                  draftAndPublish: false,
                   attributes: [
                     {
+                      action: 'create',
                       name: 'title',
                       properties: {
                         type: 'string',
@@ -100,6 +96,7 @@ describe('Content Type Builder - Schema', () => {
                   category: 'basic',
                   attributes: [
                     {
+                      action: 'create',
                       name: 'name',
                       properties: {
                         type: 'string',
@@ -116,8 +113,10 @@ describe('Content Type Builder - Schema', () => {
       });
 
       test('Trying to create an existing content type', async () => {
+        const previousBootId = await bootId(ctx.server);
+
         // First create the content type
-        await rq({
+        const created = await rq({
           method: 'POST',
           url: '/content-type-builder/update-schema',
           body: {
@@ -125,13 +124,15 @@ describe('Content Type Builder - Schema', () => {
               contentTypes: [
                 {
                   action: 'create',
-                  uid: 'api::schema-test.schema-test',
-                  displayName: 'Schema Test',
-                  singularName: 'schema-test',
-                  pluralName: 'schema-tests',
+                  uid: 'api::schema-duplicate.schema-duplicate',
+                  displayName: 'Schema Duplicate',
+                  singularName: 'schema-duplicate',
+                  pluralName: 'schema-duplicates',
                   kind: 'collectionType',
+                  draftAndPublish: false,
                   attributes: [
                     {
+                      action: 'create',
                       name: 'title',
                       properties: {
                         type: 'string',
@@ -145,6 +146,9 @@ describe('Content Type Builder - Schema', () => {
           },
         });
 
+        expect(created.statusCode).toBe(200);
+        rq = await waitForRestart(ctx.server, previousBootId);
+
         // Now try to create it again
         const res = await rq({
           method: 'POST',
@@ -154,13 +158,15 @@ describe('Content Type Builder - Schema', () => {
               contentTypes: [
                 {
                   action: 'create',
-                  uid: 'api::schema-test.schema-test', // Same UID as before
-                  displayName: 'Schema Test Duplicate',
-                  singularName: 'schema-test-duplicate',
-                  pluralName: 'schema-tests-duplicate',
+                  uid: 'api::schema-duplicate.schema-duplicate', // Same UID as before
+                  displayName: 'Schema Duplicate Again',
+                  singularName: 'schema-duplicate',
+                  pluralName: 'schema-duplicates',
                   kind: 'collectionType',
+                  draftAndPublish: false,
                   attributes: [
                     {
+                      action: 'create',
                       name: 'title',
                       properties: {
                         type: 'string',
@@ -175,11 +181,14 @@ describe('Content Type Builder - Schema', () => {
         });
 
         expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({ error: 'contentType.alreadyExists' });
       });
 
       test('Trying to create an existing component', async () => {
+        const previousBootId = await bootId(ctx.server);
+
         // First create the component
-        await rq({
+        const created = await rq({
           method: 'POST',
           url: '/content-type-builder/update-schema',
           body: {
@@ -188,11 +197,12 @@ describe('Content Type Builder - Schema', () => {
               components: [
                 {
                   action: 'create',
-                  uid: 'basic.test-component',
-                  displayName: 'Test Component',
+                  uid: 'basic.duplicate-component',
+                  displayName: 'Duplicate Component',
                   category: 'basic',
                   attributes: [
                     {
+                      action: 'create',
                       name: 'name',
                       properties: {
                         type: 'string',
@@ -205,6 +215,9 @@ describe('Content Type Builder - Schema', () => {
           },
         });
 
+        expect(created.statusCode).toBe(200);
+        rq = await waitForRestart(ctx.server, previousBootId);
+
         // Now try to create it again
         const res = await rq({
           method: 'POST',
@@ -215,11 +228,12 @@ describe('Content Type Builder - Schema', () => {
               components: [
                 {
                   action: 'create',
-                  uid: 'basic.test-component', // Same UID as before
-                  displayName: 'Test Component Duplicate',
+                  uid: 'basic.duplicate-component', // Same UID as before
+                  displayName: 'Duplicate component',
                   category: 'basic',
                   attributes: [
                     {
+                      action: 'create',
                       name: 'name',
                       properties: {
                         type: 'string',
@@ -233,6 +247,7 @@ describe('Content Type Builder - Schema', () => {
         });
 
         expect(res.statusCode).toBe(400);
+        expect(res.body).toEqual({ error: 'component.alreadyExists' });
       });
     });
 
@@ -264,6 +279,8 @@ describe('Content Type Builder - Schema', () => {
     });
 
     test('Successful schema update with content type creation', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/update-schema',
@@ -295,9 +312,12 @@ describe('Content Type Builder - Schema', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Sending create action on existing attribute does not throw an error', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       // update a content-type
       const res = await rq({
         method: 'POST',
@@ -327,9 +347,12 @@ describe('Content Type Builder - Schema', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Sending delete action on non-existing attribute does not throw an error', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       // update a content-type
       const res = await rq({
         method: 'POST',
@@ -359,9 +382,12 @@ describe('Content Type Builder - Schema', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Schema update with component creation', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/update-schema',
@@ -390,11 +416,14 @@ describe('Content Type Builder - Schema', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Schema update with mixed operations', async () => {
+      let previousBootId = await bootId(ctx.server);
+
       // Create a content type that we'll modify in this test
-      await rq({
+      const created = await rq({
         method: 'POST',
         url: '/content-type-builder/update-schema',
         body: {
@@ -424,7 +453,9 @@ describe('Content Type Builder - Schema', () => {
         },
       });
 
-      await restart();
+      expect(created.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
+      previousBootId = await bootId(ctx.server);
 
       // Now update the content type, add a component, and modify some attributes
       const res = await rq({
@@ -486,9 +517,12 @@ describe('Content Type Builder - Schema', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Schema update with attribute deletion', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/update-schema',
@@ -525,9 +559,12 @@ describe('Content Type Builder - Schema', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Schema update with content type deletion', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await rq({
         method: 'POST',
         url: '/content-type-builder/update-schema',
@@ -554,6 +591,7 @@ describe('Content Type Builder - Schema', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
 
     test('Updating an unknown component answers 400 component.notFound', async () => {
@@ -580,22 +618,14 @@ describe('Content Type Builder - Schema', () => {
     });
 
     describe('Component pluginOptions', () => {
-      const uid = 'basic.plugin-options';
+      const uid: UID.Component = 'basic.plugin-options';
 
       const getComponent = () =>
         rq({ method: 'GET', url: `/content-type-builder/components/${uid}` });
 
-      afterAll(async () => {
-        await rq({
-          method: 'POST',
-          url: '/content-type-builder/update-schema',
-          body: { data: { components: [{ action: 'delete', uid }] } },
-        });
-        // update-schema stays locked until the restart
-        await restart();
-      });
-
       test('Component and field pluginOptions survive a create and an update', async () => {
+        let previousBootId = await bootId(ctx.server);
+
         const create = await rq({
           method: 'POST',
           url: '/content-type-builder/update-schema',
@@ -616,11 +646,13 @@ describe('Content Type Builder - Schema', () => {
         });
         expect(create.statusCode).toBe(200);
 
-        await restart();
+        rq = await waitForRestart(ctx.server, previousBootId);
 
         const created = await getComponent();
         expect(created.statusCode).toBe(200);
         expect(created.body.data.schema.pluginOptions).toEqual({ pluginName: { option: true } });
+
+        previousBootId = await bootId(ctx.server);
 
         const update = await rq({
           method: 'POST',
@@ -651,7 +683,7 @@ describe('Content Type Builder - Schema', () => {
         });
         expect(update.statusCode).toBe(200);
 
-        await restart();
+        rq = await waitForRestart(ctx.server, previousBootId);
 
         const updated = await getComponent();
         expect(updated.statusCode).toBe(200);
@@ -679,7 +711,7 @@ describe('Content Type Builder - Schema', () => {
 
     test('Cannot update schema while already updating', async () => {
       const reqBody = {
-        method: 'POST',
+        method: 'POST' as const,
         url: '/content-type-builder/update-schema',
         body: {
           data: {
@@ -708,6 +740,9 @@ describe('Content Type Builder - Schema', () => {
         },
       };
 
+      // A restart after the first save would close the socket of the second request
+      await runInServer(ctx.server, 'reload', 'skipNextReload');
+
       // Either request may acquire the lock first; the invariant is one success and one conflict.
       const [resA, resB] = await Promise.all([rq(reqBody), rq(reqBody)]);
       const responses = [resA, resB];
@@ -715,28 +750,15 @@ describe('Content Type Builder - Schema', () => {
       expect(responses.map((res) => res.statusCode).sort()).toEqual([200, 409]);
 
       const blocked = responses.find((res) => res.statusCode === 409);
-      expect(blocked.body).toMatchObject({
+      expect(blocked?.body).toMatchObject({
         error: {
           message: 'Schema update is already in progress.',
           name: 'ConflictError',
         },
       });
 
-      await rq({
-        method: 'POST',
-        url: '/content-type-builder/update-schema',
-        body: {
-          data: {
-            contentTypes: [
-              {
-                action: 'delete',
-                uid: 'api::blocked-update.blocked-update',
-              },
-            ],
-            components: [],
-          },
-        },
-      });
+      await ctx.server.restart();
+      rq = await createAdminRq(ctx.server);
     });
   });
 });

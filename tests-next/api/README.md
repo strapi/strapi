@@ -207,9 +207,9 @@ What has no equivalent yet:
 
 ## Migrating a domain
 
-The legacy suite (`tests/api`) moves here domain by domain (`core/database` first, then the EE
-pilot `core/review-workflows`). A domain lives in one suite at a time: a migration PR moves its
-tests and deletes the old files.
+The legacy suite (`tests/api`) moved here domain by domain (`core/database` first, then the EE
+pilot `core/review-workflows`), and has no tests left. A migration PR moved the tests of a domain
+and deleted the old files. What follows explains how the migrated tests relate to the old ones.
 
 - **Same place, new suffix**: `tests/api/<path>/<name>.test.api.(js|ts)` becomes
   `tests/<path>/<name>.api-test.ts`, in TypeScript (`core/database/db.test.api.js` →
@@ -307,9 +307,9 @@ EE domains:
 - **Cleanup for the next file goes**: `afterAll` blocks that deleted fixtures or restored the
   default workflow for the next file of the shared app have nothing to do with one app per file.
   So do the order dependencies between files.
-- **CI**: the api EE legs run on SQLite, Postgres and MySQL, like the legacy `[EE] API
-Integration` jobs, on pushes and local-branch PRs (the license secret). Each edition and
-  database runs in 3 jobs: Vitest splits the test files across them (`--shard`).
+- **CI**: the api EE legs run on SQLite, Postgres and MySQL, on pushes and local-branch PRs (the
+  license secret). Each edition and database runs in 3 jobs: Vitest splits the test files across
+  them (`--shard`).
 
 Checklist for each migration PR:
 
@@ -317,9 +317,7 @@ Checklist for each migration PR:
    name), or why it was dropped. List the skipped tests and `test.todo` with what you did
    (kept, fixed, dropped).
 2. **Delete the legacy files** in the same PR, and the legacy helpers only they used. Update
-   the references to their paths (contributor docs, comments). The legacy runner finds its files
-   by pattern, so no list needs editing; check it still runs another area
-   (`yarn test:api --db=sqlite tests/api/core/email`).
+   the references to their paths (contributor docs, comments).
 3. **Runtime**: give the runtime of the migrated files next to the legacy baseline (one local
    run of `yarn test:api --db=sqlite tests/api/<domain>`).
 4. **Check that each migrated test can fail**: break what it checks (a fixture row, the scope it

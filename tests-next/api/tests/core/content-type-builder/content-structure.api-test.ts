@@ -1,14 +1,26 @@
-import path from 'path';
-import fse from 'fs-extra';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 
-import { createTestBuilder } from 'api-tests/builder';
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
+import type { Modules, UID } from '@strapi/types';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import {
+  runInServer,
+  scaffoldContentType,
+  scaffoldServerScript,
+  stopAllServers,
+  type ContentTypeDefinition,
+} from '@strapi/tests-shared';
 
-const WIDGET_UID = 'api::cs-widget.cs-widget';
-const TEMP_UID = 'api::cs-temp.cs-temp';
+import { setupApp, type TestApp } from '../../helpers';
+import type { Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
-const widget = {
+type ContentStructureFile = Modules.ContentStructure.ContentStructureFile;
+
+const WIDGET_UID: UID.ContentType = 'api::cs-widget.cs-widget';
+const TEMP_UID: UID.ContentType = 'api::cs-temp.cs-temp';
+
+const widget: ContentTypeDefinition = {
   attributes: {
     name: {
       type: 'string',
@@ -18,34 +30,28 @@ const widget = {
   displayName: 'CS Widget',
   singularName: 'cs-widget',
   pluralName: 'cs-widgets',
-  description: '',
-  collectionName: '',
 };
 
-const builder = createTestBuilder();
-let strapi;
-let rq;
+let ctx: TestApp;
+let rq: Rq;
 
-const restart = async () => {
-  await strapi.destroy();
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
-};
+const groupsFilePath = () => path.join(ctx.app.dir, 'src', 'content-structure', 'groups.json');
 
-const appRoot = () => path.dirname(process.env.ENV_PATH as string);
-const groupsFilePath = () => path.join(appRoot(), 'src', 'content-structure', 'groups.json');
+const hasGroupsFile = () =>
+  fs.access(groupsFilePath()).then(
+    () => true,
+    () => false
+  );
 
-const readGroupsFile = async () => {
-  const filePath = groupsFilePath();
-
-  if (!(await fse.pathExists(filePath))) {
+const readGroupsFile = async (): Promise<ContentStructureFile | null> => {
+  if (!(await hasGroupsFile())) {
     return null;
   }
 
-  return fse.readJSON(filePath);
+  return JSON.parse(await fs.readFile(groupsFilePath(), 'utf8'));
 };
 
-const removeGroupsFile = () => fse.remove(groupsFilePath());
+const removeGroupsFile = () => fs.rm(groupsFilePath(), { force: true });
 
 const structureWith = (groups: unknown[]) => ({
   version: 1,
@@ -74,7 +80,10 @@ const createContentTypeStandalone = (contentType: Record<string, unknown>) => {
   });
 };
 
-const updateContentTypeStandalone = (uid: string, contentType: Record<string, unknown>) => {
+const updateContentTypeStandalone = (
+  uid: UID.ContentType,
+  contentType: Record<string, unknown>
+) => {
   return rq({
     method: 'PUT',
     url: `/content-type-builder/content-types/${uid}`,
@@ -82,7 +91,7 @@ const updateContentTypeStandalone = (uid: string, contentType: Record<string, un
   });
 };
 
-const deleteContentTypeStandalone = (uid: string) => {
+const deleteContentTypeStandalone = (uid: UID.ContentType) => {
   return rq({
     method: 'DELETE',
     url: `/content-type-builder/content-types/${uid}`,
@@ -99,26 +108,31 @@ const csTempInput = {
 
 describe('Content Type Builder - Content Structure (folders)', () => {
   beforeAll(async () => {
-    await builder.addContentType(widget).build();
-    await removeGroupsFile();
-
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
+    ctx = await setupApp({
+      name: 'ctb-content-structure',
+      scaffold(app) {
+        ignoreSchemaFileChanges(app);
+        scaffoldContentType(app, widget);
+        scaffoldServerScript(app, path.join(__dirname, 'server/content-structure.js'));
+        scaffoldServerScript(app, path.join(__dirname, 'server/reload.js'));
+      },
+    });
+    rq = await createAdminRq(ctx.server);
   });
 
   afterEach(async () => {
-    await removeGroupsFile();
-    await restart();
+    if (await hasGroupsFile()) {
+      await ctx.server.restart({ beforeStart: removeGroupsFile });
+      rq = await createAdminRq(ctx.server);
+    }
   });
 
-  afterAll(async () => {
-    await strapi.destroy();
-    await builder.cleanup();
-    await removeGroupsFile();
-  });
+  afterAll(stopAllServers);
 
   describe('persisting through update-schema', () => {
     test('writes the content structure to groups.json on disk', async () => {
+      const previousBootId = await bootId(ctx.server);
+
       const res = await folderSave(
         structureWith([
           {
@@ -131,6 +145,7 @@ describe('Content Type Builder - Content Structure (folders)', () => {
       );
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const onDisk = await readGroupsFile();
       expect(onDisk).toMatchObject({
@@ -152,6 +167,8 @@ describe('Content Type Builder - Content Structure (folders)', () => {
     });
 
     test('a folder-only save proceeds like a schema save', async () => {
+      await runInServer(ctx.server, 'reload', 'skipNextReload');
+
       const res = await folderSave(
         structureWith([{ id: 'grp_only', name: 'Only Folders', parent: null, children: [] }])
       );
@@ -189,7 +206,7 @@ describe('Content Type Builder - Content Structure (folders)', () => {
   describe('concurrency', () => {
     test('returns 409 when a folder save is already in progress', async () => {
       const body = {
-        method: 'POST',
+        method: 'POST' as const,
         url: '/content-type-builder/update-schema',
         body: {
           data: {
@@ -202,12 +219,15 @@ describe('Content Type Builder - Content Structure (folders)', () => {
         },
       };
 
+      // A restart after the first save would close the socket of the second request
+      await runInServer(ctx.server, 'reload', 'skipNextReload');
+
       const [resA, resB] = await Promise.all([rq(body), rq(body)]);
 
       expect([resA.statusCode, resB.statusCode].sort()).toEqual([200, 409]);
 
       const conflict = [resA, resB].find((r) => r.statusCode === 409);
-      expect(conflict.body).toMatchObject({
+      expect(conflict?.body).toMatchObject({
         error: { name: 'ConflictError', message: 'Schema update is already in progress.' },
       });
     });
@@ -217,25 +237,28 @@ describe('Content Type Builder - Content Structure (folders)', () => {
     test('a malformed groups.json boots to an empty (flat) structure and logs the failure', async () => {
       // Raw invalid JSON - the read path should not crash, and should continue without folders.
       // It should also log the parse failure.
-      await fse.outputFile(groupsFilePath(), '{ this is : not valid json');
-      await restart();
+      await ctx.server.restart({
+        async beforeStart() {
+          await fs.mkdir(path.dirname(groupsFilePath()), { recursive: true });
+          await fs.writeFile(groupsFilePath(), '{ this is : not valid json');
+        },
+      });
+      rq = await createAdminRq(ctx.server);
 
-      const contentStructure = strapi.get('content-structure');
-
-      contentStructure.invalidate();
-      const errorSpy = jest.spyOn(strapi.log, 'error');
-
-      const resolved = await contentStructure.resolve();
+      const { resolved, errorCalls } = await runInServer<{
+        resolved: Modules.ContentStructure.ResolvedContentStructure;
+        errorCalls: string[][];
+      }>(ctx.server, 'content-structure', 'resolveLoggingErrors');
 
       expect(resolved).toEqual({ collectionTypes: [], singleTypes: [] });
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Could not parse'));
-
-      errorSpy.mockRestore();
+      expect(errorCalls).toContainEqual([expect.stringContaining('Could not parse')]);
     });
   });
 
   describe('content-type deletion pruning', () => {
     test('prunes references to content types deleted in the same transaction', async () => {
+      let previousBootId = await bootId(ctx.server);
+
       const created = await updateSchema({
         contentTypes: [
           {
@@ -252,7 +275,8 @@ describe('Content Type Builder - Content Structure (folders)', () => {
       });
       expect(created.statusCode).toBe(200);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
+      previousBootId = await bootId(ctx.server);
 
       // Delete the temporary contentType and - in the same transaction - send a
       // structure that still references it alongside the surviving widget.
@@ -273,9 +297,10 @@ describe('Content Type Builder - Content Structure (folders)', () => {
       });
 
       expect(res.statusCode).toBe(200);
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const onDisk = await readGroupsFile();
-      const children = onDisk.sections.collectionTypes.groups[0].children;
+      const children = onDisk?.sections.collectionTypes.groups[0].children;
 
       expect(children).toEqual([{ type: 'contentType', uid: WIDGET_UID }]);
     });
@@ -283,16 +308,24 @@ describe('Content Type Builder - Content Structure (folders)', () => {
 
   describe('standalone route reconciliation', () => {
     afterEach(async () => {
-      if (strapi.contentTypes[TEMP_UID]) {
-        await deleteContentTypeStandalone(TEMP_UID);
-        await restart();
+      const existing = await rq({
+        method: 'GET',
+        url: `/content-type-builder/content-types/${TEMP_UID}`,
+      });
+
+      if (existing.statusCode === 200) {
+        const previousBootId = await bootId(ctx.server);
+        expect((await deleteContentTypeStandalone(TEMP_UID)).statusCode).toBe(200);
+        rq = await waitForRestart(ctx.server, previousBootId);
       }
     });
 
     test('a standalone delete prunes the reference, and a recreate does not resurface it', async () => {
+      let previousBootId = await bootId(ctx.server);
       expect((await createContentTypeStandalone(csTempInput)).statusCode).toBe(201);
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
+      previousBootId = await bootId(ctx.server);
       const saved = await folderSave(
         structureWith([
           {
@@ -307,29 +340,34 @@ describe('Content Type Builder - Content Structure (folders)', () => {
         ])
       );
       expect(saved.statusCode).toBe(200);
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
+      previousBootId = await bootId(ctx.server);
       expect((await deleteContentTypeStandalone(TEMP_UID)).statusCode).toBe(200);
 
       const afterDelete = await readGroupsFile();
-      expect(afterDelete.sections.collectionTypes.groups[0].children).toEqual([
+      expect(afterDelete?.sections.collectionTypes.groups[0].children).toEqual([
         { type: 'contentType', uid: WIDGET_UID },
       ]);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
+      previousBootId = await bootId(ctx.server);
       expect((await createContentTypeStandalone(csTempInput)).statusCode).toBe(201);
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const afterRecreate = await readGroupsFile();
-      const refs = afterRecreate.sections.collectionTypes.groups.flatMap((g: any) => g.children);
+      const refs = afterRecreate?.sections.collectionTypes.groups.flatMap((g) => g.children);
+      expect(refs).toContainEqual({ type: 'contentType', uid: WIDGET_UID });
       expect(refs).not.toContainEqual({ type: 'contentType', uid: TEMP_UID });
     });
 
     test('a standalone kind switch prunes the now-invalid folder membership', async () => {
+      let previousBootId = await bootId(ctx.server);
       expect((await createContentTypeStandalone(csTempInput)).statusCode).toBe(201);
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
+      previousBootId = await bootId(ctx.server);
       const saved = await folderSave(
         structureWith([
           {
@@ -341,8 +379,9 @@ describe('Content Type Builder - Content Structure (folders)', () => {
         ])
       );
       expect(saved.statusCode).toBe(200);
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
+      previousBootId = await bootId(ctx.server);
       const switched = await updateContentTypeStandalone(TEMP_UID, {
         ...csTempInput,
         kind: 'singleType',
@@ -350,8 +389,10 @@ describe('Content Type Builder - Content Structure (folders)', () => {
       expect(switched.statusCode).toBe(201);
 
       const onDisk = await readGroupsFile();
-      const refs = onDisk.sections.collectionTypes.groups.flatMap((g: any) => g.children);
+      const refs = onDisk?.sections.collectionTypes.groups.flatMap((g) => g.children);
       expect(refs).not.toContainEqual({ type: 'contentType', uid: TEMP_UID });
+
+      rq = await waitForRestart(ctx.server, previousBootId);
     });
   });
 
@@ -374,6 +415,8 @@ describe('Content Type Builder - Content Structure (folders)', () => {
       const beforeSchema = await rq({ method: 'GET', url: '/content-type-builder/schema' });
       expect(beforeSchema.statusCode).toBe(200);
 
+      const previousBootId = await bootId(ctx.server);
+
       // Introduce a folder structure (folder-only save), then reload.
       const saved = await folderSave(
         structureWith([
@@ -387,7 +430,7 @@ describe('Content Type Builder - Content Structure (folders)', () => {
       );
       expect(saved.statusCode).toBe(200);
 
-      await restart();
+      rq = await waitForRestart(ctx.server, previousBootId);
 
       const afterEntries = await rq({
         method: 'GET',

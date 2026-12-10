@@ -4,28 +4,57 @@
  * schema-sync dropping the old column and creating an empty new one).
  */
 
-'use strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const fse = require('fs-extra');
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import {
+  documents,
+  queryDb,
+  runInServer,
+  scaffoldContentType,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
+import type { Data, UID } from '@strapi/types';
 
-const { createStrapiInstance } = require('api-tests/strapi');
-const { createAuthRequest } = require('api-tests/request');
-const { createTestBuilder } = require('api-tests/builder');
+import { setupApp, type TestApp } from '../../helpers';
+import type { Rq } from '../content-manager/utils/rq';
+import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
-let strapi;
-let rq;
+let ctx: TestApp;
+let rq: Rq;
+let migrationsDir: string;
 
-const builder = createTestBuilder();
+const SCRIPT = 'rename-migration';
 
-const CT_UID = 'api::rename-test.rename-test';
+const CT_UID: UID.ContentType = 'api::rename-test.rename-test';
 
-const restart = async () => {
-  await strapi.destroy();
-  strapi = await createStrapiInstance();
-  rq = await createAuthRequest({ strapi });
+// `status` is reserved with draft and publish, so the route refuses to create
+// it; a hand-written or v4-era schema can still carry it.
+const STATUS_UID: UID.ContentType = 'api::status-rename.status-rename';
+
+const statusRenameContentType = {
+  displayName: 'Status Rename',
+  singularName: 'status-rename',
+  pluralName: 'status-renames',
+  draftAndPublish: false,
+  attributes: {
+    title: { type: 'string' },
+    status: { type: 'string' },
+  },
 };
 
-const updateSchema = (data) =>
+const restart = async (previousBootId: string | undefined) => {
+  rq = await waitForRestart(ctx.server, previousBootId);
+};
+
+const restartServer = async () => {
+  await ctx.server.restart();
+  rq = await createAdminRq(ctx.server);
+};
+
+const updateSchema = (data: Record<string, unknown>) =>
   rq({ method: 'POST', url: '/content-type-builder/update-schema', body: { data } });
 
 const createContentType = () =>
@@ -45,7 +74,15 @@ const createContentType = () =>
     components: [],
   });
 
-const renameAttribute = ({ oldName, newName, extraAttributes = [] }) =>
+const renameAttribute = ({
+  oldName,
+  newName,
+  extraAttributes = [],
+}: {
+  oldName: string;
+  newName: string;
+  extraAttributes?: Record<string, unknown>[];
+}) =>
   updateSchema({
     contentTypes: [
       {
@@ -63,31 +100,66 @@ const renameAttribute = ({ oldName, newName, extraAttributes = [] }) =>
     components: [],
   });
 
-const listEntries = (uid = CT_UID) =>
+const listEntries = (uid: UID.ContentType = CT_UID) =>
   rq({ method: 'GET', url: `/content-manager/collection-types/${uid}` });
 
-const hasColumn = async (column) => {
-  const { tableName } = strapi.db.metadata.get(CT_UID);
-  return strapi.db.connection.schema.hasColumn(tableName, column);
-};
+const hasColumn = (uid: UID.ContentType, column: string) =>
+  runInServer<boolean>(ctx.server, SCRIPT, 'hasColumn', { uid, column });
+
+const hasTable = (table: string) => runInServer<boolean>(ctx.server, SCRIPT, 'hasTable', { table });
+
+const joinTableOf = (uid: UID.Schema, attribute: string) =>
+  runInServer<string>(ctx.server, SCRIPT, 'joinTable', { uid, attribute });
+
+const countRows = (table: string, where?: Record<string, unknown>) =>
+  runInServer<unknown>(ctx.server, SCRIPT, 'count', { table, where });
+
+const selectRows = (table: string, where?: Record<string, unknown>) =>
+  runInServer<Record<string, unknown>[]>(ctx.server, SCRIPT, 'rows', { table, where });
+
+const loadedContentType = (uid: UID.ContentType) =>
+  runInServer<{
+    options: Record<string, unknown>;
+    attributes: Record<string, Record<string, unknown>>;
+  }>(ctx.server, SCRIPT, 'contentType', { uid });
+
+const setRenameMigrations = (attributes: string) =>
+  runInServer(ctx.server, SCRIPT, 'setRenameMigrations', { attributes });
 
 const listRenameMigrationFiles = () => {
-  const migrationsDir = strapi.db.config.settings.migrations.dir;
-
-  if (!fse.existsSync(migrationsDir)) {
+  if (!fs.existsSync(migrationsDir)) {
     return [];
   }
 
-  return fse.readdirSync(migrationsDir).filter((file) => file.endsWith('.rename-fields.js'));
+  return fs.readdirSync(migrationsDir).filter((file) => file.endsWith('.rename-fields.js'));
 };
+
+interface Linked {
+  documentId: Data.DocumentID;
+}
+
+beforeAll(async () => {
+  ctx = await setupApp({
+    name: 'ctb-rename-migration',
+    scaffold(app) {
+      ignoreSchemaFileChanges(app);
+      scaffoldServerScript(app, path.join(__dirname, 'server/rename-migration.js'));
+      scaffoldContentType(app, statusRenameContentType);
+    },
+  });
+
+  rq = await createAdminRq(ctx.server);
+  migrationsDir = await runInServer<string>(ctx.server, SCRIPT, 'migrationsDir');
+});
+
+afterAll(stopAllServers);
 
 describe('Content Type Builder - rename migration preserves data', () => {
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await createContentType();
-    await restart();
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await createContentType();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
     // Seed one entry under the original field name.
     const created = await rq({
@@ -98,21 +170,16 @@ describe('Content Type Builder - rename migration preserves data', () => {
     expect(created.statusCode).toBe(201);
   });
 
-  afterAll(async () => {
-    await updateSchema({ contentTypes: [{ action: 'delete', uid: CT_UID }], components: [] });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('renaming a field preserves its data after restart', async () => {
+    const previousBootId = await bootId(ctx.server);
     const res = await renameAttribute({ oldName: 'title', newName: 'heading' });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
     // Column was renamed, not dropped/recreated.
-    expect(await hasColumn('heading')).toBe(true);
-    expect(await hasColumn('title')).toBe(false);
+    expect(await hasColumn(CT_UID, 'heading')).toBe(true);
+    expect(await hasColumn(CT_UID, 'title')).toBe(false);
 
     // Data is preserved and served under the new field name.
     const { statusCode, body } = await listEntries();
@@ -122,6 +189,7 @@ describe('Content Type Builder - rename migration preserves data', () => {
   });
 
   test('rename + re-add: old name re-added as a new (empty) field keeps the renamed data', async () => {
+    const previousBootId = await bootId(ctx.server);
     // heading -> title, and a brand-new "heading" field added in the same save.
     const res = await renameAttribute({
       oldName: 'heading',
@@ -130,10 +198,10 @@ describe('Content Type Builder - rename migration preserves data', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
-    expect(await hasColumn('title')).toBe(true);
-    expect(await hasColumn('heading')).toBe(true);
+    expect(await hasColumn(CT_UID, 'title')).toBe(true);
+    expect(await hasColumn(CT_UID, 'heading')).toBe(true);
 
     const { body } = await listEntries();
     expect(body.results).toHaveLength(1);
@@ -144,13 +212,11 @@ describe('Content Type Builder - rename migration preserves data', () => {
 });
 
 describe('Content Type Builder - localized draft rename preserves data', () => {
-  const LOCALIZED_UID = 'api::localized-rename.localized-rename';
-  let documentId;
+  const LOCALIZED_UID: UID.ContentType = 'api::localized-rename.localized-rename';
+  let documentId: Data.DocumentID;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
+    const previousBootId = await bootId(ctx.server);
     const createdType = await updateSchema({
       contentTypes: [
         {
@@ -177,25 +243,17 @@ describe('Content Type Builder - localized draft rename preserves data', () => {
       components: [],
     });
     expect(createdType.statusCode).toBe(200);
-    await restart();
+    await restart(previousBootId);
 
-    const createdDocument = await strapi.documents(LOCALIZED_UID).create({
+    const createdDocument = await documents<Linked>(ctx.server, LOCALIZED_UID, 'create', {
       locale: 'en',
       data: { title: 'Localized draft' },
     });
     documentId = createdDocument.documentId;
   });
 
-  afterAll(async () => {
-    await updateSchema({
-      contentTypes: [{ action: 'delete', uid: LOCALIZED_UID }],
-      components: [],
-    });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('renaming a localized field preserves draft data after restart', async () => {
+    const previousBootId = await bootId(ctx.server);
     const renamed = await updateSchema({
       contentTypes: [
         {
@@ -221,9 +279,9 @@ describe('Content Type Builder - localized draft rename preserves data', () => {
     });
     expect(renamed.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
-    const document = await strapi.documents(LOCALIZED_UID).findOne({
+    const document = await documents<{ heading: string }>(ctx.server, LOCALIZED_UID, 'findOne', {
       documentId,
       locale: 'en',
       status: 'draft',
@@ -233,19 +291,11 @@ describe('Content Type Builder - localized draft rename preserves data', () => {
 });
 
 describe('Content Type Builder - swap migration preserves data', () => {
-  const SWAP_CT_UID = 'api::swap-test.swap-test';
-
-  const restartSwap = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
+  const SWAP_CT_UID: UID.ContentType = 'api::swap-test.swap-test';
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -263,7 +313,8 @@ describe('Content Type Builder - swap migration preserves data', () => {
       ],
       components: [],
     });
-    await restartSwap();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
     const created = await rq({
       method: 'POST',
@@ -273,13 +324,8 @@ describe('Content Type Builder - swap migration preserves data', () => {
     expect(created.statusCode).toBe(201);
   });
 
-  afterAll(async () => {
-    await updateSchema({ contentTypes: [{ action: 'delete', uid: SWAP_CT_UID }], components: [] });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('swapping two field names in one save preserves both values', async () => {
+    const previousBootId = await bootId(ctx.server);
     // A swap is performed in the CTB by routing through an intermediate name (the
     // CTB forbids two fields sharing a name). The admin records that exact path
     // and the migration replays it verbatim — no synthetic temp column.
@@ -305,11 +351,10 @@ describe('Content Type Builder - swap migration preserves data', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restartSwap();
+    await restart(previousBootId);
 
-    const { tableName } = strapi.db.metadata.get(SWAP_CT_UID);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'field_a')).toBe(true);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'field_b')).toBe(true);
+    expect(await hasColumn(SWAP_CT_UID, 'field_a')).toBe(true);
+    expect(await hasColumn(SWAP_CT_UID, 'field_b')).toBe(true);
 
     const { statusCode, body } = await rq({
       method: 'GET',
@@ -323,19 +368,11 @@ describe('Content Type Builder - swap migration preserves data', () => {
 });
 
 describe('Content Type Builder - ordered name reuse preserves data', () => {
-  const REUSE_UID = 'api::ordered-reuse.ordered-reuse';
-
-  const restartReuse = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
+  const REUSE_UID: UID.ContentType = 'api::ordered-reuse.ordered-reuse';
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -353,7 +390,8 @@ describe('Content Type Builder - ordered name reuse preserves data', () => {
       ],
       components: [],
     });
-    await restartReuse();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
     const created = await rq({
       method: 'POST',
@@ -363,13 +401,8 @@ describe('Content Type Builder - ordered name reuse preserves data', () => {
     expect(created.statusCode).toBe(201);
   });
 
-  afterAll(async () => {
-    await updateSchema({ contentTypes: [{ action: 'delete', uid: REUSE_UID }], components: [] });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('replays A -> C, B -> A, A -> B in order and preserves both values', async () => {
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -392,7 +425,7 @@ describe('Content Type Builder - ordered name reuse preserves data', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restartReuse();
+    await restart(previousBootId);
 
     const { statusCode, body } = await listEntries(REUSE_UID);
     expect(statusCode).toBe(200);
@@ -404,23 +437,15 @@ describe('Content Type Builder - ordered name reuse preserves data', () => {
 });
 
 describe('Content Type Builder - relation rename preserves data', () => {
-  const TAG_UID = 'api::reltag.reltag';
-  const OWNER_UID = 'api::relowner.relowner';
+  const TAG_UID: UID.ContentType = 'api::reltag.reltag';
+  const OWNER_UID: UID.ContentType = 'api::relowner.relowner';
 
-  const restartRel = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
-
-  let tagDocId;
-  let ownerDocId;
+  let tagDocId: Data.DocumentID;
+  let ownerDocId: Data.DocumentID;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdTypes = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -452,7 +477,8 @@ describe('Content Type Builder - relation rename preserves data', () => {
       ],
       components: [],
     });
-    await restartRel();
+    expect(createdTypes.statusCode).toBe(200);
+    await restart(previousBootId);
 
     const tag = await rq({
       method: 'POST',
@@ -471,23 +497,12 @@ describe('Content Type Builder - relation rename preserves data', () => {
     ownerDocId = owner.body.data.documentId;
   });
 
-  afterAll(async () => {
-    await updateSchema({
-      contentTypes: [
-        { action: 'delete', uid: OWNER_UID },
-        { action: 'delete', uid: TAG_UID },
-      ],
-      components: [],
-    });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('renaming a many-to-many relation field preserves the linked records', async () => {
-    const oldJoinTable = strapi.db.metadata.get(OWNER_UID).attributes.tags.joinTable.name;
-    expect(await strapi.db.connection.schema.hasTable(oldJoinTable)).toBe(true);
-    expect(await strapi.db.connection(oldJoinTable).count()).toBeDefined();
+    const oldJoinTable = await joinTableOf(OWNER_UID, 'tags');
+    expect(await hasTable(oldJoinTable)).toBe(true);
+    expect(await countRows(oldJoinTable)).toBeDefined();
 
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -510,15 +525,15 @@ describe('Content Type Builder - relation rename preserves data', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restartRel();
+    await restart(previousBootId);
 
-    const newJoinTable = strapi.db.metadata.get(OWNER_UID).attributes.labels.joinTable.name;
+    const newJoinTable = await joinTableOf(OWNER_UID, 'labels');
     expect(newJoinTable).not.toBe(oldJoinTable);
     // The join table was renamed (data carried over), not dropped + recreated empty.
-    expect(await strapi.db.connection.schema.hasTable(newJoinTable)).toBe(true);
-    expect(await strapi.db.connection.schema.hasTable(oldJoinTable)).toBe(false);
+    expect(await hasTable(newJoinTable)).toBe(true);
+    expect(await hasTable(oldJoinTable)).toBe(false);
 
-    const rows = await strapi.db.connection(newJoinTable).select('*');
+    const rows = await selectRows(newJoinTable);
     expect(rows).toHaveLength(1);
 
     // And the relation still resolves under the new field name (the content
@@ -533,22 +548,14 @@ describe('Content Type Builder - relation rename preserves data', () => {
 });
 
 describe('Content Type Builder - component rename preserves data', () => {
-  const COMP_UID = 'default.rename-box';
-  const HOST_UID = 'api::cmphost.cmphost';
+  const COMP_UID: UID.Component = 'default.rename-box';
+  const HOST_UID: UID.ContentType = 'api::cmphost.cmphost';
 
-  const restartCmp = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
-
-  let hostDocId;
+  let hostDocId: Data.DocumentID;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdTypes = await updateSchema({
       components: [
         {
           action: 'create',
@@ -578,7 +585,8 @@ describe('Content Type Builder - component rename preserves data', () => {
         },
       ],
     });
-    await restartCmp();
+    expect(createdTypes.statusCode).toBe(200);
+    await restart(previousBootId);
 
     const host = await rq({
       method: 'POST',
@@ -589,19 +597,11 @@ describe('Content Type Builder - component rename preserves data', () => {
     hostDocId = host.body.data.documentId;
   });
 
-  afterAll(async () => {
-    await updateSchema({
-      contentTypes: [{ action: 'delete', uid: HOST_UID }],
-      components: [{ action: 'delete', uid: COMP_UID }],
-    });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('renaming a component field preserves the embedded component data', async () => {
-    const linkTable = strapi.db.metadata.get(HOST_UID).attributes.box.joinTable.name;
-    expect(await strapi.db.connection(linkTable).where('field', 'box').count()).toBeDefined();
+    const linkTable = await joinTableOf(HOST_UID, 'box');
+    expect(await countRows(linkTable, { field: 'box' })).toBeDefined();
 
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -623,13 +623,13 @@ describe('Content Type Builder - component rename preserves data', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restartCmp();
+    await restart(previousBootId);
 
     // The link row's `field` value was updated from `box` to `panel`.
-    const newLinkTable = strapi.db.metadata.get(HOST_UID).attributes.panel.joinTable.name;
-    const panelRows = await strapi.db.connection(newLinkTable).where('field', 'panel').select('*');
+    const newLinkTable = await joinTableOf(HOST_UID, 'panel');
+    const panelRows = await selectRows(newLinkTable, { field: 'panel' });
     expect(panelRows).toHaveLength(1);
-    const boxRows = await strapi.db.connection(newLinkTable).where('field', 'box').select('*');
+    const boxRows = await selectRows(newLinkTable, { field: 'box' });
     expect(boxRows).toHaveLength(0);
 
     // And the embedded component data is still served under the new field name.
@@ -643,6 +643,7 @@ describe('Content Type Builder - component rename preserves data', () => {
   });
 
   test('renaming a field inside the component preserves the embedded value', async () => {
+    const previousBootId = await bootId(ctx.server);
     // Rename `label -> title` on the component itself (a scalar column on the
     // component's own table, shared across every type that embeds it).
     const res = await updateSchema({
@@ -661,7 +662,7 @@ describe('Content Type Builder - component rename preserves data', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restartCmp();
+    await restart(previousBootId);
 
     const { statusCode, body } = await rq({
       method: 'GET',
@@ -675,22 +676,14 @@ describe('Content Type Builder - component rename preserves data', () => {
 });
 
 describe('Content Type Builder - media rename preserves data', () => {
-  const MEDIA_HOST_UID = 'api::media-host.media-host';
+  const MEDIA_HOST_UID: UID.ContentType = 'api::media-host.media-host';
 
-  const restartMedia = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
-
-  let hostDocId;
-  let fileId;
+  let hostDocId: Data.DocumentID;
+  let fileId: Data.ID;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -707,10 +700,11 @@ describe('Content Type Builder - media rename preserves data', () => {
       ],
       components: [],
     });
-    await restartMedia();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
     // Seed a file row directly (no real upload needed) and link it via the media field.
-    const file = await strapi.db.query('plugin::upload.file').create({
+    const file = await queryDb<{ id: Data.ID }>(ctx.server, 'plugin::upload.file', 'create', {
       data: {
         name: 'pic.png',
         hash: 'pic_hash',
@@ -733,21 +727,12 @@ describe('Content Type Builder - media rename preserves data', () => {
     hostDocId = host.body.data.documentId;
   });
 
-  afterAll(async () => {
-    await updateSchema({
-      contentTypes: [{ action: 'delete', uid: MEDIA_HOST_UID }],
-      components: [],
-    });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('renaming a media field preserves the linked file (scoped by related_type)', async () => {
-    const morphTable =
-      strapi.db.metadata.get('plugin::upload.file').attributes.related.joinTable.name;
-    const before = await strapi.db.connection(morphTable).where('field', 'cover').select('*');
+    const morphTable = await joinTableOf('plugin::upload.file', 'related');
+    const before = await selectRows(morphTable, { field: 'cover' });
     expect(before.length).toBeGreaterThanOrEqual(1);
 
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -765,12 +750,12 @@ describe('Content Type Builder - media rename preserves data', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restartMedia();
+    await restart(previousBootId);
 
     // The morph row's `field` value was migrated from `cover` to `photo`.
-    const photoRows = await strapi.db.connection(morphTable).where('field', 'photo').select('*');
+    const photoRows = await selectRows(morphTable, { field: 'photo' });
     expect(photoRows).toHaveLength(1);
-    const coverRows = await strapi.db.connection(morphTable).where('field', 'cover').select('*');
+    const coverRows = await selectRows(morphTable, { field: 'cover' });
     expect(coverRows).toHaveLength(0);
 
     // And the file still resolves under the new field name.
@@ -785,19 +770,11 @@ describe('Content Type Builder - media rename preserves data', () => {
 });
 
 describe('Content Type Builder - delete-then-reuse-name guard', () => {
-  const EDGE_UID = 'api::edge-test.edge-test';
-
-  const restartEdge = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
+  const EDGE_UID: UID.ContentType = 'api::edge-test.edge-test';
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -815,7 +792,8 @@ describe('Content Type Builder - delete-then-reuse-name guard', () => {
       ],
       components: [],
     });
-    await restartEdge();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
     const created = await rq({
       method: 'POST',
@@ -823,12 +801,6 @@ describe('Content Type Builder - delete-then-reuse-name guard', () => {
       body: { alpha: 'A', beta: 'B' },
     });
     expect(created.statusCode).toBe(201);
-  });
-
-  afterAll(async () => {
-    await updateSchema({ contentTypes: [{ action: 'delete', uid: EDGE_UID }], components: [] });
-    await strapi.destroy();
-    await builder.cleanup();
   });
 
   test('rejects deleting a field and reusing its name for a rename in the same save', async () => {
@@ -857,7 +829,7 @@ describe('Content Type Builder - delete-then-reuse-name guard', () => {
     expect(res.statusCode).toBe(400);
 
     // Data is untouched: both original fields still resolve after a restart.
-    await restartEdge();
+    await restartServer();
     const { body } = await listEntries(EDGE_UID);
     expect(body.results).toHaveLength(1);
     expect(body.results[0].alpha).toBe('A');
@@ -866,19 +838,11 @@ describe('Content Type Builder - delete-then-reuse-name guard', () => {
 });
 
 describe('Content Type Builder - target-occupied guard', () => {
-  const OCCUPIED_UID = 'api::occupied-test.occupied-test';
-
-  const restartOccupied = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
+  const OCCUPIED_UID: UID.ContentType = 'api::occupied-test.occupied-test';
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -896,7 +860,8 @@ describe('Content Type Builder - target-occupied guard', () => {
       ],
       components: [],
     });
-    await restartOccupied();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
     const created = await rq({
       method: 'POST',
@@ -906,20 +871,15 @@ describe('Content Type Builder - target-occupied guard', () => {
     expect(created.statusCode).toBe(201);
   });
 
-  afterAll(async () => {
-    await updateSchema({ contentTypes: [{ action: 'delete', uid: OCCUPIED_UID }], components: [] });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('refuses a hop whose target field still exists instead of writing a migration', async () => {
     // A truncated chain: only `tmp -> title` of a swap reaches the server while
     // `title` is still live. Replaying it would collide with the existing
     // column (schema-sync drops it only after migrations), so the builder
     // refuses the hop and logs a warning; no `rename-fields` file is written.
-    const warn = jest.spyOn(strapi.log, 'warn');
+    const logMark = ctx.server.logMark();
     const migrationFilesBefore = listRenameMigrationFiles();
 
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -938,14 +898,13 @@ describe('Content Type Builder - target-occupied guard', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('the target field still exists in the current schema')
+    await restart(previousBootId);
+    expect(ctx.server.logs(logMark)).toContain(
+      'the target field still exists in the current schema'
     );
     expect(listRenameMigrationFiles()).toEqual(migrationFilesBefore);
-    warn.mockRestore();
 
     // `title` keeps its data after the reload.
-    await restartOccupied();
     const { body } = await listEntries(OCCUPIED_UID);
     expect(body.results).toHaveLength(1);
     expect(body.results[0].title).toBe('T');
@@ -954,19 +913,11 @@ describe('Content Type Builder - target-occupied guard', () => {
 });
 
 describe('Content Type Builder - rename migrations disabled', () => {
-  const NEVER_UID = 'api::never-rename.never-rename';
-
-  const restartNever = async () => {
-    await strapi.destroy();
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-  };
+  const NEVER_UID: UID.ContentType = 'api::never-rename.never-rename';
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -981,7 +932,8 @@ describe('Content Type Builder - rename migrations disabled', () => {
       ],
       components: [],
     });
-    await restartNever();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
     const created = await rq({
       method: 'POST',
@@ -991,21 +943,15 @@ describe('Content Type Builder - rename migrations disabled', () => {
     expect(created.statusCode).toBe(201);
   });
 
-  afterAll(async () => {
-    await updateSchema({ contentTypes: [{ action: 'delete', uid: NEVER_UID }], components: [] });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test("keeps legacy drop-and-recreate behavior when renameMigrations is 'never'", async () => {
     // The CTB schema service reads the plugin config at save time, so setting the
     // loaded test app's config here exercises the real `never` branch.
-    strapi.config.set(['plugin::content-type-builder', 'renameMigrations', 'attributes'], 'never');
-    expect(strapi.plugin('content-type-builder').config('renameMigrations.attributes')).toBe(
-      'never'
-    );
+    await setRenameMigrations('never');
+    const schema = await rq({ method: 'GET', url: '/content-type-builder/schema' });
+    expect(schema.body.data.settings.renameMigrations.attributes).toBe('never');
     const migrationFilesBefore = listRenameMigrationFiles();
 
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -1020,13 +966,12 @@ describe('Content Type Builder - rename migrations disabled', () => {
       components: [],
     });
     expect(res.statusCode).toBe(200);
+
+    await restart(previousBootId);
     expect(listRenameMigrationFiles()).toEqual(migrationFilesBefore);
 
-    await restartNever();
-
-    const { tableName } = strapi.db.metadata.get(NEVER_UID);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'heading')).toBe(true);
-    expect(await strapi.db.connection.schema.hasColumn(tableName, 'title')).toBe(false);
+    expect(await hasColumn(NEVER_UID, 'heading')).toBe(true);
+    expect(await hasColumn(NEVER_UID, 'title')).toBe(false);
 
     const { statusCode, body } = await listEntries(NEVER_UID);
     expect(statusCode).toBe(200);
@@ -1039,10 +984,10 @@ describe('Content Type Builder - bidirectional relation renames keep their links
   // Renaming either side of a bidirectional relation must keep the owning side
   // (and therefore the join table) where it is. Renaming the inverse side used
   // to make it the owner, so sync created a new, empty join table.
-  const CAT_UID = 'api::bicat.bicat';
-  const ART_UID = 'api::biart.biart';
+  const CAT_UID: UID.ContentType = 'api::bicat.bicat';
+  const ART_UID: UID.ContentType = 'api::biart.biart';
 
-  const relation = (relationType, target, targetAttribute) => ({
+  const relation = (relationType: string, target: UID.ContentType, targetAttribute: string) => ({
     type: 'relation',
     relation: relationType,
     target,
@@ -1085,7 +1030,9 @@ describe('Content Type Builder - bidirectional relation renames keep their links
     },
   ];
 
-  const updateArt = (renames) =>
+  type Renames = { oldName: string; newName: string }[];
+
+  const updateArt = (renames: Renames) =>
     updateSchema({
       contentTypes: [
         {
@@ -1100,7 +1047,7 @@ describe('Content Type Builder - bidirectional relation renames keep their links
       components: [],
     });
 
-  const updateCat = (renames) =>
+  const updateCat = (renames: Renames) =>
     updateSchema({
       contentTypes: [
         {
@@ -1115,21 +1062,16 @@ describe('Content Type Builder - bidirectional relation renames keep their links
       components: [],
     });
 
-  const findOne = (uid, documentId, populate) =>
-    strapi.documents(uid).findOne({ documentId, populate });
+  const findOne = <T>(uid: UID.ContentType, documentId: Data.DocumentID, populate: string[]) =>
+    documents<T>(ctx.server, uid, 'findOne', { documentId, populate });
 
-  const joinTableOf = (uid, attribute) =>
-    strapi.db.metadata.get(uid).attributes[attribute].joinTable.name;
-
-  let catDocId;
-  let firstArtDocId;
-  let secondArtDocId;
+  let catDocId: Data.DocumentID;
+  let firstArtDocId: Data.DocumentID;
+  let secondArtDocId: Data.DocumentID;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdTypes = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -1154,104 +1096,104 @@ describe('Content Type Builder - bidirectional relation renames keep their links
       ],
       components: [],
     });
-    await restart();
+    expect(createdTypes.statusCode).toBe(200);
+    await restart(previousBootId);
 
-    const cat = await strapi.documents(CAT_UID).create({ data: { name: 'Cat' } });
+    const cat = await documents<Linked>(ctx.server, CAT_UID, 'create', { data: { name: 'Cat' } });
     catDocId = cat.documentId;
 
-    const first = await strapi.documents(ART_UID).create({
+    const first = await documents<Linked>(ctx.server, ART_UID, 'create', {
       data: { name: 'First', cats: [catDocId], lead: catDocId, feature: catDocId },
     });
     firstArtDocId = first.documentId;
 
-    const second = await strapi.documents(ART_UID).create({
+    const second = await documents<Linked>(ctx.server, ART_UID, 'create', {
       data: { name: 'Second', related: [firstArtDocId] },
     });
     secondArtDocId = second.documentId;
   });
 
-  afterAll(async () => {
-    await updateSchema({
-      contentTypes: [
-        { action: 'delete', uid: ART_UID },
-        { action: 'delete', uid: CAT_UID },
-      ],
-      components: [],
-    });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('renaming the owning side of a many-to-many keeps the links', async () => {
     names.cats = 'categories';
+    const previousBootId = await bootId(ctx.server);
     const res = await updateArt([{ oldName: 'cats', newName: 'categories' }]);
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
-    expect(strapi.contentTypes[ART_UID].attributes.categories).toMatchObject({
+    expect((await loadedContentType(ART_UID)).attributes.categories).toMatchObject({
       inversedBy: 'arts',
     });
-    const art = await findOne(ART_UID, firstArtDocId, ['categories']);
+    const art = await findOne<{ categories: Linked[] }>(ART_UID, firstArtDocId, ['categories']);
     expect(art.categories.map((c) => c.documentId)).toEqual([catDocId]);
-    const cat = await findOne(CAT_UID, catDocId, ['arts']);
+    const cat = await findOne<{ arts: Linked[] }>(CAT_UID, catDocId, ['arts']);
     expect(cat.arts.map((a) => a.documentId)).toEqual([firstArtDocId]);
   });
 
   test('renaming the inverse side of a many-to-many keeps it inverse and keeps the links', async () => {
-    const joinTable = joinTableOf(ART_UID, 'categories');
+    const joinTable = await joinTableOf(ART_UID, 'categories');
 
     names.arts = 'articles';
+    const previousBootId = await bootId(ctx.server);
     const res = await updateCat([{ oldName: 'arts', newName: 'articles' }]);
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
-    expect(strapi.contentTypes[CAT_UID].attributes.articles).toMatchObject({
+    const catType = await loadedContentType(CAT_UID);
+    expect(catType.attributes.articles).toMatchObject({
       mappedBy: 'categories',
     });
-    expect(strapi.contentTypes[CAT_UID].attributes.articles).not.toHaveProperty('inversedBy');
-    expect(strapi.contentTypes[ART_UID].attributes.categories).toMatchObject({
+    expect(catType.attributes.articles).not.toHaveProperty('inversedBy');
+    expect((await loadedContentType(ART_UID)).attributes.categories).toMatchObject({
       inversedBy: 'articles',
     });
     // Still owned by the article side: same join table.
-    expect(joinTableOf(ART_UID, 'categories')).toBe(joinTable);
+    expect(await joinTableOf(ART_UID, 'categories')).toBe(joinTable);
 
-    const cat = await findOne(CAT_UID, catDocId, ['articles']);
+    const cat = await findOne<{ articles: Linked[] }>(CAT_UID, catDocId, ['articles']);
     expect(cat.articles.map((a) => a.documentId)).toEqual([firstArtDocId]);
-    const art = await findOne(ART_UID, firstArtDocId, ['categories']);
+    const art = await findOne<{ categories: Linked[] }>(ART_UID, firstArtDocId, ['categories']);
     expect(art.categories.map((c) => c.documentId)).toEqual([catDocId]);
   });
 
   test('renaming a side of a self-referencing many-to-many keeps the links', async () => {
     names.related = 'linked';
+    const previousBootId = await bootId(ctx.server);
     const res = await updateArt([{ oldName: 'related', newName: 'linked' }]);
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
-    const second = await findOne(ART_UID, secondArtDocId, ['linked']);
+    const second = await findOne<{ linked: Linked[] }>(ART_UID, secondArtDocId, ['linked']);
     expect(second.linked.map((a) => a.documentId)).toEqual([firstArtDocId]);
-    const first = await findOne(ART_UID, firstArtDocId, ['relatedBy']);
+    const first = await findOne<{ relatedBy: Linked[] }>(ART_UID, firstArtDocId, ['relatedBy']);
     expect(first.relatedBy.map((a) => a.documentId)).toEqual([secondArtDocId]);
   });
 
   test('renaming many-to-one and one-to-one owners keeps the links', async () => {
     names.lead = 'mainCat';
     names.feature = 'highlight';
+    const previousBootId = await bootId(ctx.server);
     const res = await updateArt([
       { oldName: 'lead', newName: 'mainCat' },
       { oldName: 'feature', newName: 'highlight' },
     ]);
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
-    const art = await findOne(ART_UID, firstArtDocId, ['mainCat', 'highlight']);
+    const art = await findOne<{ mainCat: Linked; highlight: Linked }>(ART_UID, firstArtDocId, [
+      'mainCat',
+      'highlight',
+    ]);
     expect(art.mainCat.documentId).toBe(catDocId);
     expect(art.highlight.documentId).toBe(catDocId);
 
-    const cat = await findOne(CAT_UID, catDocId, ['leadArts', 'featuredIn']);
+    const cat = await findOne<{ leadArts: Linked[]; featuredIn: Linked }>(CAT_UID, catDocId, [
+      'leadArts',
+      'featuredIn',
+    ]);
     expect(cat.leadArts.map((a) => a.documentId)).toEqual([firstArtDocId]);
     expect(cat.featuredIn.documentId).toBe(firstArtDocId);
   });
@@ -1261,12 +1203,18 @@ describe('Content Type Builder - relation renames that reuse a join table name',
   // A renamed join table used to keep indexes named after its old name on
   // SQLite/MySQL (and the FK index on Postgres). Creating a table with the old
   // name again then failed on every boot with "index … already exists".
-  const TAG_UID = 'api::reusetag.reusetag';
-  const OWNER_UID = 'api::reuseowner.reuseowner';
+  const TAG_UID: UID.ContentType = 'api::reusetag.reusetag';
+  const OWNER_UID: UID.ContentType = 'api::reuseowner.reuseowner';
 
   const m2m = { type: 'relation', relation: 'manyToMany', target: TAG_UID };
 
-  const updateOwner = ({ renames, attributes }) =>
+  const updateOwner = ({
+    renames,
+    attributes,
+  }: {
+    renames: { oldName: string; newName: string }[];
+    attributes: Record<string, unknown>[];
+  }) =>
     updateSchema({
       contentTypes: [
         {
@@ -1284,18 +1232,21 @@ describe('Content Type Builder - relation renames that reuse a join table name',
       components: [],
     });
 
-  const linkedTags = async (documentId, attribute) => {
-    const owner = await strapi.documents(OWNER_UID).findOne({ documentId, populate: [attribute] });
+  const linkedTags = async (documentId: Data.DocumentID, attribute: string) => {
+    const owner = await documents<Record<string, { name: string }[]>>(
+      ctx.server,
+      OWNER_UID,
+      'findOne',
+      { documentId, populate: [attribute] }
+    );
     return owner[attribute].map((tag) => tag.name).sort();
   };
 
-  let ownerDocId;
+  let ownerDocId: Data.DocumentID;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdTypes = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -1324,29 +1275,19 @@ describe('Content Type Builder - relation renames that reuse a join table name',
       ],
       components: [],
     });
-    await restart();
+    expect(createdTypes.statusCode).toBe(200);
+    await restart(previousBootId);
 
-    const red = await strapi.documents(TAG_UID).create({ data: { name: 'red' } });
-    const blue = await strapi.documents(TAG_UID).create({ data: { name: 'blue' } });
-    const owner = await strapi.documents(OWNER_UID).create({
+    const red = await documents<Linked>(ctx.server, TAG_UID, 'create', { data: { name: 'red' } });
+    const blue = await documents<Linked>(ctx.server, TAG_UID, 'create', { data: { name: 'blue' } });
+    const owner = await documents<Linked>(ctx.server, OWNER_UID, 'create', {
       data: { name: 'Owner', first: [red.documentId], second: [blue.documentId] },
     });
     ownerDocId = owner.documentId;
   });
 
-  afterAll(async () => {
-    await updateSchema({
-      contentTypes: [
-        { action: 'delete', uid: OWNER_UID },
-        { action: 'delete', uid: TAG_UID },
-      ],
-      components: [],
-    });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('swapping two relations in one save survives two restarts', async () => {
+    const previousBootId = await bootId(ctx.server);
     const res = await updateOwner({
       renames: [
         { oldName: 'first', newName: 'tmp' },
@@ -1360,15 +1301,16 @@ describe('Content Type Builder - relation renames that reuse a join table name',
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
     // The second boot is where stale index names used to crash.
-    await restart();
+    await restartServer();
 
     expect(await linkedTags(ownerDocId, 'first')).toEqual(['blue']);
     expect(await linkedTags(ownerDocId, 'second')).toEqual(['red']);
   });
 
   test('renaming a relation, then re-adding its old name in a second save, survives two restarts', async () => {
+    const renamedBootId = await bootId(ctx.server);
     const renamed = await updateOwner({
       renames: [{ oldName: 'first', newName: 'third' }],
       attributes: [
@@ -1377,8 +1319,9 @@ describe('Content Type Builder - relation renames that reuse a join table name',
       ],
     });
     expect(renamed.statusCode).toBe(200);
-    await restart();
+    await restart(renamedBootId);
 
+    const readdedBootId = await bootId(ctx.server);
     const readded = await updateOwner({
       renames: [],
       attributes: [
@@ -1389,8 +1332,8 @@ describe('Content Type Builder - relation renames that reuse a join table name',
     });
     expect(readded.statusCode).toBe(200);
 
-    await restart();
-    await restart();
+    await restart(readdedBootId);
+    await restartServer();
 
     expect(await linkedTags(ownerDocId, 'third')).toEqual(['blue']);
     expect(await linkedTags(ownerDocId, 'first')).toEqual([]);
@@ -1398,21 +1341,21 @@ describe('Content Type Builder - relation renames that reuse a join table name',
 });
 
 describe('Content Type Builder - rename keeps admin field permissions', () => {
-  const COMP_UID = 'default.perm-hero';
-  const PERM_UID = 'api::permart.permart';
+  const COMP_UID: UID.Component = 'default.perm-hero';
+  const PERM_UID: UID.ContentType = 'api::permart.permart';
   const READ_ACTION = 'plugin::content-manager.explorer.read';
 
-  let roleId;
-  let permissionId;
+  let roleId: Data.ID;
+  let permissionId: Data.ID;
 
   const findPermission = () =>
-    strapi.db.query('admin::permission').findOne({ where: { id: permissionId } });
+    queryDb<{ properties: { fields: string[] } }>(ctx.server, 'admin::permission', 'findOne', {
+      where: { id: permissionId },
+    });
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdTypes = await updateSchema({
       components: [
         {
           action: 'create',
@@ -1444,14 +1387,15 @@ describe('Content Type Builder - rename keeps admin field permissions', () => {
         },
       ],
     });
-    await restart();
+    expect(createdTypes.statusCode).toBe(200);
+    await restart(previousBootId);
 
-    const role = await strapi.db.query('admin::role').create({
+    const role = await queryDb<{ id: Data.ID }>(ctx.server, 'admin::role', 'create', {
       data: { name: 'Rename Perm Role', code: 'rename-perm-role', description: 'rename test' },
     });
     roleId = role.id;
 
-    const permission = await strapi.db.query('admin::permission').create({
+    const permission = await queryDb<{ id: Data.ID }>(ctx.server, 'admin::permission', 'create', {
       data: {
         action: READ_ACTION,
         subject: PERM_UID,
@@ -1463,18 +1407,9 @@ describe('Content Type Builder - rename keeps admin field permissions', () => {
     permissionId = permission.id;
   });
 
-  afterAll(async () => {
-    await strapi.db.query('admin::permission').delete({ where: { id: permissionId } });
-    await strapi.db.query('admin::role').delete({ where: { id: roleId } });
-    await updateSchema({
-      contentTypes: [{ action: 'delete', uid: PERM_UID }],
-      components: [{ action: 'delete', uid: COMP_UID }],
-    });
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
   test('a role keeps read access to renamed fields, including component fields', async () => {
+    const migrationFilesBefore = listRenameMigrationFiles();
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -1508,14 +1443,14 @@ describe('Content Type Builder - rename keeps admin field permissions', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    const [migrationFile] = listRenameMigrationFiles().sort().slice(-1);
-    const migration = await fse.readFile(
-      `${strapi.db.config.settings.migrations.dir}/${migrationFile}`,
-      'utf8'
-    );
-    expect(migration).toContain('db.schema.applyAttributeRenames(knex');
+    await restart(previousBootId);
 
-    await restart();
+    const migrationFiles = listRenameMigrationFiles().filter(
+      (file) => !migrationFilesBefore.includes(file)
+    );
+    expect(migrationFiles).toHaveLength(1);
+    const migration = await fs.promises.readFile(`${migrationsDir}/${migrationFiles[0]}`, 'utf8');
+    expect(migration).toContain('db.schema.applyAttributeRenames(knex');
 
     // The boot cleanup ran after the migration and kept the renamed paths.
     const permission = await findPermission();
@@ -1526,21 +1461,16 @@ describe('Content Type Builder - rename keeps admin field permissions', () => {
 describe('Content Type Builder - rename:field service', () => {
   // `strapi rename:field` calls this service; it rebuilds the update payload from
   // the formatted schema, so the payload must pass the admin's validation.
-  const CLI_UID = 'api::cli-rename.cli-rename';
+  const CLI_UID: UID.ContentType = 'api::cli-rename.cli-rename';
 
-  const renameField = (oldName, newName) =>
-    strapi
-      .plugin('content-type-builder')
-      .service('schema')
-      .renameAttribute(CLI_UID, oldName, newName);
+  const renameField = (oldName: string, newName: string) =>
+    runInServer(ctx.server, SCRIPT, 'renameField', { uid: CLI_UID, oldName, newName });
 
-  let docId;
+  let docId: Data.DocumentID;
 
   beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await updateSchema({
+    const previousBootId = await bootId(ctx.server);
+    const createdType = await updateSchema({
       contentTypes: [
         {
           action: 'create',
@@ -1580,40 +1510,41 @@ describe('Content Type Builder - rename:field service', () => {
       ],
       components: [],
     });
-    await restart();
+    expect(createdType.statusCode).toBe(200);
+    await restart(previousBootId);
 
-    const entry = await strapi.documents(CLI_UID).create({ data: { title: 'Hello' } });
+    const entry = await documents<Linked>(ctx.server, CLI_UID, 'create', {
+      data: { title: 'Hello' },
+    });
     docId = entry.documentId;
   });
 
   afterAll(async () => {
-    strapi.config.set(
-      ['plugin::content-type-builder', 'renameMigrations', 'attributes'],
-      'prompt-before-save'
-    );
-    await updateSchema({ contentTypes: [{ action: 'delete', uid: CLI_UID }], components: [] });
-    await strapi.destroy();
-    await builder.cleanup();
+    await setRenameMigrations('prompt-before-save');
   });
 
   test('renames a field and writes the migration', async () => {
+    const previousBootId = await bootId(ctx.server);
     await renameField('title', 'heading');
 
-    await restart();
+    await restart(previousBootId);
 
-    const entry = await strapi.documents(CLI_UID).findOne({ documentId: docId });
+    const entry = await documents<{ heading: string }>(ctx.server, CLI_UID, 'findOne', {
+      documentId: docId,
+    });
     expect(entry.heading).toBe('Hello');
-    expect(strapi.contentTypes[CLI_UID].attributes.parent).toMatchObject({
+    expect((await loadedContentType(CLI_UID)).attributes.parent).toMatchObject({
       inversedBy: 'children',
     });
   });
 
   test('points the conditions that reference the renamed field at its new name', async () => {
+    const previousBootId = await bootId(ctx.server);
     await renameField('kind', 'category');
 
-    await restart();
+    await restart(previousBootId);
 
-    expect(strapi.contentTypes[CLI_UID].attributes.details.conditions).toEqual({
+    expect((await loadedContentType(CLI_UID)).attributes.details.conditions).toEqual({
       visible: { '==': [{ var: 'category' }, 'b'] },
     });
   });
@@ -1623,48 +1554,23 @@ describe('Content Type Builder - rename:field service', () => {
 
     await expect(renameField('publishedAt', 'releasedAt')).rejects.toThrow();
 
-    strapi.config.set(['plugin::content-type-builder', 'renameMigrations', 'attributes'], 'never');
+    await setRenameMigrations('never');
     await expect(renameField('heading', 'headline')).rejects.toThrow(/never/);
 
     expect(listRenameMigrationFiles()).toEqual(files);
-    expect(strapi.contentTypes[CLI_UID].attributes).toHaveProperty('heading');
+    expect((await loadedContentType(CLI_UID)).attributes).toHaveProperty('heading');
   });
 });
 
 describe('Content Type Builder - legacy status field rename', () => {
-  // `status` is reserved with draft and publish, so the route refuses to create
-  // it; a hand-written or v4-era schema can still carry it.
-  const STATUS_UID = 'api::status-rename.status-rename';
-  const statusBuilder = createTestBuilder();
-
   beforeAll(async () => {
-    await statusBuilder
-      .addContentType({
-        displayName: 'Status Rename',
-        singularName: 'status-rename',
-        pluralName: 'status-renames',
-        draftAndPublish: false,
-        attributes: {
-          title: { type: 'string' },
-          status: { type: 'string' },
-        },
-      })
-      .build();
-
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    await strapi.db.query(STATUS_UID).create({
+    await queryDb(ctx.server, STATUS_UID, 'create', {
       data: { documentId: 'status-rename-doc', title: 'Hello', status: 'active' },
     });
   });
 
-  afterAll(async () => {
-    await strapi.destroy();
-    await statusBuilder.cleanup();
-  });
-
   test('renaming status away while enabling draft and publish keeps its data', async () => {
+    const previousBootId = await bootId(ctx.server);
     const res = await updateSchema({
       contentTypes: [
         {
@@ -1683,12 +1589,15 @@ describe('Content Type Builder - legacy status field rename', () => {
     });
     expect(res.statusCode).toBe(200);
 
-    await restart();
+    await restart(previousBootId);
 
-    expect(strapi.contentTypes[STATUS_UID].options.draftAndPublish).toBe(true);
-    expect(strapi.contentTypes[STATUS_UID].attributes).not.toHaveProperty('status');
+    const contentType = await loadedContentType(STATUS_UID);
+    expect(contentType.options.draftAndPublish).toBe(true);
+    expect(contentType.attributes).not.toHaveProperty('status');
 
-    const rows = await strapi.db.query(STATUS_UID).findMany({ select: ['title', 'state'] });
+    const rows = await queryDb<Record<string, unknown>[]>(ctx.server, STATUS_UID, 'findMany', {
+      select: ['title', 'state'],
+    });
     expect(rows.length).toBeGreaterThan(0);
     rows.forEach((row) => expect(row).toMatchObject({ title: 'Hello', state: 'active' }));
   });
