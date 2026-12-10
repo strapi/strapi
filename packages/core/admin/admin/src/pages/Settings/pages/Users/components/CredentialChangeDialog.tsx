@@ -3,26 +3,45 @@ import * as React from 'react';
 import { Typography } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 
+import { CurrentPasswordField } from '../../../../../components/CurrentPasswordField';
 import { FormConfirmDialog } from '../../../../../components/FormConfirmDialog';
-import { CredentialFields } from '../../../../Profile/CredentialFields';
+import { StepUpFields } from '../../../../../components/StepUp/StepUpFields';
+import { useStepUp } from '../../../../../components/StepUp/useStepUp';
+
+import type { Data } from '@strapi/types';
+
+/** Where a refusal is shown: under the password, or in the step-up's slot. */
+type CredentialChangeError = { field: 'currentPassword' | 'stepUp'; message: string };
 
 interface CredentialChangeDialogProps {
   open: boolean;
   /** Called when the dialog is dismissed (Cancel, Escape). */
   onClose: () => void;
+  /** The user whose credentials change, which the step-up names. */
+  userId: Data.ID;
+  /** Ask for the acting admin's password: false for an admin who signs in only through SSO. */
+  requiresPassword: boolean;
   /**
-   * Sends the change with the acting admin's password. Resolves to an error message to show under
-   * the field, or to `undefined` once the change went through (or failed in a way the page shows
-   * itself).
+   * Step up as well (`users.credentials`): two-factor authentication is on and the acting admin
+   * has a second factor, or has no local password.
    */
-  onConfirm: (currentPassword: string) => Promise<string | undefined>;
+  requiresStepUp: boolean;
+  /**
+   * Sends the change with the acting admin's password and the step-up token, as required.
+   * Resolves to a refusal to show, or to `undefined` once the change went through (or failed in a
+   * way the page shows itself).
+   */
+  onConfirm: (credentials: {
+    currentPassword?: string;
+    reauthToken?: string;
+  }) => Promise<CredentialChangeError | undefined>;
   loading?: boolean;
 }
 
 /**
- * Confirms a change to a user's email or password with the password of the admin making it. Built
- * on the profile's re-authentication dialog and fields, without the code: changing another user's
- * credentials asks for the password alone.
+ * Confirms a change to a user's email or password with the password of the admin making it, plus
+ * a step-up when two-factor authentication asks that admin for one. The password is a field of
+ * the update itself; the step-up is a token in its header.
  *
  * Render it outside the page form: React bubbles a submit event along the component tree, through
  * the dialog's portal, so a dialog inside a form would also submit that form. The submit handler
@@ -31,22 +50,29 @@ interface CredentialChangeDialogProps {
 const CredentialChangeDialog = ({
   open,
   onClose,
+  userId,
+  requiresPassword,
+  requiresStepUp,
   onConfirm,
   loading = false,
 }: CredentialChangeDialogProps) => {
   const { formatMessage } = useIntl();
   const [password, setPassword] = React.useState('');
   const [error, setError] = React.useState<string>();
+  const stepUp = useStepUp('users.credentials', { subjectId: userId, enabled: requiresStepUp });
   const inFlightRef = React.useRef(false);
 
   React.useEffect(() => {
     if (open) {
       setPassword('');
       setError(undefined);
+      stepUp.reset();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `stepUp` is a new object each render
   }, [open]);
 
-  const canSubmit = password.length > 0;
+  const canSubmit =
+    (!requiresPassword || password.length > 0) && (!requiresStepUp || stepUp.canSubmit);
 
   const handleSubmit = async (event?: React.FormEvent) => {
     event?.preventDefault();
@@ -58,9 +84,21 @@ const CredentialChangeDialog = ({
     inFlightRef.current = true;
     setError(undefined);
     try {
-      const message = await onConfirm(password);
-      if (message) {
-        setError(message);
+      let reauthToken: string | undefined;
+      if (requiresStepUp) {
+        reauthToken = (await stepUp.requestToken()) ?? undefined;
+        if (!reauthToken) {
+          return;
+        }
+      }
+      const refusal = await onConfirm({
+        ...(requiresPassword ? { currentPassword: password } : {}),
+        ...(reauthToken ? { reauthToken } : {}),
+      });
+      if (refusal && requiresStepUp && (refusal.field === 'stepUp' || !requiresPassword)) {
+        stepUp.setError(refusal.message);
+      } else if (refusal) {
+        setError(refusal.message);
       }
     } finally {
       inFlightRef.current = false;
@@ -82,33 +120,40 @@ const CredentialChangeDialog = ({
       variant="default"
       iconTone="primary"
       canSubmit={canSubmit}
-      loading={loading}
+      loading={loading || stepUp.isBusy}
       onSubmit={handleSubmit}
       fields={
-        <CredentialFields
-          password={password}
-          onPasswordChange={setPassword}
-          code=""
-          onCodeChange={() => {}}
-          requiresCode={false}
-          passwordLabel={formatMessage({
-            id: 'Settings.permissions.users.form.credentials.confirm.password',
-            defaultMessage: 'Your password',
-          })}
-          error={error}
-        />
+        <>
+          {requiresPassword ? (
+            <CurrentPasswordField
+              value={password}
+              onChange={setPassword}
+              label={formatMessage({
+                id: 'Settings.permissions.users.form.credentials.confirm.password',
+                defaultMessage: 'Your password',
+              })}
+              error={error}
+            />
+          ) : null}
+          {requiresStepUp ? <StepUpFields stepUp={stepUp} /> : null}
+        </>
       }
     >
       <Typography>
-        {formatMessage({
-          id: 'Settings.permissions.users.form.credentials.confirm.intro',
-          defaultMessage:
-            "You are changing this user's email or password. Enter your password to confirm.",
-        })}
+        {requiresPassword
+          ? formatMessage({
+              id: 'Settings.permissions.users.form.credentials.confirm.intro',
+              defaultMessage:
+                "You are changing this user's email or password. Enter your password to confirm.",
+            })
+          : formatMessage({
+              id: 'Settings.permissions.users.form.credentials.confirm.intro.stepUp',
+              defaultMessage: "You are changing this user's email or password. Confirm it is you.",
+            })}
       </Typography>
     </FormConfirmDialog>
   );
 };
 
 export { CredentialChangeDialog };
-export type { CredentialChangeDialogProps };
+export type { CredentialChangeDialogProps, CredentialChangeError };

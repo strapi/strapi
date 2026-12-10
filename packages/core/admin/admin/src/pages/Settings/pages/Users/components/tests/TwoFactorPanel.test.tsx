@@ -3,7 +3,10 @@ import { initialState } from '@tests/store';
 import { render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
+import { mockStepUp } from '../../../../../../components/StepUp/tests/stepUpHandlers';
 import { TwoFactorPanel } from '../TwoFactorPanel';
+
+import type { ReauthMethod } from '../../../../../../../../shared/contracts/mfa';
 
 const ENROLLED = {
   id: 3,
@@ -96,57 +99,53 @@ const failWith = (message: string) =>
     { status: 500 }
   );
 
-/** The request bodies of the latest `captureReset`: the viewer's own credentials. */
-let resetBodies: unknown[] = [];
+/** The step-up headers and bodies of the latest `captureReset`. */
+let resetRequests: Array<{ header: string | null; body: unknown }> = [];
 
 const captureReset = () => {
   const calls: string[] = [];
-  const bodies: unknown[] = [];
-  resetBodies = bodies;
+  const requests: Array<{ header: string | null; body: unknown }> = [];
+  resetRequests = requests;
   server.use(
     http.post('/admin/mfa/users/:id/reset', async ({ params, request }) => {
       calls.push(String(params.id));
-      bodies.push(await request.json());
+      requests.push({ header: request.headers.get('X-Strapi-Reauth'), body: await request.json() });
       return new HttpResponse(null, { status: 204 });
     })
   );
   return calls;
 };
 
-/** What `/mfa/me` says about the *viewer*: whether they owe a password and a code. */
-const viewer = ({ enabled = true, hasLocalPassword = true } = {}) =>
-  server.use(
-    http.get('/admin/mfa/me', () =>
-      HttpResponse.json({
-        data: {
-          enabled,
-          enabledAt: null,
-          recoveryCodesRemaining: 10,
-          codesAcknowledged: true,
-          required: false,
-          graceUntil: null,
-          trustedDevicesEnabled: true,
-          passkeysEnabled: false,
-          hasLocalPassword,
-        },
-      })
-    )
-  );
+/** The `/mfa/reauth` bodies of the latest `viewer`. */
+let stepUp: ReturnType<typeof mockStepUp>['record'];
+
+/** How the *viewer* steps up: a second factor, the password, or a recent login. */
+const viewer = ({ enabled = true, hasLocalPassword = true } = {}) => {
+  let methods: ReauthMethod[] = ['recent-login'];
+  if (enabled) {
+    methods = ['totp', 'recovery'];
+  } else if (hasLocalPassword) {
+    methods = ['password'];
+  }
+  const mock = mockStepUp({ methods });
+  stepUp = mock.record;
+  server.use(...mock.handlers);
+};
 
 /**
- * Reset, unlock and removing passkeys lower another user's protection, so the dialog asks the
- * viewer for their own password and code (Decision A). Fills what is shown and confirms.
+ * Reset, unlock and removing passkeys lower another user's protection, so the dialog steps the
+ * viewer up first. Fills what the step-up shows and confirms.
  */
-const confirmWithCredentials = async (
-  user: ReturnType<typeof renderPanel>['user'],
-  confirm: string,
-  { password = 'Password123', code = '123456' } = {}
-) => {
+const confirmWithStepUp = async (user: ReturnType<typeof renderPanel>['user'], confirm: string) => {
   const dialog = await screen.findByRole('alertdialog');
-  const passwordField = within(dialog).queryByLabelText(/Current password/);
-  if (passwordField) await user.type(passwordField, password);
-  const codeField = within(dialog).queryByLabelText(/Authentication code/);
-  if (codeField) await user.type(codeField, code);
+  const field = await within(dialog).findByText(
+    /Authentication code|Your password|You signed in a few minutes ago/
+  );
+  if (/Authentication code/.test(field.textContent ?? '')) {
+    await user.type(within(dialog).getByLabelText(/Authentication code/), '123456');
+  } else if (/Your password/.test(field.textContent ?? '')) {
+    await user.type(within(dialog).getByLabelText(/Your password/), 'Testing123!');
+  }
   await user.click(within(dialog).getByRole('button', { name: confirm }));
 };
 
@@ -205,11 +204,14 @@ describe('TwoFactorPanel', () => {
     ).toBeInTheDocument();
     expect(calls).toHaveLength(0);
 
-    await confirmWithCredentials(user, 'Reset');
+    await confirmWithStepUp(user, 'Reset');
 
     await waitFor(() => expect(calls).toEqual(['3']));
-    // The viewer's own credentials, not the target's: the server re-authenticates the actor.
-    expect(resetBodies).toEqual([{ password: 'Password123', code: '123456' }]);
+    // The viewer's own step-up, naming the user it resets; the body carries nothing
+    expect(stepUp.bodies).toEqual([
+      { action: 'mfa.users.reset', subjectId: 3, method: 'totp', code: '123456' },
+    ]);
+    expect(resetRequests).toEqual([{ header: 'step-up-token-1', body: {} }]);
     expect(await screen.findByText('Two-factor authentication reset.')).toBeInTheDocument();
   });
 
@@ -254,7 +256,7 @@ describe('TwoFactorPanel', () => {
     expect(screen.queryByText(/Their role requires/)).not.toBeInTheDocument();
   });
 
-  it('asks a viewer without a second factor for the password alone', async () => {
+  it('steps a viewer without a second factor up with the password', async () => {
     viewer({ enabled: false });
     const { user } = renderPanel();
     captureReset();
@@ -264,24 +266,34 @@ describe('TwoFactorPanel', () => {
     await waitFor(() =>
       expect(within(dialog).queryByLabelText(/Authentication code/)).not.toBeInTheDocument()
     );
-    await confirmWithCredentials(user, 'Reset');
+    await confirmWithStepUp(user, 'Reset');
 
-    await waitFor(() => expect(resetBodies).toEqual([{ password: 'Password123' }]));
+    await waitFor(() => expect(resetRequests).toHaveLength(1));
+    expect(stepUp.bodies[0]).toEqual({
+      action: 'mfa.users.reset',
+      subjectId: 3,
+      method: 'password',
+      password: 'Testing123!',
+    });
   });
 
-  it('asks an SSO-only viewer for nothing: they act on their session', async () => {
+  it('steps an SSO-only viewer up on a recent login, with nothing to type', async () => {
     viewer({ enabled: false, hasLocalPassword: false });
     const { user } = renderPanel();
     captureReset();
 
     await user.click(await screen.findByRole('button', { name: 'Reset' }));
     const dialog = await screen.findByRole('alertdialog');
-    await waitFor(() =>
-      expect(within(dialog).queryByLabelText(/Current password/)).not.toBeInTheDocument()
-    );
-    await confirmWithCredentials(user, 'Reset');
+    expect(await within(dialog).findByText(/You signed in a few minutes ago/)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/password/i)).not.toBeInTheDocument();
+    await confirmWithStepUp(user, 'Reset');
 
-    await waitFor(() => expect(resetBodies).toEqual([{}]));
+    await waitFor(() => expect(resetRequests).toEqual([{ header: 'step-up-token-1', body: {} }]));
+    expect(stepUp.bodies[0]).toEqual({
+      action: 'mfa.users.reset',
+      subjectId: 3,
+      method: 'recent-login',
+    });
   });
 
   it('keeps the dialog open with the reason when the viewer is not a super admin', async () => {
@@ -291,7 +303,7 @@ describe('TwoFactorPanel', () => {
           {
             error: {
               status: 403,
-              name: 'ForbiddenError',
+              name: 'PolicyError',
               message: 'Only a super admin can change the two-factor settings of a super admin',
               details: { code: 'MFA_SUPER_ADMIN_TARGET' },
             },
@@ -303,7 +315,7 @@ describe('TwoFactorPanel', () => {
     const { user } = renderPanel();
 
     await user.click(await screen.findByRole('button', { name: 'Reset' }));
-    await confirmWithCredentials(user, 'Reset');
+    await confirmWithStepUp(user, 'Reset');
 
     expect(
       await screen.findByText(
@@ -335,7 +347,7 @@ describe('TwoFactorPanel', () => {
     const { user } = renderPanel();
 
     await user.click(await screen.findByRole('button', { name: 'Reset' }));
-    await confirmWithCredentials(user, 'Reset');
+    await confirmWithStepUp(user, 'Reset');
 
     expect(await screen.findByText('Nope')).toBeInTheDocument();
     expect(screen.queryByText('Two-factor authentication reset.')).not.toBeInTheDocument();
@@ -390,12 +402,14 @@ describe('TwoFactorPanel', () => {
   });
 
   describe('passkeys', () => {
-    it('removes every passkey after confirmation', async () => {
+    it('removes every passkey after a step-up for this user', async () => {
       counts({ passkeys: 3 });
       const calls: string[] = [];
+      const headers: Array<string | null> = [];
       server.use(
-        http.post('/admin/mfa/users/:id/passkeys/remove', ({ params }) => {
+        http.post('/admin/mfa/users/:id/passkeys/remove', ({ params, request }) => {
           calls.push(String(params.id));
+          headers.push(request.headers.get('X-Strapi-Reauth'));
           return HttpResponse.json({ data: { count: 3 } });
         })
       );
@@ -403,9 +417,14 @@ describe('TwoFactorPanel', () => {
 
       await user.click(await screen.findByRole('button', { name: 'Remove passkeys' }));
       expect(await screen.findByText("Remove this user's passkeys?")).toBeInTheDocument();
-      await confirmWithCredentials(user, 'Remove');
+      await confirmWithStepUp(user, 'Remove');
 
       await waitFor(() => expect(calls).toEqual(['3']));
+      expect(stepUp.bodies[0]).toMatchObject({
+        action: 'mfa.users.passkeys.remove',
+        subjectId: 3,
+      });
+      expect(headers).toEqual(['step-up-token-1']);
       expect(await screen.findByText('Passkeys removed.')).toBeInTheDocument();
     });
 
@@ -434,7 +453,7 @@ describe('TwoFactorPanel', () => {
       const { user } = renderPanel();
 
       await user.click(await screen.findByRole('button', { name: 'Remove passkeys' }));
-      await confirmWithCredentials(user, 'Remove');
+      await confirmWithStepUp(user, 'Remove');
 
       expect(await screen.findByText('Remove refused')).toBeInTheDocument();
       expect(screen.queryByText('Passkeys removed.')).not.toBeInTheDocument();

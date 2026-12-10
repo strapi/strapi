@@ -5,17 +5,16 @@ import { useIntl } from 'react-intl';
 
 import { useNotification } from '../../../../../features/Notifications';
 import { useMfaErrorMessage } from '../../../../../hooks/useMfaErrorMessage';
-import { useGetMfaStatusQuery, useUnlockUserMfaMutation } from '../../../../../services/mfa';
+import { useUnlockUserMfaMutation } from '../../../../../services/mfa';
 import { MFA_DATE_TIME_FORMAT } from '../../../../../utils/mfaDates';
-import {
-  ConfirmDowngradeDialog,
-  type DowngradeCredentials,
-} from '../../Security/components/ConfirmDowngradeDialog';
+import { ConfirmDowngradeDialog } from '../../Security/components/ConfirmDowngradeDialog';
 
-import { ReauthDescription, runWithCredentials } from './MfaReauth';
+import { ReauthDescription } from './ReauthDescription';
+
+import type { Data } from '@strapi/types';
 
 interface UserLockStatusProps {
-  userId: number | string;
+  userId: Data.ID;
   lockedAt: string | Date;
   canUpdate: boolean;
   /** Called once the account is unlocked, so the page can say a new grace period will start. */
@@ -27,8 +26,7 @@ interface UserLockStatusProps {
  * *password* login after the two-factor deadline passed (SSO logins are exempt, and the copy says
  * so). Unlock restores password login without starting a new grace period, since the user's next
  * login does that, so an unlock while they are away cannot re-lock them unseen. It lowers this
- * user's protection, so the server asks the acting administrator for their own password, plus a
- * code when they have a second factor.
+ * user's protection, so it spends a step-up (`mfa.users.unlock`) naming this user.
  */
 const UserLockStatus = ({ userId, lockedAt, canUpdate, onUnlocked }: UserLockStatusProps) => {
   const { formatMessage, formatDate } = useIntl();
@@ -37,27 +35,22 @@ const UserLockStatus = ({ userId, lockedAt, canUpdate, onUnlocked }: UserLockSta
   const [unlock, { isLoading }] = useUnlockUserMfaMutation();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
 
-  // What the viewer owes to re-authenticate. Until it loads, the dialog asks for both; the server
-  // decides either way.
-  const { data: viewerMfa } = useGetMfaStatusQuery();
-
-  const handleUnlock = (credentials?: DowngradeCredentials) =>
-    runWithCredentials(
-      (body) => unlock({ id: userId, ...body }),
-      credentials,
-      () => {
-        setConfirmOpen(false);
-        onUnlocked?.();
-        toggleNotification({
-          type: 'success',
-          message: formatMessage({
-            id: 'Settings.permissions.users.mfa.unlock.success',
-            defaultMessage: 'Account unlocked.',
-          }),
-        });
-      },
-      toMessage
-    );
+  const handleUnlock = async (reauthToken: string) => {
+    const res = await unlock({ id: userId, reauthToken });
+    if ('error' in res) {
+      return toMessage(res.error);
+    }
+    setConfirmOpen(false);
+    onUnlocked?.();
+    toggleNotification({
+      type: 'success',
+      message: formatMessage({
+        id: 'Settings.permissions.users.mfa.unlock.success',
+        defaultMessage: 'Account unlocked.',
+      }),
+    });
+    return undefined;
+  };
 
   return (
     <Flex justifyContent="space-between" alignItems="flex-start" gap={4} wrap="wrap">
@@ -97,8 +90,8 @@ const UserLockStatus = ({ userId, lockedAt, canUpdate, onUnlocked }: UserLockSta
         open={confirmOpen}
         onClose={() => setConfirmOpen(false)}
         onConfirm={handleUnlock}
-        requiresPassword={viewerMfa?.hasLocalPassword ?? true}
-        requiresCode={viewerMfa?.enabled ?? true}
+        action="mfa.users.unlock"
+        subjectId={userId}
         title={formatMessage({
           id: 'Settings.permissions.users.mfa.unlock.title',
           defaultMessage: 'Unlock this account?',

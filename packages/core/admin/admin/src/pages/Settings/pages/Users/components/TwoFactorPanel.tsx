@@ -12,7 +12,6 @@ import { useRBAC } from '../../../../../hooks/useRBAC';
 import { selectAdminPermissions } from '../../../../../selectors';
 import {
   useDeleteUserPasskeysMutation,
-  useGetMfaStatusQuery,
   useGetUserPasskeysQuery,
   useGetUserTrustedDevicesQuery,
   useResetUserMfaMutation,
@@ -21,12 +20,9 @@ import {
 import { useGetSecuritySettingsQuery } from '../../../../../services/securitySettings';
 import { MFA_DATE_TIME_FORMAT } from '../../../../../utils/mfaDates';
 import { getMfaRequirement } from '../../../../../utils/mfaRequirement';
-import {
-  ConfirmDowngradeDialog,
-  type DowngradeCredentials,
-} from '../../Security/components/ConfirmDowngradeDialog';
+import { ConfirmDowngradeDialog } from '../../Security/components/ConfirmDowngradeDialog';
 
-import { ReauthDescription, runWithCredentials } from './MfaReauth';
+import { ReauthDescription } from './ReauthDescription';
 import { MfaFactorsText, MfaRequirementText } from './TwoFactorStatus';
 
 import type { AdminUserListItem } from '../../../../../services/users';
@@ -48,12 +44,12 @@ interface TwoFactorPanelProps {
  * state only: enabled, or not set up with its requirement and deadline. The lock is a login state
  * and, with Unlock, lives with the account status (`UserLockStatus`).
  *
- * Reset and removing passkeys each lower this user's protection, so the server asks the acting
- * administrator for their own password, plus a code when they have a second factor
- * (`assertActorReauth`), and only a super admin may do them to a super admin. They use
- * `ConfirmDowngradeDialog`, which collects exactly what `/mfa/me` says the viewer owes: nothing for
- * an SSO-only administrator, the password alone for one without a second factor. Revoking trusted
- * devices only forces the second factor back on, so it stays a plain confirmation.
+ * Reset and removing passkeys each lower this user's protection, so each spends a step-up naming
+ * this user (`mfa.users.reset`, `mfa.users.passkeys.remove`), and only a super admin may do them to
+ * a super admin. They use `ConfirmDowngradeDialog`, whose step-up asks for what `/mfa/me` says the
+ * viewer can give: a second factor, the password of an administrator without one, or a recent
+ * login for a single sign-on administrator. Revoking trusted devices only forces the second factor
+ * back on, so it stays a plain confirmation.
  *
  * Reset is the only destructive one: it strips the factor entirely and logs the user out
  * everywhere. Offered for any enrolled account rather than only a locked one,
@@ -72,12 +68,6 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
   const toMessage = useMfaErrorMessage();
   const [resetMfa, { isLoading: isResetting }] = useResetUserMfaMutation();
   const [resetOpen, setResetOpen] = React.useState(false);
-
-  // What the viewer owes to re-authenticate (see the component comment). Until it loads, the
-  // dialogs ask for both, which is what most administrators owe; the server decides either way.
-  const { data: viewerMfa } = useGetMfaStatusQuery();
-  const requiresPassword = viewerMfa?.hasLocalPassword ?? true;
-  const requiresCode = viewerMfa?.enabled ?? true;
 
   const permissions = useTypedSelector(selectAdminPermissions);
   const {
@@ -122,22 +112,21 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
 
   const dateTime = (value: string | Date) => formatDate(value, MFA_DATE_TIME_FORMAT);
 
-  const handleReset = (credentials?: DowngradeCredentials) =>
-    runWithCredentials(
-      (body) => resetMfa({ id: user.id, ...body }),
-      credentials,
-      () => {
-        setResetOpen(false);
-        toggleNotification({
-          type: 'success',
-          message: formatMessage({
-            id: 'Settings.permissions.users.mfa.reset.success',
-            defaultMessage: 'Two-factor authentication reset.',
-          }),
-        });
-      },
-      toMessage
-    );
+  const handleReset = async (reauthToken: string) => {
+    const res = await resetMfa({ id: user.id, reauthToken });
+    if ('error' in res) {
+      return toMessage(res.error);
+    }
+    setResetOpen(false);
+    toggleNotification({
+      type: 'success',
+      message: formatMessage({
+        id: 'Settings.permissions.users.mfa.reset.success',
+        defaultMessage: 'Two-factor authentication reset.',
+      }),
+    });
+    return undefined;
+  };
 
   const handleRevokeTrustedDevices = async () => {
     const res = await revokeTrustedDevices({ id: user.id });
@@ -158,22 +147,21 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
     });
   };
 
-  const handleRemovePasskeys = (credentials?: DowngradeCredentials) =>
-    runWithCredentials(
-      (body) => deletePasskeys({ id: user.id, ...body }),
-      credentials,
-      () => {
-        setRemovePasskeysOpen(false);
-        toggleNotification({
-          type: 'success',
-          message: formatMessage({
-            id: 'Settings.permissions.users.mfa.passkeys.remove.success',
-            defaultMessage: 'Passkeys removed.',
-          }),
-        });
-      },
-      toMessage
-    );
+  const handleRemovePasskeys = async (reauthToken: string) => {
+    const res = await deletePasskeys({ id: user.id, reauthToken });
+    if ('error' in res) {
+      return toMessage(res.error);
+    }
+    setRemovePasskeysOpen(false);
+    toggleNotification({
+      type: 'success',
+      message: formatMessage({
+        id: 'Settings.permissions.users.mfa.passkeys.remove.success',
+        defaultMessage: 'Passkeys removed.',
+      }),
+    });
+    return undefined;
+  };
 
   const reauthDescription = (body: string) => <ReauthDescription body={body} />;
 
@@ -255,8 +243,8 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
               open={resetOpen}
               onClose={() => setResetOpen(false)}
               onConfirm={handleReset}
-              requiresPassword={requiresPassword}
-              requiresCode={requiresCode}
+              action="mfa.users.reset"
+              subjectId={user.id}
               title={formatMessage({
                 id: 'Settings.permissions.users.mfa.reset.title',
                 defaultMessage: "Reset this user's two-factor authentication?",
@@ -370,8 +358,8 @@ const TwoFactorPanel = ({ user, canUpdate, justUnlocked = false }: TwoFactorPane
                 open={removePasskeysOpen}
                 onClose={() => setRemovePasskeysOpen(false)}
                 onConfirm={handleRemovePasskeys}
-                requiresPassword={requiresPassword}
-                requiresCode={requiresCode}
+                action="mfa.users.passkeys.remove"
+                subjectId={user.id}
                 title={formatMessage({
                   id: 'Settings.permissions.users.mfa.passkeys.remove.title',
                   defaultMessage: "Remove this user's passkeys?",

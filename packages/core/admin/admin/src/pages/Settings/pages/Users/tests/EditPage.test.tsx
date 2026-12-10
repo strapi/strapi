@@ -3,6 +3,7 @@ import { fireEvent, render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 
 import { createTeamsFormFields, teamsFieldMounted } from '../../../../../../tests/formFields';
+import { mockStepUp } from '../../../../../components/StepUp/tests/stepUpHandlers';
 import { EditPage } from '../EditPage';
 
 describe('Users | EditPage', () => {
@@ -111,21 +112,22 @@ describe('Users | EditPage', () => {
 
     beforeEach(() => {
       window.strapi.future = { isEnabled: (name) => name === 'unstableAdminMfa' };
+      // The viewer has an authenticator app
+      server.use(...mockStepUp().handlers);
     });
 
     afterEach(() => {
       window.strapi.future = originalFuture;
     });
 
-    /** Unlock and removing passkeys lower another user's protection, so the dialog asks the viewer
-     * for their own password and a code (Decision A). `/mfa/me` is a 404 here, so both are shown. */
-    const confirmWithCredentials = async (
+    /** Unlock and removing passkeys lower another user's protection, so the dialog steps the
+     * viewer up first, here with a code. */
+    const confirmWithStepUp = async (
       user: ReturnType<typeof renderEdit>['user'],
       confirm: string
     ) => {
       const dialog = screen.getByRole('alertdialog');
-      await user.type(within(dialog).getByLabelText(/Current password/), 'Password123');
-      await user.type(within(dialog).getByLabelText(/Authentication code/), '123456');
+      await user.type(await within(dialog).findByLabelText(/Authentication code/), '123456');
       await user.click(within(dialog).getByRole('button', { name: confirm }));
     };
 
@@ -228,7 +230,7 @@ describe('Users | EditPage', () => {
 
       await user.click(screen.getByRole('button', { name: 'Unlock' }));
       expect(screen.getByRole('alertdialog', { name: 'Unlock this account?' })).toBeInTheDocument();
-      await confirmWithCredentials(user, 'Unlock');
+      await confirmWithStepUp(user, 'Unlock');
 
       expect(await screen.findByText('Account unlocked.')).toBeInTheDocument();
       expect(await screen.findByText('Required from next login')).toBeInTheDocument();
@@ -258,7 +260,7 @@ describe('Users | EditPage', () => {
       const { user } = renderEdit();
 
       await user.click(await screen.findByRole('button', { name: 'Unlock' }));
-      await confirmWithCredentials(user, 'Unlock');
+      await confirmWithStepUp(user, 'Unlock');
 
       expect(await screen.findByText('This account is not locked')).toBeInTheDocument();
     });
@@ -405,7 +407,7 @@ describe('Users | EditPage', () => {
       expect(
         screen.getByRole('alertdialog', { name: "Remove this user's passkeys?" })
       ).toBeInTheDocument();
-      await confirmWithCredentials(user, 'Remove');
+      await confirmWithStepUp(user, 'Remove');
 
       expect(await screen.findByText('Passkeys removed.')).toBeInTheDocument();
       expect(await screen.findByText('No passkeys')).toBeInTheDocument();
@@ -490,7 +492,7 @@ describe('Users | EditPage', () => {
 
       await screen.findByText('1 passkey');
       await user.click(screen.getByRole('button', { name: 'Remove passkeys' }));
-      await confirmWithCredentials(user, 'Remove');
+      await confirmWithStepUp(user, 'Remove');
 
       expect(await screen.findByText('User does not exist')).toBeInTheDocument();
       // A refused removal must leave the panel truthful: the count is unchanged and the action is
@@ -526,7 +528,7 @@ describe('Users | EditPage', () => {
         ),
         http.put('/admin/users/1', async ({ request }) => {
           const body = (await request.json()) as Record<string, unknown>;
-          bodies.push(body);
+          bodies.push({ ...body, header: request.headers.get('X-Strapi-Reauth') });
 
           return HttpResponse.json({ data: { ...storedUser, ...body } });
         })
@@ -563,6 +565,8 @@ describe('Users | EditPage', () => {
 
       await waitFor(() => expect(bodies).toHaveLength(1));
       expect(bodies[0]).toMatchObject({ email: 'new@doe.com', currentPassword: 'Secret123' });
+      // Without two-factor authentication there is no step-up
+      expect(bodies[0].header).toBeNull();
     });
 
     it('asks for your password before saving a new password', async () => {
@@ -643,6 +647,116 @@ describe('Users | EditPage', () => {
       expect(screen.getByText('Confirm this change')).toBeInTheDocument();
       // The dialog's submit sent one request; it did not also submit the user form
       expect(bodies).toHaveLength(1);
+    });
+
+    describe('with two-factor authentication on', () => {
+      const originalFuture = window.strapi.future;
+
+      beforeEach(() => {
+        window.strapi.future = { isEnabled: (name) => name === 'unstableAdminMfa' };
+      });
+
+      afterEach(() => {
+        window.strapi.future = originalFuture;
+      });
+
+      it('asks an enrolled admin for their password and a step-up naming the user', async () => {
+        const { handlers, record } = mockStepUp({ methods: ['totp', 'recovery'] });
+        server.use(...handlers);
+        const bodies = setup();
+        const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+        await changeEmail(user);
+        await clickSave();
+
+        expect(await screen.findByText('Confirm this change')).toBeInTheDocument();
+        await user.type(screen.getByLabelText(/^your password/i), 'Secret123');
+        await user.type(await screen.findByLabelText(/authentication code/i), '123456');
+        await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(record.bodies).toEqual([
+          { action: 'users.credentials', subjectId: 1, method: 'totp', code: '123456' },
+        ]);
+        expect(bodies[0]).toMatchObject({
+          email: 'new@doe.com',
+          currentPassword: 'Secret123',
+          header: 'step-up-token-1',
+        });
+      });
+
+      it('asks an admin without a second factor for their password alone', async () => {
+        const { handlers, record } = mockStepUp({ methods: ['password'] });
+        server.use(...handlers);
+        const bodies = setup();
+        const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+        await changeEmail(user);
+        await clickSave();
+
+        await user.type(await screen.findByLabelText(/^your password/i), 'Secret123');
+        expect(screen.queryByLabelText(/authentication code/i)).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(record.bodies).toHaveLength(0);
+        expect(bodies[0]).toMatchObject({ currentPassword: 'Secret123', header: null });
+      });
+
+      it('steps a single sign-on admin up on a recent login, with no password', async () => {
+        const { handlers, record } = mockStepUp({ methods: ['recent-login'] });
+        server.use(...handlers);
+        const bodies = setup({ hasLocalPassword: false });
+        const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+        await changeEmail(user);
+        await clickSave();
+
+        expect(await screen.findByText(/You signed in a few minutes ago/)).toBeInTheDocument();
+        expect(screen.queryByLabelText(/^your password/i)).not.toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+        await waitFor(() => expect(bodies).toHaveLength(1));
+        expect(record.bodies).toEqual([
+          { action: 'users.credentials', subjectId: 1, method: 'recent-login' },
+        ]);
+        expect(bodies[0]).not.toHaveProperty('currentPassword');
+        expect(bodies[0].header).toBe('step-up-token-1');
+      });
+
+      it('keeps the dialog open for a new step-up when the server refuses the token', async () => {
+        server.use(...mockStepUp({ methods: ['totp'] }).handlers);
+        setup();
+        server.use(
+          http.put('/admin/users/1', () =>
+            HttpResponse.json(
+              {
+                error: {
+                  status: 403,
+                  name: 'PolicyError',
+                  message: 'Step-up expired',
+                  details: { code: 'MFA_REAUTH_INVALID' },
+                },
+              },
+              { status: 403 }
+            )
+          )
+        );
+        const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+        await changeEmail(user);
+        await clickSave();
+
+        await user.type(await screen.findByLabelText(/^your password/i), 'Secret123');
+        await user.type(await screen.findByLabelText(/authentication code/i), '123456');
+        await user.click(screen.getByRole('button', { name: 'Confirm' }));
+
+        expect(
+          await screen.findByText(/Your confirmation expired or was already used/)
+        ).toBeInTheDocument();
+        expect(screen.getByText('Confirm this change')).toBeInTheDocument();
+        expect(screen.getByLabelText(/authentication code/i)).toHaveValue('');
+      });
     });
   });
 });

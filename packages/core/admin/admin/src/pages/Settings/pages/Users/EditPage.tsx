@@ -8,6 +8,7 @@ import { useMatch, useNavigate } from 'react-router-dom';
 import * as yup from 'yup';
 
 import { Update } from '../../../../../../shared/contracts/user';
+import { MFA_ERROR_CODES } from '../../../../../../shared/utils/mfa-error-codes';
 import { Form, FormHelpers } from '../../../../components/Form';
 import { InputRenderer } from '../../../../components/FormInputs/Renderer';
 import { Layouts } from '../../../../components/Layouts/Layout';
@@ -19,16 +20,21 @@ import { useNotification } from '../../../../features/Notifications';
 import { useStrapiApp } from '../../../../features/StrapiApp';
 import { useAPIErrorHandler } from '../../../../hooks/useAPIErrorHandler';
 import { useEnterprise } from '../../../../hooks/useEnterprise';
+import { useMfaErrorMessage } from '../../../../hooks/useMfaErrorMessage';
 import { useRBAC } from '../../../../hooks/useRBAC';
 import { selectAdminPermissions } from '../../../../selectors';
 import { useGetMeQuery } from '../../../../services/auth';
+import { useGetMfaStatusQuery } from '../../../../services/mfa';
 import { useAdminUsers, useUpdateUserMutation } from '../../../../services/users';
 import { isBaseQueryError } from '../../../../utils/baseQuery';
 import { isMfaFeatureEnabled } from '../../../../utils/mfaFeature';
 import { translatedErrors } from '../../../../utils/translatedErrors';
 import { getDisplayName } from '../../../../utils/users';
 
-import { CredentialChangeDialog } from './components/CredentialChangeDialog';
+import {
+  CredentialChangeDialog,
+  type CredentialChangeError,
+} from './components/CredentialChangeDialog';
 import { MagicLinkCE } from './components/MagicLinkCE';
 import { SelectRoles } from './components/SelectRoles';
 import { TwoFactorPanel } from './components/TwoFactorPanel';
@@ -52,6 +58,14 @@ const EDIT_VALIDATION_SCHEMA = yup.object().shape({
 
 // A plugin that replaces the roles field may send none: the server checks the roles it saves
 const REPLACED_ROLES_SCHEMA = EDIT_VALIDATION_SCHEMA.shape({ roles: yup.array() });
+
+/** The refusals of a step-up token, which a new step-up in the dialog fixes. */
+const STEP_UP_REFUSALS: unknown[] = [
+  MFA_ERROR_CODES.REAUTH_REQUIRED,
+  MFA_ERROR_CODES.REAUTH_INVALID,
+  MFA_ERROR_CODES.REAUTH_METHOD_NOT_ALLOWED,
+  MFA_ERROR_CODES.REAUTH_STALE_LOGIN,
+];
 
 const fieldsToPick = ['email', 'firstname', 'lastname', 'username', 'isActive', 'roles'] as const;
 
@@ -77,6 +91,7 @@ const EditPage = () => {
     _unstableFormatAPIError: formatAPIError,
     _unstableFormatValidationErrors: formatValidationErrors,
   } = useAPIErrorHandler();
+  const toMfaMessage = useMfaErrorMessage();
 
   const permissions = useTypedSelector(selectAdminPermissions);
 
@@ -92,9 +107,17 @@ const EditPage = () => {
   const [justUnlocked, setJustUnlocked] = React.useState(false);
 
   // An admin with no local password signs in through an identity provider and has no password to
-  // confirm a credential change with: the server accepts the change on the session's authority.
+  // confirm a credential change with. Without two-factor authentication the server accepts the
+  // change on the session's authority.
   const { data: me } = useGetMeQuery();
   const actorHasLocalPassword = me?.hasLocalPassword ?? true;
+  // With two-factor authentication on, an actor who has a second factor, or no local password,
+  // also steps up (`users.credentials`, naming the user). A 404 (the server's kill switch) leaves
+  // `mfaStatus` undefined: no step-up.
+  const mfaFeature = isMfaFeatureEnabled();
+  const { data: mfaStatus } = useGetMfaStatusQuery(undefined, { skip: !mfaFeature });
+  const credentialChangeNeedsStepUp =
+    mfaFeature && mfaStatus !== undefined && (mfaStatus.enabled || !mfaStatus.hasLocalPassword);
 
   const {
     data,
@@ -160,26 +183,33 @@ const EditPage = () => {
     confirmPassword: '',
   } satisfies InitialData;
 
-  /** Resolves to a message for the confirmation dialog, or `undefined` when there is none. */
+  /** Resolves to a refusal for the confirmation dialog, or `undefined` when there is none. */
   const save = async (
     bodyRest: Omit<InitialData, 'confirmPassword'>,
     body: InitialData,
     actions: FormHelpers<InitialData>,
-    currentPassword?: string
-  ): Promise<string | undefined> => {
+    { currentPassword, reauthToken }: { currentPassword?: string; reauthToken?: string } = {}
+  ): Promise<CredentialChangeError | undefined> => {
     const res = await updateUser({
       id,
       ...bodyRest,
       ...(currentPassword !== undefined ? { currentPassword } : {}),
+      ...(reauthToken ? { reauthToken } : {}),
     });
 
     if ('error' in res && isBaseQueryError(res.error)) {
+      // A refused or expired step-up is retried in the dialog with a new one
+      const errorCode = (res.error.details as { code?: unknown } | undefined)?.code;
+      if (reauthToken && STEP_UP_REFUSALS.includes(errorCode)) {
+        return { field: 'stepUp', message: toMfaMessage(res.error) };
+      }
+
       if (res.error.name === 'ValidationError') {
         const fieldErrors = formatValidationErrors(res.error);
 
         // A refused password is fixed in the dialog; anything else belongs to the form.
         if (currentPassword !== undefined && typeof fieldErrors.currentPassword === 'string') {
-          return fieldErrors.currentPassword;
+          return { field: 'currentPassword', message: fieldErrors.currentPassword };
         }
 
         actions.setErrors(fieldErrors);
@@ -210,14 +240,18 @@ const EditPage = () => {
   const handleSubmit = async (body: InitialData, actions: FormHelpers<InitialData>) => {
     const { confirmPassword: _confirmPassword, ...bodyRest } = body;
 
-    // Changing a user's email or password is confirmed with your own password first. Resending
-    // the stored email is not a change.
+    // Changing a user's email or password is confirmed with your own password first, and a
+    // step-up when two-factor authentication asks for one. Resending the stored email is not a
+    // change.
     const isChangingEmail =
       typeof bodyRest.email === 'string' &&
       bodyRest.email.toLowerCase() !== (user.email ?? '').toLowerCase();
     const isChangingPassword = Boolean(bodyRest.password);
 
-    if (actorHasLocalPassword && (isChangingEmail || isChangingPassword)) {
+    if (
+      (actorHasLocalPassword || credentialChangeNeedsStepUp) &&
+      (isChangingEmail || isChangingPassword)
+    ) {
       setPendingCredentialChange({ body: bodyRest, values: body, actions });
       return;
     }
@@ -373,8 +407,11 @@ const EditPage = () => {
       <CredentialChangeDialog
         open={pendingCredentialChange !== null}
         onClose={() => setPendingCredentialChange(null)}
+        userId={user.id}
+        requiresPassword={actorHasLocalPassword}
+        requiresStepUp={credentialChangeNeedsStepUp}
         loading={isUpdating}
-        onConfirm={async (currentPassword) => {
+        onConfirm={async (credentials) => {
           if (!pendingCredentialChange) {
             return undefined;
           }
@@ -382,7 +419,7 @@ const EditPage = () => {
             pendingCredentialChange.body,
             pendingCredentialChange.values,
             pendingCredentialChange.actions,
-            currentPassword
+            credentials
           );
         }}
       />
