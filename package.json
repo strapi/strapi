@@ -77,6 +77,7 @@
     "test:types:example": "yarn workspace @strapi/tests-types test:example",
     "test:types:registries": "yarn workspace @strapi/tests-types test:registries",
     "test:types:strict-off": "yarn workspace @strapi/tests-types test:strict-off",
+    "test:types:strict-off:any": "yarn workspace @strapi/tests-types test:strict-off:any",
     "test:ts:back": "nx run-many --target=test:ts:back --nx-ignore-cycles",
     "test:ts:front": "nx run-many --target=test:ts:front --nx-ignore-cycles",
     "test:ts:packages": "nx run-many --target=test:ts --nx-ignore-cycles",

@@ -28,7 +28,7 @@ const config = {
     },
     {
       // TypeScript flags (`ts.TypeFlags`, `ts.TypeFormatFlags`…) are bit masks.
-      files: ['strict-off-parity/run.cjs'],
+      files: ['strict-off-parity/*.cjs'],
       rules: { 'no-bitwise': 'off' },
     },
   ],
