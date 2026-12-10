@@ -1,17 +1,26 @@
 import { isObject, isEmpty, cloneDeep, omit } from 'lodash';
 
 import { curry } from '../curry';
-import { isScalarAttribute } from '../content-types';
+import { constants, isScalarAttribute } from '../content-types';
 import { isOperator } from '../operators';
 import traverseFactory, { type Parent } from './factory';
 import type { Model } from '../types';
 
 const isObj = (value: unknown): value is Record<string, unknown> => isObject(value);
 
+const { ID_ATTRIBUTE, DOC_ID_ATTRIBUTE } = constants;
+
 const operatorMapSchemas = new WeakSet<Model>();
 
 export const isOperatorMapSchema = (schema: Model | undefined) =>
   schema !== undefined && operatorMapSchemas.has(schema);
+
+const createOperatorMapSchema = (schema: Model): Model => {
+  const operatorMapSchema = { ...schema, attributes: {} };
+  operatorMapSchemas.add(operatorMapSchema);
+
+  return operatorMapSchema;
+};
 
 /** True if this object should be walked as a filter subtree (operators / attributes), not an opaque operand. */
 const isFilterLikeObject = (value: Record<string, unknown>, schema?: Model) =>
@@ -87,7 +96,10 @@ const filters = traverseFactory()
         return;
       }
 
-      set(key, await recurse(visitor, { schema, path, getModel, parent }, value));
+      const valueSchema =
+        key === ID_ATTRIBUTE || key === DOC_ID_ATTRIBUTE ? createOperatorMapSchema(schema) : schema;
+
+      set(key, await recurse(visitor, { schema: valueSchema, path, getModel, parent }, value));
     }
   )
   // Handle relation recursion
@@ -148,8 +160,7 @@ const filters = traverseFactory()
       Boolean(isScalarAttribute(attribute)) && isObj(value) && !Array.isArray(value),
     async ({ key, visitor, path, value, schema, getModel, attribute }, { set, recurse }) => {
       const parent: Parent = { key, path, schema, attribute };
-      const operatorMapSchema: Model = { ...schema, attributes: {} };
-      operatorMapSchemas.add(operatorMapSchema);
+      const operatorMapSchema = createOperatorMapSchema(schema);
 
       set(
         key,

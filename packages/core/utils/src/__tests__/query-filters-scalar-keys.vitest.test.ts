@@ -1,3 +1,4 @@
+import { omit } from 'lodash';
 import { describe, test, expect, vi } from 'vitest';
 
 import { ValidationError } from '../errors';
@@ -96,6 +97,66 @@ describe('filters - keys under a scalar attribute', () => {
       { createdBy: { documentId: { $eq: 'x' } } },
       { createdBy: { documentId: { $eq: 'x' } } },
     ],
+  ])('sanitization of %s', async (_, filters, expected) => {
+    await expect(sanitizers.defaultSanitizeFilters(ctx, filters)).resolves.toEqual(expected);
+  });
+});
+
+/**
+ * The value of `id` or `documentId` in filters is a value or a map of operators too.
+ */
+describe('filters - keys under id or documentId', () => {
+  const ctx = {
+    schema: { ...articleModel, attributes: omit(articleModel.attributes, 'id') },
+    getModel,
+  };
+
+  test.each([
+    ['an attribute under id', { id: { title: { $eq: 'x' } } }, 'title', null],
+    ['an attribute under documentId', { documentId: { title: { $eq: 'x' } } }, 'title', null],
+    ['id under id', { id: { id: { $eq: 1 } } }, 'id', null],
+    ['documentId under id', { id: { documentId: { $eq: 'x' } } }, 'documentId', null],
+    [
+      'an attribute under $not of documentId',
+      { documentId: { $not: { title: { $eq: 'x' } } } },
+      'title',
+      null,
+    ],
+    [
+      'an attribute under the documentId of a relation',
+      { createdBy: { documentId: { firstname: { $eq: 'x' } } } },
+      'firstname',
+      'createdBy',
+    ],
+  ])('validation throws on %s', async (_, filters, key, path) => {
+    const error = await validators.defaultValidateFilters(ctx, filters).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({ details: { key, path } });
+  });
+
+  test.each([
+    ['id', { id: { $eq: 1 } }],
+    ['$in on id', { id: { $in: [1, 2] } }],
+    ['$not on documentId', { documentId: { $not: { $eq: 'x' } } }],
+    ['$null on id', { id: { $null: true } }],
+    ['documentId of a relation', { createdBy: { documentId: { $in: ['a'] } } }],
+    ['id and documentId in $and', { $and: [{ id: { $eq: 1 } }, { documentId: { $ne: 'x' } }] }],
+    ['id under $not', { $not: { id: 1 } }],
+  ])('validation accepts %s', async (_, filters) => {
+    await expect(validators.defaultValidateFilters(ctx, filters)).resolves.toEqual(filters);
+  });
+
+  test.each([
+    ['an attribute under id', { id: { title: { $eq: 'x' } } }, {}],
+    ['id under documentId', { documentId: { id: { $eq: 1 } } }, {}],
+    ['$in on id', { id: { $in: [1, 2] } }, { id: { $in: [1, 2] } }],
+    [
+      '$not on documentId',
+      { documentId: { $not: { $eq: 'x' } } },
+      { documentId: { $not: { $eq: 'x' } } },
+    ],
+    ['$null on id', { id: { $null: true } }, { id: { $null: true } }],
   ])('sanitization of %s', async (_, filters, expected) => {
     await expect(sanitizers.defaultSanitizeFilters(ctx, filters)).resolves.toEqual(expected);
   });
