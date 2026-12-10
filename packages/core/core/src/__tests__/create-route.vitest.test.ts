@@ -665,6 +665,19 @@ describe('factories.createRoute', () => {
     ).toThrow('createRoute GET /orders: request.query.page must be a zod 4 schema.');
   });
 
+  test('rejects z.file() and points to ctx.request.files', () => {
+    expect(() =>
+      createRoute({
+        method: 'POST',
+        path: '/uploads/avatar',
+        request: { body: { 'multipart/form-data': z.object({ file: z.file() }) } },
+        handler: echo,
+      })
+    ).toThrow(
+      'createRoute POST /uploads/avatar: request.body["multipart/form-data"]: koa-body puts uploaded files on ctx.request.files'
+    );
+  });
+
   test('accepts a recursive query schema written with getters', () => {
     const Filter = z.object({
       name: z.string().optional(),
