@@ -208,8 +208,6 @@ export default {
     // Session authority alone is not enough: the session may be the thing the attacker has.
     await mfa.assertPasswordAndFactor(userId, password, code);
     await mfa.disable(userId);
-    await mfa.recordEvent(userId, 'disabled', buildSessionMetadataFromContext(ctx));
-    mfa.notify(userId, 'disabled');
 
     // By *device*, not by session row. `listSessions` returns only active rows, but a rotation leaves
     // the superseded row behind with its original `expiresAt`, and the auth strategy's
@@ -238,6 +236,11 @@ export default {
     } else {
       await sessionManager('admin').invalidateRefreshToken(userId);
     }
+
+    // After the eviction, as `resetUser` does: a failed event write must not leave the factor off
+    // with the other devices still signed in.
+    await mfa.recordEvent(userId, 'disabled', buildSessionMetadataFromContext(ctx));
+    mfa.notify(userId, 'disabled');
 
     ctx.status = 204;
   },

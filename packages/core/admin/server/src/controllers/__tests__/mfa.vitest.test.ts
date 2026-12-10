@@ -564,6 +564,36 @@ describe('mfa controller', () => {
     expect(ctx.status).toBe(204);
   });
 
+  test('disable evicts the other devices before recording the event, so a failed write leaves no stale session', async () => {
+    const recordEvent = vi.fn(() => Promise.reject(new Error('event write failed')));
+    const { invalidateRefreshToken, listSessions, notify } = buildStrapiWithSessionManager({
+      isEnabled: vi.fn(() => true),
+      isMfaRequiredFor: vi.fn(() => Promise.resolve(false)),
+      assertPasswordAndFactor: vi.fn(() => Promise.resolve()),
+      disable: vi.fn(() => Promise.resolve()),
+      recordEvent,
+    });
+    listSessions.mockImplementation(() =>
+      Promise.resolve([
+        sessionRow('current-session', 'device-current'),
+        sessionRow('other-session', 'device-other'),
+      ])
+    );
+    const { ctx } = buildCtx(
+      { password: 'Password123', code: '123456' },
+      {},
+      { session: { id: 'current-session' } }
+    );
+
+    await expect(mfaController.disable(ctx)).rejects.toThrow('event write failed');
+
+    expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-other');
+    expect(invalidateRefreshToken.mock.invocationCallOrder[0]).toBeLessThan(
+      recordEvent.mock.invocationCallOrder[0]
+    );
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   test('two other sessions sharing one device are invalidated with a single call', async () => {
     const assertPasswordAndFactor = vi.fn(() => Promise.resolve());
     const disableFn = vi.fn(() => Promise.resolve());
