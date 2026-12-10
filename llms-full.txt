@@ -16581,7 +16581,7 @@ While searching, the services replace the direct-children scope. Files match `fo
 
 ### Filters and sort
 
-`?filters=` holds badges separated by `;`. A badge is `<field>:<condition>:<value>`, for example `type:is:picture,audio`, `created:within:1week` or `created:rangeis:2024-01-01..2024-04-07`. `parseFiltersParam` in [`useListFilters.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListFilters.ts) drops any badge it cannot parse, since users can edit the URL.
+`?filters=` holds badges separated by `;`. A badge is `<field>:<condition>:<value>`, for example `type:is:picture,audio`, `created:within:1week`, `created:rangeis:2024-01-01..2024-04-07` or `usage:is:unused`. `parseFiltersParam` in [`useListFilters.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/hooks/useListFilters.ts) drops any badge it cannot parse, since users can edit the URL.
 
 [`buildAssetFilters`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/pages/Assets/utils/buildAssetFilters.ts) turns the badges into `filters[$and]` clauses:
 
@@ -16589,8 +16589,11 @@ While searching, the services replace the direct-children scope. Files match `fo
 - Relative presets stay relative in the URL, so a shared link means "the last week" whenever it is opened. `useAssetsList` resolves them against `new Date()` in a `useMemo` keyed on `listFilters.serialized`. The query args and the RTK Query cache keys stay stable between renders. While the page stays mounted, the resolved dates change only when the filters change.
 - `picture`, `audio` and `video` map to `mime` clauses. `document` means a mime that contains none of `image`, `audio` and `video`.
 - `folder` is not a mime. It decides `showFolders`. An `is` badge with only `folder` sets `showFiles` to false, and the files query does not run.
+- A usage badge (`kind: 'usage'`) has a condition (`is` / `is not`) and a value (`Used` / `Unused`, `used` / `unused` in the URL). `selectsUsedAssets` combines them, so "is not Unused" means "Used", and the badge sends a single `{ isUsed: { $eq: true | false } }` (see [Asset usage](../index.md#asset-usage)). The server reads `isUsed` only from the direct children of `filters.$and`. Folders have no usage, so the badge sets `showFolders` to false. Without a search it applies to the open folder only, like the other badges.
 
 `FilterMenu` adds badges, and `FilterBadges` edits them in place. The Type submenu stays open and edits the last type badge. Picking a date preset replaces the preset badge of that field. Only creation date offers a range in the UI, but the codec also accepts `updated:rangeis:`.
+
+The Usage status field offers "Used" and "Unused", and adds an `is` badge. Both the condition and the value can be edited on the badge. The server rejects a second `isUsed` clause, so picking a value while a usage badge exists changes its value, and the parser keeps only the last usage badge. Tracking sends the meaning of the badge (`used` / `unused`), not its segments. While a usage badge is applied, `FilterBadges` shows a note that rich text is not checked. The field and the `usage:` badges exist only with the `unstableMediaLibraryAssetUsage` future flag. Without it the server ignores `isUsed`, so `useListFilters` passes `isAssetUsageEnabled: false` and the parser drops them.
 
 Range endpoints are `YYYY-MM-DD` calendar days in the user's timezone. Parse them with `parseCalendarDate`, never with `new Date(value)`: a date-only string parses as UTC midnight, which is the previous day west of UTC. `buildAssetFilters` sends the local start and end of day as ISO strings. `pages/Assets/tests/FilterBadges.timezone.test.tsx` runs in `America/Los_Angeles` through `@jest-environment-options`, because the global test setup pins `TZ=UTC`, where this bug cannot show (see [Testing](./08-testing.md)).
 
@@ -17254,7 +17257,7 @@ The Media Library admin fetches data with RTK Query. The endpoints are in [`serv
 
 ```ts
 const uploadApi = adminApi
-  .enhanceEndpoints({ addTagTypes: ['Asset', 'Folder'] })
+  .enhanceEndpoints({ addTagTypes: ['Asset', 'Folder', 'CountDocuments'] })
   .injectEndpoints({ endpoints: (builder) => ({ ... }) });
 ```
 
@@ -17277,11 +17280,13 @@ The i18n plugin registers `getSettings`. For that reason, the Media Library endp
 | `{ type: 'Folder', id }`              | `getFolders`, `getAllFolders` and `getFolder`     | The folder changes.                                                    |
 | `{ type: 'Folder', id: 'LIST' }`      | `getFolders`, `getAllFolders` and `getFolder`     | A list of folders changes, or the number of files in a folder changes. |
 | `{ type: 'Folder', id: 'STRUCTURE' }` | `getFolderStructure` (`/upload/folder-structure`) | A folder is created, renamed, moved or deleted.                        |
+| `'CountDocuments'`                    | `getAssets` with an `isUsed` filter clause        | Never from the Media Library. The Content Manager owns this tag.       |
 
-Two rules are easy to miss:
+Three rules are easy to miss:
 
 - Uploading, moving or deleting an asset changes the file count of a folder. Invalidate `{ type: 'Folder', id: 'LIST' }` too. Every upload mutation in `api.ts` does. `getFolder` also provides the `LIST` tag for this reason, so a mutation does not need the id of the folder.
 - `getFolderStructure` only has the `STRUCTURE` tag. The folder tree in the sidebar, the bulk move dialog and drag and drop read it. So does [`useFolderTrail`](https://github.com/strapi/strapi/blob/develop/packages/core/upload/admin/src/hooks/useFolderTrail.ts), which gives the folder breadcrumbs of the picker and the mobile folder header of the page their path. A mutation that changes folders and does not invalidate it leaves old folders in all of them. A folder that the old tree does not hold has no path, so the breadcrumbs render nothing and the mobile header shows no parent folders.
+- Saving an entry changes which assets are used, and no `Asset` tag hears about it. Every document mutation of the Content Manager invalidates `CountDocuments`, so a usage-filtered `getAssets` provides it too: an open list refetches, and a cached one is dropped. A Content Manager mutation that stops invalidating `CountDocuments` leaves old usage in the Media Library. Saves made outside this tab invalidate nothing, so `useAssetsList` also passes `refetchOnMount` to `useInfiniteAssets` while a usage badge is applied.
 
 Inside a `map`, write the tag type with `as const`, for example `{ type: 'Asset' as const, id }`. Without it, TypeScript widens the type to `string`, which is not a valid tag type.
 
@@ -17430,7 +17435,7 @@ A provider can return `true` from `isPrivate()` and implement `getSignedUrl(file
 
 #### Asset usage
 
-An asset is used when at least one row of the join table of the file `related` relation (`files_related_mph` by default) references it. This covers media fields of content types, and media fields inside components and dynamic zones, because each component has its own row. Drafts, published versions and every locale count, and the permissions of the viewer are ignored. `getUsedFileIdsSubquery` in `server/src/services/file.ts` holds this definition. With the `unstableMediaLibraryAssetUsage` [future flag](../../../architecture/10-future-flags.md), the admin files list accepts an `isUsed` filter that uses it.
+An asset is used when at least one row of the join table of the file `related` relation (`files_related_mph` by default) references it. This covers media fields of content types, and media fields inside components and dynamic zones, because each component has its own row. Drafts, published versions and every locale count, and the permissions of the viewer are ignored. `getUsedFileIdsSubquery` in `server/src/services/file.ts` holds this definition. With the `unstableMediaLibraryAssetUsage` [future flag](../../../architecture/10-future-flags.md), the admin files list accepts an `isUsed` filter that uses it, and the Media Library offers it as the Usage status filter (see [Asset list](./02-admin/01-asset-list.md#filters-and-sort)). The flag name is in `shared/constants.ts`, so the server and the admin read the same value.
 
 A component row that outlives its entry keeps its media references, so its assets still count as used. The Document Service cleans them up when it deletes an entry, but `strapi.db.query(uid).deleteMany` does not ([#25852](https://github.com/strapi/strapi/pull/25852)), and existing databases can already hold such rows. Whether usage should ignore them must be decided before the future flag is removed.
 
