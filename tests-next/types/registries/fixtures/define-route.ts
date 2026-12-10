@@ -7,8 +7,6 @@ import type { Context } from 'koa';
 import type { Core } from '@strapi/strapi';
 import type { z as Z } from 'zod/v4';
 
-// Operands wrapped in a tuple: TypeScript's error type (an unresolved type, printed as `any`)
-// would otherwise make the comparison true for any other operand.
 declare const z: typeof Z;
 
 type Shape<T> =
