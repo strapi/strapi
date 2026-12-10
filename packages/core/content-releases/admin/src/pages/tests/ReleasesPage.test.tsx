@@ -647,7 +647,7 @@ describe('Releases home page', () => {
       );
     });
 
-    // Released at 10:53:04.506, the picker never produces seconds
+    // A release published at 10:53:04.506 matches a picked 10:53, since the picker never produces seconds
     it('matches the whole minute when a time is picked too', async () => {
       const requests = captureRequests();
       const { user } = render(<ReleasesPage />);

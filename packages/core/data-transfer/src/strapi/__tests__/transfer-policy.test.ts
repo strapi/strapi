@@ -67,7 +67,7 @@ const createStrapi = () =>
         get: jest.fn((uid: keyof typeof databaseSchemas) => databaseSchemas[uid]),
       },
     },
-  } as unknown as Core.Strapi);
+  }) as unknown as Core.Strapi;
 
 describe('transfer policy', () => {
   test('keeps remote admin protection distinct from official CLI exclusions', () => {
