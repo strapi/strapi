@@ -19,9 +19,19 @@ export declare namespace Me {
       graceUntil: string | null;
       trustedDevicesEnabled: boolean;
       passkeysEnabled: boolean;
-      /** False for an SSO-only administrator, whom `updateSettings` exempts from presenting credentials
-       * to turn passkeys off -- so the UI must not route them into a dialog they cannot complete. */
+      /** False for an administrator who signs in only through an identity provider. */
       hasLocalPassword: boolean;
+      /**
+       * How this account can obtain a step-up token from `POST /mfa/reauth` right now, in the order
+       * the UI should offer them. An enrolled account steps up with a second factor only; one with
+       * no factor and a local password with the password; one with neither with `recent-login`
+       * while its login is recent. Empty for an SSO-only account whose login is too old: it signs
+       * in again.
+       */
+      reauthMethods: ReauthMethod[];
+      /** Until when `recent-login` is accepted for this login, for an account that has no other
+       * method; null otherwise. */
+      recentLoginUntil: string | null;
       /**
        * The account's factors. `enabled` is "has at least one active factor"; this says which.
        * `passkeys` counts the stored passkeys whatever the policy says, and `passkeysUsable` says
@@ -40,14 +50,116 @@ export interface MfaFactorsState {
   passkeysUsable: boolean;
 }
 
-/** `secret`/`otpauthUri` are returned exactly once. */
+/* -------------------------------------------------------------------------------------------------
+ * Step-up re-authentication
+ * -----------------------------------------------------------------------------------------------*/
+
+/**
+ * The request header that carries a step-up token from `POST /mfa/reauth` to the one request it
+ * authorises. A deployment that serves the admin from another origin and lists its own
+ * `strapi::cors` `headers` must include it.
+ */
+export const REAUTH_HEADER = 'X-Strapi-Reauth';
+
+/** How long a step-up token lives, in seconds. */
+export const STEP_UP_TTL_SECONDS = 90;
+
+/** How long after it began a login counts as recent, in seconds: an account with no local password
+ * and no second factor can step up only within this window. */
+export const RECENT_LOGIN_SECONDS = 300;
+
+/**
+ * Every action a step-up token can authorise. A token is bound to one of these, to the user and the
+ * login family that obtained it, and, for an action on another user, to that user.
+ */
+export const STEP_UP_ACTIONS = [
+  'mfa.enrol',
+  'mfa.recovery-codes.regenerate',
+  'mfa.disable',
+  'mfa.totp.remove',
+  'mfa.passkeys.add',
+  'mfa.passkeys.remove',
+  'mfa.users.unlock',
+  'mfa.users.reset',
+  'mfa.users.passkeys.remove',
+  'security-settings.downgrade',
+  'users.me.credentials',
+  'users.credentials',
+] as const;
+
+export type StepUpAction = (typeof STEP_UP_ACTIONS)[number];
+
+/** The actions on another user: their token names that user as `subjectId`. The others take none. */
+export const SUBJECT_STEP_UP_ACTIONS: readonly StepUpAction[] = [
+  'mfa.users.unlock',
+  'mfa.users.reset',
+  'mfa.users.passkeys.remove',
+  'users.credentials',
+];
+
+/** The ways to obtain a step-up token. See `Me.Response['data']['reauthMethods']`. */
+export type ReauthMethod = 'totp' | 'recovery' | 'passkey' | 'password' | 'recent-login';
+
+/** The header of a request that consumes a step-up token. */
+export interface StepUpHeaders {
+  'X-Strapi-Reauth': string;
+}
+
+/**
+ * POST /mfa/reauth/options - the WebAuthn options of a passkey step-up. `challengeToken` goes back
+ * with the assertion to `POST /mfa/reauth`. Belongs to the caller's login and expires with the
+ * login challenge's lifetime.
+ */
+export declare namespace ReauthOptions {
+  export interface Request {
+    body: Record<string, never>;
+  }
+
+  export interface Response {
+    data: {
+      challengeToken: string;
+      options: PublicKeyCredentialRequestOptionsJSON;
+    };
+  }
+}
+
+type ReauthCredential =
+  | { method: 'totp' | 'recovery'; code: string }
+  | { method: 'password'; password: string }
+  | { method: 'passkey'; challengeToken: string; assertion: AuthenticationResponseJSON }
+  | { method: 'recent-login' };
+
+/**
+ * POST /mfa/reauth - a single-use step-up token for `action`, valid for `expiresIn` seconds. Send
+ * it in the `X-Strapi-Reauth` header of the request it authorises. `subjectId` is required for, and
+ * only accepted with, the `SUBJECT_STEP_UP_ACTIONS`.
+ *
+ * Refused with 400 `MFA_REAUTH_METHOD_NOT_ALLOWED` for a method `reauthMethods` does not offer, 400
+ * `MFA_INVALID_CODE` for a wrong code, and 403 `MFA_REAUTH_STALE_LOGIN` for `recent-login` once the
+ * login is too old. Never available to an admin API token.
+ */
+export declare namespace Reauth {
+  export interface Request {
+    body: { action: StepUpAction; subjectId?: Data.ID } & ReauthCredential;
+  }
+
+  export interface Response {
+    data: {
+      reauthToken: string;
+      expiresIn: number;
+    };
+  }
+}
+
+/**
+ * POST /mfa/enrol - step-up `mfa.enrol`. `secret`/`otpauthUri` are returned exactly once. An
+ * account with no factor steps up with its password; replacing the authenticator, or adding one
+ * beside a passkey, takes a second factor.
+ */
 export declare namespace Enrol {
   export interface Request {
-    body: {
-      password: string;
-      /** Required when already enrolled; ignored on a fresh enrolment. */
-      code?: string;
-    };
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
 
   export interface Response {
@@ -74,13 +186,11 @@ export declare namespace VerifyEnrolment {
   }
 }
 
-/** The same re-authentication gate as /mfa/disable. */
+/** POST /mfa/recovery-codes - step-up `mfa.recovery-codes.regenerate`. */
 export declare namespace RegenerateRecoveryCodes {
   export interface Request {
-    body: {
-      password: string;
-      code: string;
-    };
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
 
   export interface Response {
@@ -96,59 +206,47 @@ export declare namespace AcknowledgeRecoveryCodes {
   }
 }
 
-/** Evicts every *other* device. */
+/** POST /mfa/disable - step-up `mfa.disable`. Evicts every *other* device. */
 export declare namespace Disable {
   export interface Request {
-    body: {
-      password: string;
-      code: string;
-    };
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
 }
 
 /**
- * POST /mfa/totp/remove - 204. Removes the authenticator app only; passkeys stay. When it is the
- * account's last factor this is `/mfa/disable`, including the `MFA_REQUIRED` refusal. Refused with
- * `MFA_TOTP_ONLY_USABLE_FACTOR` while the passkeys left behind could not be used to log in.
+ * POST /mfa/totp/remove - 204, step-up `mfa.totp.remove`. Removes the authenticator app only;
+ * passkeys stay. When it is the account's last factor this is `/mfa/disable`, including the
+ * `MFA_REQUIRED` refusal. Refused with `MFA_TOTP_ONLY_USABLE_FACTOR` while the passkeys left behind
+ * could not be used to log in.
  */
 export declare namespace RemoveTotp {
   export interface Request {
-    body: {
-      password: string;
-      code: string;
-    };
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
 }
 
-/**
- * The acting administrator's own credentials, for the actions that lower another user's protection
- * (unlock, reset, removing their passkeys). `password` is required of an administrator who has one;
- * `code` (TOTP or recovery) too when they have a second factor. An SSO-only administrator sends
- * neither. A non-super-admin acting on a super admin gets 403 `MFA_SUPER_ADMIN_TARGET`.
- */
-export declare namespace ActorReauth {
-  export interface Request {
-    body: { password?: string; code?: string };
-  }
-}
-
-/** POST /mfa/users/:id/unlock - 204; 404 unknown user; 400 when not locked. No grace is stamped:
- * the user's next session starts a fresh window. Body: `ActorReauth`. */
+/** POST /mfa/users/:id/unlock - 204, step-up `mfa.users.unlock` with `subjectId` the user; 404
+ * unknown user; 400 when not locked. No grace is stamped: the user's next session starts a fresh
+ * window. A non-super-admin acting on a super admin gets 403 `MFA_SUPER_ADMIN_TARGET`. */
 export declare namespace UnlockUser {
   export interface Request {
-    body: ActorReauth.Request['body'];
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
   export interface Params {
     id: Data.ID;
   }
 }
 
-/** POST /mfa/users/:id/reset - 204 even for an account that was not enrolled; 404 unknown user.
- * `admin:reset-user-mfa` on the CLI does the same for when nobody can sign in at all. Body:
- * `ActorReauth`. */
+/** POST /mfa/users/:id/reset - 204 even for an account that was not enrolled, step-up
+ * `mfa.users.reset` with `subjectId` the user; 404 unknown user. `admin:reset-user-mfa` on the CLI
+ * does the same for when nobody can sign in at all. */
 export declare namespace ResetUser {
   export interface Request {
-    body: ActorReauth.Request['body'];
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
   export interface Params {
     id: Data.ID;
@@ -198,8 +296,8 @@ export declare namespace RevokeUserTrustedDevices {
   }
 }
 
-/** Shared with the client so it can stop offering "Add a passkey" rather than spend a password
- * and a live code on a guaranteed rejection. */
+/** Shared with the client so it can stop offering "Add a passkey" rather than spend a step-up on
+ * a guaranteed rejection. */
 export const MAX_PASSKEYS_PER_USER = 10;
 
 /** `publicKey`, `counter`, `credentialId` and `transports` never leave the server. */
@@ -219,15 +317,15 @@ export declare namespace ListPasskeys {
 }
 
 /**
- * POST /mfa/passkeys/options - costs the current password *and* a live second factor. Typed from
- * `@simplewebauthn/browser`, not `/server`, which this shared file must not pull in at runtime.
+ * POST /mfa/passkeys/options - checks a step-up `mfa.passkeys.add` without spending it, so a
+ * cancelled browser prompt can be retried with the same token. `POST /mfa/passkeys` spends it.
+ * Typed from `@simplewebauthn/browser`, not `/server`, which this shared file must not pull in at
+ * runtime.
  */
 export declare namespace PasskeyRegistrationOptions {
   export interface Request {
-    body: {
-      password: string;
-      code: string;
-    };
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
 
   export interface Response {
@@ -235,13 +333,14 @@ export declare namespace PasskeyRegistrationOptions {
   }
 }
 
-/** No password or code: the options route already authorised this single-use ceremony. */
+/** POST /mfa/passkeys - spends the step-up `mfa.passkeys.add` the options route checked. */
 export declare namespace RegisterPasskey {
   export interface Request {
     body: {
       name: string;
       registration: RegistrationResponseJSON;
     };
+    headers: StepUpHeaders;
   }
 
   export interface Response {
@@ -250,24 +349,17 @@ export declare namespace RegisterPasskey {
 }
 
 /**
- * POST /mfa/passkeys/remove - 204, or 404 when the row is not theirs.
- *
- * Costs the same password and live code that registering one does: a session alone could
- * otherwise remove every hardware key the holder owns, one request at a time. Removing the last
- * factor of the account is `/mfa/disable`, including the `MFA_REQUIRED` refusal. A POST rather
- * than a DELETE because of that body: the admin fetch client sends none on a DELETE.
- *
- * The id is in the body too. `admin::rateLimit` keys partly on `ctx.request.path`, so an `:id`
- * segment would give the caller a fresh bucket per id -- and the password is verified before
- * ownership is known, which would leave the password half with no bound at all.
+ * POST /mfa/passkeys/remove - 204, or 404 when the row is not theirs. Step-up
+ * `mfa.passkeys.remove`, as registering one takes a step-up: a session alone could otherwise remove
+ * every hardware key the holder owns. Removing the last factor of the account is `/mfa/disable`,
+ * including the `MFA_REQUIRED` refusal.
  */
 export declare namespace DeletePasskey {
   export interface Request {
     body: {
       id: string;
-      password: string;
-      code: string;
     };
+    headers: StepUpHeaders;
   }
 }
 
@@ -284,11 +376,13 @@ export declare namespace ListUserPasskeys {
   }
 }
 
-/** POST /mfa/users/:id/passkeys/remove - 204. Works while the policy is off. When the passkeys were
- * the user's last factor, their recovery codes and trusted devices go too. Body: `ActorReauth`. */
+/** POST /mfa/users/:id/passkeys/remove - 204, step-up `mfa.users.passkeys.remove` with `subjectId`
+ * the user. Works while the policy is off. When the passkeys were the user's last factor, their
+ * recovery codes and trusted devices go too. */
 export declare namespace DeleteUserPasskeys {
   export interface Request {
-    body: ActorReauth.Request['body'];
+    body: Record<string, never>;
+    headers: StepUpHeaders;
   }
   export interface Params {
     id: Data.ID;

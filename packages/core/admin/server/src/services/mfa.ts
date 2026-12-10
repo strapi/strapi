@@ -30,6 +30,7 @@ import type {
 } from '../../../shared/contracts/security-settings';
 import { createTrustedDevices, hashTrustToken } from './mfa-trusted-devices';
 import { createPasskeys, PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from './mfa-passkeys';
+import { createStepUp } from './mfa-step-up';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { sessionFamilyOf, type AdminSessionFamily } from '../../../shared/utils/session-auth';
 import { FUTURE_FLAG, isMfaFlagOn } from '../mfa/flag';
@@ -40,6 +41,7 @@ import {
   FACTOR_UID,
   RECOVERY_CODE_UID,
   ROLE_REQUIREMENT_UID,
+  STEP_UP_UID,
   TRUSTED_DEVICE_UID,
   USER_STATE_UID,
 } from '../mfa/models';
@@ -761,6 +763,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     await strapi.db.transaction(async () => {
       await recoveryQuery().deleteMany({ where });
       await challengeQuery().deleteMany({ where });
+      await mfaQuery(STEP_UP_UID).deleteMany({ where });
       await trustedDevices.clearTrustedDevices(userId);
       await factorQuery().deleteMany({ where });
       await stateQuery().deleteMany({ where });
@@ -820,7 +823,8 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   };
 
   /** `bcryptjs.compare(pw, null)` *rejects* rather than returning false, so without the first guard
-   * an SSO-only administrator gets a 500 instead of a clean refusal. */
+   * an SSO-only administrator gets a 500 instead of a clean refusal. The step-up offers the password
+   * only to an account that has one; the guard stays for any other caller. */
   const assertPassword = async (
     user: { password?: string | null },
     password: string
@@ -836,23 +840,33 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }
   };
 
-  const beginEnrolment = async (userId: string, password: string, code?: string) => {
+  /**
+   * What an enrolment cannot do without, checked before the controller spends the step-up: an
+   * account with no local password signs in through its identity provider, which owns its second
+   * factor, and a secret cannot be stored without the encryption key.
+   */
+  const assertEnrolmentPossible = async (userId: string): Promise<void> => {
     const user = await loadUser(userId);
-
-    await assertPassword(user, password);
-
-    // The password alone is the credential 2FA exists to back up, so it cannot authorise swapping
-    // the factor, nor adding one to an account that has a passkey: either way the account presents
-    // a code. A passkey-only account presents a recovery code. An active app row with no secret
-    // cannot verify a code, so it asks for none.
-    if ((await hasActiveTotp(userId)) || (await passkeys.countStoredPasskeys(userId)) > 0) {
-      if (!code) {
-        throw new ValidationError(
-          'A current two-factor code or a recovery code is required to replace your authenticator'
-        );
-      }
-      await assertFactor(userId, code);
+    if (!user.password) {
+      throw new ValidationError(
+        'Your account has no local password, so it cannot set up two-factor authentication. Your identity provider handles it.',
+        { code: MFA_ERROR_CODES.NO_LOCAL_PASSWORD }
+      );
     }
+    if (!canEncryptSecrets()) {
+      throw new ApplicationError(
+        'Cannot enable two-factor authentication because the admin encryption key is not configured. Set ENCRYPTION_KEY and restart.'
+      );
+    }
+  };
+
+  /**
+   * Stores a pending secret. The caller has spent a step-up for `mfa.enrol`, and the step-up method
+   * matrix is what makes that enough: an account with a factor (replacing its authenticator, or
+   * adding one beside a passkey) proved a second factor, an account with none proved its password.
+   */
+  const beginEnrolment = async (userId: string) => {
+    const user = await loadUser(userId);
 
     const secret = generateTotpSecret();
     const encoded = base32Encode(secret);
@@ -1802,6 +1816,28 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     ensureUserState: ensureState,
   });
 
+  // --- Step-up re-authentication --------------------------------
+  // After `passkeys` and `assertFactor`'s dependencies, for the same TDZ reason.
+  const stepUp = createStepUp({
+    strapi,
+    isEnrolled,
+    hasActiveTotp,
+    countUnusedRecoveryCodes,
+    countUsablePasskeys: (userId) => passkeys.countPasskeys(userId),
+    passkeysUsable: () => passkeysUsable(),
+    assertFactor: (userId, code, only) => assertFactor(userId, code, only),
+    assertPassword,
+    verifyReauthAssertion: passkeys.verifyReauthAssertion,
+    sessionFamily,
+    announce(event, payload) {
+      trackNotice(
+        strapi.eventHub.emit(event, payload).catch((error) => {
+          logNoticeError(`An event listener failed while handling ${event}`, { error });
+        })
+      );
+    },
+  });
+
   /**
    * Duplicated from `controllers/mfa.ts` so the service is safe for any caller. The controller keeps
    * its copy for the ordering, which is what stops an attempt being spent on a doomed request.
@@ -1925,7 +1961,10 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
   /** No client-supplied factor selector: letting the caller pick which check runs is the classic
    * factor-switching bypass. */
   const verifyChallenge = async (token: string, code: string): Promise<VerifyChallengeResult> => {
-    const challenge = await challengeQuery().findOne({ where: { token: hashTrustToken(token) } });
+    // `login` only: a step-up challenge must never complete a login
+    const challenge = await challengeQuery().findOne({
+      where: { token: hashTrustToken(token), purpose: 'login' },
+    });
 
     if (!challenge || challenge.consumedAt) {
       return { ok: false as const, reason: 'unusable' as const };
@@ -1999,7 +2038,18 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     return { ok: false as const, reason: 'invalid' as const };
   };
 
-  const assertFactor = async (userId: string, code: string): Promise<void> => {
+  /**
+   * Checks a second-factor code of a signed-in user, charging the account's attempt counter. Uses
+   * `verifyTotpForUser`, not `attemptTotp`, so the "secret could not be read" error survives; a
+   * recovery-shaped code never reaches that branch, so an account with an undecryptable secret can
+   * still step up with a recovery code. `only` narrows the check to the kind the caller named,
+   * never widens it.
+   */
+  const assertFactor = async (
+    userId: string,
+    code: string,
+    only?: 'totp' | 'recovery'
+  ): Promise<void> => {
     const attempt = await reserveAttempt(userId);
     if (!attempt) {
       throw new RateLimitError();
@@ -2009,14 +2059,22 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
       const normalised = normaliseRecoveryCode(code);
 
       // Without an authenticator app (a passkey-only account) only a recovery code can pass
-      if (normalised.length <= MAX_TOTP_CODE_LENGTH && (await findTotp(userId, 'active'))) {
+      if (
+        only !== 'recovery' &&
+        normalised.length <= MAX_TOTP_CODE_LENGTH &&
+        (await findTotp(userId, 'active'))
+      ) {
         const totpResult = await verifyTotpForUser(userId, code.replace(/\s+/g, ''));
         if (totpResult.valid && (await consumeTotpStep(userId, totpResult.step))) {
           return;
         }
       }
 
-      if (normalised.length === RECOVERY_CODE_LENGTH && (await consumeRecoveryCode(userId, code))) {
+      if (
+        only !== 'totp' &&
+        normalised.length === RECOVERY_CODE_LENGTH &&
+        (await consumeRecoveryCode(userId, code))
+      ) {
         await recordEvent(userId, 'recovery_code_used');
         return;
       }
@@ -2026,59 +2084,6 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     } finally {
       await attempt.settle();
     }
-  };
-
-  /**
-   * The gate for disable and regenerate -- both are the "attacker holds a session" case. Uses
-   * `verifyTotpForUser`, not `attemptTotp`, so the "secret could not be read" error survives; a
-   * recovery-shaped code never reaches that branch, so an account with an undecryptable secret can
-   * still be disabled.
-   */
-  const assertPasswordAndFactor = async (
-    userId: string,
-    password: string,
-    code: string
-  ): Promise<void> => {
-    const user = await loadUser(userId);
-
-    // Wrong password is not a second-factor attempt: it charges neither throttle tier.
-    await assertPassword(user, password);
-
-    await assertFactor(userId, code);
-  };
-
-  /**
-   * Re-authentication for an administrator acting on *another* user's second factor (reset, unlock,
-   * removing their passkeys): each lowers someone else's protection, so a stolen administrator
-   * session alone must not be enough. The same rule the security settings apply to a downgrade:
-   *  - an actor with no local password (SSO only) has nothing to present and is let through on
-   *    session authority, as for the passkeys toggle;
-   *  - otherwise the password, and a live code too when the actor has a second factor.
-   * A wrong password charges no throttle; a wrong code charges both tiers, through `assertFactor`.
-   */
-  const assertActorReauth = async (
-    actorId: string,
-    credentials: { password?: string; code?: string }
-  ): Promise<void> => {
-    const actor = await loadUser(actorId);
-    if (!actor.password) {
-      return;
-    }
-    if (!credentials.password) {
-      throw new ValidationError('Your password is required for this action', {
-        code: MFA_ERROR_CODES.REAUTH_REQUIRED,
-      });
-    }
-    if (await isEnrolled(actorId)) {
-      if (!credentials.code) {
-        throw new ValidationError('A two-factor code is required for this action', {
-          code: MFA_ERROR_CODES.REAUTH_REQUIRED,
-        });
-      }
-      await assertPasswordAndFactor(actorId, credentials.password, credentials.code.trim());
-      return;
-    }
-    await assertPassword(actor, credentials.password);
   };
 
   /**
@@ -2246,7 +2251,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
 
     let removed = 0;
     // Deleted users first, so a factor of theirs does not count as an enrolment below
-    for (const uid of [FACTOR_UID, USER_STATE_UID, EVENT_UID]) {
+    for (const uid of [FACTOR_UID, USER_STATE_UID, EVENT_UID, STEP_UP_UID]) {
       const result = await mfaQuery(uid).deleteMany({ where: notIn(allIds) });
       removed += result?.count ?? 0;
     }
@@ -2306,10 +2311,14 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }
 
     const sweep = () =>
-      warnOnFailure('sweep expired two-factor challenges or trusted devices', async () => {
-        await sweepExpiredChallenges();
-        await trustedDevices.sweepExpiredTrustedDevices();
-      });
+      warnOnFailure(
+        'sweep expired two-factor challenges, step-ups or trusted devices',
+        async () => {
+          await sweepExpiredChallenges();
+          await stepUp.sweepExpiredStepUps();
+          await trustedDevices.sweepExpiredTrustedDevices();
+        }
+      );
 
     await sweep();
     strapi.cron.add({ sweepExpiredMfaRows: { task: sweep, options: '0 30 3 * * *' } });
@@ -2354,6 +2363,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     unlock,
     resetUser,
     purgeUser,
+    assertEnrolmentPossible,
     beginEnrolment,
     completeEnrolment,
     verifyTotpForUser,
@@ -2379,8 +2389,11 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     createChallenge,
     verifyChallenge,
     assertFactor,
-    assertPasswordAndFactor,
-    assertActorReauth,
+    describeStepUp: stepUp.describe,
+    issueStepUp: stepUp.issue,
+    peekStepUp: stepUp.peek,
+    consumeStepUp: stepUp.consume,
+    sweepExpiredStepUps: stepUp.sweepExpiredStepUps,
     disable,
     removeTotp,
     assertTotpRemovable,
@@ -2414,6 +2427,14 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     clearPasskeys,
     authenticationOptions: passkeys.authenticationOptions,
     verifyAssertion: passkeys.verifyAssertion,
+    async reauthenticationOptions(userId: string, familyId: string) {
+      if (!(await passkeysUsable()) || (await passkeys.countPasskeys(userId)) === 0) {
+        throw new ValidationError('This account cannot confirm an action with a passkey', {
+          code: MFA_ERROR_CODES.REAUTH_METHOD_NOT_ALLOWED,
+        });
+      }
+      return passkeys.reauthenticationOptions(userId, familyId);
+    },
     passkeySettings: passkeys.passkeySettings,
     passkeysConfigured: passkeys.passkeysConfigured,
     warnIfPasskeysMisconfigured: passkeys.warnIfPasskeysMisconfigured,

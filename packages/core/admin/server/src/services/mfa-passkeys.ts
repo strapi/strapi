@@ -446,6 +446,21 @@ const readCeremonyChallenge = (registration: RegistrationResponseJSON): string |
   }
 };
 
+/**
+ * Which challenges a ceremony may use. A login ceremony takes only `login` challenges. A step-up
+ * takes only a `reauth` challenge issued to the same user and login family, so a challenge token
+ * can neither start a session for a step-up nor step up another login.
+ */
+export type ChallengeScope =
+  { purpose: 'login' } | { purpose: 'reauth'; userId: string; familyId: string };
+
+const LOGIN_SCOPE: ChallengeScope = { purpose: 'login' };
+
+const scopeWhere = (scope: ChallengeScope) =>
+  scope.purpose === 'login'
+    ? { purpose: 'login' }
+    : { purpose: 'reauth', userId: Number(scope.userId), familyId: scope.familyId };
+
 /** Every function that decides anything keys on `userId`, and the login-path credential lookup is
  * owner-scoped in the `where` itself: a global lookup plus an owner comparison is the same thing
  * only until somebody edits it. */
@@ -525,7 +540,8 @@ export const createPasskeys = ({
   /** Mirrors `verifyChallenge`'s opening checks, including the fail-closed expiry: without the NaN
    * guard a malformed `expiresAt` is a challenge that never expires. */
   const usableChallenge = async (
-    challengeToken: string
+    challengeToken: string,
+    scope: ChallengeScope
   ): Promise<{
     id: unknown;
     userId: string;
@@ -533,7 +549,7 @@ export const createPasskeys = ({
     pendingPasswordHash?: string | null;
   } | null> => {
     const challenge = await challengeQuery().findOne({
-      where: { token: hashTrustToken(challengeToken) },
+      where: { token: hashTrustToken(challengeToken), ...scopeWhere(scope) },
     });
     if (!challenge || challenge.consumedAt) {
       return null;
@@ -548,9 +564,10 @@ export const createPasskeys = ({
   };
 
   const authenticationOptions = async (
-    challengeToken: string
+    challengeToken: string,
+    scope: ChallengeScope = LOGIN_SCOPE
   ): Promise<PublicKeyCredentialRequestOptionsJSON> => {
-    const challenge = await usableChallenge(challengeToken);
+    const challenge = await usableChallenge(challengeToken, scope);
     if (!challenge) {
       throw new ValidationError(PASSKEY_VERIFY_FAILED);
     }
@@ -630,9 +647,10 @@ export const createPasskeys = ({
 
   const verifyAssertion = async (
     challengeToken: string,
-    assertion: AuthenticationResponseJSON
+    assertion: AuthenticationResponseJSON,
+    scope: ChallengeScope = LOGIN_SCOPE
   ): Promise<{ userId: string; pendingPasswordHash?: string }> => {
-    const challenge = await usableChallenge(challengeToken);
+    const challenge = await usableChallenge(challengeToken, scope);
     if (!challenge) {
       throw new ValidationError(PASSKEY_VERIFY_FAILED);
     }
@@ -785,6 +803,53 @@ export const createPasskeys = ({
     return challenge.pendingPasswordHash
       ? { userId, pendingPasswordHash: challenge.pendingPasswordHash }
       : { userId };
+  };
+
+  /**
+   * The options of a passkey step-up: a `reauth` challenge bound to the user and their login
+   * family, then the same options a login ceremony gets. The challenge lives as long as a login
+   * challenge and is spent by `verifyReauthAssertion`. Evaluates no factor, so it charges no attempt.
+   */
+  const reauthenticationOptions = async (
+    userId: string,
+    familyId: string
+  ): Promise<{ challengeToken: string; options: PublicKeyCredentialRequestOptionsJSON }> => {
+    const challengeToken = crypto.randomBytes(32).toString('hex');
+    const created = await challengeQuery().create({
+      data: {
+        token: hashTrustToken(challengeToken),
+        userId: Number(userId),
+        purpose: 'reauth',
+        familyId,
+        attempts: 0,
+        expiresAt: new Date(Date.now() + config().challengeTtl * 1000),
+        consumedAt: null,
+      },
+    });
+
+    try {
+      const options = await authenticationOptions(challengeToken, {
+        purpose: 'reauth',
+        userId,
+        familyId,
+      });
+      return { challengeToken, options };
+    } catch (error) {
+      // No ceremony can use it now: it would only wait for the sweep
+      await challengeQuery().deleteMany({ where: { id: created.id } });
+      throw error;
+    }
+  };
+
+  /** A passkey step-up: the login ceremony's checks and attempt accounting, on a `reauth` challenge
+   * of this user and login family. Throws on any failure, with the one generic message. */
+  const verifyReauthAssertion = async (
+    userId: string,
+    familyId: string,
+    challengeToken: string,
+    assertion: AuthenticationResponseJSON
+  ): Promise<void> => {
+    await verifyAssertion(challengeToken, assertion, { purpose: 'reauth', userId, familyId });
   };
 
   const passkeyRegistrationOptions = async (
@@ -1109,6 +1174,8 @@ export const createPasskeys = ({
     clearPasskeys,
     authenticationOptions,
     verifyAssertion,
+    reauthenticationOptions,
+    verifyReauthAssertion,
     passkeySettings,
     passkeysConfigured,
     warnIfPasskeysMisconfigured,

@@ -25,10 +25,9 @@ export declare namespace GetMe {
 export declare namespace UpdateMe {
   export interface BaseRequestBody {
     password?: string;
+    /** Required to change the email or the password. An account with two-factor authentication
+     * also sends a step-up token for `users.me.credentials` in the `X-Strapi-Reauth` header. */
     currentPassword?: string;
-    /** A TOTP or recovery code: required with `currentPassword` to change the email when the
-     * account has two-factor authentication. */
-    code?: string;
     email?: string;
     firstname?: string;
     lastname?: string;

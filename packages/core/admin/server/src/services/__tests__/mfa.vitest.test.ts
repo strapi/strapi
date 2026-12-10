@@ -698,6 +698,12 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
 
   const challenges: ChallengeRow[] = [];
   let nextChallengeId = 1;
+  const stepUpMocks = {
+    deleteMany: vi.fn(async () => ({ count: 0 })),
+    count: vi.fn(async () => 0),
+    create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
+  };
+
   const challengeMocks = {
     create: vi.fn(async ({ data }: any) => {
       // `createdAt` is supplied by @strapi/database's timestamps subscriber, which uses
@@ -1077,6 +1083,10 @@ const buildMfaFixture = (options: FixtureOptions = {}) => {
             return stateMocks;
           case ROLE_REQUIREMENT_UID:
             return requirementMocks;
+          // The step-up tokens have their own suite (`mfa-step-up.vitest.test.ts`): here they are
+          // only ever purged or swept, of an empty table
+          case 'admin::mfa-step-up':
+            return stepUpMocks;
           default:
             throw new Error(`Unexpected query uid in mock: ${uid}`);
         }
@@ -1211,25 +1221,25 @@ describe('mfa service: enrolment', () => {
       auth: { validatePassword: async () => true, hashPassword: async (v: string) => v },
     });
 
-    await expect(service.beginEnrolment('1', 'pw')).rejects.toThrow(/encryption key/i);
+    await expect(service.beginEnrolment('1')).rejects.toThrow(/encryption key/i);
   });
 
-  test('refuses to issue a secret on a wrong password', async () => {
+  test('assertEnrolmentPossible refuses without the encryption key, before any step-up is spent', async () => {
     const { strapi } = buildStrapi();
     const service = createMfaService({
       strapi: strapi as unknown as Core.Strapi,
-      encryption: { encrypt: (v: string) => `enc:${v}`, decrypt: (v: string) => v.slice(4) },
-      auth: { validatePassword: async () => false, hashPassword: async (v: string) => v },
+      encryption: { encrypt: () => null, decrypt: () => null },
+      auth: { validatePassword: async () => true, hashPassword: async (v: string) => v },
     });
 
-    await expect(service.beginEnrolment('1', 'wrong')).rejects.toThrow(/invalid credentials/i);
+    await expect(service.assertEnrolmentPossible('1')).rejects.toThrow(/encryption key/i);
   });
 
   test('stores the secret encrypted, pending, and leaves enrolment inactive', async () => {
     const { strapi, users } = buildStrapi();
     const service = createMfaService(defaultDeps(strapi));
 
-    const result = await service.beginEnrolment('1', 'pw');
+    const result = await service.beginEnrolment('1');
 
     expect(result.secret).toMatch(/^[A-Z2-7]+$/);
     expect(result.otpauthUri).toContain('otpauth://totp/');
@@ -1238,23 +1248,6 @@ describe('mfa service: enrolment', () => {
     expect(String(stored.mfaPendingSecret)).toMatch(/^enc:/);
     expect(stored.mfaSecret).toBeNull();
     expect(stored.mfaEnabledAt).toBeNull();
-  });
-
-  test('an enrolled user without a code is refused, and writes nothing', async () => {
-    const { strapi, users } = buildStrapi();
-    const existing = users.get('1')!;
-    existing.mfaSecret = 'enc:existing-secret';
-    existing.mfaEnabledAt = new Date('2026-01-01T00:00:00.000Z');
-    existing.mfaLastUsedStep = 42;
-    const snapshot = { ...existing };
-
-    const service = createMfaService(defaultDeps(strapi));
-
-    // Not an outright refusal ("disable it first"): an enrolled account may replace its
-    // authenticator, but only by presenting a current second factor alongside the password.
-    await expect(service.beginEnrolment('1', 'pw')).rejects.toThrow(/current two-factor code/i);
-    // Nothing was written: refusing must happen before any update, not just before completion.
-    expect(users.get('1')).toEqual(snapshot);
   });
 
   // `beginEnrolment` gates on an active TOTP factor *with a secret*. A tampered row (active, no
@@ -1275,7 +1268,7 @@ describe('mfa service: enrolment', () => {
 
     const service = createMfaService(defaultDeps(strapi));
 
-    await expect(service.beginEnrolment('1', 'pw')).resolves.toEqual(
+    await expect(service.beginEnrolment('1')).resolves.toEqual(
       expect.objectContaining({
         secret: expect.stringMatching(/^[A-Z2-7]+$/),
         otpauthUri: expect.stringContaining('otpauth://totp/'),
@@ -1293,7 +1286,7 @@ describe('mfa service: enrolment', () => {
     const { strapi, users } = buildStrapi();
     const service = createMfaService(defaultDeps(strapi));
 
-    await expect(service.beginEnrolment('1', 'pw')).resolves.toEqual(
+    await expect(service.beginEnrolment('1')).resolves.toEqual(
       expect.objectContaining({
         secret: expect.stringMatching(/^[A-Z2-7]+$/),
         otpauthUri: expect.stringContaining('otpauth://totp/'),
@@ -1306,7 +1299,7 @@ describe('mfa service: enrolment', () => {
     const { strapi, users, recoveryRows } = buildStrapi();
     const service = createMfaService(defaultDeps(strapi));
 
-    const { secret } = await service.beginEnrolment('1', 'pw');
+    const { secret } = await service.beginEnrolment('1');
     const code = generateTotp({ secret: base32Decode(secret) });
 
     const result = await service.completeEnrolment('1', code);
@@ -1330,7 +1323,7 @@ describe('mfa service: enrolment', () => {
     );
     const service = createMfaService(defaultDeps(strapi));
 
-    const { secret } = await service.beginEnrolment('1', 'pw');
+    const { secret } = await service.beginEnrolment('1');
     const code = generateTotp({ secret: base32Decode(secret) });
 
     // `mfaEnabledAt` must never be set on this path: `issueRecoveryCodes` is called before it,
@@ -1348,7 +1341,7 @@ describe('mfa service: enrolment', () => {
     const { strapi, users } = buildStrapi();
     const service = createMfaService(defaultDeps(strapi));
 
-    await service.beginEnrolment('1', 'pw');
+    await service.beginEnrolment('1');
     await expect(service.completeEnrolment('1', '000000')).rejects.toThrow(/invalid/i);
     expect(users.get('1')!.mfaEnabledAt).toBeNull();
   });
@@ -1425,7 +1418,7 @@ describe('mfa service: enrolment', () => {
     const { strapi, users } = buildStrapi();
     const service = createMfaService(defaultDeps(strapi));
 
-    const { secret } = await service.beginEnrolment('1', 'pw');
+    const { secret } = await service.beginEnrolment('1');
 
     const row = users.get('1')!;
     expect(row.mfaPendingSecret).toBe(`enc:${secret}`);
@@ -1436,7 +1429,7 @@ describe('mfa service: enrolment', () => {
   test('completing a fresh enrolment promotes the pending secret and reports replaced: false', async () => {
     const { strapi, users } = buildStrapi();
     const service = createMfaService(defaultDeps(strapi));
-    const { secret } = await service.beginEnrolment('1', 'pw');
+    const { secret } = await service.beginEnrolment('1');
     const code = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
 
     const result = await service.completeEnrolment('1', code);
@@ -1468,14 +1461,11 @@ describe('mfa service: enrolment', () => {
       });
     };
 
-    test('is refused by beginEnrolment with an actionable message, not a 500', async () => {
-      await expect(ssoOnly().beginEnrolment('1', 'pw')).rejects.toThrow(/no local password/i);
-    });
-
-    test('is refused by assertPasswordAndFactor with the same message', async () => {
-      await expect(ssoOnly().assertPasswordAndFactor('1', 'pw', '123456')).rejects.toThrow(
-        /no local password/i
-      );
+    test('is refused by assertEnrolmentPossible with an actionable message, not a 500', async () => {
+      await expect(ssoOnly().assertEnrolmentPossible('1')).rejects.toMatchObject({
+        message: expect.stringMatching(/no local password/i),
+        details: { code: 'MFA_NO_LOCAL_PASSWORD' },
+      });
     });
   });
 
@@ -1505,7 +1495,7 @@ describe('mfa service: enrolment', () => {
       }
     );
     const service = createMfaService(defaultDeps(strapi));
-    const { secret } = await service.beginEnrolment('1', 'pw');
+    const { secret } = await service.beginEnrolment('1');
     const code = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
 
     await expect(service.completeEnrolment('1', code)).rejects.toThrow(/no enrolment in progress/i);
@@ -1521,7 +1511,7 @@ describe('mfa service: enrolment', () => {
     const enrol = async () => {
       const { strapi, users, recoveryRows, events } = buildStrapi();
       const service = createMfaService(defaultDeps(strapi));
-      const { secret } = await service.beginEnrolment('1', 'pw');
+      const { secret } = await service.beginEnrolment('1');
       const first = await service.completeEnrolment(
         '1',
         generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
@@ -1537,10 +1527,14 @@ describe('mfa service: enrolment', () => {
       };
     };
 
-    test('an enrolled user must present a current code to start a replacement', async () => {
-      const { service } = await enrol();
+    // The controller spends a step-up for `mfa.enrol` first, which an enrolled account obtains
+    // only with a second factor; the service no longer asks for a code of its own.
+    test('an enrolled user starts a replacement without presenting a code to the service', async () => {
+      const { service, users } = await enrol();
 
-      await expect(service.beginEnrolment('1', 'pw')).rejects.toThrow(/current two-factor code/i);
+      await service.beginEnrolment('1');
+
+      expect(users.get('1')!.mfaPendingSecret).toMatch(/^enc:/);
     });
 
     // The recovery codes and the promotion have to land or fail together. `issueRecoveryCodes`
@@ -1551,7 +1545,7 @@ describe('mfa service: enrolment', () => {
     // is the one factor `updateMany` that writes `status: 'active'`, so failing exactly that
     // statement puts the failure after the codes are written and before the factor is swapped.
     test('a failed promotion rolls the recovery codes back rather than rotating them into the void', async () => {
-      const { service, strapi, users, recoveryRows, secret } = await enrol();
+      const { service, strapi, users, recoveryRows } = await enrol();
 
       const originalHashes = recoveryRows.map((row) => row.codeHash);
       const originalSecret = users.get('1')!.mfaSecret;
@@ -1560,8 +1554,7 @@ describe('mfa service: enrolment', () => {
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        const current = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
-        const { secret: pending } = await service.beginEnrolment('1', 'pw', current);
+        const { secret: pending } = await service.beginEnrolment('1');
 
         const updateMany = (strapi.db.query('admin::mfa-factor') as { updateMany: Mock })
           .updateMany;
@@ -1588,15 +1581,6 @@ describe('mfa service: enrolment', () => {
       expect(recoveryRows.map((row) => row.codeHash)).toEqual(originalHashes);
     });
 
-    test('a wrong code is charged to the account-wide window and issues nothing', async () => {
-      const { service, users, events } = await enrol();
-
-      await expect(service.beginEnrolment('1', 'pw', '000000')).rejects.toThrow(/invalid code/i);
-
-      expect(users.get('1')!.mfaPendingSecret).toBeNull();
-      expect(events.filter((e) => e.type === 'challenge_failed')).toHaveLength(1);
-    });
-
     /**
      * `verify` is a credential check like any other: the pending secret is guessable in six
      * digits, and the only other bound is the route limiter, whose key collapses to
@@ -1609,7 +1593,7 @@ describe('mfa service: enrolment', () => {
       const beginFresh = async () => {
         const { strapi, users, events, stateRows } = buildStrapi();
         const service = createMfaService(defaultDeps(strapi));
-        await service.beginEnrolment('1', 'pw');
+        await service.beginEnrolment('1');
         return { service, users, events, stateRows };
       };
 
@@ -1664,8 +1648,7 @@ describe('mfa service: enrolment', () => {
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        const current = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
-        const next = await service.beginEnrolment('1', 'pw', current);
+        const next = await service.beginEnrolment('1');
 
         const row = users.get('1')!;
         expect(row.mfaSecret).toBe(`enc:${secret}`);
@@ -1677,22 +1660,12 @@ describe('mfa service: enrolment', () => {
       }
     });
 
-    test('a recovery code also authorises a replacement and is consumed', async () => {
-      const { service, users, firstCodes, recoveryRows } = await enrol();
-
-      await service.beginEnrolment('1', 'pw', firstCodes[0]);
-
-      expect(users.get('1')!.mfaPendingSecret).not.toBeNull();
-      expect(recoveryRows.filter((r) => r.usedAt !== null)).toHaveLength(1);
-    });
-
     test('verifying the replacement promotes it, voids the old recovery codes and reports replaced: true', async () => {
-      const { service, users, secret, recoveryRows, firstCodes } = await enrol();
+      const { service, users, recoveryRows, firstCodes } = await enrol();
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        const current = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
-        const next = await service.beginEnrolment('1', 'pw', current);
+        const next = await service.beginEnrolment('1');
 
         // A second step forward, even though this code comes from a different secret:
         // `consumeTotpStep`'s replay guard is account-wide, not per-secret, so the step
@@ -1720,8 +1693,7 @@ describe('mfa service: enrolment', () => {
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        const current = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
-        await service.beginEnrolment('1', 'pw', current);
+        await service.beginEnrolment('1');
         vi.setSystemTime(now + 60_000);
         const oldSecretCode = generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 });
 
@@ -1734,15 +1706,11 @@ describe('mfa service: enrolment', () => {
     });
 
     test('disable clears the pending secret too', async () => {
-      const { service, users, secret } = await enrol();
+      const { service, users } = await enrol();
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        await service.beginEnrolment(
-          '1',
-          'pw',
-          generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
-        );
+        await service.beginEnrolment('1');
         await service.disable('1');
         expect(users.get('1')!.mfaPendingSecret).toBeNull();
         expect(users.get('1')!.mfaSecret).toBeNull();
@@ -1759,7 +1727,7 @@ describe('mfa service: enrolment', () => {
       const service = createMfaService(defaultDeps(strapi));
 
       // First enrolment: nothing to revoke, and the row created before it must survive.
-      const { secret } = await service.beginEnrolment('1', 'pw');
+      const { secret } = await service.beginEnrolment('1');
       await service.completeEnrolment(
         '1',
         generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
@@ -1772,11 +1740,7 @@ describe('mfa service: enrolment', () => {
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        const replacement = await service.beginEnrolment(
-          '1',
-          'pw',
-          generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
-        );
+        const replacement = await service.beginEnrolment('1');
         vi.setSystemTime(now + 60_000);
         const result = await service.completeEnrolment(
           '1',
@@ -1798,7 +1762,7 @@ describe('mfa service: enrolment', () => {
       const service = createMfaService(defaultDeps(strapi));
 
       // First enrolment, then a trust granted against it.
-      const { secret } = await service.beginEnrolment('1', 'pw');
+      const { secret } = await service.beginEnrolment('1');
       await service.completeEnrolment(
         '1',
         generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
@@ -1812,11 +1776,7 @@ describe('mfa service: enrolment', () => {
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        const replacement = await service.beginEnrolment(
-          '1',
-          'pw',
-          generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
-        );
+        const replacement = await service.beginEnrolment('1');
         vi.setSystemTime(now + 60_000);
 
         fixture.trustedMocks.deleteMany.mockRejectedValueOnce(new Error('boom'));
@@ -1852,7 +1812,7 @@ describe('mfa service: enrolment', () => {
         },
       });
 
-      const { secret } = await service.beginEnrolment('1', 'pw');
+      const { secret } = await service.beginEnrolment('1');
       await service.completeEnrolment(
         '1',
         generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
@@ -1887,7 +1847,7 @@ describe('mfa service: enrolment', () => {
       } as never);
       const service = createMfaService(defaultDeps(strapi));
 
-      const { secret } = await service.beginEnrolment('1', 'pw');
+      const { secret } = await service.beginEnrolment('1');
       const result = await service.completeEnrolment(
         '1',
         generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
@@ -1901,7 +1861,7 @@ describe('mfa service: enrolment', () => {
     // A passkey is a factor of its own now: an account holding one is enrolled, so adding an
     // authenticator app is not a first enrolment. It costs a code (a recovery code, the only one
     // such an account can type) and leaves the passkey where it is.
-    test('an authenticator app added beside a passkey asks for a code and keeps the passkey', async () => {
+    test('an authenticator app added beside a passkey keeps the passkey', async () => {
       const { strapi, passkeyRows, recoveryRows } = buildStrapi();
       passkeyRows.push({
         id: 91,
@@ -1917,9 +1877,7 @@ describe('mfa service: enrolment', () => {
       recoveryRows.push({ id: 1, userId: 1, codeHash: 'h:ABCDEFGHJK', usedAt: null });
       const service = createMfaService(defaultDeps(strapi));
 
-      await expect(service.beginEnrolment('1', 'pw')).rejects.toThrow(/current two-factor code/i);
-
-      const { secret } = await service.beginEnrolment('1', 'pw', 'ABCDE-FGHJK');
+      const { secret } = await service.beginEnrolment('1');
       const result = await service.completeEnrolment(
         '1',
         generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
@@ -1933,7 +1891,7 @@ describe('mfa service: enrolment', () => {
       const { strapi, passkeyRows } = buildStrapi();
       const service = createMfaService(defaultDeps(strapi));
 
-      const { secret } = await service.beginEnrolment('1', 'pw');
+      const { secret } = await service.beginEnrolment('1');
       await service.completeEnrolment(
         '1',
         generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
@@ -1953,11 +1911,7 @@ describe('mfa service: enrolment', () => {
       const now = Date.now() + 60_000;
       vi.useFakeTimers({ now });
       try {
-        const replacement = await service.beginEnrolment(
-          '1',
-          'pw',
-          generateTotp({ secret: base32Decode(secret), step: 30, digits: 6 })
-        );
+        const replacement = await service.beginEnrolment('1');
         vi.setSystemTime(now + 60_000);
         await service.completeEnrolment(
           '1',
@@ -3365,7 +3319,7 @@ describe('mfa service: notices and acknowledgement', () => {
     const { strapi } = buildMfaFixture();
     const service = createMfaService(defaultDeps(strapi));
 
-    const { secret } = await service.beginEnrolment('1', 'pw');
+    const { secret } = await service.beginEnrolment('1');
     const code = generateTotp({ secret: base32Decode(secret) });
     await service.completeEnrolment('1', code);
 
@@ -3405,7 +3359,7 @@ describe('mfa service: notices and acknowledgement', () => {
   });
 });
 
-describe('mfa service: assertPasswordAndFactor and disable', () => {
+describe('mfa service: assertFactor and disable', () => {
   const CORRECT_PASSWORD = 'correct-password';
 
   const setup = (options: { unreadableSecret?: boolean } = {}) => {
@@ -3419,7 +3373,7 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
     const decrypt = vi.fn((v: string) => (options.unreadableSecret ? null : v.slice(4)));
     // Doubles as both the account-password check (`hash === 'hashed-password'`) and
     // `consumeRecoveryCode`'s candidate comparison (`hash === 'h:' + plain`, matching
-    // `hashPassword` below) -- `assertPasswordAndFactor` genuinely goes through both paths.
+    // `hashPassword` below).
     const validatePassword = vi.fn(
       async (plain: string, hash: string) =>
         (hash === 'hashed-password' && plain === CORRECT_PASSWORD) || hash === `h:${plain}`
@@ -3439,81 +3393,36 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
     };
   };
 
-  describe('assertActorReauth', () => {
-    test('an enrolled actor owes the password and a live code', async () => {
+  describe('assertFactor', () => {
+    test('`only` narrows the check to the kind named, never widens it', async () => {
       const { service, validCode } = setup();
+      const [recovery] = await service.issueRecoveryCodes('1');
 
-      await expect(
-        service.assertActorReauth('1', { password: CORRECT_PASSWORD })
-      ).rejects.toMatchObject({
-        details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED },
-      });
-      await expect(
-        service.assertActorReauth('1', { password: 'wrong', code: validCode() })
-      ).rejects.toThrow(/invalid credentials/i);
-      await expect(
-        service.assertActorReauth('1', { password: CORRECT_PASSWORD, code: validCode() })
-      ).resolves.toBeUndefined();
-    });
-
-    test('an actor without a second factor owes the password only', async () => {
-      const { service, users } = setup();
-      users.get('1')!.mfaEnabledAt = null;
-      users.get('1')!.mfaSecret = null;
-
-      await expect(service.assertActorReauth('1', {})).rejects.toMatchObject({
-        details: { code: MFA_ERROR_CODES.REAUTH_REQUIRED },
-      });
-      await expect(service.assertActorReauth('1', { password: 'wrong' })).rejects.toThrow(
-        /invalid credentials/i
+      await expect(service.assertFactor('1', validCode(), 'recovery')).rejects.toThrow(
+        /invalid code/i
       );
-      await expect(
-        service.assertActorReauth('1', { password: CORRECT_PASSWORD })
-      ).resolves.toBeUndefined();
-    });
-
-    test('an SSO-only actor has nothing to present and acts on session authority', async () => {
-      const { service, users } = setup();
-      users.get('1')!.password = null;
-
-      await expect(service.assertActorReauth('1', {})).resolves.toBeUndefined();
-    });
-  });
-
-  describe('assertPasswordAndFactor', () => {
-    test('rejects a wrong password before evaluating any factor, and records nothing', async () => {
-      const { service, events } = setup();
-
-      await expect(
-        service.assertPasswordAndFactor('1', 'wrong-password', '123456')
-      ).rejects.toThrow(/invalid credentials/i);
-      expect(events).toHaveLength(0);
+      await expect(service.assertFactor('1', recovery, 'totp')).rejects.toThrow(/invalid code/i);
+      await expect(service.assertFactor('1', recovery, 'recovery')).resolves.toBeUndefined();
     });
 
     test('accepts the correct password with a valid totp code', async () => {
       const { service, validCode } = setup();
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, validCode())
-      ).resolves.toBeUndefined();
+      await expect(service.assertFactor('1', validCode())).resolves.toBeUndefined();
     });
 
     test('accepts the correct password with a valid recovery code and records its use', async () => {
       const { service, events } = setup();
       const [code] = await service.issueRecoveryCodes('1');
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, code)
-      ).resolves.toBeUndefined();
+      await expect(service.assertFactor('1', code)).resolves.toBeUndefined();
       expect(events.filter((e) => e.type === 'recovery_code_used')).toHaveLength(1);
     });
 
     test('rejects a wrong code and records a challenge_failed event', async () => {
       const { service, events } = setup();
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, '000000')
-      ).rejects.toThrow(/invalid code/i);
+      await expect(service.assertFactor('1', '000000')).rejects.toThrow(/invalid code/i);
       expect(events.filter((e) => e.type === 'challenge_failed')).toHaveLength(1);
     });
 
@@ -3526,29 +3435,21 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       const code = validCode();
       const spaced = `${code.slice(0, 3)} ${code.slice(3)}`;
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, spaced)
-      ).resolves.toBeUndefined();
+      await expect(service.assertFactor('1', spaced)).resolves.toBeUndefined();
     });
 
     test('a spent totp step cannot be replayed here either', async () => {
       const { service, validCode } = setup();
       const code = validCode();
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, code)
-      ).resolves.toBeUndefined();
-      await expect(service.assertPasswordAndFactor('1', CORRECT_PASSWORD, code)).rejects.toThrow(
-        /invalid code/i
-      );
+      await expect(service.assertFactor('1', code)).resolves.toBeUndefined();
+      await expect(service.assertFactor('1', code)).rejects.toThrow(/invalid code/i);
     });
 
     test('a totp-shaped code against an unreadable secret propagates the actionable error, charging neither tier', async () => {
       const { service, events } = setup({ unreadableSecret: true });
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, '123456')
-      ).rejects.toThrow(/could not be read/i);
+      await expect(service.assertFactor('1', '123456')).rejects.toThrow(/could not be read/i);
       // Unlike an ordinary wrong code, this never reaches the record-and-throw fallthrough: the
       // fault is the deployment's (a rotated ENCRYPTION_KEY), not an attacker's guess.
       expect(events).toHaveLength(0);
@@ -3558,9 +3459,7 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       const { service, events } = setup({ unreadableSecret: true });
       const [code] = await service.issueRecoveryCodes('1');
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, code)
-      ).resolves.toBeUndefined();
+      await expect(service.assertFactor('1', code)).resolves.toBeUndefined();
       expect(events.filter((e) => e.type === 'recovery_code_used')).toHaveLength(1);
     });
 
@@ -3569,14 +3468,12 @@ describe('mfa service: assertPasswordAndFactor and disable', () => {
       const cap = MFA_DEFAULTS.maxUserAttempts;
 
       for (let i = 0; i < cap; i += 1) {
-        await expect(
-          service.assertPasswordAndFactor('1', CORRECT_PASSWORD, '000000')
-        ).rejects.toThrow(/invalid code/i);
+        await expect(service.assertFactor('1', '000000')).rejects.toThrow(/invalid code/i);
       }
 
-      await expect(
-        service.assertPasswordAndFactor('1', CORRECT_PASSWORD, '000000')
-      ).rejects.toBeInstanceOf(errors.RateLimitError);
+      await expect(service.assertFactor('1', '000000')).rejects.toBeInstanceOf(
+        errors.RateLimitError
+      );
     });
   });
 

@@ -15,17 +15,22 @@ export const MFA_ERROR_CODES = {
   SECRET_UNREADABLE: 'MFA_SECRET_UNREADABLE',
   /** An account with no local password tried to manage a second factor. */
   NO_LOCAL_PASSWORD: 'MFA_NO_LOCAL_PASSWORD',
-  /** A password-less caller tried to lower enforcement. */
-  NO_LOCAL_PASSWORD_DOWNGRADE: 'MFA_NO_LOCAL_PASSWORD_DOWNGRADE',
   /** The caller tried to require two-factor authentication without having it themselves. */
   ENROL_FIRST: 'MFA_ENROL_FIRST',
   /** A selected role was deleted while the settings page was open. */
   UNKNOWN_ROLE: 'SECURITY_SETTINGS_UNKNOWN_ROLE',
   /** Raising enforcement while no one could enrol: the admin encryption key is not configured. */
   NO_ENCRYPTION_KEY: 'SECURITY_SETTINGS_NO_ENCRYPTION_KEY',
-  /** An administrator acting on another user's second factor did not present their own
-   * password (and code, when they have a second factor). */
+  /** A sensitive request came without the step-up token of `POST /mfa/reauth` in its
+   * `X-Strapi-Reauth` header. */
   REAUTH_REQUIRED: 'MFA_REAUTH_REQUIRED',
+  /** The step-up token is expired, already spent, or was issued for another action, user, login or
+   * subject. */
+  REAUTH_INVALID: 'MFA_REAUTH_INVALID',
+  /** The step-up method is not one this account can use (see `reauthMethods` on `/mfa/me`). */
+  REAUTH_METHOD_NOT_ALLOWED: 'MFA_REAUTH_METHOD_NOT_ALLOWED',
+  /** A `recent-login` step-up on a login older than five minutes: the user signs in again. */
+  REAUTH_STALE_LOGIN: 'MFA_REAUTH_STALE_LOGIN',
   /** A non-super-admin tried to reset, unlock or strip the passkeys of a super admin. */
   SUPER_ADMIN_TARGET: 'MFA_SUPER_ADMIN_TARGET',
   /** A concurrent save changed what this one would relax. */

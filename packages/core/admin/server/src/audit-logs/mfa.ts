@@ -26,6 +26,9 @@ export const MFA_NOTICE_EVENTS = [
   'admin.mfa.recovery.codes.regenerated',
 ] as const;
 
+/** Emitted by `POST /mfa/reauth` when it issues a step-up token. */
+export const MFA_REAUTH_EVENT = 'admin.mfa.reauth';
+
 /** Emitted by `/login` and `/reset-password` when the account must present a second factor. */
 export const MFA_REQUIRED_EVENT = 'admin.auth.mfa_required';
 
@@ -43,6 +46,19 @@ interface MfaNoticeEvent {
 interface MfaNoticeDetails {
   byUserId?: Data.ID;
   count?: number;
+}
+
+interface MfaReauthEvent {
+  userId: Data.ID;
+  method: string;
+  action: string;
+  subjectId?: Data.ID;
+}
+
+interface MfaReauthDetails {
+  method: string;
+  action: string;
+  subjectId?: Data.ID;
 }
 
 interface MfaRequiredEvent {
@@ -145,6 +161,20 @@ export const registerMfaAuditEvents = (
       { allowUnknownActor: true }
     );
   }
+
+  // Only reachable with a session, so the actor is the account that stepped up. `subjectId` names
+  // the user the authorised action targets, when it targets another.
+  auditLogsLifecycle.registerEvent<MfaReauthDetails>(
+    MFA_REAUTH_EVENT,
+    async (event: MfaReauthEvent) => ({
+      resource: await accountResource(event.userId),
+      details: {
+        method: event.method,
+        action: event.action,
+        ...(event.subjectId !== undefined ? { subjectId: event.subjectId } : {}),
+      },
+    })
+  );
 
   // A login that has not completed, like `admin.auth.error`: never attributed to the session --
   // there is none yet on `/login`, and on `/reset-password` there never is one.

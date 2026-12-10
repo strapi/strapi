@@ -40,8 +40,9 @@ export declare namespace GetSecuritySettings {
 
 /**
  * PUT /admin/security-settings - per object: a key present in the body replaces its object whole,
- * an absent one is untouched, a body with none is rejected. `password` (and `code` when enrolled)
- * are required only when the change relaxes protection.
+ * an absent one is untouched, a body with none is rejected. A change that relaxes protection spends
+ * a step-up token for `security-settings.downgrade`, sent in the `X-Strapi-Reauth` header; any other
+ * change needs none.
  */
 export declare namespace UpdateSecuritySettings {
   export interface Request {
@@ -49,9 +50,8 @@ export declare namespace UpdateSecuritySettings {
       mfa?: MfaEnforcementSettings;
       trustedDevices?: TrustedDeviceSettings;
       passkeys?: PasskeySettings;
-      password?: string;
-      code?: string;
     };
+    headers?: { 'X-Strapi-Reauth'?: string };
   }
 
   export interface Response {

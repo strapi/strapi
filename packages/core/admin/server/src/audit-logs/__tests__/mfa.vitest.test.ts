@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 
 import {
   MFA_NOTICE_EVENTS,
+  MFA_REAUTH_EVENT,
   MFA_REQUIRED_EVENT,
   SECURITY_SETTINGS_UPDATE_EVENT,
   diffSecuritySettings,
@@ -86,11 +87,16 @@ describe('every second-factor notice reaches the audit log', () => {
     }
   );
 
-  test('every listed notice, and the two other events, is actually registered', () => {
+  test('every listed notice, and the three other events, is actually registered', () => {
     const { transformers } = register();
 
     expect(Object.keys(transformers).sort()).toEqual(
-      [...MFA_NOTICE_EVENTS, MFA_REQUIRED_EVENT, SECURITY_SETTINGS_UPDATE_EVENT].sort()
+      [
+        ...MFA_NOTICE_EVENTS,
+        MFA_REAUTH_EVENT,
+        MFA_REQUIRED_EVENT,
+        SECURITY_SETTINGS_UPDATE_EVENT,
+      ].sort()
     );
   });
 });
@@ -149,6 +155,36 @@ describe('notice shape', () => {
     await expect(transformers['admin.mfa.reset']({ userId: '42' })).resolves.toEqual({
       resource: { type: 'admin-user', id: '42' },
       details: {},
+    });
+  });
+});
+
+describe('the step-up event', () => {
+  test('requires its actor, as only a session can step up', () => {
+    const { options } = register();
+
+    expect(options[MFA_REAUTH_EVENT]).toBeUndefined();
+  });
+
+  test('records the account, the method, the action and the subject it targets', async () => {
+    const { transformers } = register({ '1': { id: 1, email: 'ana@acme.com' } });
+
+    await expect(
+      transformers[MFA_REAUTH_EVENT]({
+        userId: '1',
+        method: 'passkey',
+        action: 'mfa.users.reset',
+        subjectId: '9',
+      })
+    ).resolves.toEqual({
+      resource: { type: 'admin-user', id: 1, email: 'ana@acme.com' },
+      details: { method: 'passkey', action: 'mfa.users.reset', subjectId: '9' },
+    });
+    await expect(
+      transformers[MFA_REAUTH_EVENT]({ userId: '1', method: 'totp', action: 'mfa.disable' })
+    ).resolves.toEqual({
+      resource: { type: 'admin-user', id: 1, email: 'ana@acme.com' },
+      details: { method: 'totp', action: 'mfa.disable' },
     });
   });
 });
