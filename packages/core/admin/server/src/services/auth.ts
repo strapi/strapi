@@ -7,7 +7,7 @@ import { AUDITED_EVENTS, toAdminUserEvent } from '../audit-logs/admin-users';
 import type { AdminUser } from '../../../shared/contracts/shared';
 import '@strapi/types';
 
-const { ApplicationError } = errors;
+const { ApplicationError, RateLimitError } = errors;
 
 // Default lifetime of an admin reset-password token. Overridable via
 // `admin.forgotPassword.expiresIn` (number of seconds or a shorthand like '15m', '1h').
@@ -66,7 +66,8 @@ export interface PasswordResetResult {
  * Consume the reset token, then set the new password, or stage it when the account has a second
  * factor (see `PasswordResetResult`). Shared by the CE and EE auth services, after each has
  * validated the token. The token is consumed either way, so a link is single use even when the
- * second factor is never presented.
+ * second factor is never presented. A throttled enrolled account is refused before the token is
+ * touched, so the link still works once the throttle lifts.
  */
 const completePasswordReset = async (
   user: AdminUser,
@@ -74,6 +75,12 @@ const completePasswordReset = async (
 ): Promise<PasswordResetResult> => {
   const mfa = getService('mfa');
   if (mfa.isEnabled() && (await mfa.isEnrolled(String(user.id)))) {
+    // Refuse before the token is consumed: the challenge the caller issues next applies the same
+    // throttle, and a refusal there would leave a spent link and an unchanged password.
+    if (await mfa.isAccountThrottled(String(user.id))) {
+      throw new RateLimitError();
+    }
+
     const pendingPasswordHash = await hashPassword(password);
     const consumed = await getService('user').updateById(user.id, {
       resetPasswordToken: null,

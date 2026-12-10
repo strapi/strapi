@@ -518,7 +518,11 @@ describe('Auth', () => {
         admin: {
           services: {
             user: { updateById },
-            mfa: { isEnabled: () => true, isEnrolled: vi.fn(() => Promise.resolve(true)) },
+            mfa: {
+              isEnabled: () => true,
+              isEnrolled: vi.fn(() => Promise.resolve(true)),
+              isAccountThrottled: vi.fn(() => Promise.resolve(false)),
+            },
           },
         },
         config: { get: (_key: string, defaultValue: unknown) => defaultValue },
@@ -534,6 +538,35 @@ describe('Auth', () => {
         resetPasswordTokenExpiresAt: null,
       });
       expect(emitAudit).not.toHaveBeenCalled();
+    });
+
+    test('leaves the reset link usable when the second-factor challenge is throttled', async () => {
+      // The challenge the controller issues next would answer 429; spending the token first left
+      // the holder with a dead link and an unchanged password.
+      const user = {
+        id: 1,
+        resetPasswordTokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      };
+      const updateById = vi.fn(() => Promise.resolve({ id: 1, email: 'test@strapi.io' }));
+      global.strapi = {
+        db: { query: () => ({ findOne: vi.fn(() => Promise.resolve(user)) }) },
+        admin: {
+          services: {
+            user: { updateById },
+            mfa: {
+              isEnabled: () => true,
+              isEnrolled: vi.fn(() => Promise.resolve(true)),
+              isAccountThrottled: vi.fn(() => Promise.resolve(true)),
+            },
+          },
+        },
+        config: { get: (_key: string, defaultValue: unknown) => defaultValue },
+      } as any;
+
+      await expect(
+        resetPassword({ resetPasswordToken: '123', password: 'Test1234' })
+      ).rejects.toBeInstanceOf(errors.RateLimitError);
+      expect(updateById).not.toHaveBeenCalled();
     });
 
     test('commitStagedPasswordReset writes the hash, ends every session and audits the reset', async () => {
