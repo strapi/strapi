@@ -163,11 +163,16 @@ const addModeOptions = (command: Command) => {
 };
 
 const formatGeneratorUsage = ({ name: generatorName, flags }: GeneratorDefinition) => {
-  const seen = new Set<string>();
-  // A boolean has two flags. Only the first one listed is shown.
-  const parts = flags
-    .filter(({ key }) => !seen.has(key) && seen.add(key))
-    .map(({ flags: flag, required }) => (required ? flag : `[${flag}]`));
+  // A boolean has two flags. Only the last one listed is shown, which is the --no-* flag that
+  // changes the default.
+  const shown = new Map<string, FlagDefinition>();
+  for (const flag of flags) {
+    shown.set(flag.key, flag);
+  }
+
+  const parts = [...shown.values()].map(({ flags: flag, required }) =>
+    required ? flag : `[${flag}]`
+  );
 
   return `  ${generatorName.padEnd(14)}${parts.join(' ')}`;
 };
@@ -329,6 +334,10 @@ const command: StrapiCommand = ({ argv, ctx }) => {
     )
     .usage('[generator] [options]')
     .argument('[generator]', 'Generator to run. Without it, an interactive menu opens')
+    // A generator flag given with an unknown generator, for example `strapi generate foo --name x`,
+    // must reach the action, which names the unknown generator. Otherwise Commander only reports
+    // the unknown option. Options of a known generator are parsed by its own command.
+    .allowUnknownOption()
     .addHelpText('after', HELP_TEXT);
 
   addModeOptions(generate);
@@ -342,6 +351,15 @@ const command: StrapiCommand = ({ argv, ctx }) => {
     assertModeFlags(ctx, options);
 
     const names = GENERATORS.map((definition) => definition.name).join(', ');
+
+    // An unknown option comes first, for example `strapi generate --name x`.
+    if (generatorName?.startsWith('-')) {
+      return fail(
+        ctx,
+        `Unknown option "${generatorName}". Name a generator before its flags, for example: strapi generate <generator> --name <name>. Generators: ${names}.`,
+        'Run "strapi generate --help" to list the generators and their flags.'
+      );
+    }
 
     if (generatorName !== undefined) {
       return fail(

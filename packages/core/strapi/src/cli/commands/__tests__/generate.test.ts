@@ -231,6 +231,26 @@ describe('strapi generate', () => {
     expect(generators.generate).not.toHaveBeenCalled();
   });
 
+  test('names an unknown generator given with a flag', async () => {
+    mockPromptMode(INTERACTIVE);
+
+    await expectExit(1, () => run(['foo', '--name', 'x']));
+
+    expect(ctx.logger.error).toHaveBeenCalledWith(expect.stringMatching(/Unknown generator "foo"/));
+    expect(generators.runCLI).not.toHaveBeenCalled();
+  });
+
+  test('asks for a generator when a flag comes first', async () => {
+    mockPromptMode(INTERACTIVE);
+
+    await expectExit(1, () => run(['--name', 'x']));
+
+    expect(ctx.logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/^Unknown option "--name"\. Name a generator before its flags/)
+    );
+    expect(generators.runCLI).not.toHaveBeenCalled();
+  });
+
   test('reports an existing file without a stack trace', async () => {
     mockPromptMode(NO_TTY);
     jest
