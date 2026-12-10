@@ -121,6 +121,44 @@ describe('Profile page', () => {
     expect(await findByRole('heading', { name: 'Two-factor authentication' })).toBeInTheDocument();
   });
 
+  it('submitting a two-factor dialog does not also save the profile', async () => {
+    // The dialogs render through a portal, but React still bubbles their submit events up the
+    // component tree, and the section sits inside the profile form.
+    let enrolRequested = false;
+    let profileSaved = false;
+    server.use(
+      http.get('/admin/mfa/me', () => HttpResponse.json({ data: MFA_STATUS })),
+      http.post('/admin/mfa/enrol', () => {
+        enrolRequested = true;
+        return HttpResponse.json({
+          data: {
+            secret: 'JBSWY3DPEHPK3PXP',
+            otpauthUrl: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP',
+          },
+        });
+      }),
+      http.put('/admin/users/me', () => {
+        profileSaved = true;
+        return HttpResponse.json({ data: {} });
+      })
+    );
+
+    const { user } = render(<ProfilePage />);
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Set up two-factor authentication' })
+    );
+    // Enter in the field submits the dialog's own form.
+    await user.type(await screen.findByLabelText('Current password*'), 'Password123{Enter}');
+
+    await waitFor(() => expect(enrolRequested).toBe(true));
+    // Give a stray profile save the same chance to reach the network.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(profileSaved).toBe(false);
+  });
+
   it('should not display the two-factor authentication section if the user role is Locked', async () => {
     // The status endpoint answers, so the section *would* render. Without this the default handler
     // 404s, the section is absent for that reason alone, and the test passed with the Locked check

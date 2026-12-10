@@ -283,7 +283,14 @@ const ProfilePage = () => {
                   <Flex direction="column" alignItems="stretch" gap={6}>
                     <UserInfoSection emailManagedByIdp={!hasLocalPassword} />
                     {!hasLockedRole && <PasswordSection />}
-                    {!hasLockedRole && isMfaFeatureEnabled() && <TwoFactorSection />}
+                    {!hasLockedRole && isMfaFeatureEnabled() && (
+                      // The two-factor dialogs render through a portal, but React bubbles their
+                      // submit events along the component tree, into this profile form. Stop them
+                      // here so a dialog submit never saves the profile as well.
+                      <Box onSubmit={stopSubmitPropagation}>
+                        <TwoFactorSection />
+                      </Box>
+                    )}
                     <PreferencesSection localeNames={localeNames} />
                   </Flex>
                 </Layouts.Content>
@@ -320,6 +327,10 @@ const ProfilePage = () => {
       </Page.Main>
     </>
   );
+};
+
+const stopSubmitPropagation = (event: React.FormEvent) => {
+  event.stopPropagation();
 };
 
 /* -------------------------------------------------------------------------------------------------
