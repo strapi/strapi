@@ -5,8 +5,10 @@ import type { Core } from '@strapi/strapi';
 import type { File, UploadPluginProviderOf } from '@strapi/upload/strapi-server';
 
 // An application writes its provider with `factories.createUploadProvider`, which checks it against
-// the provider contract and keeps the members of its own.
+// the provider contract and keeps the members of its own. The module has a `name`, as provider
+// modules do; the contract accepts it.
 const cdnProvider = factories.createUploadProvider({
+  name: 'cdn',
   init(options: { baseUrl: string }) {
     return {
       async uploadStream(file) {
@@ -47,6 +49,7 @@ expectTypeOf(provider.isPrivate()).branded.toEqualTypeOf<boolean | Promise<boole
 provider.missing();
 
 factories.createUploadProvider({
+  name: 'broken',
   // @ts-expect-error A provider implements `delete`.
   init: () => ({ async upload() {} }),
 });
