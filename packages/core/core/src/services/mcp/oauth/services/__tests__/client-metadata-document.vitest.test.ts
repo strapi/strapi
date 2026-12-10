@@ -175,6 +175,64 @@ describe('client ID metadata documents', () => {
       });
     });
 
+    test('accepts a private_key_jwt client with a jwks_uri (ChatGPT)', () => {
+      const result = parseMetadataDocument(
+        CLIENT_ID,
+        makeDocument({
+          token_endpoint_auth_method: 'private_key_jwt',
+          jwks_uri: 'https://claude.ai/oauth/jwks.json',
+        })
+      );
+
+      expect(result).toMatchObject({
+        ok: true,
+        client: {
+          tokenEndpointAuthMethod: 'private_key_jwt',
+          tokenEndpointAuthMethods: ['private_key_jwt'],
+          jwksUri: 'https://claude.ai/oauth/jwks.json',
+        },
+      });
+    });
+
+    test('allows every method in the intersection with token_endpoint_auth_methods_supported', () => {
+      const result = parseMetadataDocument(
+        CLIENT_ID,
+        makeDocument({
+          token_endpoint_auth_method: 'private_key_jwt',
+          token_endpoint_auth_methods_supported: ['none', 'private_key_jwt', 'tls_client_auth'],
+          jwks_uri: 'https://claude.ai/oauth/jwks.json',
+        })
+      );
+
+      expect(result).toMatchObject({
+        ok: true,
+        client: {
+          tokenEndpointAuthMethod: 'private_key_jwt',
+          tokenEndpointAuthMethods: ['none', 'private_key_jwt'],
+        },
+      });
+    });
+
+    test('drops private_key_jwt without a usable jwks_uri but keeps none', () => {
+      const result = parseMetadataDocument(
+        CLIENT_ID,
+        makeDocument({
+          token_endpoint_auth_method: 'private_key_jwt',
+          token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+          jwks_uri: 'http://claude.ai/oauth/jwks.json',
+        })
+      );
+
+      expect(result).toMatchObject({
+        ok: true,
+        client: {
+          tokenEndpointAuthMethod: 'none',
+          tokenEndpointAuthMethods: ['none'],
+          jwksUri: null,
+        },
+      });
+    });
+
     test('ignores grant types this server does not support (VS Code lists device_code)', () => {
       const result = parseMetadataDocument(
         CLIENT_ID,
@@ -209,6 +267,14 @@ describe('client ID metadata documents', () => {
       ['a mismatched client_id', makeDocument({ client_id: 'https://evil.example/client' })],
       ['a client secret', makeDocument({ client_secret: 'shh' })],
       ['a secret auth method', makeDocument({ token_endpoint_auth_method: 'client_secret_basic' })],
+      [
+        'private_key_jwt without a jwks_uri',
+        makeDocument({ token_endpoint_auth_method: 'private_key_jwt' }),
+      ],
+      [
+        'no supported method in token_endpoint_auth_methods_supported',
+        makeDocument({ token_endpoint_auth_methods_supported: ['tls_client_auth'] }),
+      ],
       ['no redirect URIs', makeDocument({ redirect_uris: [] })],
       // eslint-disable-next-line no-script-url
       ['a dangerous redirect URI', makeDocument({ redirect_uris: ['javascript:alert(1)'] })],

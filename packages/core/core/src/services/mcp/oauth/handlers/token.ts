@@ -131,7 +131,10 @@ export const createTokenHandler =
     ctx.set('Cache-Control', 'no-store');
     ctx.set('Pragma', 'no-cache');
 
-    const clientAuth = await authenticateClient(ctx, deps.clientStore);
+    const clientAuth = await authenticateClient(ctx, deps.clientStore, {
+      clientAssertions: deps.clientAssertions,
+      logger: deps.strapi.log,
+    });
 
     if (!clientAuth.authenticated) {
       if (clientAuth.error === 'invalid_client') {

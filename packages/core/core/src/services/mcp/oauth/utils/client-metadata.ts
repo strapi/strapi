@@ -96,7 +96,12 @@ export const parseClientMetadata = (
   {
     defaultAuthMethod = 'client_secret_basic',
     ignoreUnsupportedTypes = false,
-  }: { defaultAuthMethod?: TokenEndpointAuthMethod; ignoreUnsupportedTypes?: boolean } = {}
+    allowedAuthMethods = SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS,
+  }: {
+    defaultAuthMethod?: TokenEndpointAuthMethod;
+    ignoreUnsupportedTypes?: boolean;
+    allowedAuthMethods?: readonly TokenEndpointAuthMethod[];
+  } = {}
 ): MetadataResult => {
   const redirectUris = parseRedirectUris(body.redirect_uris);
 
@@ -110,11 +115,7 @@ export const parseClientMetadata = (
 
   const tokenEndpointAuthMethod = body.token_endpoint_auth_method ?? defaultAuthMethod;
 
-  if (
-    !SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS.includes(
-      tokenEndpointAuthMethod as TokenEndpointAuthMethod
-    )
-  ) {
+  if (!allowedAuthMethods.includes(tokenEndpointAuthMethod as TokenEndpointAuthMethod)) {
     return invalidMetadata('Unsupported token_endpoint_auth_method');
   }
 

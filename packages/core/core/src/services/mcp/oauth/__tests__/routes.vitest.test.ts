@@ -36,6 +36,8 @@ describe('createMcpOAuthRoutes', () => {
       'GET /.well-known/oauth-protected-resource/mcp',
       'GET /.well-known/oauth-authorization-server',
       'GET /.well-known/oauth-authorization-server/mcp',
+      'GET /.well-known/openid-configuration',
+      'GET /.well-known/openid-configuration/mcp',
       'GET /mcp/oauth/authorize',
       'POST /mcp/oauth/token',
       'POST /mcp/oauth/revoke',

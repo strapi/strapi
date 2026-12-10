@@ -60,7 +60,23 @@ describe('metadata handlers', () => {
       response_types_supported: ['code'],
       grant_types_supported: ['authorization_code', 'refresh_token'],
       code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
+      token_endpoint_auth_methods_supported: [
+        'none',
+        'client_secret_basic',
+        'client_secret_post',
+        'private_key_jwt',
+      ],
+      token_endpoint_auth_signing_alg_values_supported: [
+        'RS256',
+        'RS384',
+        'RS512',
+        'PS256',
+        'PS384',
+        'PS512',
+        'ES256',
+        'ES384',
+        'ES512',
+      ],
       authorization_response_iss_parameter_supported: true,
     });
   });
@@ -85,5 +101,10 @@ describe('metadata handlers', () => {
     await handler(ctx, vi.fn());
 
     expect(ctx.body).not.toHaveProperty('client_id_metadata_document_supported');
+    // private_key_jwt is only accepted from metadata document clients.
+    expect(ctx.body).toMatchObject({
+      token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
+    });
+    expect(ctx.body).not.toHaveProperty('token_endpoint_auth_signing_alg_values_supported');
   });
 });

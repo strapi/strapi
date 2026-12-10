@@ -2,7 +2,12 @@ import dns from 'node:dns';
 import https from 'node:https';
 import net from 'node:net';
 import type { LookupFunction } from 'node:net';
-import { SUPPORTED_GRANT_TYPES, SUPPORTED_RESPONSE_TYPES } from '../constants';
+import {
+  METADATA_DOCUMENT_TOKEN_ENDPOINT_AUTH_METHODS,
+  SUPPORTED_GRANT_TYPES,
+  SUPPORTED_RESPONSE_TYPES,
+  type TokenEndpointAuthMethod,
+} from '../constants';
 import { parseClientMetadata } from '../utils/client-metadata';
 import type { McpOAuthClient } from './client-store';
 
@@ -41,7 +46,8 @@ export const looksLikeClientIdMetadataDocumentUrl = (clientId: string): boolean 
 
 /**
  * URL rules of the draft (§3): https, a path component, no dot segments, no fragment, no
- * credentials. Ports other than 443 and IP literals are refused on top of that (SSRF).
+ * credentials. Ports other than 443 and IP literals are refused on top of that (SSRF). The
+ * same rules apply to a client's `jwks_uri`, which is fetched the same way.
  */
 export const isValidClientIdMetadataDocumentUrl = (clientId: string): boolean => {
   if (clientId.length > MAX_CLIENT_ID_URL_LENGTH) {
@@ -170,13 +176,19 @@ export interface FetchedMetadataDocument {
   cacheControl?: string;
 }
 
-export type FetchMetadataDocument = (url: string) => Promise<FetchedMetadataDocument>;
+export type FetchMetadataDocument = (
+  url: string,
+  options?: { maxBytes?: number }
+) => Promise<FetchedMetadataDocument>;
 
 /**
  * Fetches a metadata document: GET over https, public addresses only, no redirects, bounded
  * size and time.
  */
-export const fetchMetadataDocument: FetchMetadataDocument = (url) =>
+export const fetchMetadataDocument: FetchMetadataDocument = (
+  url,
+  { maxBytes = MAX_METADATA_DOCUMENT_BYTES } = {}
+) =>
   new Promise((resolve, reject) => {
     const request = https.get(
       url,
@@ -198,8 +210,8 @@ export const fetchMetadataDocument: FetchMetadataDocument = (url) =>
         response.on('data', (chunk: Buffer) => {
           size += chunk.length;
 
-          if (size > MAX_METADATA_DOCUMENT_BYTES) {
-            request.destroy(new Error('Client metadata document is too large'));
+          if (size > maxBytes) {
+            request.destroy(new Error('Document is too large'));
             return;
           }
 
@@ -216,7 +228,7 @@ export const fetchMetadataDocument: FetchMetadataDocument = (url) =>
       }
     );
 
-    request.on('timeout', () => request.destroy(new Error('Client metadata document timed out')));
+    request.on('timeout', () => request.destroy(new Error('Request timed out')));
     request.on('error', reject);
   });
 
@@ -249,10 +261,18 @@ export type ParsedMetadataDocument =
 
 const SECRET_FIELDS = ['client_secret', 'client_secret_expires_at'];
 
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((entry) => typeof entry === 'string');
+
 /**
  * Validates a fetched document (draft §4): JSON object, `client_id` equal to the URL it was
- * fetched from, no shared secret, public client (token_endpoint_auth_method "none"), and the
- * same metadata rules as dynamic registration.
+ * fetched from, no shared secret, and the same metadata rules as dynamic registration.
+ *
+ * Token endpoint authentication is "none" (public client) or "private_key_jwt" (signed
+ * assertion, verified against the document's `jwks_uri`). When the document also lists the
+ * non-standard plural `token_endpoint_auth_methods_supported` (ChatGPT does), the client may
+ * use any method in the intersection with ours; OpenAI's docs ask servers to accept the
+ * whole intersection and reject anything outside it.
  */
 export const parseMetadataDocument = (clientId: string, body: string): ParsedMetadataDocument => {
   let document: unknown;
@@ -279,14 +299,37 @@ export const parseMetadataDocument = (clientId: string, body: string): ParsedMet
   const parsed = parseClientMetadata(metadata, {
     defaultAuthMethod: 'none',
     ignoreUnsupportedTypes: true,
+    allowedAuthMethods: METADATA_DOCUMENT_TOKEN_ENDPOINT_AUTH_METHODS,
   });
 
   if (!parsed.ok) {
     return { ok: false, reason: parsed.description };
   }
 
-  if (parsed.metadata.tokenEndpointAuthMethod !== 'none') {
-    return { ok: false, reason: 'token_endpoint_auth_method must be "none"' };
+  const declaredMethods = isStringArray(metadata.token_endpoint_auth_methods_supported)
+    ? metadata.token_endpoint_auth_methods_supported
+    : [parsed.metadata.tokenEndpointAuthMethod];
+
+  let methods = METADATA_DOCUMENT_TOKEN_ENDPOINT_AUTH_METHODS.filter((method) =>
+    declaredMethods.includes(method)
+  ) as TokenEndpointAuthMethod[];
+
+  const jwksUri =
+    typeof metadata.jwks_uri === 'string' && isValidClientIdMetadataDocumentUrl(metadata.jwks_uri)
+      ? metadata.jwks_uri
+      : null;
+
+  if (methods.includes('private_key_jwt') && jwksUri === null) {
+    // Without a fetchable key set an assertion can never be verified.
+    methods = methods.filter((method) => method !== 'private_key_jwt');
+
+    if (parsed.metadata.tokenEndpointAuthMethod === 'private_key_jwt' && methods.length === 0) {
+      return { ok: false, reason: 'private_key_jwt requires a valid https jwks_uri' };
+    }
+  }
+
+  if (methods.length === 0) {
+    return { ok: false, reason: 'no supported token endpoint authentication method' };
   }
 
   return {
@@ -297,7 +340,11 @@ export const parseMetadataDocument = (clientId: string, body: string): ParsedMet
       clientSecretHash: null,
       name: parsed.metadata.name ?? null,
       redirectUris: parsed.metadata.redirectUris,
-      tokenEndpointAuthMethod: 'none',
+      tokenEndpointAuthMethod: methods.includes(parsed.metadata.tokenEndpointAuthMethod)
+        ? parsed.metadata.tokenEndpointAuthMethod
+        : methods[0],
+      tokenEndpointAuthMethods: methods,
+      jwksUri: methods.includes('private_key_jwt') ? jwksUri : null,
       grantTypes: [...SUPPORTED_GRANT_TYPES],
       responseTypes: [...SUPPORTED_RESPONSE_TYPES],
       scope: parsed.metadata.scope ?? null,

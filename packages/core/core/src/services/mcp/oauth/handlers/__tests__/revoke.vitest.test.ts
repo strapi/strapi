@@ -15,6 +15,7 @@ describe('createRevokeHandler', () => {
     verifySecret = vi.fn().mockReturnValue(false);
     revokeToken = vi.fn().mockResolvedValue(true);
     handler = createRevokeHandler({
+      strapi: { log: { warn: vi.fn() } },
       clientStore: { findByClientId, verifySecret },
       grantSessions: { revokeToken },
     } as unknown as McpOAuthHandlerDependencies);

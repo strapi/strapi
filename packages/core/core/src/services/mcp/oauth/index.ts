@@ -3,6 +3,7 @@ import { MCP_SESSION_ORIGIN } from './constants';
 import { McpOAuthConfiguration } from './configuration';
 import { createClientStore } from './services/client-store';
 import { createClientMetadataDocumentResolver } from './services/client-metadata-document';
+import { createClientAssertionVerifier } from './services/client-assertion';
 import { createCodeStore } from './services/code-store';
 import { createGrantSessionService } from './services/grant-session';
 import { createMcpOAuthTokenAuthenticator } from './accessTokenAuthenticator';
@@ -69,6 +70,17 @@ export const createMcpOAuthModule = (strapi: Core.Strapi, config: McpOAuthConfig
         clientStore,
         codeStore,
         grantSessions: createGrantSessionService(strapi, getJwtSecret()),
+        ...(config.isClientIdMetadataDocumentEnabled()
+          ? {
+              clientAssertions: createClientAssertionVerifier({
+                getAudiences: () => [
+                  config.issuer,
+                  config.tokenEndpoint,
+                  config.revocationEndpoint,
+                ],
+              }),
+            }
+          : {}),
       };
 
       strapi.server.routes(

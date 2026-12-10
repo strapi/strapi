@@ -13,6 +13,11 @@ export const OAUTH_PATHS = {
   revoke: '/mcp/oauth/revoke',
   protectedResourceMetadata: '/.well-known/oauth-protected-resource',
   authorizationServerMetadata: '/.well-known/oauth-authorization-server',
+  /**
+   * OpenID Connect discovery path. It serves the same RFC 8414 document: the MCP spec lists
+   * it as a fallback discovery path, and some clients only probe this one.
+   */
+  openIdConfiguration: '/.well-known/openid-configuration',
 } as const;
 
 /**
@@ -36,4 +41,29 @@ export const SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS = [
   'client_secret_post',
 ] as const;
 
-export type TokenEndpointAuthMethod = (typeof SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS)[number];
+/**
+ * Methods a client ID metadata document client may use. Shared secrets are impossible for
+ * them (the document is public), so it is a public client or one that signs a client
+ * assertion with a key published at its `jwks_uri` (RFC 7523, used by ChatGPT).
+ */
+export const METADATA_DOCUMENT_TOKEN_ENDPOINT_AUTH_METHODS = ['none', 'private_key_jwt'] as const;
+
+export type TokenEndpointAuthMethod =
+  | (typeof SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS)[number]
+  | (typeof METADATA_DOCUMENT_TOKEN_ENDPOINT_AUTH_METHODS)[number];
+
+/** RFC 7523 §2.2 client assertion type. */
+export const CLIENT_ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
+
+/** Asymmetric algorithms accepted for client assertions: never HMAC or "none". */
+export const CLIENT_ASSERTION_SIGNING_ALGS = [
+  'RS256',
+  'RS384',
+  'RS512',
+  'PS256',
+  'PS384',
+  'PS512',
+  'ES256',
+  'ES384',
+  'ES512',
+] as const;

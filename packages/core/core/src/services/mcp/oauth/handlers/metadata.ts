@@ -1,5 +1,9 @@
 import type { Core } from '@strapi/types';
-import { SUPPORTED_GRANT_TYPES, SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS } from '../constants';
+import {
+  CLIENT_ASSERTION_SIGNING_ALGS,
+  SUPPORTED_GRANT_TYPES,
+  SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS,
+} from '../constants';
 import type { McpOAuthHandlerDependencies } from './types';
 
 /**
@@ -39,7 +43,16 @@ export const createAuthorizationServerMetadataHandler =
       response_types_supported: ['code'],
       grant_types_supported: [...SUPPORTED_GRANT_TYPES],
       code_challenge_methods_supported: ['S256'],
-      token_endpoint_auth_methods_supported: [...SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS],
+      // private_key_jwt is accepted from client ID metadata document clients only.
+      ...(config.isClientIdMetadataDocumentEnabled()
+        ? {
+            token_endpoint_auth_methods_supported: [
+              ...SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS,
+              'private_key_jwt',
+            ],
+            token_endpoint_auth_signing_alg_values_supported: [...CLIENT_ASSERTION_SIGNING_ALGS],
+          }
+        : { token_endpoint_auth_methods_supported: [...SUPPORTED_TOKEN_ENDPOINT_AUTH_METHODS] }),
       // RFC 9207: the consent redirect always carries `iss`, and a server that sends it
       // must say so here, so clients know to reject a response without it.
       authorization_response_iss_parameter_supported: true,

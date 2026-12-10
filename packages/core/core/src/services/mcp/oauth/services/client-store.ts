@@ -18,6 +18,13 @@ export interface McpOAuthClient {
   name: string | null;
   redirectUris: string[];
   tokenEndpointAuthMethod: TokenEndpointAuthMethod;
+  /**
+   * Every method the client may use at the token and revocation endpoints. Only set for
+   * metadata document clients; stored clients use `tokenEndpointAuthMethod` alone.
+   */
+  tokenEndpointAuthMethods?: TokenEndpointAuthMethod[];
+  /** Key set for private_key_jwt assertions (metadata document clients only). */
+  jwksUri?: string | null;
   grantTypes: string[];
   responseTypes: string[];
   scope: string | null;

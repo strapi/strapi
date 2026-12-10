@@ -53,6 +53,20 @@ export const createMcpOAuthRoutes = (
       handler: handlers.authorizationServerMetadata,
       config: noAuth,
     },
+    // OpenID Connect discovery paths serve the same RFC 8414 document (the MCP spec's
+    // fallback discovery order probes them when the RFC 8414 path is missing).
+    {
+      method: 'GET',
+      path: OAUTH_PATHS.openIdConfiguration,
+      handler: handlers.authorizationServerMetadata,
+      config: noAuth,
+    },
+    {
+      method: 'GET',
+      path: `${OAUTH_PATHS.openIdConfiguration}${mcpPath}`,
+      handler: handlers.authorizationServerMetadata,
+      config: noAuth,
+    },
     {
       method: 'GET',
       path: OAUTH_PATHS.authorize,
