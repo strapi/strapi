@@ -38,6 +38,7 @@ import { type DocumentMeta } from '../../../../../hooks/useDocumentContext';
 import { useDocumentLayout } from '../../../../../hooks/useDocumentLayout';
 import { useLazyGetDocumentQuery } from '../../../../../services/documents';
 import { buildValidParams } from '../../../../../utils/api';
+import { openLinkInNewTab } from '../../../../../utils/newTab';
 import { isObject, setIn } from '../../../../../utils/objects';
 import { createYupSchema } from '../../../../../utils/validation';
 import { DocumentActionButton } from '../../../components/DocumentActions';
@@ -860,7 +861,12 @@ const RelationModalTrigger = ({
 
   if (relationOpenMode === 'newTab') {
     return (
-      <StyledRelationLink to={fullPageUrl} target="_blank" rel="noopener noreferrer">
+      <StyledRelationLink
+        to={fullPageUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={openLinkInNewTab}
+      >
         {children}
       </StyledRelationLink>
     );
