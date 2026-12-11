@@ -257,6 +257,7 @@ Pass the content API sanitize and validate helpers the raw values (`ctx.query`, 
 `createRoute` also throws when:
 
 - a `params`, `query` or form body schema can never parse a string, such as `z.number()`, `z.coerce.boolean()` or `z.bigint()`;
+- a `params` schema is an array, object, record, tuple, map or set schema: `@koa/router` sets every path parameter as a string;
 - a part is not a record of zod 4 schemas, such as a `z.object()` in place of `params`, or a zod 3 schema;
 - a body media type is not exact (such as `application/*`), or `strapi::body` does not parse it (such as `application/xml`). It parses JSON types, forms, multipart and `text/*`;
 - a `params` key has no `:name` parameter in the route path;
@@ -267,7 +268,7 @@ The check stops at the cycle of a recursive schema written with getters, and che
 
 `ctx.params`, `ctx.query` and `ctx.request.body` keep their raw values. Routes not created with the helper are not parsed.
 
-App code imports `z` from `@strapi/utils`, the zod that the parser and `@strapi/openapi` use. `@strapi/utils` is a dependency of `@strapi/strapi`, so npm and Yarn (which create-strapi-app sets to the `node-modules` linker) let app code import it. pnpm does not let app code import a dependency of a dependency: a pnpm app adds `@strapi/utils` to its dependencies, at the version of `@strapi/strapi`.
+App code imports `z` from `@strapi/strapi` or from `@strapi/utils`: both are the zod that the parser and `@strapi/openapi` use, and `@strapi/strapi` re-exports the one of `@strapi/utils`. With pnpm, which does not let app code import a dependency of a dependency, import it from `@strapi/strapi`, or add `@strapi/utils` to the app's dependencies at the version of `@strapi/strapi`.
 
 ## Response and errors
 

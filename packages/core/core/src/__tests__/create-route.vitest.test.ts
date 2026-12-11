@@ -768,6 +768,19 @@ describe('factories.createRoute', () => {
     ).toThrow('createRoute GET /orders/:id: request.params.id: params values are strings');
   });
 
+  test('rejects a params schema that is not a string schema, naming the route and the param', () => {
+    expect(() =>
+      createRoute({
+        method: 'GET',
+        path: '/orders/:ids',
+        handler: 'api::order.order.find',
+        request: { params: { ids: z.array(z.string()) } },
+      })
+    ).toThrow(
+      'createRoute GET /orders/:ids: request.params.ids: params values are strings, so an array schema never matches.'
+    );
+  });
+
   test('rejects a handler that is neither a function nor an action name', () => {
     expect(() =>
       createRoute({
