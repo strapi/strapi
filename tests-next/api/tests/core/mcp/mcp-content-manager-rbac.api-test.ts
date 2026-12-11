@@ -137,10 +137,10 @@ describe('MCP content-manager CRUD RBAC (api)', () => {
           properties: {
             // Advertised shape only: this suite matches the JSON Schema from `tools/list` and
             // does not exercise server validation. Non-required attributes are optional and
-            // nullable in every mode, and `.nullable()` emits `anyOf: [<inner>, { type: 'null' }]`.
+            // nullable in every mode; on a scalar `.nullable()` emits `type: [<type>, 'null']`.
             // The server-side counterpart (`addRequiredValidation`'s `.nullable()` else-branch)
             // is pinned in the entity-validator suite.
-            publishedOn: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            publishedOn: { type: ['string', 'null'] },
           },
         },
       },

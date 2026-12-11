@@ -10,6 +10,7 @@ export type AdvertisedJsonSchema = Record<string, unknown>;
 
 export type AdvertisedTool = {
   name: string;
+  description?: string;
   inputSchema: AdvertisedJsonSchema;
   outputSchema?: AdvertisedJsonSchema;
 };

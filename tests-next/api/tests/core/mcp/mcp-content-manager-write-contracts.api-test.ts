@@ -1,0 +1,607 @@
+import type { Data, UID } from '@strapi/types';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import {
+  documents,
+  queryDb,
+  scaffoldComponent,
+  scaffoldConfig,
+  scaffoldContentType,
+  stopAllServers,
+} from '@strapi/tests-shared';
+
+import { createAdminClient, setupApp, SUPER_ADMIN, type Client, type TestApp } from '../../helpers';
+import {
+  createMcpClient,
+  expectExecutionError,
+  expectInputValidationError,
+  expectToolOk,
+  type AdminPermission,
+  type AdminToken,
+  type AdvertisedTool,
+} from './utils/mcp-client';
+
+/**
+ * JSON-RPC coverage for the Content Manager MCP *write* contracts.
+ *
+ * The Zod projection itself is unit-tested in
+ * `packages/core/content-manager/server/src/mcp/__tests__/data-schema-*.test.ts`, which
+ * `safeParse`s the schemas directly. Those tests cannot show that the advertised schema and
+ * the server agree: the MCP SDK validates input *before* the handler runs, so a schema that
+ * is too strict rejects a write the server would accept, and one that is too lenient defers
+ * to a late entity-validator failure. Both only surface over a real `tools/call`.
+ *
+ * What this file pins, end to end through `POST /mcp`:
+ *  - a D&P create accepts a draft that omits a required scalar and a required single
+ *    component, and the row persists; an explicit `null` clears them;
+ *  - a non-D&P create keeps the hard gate, and an id-less component on a non-D&P update is
+ *    validated as a create, with the failing field named in the error;
+ *  - a component `{ id }` patch keeps the fields it omits, on a component and on a
+ *    dynamic-zone entry, and a dynamic-zone entry of an unknown component names the allowed
+ *    ones;
+ *  - an update that creates a locale refuses component ids (they would blank the shared
+ *    component on every locale), requires the D&P required aggregates, and copies the shared
+ *    component from the existing locale;
+ *  - the first `write_*` of a D&P single type requires its required dynamic zone and refuses
+ *    component ids;
+ *  - the advertised `tools/list` descriptions name those late checks.
+ */
+
+const DP_UID: UID.CollectionType = 'api::mcp-write-dp.mcp-write-dp';
+const NO_DP_UID: UID.CollectionType = 'api::mcp-write-nodp.mcp-write-nodp';
+const SINGLE_UID: UID.SingleType = 'api::mcp-write-single.mcp-write-single';
+
+// `slugifyUidForMcpToolName` collapses `api::x.x` to a single `x`.
+const DP_SLUG = 'mcp-write-dp';
+const NO_DP_SLUG = 'mcp-write-nodp';
+const SINGLE_SLUG = 'mcp-write-single';
+
+const LOCALES = ['en', 'fr'];
+
+const CM_ACTIONS = {
+  create: 'plugin::content-manager.explorer.create',
+  read: 'plugin::content-manager.explorer.read',
+  update: 'plugin::content-manager.explorer.update',
+};
+
+const localized = { i18n: { localized: true } };
+const shared = { i18n: { localized: false } };
+
+/** Required leaf inside a component: the id-less-create rejection hinges on it. */
+const SEO_COMPONENT = 'mcpwrite.seo';
+/** Dynamic-zone components: `hero` has a required leaf, `cta` does not. */
+const HERO_COMPONENT = 'mcpwrite.hero';
+const CTA_COMPONENT = 'mcpwrite.cta';
+
+const DP_FIELDS = ['title', 'subtitle', 'seo', 'items', 'sections'];
+const NO_DP_FIELDS = ['title', 'seo'];
+const SINGLE_FIELDS = ['headline', 'seo', 'blocks'];
+
+type SeoRow = { id: Data.ID; label: string | null; note: string | null };
+type SectionRow = { id: Data.ID; __component: string; title?: string | null; text?: string };
+
+type DpDocument = {
+  documentId: Data.DocumentID;
+  locale: string;
+  title: string | null;
+  subtitle: string | null;
+  publishedAt: string | null;
+  seo: SeoRow | null;
+  items: Array<{ id: Data.ID; text: string | null }>;
+  sections: SectionRow[];
+};
+
+/**
+ * On a localized subject the permission must also carry `locales`; without it the permission
+ * checker denies every locale and the tool returns "Forbidden access".
+ */
+const fieldPermission = (
+  action: string,
+  subject: string,
+  fields: string[],
+  locales?: string[]
+): AdminPermission => ({
+  action,
+  subject,
+  conditions: [],
+  properties: locales === undefined ? { fields } : { fields, locales },
+});
+
+describe('MCP content-manager write contracts (api)', () => {
+  let ctx: TestApp;
+  let rq: Client;
+  let mcp: ReturnType<typeof createMcpClient>;
+  let token: AdminToken;
+
+  const findDp = (documentId: Data.DocumentID, locale: string) =>
+    documents<DpDocument | null>(ctx.server, DP_UID, 'findOne', {
+      documentId,
+      locale,
+      populate: ['seo', 'items', 'sections'],
+    });
+
+  const findTool = (
+    tools: AdvertisedTool[],
+    name: string
+  ): AdvertisedTool & { description: string } => {
+    const tool = tools.find((candidate) => candidate.name === name);
+    expect(tool).toBeDefined();
+    return tool as AdvertisedTool & { description: string };
+  };
+
+  beforeAll(async () => {
+    ctx = await setupApp({
+      name: 'mcp-cm-write-contracts',
+      scaffold(app) {
+        scaffoldComponent(app, {
+          uid: SEO_COMPONENT,
+          attributes: {
+            label: { type: 'string', required: true },
+            note: { type: 'string' },
+          },
+        });
+        scaffoldComponent(app, {
+          uid: HERO_COMPONENT,
+          attributes: {
+            title: { type: 'string', required: true },
+            subtitle: { type: 'string' },
+          },
+        });
+        scaffoldComponent(app, {
+          uid: CTA_COMPONENT,
+          attributes: { text: { type: 'string' } },
+        });
+
+        // Draft & publish and localized: create resolves to a draft (required scalars and
+        // single components relaxed), `seo` is shared across locales, and `items` is a
+        // required aggregate, which drafts do not relax.
+        scaffoldContentType(app, {
+          singularName: 'mcp-write-dp',
+          pluralName: 'mcp-write-dps',
+          displayName: 'mcp-write-dp',
+          draftAndPublish: true,
+          pluginOptions: localized,
+          attributes: {
+            title: { type: 'string', required: true, pluginOptions: localized },
+            subtitle: { type: 'string', pluginOptions: localized },
+            seo: {
+              type: 'component',
+              component: SEO_COMPONENT,
+              repeatable: false,
+              required: true,
+              pluginOptions: shared,
+            },
+            items: {
+              type: 'component',
+              component: CTA_COMPONENT,
+              repeatable: true,
+              required: true,
+              pluginOptions: localized,
+            },
+            sections: {
+              type: 'dynamiczone',
+              components: [HERO_COMPONENT, CTA_COMPONENT],
+              pluginOptions: localized,
+            },
+          },
+        });
+
+        // No draft & publish: writes are published, so required fields stay hard-gated on
+        // create and an id-less component on update is validated as a creation.
+        scaffoldContentType(app, {
+          singularName: 'mcp-write-nodp',
+          pluralName: 'mcp-write-nodps',
+          displayName: 'mcp-write-nodp',
+          draftAndPublish: false,
+          attributes: {
+            title: { type: 'string', required: true },
+            seo: { type: 'component', component: SEO_COMPONENT, repeatable: false },
+          },
+        });
+
+        // A D&P localized single type with a required dynamic zone: its first `write_*`
+        // creates the document, and the entity validator requires `blocks` on that create.
+        scaffoldContentType(app, {
+          kind: 'singleType',
+          singularName: 'mcp-write-single',
+          pluralName: 'mcp-write-singles',
+          displayName: 'mcp-write-single',
+          draftAndPublish: true,
+          pluginOptions: localized,
+          attributes: {
+            headline: { type: 'string', pluginOptions: localized },
+            seo: {
+              type: 'component',
+              component: SEO_COMPONENT,
+              repeatable: false,
+              pluginOptions: localized,
+            },
+            blocks: {
+              type: 'dynamiczone',
+              components: [CTA_COMPONENT],
+              required: true,
+              pluginOptions: localized,
+            },
+          },
+        });
+
+        scaffoldConfig(app, 'features', { future: { adminTokens: true } });
+        scaffoldConfig(app, 'server', { mcp: { enabled: true } });
+        scaffoldConfig(app, 'admin', { secrets: { encryptionKey: 'test-encryption-key' } });
+      },
+      seed: {
+        adminUsers: [SUPER_ADMIN],
+        locales: [{ code: 'fr', name: 'French (fr)' }],
+      },
+    });
+
+    rq = await createAdminClient(ctx.server, SUPER_ADMIN);
+    mcp = createMcpClient(ctx.server, 'strapi-mcp-write-contracts');
+
+    // One token permitted on every field of the three models, in both locales.
+    const adminPermissions = [CM_ACTIONS.create, CM_ACTIONS.update, CM_ACTIONS.read].flatMap(
+      (action) => [
+        fieldPermission(action, DP_UID, DP_FIELDS, LOCALES),
+        fieldPermission(action, NO_DP_UID, NO_DP_FIELDS),
+        fieldPermission(action, SINGLE_UID, SINGLE_FIELDS, LOCALES),
+      ]
+    );
+    const res = await rq.post('/admin/admin-tokens', {
+      body: { name: 'mcp-write-contracts-token', adminPermissions },
+    });
+    expect(res.status).toBe(201);
+    token = res.body.data;
+    await mcp.initializeSession(token.accessKey);
+  });
+
+  afterAll(stopAllServers);
+
+  afterEach(async () => {
+    await queryDb(ctx.server, DP_UID, 'deleteMany', {});
+    await queryDb(ctx.server, NO_DP_UID, 'deleteMany', {});
+    await queryDb(ctx.server, SINGLE_UID, 'deleteMany', {});
+  });
+
+  const call = (name: string, args: Record<string, unknown>) =>
+    mcp.callTool(token.accessKey, name, args);
+
+  /** An English D&P draft with a shared `seo`, as the starting point of the locale tests. */
+  const createEnglishDraft = async () => {
+    const created = await documents<DpDocument>(ctx.server, DP_UID, 'create', {
+      locale: 'en',
+      data: {
+        title: 'English',
+        seo: { label: 'shared-label', note: 'shared-note' },
+        items: [{ text: 'first' }],
+        sections: [{ __component: HERO_COMPONENT, title: 'Hero', subtitle: 'sub' }],
+      },
+      populate: ['seo', 'items', 'sections'],
+    });
+    return created;
+  };
+
+  describe('create', () => {
+    test('D&P create accepts a draft omitting a required scalar and a required component, and persists it', async () => {
+      // Neither `title` (required scalar) nor `seo` (required single component) is supplied.
+      // The admin panel saves this draft, so MCP must too. `items` is a required aggregate,
+      // which the entity validator requires on every create, so it is sent empty.
+      expectToolOk(
+        await call(`create_${DP_SLUG}`, { data: { subtitle: 'draft in progress', items: [] } })
+      );
+
+      const rows = await queryDb<DpDocument[]>(ctx.server, DP_UID, 'findMany', {
+        populate: ['seo'],
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        subtitle: 'draft in progress',
+        title: null,
+        seo: null,
+        publishedAt: null,
+      });
+    });
+
+    test('D&P create accepts an explicit null on a draft-required scalar and component', async () => {
+      // `.optional()` alone would reject these inside the SDK, before the handler runs:
+      // omission and `null` are different writes, and only `null` clears a field.
+      expectToolOk(
+        await call(`create_${DP_SLUG}`, {
+          data: { title: null, seo: null, subtitle: 'cleared', items: [] },
+        })
+      );
+
+      const rows = await queryDb<DpDocument[]>(ctx.server, DP_UID, 'findMany', {
+        populate: ['seo'],
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ title: null, seo: null });
+    });
+
+    test('D&P create still requires a required repeatable component', async () => {
+      // Drafts do not relax required aggregates, so the advertised create schema keeps the key.
+      expectInputValidationError(
+        await call(`create_${DP_SLUG}`, { data: { subtitle: 'no items' } }),
+        'items'
+      );
+      await expect(queryDb(ctx.server, DP_UID, 'count', {})).resolves.toBe(0);
+    });
+
+    test('non-D&P create rejects an omitted required scalar at the Zod boundary', async () => {
+      // The write is published immediately, so the hard gate is kept and the agent gets the
+      // earlier, clearer error rather than a late entity-validator failure.
+      expectInputValidationError(await call(`create_${NO_DP_SLUG}`, { data: {} }), 'title');
+      await expect(queryDb(ctx.server, NO_DP_UID, 'count', {})).resolves.toBe(0);
+    });
+
+    test('a dynamic-zone entry of an unknown component names the allowed components', async () => {
+      const text = expectInputValidationError(
+        await call(`create_${DP_SLUG}`, {
+          data: { items: [], sections: [{ __component: 'mcpwrite.nope' }] },
+        })
+      );
+
+      expect(text).toContain(
+        `data.sections.0: __component: expected one of "${HERO_COMPONENT}", "${CTA_COMPONENT}"`
+      );
+    });
+  });
+
+  describe('update of an existing version', () => {
+    test('update accepts empty data on both model kinds', async () => {
+      const dpDoc = await documents<DpDocument>(ctx.server, DP_UID, 'create', {
+        data: { title: 'dp', items: [] },
+      });
+      const noDpDoc = await documents<DpDocument>(ctx.server, NO_DP_UID, 'create', {
+        data: { title: 'nodp' },
+      });
+
+      // Updates are partial on both kinds: omission preserves the current value.
+      expectToolOk(await call(`update_${DP_SLUG}`, { documentId: dpDoc.documentId, data: {} }));
+      expectToolOk(
+        await call(`update_${NO_DP_SLUG}`, { documentId: noDpDoc.documentId, data: {} })
+      );
+    });
+
+    test('non-D&P update rejects an id-less component that omits its required leaf, naming it', async () => {
+      const seeded = await documents<DpDocument>(ctx.server, NO_DP_UID, 'create', {
+        data: { title: 'seeded', seo: { label: 'original' } },
+      });
+
+      // An id-less component on update is a *create* server-side (the Document Service
+      // deletes the old row and inserts a fresh one), so it is validated as a create, and the
+      // error must name the missing field rather than say `Invalid input`.
+      const text = expectInputValidationError(
+        await call(`update_${NO_DP_SLUG}`, {
+          documentId: seeded.documentId,
+          data: { seo: { note: 'replacement without its required label' } },
+        })
+      );
+      expect(text).toContain('data.seo: component without "id"');
+      expect(text).toContain('label:');
+
+      const rows = await queryDb<Array<{ seo: SeoRow }>>(ctx.server, NO_DP_UID, 'findMany', {
+        populate: ['seo'],
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].seo.label).toBe('original');
+    });
+
+    test('a component { id } patch keeps the fields it omits', async () => {
+      const english = await createEnglishDraft();
+
+      expectToolOk(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'en',
+          data: { seo: { id: english.seo!.id, note: 'patched-note' } },
+        })
+      );
+
+      const after = await findDp(english.documentId, 'en');
+      expect(after?.seo).toMatchObject({
+        id: english.seo!.id,
+        label: 'shared-label',
+        note: 'patched-note',
+      });
+    });
+
+    test('a dynamic-zone { id } patch keeps the fields it omits', async () => {
+      const english = await createEnglishDraft();
+      const [hero] = english.sections;
+
+      expectToolOk(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'en',
+          data: { sections: [{ __component: HERO_COMPONENT, id: hero.id, subtitle: 'patched' }] },
+        })
+      );
+
+      const after = await findDp(english.documentId, 'en');
+      expect(after?.sections).toHaveLength(1);
+      expect(after?.sections[0]).toMatchObject({
+        id: hero.id,
+        __component: HERO_COMPONENT,
+        title: 'Hero',
+        subtitle: 'patched',
+      });
+    });
+  });
+
+  describe('update that creates a locale', () => {
+    test('a component id is refused, and the shared component stays intact', async () => {
+      const english = await createEnglishDraft();
+
+      // `createComponent` would drop the id and insert an empty row, which i18n then copies
+      // to every locale because `seo` is shared.
+      expectExecutionError(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { title: 'Français', items: [], seo: { id: english.seo!.id } },
+        }),
+        `update_${DP_SLUG}`,
+        'data.seo.id: a component "id" refers to a row of a locale that already exists'
+      );
+
+      await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
+      const after = await findDp(english.documentId, 'en');
+      expect(after?.seo).toMatchObject({ label: 'shared-label', note: 'shared-note' });
+    });
+
+    test('a nested component id in a dynamic-zone entry is refused too', async () => {
+      const english = await createEnglishDraft();
+
+      expectExecutionError(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: {
+            items: [],
+            sections: [{ __component: HERO_COMPONENT, id: english.sections[0].id }],
+          },
+        }),
+        `update_${DP_SLUG}`,
+        'data.sections.0.id'
+      );
+      await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
+    });
+
+    test('a D&P required repeatable component is required, as the description says', async () => {
+      const english = await createEnglishDraft();
+
+      // The update schema marks `items` optional, but the new locale is a create, and drafts
+      // do not relax required aggregates.
+      expectExecutionError(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { title: 'Français' },
+        }),
+        `update_${DP_SLUG}`,
+        'items must be defined'
+      );
+      await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
+
+      // An empty list satisfies it, and the shared `seo` is copied from the English locale.
+      expectToolOk(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { title: 'Français', items: [] },
+        })
+      );
+      const french = await findDp(english.documentId, 'fr');
+      expect(french).toMatchObject({ title: 'Français', items: [] });
+      expect(french?.seo).toMatchObject({ label: 'shared-label', note: 'shared-note' });
+    });
+  });
+
+  describe('single-type write that creates', () => {
+    test('the first write requires the required dynamic zone', async () => {
+      expectExecutionError(
+        await call(`write_${SINGLE_SLUG}`, { locale: 'en', data: { headline: 'Hello' } }),
+        `write_${SINGLE_SLUG}`,
+        'blocks must be defined'
+      );
+      await expect(queryDb(ctx.server, SINGLE_UID, 'count', {})).resolves.toBe(0);
+
+      expectToolOk(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: { headline: 'Hello', blocks: [{ __component: CTA_COMPONENT, text: 'Go' }] },
+        })
+      );
+      const rows = await queryDb<Array<{ headline: string }>>(
+        ctx.server,
+        SINGLE_UID,
+        'findMany',
+        {}
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].headline).toBe('Hello');
+    });
+
+    test('the first write and a new locale refuse component ids', async () => {
+      expectExecutionError(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: { blocks: [], seo: { id: 1 } },
+        }),
+        `write_${SINGLE_SLUG}`,
+        'data.seo.id'
+      );
+      await expect(queryDb(ctx.server, SINGLE_UID, 'count', {})).resolves.toBe(0);
+
+      expectToolOk(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: { blocks: [], seo: { label: 'English seo' } },
+        })
+      );
+      const [english] = await queryDb<Array<{ seo: SeoRow }>>(ctx.server, SINGLE_UID, 'findMany', {
+        populate: ['seo'],
+      });
+
+      expectExecutionError(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'fr',
+          data: { blocks: [], seo: { id: english.seo.id } },
+        }),
+        `write_${SINGLE_SLUG}`,
+        'data.seo.id'
+      );
+      await expect(queryDb(ctx.server, SINGLE_UID, 'count', {})).resolves.toBe(1);
+    });
+  });
+
+  describe('tools/list', () => {
+    test('a D&P create schema leaves required fields out of `required` but keeps the hint', async () => {
+      const tools = await mcp.listTools(token.accessKey);
+      const createTool = findTool(tools, `create_${DP_SLUG}`);
+
+      const data = (createTool.inputSchema?.properties as Record<string, any>)?.data;
+      expect(data).toBeDefined();
+      // `title` is required in the content type but not advertised as required on a D&P
+      // create. `items` is: drafts do not relax required aggregates.
+      expect(data.required ?? []).not.toContain('title');
+      expect(data.required ?? []).toContain('items');
+      expect(JSON.stringify(data.properties.title)).toContain('fill it in before publishing');
+    });
+
+    test('update and write descriptions name the fields required when they create', async () => {
+      const tools = await mcp.listTools(token.accessKey);
+
+      // D&P: only the required aggregates are checked on that draft create.
+      const dpUpdate = findTool(tools, `update_${DP_SLUG}`).description;
+      expect(dpUpdate).toContain('saves a draft');
+      expect(dpUpdate).toContain(': items.');
+
+      const singleWrite = findTool(tools, `write_${SINGLE_SLUG}`).description;
+      expect(singleWrite).toContain(': blocks.');
+
+      // Non-D&P: every required field, because that create is published.
+      const noDpUpdate = findTool(tools, `update_${NO_DP_SLUG}`).description;
+      expect(noDpUpdate).toContain('published immediately');
+      expect(noDpUpdate).toContain(': title.');
+    });
+
+    test('localized update and write descriptions name the new-locale fill and component ids', async () => {
+      const tools = await mcp.listTools(token.accessKey);
+
+      // The schema advertises shared fields as nullable, and that clear is a real write on an
+      // existing locale. When the call creates the locale, `fillNonLocalizedAttributes` copies
+      // shared values over an explicit `null` (it tests `isNil`); REST and the admin Content
+      // Manager lose the clear the same way, so `tools/list` is where an agent can learn it.
+      for (const name of [`update_${DP_SLUG}`, `write_${SINGLE_SLUG}`]) {
+        const { description } = findTool(tools, name);
+        expect(description).toContain('copied from an existing locale');
+        expect(description).toContain('send components without "id" when creating one');
+      }
+
+      // A non-localized model has no new-locale branch.
+      expect(findTool(tools, `update_${NO_DP_SLUG}`).description).not.toContain(
+        'copied from an existing locale'
+      );
+    });
+  });
+});
