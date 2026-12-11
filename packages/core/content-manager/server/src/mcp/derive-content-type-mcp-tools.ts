@@ -53,7 +53,7 @@ export { getComponentLeafPaths } from './permissions';
 /**
  * What the server requires when `update_*` / `write_*` creates, for `describeTool`: on a create
  * with nothing to copy from (`requiredOnCreate`), and on a localized model, on a create of a new
- * locale, which copies the shared attributes from an existing locale (`requiredOnNewLocale`).
+ * locale, which may take the shared attributes from an existing locale (`requiredOnNewLocale`).
  */
 const describeRequiredOnCreate = (strapi: Core.Strapi, model: ContentManagerModelForMcp) => {
   const { attributes } = model;

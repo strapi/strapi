@@ -426,23 +426,19 @@ const dispatchUnion = (
  * What happens to omitted fields of an id-less object differs by mode. Without draft & publish
  * the replacement is validated as a creation (`getComponentCreateOrUpdate`), so it must carry
  * the required fields. On a draft it is not, so any subset parses — but the old row is still
- * deleted and replaced, so omitted fields end up empty rather than kept.
+ * deleted and replaced, so omitted fields are not kept from it.
  *
- * Both say "empty" with one exception: when the call creates a locale, the i18n fill gives the
- * fields left out of a shared (non-localized) component the existing locale's values
- * (`fillNonLocalizedAttributes`). The union cannot tell whether its component is shared, so the
- * exception is stated as a qualifier.
+ * The text only says that omitted fields are not kept from the replaced row, which is always
+ * true. It does not say they end up empty: when the call creates a locale, i18n may fill some of
+ * them from an existing locale (`fillNonLocalizedAttributes`), and the union cannot tell where
+ * it sits, so it makes no claim either way.
  */
-const SHARED_ON_NEW_LOCALE =
-  ' (In a shared component on a call that creates a locale, omitted fields take the existing' +
-  " locale's values instead.)";
-
 const componentUnionDescription = (mode: InputSchemaMode): string => {
   const replace = targetsDraft(mode)
-    ? 'Omit "id" to replace it with a new component built only from the fields you send: ' +
-      `anything omitted is left empty, not kept.${SHARED_ON_NEW_LOCALE}`
+    ? 'Omit "id" to replace it with a new component built from the fields you send: ' +
+      'omitted fields are not kept from the component it replaces.'
     : 'Omit "id" to replace it: the replacement is created from scratch, so it must include ' +
-      `the required fields, and anything omitted is left empty.${SHARED_ON_NEW_LOCALE}`;
+      'the required fields, and omitted fields are not kept from the component it replaces.';
 
   return (
     'Include "id" to update an existing component in place — other fields are optional and ' +
@@ -1016,11 +1012,11 @@ function collectInAttribute(
  *   existing version a draft keeps update semantics, so they are listed in `nested`.
  *
  * `exclude` drops top-level attributes from `fields` only. On a localized model, pass the shared
- * (non-localized) attributes for a create of a new locale: the Document Service fills them from
- * an existing locale before validating (`repository.ts` → `copyNonLocalizedFields`), so the key
- * itself is never missing. What sits under them stays in `nested`: an agent may still send a
- * shared component or list, the fill keeps a non-empty list as sent, and its entries are then
- * validated as a creation. Those paths are conditional anyway ("inside a component you send").
+ * (non-localized) attributes for a create of a new locale: the Document Service may take them
+ * from an existing locale before validating (`repository.ts` → `copyNonLocalizedFields`), so
+ * they are not named. What sits under them stays in `nested`: an agent may still send a shared
+ * component or list, and what it sends is validated as a creation. Those paths are conditional
+ * anyway ("inside a component you send").
  *
  * `describeTool` names the result in the tool description, because the per-tool input schema
  * cannot know whether a call will update or create.

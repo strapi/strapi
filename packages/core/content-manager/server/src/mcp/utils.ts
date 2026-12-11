@@ -130,10 +130,10 @@ const requiredOnCreateSentence = (
  * create *after* this schema has accepted the payload, and a missing field fails as a tool
  * result rather than a schema error.
  *
- * A new locale is not checked like a first write: the Document Service first copies the shared
- * (non-localized) fields from an existing locale (`copyNonLocalizedFields`), so only the
- * localized ones can be missing (`requiredOnNewLocale`). A first write has nothing to copy from
- * (`requiredOnCreate`).
+ * A new locale is not checked like a first write: the Document Service may first take the
+ * shared (non-localized) fields from an existing locale (`copyNonLocalizedFields`), so the note
+ * names only the localized ones (`requiredOnNewLocale`); a shared one still missing fails the
+ * call by name. A first write has nothing to take them from (`requiredOnCreate`).
  *
  * `tools/list` is the only thing an agent sees, so the late check is stated here, with the
  * fields it applies to (`getRequiredOnCreateFields`).
@@ -184,12 +184,12 @@ const createViaUpdateNote = (params: {
     return firstWrite;
   }
 
-  // Loose on purpose: what a new locale still needs depends on the existing locale it is filled
-  // from, so this names the localized fields and the conditional nested paths, nothing more.
+  // Loose on purpose: what a new locale still needs depends on the existing locale it may be
+  // filled from, so this names the localized fields and the conditional nested paths, nothing more.
   const newLocale = hasRequired(requiredOnNewLocale)
-    ? ' A write that creates a new locale fills shared fields from an existing locale, and' +
+    ? ' A write that creates a new locale may fill shared fields from an existing locale, and' +
       ` otherwise needs: ${listRequired(requiredOnNewLocale)}.`
-    : ' A write that creates a new locale fills shared fields from an existing locale instead.';
+    : ' A write that creates a new locale may fill shared fields from an existing locale instead.';
 
   return `${firstWrite}${newLocale}`;
 };
@@ -198,33 +198,21 @@ const createViaUpdateNote = (params: {
  * Note appended to `update`/`write` on a localized model.
  *
  * When `update_*` or `write_*` creates a locale that does not exist yet, the Document Service
- * fills the document's non-localized (shared) attributes from an existing locale
- * (`document-service/repository.ts` → `copyNonLocalizedFields` →
- * `fillNonLocalizedAttributes`) before validating. The fill takes the existing value for a
- * shared field that is omitted or `null` (it tests `isNil`, so a clear sent there does not land),
- * for an empty list on a shared repeatable component or dynamic zone, and, recursively, for the
- * keys left out of a shared single component that is sent. A non-empty shared value that is
- * sent is kept, and the i18n sync then writes the result to every other locale. Since the
- * result depends on the other locale, the note stays loose: it says what is filled, and that a
- * field still missing fails the call by name.
- *
- * This is Document Service behaviour, not an MCP one — REST and the admin Content Manager
- * enter at the same seam and lose the clear identically, and the same `null` on an
- * *existing* locale is a real write on every surface. It is stated here only because the
- * advertised schema accepts `null`, so an agent would otherwise expect the clear to land.
+ * may take shared (non-localized) attributes from an existing locale before validating
+ * (`document-service/repository.ts` → `copyNonLocalizedFields` → i18n
+ * `fillNonLocalizedAttributes`, which holds the rules), and the i18n sync then writes the shared
+ * values to every other locale. The rules depend on the attribute type and on what the other
+ * locale holds, so the note states only what is always true and points the agent to `get_*`.
  *
  * The note also says that component ids only apply to an existing locale: the handlers reject
  * them on a create (`assertNoComponentIdsOnCreate`).
  */
 const LOCALIZED_NEW_LOCALE_NOTE =
-  ' When this creates a locale that does not exist yet, shared (non-localized) fields are' +
-  ' filled from an existing locale of the same document: fields left out, null values, keys' +
-  ' left out of a shared component, and empty lists on shared repeatable components or dynamic' +
-  " zones all take the existing locale's value, and a shared value you do send is written to" +
-  ' every locale. So a shared field cannot be cleared in the same call that creates the locale;' +
-  ' clearing one on a locale that already exists works normally. If a required field is still' +
-  ' missing, the call fails and names it. Component "id"s only apply to a locale that already' +
-  ' exists: send components without "id" when creating one.';
+  ' When this creates a locale that does not exist yet, shared (non-localized) fields may be' +
+  ' taken from an existing locale of the same document, and a shared value you send is written' +
+  ' to every locale; read the result back with get_* to see what was stored. If a required' +
+  ' field is still missing, the call fails and names it. Component "id"s only apply to a' +
+  ' locale that already exists: send components without "id" when creating one.';
 
 /**
  * Generates the `title` and `description` metadata for a derived MCP tool.

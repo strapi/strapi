@@ -493,7 +493,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
         draftAndPublish: true,
         localized: true,
       });
-      expect(description).toContain('filled from an existing locale of the same document');
+      expect(description).toContain('may be taken from an existing locale of the same document');
       expect(description).toContain('send components without "id" when creating one');
     }
 
@@ -504,7 +504,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       draftAndPublish: true,
       localized: false,
     });
-    expect(notLocalized).not.toContain('filled from an existing locale of the same document');
+    expect(notLocalized).not.toContain('may be taken from an existing locale of the same document');
   });
 
   describe('on a localized model', () => {
@@ -545,7 +545,9 @@ describe('update_* / write_* descriptions for a write that creates', () => {
           ' these fields on that create, although this schema marks them optional: name, items.'
       );
       expect(noDp).not.toContain('code');
-      expect(noDp).toContain('a shared value you do send is written to every locale');
+      expect(noDp).toContain(
+        'a shared value you send is written to every locale; read the result back with get_*'
+      );
       expect(noDp).toContain('If a required field is still missing, the call fails and names it.');
 
       const dp = toolFor(makeDpModel(localizedAttrs), 'collectionType', 'update_');
@@ -559,7 +561,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       expect(noDp).toContain(
         'so the first write of this single type is published immediately: the server requires' +
           ' these fields on that create, although this schema marks them optional: name, code,' +
-          ' items, shared. A write that creates a new locale fills shared fields from an' +
+          ' items, shared. A write that creates a new locale may fill shared fields from an' +
           ' existing locale, and otherwise needs: name, items.'
       );
 
@@ -567,7 +569,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
         code: { type: 'string', required: true },
       } as TestAttrs;
       expect(toolFor(makeModel(onlyShared), 'singleType', 'write_')).toContain(
-        'optional: code. A write that creates a new locale fills shared fields from an existing' +
+        'optional: code. A write that creates a new locale may fill shared fields from an existing' +
           ' locale instead.'
       );
     });
@@ -603,7 +605,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       // `rows` itself is filled from the existing locale, so it is not named for a new locale,
       // but a `rows` entry that is sent still needs its required nested lists.
       expect(write).toContain(
-        'A write that creates a new locale fills shared fields from an existing locale, and' +
+        'A write that creates a new locale may fill shared fields from an existing locale, and' +
           ' otherwise needs: inside a component you send, rows[].links, rows[].blocks'
       );
     });

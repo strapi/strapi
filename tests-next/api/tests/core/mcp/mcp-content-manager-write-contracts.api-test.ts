@@ -842,7 +842,9 @@ describe('MCP content-manager write contracts (api)', () => {
         'so a write that creates a new locale is published immediately: the server requires' +
           ' these fields on that create, although this schema marks them optional: name.'
       );
-      expect(i18nUpdate).toContain('a shared value you do send is written to every locale');
+      expect(i18nUpdate).toContain(
+        'a shared value you send is written to every locale; read the result back with get_*'
+      );
     });
 
     test('localized update and write descriptions name the new-locale fill and component ids', async () => {
@@ -854,13 +856,13 @@ describe('MCP content-manager write contracts (api)', () => {
       // Manager lose the clear the same way, so `tools/list` is where an agent can learn it.
       for (const name of [`update_${DP_SLUG}`, `write_${SINGLE_SLUG}`]) {
         const { description } = findTool(tools, name);
-        expect(description).toContain('filled from an existing locale of the same document');
+        expect(description).toContain('may be taken from an existing locale of the same document');
         expect(description).toContain('send components without "id" when creating one');
       }
 
       // A non-localized model has no new-locale branch.
       expect(findTool(tools, `update_${NO_DP_SLUG}`).description).not.toContain(
-        'filled from an existing locale of the same document'
+        'may be taken from an existing locale of the same document'
       );
     });
   });

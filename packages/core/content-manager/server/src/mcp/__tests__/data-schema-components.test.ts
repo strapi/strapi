@@ -158,14 +158,32 @@ describe('buildDataSchema | components and dynamic zones', () => {
     // D&P: `{ seo: {} }` parses, so the description must not promise required fields; it says
     // what happens to them instead.
     expect(describe(makeDpModel)).not.toContain('must include the required fields');
-    expect(describe(makeDpModel)).toContain('anything omitted is left empty, not kept');
-    // Both say that an `id` does not apply when the call creates the locale, and that "empty"
-    // does not hold for a shared component there: the i18n fill gives it the existing values.
+    expect(describe(makeDpModel)).toContain(
+      'omitted fields are not kept from the component it replaces'
+    );
+    // Both say that an `id` does not apply when the call creates the locale.
     for (const make of [makeModel, makeDpModel]) {
       expect(describe(make)).toContain('only applies to a locale that already exists');
-      expect(describe(make)).toContain(
-        "In a shared component on a call that creates a locale, omitted fields take the existing locale's values instead."
+    }
+  });
+
+  it('component, repeatable item and dynamic-zone entry descriptions make no shared-fill claim', () => {
+    // What i18n fills on a new locale depends on the attribute type and on the other locale, so
+    // the schema says nothing about it: the tool description points to `get_*` instead.
+    const attrs = {
+      seo: { type: 'component', component: 'shared.reqseo' },
+      rows: { type: 'component', component: 'shared.reqseo', repeatable: true },
+      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
+    } as TestAttrs;
+
+    for (const make of [makeModel, makeDpModel]) {
+      const json = JSON.stringify(
+        z.toJSONSchema(
+          buildDataSchema(mockStrapi, make(attrs), attrs, null, { operation: 'update' })
+        )
       );
+      expect(json).toContain('not kept from the component it replaces');
+      expect(json).not.toMatch(/existing locale|left empty/);
     }
   });
 
