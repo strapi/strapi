@@ -11,6 +11,7 @@ import {
   MCP_NOT_FOUND_LOCALE,
   MCP_NOT_FOUND_OR_PUBLISHED,
 } from './constants';
+import { assertNoComponentIdsOnCreate } from '../component-ids';
 import { isContentTypeLocalized } from '../permissions';
 import { shapeRelationsForMcp } from '../sanitizers/shape-relations';
 import { ok, sanitizeFormatShape } from '../utils';
@@ -303,6 +304,9 @@ export const createCollectionUpdateHandler =
       }
     } else if (permissionChecker.cannot.create()) {
       throw new errors.ForbiddenError();
+    } else {
+      // The update creates this locale, so no component row exists yet for an `id` to name.
+      assertNoComponentIdsOnCreate(strapi, uid, data);
     }
 
     const sanitizeInput = documentVersion

@@ -11,6 +11,19 @@ export const isContentTypeLocalized = (strapi: Core.Strapi, uid: string): boolea
   return strapi.localization.isLocalizedContentType(ct);
 };
 
+/**
+ * Names of the shared (non-localized) attributes of a localized content type, as the
+ * localization provider reports them: the ones a new locale copies from an existing one.
+ * Empty when the content type is unknown or not localized.
+ */
+export const getSharedAttributeNames = (strapi: Core.Strapi, uid: string): string[] => {
+  const ct = strapi.contentTypes?.[uid as UID.ContentType];
+  if (ct === undefined || strapi.localization.isLocalizedContentType(ct) !== true) {
+    return [];
+  }
+  return strapi.localization.getNonLocalizedAttributes(ct);
+};
+
 const localeDefaultDescription = (
   defaultLocale: string | null,
   allowedLocales: readonly string[]

@@ -67,16 +67,178 @@ export const ok = (
   structuredContent,
 });
 
+/** What the server requires on a create that the `update_*` / `write_*` schema marks optional. */
+type RequiredOnCreate = { fields: string[]; nested: string[] };
+
+const hasRequired = (required: RequiredOnCreate | undefined): required is RequiredOnCreate =>
+  required !== undefined && (required.fields.length > 0 || required.nested.length > 0);
+
+/** Lists the top-level fields, then the paths nested in components. */
+const listRequired = ({ fields, nested }: RequiredOnCreate): string => {
+  const parts: string[] = [];
+
+  if (fields.length > 0) {
+    parts.push(fields.join(', '));
+  }
+
+  if (nested.length > 0) {
+    const legend = nested.some((path) => path.includes('['))
+      ? ' ("[]" is any list entry, "[uid]" a dynamic-zone entry of that component)'
+      : '';
+    parts.push(`inside a component you send, ${nested.join(', ')}${legend}`);
+  }
+
+  return parts.join('; and ');
+};
+
+/**
+ * One sentence stating the late check of a create, for `subject` ("a write that creates a new
+ * locale", ...).
+ *
+ * - Without draft & publish the create is published, so every required field is enforced.
+ * - With draft & publish the create is a draft, which skips required scalars and single
+ *   components, but not required repeatable components and dynamic zones: the entity validator
+ *   requires their key on every create (see `applyAggregateRequired`), at the top level and
+ *   inside any component sent.
+ */
+const requiredOnCreateSentence = (
+  draftAndPublish: boolean,
+  subject: string,
+  required: RequiredOnCreate
+): string => {
+  const list = listRequired(required);
+
+  return draftAndPublish
+    ? ` ${subject.charAt(0).toUpperCase()}${subject.slice(1)} saves a draft, but the server` +
+        ' still requires these repeatable components and dynamic zones on it, although this' +
+        ` schema marks them optional: ${list}. Send an empty list if there is nothing to put in` +
+        ' them yet.'
+    : ` This content type has no draft & publish, so ${subject} is published immediately:` +
+        ` the server requires these fields on that create, although this schema marks them` +
+        ` optional: ${list}.`;
+};
+
+/**
+ * Note appended to `update`/`write` when the server requires fields on a create that this
+ * tool's input schema marks optional.
+ *
+ * Both tools can reach a *create* on the server — `update_*` creates a missing locale
+ * (`collection-handlers.ts`), and `write_*` creates its single type on first write, or a
+ * missing locale (`single-type-handlers.ts`). Their input schema is partial (REST/admin update
+ * parity) and is resolved per tool, before the request, so it cannot know whether a given call
+ * will update an existing version or create a new one. The entity validator then checks the
+ * create *after* this schema has accepted the payload, and a missing field fails as a tool
+ * result rather than a schema error.
+ *
+ * A new locale is not checked like a first write: the Document Service may first take the
+ * shared (non-localized) fields from an existing locale (`copyNonLocalizedFields`), so the note
+ * names only the localized ones (`requiredOnNewLocale`); a shared one still missing can still fail
+ * the call. A first write has nothing to take them from (`requiredOnCreate`).
+ *
+ * `tools/list` is the only thing an agent sees, so the late check is stated here, with the
+ * fields it applies to (`getRequiredOnCreateFields`).
+ */
+const createViaUpdateNote = (params: {
+  operation: string;
+  draftAndPublish: boolean;
+  localized: boolean;
+  requiredOnCreate?: RequiredOnCreate;
+  requiredOnNewLocale?: RequiredOnCreate;
+}): string => {
+  const { operation, draftAndPublish, localized, requiredOnCreate, requiredOnNewLocale } = params;
+
+  // A collection type only creates a new locale of an existing document.
+  if (operation === 'update') {
+    if (localized) {
+      return hasRequired(requiredOnNewLocale)
+        ? requiredOnCreateSentence(
+            draftAndPublish,
+            'a write that creates a new locale',
+            requiredOnNewLocale
+          )
+        : '';
+    }
+
+    // Not localized: the document already exists and always has a version, so `update_*`
+    // never creates, and a note would only invite an agent to send empty lists that delete
+    // the stored items.
+    return '';
+  }
+
+  // A single type creates on its first write, and on a localized model for a new locale too.
+  // The new-locale list is a subset of the first-write one, so it is empty when that one is.
+  if (!hasRequired(requiredOnCreate)) {
+    return '';
+  }
+
+  const firstWrite = requiredOnCreateSentence(
+    draftAndPublish,
+    'the first write of this single type',
+    requiredOnCreate
+  );
+
+  if (!localized) {
+    return firstWrite;
+  }
+
+  // Loose on purpose: what a new locale still needs depends on the existing locale it may be
+  // filled from, so this names the localized fields and the conditional nested paths, nothing more.
+  const newLocale = hasRequired(requiredOnNewLocale)
+    ? ' A write that creates a new locale may fill shared fields from an existing locale, and' +
+      ` otherwise needs: ${listRequired(requiredOnNewLocale)}.`
+    : ' A write that creates a new locale may fill shared fields from an existing locale instead.';
+
+  return `${firstWrite}${newLocale}`;
+};
+
+/**
+ * Note appended to `update`/`write` on a localized model.
+ *
+ * When `update_*` or `write_*` creates a locale that does not exist yet, the Document Service
+ * may take shared (non-localized) attributes from an existing locale before validating
+ * (`document-service/repository.ts` → `copyNonLocalizedFields` → i18n
+ * `fillNonLocalizedAttributes`, which holds the rules), and the i18n sync then writes the shared
+ * values to every other locale. The rules depend on the attribute type and on what the other
+ * locale holds, so the note states only what is always true and points the agent to `get_*`.
+ *
+ * The note also says that component ids only apply to an existing locale: the handlers reject
+ * them on a create (`assertNoComponentIdsOnCreate`).
+ */
+const LOCALIZED_NEW_LOCALE_NOTE =
+  ' When this creates a locale that does not exist yet, shared (non-localized) fields may be' +
+  ' taken from an existing locale of the same document, and a shared value you send is written' +
+  ' to every locale; read the result back with get_* to see what was stored. If the server' +
+  ' still requires a missing field, the call fails with a validation error. Component "id"s' +
+  ' only apply to a locale that already exists: send components without "id" when creating' +
+  ' one.';
+
 /**
  * Generates the `title` and `description` metadata for a derived MCP tool.
- * Appends operation-specific notes for write/publish/unpublish/discard_draft operations.
+ * Appends operation-specific notes for write/publish/unpublish/discard_draft operations,
+ * on update/write the late required check of a create (see `createViaUpdateNote`) when
+ * something is required on it, and on a localized model the new-locale note for
+ * update/write (see `LOCALIZED_NEW_LOCALE_NOTE`).
  */
 export const describeTool = (params: {
   apiID: string;
   uid: string;
   operation: string;
+  draftAndPublish?: boolean;
+  localized?: boolean;
+  /** Required when update/write creates with nothing to copy from (`getRequiredOnCreateFields`). */
+  requiredOnCreate?: RequiredOnCreate;
+  /** Required when update/write creates a new locale of a localized model: localized fields only. */
+  requiredOnNewLocale?: RequiredOnCreate;
 }): { title: string; description: string } => {
-  const { apiID, uid, operation } = params;
+  const {
+    apiID,
+    uid,
+    operation,
+    draftAndPublish,
+    localized,
+    requiredOnCreate,
+    requiredOnNewLocale,
+  } = params;
   const operationNoteByType: Partial<Record<string, string>> = {
     write:
       ' Creates or updates the single-type document. If no document exists, creates one; otherwise updates the existing draft.',
@@ -88,8 +250,22 @@ export const describeTool = (params: {
       ' Operates on an existing document by documentId; treat documentId as the stable identity.',
   };
 
+  const canCreate = operation === 'update' || operation === 'write';
+
+  const createNote = canCreate
+    ? createViaUpdateNote({
+        operation,
+        draftAndPublish: draftAndPublish === true,
+        localized: localized === true,
+        requiredOnCreate,
+        requiredOnNewLocale,
+      })
+    : '';
+
+  const newLocaleNote = canCreate && localized === true ? LOCALIZED_NEW_LOCALE_NOTE : '';
+
   return {
     title: `Content: ${apiID} — ${operation}`,
-    description: `Content-manager ${operation} for ${uid}.${operationNoteByType[operation] ?? ''}`,
+    description: `Content-manager ${operation} for ${uid}.${operationNoteByType[operation] ?? ''}${createNote}${newLocaleNote}`,
   };
 };
