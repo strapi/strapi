@@ -213,7 +213,7 @@ describe('buildDataSchema | scalars, required/min projection, permissions', () =
       sections: { type: 'dynamiczone', components: ['shared.seo'], min: 2, max: 3 },
     } as TestAttrs;
 
-    // Dynamic-zone entries are discriminated on `__component`, so a valid entry carries it.
+    // A dynamic-zone entry as the server expects it.
     const section = { __component: 'shared.seo' };
 
     // D&P create targets a draft → below-minimum (including empty) accepted.

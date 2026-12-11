@@ -7,8 +7,8 @@ import { mockStrapi, makeModel, makeDpModel, type TestAttrs } from './mcp-fixtur
 // `data` input-schema derivation — components and dynamic zones.
 //
 // The id-patch / id-less-create union that mirrors the server's
-// `updateOrCreateComponent` dispatch, the `__component`-discriminated dynamic-zone
-// union, component id validation, and recursion/cycle fallbacks. The hints and
+// `updateOrCreateComponent` dispatch, the untyped dynamic-zone entries,
+// component id validation, and recursion/cycle fallbacks. The hints and
 // JSON Schema these produce at tool level live in
 // `data-schema-tool-contracts.test.ts`; scalars in `data-schema-scalars.test.ts`;
 // relations and media in `data-schema-relations.test.ts`.
@@ -167,13 +167,12 @@ describe('buildDataSchema | components and dynamic zones', () => {
     }
   });
 
-  it('component, repeatable item and dynamic-zone entry descriptions make no shared-fill claim', () => {
+  it('component and repeatable item descriptions make no shared-fill claim', () => {
     // What i18n fills on a new locale depends on the attribute type and on the other locale, so
     // the schema says nothing about it: the tool description points to `get_*` instead.
     const attrs = {
       seo: { type: 'component', component: 'shared.reqseo' },
       rows: { type: 'component', component: 'shared.reqseo', repeatable: true },
-      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
     } as TestAttrs;
 
     for (const make of [makeModel, makeDpModel]) {
@@ -363,301 +362,19 @@ describe('buildDataSchema | components and dynamic zones', () => {
     expect(patch('abc')).toBe(false);
   });
 
-  it('dynamic zone entries are discriminated on __component', () => {
+  it('dynamic-zone entries stay untyped, as on develop; the array keeps its bounds', () => {
+    // The entity validator checks each entry (component, required fields on a create).
     const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
-    } as TestAttrs;
-    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs);
-
-    // A known component with its required leaf supplied.
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', title: 'Hi' }] }).success
-    ).toBe(true);
-
-    // `z.any()` accepted all of these; the discriminated union must not.
-    expect(schema.safeParse({ sections: [{ title: 'Hi' }] }).success).toBe(false);
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.notinzone', title: 'Hi' }] }).success
-    ).toBe(false);
-    // Fields belonging to the *other* branch are rejected on this one (strict per branch). The
-    // required `title` is supplied, so `url` is the only reason left to fail.
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', title: 'Hi', url: '/foo' }] })
-        .success
-    ).toBe(false);
-  });
-
-  it('dynamic zone entries are strict on the update id branch too', () => {
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
-    } as TestAttrs;
-    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
-      operation: 'update',
-    });
-
-    // The patch branch accepts its own fields, all optional...
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', id: 7, subtitle: 'Sub' }] })
-        .success
-    ).toBe(true);
-    // ...but not a field of another component.
-    const strict = schema.safeParse({
-      sections: [{ __component: 'shared.hero', id: 7, url: '/foo' }],
-    });
-    expect(strict.success).toBe(false);
-    expect(strict.error!.issues[0].message).toContain('url');
-  });
-
-  it('create: dynamic-zone entries and their nested components accept and drop an id', () => {
-    // A zone copied from `get_*` into `create_*` carries row ids. The entries used to be
-    // `z.any()`, and the server drops ids when it creates components, so they are accepted and
-    // stripped from the parsed output.
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.nested', 'shared.hero'] },
-      single: { type: 'component', component: 'shared.nested' },
-    } as TestAttrs;
-
-    for (const make of [makeModel, makeDpModel]) {
-      const schema = buildDataSchema(mockStrapi, make(attrs), attrs);
-      const parsed = schema.safeParse({
-        sections: [
-          { __component: 'shared.nested', id: 7, label: 'L', inner: { id: 8, title: 'T' } },
-          { __component: 'shared.hero', id: '9', title: 'Hero' },
-        ],
-      });
-      expect(parsed.success).toBe(true);
-      expect((parsed.data as { sections: unknown[] }).sections).toEqual([
-        { __component: 'shared.nested', label: 'L', inner: { title: 'T' } },
-        { __component: 'shared.hero', title: 'Hero' },
-      ]);
-
-      // The id must still look like a row id, and the entries stay strict otherwise.
-      expect(
-        schema.safeParse({ sections: [{ __component: 'shared.hero', id: 'x', title: 'Hi' }] })
-          .success
-      ).toBe(false);
-      expect(
-        schema.safeParse({
-          sections: [{ __component: 'shared.hero', id: 1, title: 'Hi', url: '/' }],
-        }).success
-      ).toBe(false);
-      // Outside a dynamic zone a create still refuses a component id, as on develop.
-      expect(schema.safeParse({ single: { id: 1, label: 'L' } }).success).toBe(false);
-
-      // The advertised input schema shows the optional id, and both sides convert.
-      const input = JSON.stringify(z.toJSONSchema(schema, { io: 'input' }));
-      expect(input).toContain('an \\"id\\" copied from get_* is dropped');
-      expect(() => z.toJSONSchema(schema, { io: 'output' })).not.toThrow();
-    }
-  });
-
-  it('an admin::user relation in a dynamic-zone entry accepts the user object get_* returns', () => {
-    // `get_*` leaves admin::user relations unshaped: the user object, with an `id` and no
-    // `documentId`. The server links an entry given by `id`, so the schema keeps only the `id`.
-    const strapi = {
-      ...mockStrapi,
-      components: {
-        ...mockStrapi.components,
-        'shared.owned': {
-          attributes: {
-            reviewer: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
-            reviewers: { type: 'relation', relation: 'oneToMany', target: 'admin::user' },
-          },
-        },
-      },
-    } as unknown as typeof mockStrapi;
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.owned'] },
-      single: { type: 'component', component: 'shared.owned' },
-    } as TestAttrs;
-    const user = {
-      id: 3,
-      firstname: 'Ada',
-      lastname: 'Lovelace',
-      username: null,
-      email: 'ada@example.com',
-      isActive: true,
-    };
-
-    for (const operation of ['create', 'update'] as const) {
-      const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
-      const parsed = schema.safeParse({
-        sections: [{ __component: 'shared.owned', reviewer: user, reviewers: [user] }],
-      });
-      expect(parsed.success).toBe(true);
-      // The other keys are stripped, so the server receives `{ id }`.
-      const [entry] = (parsed.data as { sections: Array<Record<string, unknown>> }).sections;
-      expect(entry.reviewer).toEqual({ id: 3 });
-      expect(entry.reviewers).toEqual([{ id: 3 }]);
-
-      // connect and disconnect take the user by id too, since get_* shows nothing else.
-      const delta = schema.safeParse({
-        sections: [
-          {
-            __component: 'shared.owned',
-            reviewers: { connect: [user], disconnect: [{ id: 4 }] },
-          },
-        ],
-      });
-      expect(delta.success).toBe(true);
-      const [deltaEntry] = (delta.data as { sections: Array<Record<string, unknown>> }).sections;
-      expect(deltaEntry.reviewers).toEqual({ connect: [{ id: 3 }], disconnect: [{ id: 4 }] });
-
-      // An entry still needs a usable id.
-      expect(
-        schema.safeParse({
-          sections: [{ __component: 'shared.owned', reviewer: { email: 'ada@example.com' } }],
-        }).success
-      ).toBe(false);
-      // Outside a dynamic zone the relation keeps its documentId shapes, as on develop.
-      expect(schema.safeParse({ single: { reviewer: user } }).success).toBe(false);
-    }
-  });
-
-  it('a to-many relation in a dynamic-zone entry also accepts the array get_* returns', () => {
-    // `get_*` returns a to-many relation as `[{ documentId }]`, and the server stores that array
-    // as `{ set }`. The entries used to be `z.any()`, so a zone must still round-trip.
-    const components = {
-      'shared.related': {
-        attributes: {
-          label: { type: 'string' },
-          tags: { type: 'relation', relation: 'oneToMany', target: 'api::tag.tag' },
-          inner: { type: 'component', component: 'shared.relatedinner' },
-        },
-      },
-      'shared.relatedinner': {
-        attributes: {
-          tags: { type: 'relation', relation: 'oneToMany', target: 'api::tag.tag' },
-        },
-      },
-    };
-    const strapi = {
-      ...mockStrapi,
-      components: { ...mockStrapi.components, ...components },
-    } as unknown as typeof mockStrapi;
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.related'] },
-      single: { type: 'component', component: 'shared.related' },
+      sections: { type: 'dynamiczone', components: ['shared.hero'], max: 1 },
+      empty: { type: 'dynamiczone', components: [] },
     } as TestAttrs;
 
     for (const operation of ['create', 'update'] as const) {
-      const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
-      const entry = {
-        __component: 'shared.related',
-        tags: [{ documentId: 'a' }, 'b'],
-        inner: { tags: [{ documentId: 'c', locale: 'en' }] },
-      };
-
-      expect(schema.safeParse({ sections: [entry] }).success).toBe(true);
-      // The object forms still work there.
-      expect(
-        schema.safeParse({
-          sections: [{ __component: 'shared.related', tags: { connect: ['a'] } }],
-        }).success
-      ).toBe(true);
-      // Array entries are still checked.
-      expect(
-        schema.safeParse({ sections: [{ __component: 'shared.related', tags: [{ id: 1 }] }] })
-          .success
-      ).toBe(false);
-      // Outside a dynamic zone the relation stays a single object, as on develop.
-      expect(schema.safeParse({ single: { tags: [{ documentId: 'a' }] } }).success).toBe(false);
+      const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, { operation });
+      expect(schema.safeParse({ sections: [{ anything: 'goes' }] }).success).toBe(true);
+      expect(schema.safeParse({ empty: [{ __component: 'x', id: 1 }] }).success).toBe(true);
+      expect(schema.safeParse({ sections: [{}, {}] }).success).toBe(false);
     }
-  });
-
-  it('a failed dynamic-zone entry names the allowed components or the failing field', () => {
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
-    } as TestAttrs;
-    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
-      operation: 'update',
-    });
-
-    const unknown = schema.safeParse({ sections: [{ __component: 'shared.nope' }] });
-    expect(unknown.success).toBe(false);
-    expect(unknown.error!.issues[0].path).toEqual(['sections', 0]);
-    expect(unknown.error!.issues[0].message).toBe(
-      '__component: expected one of "shared.hero", "shared.seo"'
-    );
-
-    // A known component reports its own field error, not a bare `Invalid input`.
-    const missing = schema.safeParse({ sections: [{ __component: 'shared.hero', subtitle: 'x' }] });
-    expect(missing.success).toBe(false);
-    const message = missing.error!.issues[0].message;
-    expect(message).toContain('shared.hero');
-    expect(message).toContain('title:');
-  });
-
-  it('non-D&P create: dynamic-zone entry cannot omit its required leaf', () => {
-    // The published-create hazard: an entry missing `title` used to pass as `z.any()`, then
-    // persist a live component with `title = null`.
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.hero'] },
-    } as TestAttrs;
-    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs);
-
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', subtitle: 'new' }] }).success
-    ).toBe(false);
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', title: 'Hi', subtitle: 'new' }] })
-        .success
-    ).toBe(true);
-  });
-
-  it('update: id-less dynamic-zone entry is validated as a create, id-bearing one as a patch', () => {
-    // Same dispatch as ordinary components: `id` patches the row, no `id` creates a
-    // replacement and deletes the old one — so only the id-less branch enforces required.
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.hero'] },
-    } as TestAttrs;
-    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
-      operation: 'update',
-    });
-
-    // Patch: `title` may be omitted, the existing row keeps it.
-    expect(schema.safeParse({ sections: [{ __component: 'shared.hero', id: 7 }] }).success).toBe(
-      true
-    );
-    // Replacement: the new row is created from these fields alone, so `title` is required.
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', subtitle: 'new' }] }).success
-    ).toBe(false);
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', title: 'Hi' }] }).success
-    ).toBe(true);
-    // A single array can mix both branches.
-    expect(
-      schema.safeParse({
-        sections: [
-          { __component: 'shared.hero', id: 7 },
-          { __component: 'shared.hero', title: 'Hi' },
-        ],
-      }).success
-    ).toBe(true);
-  });
-
-  it('D&P update: id-less dynamic-zone replacement stays lenient (draft target)', () => {
-    const attrs = {
-      sections: { type: 'dynamiczone', components: ['shared.hero'] },
-    } as TestAttrs;
-    const schema = buildDataSchema(mockStrapi, makeDpModel(attrs), attrs, null, {
-      operation: 'update',
-    });
-    // Drafts skip required validation, so the create branch relaxes here too — but the
-    // discriminator is still mandatory.
-    expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', subtitle: 'new' }] }).success
-    ).toBe(true);
-    expect(schema.safeParse({ sections: [{ subtitle: 'new' }] }).success).toBe(false);
-  });
-
-  it('dynamic zone with no declared components stays permissive', () => {
-    // Nothing to discriminate on — fall back rather than rejecting every entry.
-    const attrs = { sections: { type: 'dynamiczone', components: [] } } as TestAttrs;
-    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs);
-    expect(schema.safeParse({ sections: [] }).success).toBe(true);
-    expect(schema.safeParse({ sections: [{ anything: 'goes' }] }).success).toBe(true);
   });
 
   it('circular component reference falls back to z.record() — no infinite loop', () => {
