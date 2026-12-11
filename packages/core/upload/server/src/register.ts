@@ -7,7 +7,7 @@ import type { Core, Providers } from '@strapi/types';
 import registerUploadMiddleware from './middlewares/upload';
 import { unsignRichtextAndBlocksUrls } from './migrations/unsign-richtext-and-blocks-urls';
 import spec from '../../documentation/content-api.json';
-import type { Config, File, InputFile } from './types';
+import type { Config, File, UploadableFile } from './types';
 import { aiMetadataJob } from './models/ai-metadata-job';
 import { registerUploadMcpTools } from './mcp';
 import { warnOnSizeLimitMismatch } from './size-limit-warning';
@@ -180,10 +180,10 @@ const baseProvider = {
   extend(obj: unknown) {
     Object.assign(this, obj);
   },
-  checkFileSize(file: InputFile, { sizeLimit }: { sizeLimit: number }) {
+  checkFileSize(file: UploadableFile, { sizeLimit }: { sizeLimit: number }) {
     if (sizeLimit && kbytesToBytes(file.size) > sizeLimit) {
       throw new PayloadTooLargeError(
-        `${file.originalFilename} exceeds size limit of ${bytesToHumanReadable(sizeLimit)}.`,
+        `${file.name} exceeds size limit of ${bytesToHumanReadable(sizeLimit)}.`,
         { code: 'SizeLimitExceeded', limit: sizeLimit } satisfies UploadTooLargeDetails
       );
     }
