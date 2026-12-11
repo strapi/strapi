@@ -177,6 +177,29 @@ describe('createSafeCapabilityRegistration', () => {
       expect(() => result.remove()).not.toThrow();
       expect(result.enabled).toBe(false);
     });
+
+    test('reports the error through reportRegistrationError instead of logging it', () => {
+      const strapi = createMockStrapi();
+      const reportRegistrationError = vi.fn();
+      const sdkError = new Error('SDK rejected registration');
+
+      const result = createSafeCapabilityRegistration({
+        strapi,
+        capabilityType: 'Tool',
+        name: 'rejected-tool',
+        createHandler: vi.fn().mockReturnValue(vi.fn()),
+        createFallbackHandler: vi.fn(),
+        createErrorResult: vi.fn(),
+        registerWithSdk() {
+          throw sdkError;
+        },
+        reportRegistrationError,
+      });
+
+      expect(result).toBe(FAILED_REGISTERED_CAPABILITY);
+      expect(reportRegistrationError).toHaveBeenCalledWith('SDK rejected registration', sdkError);
+      expect(strapi.log.error).not.toHaveBeenCalled();
+    });
   });
 
   describe('integration: all three levels protect independently', () => {
