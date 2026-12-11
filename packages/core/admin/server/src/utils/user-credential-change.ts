@@ -123,6 +123,40 @@ export const checkUserCredentialChange = async (
 };
 
 /**
+ * Who may issue a new invitation link for a user who has not registered
+ * (`POST /users/:id/registration-token`). Whoever holds the link can register as that user, so it
+ * is a credential change on the target, under the same rules as `PUT /users/:id`, minus the
+ * acting admin's current password, which an email or password change asks for in its body:
+ *
+ * - An admin API token cannot issue one.
+ * - Only a super admin may issue one for a super admin.
+ * - With two-factor authentication on, an acting admin who has a second factor or no local
+ *   password spends a step-up for `users.credentials` naming the target. With it off, nothing
+ *   more is asked.
+ *
+ * `target` is the stored user, with its roles. Resolves to a function that answers the request
+ * with the refusal, or null when the link may be issued. A missing or unusable step-up throws.
+ */
+export const checkInvitationLinkRegeneration = async (
+  ctx: Context,
+  target: AdminUser
+): Promise<(() => unknown) | null> => {
+  if (getCallingAdminToken(ctx) !== null) {
+    return () => ctx.forbidden('An API token cannot issue an invitation link');
+  }
+
+  const actor = ctx.state.user as AdminUser;
+
+  if (hasSuperAdminRole(target) && !hasSuperAdminRole(actor)) {
+    return () => ctx.forbidden('Only a super admin can issue an invitation link for a super admin');
+  }
+
+  await consumeStepUpIfRequired(ctx, actor, target);
+
+  return null;
+};
+
+/**
  * Spends the actor's step-up for `users.credentials` naming the target, when two-factor
  * authentication is on and the actor has a second factor or no local password. With the feature
  * off nothing changes: no step-up can be obtained then.

@@ -253,4 +253,50 @@ describe('Admin credential changes with two-factor authentication on', { timeout
     expect(res.statusCode).toBe(200);
     expect(res.body.data.email).toBe(email);
   });
+
+  describe('POST /admin/users/:id/registration-token by an enrolled admin', () => {
+    /** An invited user who has not registered, created through the panel's route. */
+    const invite = async () => {
+      const roles = await http().get('/admin/roles', { headers: superHeaders });
+      const editor = roles.body.data.find(
+        (role: { code: string }) => role.code === 'strapi-editor'
+      );
+      const res = await http().post('/admin/users', {
+        headers: superHeaders,
+        body: {
+          firstname: 'Invited',
+          lastname: 'User',
+          email: `invited-${randomUUID()}@strapi.io`,
+          roles: [editor.id],
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      return res.body.data as { id: number; registrationToken: string };
+    };
+
+    const regenerate = (id: number, headers = superHeaders) =>
+      http().post(`/admin/users/${id}/registration-token`, { headers });
+
+    test('is refused without a step-up, and the current link keeps working', async () => {
+      const invited = await invite();
+
+      const res = await regenerate(invited.id);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error.details).toEqual({ code: 'MFA_REAUTH_REQUIRED' });
+      const info = await http().get(
+        `/admin/registration-info?registrationToken=${invited.registrationToken}`
+      );
+      expect(info.statusCode).toBe(200);
+    });
+
+    test('issues a new link with a step-up naming that user', async () => {
+      const invited = await invite();
+
+      const res = await regenerate(invited.id, await credentialsStepUp(invited.id));
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data.registrationToken).toEqual(expect.any(String));
+    });
+  });
 });

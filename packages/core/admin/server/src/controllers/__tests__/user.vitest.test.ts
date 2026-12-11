@@ -132,21 +132,88 @@ describe('User Controller', () => {
   });
 
   describe('Regenerate a registration token', () => {
-    test('returns the new plaintext token and its expiry', async () => {
-      const expiresAt = new Date('2026-12-18T10:00:00.000Z');
+    const superAdminRole = { id: 1, code: 'strapi-super-admin' };
+    const editorRole = { id: 2, code: 'strapi-editor' };
+    const expiresAt = new Date('2026-12-18T10:00:00.000Z');
+    const pendingUser = {
+      id: 4,
+      email: 'invited@email.com',
+      isActive: false,
+      password: null,
+      registrationToken: 'stored-hash',
+      roles: [editorRole],
+    };
+    const superAdminActor = { id: 1, password: 'hash', roles: [superAdminRole] };
+
+    const setup = ({
+      target = pendingUser as object | null,
+      actor = superAdminActor as object,
+      can = ((): boolean => true) as (action: string, subject?: unknown) => boolean,
+      adminToken = false,
+      mfaEnabled = false,
+      enrolled = false,
+      stepUp = true,
+      id = '4',
+    } = {}) => {
       const regenerateRegistrationToken = vi.fn(async () => ({
         registrationToken: 'fresh-token',
         registrationTokenExpiresAt: expiresAt,
       }));
-      const ctx = createContext({ params: { id: '4' } }) as any;
+      const consumeStepUp = vi.fn(() =>
+        stepUp
+          ? Promise.resolve()
+          : Promise.reject(
+              new errors.ValidationError('This action needs a step-up re-authentication', {
+                code: 'MFA_REAUTH_REQUIRED',
+              })
+            )
+      );
+      const forbidden = vi.fn();
+      const notFound = vi.fn();
+      const abilityCan = vi.fn(can);
+      const ctx = createContext(
+        { params: { id } },
+        {
+          forbidden,
+          notFound,
+          state: {
+            user: actor,
+            userAbility: { can: abilityCan },
+            ...(adminToken ? { auth: { strategy: { name: 'admin-token' }, credentials: {} } } : {}),
+          },
+        }
+      ) as any;
 
       global.strapi = {
-        admin: { services: { user: { regenerateRegistrationToken } } },
+        admin: {
+          services: {
+            user: {
+              findOne: vi.fn(async () => target),
+              regenerateRegistrationToken,
+            },
+            mfa: {
+              isEnabled: () => mfaEnabled,
+              isEnrolled: vi.fn(async () => enrolled),
+              consumeStepUp,
+            },
+          },
+        },
       } as any;
+
+      return { ctx, regenerateRegistrationToken, consumeStepUp, forbidden, notFound, abilityCan };
+    };
+
+    test('returns the new plaintext token and its expiry', async () => {
+      const { ctx, regenerateRegistrationToken, abilityCan } = setup();
 
       await userController.regenerateRegistrationToken(ctx);
 
       expect(regenerateRegistrationToken).toHaveBeenCalledWith(4);
+      // Checked against this user, not only as an action
+      expect(abilityCan).toHaveBeenCalledWith(
+        'admin::users.update',
+        expect.objectContaining({ id: 4, email: 'invited@email.com' })
+      );
       expect(ctx.body).toEqual({
         data: {
           registrationToken: 'fresh-token',
@@ -155,19 +222,100 @@ describe('User Controller', () => {
       });
     });
 
-    test('answers not found for an id that is not one', async () => {
-      const notFound = vi.fn();
-      const regenerateRegistrationToken = vi.fn();
-      const ctx = createContext({ params: { id: 'abc' } }, { notFound }) as any;
+    test('answers not found for an id that is not one, or an unknown user', async () => {
+      const malformed = setup({ id: 'abc' });
+      await userController.regenerateRegistrationToken(malformed.ctx);
+      expect(malformed.notFound).toHaveBeenCalledWith('User does not exist');
+      expect(malformed.regenerateRegistrationToken).not.toHaveBeenCalled();
 
-      global.strapi = {
-        admin: { services: { user: { regenerateRegistrationToken } } },
-      } as any;
+      const unknown = setup({ target: null });
+      await userController.regenerateRegistrationToken(unknown.ctx);
+      expect(unknown.notFound).toHaveBeenCalledWith('User does not exist');
+      expect(unknown.regenerateRegistrationToken).not.toHaveBeenCalled();
+    });
+
+    test('refuses a request made with an admin API token', async () => {
+      const { ctx, forbidden, regenerateRegistrationToken } = setup({ adminToken: true });
 
       await userController.regenerateRegistrationToken(ctx);
 
-      expect(notFound).toHaveBeenCalledWith('User does not exist');
+      expect(forbidden).toHaveBeenCalledWith('An API token cannot issue an invitation link');
       expect(regenerateRegistrationToken).not.toHaveBeenCalled();
+    });
+
+    test('refuses a non super admin acting on a super admin', async () => {
+      const { ctx, forbidden, regenerateRegistrationToken } = setup({
+        target: { ...pendingUser, roles: [superAdminRole] },
+        actor: { id: 2, password: 'hash', roles: [editorRole] },
+      });
+
+      await userController.regenerateRegistrationToken(ctx);
+
+      expect(forbidden).toHaveBeenCalledWith(
+        'Only a super admin can issue an invitation link for a super admin'
+      );
+      expect(regenerateRegistrationToken).not.toHaveBeenCalled();
+    });
+
+    test('refuses an admin whose update permission does not cover this user', async () => {
+      const { ctx, forbidden, regenerateRegistrationToken } = setup({
+        can: (_action, subject) => subject === undefined,
+      });
+
+      await userController.regenerateRegistrationToken(ctx);
+
+      expect(forbidden).toHaveBeenCalled();
+      expect(regenerateRegistrationToken).not.toHaveBeenCalled();
+    });
+
+    test('refuses a user who has registered before spending a step-up', async () => {
+      const { ctx, consumeStepUp, regenerateRegistrationToken } = setup({
+        target: { ...pendingUser, isActive: true, password: 'hash', registrationToken: null },
+        mfaEnabled: true,
+        enrolled: true,
+      });
+
+      await expect(userController.regenerateRegistrationToken(ctx)).rejects.toThrow(
+        'This user has already registered'
+      );
+      expect(consumeStepUp).not.toHaveBeenCalled();
+      expect(regenerateRegistrationToken).not.toHaveBeenCalled();
+    });
+
+    test('with two-factor authentication on, an enrolled admin spends a step-up naming the user', async () => {
+      const { ctx, consumeStepUp, regenerateRegistrationToken } = setup({
+        mfaEnabled: true,
+        enrolled: true,
+      });
+
+      await userController.regenerateRegistrationToken(ctx);
+
+      expect(consumeStepUp).toHaveBeenCalledWith(ctx, 'users.credentials', { subjectId: 4 });
+      expect(regenerateRegistrationToken).toHaveBeenCalledWith(4);
+    });
+
+    test('with two-factor authentication on, a missing step-up refuses the request', async () => {
+      const { ctx, regenerateRegistrationToken } = setup({
+        mfaEnabled: true,
+        actor: { id: 1, password: null, roles: [superAdminRole] },
+        stepUp: false,
+      });
+
+      await expect(userController.regenerateRegistrationToken(ctx)).rejects.toThrow(
+        'This action needs a step-up re-authentication'
+      );
+      expect(regenerateRegistrationToken).not.toHaveBeenCalled();
+    });
+
+    test('with two-factor authentication off, no step-up is asked', async () => {
+      const { ctx, consumeStepUp, regenerateRegistrationToken } = setup({
+        actor: { id: 1, password: null, roles: [superAdminRole] },
+      });
+
+      await userController.regenerateRegistrationToken(ctx);
+
+      expect(consumeStepUp).not.toHaveBeenCalled();
+      expect(regenerateRegistrationToken).toHaveBeenCalledWith(4);
     });
 
     test('the route requires an authenticated admin who may update users', () => {

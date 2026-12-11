@@ -1,6 +1,7 @@
 import type { Context } from 'koa';
 
 import { get, has, pick } from 'lodash';
+import { subject as asSubject } from '@casl/ability';
 import { errors } from '@strapi/utils';
 import {
   validateUserCreationInput,
@@ -12,6 +13,7 @@ import { getService } from '../utils';
 import { normalizeEmail } from '../utils/normalize-email';
 import {
   afterUserCredentialChange,
+  checkInvitationLinkRegeneration,
   checkUserCredentialChange,
 } from '../utils/user-credential-change';
 import {
@@ -190,6 +192,29 @@ export default {
 
     if (id === null) {
       return ctx.notFound('User does not exist');
+    }
+
+    const target = (await getService('user').findOne(id)) as AdminUser | null;
+
+    if (target === null) {
+      return ctx.notFound('User does not exist');
+    }
+
+    // The route checks the action; this checks it against this user, so a condition on the
+    // permission applies as well
+    if (!ctx.state.userAbility?.can('admin::users.update', asSubject('admin::user', target))) {
+      return ctx.forbidden();
+    }
+
+    // Before the step-up, so a request that will be refused anyway spends no token
+    if (!isRegistrationPending(target)) {
+      throw new ApplicationError('This user has already registered');
+    }
+
+    const refuse = await checkInvitationLinkRegeneration(ctx, target);
+
+    if (refuse !== null) {
+      return refuse();
     }
 
     const { registrationToken, registrationTokenExpiresAt } =
