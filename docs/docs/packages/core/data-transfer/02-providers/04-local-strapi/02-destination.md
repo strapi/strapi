@@ -3,24 +3,22 @@ title: Destination
 description: 'Guide to using local Strapi instance as a data destination.'
 tags:
   - providers
-status: needs-review
-review_notes:
-  - Mentions the Entity Service; the providers use `strapi.db.query`.
 ---
 
 # Local Strapi Destination Provider
 
-This provider will insert data into an initialized `strapi` instance using its Entity Service and Query Engine.
+This provider inserts data into an initialized `strapi` instance through its Query Engine (`strapi.db.query`).
 
 ## Provider Options
 
-The accepted options are defined in `ILocalFileSourceProviderOptions`.
+The accepted options are defined in `ILocalStrapiDestinationProviderOptions` (`providers/local-destination/index.ts`).
 
 ```typescript
-  getStrapi(): Strapi.Strapi | Promise<Strapi.Strapi>; // return an initialized instance of Strapi
+  getStrapi(): Core.Strapi | Promise<Core.Strapi>; // return an initialized instance of Strapi
   autoDestroy?: boolean; // shut down the instance returned by getStrapi() at the end of the transfer
   restore?: restore.IRestoreOptions; // the options to use when strategy is 'restore'
   strategy: 'restore'; // conflict management strategy; only the restore strategy is available at this time
+  onTransferPhase?: (message: string) => void; // progress messages while the restore prepares
 ```
 
 `strategy` defines the conflict management strategy used. Currently, only `"restore"` is available as an option.
@@ -31,7 +29,7 @@ A conflict management strategy of "restore" deletes all existing Strapi data bef
 
 The following restore options are available:
 
-```typecript
+```typescript
 export interface IRestoreOptions {
   assets?: boolean; // delete media library files before transfer
   configuration?: {
@@ -41,7 +39,7 @@ export interface IRestoreOptions {
   entities?: {
     include?: string[]; // only delete these stage entities before transfer
     exclude?: string[]; // exclude these stage entities from deletion
-    filters?: ((contentType: ContentTypeSchema) => boolean)[]; // custom filters to exclude a content type from deletion
+    filters?: ((contentType: Struct.ContentTypeSchema) => boolean)[]; // custom filters to exclude a content type from deletion
     params?: { [uid: string]: unknown }; // params object passed to deleteMany before transfer for custom deletions
   };
 }
