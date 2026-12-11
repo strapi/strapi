@@ -151,6 +151,8 @@ describe('MCP admin token authentication (api)', () => {
       });
 
       expectJsonRpcError(res, 'AUTHENTICATION_REQUIRED');
+      // OAuth is disabled here, so no resource metadata is advertised.
+      expect(res.headers.get('www-authenticate')).toBeNull();
     });
 
     test.each(['GET', 'DELETE'] as const)(
