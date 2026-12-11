@@ -1,18 +1,16 @@
 import { curry } from 'lodash';
 
 import type { UID } from '@strapi/types';
-import { contentTypes, relations } from '@strapi/utils';
+import { relations } from '@strapi/utils';
 import { IdMap } from '../../id-map';
 import { getRelationTargetLocale } from '../utils/i18n';
-import { getRelationTargetStatus } from '../utils/dp';
-import { mapRelation, traverseEntityRelations } from '../utils/map-relation';
+import { getEntryIdTargetStatus, getRelationTargetStatus } from '../utils/dp';
+import { isNumeric, mapRelation, traverseEntityRelations } from '../utils/map-relation';
 import { normalizeXToOneRelationValue } from '../utils/xto-one';
-import { LongHandDocument } from '../utils/types';
-import { getInverseMorphTargetUid } from '../utils/inverse-morph-target';
+import { LongHandDocument, LongHandEntity } from '../utils/types';
+import { getRelationTargetUid } from '../utils/target-uid';
 
 const { isPolymorphic } = relations;
-const { isMorphToRelationalAttribute } = contentTypes;
-const MEDIA_UID = 'plugin::upload.file' as UID.ContentType;
 
 interface Options {
   uid: UID.Schema;
@@ -49,6 +47,25 @@ const addRelationDocId = curry(
 );
 
 /**
+ * Load a relation entry id into the idMap.
+ */
+const addRelationEntryId = curry(
+  (idMap: IdMap, source: Options, targetUid: UID.Schema, id: LongHandEntity['id']) => {
+    const status = getEntryIdTargetStatus({
+      targetUid,
+      sourceUid: source.uid,
+      sourceStatus: source.status,
+    });
+
+    if (status === null || !isNumeric(id)) {
+      return;
+    }
+
+    idMap.addEntry({ uid: targetUid, id, status });
+  }
+);
+
+/**
  * Iterate over all relations and media of a data object and extract their document ids.
  * Those will later be transformed to entity ids.
  */
@@ -60,32 +77,27 @@ const extractDataIds = (idMap: IdMap, data: Record<string, any>, source: Options
       }
       const isPolymorphicRelation = isPolymorphic(attribute);
       const addDocId = addRelationDocId(idMap, source);
+      const addEntryId = addRelationEntryId(idMap, source);
 
       // Skip looking up entries we're about to discard.
       const normalizedValue = normalizeXToOneRelationValue(attribute, value as any);
 
       return await mapRelation((relation) => {
-        if (!relation || !relation.documentId) {
+        const isGivenById = !!relation && !relation.documentId && relation.id != null;
+
+        if (!relation || (!relation.documentId && !isGivenById)) {
           return relation;
         }
 
         // Regular relations will always target the same target
         // if its a polymorphic relation we need to get it from the data itself
-        let targetUid: UID.Schema;
-        if (attribute.type === 'media') {
-          targetUid = MEDIA_UID;
-        } else if (isMorphToRelationalAttribute(attribute)) {
-          // morphToOne / morphToMany entries name their target with __type
-          targetUid = relation.__type;
-        } else if (isPolymorphicRelation) {
-          // The inverse morphOne / morphMany have a single target
-          targetUid = getInverseMorphTargetUid(attribute.target, relation);
-        } else {
-          // Regular relations have a single target
-          targetUid = attribute.target;
-        }
+        const targetUid = getRelationTargetUid(attribute, relation);
 
-        addDocId(targetUid, relation);
+        if (isGivenById) {
+          addEntryId(targetUid, relation.id);
+        } else {
+          addDocId(targetUid, relation);
+        }
 
         // Handle positional arguments
         const position = relation.position;
@@ -96,12 +108,16 @@ const extractDataIds = (idMap: IdMap, data: Record<string, any>, source: Options
           positionTargetUid = position.__type;
         }
 
-        if (position?.before) {
-          addDocId(positionTargetUid, { ...relation, ...position, documentId: position.before });
-        }
+        for (const adjacent of [position?.before, position?.after]) {
+          if (!adjacent) {
+            continue;
+          }
 
-        if (position?.after) {
-          addDocId(positionTargetUid, { ...relation, ...position, documentId: position.after });
+          if (isGivenById) {
+            addEntryId(positionTargetUid, adjacent);
+          } else {
+            addDocId(positionTargetUid, { ...relation, ...position, documentId: adjacent });
+          }
         }
 
         return relation;

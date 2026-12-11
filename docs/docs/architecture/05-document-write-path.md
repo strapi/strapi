@@ -23,6 +23,8 @@ A document is one logical entry. In the database, one document can have many row
 
 A localized content type with D&P can have one draft row and one published row per locale. When the data of a new row already has a `documentId` (for example a new locale or a publish), the entries service looks for an existing row with the same `documentId`, the same locale (if localized) and the same state (draft or published, if D&P). It throws an `ApplicationError` if it finds one.
 
+A relation can name its target by row `id` instead of `documentId`. When the entry written and the target both have D&P, the `id` resolves to the document and locale of that row, and the write links the row of that document with the status of the entry written, as a `documentId` does. A draft given the `id` of a published row links the draft row. A `disconnect` by `id` removes both the mapped row and the given row, so it also removes a link to the given row stored before. When that row does not exist, the write throws a `ValidationError`, as for a `documentId` (publish and discard draft skip the target instead). In every other case, the given row is linked. An `id` that matches no row is kept, and the entity validator rejects it.
+
 :::note
 Use `documentId` for stable references. Do not store a row `id` of a D&P content type, because publish replaces the published row.
 :::

@@ -36,13 +36,31 @@ interface KeyFields {
   status?: 'draft' | 'published';
 }
 
+interface EntryKeyFields {
+  uid: UID.Schema;
+  id: Data.ID;
+}
+
+interface EntryToLoad extends EntryKeyFields {
+  status: 'draft' | 'published';
+}
+
+interface EntryDocument {
+  documentId: Data.DocumentID;
+  locale: string | null;
+}
+
+const encodeEntryKey = ({ uid, id }: EntryKeyFields) => `${uid}:::${id}`;
+
 export interface IdMap {
   loadedIds: Map<string, string>;
   toLoadIds: Map<string, KeyFields>;
   // Make the Keys type to be the params of add
   add(keys: KeyFields): void;
+  addEntry(keys: EntryToLoad): void;
   load(): Promise<void>;
   get(keys: KeyFields): string | undefined;
+  getEntry(keys: EntryKeyFields): EntryDocument | undefined;
   clear(): void;
 }
 
@@ -52,6 +70,70 @@ export interface IdMap {
 const createIdMap = ({ strapi }: { strapi: Core.Strapi }): IdMap => {
   const loadedIds = new Map();
   const toLoadIds = new Map();
+  const loadedEntries = new Map<string, EntryDocument>();
+  const toLoadEntries = new Map<string, EntryToLoad>();
+
+  // One connection inside a transaction: pg rejects overlapping `client.query()` calls, so run these one at a time there
+  const runGroups = async <T>(groups: T[], loadGroup: (group: T) => Promise<void>) => {
+    if (strapi?.db?.inTransaction?.()) {
+      for (const group of groups) {
+        await loadGroup(group);
+      }
+    } else {
+      await async.map(groups, loadGroup);
+    }
+  };
+
+  const add = (keyFields: KeyFields) => {
+    const key = encodeKey({ status: 'published', locale: null, ...keyFields });
+
+    // If the id is already loaded, do nothing
+    if (loadedIds.has(key)) return;
+    // If the id is already in the toLoadIds, do nothing
+    if (toLoadIds.has(key)) return;
+
+    // Add the id to the toLoadIds
+    toLoadIds.set(key, keyFields);
+  };
+
+  const addEntryDocument = ({ uid, id, status }: EntryToLoad) => {
+    const entry = loadedEntries.get(encodeEntryKey({ uid, id }));
+
+    if (entry) {
+      add({ uid, documentId: entry.documentId, locale: entry.locale, status });
+    }
+  };
+
+  const loadEntries = async () => {
+    const entriesToLoad = Array.from(toLoadEntries.values());
+
+    if (entriesToLoad.length === 0) return;
+
+    const idsByUid = new Map<UID.Schema, Map<string, Data.ID>>();
+    entriesToLoad.forEach(({ uid, id }) => {
+      const ids = idsByUid.get(uid) ?? new Map<string, Data.ID>();
+      ids.set(String(id), id);
+      idsByUid.set(uid, ids);
+    });
+
+    await runGroups(Array.from(idsByUid.entries()), async ([uid, idsByKey]) => {
+      const ids = Array.from(idsByKey.values());
+      const isLocalized = isLocalizedContentType(uid);
+      const select = isLocalized ? ['id', 'documentId', 'locale'] : ['id', 'documentId'];
+
+      const result = await strapi?.db?.query(uid).findMany({ select, where: { id: { $in: ids } } });
+
+      result?.forEach(({ id, documentId, locale }: any) => {
+        loadedEntries.set(encodeEntryKey({ uid, id }), {
+          documentId,
+          locale: isLocalized ? (locale ?? null) : null,
+        });
+      });
+    });
+
+    entriesToLoad.forEach(addEntryDocument);
+    toLoadEntries.clear();
+  };
 
   return {
     loadedIds,
@@ -59,22 +141,23 @@ const createIdMap = ({ strapi }: { strapi: Core.Strapi }): IdMap => {
     /**
      * Register a new document id and its corresponding entity id.
      */
-    add(keyFields: KeyFields) {
-      const key = encodeKey({ status: 'published', locale: null, ...keyFields });
+    add,
 
-      // If the id is already loaded, do nothing
-      if (loadedIds.has(key)) return;
-      // If the id is already in the toLoadIds, do nothing
-      if (toLoadIds.has(key)) return;
+    addEntry(entry: EntryToLoad) {
+      if (loadedEntries.has(encodeEntryKey(entry))) {
+        addEntryDocument(entry);
+        return;
+      }
 
-      // Add the id to the toLoadIds
-      toLoadIds.set(key, keyFields);
+      toLoadEntries.set(`${encodeEntryKey(entry)}:::${entry.status}`, entry);
     },
 
     /**
      * Load all ids from the registry.
      */
     async load() {
+      await loadEntries();
+
       // Document Id to Entry Id queries are batched by its uid and locale
       // TODO: Add publication state too
       const loadIdValues = Array.from(toLoadIds.values());
@@ -120,16 +203,7 @@ const createIdMap = ({ strapi }: { strapi: Core.Strapi }): IdMap => {
         });
       };
 
-      const groups = Object.values(idsByUidAndLocale);
-
-      // One connection inside a transaction: pg rejects overlapping `client.query()` calls, so run these one at a time there
-      if (strapi?.db?.inTransaction?.()) {
-        for (const group of groups) {
-          await loadGroup(group);
-        }
-      } else {
-        await async.map(groups, loadGroup);
-      }
+      await runGroups(Object.values(idsByUidAndLocale), loadGroup);
 
       // 4. Clear toLoadIds
       toLoadIds.clear();
@@ -143,12 +217,18 @@ const createIdMap = ({ strapi }: { strapi: Core.Strapi }): IdMap => {
       return loadedIds.get(key);
     },
 
+    getEntry(keys: EntryKeyFields) {
+      return loadedEntries.get(encodeEntryKey(keys));
+    },
+
     /**
      * Clear the registry.
      */
     clear() {
       loadedIds.clear();
       toLoadIds.clear();
+      loadedEntries.clear();
+      toLoadEntries.clear();
     },
   };
 };
