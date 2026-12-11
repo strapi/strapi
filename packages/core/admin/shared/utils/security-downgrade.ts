@@ -50,8 +50,9 @@ export const isTrustedDevicesDowngrade = (
   next: TrustedDeviceSettings
 ): boolean => (!previous.enabled && next.enabled) || (next.enabled && next.days > previous.days);
 
-/** Turning passkeys off deletes every one, irreversibly. Turning them on destroys nothing, which
- * is why only one direction is gated, unlike the trust period. */
+/** Turning passkeys off stops every admin's passkeys from being accepted (they are kept, not
+ * deleted). Turning them on lowers nothing, which is why only one direction is gated, unlike the
+ * trust period. */
 export const isPasskeysDisable = (previous: PasskeySettings, next: PasskeySettings): boolean =>
   previous.enabled && !next.enabled;
 

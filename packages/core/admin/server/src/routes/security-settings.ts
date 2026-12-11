@@ -51,7 +51,7 @@ export default [
         'admin::isSessionAuthenticated',
         { name: 'admin::hasPermissions', config: { actions: ['admin::security-settings.update'] } },
       ],
-      // The body may carry a password and a code.
+      // Rate limited per account, as every write that can lower the account's protection is.
       middlewares: [{ name: 'admin::rateLimit', config: { keyGenerator: accountRateLimitKey } }],
     },
   },

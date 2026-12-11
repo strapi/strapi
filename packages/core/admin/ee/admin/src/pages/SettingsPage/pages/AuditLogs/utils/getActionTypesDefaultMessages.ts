@@ -35,6 +35,7 @@ export const actionTypes = {
   'admin.mfa.passkey.removed': 'Remove a passkey',
   'admin.mfa.passkey.used': 'Log in with a passkey',
   'admin.mfa.recovery.codes.regenerated': 'Regenerate recovery codes',
+  'admin.mfa.reauth': 'Confirm a sensitive action',
   'admin.security-settings.update': 'Update security settings',
   'content-type.create': 'Create content type',
   'content-type.update': 'Update content type',
