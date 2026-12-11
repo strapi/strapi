@@ -186,12 +186,30 @@ formExtensions.unstable_addReadOnlyReasons('role', {
 });
 ```
 
-- Only the `role` form takes reasons for now; other forms throw. Adding the same plugin id twice throws.
+- The `role` and `release` forms take reasons (see [Read-only releases](#read-only-releases)); other forms throw. Adding the same plugin id twice throws.
 - The function gets the role's `entityId` (its id, a number), and the admin `user` and `ability` of the request, as the other plugin steps do. It returns the reason, a string written for the admin user, or `null` or `undefined` to leave the role editable. Core trims the reason, and an empty or blank one counts as no reason. Anything else, or an error, is a plugin bug and answers 500, and since it runs for every role of `GET /admin/roles`, every screen that lists roles fails with it. With several plugins, the first reason, in the order they were added, wins. Core calls it once per role on each request, all at once. A plugin that queries the database for each role should load what it needs once per request and reuse it, for example cached on the request context (`strapi.requestContext.get()`); the function has no list of ids to batch with.
 - `GET /admin/roles` and `GET /admin/roles/:id` add `readOnly: true` and `readOnlyReason` to the roles that have a reason. Other roles, and every role when no plugin adds a reason, are answered as before.
 - Core refuses `PUT /admin/roles/:id`, `PUT /admin/roles/:id/permissions`, `DELETE /admin/roles/:id` and `POST /admin/roles/batch-delete` for a read-only role with a 400 whose message is the reason. It runs after core's checks on the role itself, so a missing role, the Super Admin role and, for deletes, a role still assigned to users answer as before, and before the plugin steps, so `validate` and `beforeSave` never run for a read-only role. A batch with one read-only role deletes nothing.
 - The admin shows a read-only role with "View" instead of "Edit" in the list, without "Delete", and opens it as "View a role": the form is disabled, as for the Super Admin role, and the reason shows above it. Duplicating it is still possible. Opening it needs `roles.update`, as for any role: a user with only `roles.read` sees it in the list but cannot open it. This is on purpose, to keep one rule for every role.
 - Like the rest of this page, it is not an access-control hook: it covers these routes only. Code that changes roles through the role service, the database, or another route does not ask for reasons, for example the stage permissions of review workflows, which add role permissions through the role service.
+
+## Read-only releases
+
+A plugin can make some releases read-only the same way, for example a release managed from another place:
+
+```ts
+formExtensions.unstable_addReadOnlyReasons('release', {
+  'my-plugin': async ({ entityId, user }) =>
+    (await isManagedElsewhere(entityId, user)) ? 'Managed from the Control center.' : null,
+});
+```
+
+- The function gets the release's `entityId` and follows the rules of read-only roles above: a trimmed string reason, `null` or `undefined`, the first plugin wins, and anything else answers 500.
+- `GET /content-releases` (each release of the page) and `GET /content-releases/:id` add `readOnly: true` and `readOnlyReason` to the releases that have a reason.
+- Core refuses `PUT /content-releases/:id`, `DELETE /content-releases/:id`, `POST /content-releases/:id/publish` and `POST /content-releases/:id/create-from-skipped-entries` for a read-only release with a 400 whose message is the reason. The route id is checked first, so a bad id or a missing release answers 404 as before, and on update and create from skipped entries the plugin steps never run for a read-only release. Creating from skipped entries is refused because the release service carries the entries over without the action routes a plugin guards.
+- Adding, removing and changing the entries of a read-only release still works: a plugin that wants to limit those flags the entries (see the [release details page](../content-releases/02-frontend/02-release-details-page.md#plugin-extensions)) and refuses the changes itself.
+- A scheduled release still publishes on its date: the scheduler asks no plugin.
+- The admin hides "Edit", "Delete", "Publish" and "Create release from skipped entries" on the release details page, and shows the reason above the entries. The releases list and the "Add to release" select show read-only releases as any other.
 
 ## Related
 

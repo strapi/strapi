@@ -2,6 +2,14 @@ import type { Permission as StrapiPermission } from '@strapi/admin/strapi-admin'
 
 export const PLUGIN_ID = 'content-releases';
 
+export const HOOKS = {
+  /** Gets `{ options }`, empty: plugins add ways to group the entries of a release */
+  INJECT_RELEASE_GROUP_BY_OPTIONS:
+    'ContentReleases/pages/ReleaseDetails/unstable_inject-group-by-options',
+  /** Gets `{ releases, groups }`: the releases offered by "Add to release", in one group */
+  GROUP_RELEASES_IN_SELECT: 'ContentReleases/components/ReleaseSelect/unstable_group-releases',
+} as const;
+
 export const PERMISSIONS = {
   main: [
     {
