@@ -933,6 +933,7 @@
   "app.page.not.found": "Oops! We can't seem to find the page you're looking for...",
   "app.session.ended.title": "Session ended",
   "app.session.ended.unsaved": "Your session has ended and can't be resumed. Your unsaved changes will be lost when you log out.",
+  "app.session.logout.server-failed": "You are signed out of this browser, but the server could not end your session.",
   "app.session.replaced.unsaved": "You logged in as another admin in a different tab. Unsaved changes were discarded.",
   "app.static.links.cheatsheet": "CheatSheet",
   "app.utils.SelectOption.defaultMessage": " ",

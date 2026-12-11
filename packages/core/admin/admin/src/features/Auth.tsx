@@ -186,6 +186,17 @@ const LOGOUT_PROMPTS = {
   },
 } satisfies Record<LogoutReason, { title?: MessageDescriptor; body: MessageDescriptor }>;
 
+const SERVER_LOGOUT_FAILED = {
+  id: 'app.session.logout.server-failed',
+  defaultMessage: 'You are signed out of this browser, but the server could not end your session.',
+} satisfies MessageDescriptor;
+
+/** A 5xx from the server, as opposed to a refused request or a network failure. */
+const isServerError = (error: unknown): boolean => {
+  const status = (error as { status?: unknown } | undefined)?.status;
+  return typeof status === 'number' && status >= 500;
+};
+
 const REPLACED_SESSION_UNSAVED = {
   id: 'app.session.replaced.unsaved',
   defaultMessage:
@@ -615,14 +626,22 @@ const AuthProvider = ({
     runLogoutWithGuard(() => {
       void (async () => {
         try {
-          await logoutMutation({ deviceId: getOrCreateDeviceId() });
+          const res = await logoutMutation({ deviceId: getOrCreateDeviceId() });
+          // This browser signs out either way. A server error means the session could not be
+          // ended on the server, so the admin is told rather than shown a clean sign-out.
+          if ('error' in res && isServerError(res.error)) {
+            toggleNotification({
+              type: 'warning',
+              message: formatMessage(SERVER_LOGOUT_FAILED),
+            });
+          }
         } catch {
           // The session may already be invalid.
         }
         performGlobalLogout();
       })();
     });
-  }, [logoutMutation, performGlobalLogout, runLogoutWithGuard]);
+  }, [formatMessage, logoutMutation, performGlobalLogout, runLogoutWithGuard, toggleNotification]);
 
   const refetchPermissions = React.useCallback(async () => {
     if (!isUninitialized) {

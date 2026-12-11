@@ -1042,6 +1042,66 @@ describe('AuthProvider', () => {
     });
   });
 
+  describe('logout when the server cannot end the session', () => {
+    const LogoutProbe = () => {
+      const logout = useAuth('LogoutProbe', (state) => state.logout);
+      const token = useAuth('LogoutProbeToken', (state) => state.token);
+
+      return (
+        <>
+          <button type="button" onClick={() => void logout()}>
+            Log out
+          </button>
+          <span data-testid="token">{token ?? 'logged-out'}</span>
+        </>
+      );
+    };
+
+    it('still signs this browser out and says the server sign-out failed', async () => {
+      server.use(
+        http.post('*/admin/logout', () =>
+          HttpResponse.json(
+            {
+              data: null,
+              error: {
+                status: 500,
+                name: 'InternalServerError',
+                message: 'Failed to end the session on the server',
+              },
+            },
+            { status: 500 }
+          )
+        )
+      );
+
+      const { user } = render(<LogoutProbe />);
+
+      await user.click(screen.getByRole('button', { name: /log out/i }));
+
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
+      expect(
+        await screen.findByText(
+          'You are signed out of this browser, but the server could not end your session.'
+        )
+      ).toBeInTheDocument();
+    });
+
+    it('shows no warning when the server ends the session', async () => {
+      server.use(http.post('*/admin/logout', () => HttpResponse.json({ data: {} })));
+
+      const { user } = render(<LogoutProbe />);
+
+      await user.click(screen.getByRole('button', { name: /log out/i }));
+
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
+      expect(
+        screen.queryByText(
+          'You are signed out of this browser, but the server could not end your session.'
+        )
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe('voluntary logout with unsaved changes', () => {
     it('lets the user cancel and keep their edits', async () => {
       registerUnsavedChangesCheck('form', () => true);
