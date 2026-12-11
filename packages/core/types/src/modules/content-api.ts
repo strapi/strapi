@@ -1,8 +1,8 @@
-import { engine } from '@strapi/permissions';
 import { providerFactory, sanitize, validate } from '@strapi/utils';
 import type { z } from 'zod/v4';
 
 import type { Route } from '../core';
+import type * as Permissions from './permissions';
 
 /**
  * Base Zod scalar kinds allowed for query params (no nested objects), coerced or not, with their
@@ -126,7 +126,7 @@ type ActionProvider = {
 } & Omit<BaseProvider, 'register'>;
 
 export interface PermissionUtilities {
-  engine: ReturnType<typeof engine.new>;
+  engine: Permissions.Engine;
   providers: {
     action: ActionProvider;
     condition: ConditionProvider;
