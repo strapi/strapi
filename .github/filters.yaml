@@ -14,6 +14,7 @@ backend:
   # Root vitest config: lists the vitest projects that `yarn test:unit:vitest` runs.
   - 'vitest.config.ts'
   - 'packages/core/database/**'
+  - 'packages/**/vitest*.config.*'
   - 'jest-preset.unit.js'
   - 'tests/setup/timezone-environment.js'
 frontend:
@@ -21,6 +22,7 @@ frontend:
   - 'packages/**/admin/src/**'
   - 'packages/**/admin/ee/admin/**'
   - 'packages/**/strapi-admin.js'
+  - 'packages/**/admin/tests/**'
   - 'packages/admin-test-utils/**'
   - 'packages/{core,plugins}/*/admin/tsconfig*.json'
   - 'jest-preset.front.js'
