@@ -463,7 +463,7 @@ describe('Entity validator', () => {
         };
 
         global.strapi = {
-          errors: { badRequest: jest.fn() },
+          errors: { badRequest: vi.fn() },
           getModel: () => component,
           components: { 'default.seo': component },
         } as any;
@@ -522,7 +522,7 @@ describe('Entity validator', () => {
         };
 
         global.strapi = {
-          errors: { badRequest: jest.fn() },
+          errors: { badRequest: vi.fn() },
           getModel: () => component,
           components: { 'default.seo': component },
         } as any;
@@ -590,7 +590,7 @@ describe('Entity validator', () => {
         };
 
         global.strapi = {
-          errors: { badRequest: jest.fn() },
+          errors: { badRequest: vi.fn() },
           getModel: () => component,
           components: { 'default.seo': component },
         } as any;
