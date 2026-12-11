@@ -40,7 +40,7 @@ The fetch client builds the headers with `Headers.set()`. Header names are case-
 2. The provider headers, in the order the providers were registered.
 3. The `headers` option of the call.
 
-A provider cannot replace `Authorization`, `Content-Type` or `Accept`: these headers are left out of its result. A `headers` option of the call replaces a provider header with the same name.
+A provider cannot replace `Authorization`, `Content-Type` or `Accept`: these headers are left out of its result. A `headers` option of the call replaces a provider header with the same name. The admin's step-up token uses this option: with two-factor authentication on, the sensitive requests send `X-Strapi-Reauth` as a `headers` option of the call (for example `stepUpConfig` in `admin/src/services/mfa.ts`), so a provider cannot replace it.
 
 A value that is `undefined` or `null` only skips the entry of that provider. If an earlier provider returned a value for the same name, the request still sends that value. If no provider returns a value, the request goes out without the header. Thus the server must reject a request that needs the header and does not have it. For a `FormData` body, `post` and `put` remove `Content-Type`, so the browser sets the multipart boundary.
 

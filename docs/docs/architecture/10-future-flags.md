@@ -81,6 +81,13 @@ config changed in between (`server.restart({ beforeStart })`, then `scaffoldConf
 its own process, so nothing a previous boot loaded, such as a plugin's router callbacks, carries
 over: `tests-next/api/tests/core/admin/admin-mfa-flag-toggle.api-test.ts` does this.
 
+The ui suites (`tests-next/ui`) get a flag through an app variant. `strapi build` bakes the flags
+into the admin bundle, so a variant (`APP_VARIANTS` in
+[`setup/app-variants.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/setup/app-variants.ts))
+scaffolds the features config and gets an admin build of its own. A spec file opts in with
+`test.use({ appVariant: 'admin-mfa', requires: { future: ['unstableAdminMfa'] } })`. See the
+[ui README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md).
+
 A CLI command is registered before the application configuration can be read, so it cannot be
 left out when the flag is off. Check the flag right after the application loads and exit with an
 error instead, as `admin:reset-user-mfa` does.
