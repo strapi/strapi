@@ -12,7 +12,7 @@ import type { CLIContext } from '../../types';
 jest.mock('@strapi/generators', () => ({
   ...jest.requireActual('@strapi/generators'),
   generate: jest.fn(async () => ({ success: true, files: [] })),
-  runCLI: jest.fn(async () => undefined),
+  runCLI: jest.fn(async () => ({ files: [] })),
 }));
 
 jest.mock('../../utils/helpers', () => ({
@@ -74,8 +74,10 @@ describe('strapi generate', () => {
       'article',
       '--kind',
       'collectionType',
-      '--attributes',
-      'title:string,cover:media',
+      '--attribute',
+      'title:string',
+      '--attribute',
+      'cover:media',
       '--api',
       'article',
     ]);
@@ -173,16 +175,156 @@ describe('strapi generate', () => {
     }
   );
 
-  test('without a terminal, rejects a second positional answer', async () => {
+  test.each([
+    [['api', 'shop', 'false'], 'api', { id: 'shop', isPluginApi: false }],
+    [['api', 'shop', 'n'], 'api', { id: 'shop', isPluginApi: false }],
+    [['controller', 'cart', 'new'], 'controller', { id: 'cart', destination: 'new' }],
+    [
+      ['controller', 'cart', 'API', 'shop'],
+      'controller',
+      { id: 'cart', destination: 'api', api: 'shop' },
+    ],
+    [
+      ['service', 'mailer', '1', 'mail'],
+      'service',
+      { id: 'mailer', destination: 'api', api: 'mail' },
+    ],
+    [['policy', 'is-owner', 'root'], 'policy', { id: 'is-owner', destination: 'root' }],
+    [['middleware', 'logger', '0'], 'middleware', { name: 'logger', destination: 'root' }],
+  ])(
+    'without a terminal, reads the positional answers %j as flags',
+    async (args, generator, answers) => {
+      mockPromptMode(NO_TTY);
+
+      await run(args);
+
+      expect(generators.runCLI).not.toHaveBeenCalled();
+      expect(generators.generate).toHaveBeenCalledWith(generator, answers, {
+        dir: cwd,
+        overwrite: false,
+      });
+      expect(ctx.logger.info).toHaveBeenCalledWith(
+        expect.stringMatching(/^Positional answers are deprecated .*: strapi generate /)
+      );
+    }
+  );
+
+  test('without a terminal, reads a plugin given as a positional answer', async () => {
+    mockPromptMode(NO_TTY);
+    await fs.ensureDir(path.join(cwd, 'src/plugins/shop'));
+
+    await run(['api', 'cart', 'yes', 'shop']);
+    await run(['controller', 'cart', 'plugin', 'shop']);
+
+    expect(generators.generate).toHaveBeenCalledWith(
+      'api',
+      { id: 'cart', isPluginApi: true, plugin: 'shop' },
+      expect.anything()
+    );
+    expect(generators.generate).toHaveBeenCalledWith(
+      'controller',
+      { id: 'cart', destination: 'plugin', plugin: 'shop' },
+      expect.anything()
+    );
+  });
+
+  test.each([
+    [['controller', 'newsletter', 'api'], /the API name is missing/],
+    [['controller', 'newsletter', 'plugin'], /the plugin name is missing/],
+    [['controller', 'newsletter', 'root'], /"root" is not a destination/],
+    [['policy', 'is-owner', 'new'], /"new" is not a destination/],
+    [['controller', 'newsletter', '5'], /"5" is not a destination/],
+    [['controller', 'newsletter', 'new', 'extra'], /"extra" is one too many/],
+    [['controller', 'a', 'api', 'b', 'c'], /"c" is one too many/],
+    [['api', 'shop', 'true'], /the plugin name is missing/],
+    [['api', 'shop', 'maybe'], /yes or no/],
+    [['api', 'shop', 'no', 'extra'], /"extra" is one too many/],
+    [['migration', 'add-x', 'extra'], /"extra" is one too many/],
+    [['content-type', 'article', 'extra'], /"extra" is one too many/],
+    [['controller', 'newsletter', '_'], /asks for a prompt/],
+  ])('without a terminal, rejects the positional answers %j', async (args, message) => {
     mockPromptMode(NO_TTY);
 
-    await expectExit(1, () => run(['controller', 'newsletter', 'api']));
+    await expectExit(1, () => run(args));
+
+    expect(generators.runCLI).not.toHaveBeenCalled();
+    expect(generators.generate).not.toHaveBeenCalled();
+    expect(ctx.logger.error).toHaveBeenCalledWith(expect.stringMatching(message));
+    expect(ctx.logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /The input or the output is not a terminal, so give the answers as flags/
+      )
+    );
+  });
+
+  test('with flags and --interactive in a terminal, prompts only for the other answers', async () => {
+    mockPromptMode(INTERACTIVE);
+
+    await run(['content-type', '--name', 'article', '--interactive']);
+    await run(['--interactive', 'controller', '--api', 'shop']);
+
+    expect(generators.generate).not.toHaveBeenCalled();
+    expect(generators.runCLI).toHaveBeenCalledWith({
+      generator: 'content-type',
+      flags: expect.objectContaining({ name: 'article' }),
+      dir: cwd,
+    });
+    expect(generators.runCLI).toHaveBeenCalledWith({
+      generator: 'controller',
+      flags: expect.objectContaining({ api: 'shop' }),
+      dir: cwd,
+    });
+  });
+
+  test.each([
+    ['without a terminal', NO_TTY],
+    ['in CI', { interactive: false, reason: 'ci' } as const],
+  ])('with flags and --interactive %s, fails without prompting', async (_, mode) => {
+    mockPromptMode(mode);
+
+    await expectExit(1, () => run(['service', '--name', 'mailer', '--interactive']));
 
     expect(generators.runCLI).not.toHaveBeenCalled();
     expect(generators.generate).not.toHaveBeenCalled();
     expect(ctx.logger.error).toHaveBeenCalledWith(
-      expect.stringMatching(/^Unexpected argument "api": The input or the output is not a terminal/)
+      expect.stringMatching(/--interactive cannot ask for the answers that the flags leave out/)
     );
+  });
+
+  test('rejects a blank optional flag', async () => {
+    mockPromptMode(INTERACTIVE);
+
+    await expectExit(1, () => run(['controller', '--name', 'cart', '--api', '']));
+
+    expect(generators.generate).not.toHaveBeenCalled();
+    expect(ctx.logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/^Invalid --api: the value is empty/)
+    );
+  });
+
+  test('has a command for each generator of @strapi/generators', async () => {
+    const generate = (await generateCommand({
+      command: new Command(),
+      argv: [],
+      ctx,
+    })) as Command;
+
+    expect(generate.commands.map((sub) => sub.name())).toEqual([...generators.GENERATOR_NAMES]);
+  });
+
+  test('--help shows both forms of --bootstrap-api and the repeatable --attribute', async () => {
+    const output: string[] = [];
+    const generate = (await generateCommand({
+      command: new Command(),
+      argv: [],
+      ctx,
+    })) as Command;
+    generate.configureOutput({ writeOut: (text) => output.push(text) });
+
+    generate.outputHelp();
+
+    expect(output.join('')).toContain('[--[no-]bootstrap-api]');
+    expect(output.join('')).toContain('[--attribute <spec> ...]');
   });
 
   test('rejects positional answers with answer flags', async () => {

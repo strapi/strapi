@@ -55,6 +55,7 @@
     "chalk": "4.1.2",
     "fs-extra": "11.3.4",
     "handlebars": "4.7.10",
+    "inquirer": "9.3.8",
     "jscodeshift": "17.3.0",
     "lodash": "4.18.1",
     "plop": "4.0.5",
@@ -62,6 +63,7 @@
   },
   "devDependencies": {
     "@types/fs-extra": "11.0.4",
+    "@types/inquirer": "9.0.9",
     "@types/jscodeshift": "17.3.0",
     "@types/node": "22.20.0",
     "copyfiles": "2.4.1",

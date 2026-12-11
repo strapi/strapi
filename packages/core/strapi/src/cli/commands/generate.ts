@@ -2,21 +2,23 @@ import { createCommand } from 'commander';
 import type { Command } from 'commander';
 import { relative } from 'node:path';
 import chalk from 'chalk';
-import type { GeneratorOptions } from '@strapi/generators';
+import type { GeneratorFlags, GeneratorName } from '@strapi/generators';
 
 import { assertCwdContainsStrapiProject } from '../utils/helpers';
 import { NON_INTERACTIVE_REASONS, resolvePromptMode } from '../utils/prompt-mode';
 import type { CLIContext, StrapiCommand } from '../types';
 
 interface FlagDefinition {
-  key: keyof GeneratorOptions;
+  key: keyof GeneratorFlags;
   flags: string;
   description: string;
   required?: boolean;
+  /** The flag can be given more than once. Its value is the list of the values given. */
+  repeatable?: boolean;
 }
 
 interface GeneratorDefinition {
-  name: string;
+  name: GeneratorName;
   description: string;
   flags: FlagDefinition[];
   example: string;
@@ -42,7 +44,8 @@ const plugin = (what: string): FlagDefinition => ({
 });
 
 // The order is the order of the interactive menu. The flags are listed here, and not in
-// @strapi/generators, because that package is loaded only when the command runs.
+// @strapi/generators, because that package is loaded only when the command runs. Keep the names
+// the same as GENERATOR_NAMES in @strapi/generators: a test checks it.
 const GENERATORS: GeneratorDefinition[] = [
   {
     name: 'api',
@@ -81,10 +84,11 @@ const GENERATORS: GeneratorDefinition[] = [
         description: 'collectionType or singleType (default: collectionType)',
       },
       {
-        key: 'attributes',
-        flags: '--attributes <list>',
+        key: 'attribute',
+        flags: '--attribute <spec>',
         description:
-          'Comma-separated name:type list, for example "title:string,status:enumeration:draft|published,cover:media:single". Media takes single or multiple (default: multiple)',
+          'An attribute as name:type. Repeat it for each attribute, for example --attribute title:string --attribute status:enumeration:draft,published --attribute cover:media:single. An enumeration lists its values, separated by commas. Media takes single or multiple (default: multiple)',
+        repeatable: true,
       },
       api('a new API with the singular name'),
       plugin('the content type'),
@@ -108,7 +112,7 @@ const GENERATORS: GeneratorDefinition[] = [
       },
     ],
     example:
-      'strapi generate content-type --name article --attributes title:string,cover:media --api article',
+      'strapi generate content-type --name article --attribute title:string --attribute cover:media --api article',
   },
   {
     name: 'policy',
@@ -158,23 +162,22 @@ const addModeOptions = (command: Command) => {
     .option('--non-interactive', 'Never prompt: use the flags and the defaults')
     .option(
       '--interactive',
-      'Keep the prompts in CI or without a terminal, instead of switching to --non-interactive mode'
+      'Keep the prompts in CI or without a terminal. With answer flags, ask only for the answers the flags leave out (needs a terminal)'
     );
 };
 
 const formatGeneratorUsage = ({ name: generatorName, flags }: GeneratorDefinition) => {
-  // A boolean has two flags. Only the last one listed is shown, which is the --no-* flag that
-  // changes the default.
-  const shown = new Map<string, FlagDefinition>();
-  for (const flag of flags) {
-    shown.set(flag.key, flag);
+  // A boolean has two flags, --x and --no-x, which are shown together as --[no-]x.
+  const shown = new Map<string, string>();
+
+  for (const { key, flags: flag, required, repeatable } of flags) {
+    const usage = shown.has(key) ? flag.replace(/^--no-/, '--[no-]') : flag;
+    const repeated = repeatable ? `${usage} ...` : usage;
+
+    shown.set(key, required ? repeated : `[${repeated}]`);
   }
 
-  const parts = [...shown.values()].map(({ flags: flag, required }) =>
-    required ? flag : `[${flag}]`
-  );
-
-  return `  ${generatorName.padEnd(14)}${parts.join(' ')}`;
+  return `  ${generatorName.padEnd(14)}${[...shown.values()].join(' ')}`;
 };
 
 const HELP_TEXT = [
@@ -185,10 +188,12 @@ const HELP_TEXT = [
   'Run "strapi generate <generator> --help" to see what each flag does.',
   '',
   'With flags, the generator does not prompt: it uses the flags and the defaults, and fails with',
-  'an error that names a missing or invalid flag. In CI, without a terminal or with',
+  'an error that names a missing or invalid flag. With flags and --interactive, it asks only for',
+  'the answers that the flags leave out. This needs a terminal. In CI, without a terminal or with',
   '--non-interactive, it never prompts, even without flags. It never replaces an existing file.',
   'In a terminal, positional answers, for example "strapi generate migration add-x", go to the',
-  'prompts as before. Otherwise, one positional answer is used as --name.',
+  'prompts as before. Otherwise, they are read as flags: "<name> <destination> <api or plugin>",',
+  'for example "strapi generate controller shop api shop" is "--name shop --api shop".',
   '',
   'Example:',
   `  ${GENERATORS.find((generator) => generator.name === 'content-type')!.example}`,
@@ -222,39 +227,144 @@ const runInteractive = (argv: string[], plopArgs: string[]) => {
   return import('@strapi/generators').then((gen) => gen.runCLI());
 };
 
+const helpHint = (definition: GeneratorDefinition) => {
+  return `Run "strapi generate ${definition.name} --help" to list the flags. Example: ${definition.example}`;
+};
+
+/**
+ * Runs a generator from its flags. With `prompt`, the generator asks for the answers that the flags
+ * leave out. Without it, the generator uses the defaults and never prompts.
+ */
 const runWithFlags = async (
   ctx: CLIContext,
   definition: GeneratorDefinition,
-  options: GeneratorOptions,
-  { canPrompt }: { canPrompt: boolean }
+  flags: GeneratorFlags,
+  { prompt, canPrompt }: { prompt: boolean; canPrompt: boolean }
 ) => {
   const gen = await import('@strapi/generators');
-  const helpHint = `Run "strapi generate ${definition.name} --help" to list the flags. Example: ${definition.example}`;
   const promptHint = canPrompt
-    ? ` To answer the questions in the terminal instead, run "strapi generate ${definition.name}" without flags.`
+    ? ` To be asked for the answers that the flags leave out, add --interactive.`
     : '';
 
   try {
-    const answers = gen.resolveAnswers(definition.name, options, { dir: ctx.cwd });
-    const { files } = await gen.generate(definition.name, answers, {
-      dir: ctx.cwd,
-      overwrite: false,
-    });
+    const { files } = prompt
+      ? await gen.runCLI({ generator: definition.name, flags, dir: ctx.cwd })
+      : await gen.generate(
+          definition.name,
+          gen.resolveAnswers(definition.name, flags, { dir: ctx.cwd }),
+          { dir: ctx.cwd, overwrite: false }
+        );
 
-    ctx.logger.success(`Generated ${definition.name} "${options.name?.trim()}".`);
+    const generated = flags.name?.trim();
+    ctx.logger.success(
+      generated ? `Generated ${definition.name} "${generated}".` : `Generated ${definition.name}.`
+    );
 
     for (const file of files) {
       ctx.logger.log(`  ${relative(ctx.cwd, file)}`);
     }
   } catch (error) {
     if (error instanceof gen.GeneratorError) {
-      return fail(ctx, error.message, error.flag ? `${helpHint}${promptHint}` : undefined);
+      return fail(
+        ctx,
+        error.message,
+        error.flag ? `${helpHint(definition)}${prompt ? '' : promptHint}` : undefined
+      );
     }
 
     // The generators also throw plain errors for problems found while they plan the files, for
     // example a content type that already exists in a folder.
     return fail(ctx, error instanceof Error ? error.message : String(error));
   }
+};
+
+const DESTINATION_CHOICES: Partial<Record<GeneratorName, string[]>> = {
+  controller: ['new', 'api', 'plugin'],
+  service: ['new', 'api', 'plugin'],
+  policy: ['root', 'api', 'plugin'],
+  middleware: ['root', 'api', 'plugin'],
+};
+
+// The yes and no answers that Plop accepts for a confirm prompt.
+const YES = ['yes', 'y', 'true', 't'];
+const NO = ['no', 'n', 'false', 'f'];
+
+type PositionalResult = { flags: GeneratorFlags } | { error: string };
+
+/**
+ * Reads positional answers as flags, for a generator that cannot prompt. The answers are in the
+ * order of the prompts, as Plop reads them: `api <name> <is-plugin-api> [plugin]`, and
+ * `<generator> <name> <destination> [api or plugin]` for a controller, service, policy or
+ * middleware. A destination is a choice value or its index, as in Plop.
+ */
+const mapPositionalAnswers = (generator: GeneratorName, args: string[]): PositionalResult => {
+  const [name, second, third, ...rest] = args;
+
+  const blank = args.find((arg) => /^_+$/.test(arg));
+  if (blank !== undefined) {
+    return { error: `the answer "${blank}" asks for a prompt` };
+  }
+
+  if (rest.length > 0) {
+    return { error: `the answer "${rest[0]}" is one too many` };
+  }
+
+  if (second === undefined) {
+    return { flags: { name } };
+  }
+
+  if (generator === 'api') {
+    const isPluginApi = second.toLowerCase();
+
+    if (NO.includes(isPluginApi)) {
+      return third === undefined
+        ? { flags: { name } }
+        : { error: `the answer "${third}" is one too many` };
+    }
+
+    if (!YES.includes(isPluginApi)) {
+      return { error: `"${second}" does not answer "Is this API for a plugin?" with yes or no` };
+    }
+
+    return third === undefined
+      ? { error: 'the plugin name is missing' }
+      : { flags: { name, plugin: third } };
+  }
+
+  const choices = DESTINATION_CHOICES[generator];
+
+  if (choices === undefined) {
+    return { error: `the answer "${second}" is one too many` };
+  }
+
+  const destination = /^\d+$/.test(second)
+    ? choices[Number(second)]
+    : choices.find((choice) => choice === second.toLowerCase());
+
+  if (destination === undefined) {
+    return {
+      error: `"${second}" is not a destination. Destinations: ${choices.join(', ')}`,
+    };
+  }
+
+  if (destination === 'api' || destination === 'plugin') {
+    return third === undefined
+      ? { error: `the ${destination === 'api' ? 'API' : 'plugin'} name is missing` }
+      : { flags: { name, [destination]: third } };
+  }
+
+  return third === undefined
+    ? { flags: { name } }
+    : { error: `the answer "${third}" is one too many` };
+};
+
+/** Writes the flags of a command, for a hint. */
+const formatFlags = (flags: GeneratorFlags) => {
+  return Object.entries(flags)
+    .map(
+      ([key, value]) => `--${key} ${/^[\w-]+$/.test(String(value)) ? value : JSON.stringify(value)}`
+    )
+    .join(' ');
 };
 
 const createGeneratorCommand = (
@@ -267,60 +377,94 @@ const createGeneratorCommand = (
     .addHelpText('after', `\nExample:\n  ${definition.example}`);
 
   for (const flag of definition.flags) {
-    command.option(flag.flags, flag.description);
+    if (flag.repeatable) {
+      command.option(flag.flags, flag.description, (value: string, previous: string[] = []) => [
+        ...previous,
+        value,
+      ]);
+    } else {
+      command.option(flag.flags, flag.description);
+    }
   }
 
   addModeOptions(command);
 
-  return command.action(async (subOptions: GeneratorOptions & ModeOptions, cmd: Command) => {
+  return command.action(async (subOptions: GeneratorFlags & ModeOptions, cmd: Command) => {
     assertCwdContainsStrapiProject('generate');
 
     // `--interactive` and `--non-interactive` belong to the parent command when they come
     // before the generator name, so read both.
-    const options = { ...cmd.parent?.opts(), ...subOptions } as GeneratorOptions & ModeOptions;
+    const options = { ...cmd.parent?.opts(), ...subOptions } as GeneratorFlags & ModeOptions;
     assertModeFlags(ctx, options);
 
     const hasAnswerFlags = definition.flags.some(({ key }) => options[key] !== undefined);
     const promptMode = resolvePromptMode(options);
-    const [firstArg, secondArg] = cmd.args;
+    const args = cmd.args;
 
-    if (firstArg !== undefined && hasAnswerFlags) {
+    if (args.length > 0 && hasAnswerFlags) {
       fail(
         ctx,
-        `Unexpected argument "${firstArg}": flags and positional answers cannot be used together. Give the answers as flags, for example --name ${firstArg}.`
+        `Unexpected argument "${args[0]}": flags and positional answers cannot be used together. Give the answers as flags, for example --name ${args[0]}.`
       );
+    }
+
+    if (hasAnswerFlags) {
+      if (options.interactive !== true) {
+        return runWithFlags(ctx, definition, options, {
+          prompt: false,
+          canPrompt: promptMode.interactive,
+        });
+      }
+
+      // With --interactive, the flags are answers and the prompts ask for the others. This needs a
+      // terminal, so check the environment without --interactive. A prompt that nobody can answer
+      // would make CI hang.
+      const environment = resolvePromptMode({});
+
+      if (!environment.interactive) {
+        return fail(
+          ctx,
+          `${NON_INTERACTIVE_REASONS[environment.reason]}, so --interactive cannot ask for the answers that the flags leave out.`,
+          `Remove --interactive to run with the flags and the defaults. ${helpHint(definition)}`
+        );
+      }
+
+      return runWithFlags(ctx, definition, options, { prompt: true, canPrompt: true });
     }
 
     // Positional arguments are Plop bypass answers, for example `strapi generate migration add-x`.
     // Plop prompts for every answer they leave out, so they go to Plop only when it can prompt.
-    if (!hasAnswerFlags && promptMode.interactive) {
-      return runInteractive(argv, [definition.name, ...cmd.args]);
+    if (promptMode.interactive) {
+      return runInteractive(argv, [definition.name, ...args]);
     }
 
-    if (promptMode.interactive) {
-      return runWithFlags(ctx, definition, options, { canPrompt: true });
+    if (args.length === 0) {
+      if (promptMode.reason !== 'flag') {
+        ctx.logger.info(
+          `${NON_INTERACTIVE_REASONS[promptMode.reason]}. Running in --non-interactive mode: the generator uses your flags and the defaults. To show the prompts, use --interactive.`
+        );
+      }
+
+      return runWithFlags(ctx, definition, options, { prompt: false, canPrompt: false });
     }
 
     // The generator cannot prompt from here. Before flags existed, scripts in CI ran commands such
-    // as `strapi generate migration add-x`, so the first positional answer, which is the name in
-    // every generator, is used as --name. Other answers have no fixed order, so they must be flags.
-    if (secondArg !== undefined) {
-      fail(
+    // as `strapi generate controller shop api shop`, so the positional answers are read as flags.
+    const mapped = mapPositionalAnswers(definition.name, args);
+
+    if ('error' in mapped) {
+      return fail(
         ctx,
-        `Unexpected argument "${secondArg}": ${NON_INTERACTIVE_REASONS[promptMode.reason]}, so only the name can be given as a positional answer. Give the other answers as flags.`,
-        `Run "strapi generate ${definition.name} --help" to list the flags. Example: ${definition.example}`
+        `Cannot read the positional answers "${args.join(' ')}": ${mapped.error}. ${NON_INTERACTIVE_REASONS[promptMode.reason]}, so give the answers as flags.`,
+        helpHint(definition)
       );
     }
 
-    const flagOptions = firstArg !== undefined ? { ...options, name: firstArg } : options;
+    ctx.logger.info(
+      `Positional answers are deprecated without a terminal. Use flags instead: strapi generate ${definition.name} ${formatFlags(mapped.flags)}`
+    );
 
-    if (!hasAnswerFlags && promptMode.reason !== 'flag') {
-      ctx.logger.info(
-        `${NON_INTERACTIVE_REASONS[promptMode.reason]}. Running in --non-interactive mode: the generator uses your flags and the defaults. To show the prompts, use --interactive.`
-      );
-    }
-
-    return runWithFlags(ctx, definition, flagOptions, { canPrompt: false });
+    return runWithFlags(ctx, definition, mapped.flags, { prompt: false, canPrompt: false });
   });
 };
 
@@ -383,4 +527,4 @@ const command: StrapiCommand = ({ argv, ctx }) => {
   });
 };
 
-export { command, GENERATORS };
+export { command };

@@ -16,6 +16,11 @@ import {
   type FolderSelection,
 } from './plops/utils/content-structure';
 
+/*
+ * Keep this list the same as the generators that plopfile.ts registers, and as the generator
+ * definitions of `strapi generate` (packages/core/strapi/src/cli/commands/generate.ts). Tests
+ * check both.
+ */
 export const GENERATOR_NAMES = [
   'api',
   'controller',
@@ -34,16 +39,17 @@ export const ATTRIBUTE_TYPES: readonly string[] = DEFAULT_TYPES;
 
 /**
  * The answers to a generator, given as CLI flags (camelCase, as commander stores them).
- * A generator ignores the options it does not use.
+ * A generator ignores the flags it does not use.
  */
-export interface GeneratorOptions {
+export interface GeneratorFlags {
   name?: string;
   api?: string;
   plugin?: string;
   kind?: string;
   singularName?: string;
   pluralName?: string;
-  attributes?: string;
+  /** One `name:type[:option]` spec for each attribute. */
+  attribute?: string[];
   bootstrapApi?: boolean;
   folder?: string;
 }
@@ -76,15 +82,26 @@ const NAME_DESCRIPTIONS: Record<GeneratorName, string> = {
   service: 'the service name, for example "article"',
 };
 
-/** Returns the trimmed value, or `undefined` for a missing or blank value. */
-const clean = (value: unknown): string | undefined => {
-  if (typeof value !== 'string') {
+/**
+ * Returns the trimmed value of an optional flag, or `undefined` when the flag is left out. A flag
+ * given with a blank value, for example `--plugin ""`, is an error: it must not fall back to the
+ * default without a word.
+ */
+const optionalFlag = (value: unknown, flag: string): string | undefined => {
+  if (value === undefined) {
     return undefined;
   }
 
-  const trimmed = value.trim();
+  const trimmed = typeof value === 'string' ? value.trim() : '';
 
-  return trimmed === '' ? undefined : trimmed;
+  if (trimmed === '') {
+    throw new GeneratorError(
+      `Invalid ${flag}: the value is empty. Give a value, or leave out ${flag} to use the default.`,
+      { flag }
+    );
+  }
+
+  return trimmed;
 };
 
 const assertValid = (result: true | string, flag: string, value: string) => {
@@ -97,10 +114,10 @@ const kebabCase = (input: string): true | string => {
   return strings.isKebabCase(input) || 'use kebab-case, for example "blog-post"';
 };
 
-const requireName = (generator: GeneratorName, options: GeneratorOptions): string => {
-  const name = clean(options.name);
+const requireName = (generator: GeneratorName, flags: GeneratorFlags): string => {
+  const name = typeof flags.name === 'string' ? flags.name.trim() : '';
 
-  if (name === undefined) {
+  if (name === '') {
     throw new GeneratorError(`Missing --name: ${NAME_DESCRIPTIONS[generator]}.`, {
       flag: '--name',
     });
@@ -144,16 +161,14 @@ type Destination =
 
 /**
  * `--plugin` puts the file in an existing plugin. `--api` puts it in an API, which is created when
- * it does not exist. Without either, the file goes to the fallback: a new API named after the file,
- * or the root of the project.
+ * it does not exist. Without either, the result is `undefined`, and the caller uses its fallback.
  */
-const resolveDestination = (
-  options: GeneratorOptions,
-  basePath: string,
-  fallback: 'new' | 'root'
-): Destination => {
-  const api = clean(options.api);
-  const plugin = clean(options.plugin);
+const resolveDestinationFlags = (
+  flags: GeneratorFlags,
+  basePath: string
+): Exclude<Destination, { destination: 'new' | 'root' }> | undefined => {
+  const api = optionalFlag(flags.api, '--api');
+  const plugin = optionalFlag(flags.plugin, '--plugin');
 
   if (api !== undefined && plugin !== undefined) {
     throw new GeneratorError('Use either --api or --plugin, not both.', { flag: '--api' });
@@ -173,7 +188,7 @@ const resolveDestination = (
     return { destination: 'api', api };
   }
 
-  return { destination: fallback };
+  return undefined;
 };
 
 interface AttributeAnswer {
@@ -183,85 +198,142 @@ interface AttributeAnswer {
   multiple?: boolean;
 }
 
-const ATTRIBUTES_EXAMPLE = 'title:string,status:enumeration:draft|published,cover:media:single';
+const ATTRIBUTE_EXAMPLE =
+  '--attribute title:string --attribute status:enumeration:draft,published --attribute cover:media:single';
+
+// These names would change the prototype of the attributes object, not add an attribute.
+const RESERVED_ATTRIBUTE_NAMES = ['__proto__', 'constructor', 'prototype'];
+
+/** Splits a spec on its first two colons only: `name:type:option`. */
+const splitAttributeSpec = (spec: string): [string, string, string | undefined] => {
+  const first = spec.indexOf(':');
+
+  if (first === -1) {
+    return [spec.trim(), '', undefined];
+  }
+
+  const second = spec.indexOf(':', first + 1);
+  const name = spec.slice(0, first).trim();
+
+  if (second === -1) {
+    return [name, spec.slice(first + 1).trim(), undefined];
+  }
+
+  return [name, spec.slice(first + 1, second).trim(), spec.slice(second + 1).trim()];
+};
 
 /**
- * Parses `--attributes`: a comma-separated list of `name:type`. An enumeration lists its values
- * after a third colon, separated by `|`. A media attribute takes `single` or `multiple` (default).
+ * Parses the `--attribute` flags: one `name:type` spec for each attribute. An enumeration lists
+ * its values after a third colon, separated by commas. A media attribute takes `single` or
+ * `multiple` (default) after a third colon.
  */
-export const parseAttributes = (value: unknown): AttributeAnswer[] => {
-  const input = clean(value);
+/** The rule that Strapi applies to normalised enumeration values when it starts (GraphQL names). */
+const ENUM_VALUE_REGEX = /^[_A-Za-z][_0-9A-Za-z]*$/;
 
-  if (input === undefined) {
+export const parseAttributes = (specs: string[] | undefined): AttributeAnswer[] => {
+  if (specs === undefined) {
     return [];
   }
 
   const names = new Set<string>();
 
-  return input
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== '')
-    .map((entry) => {
-      const fail = (reason: string): never => {
-        throw new GeneratorError(
-          `Invalid --attributes entry "${entry}": ${reason}. Example: --attributes "${ATTRIBUTES_EXAMPLE}".`,
-          { flag: '--attributes' }
+  return specs.map((spec) => {
+    const fail = (reason: string): never => {
+      throw new GeneratorError(
+        `Invalid --attribute "${spec}": ${reason}. Example: ${ATTRIBUTE_EXAMPLE}.`,
+        { flag: '--attribute' }
+      );
+    };
+
+    if (typeof spec !== 'string' || spec.trim() === '') {
+      return fail('the value is empty, use name:type');
+    }
+
+    const [attributeName, attributeType, option] = splitAttributeSpec(spec);
+
+    const nameCheck = validateAttributeInput(attributeName);
+
+    if (nameCheck !== true) {
+      fail(nameCheck);
+    }
+
+    if (attributeName.includes('|')) {
+      fail('the name cannot contain "|"');
+    }
+
+    if (RESERVED_ATTRIBUTE_NAMES.includes(attributeName)) {
+      fail(`"${attributeName}" is a reserved name`);
+    }
+
+    if (names.has(attributeName)) {
+      fail(`the attribute "${attributeName}" is given twice`);
+    }
+
+    names.add(attributeName);
+
+    if (attributeType === '') {
+      fail('the type is missing, use name:type');
+    }
+
+    if (!ATTRIBUTE_TYPES.includes(attributeType)) {
+      fail(`unknown type "${attributeType}". Types: ${ATTRIBUTE_TYPES.join(', ')}`);
+    }
+
+    if (attributeType === 'enumeration') {
+      const values = (option ?? '').split(',').map((item) => item.trim());
+
+      if (option === undefined || option === '') {
+        fail('an enumeration needs its values, use name:enumeration:value1,value2');
+      }
+
+      if (values.some((item) => item === '')) {
+        fail('an enumeration value is empty');
+      }
+
+      const withPipe = values.find((item) => item.includes('|'));
+
+      if (withPipe !== undefined) {
+        fail(`the value "${withPipe}" contains "|". Separate the values with commas`);
+      }
+
+      // Strapi checks the same rules when it starts, so a value it rejects stops the app.
+      const regressed = values.map((item) => strings.toRegressedEnumValue(item));
+
+      const invalid = values.find((item, index) => !ENUM_VALUE_REGEX.test(regressed[index]));
+
+      if (invalid !== undefined) {
+        fail(
+          `the value "${invalid}" must start with a letter or "_", and contain letters, digits, spaces or "_"`
         );
-      };
-
-      const [attributeName = '', attributeType = '', ...rest] = entry
-        .split(':')
-        .map((part) => part.trim());
-      const option = rest.join(':');
-
-      const nameCheck = validateAttributeInput(attributeName);
-
-      if (nameCheck !== true) {
-        fail(nameCheck);
       }
 
-      if (names.has(attributeName)) {
-        fail(`the attribute "${attributeName}" is listed twice`);
+      const collision = regressed.find((item, index) => regressed.indexOf(item) !== index);
+
+      if (collision !== undefined) {
+        const colliding = values.filter((_item, index) => regressed[index] === collision);
+
+        fail(
+          `the values ${colliding.map((item) => `"${item}"`).join(' and ')} are the same once normalised to "${collision}"`
+        );
       }
 
-      names.add(attributeName);
+      return { attributeName, attributeType, enum: values.join(',') };
+    }
 
-      if (attributeType === '') {
-        fail('the type is missing, use name:type');
+    if (attributeType === 'media') {
+      if (option !== undefined && option !== 'single' && option !== 'multiple') {
+        fail(`a media attribute takes "single" or "multiple", not "${option}"`);
       }
 
-      if (!ATTRIBUTE_TYPES.includes(attributeType)) {
-        fail(`unknown type "${attributeType}". Types: ${ATTRIBUTE_TYPES.join(', ')}`);
-      }
+      return { attributeName, attributeType, multiple: option !== 'single' };
+    }
 
-      if (attributeType === 'enumeration') {
-        const values = option
-          .split('|')
-          .map((item) => item.trim())
-          .filter((item) => item !== '');
+    if (option !== undefined) {
+      fail(`the type "${attributeType}" takes no option`);
+    }
 
-        if (values.length === 0) {
-          fail('an enumeration needs its values, use name:enumeration:value1|value2');
-        }
-
-        return { attributeName, attributeType, enum: values.join(',') };
-      }
-
-      if (attributeType === 'media') {
-        if (option !== '' && option !== 'single' && option !== 'multiple') {
-          fail(`a media attribute takes "single" or "multiple", not "${option}"`);
-        }
-
-        return { attributeName, attributeType, multiple: option !== 'single' };
-      }
-
-      if (option !== '') {
-        fail(`the type "${attributeType}" takes no option`);
-      }
-
-      return { attributeName, attributeType };
-    });
+    return { attributeName, attributeType };
+  });
 };
 
 const normaliseFolderPath = (path: string) => {
@@ -273,26 +345,10 @@ const normaliseFolderPath = (path: string) => {
     .toLowerCase();
 };
 
-/**
- * `--folder` names an existing folder (a nested one as "Parent/Child"), or a new top-level folder.
- */
-const resolveFolder = (
-  value: unknown,
-  { basePath, kind, destination }: { basePath: string; kind: string; destination: string }
-): { folder?: FolderSelection } => {
-  const folder = clean(value);
+type ContentStructureGroups = NonNullable<ReturnType<typeof getSectionGroups>>;
 
-  if (folder === undefined) {
-    return {};
-  }
-
-  if (destination === 'plugin') {
-    throw new GeneratorError(
-      'You cannot use --folder with --plugin: a plugin content type cannot be added to a folder.',
-      { flag: '--folder' }
-    );
-  }
-
+/** Reads the folders of a section, and fails when the content-structure file cannot be used. */
+const readFolderGroups = (basePath: string, kind: string): ContentStructureGroups => {
   const read = readContentStructureFile(basePath);
 
   if (read.status === 'invalid') {
@@ -312,13 +368,35 @@ const resolveFolder = (
     );
   }
 
+  return groups;
+};
+
+const assertFolderDestination = (destination: string | undefined) => {
+  if (destination === 'plugin') {
+    throw new GeneratorError(
+      'You cannot use --folder with --plugin: a plugin content type cannot be added to a folder.',
+      { flag: '--folder' }
+    );
+  }
+};
+
+/**
+ * `--folder` names an existing folder (a nested one as "Parent/Child"), or a new top-level folder.
+ */
+export const resolveFolder = (
+  folder: string,
+  { basePath, kind, destination }: { basePath: string; kind: string; destination?: string }
+): FolderSelection => {
+  assertFolderDestination(destination);
+
+  const groups = readFolderGroups(basePath, kind);
   const target = normaliseFolderPath(folder);
   const match = listFolderChoices(groups).find((choice) => {
     return normaliseFolderPath(choice.name) === target;
   });
 
   if (match) {
-    return { folder: { targetGroupId: match.value } };
+    return { targetGroupId: match.value };
   }
 
   if (folder.includes('/')) {
@@ -328,47 +406,67 @@ const resolveFolder = (
     );
   }
 
-  return { folder: { newFolderName: folder } };
+  return { newFolderName: folder };
 };
 
-const resolveContentTypeAnswers = (options: GeneratorOptions, basePath: string) => {
-  const displayName = requireName('content-type', options);
+const resolveKind = (flags: GeneratorFlags): string | undefined => {
+  const kind = optionalFlag(flags.kind, '--kind');
 
-  const singularName = clean(options.singularName) ?? slugify(displayName);
-  assertValid(kebabCase(singularName), '--singular-name', singularName);
-
-  const pluralName = clean(options.pluralName) ?? pluralize(singularName);
-  assertValid(kebabCase(pluralName), '--plural-name', pluralName);
-
-  if (singularName === pluralName) {
-    throw new GeneratorError(
-      `The singular and plural names are both "${singularName}". Set a different --plural-name.`,
-      { flag: '--plural-name' }
-    );
-  }
-
-  const kind = clean(options.kind) ?? 'collectionType';
-
-  if (!(CONTENT_TYPE_KINDS as readonly string[]).includes(kind)) {
+  if (kind !== undefined && !(CONTENT_TYPE_KINDS as readonly string[]).includes(kind)) {
     throw new GeneratorError(`Invalid --kind "${kind}": use ${CONTENT_TYPE_KINDS.join(' or ')}.`, {
       flag: '--kind',
     });
   }
 
-  const attributes = parseAttributes(options.attributes);
+  return kind;
+};
 
-  const resolved = resolveDestination(options, basePath, 'new');
+const assertDifferentNames = (singularName?: unknown, pluralName?: unknown) => {
+  if (singularName !== undefined && singularName === pluralName) {
+    throw new GeneratorError(
+      `The singular and plural names are both "${singularName}". Set a different --plural-name.`,
+      { flag: '--plural-name' }
+    );
+  }
+};
+
+/**
+ * The destination of a content type. `--api` with an API that does not exist creates that API,
+ * as the "new API" prompt does.
+ */
+const contentTypeDestination = (
+  resolved: NonNullable<ReturnType<typeof resolveDestinationFlags>>,
+  basePath: string
+): Record<string, string> => {
+  if (resolved.destination === 'api') {
+    const exists = listDirectories(join(basePath, 'api')).includes(resolved.api);
+
+    return exists ? resolved : { destination: 'new', id: resolved.api };
+  }
+
+  return resolved;
+};
+
+const resolveContentTypeAnswers = (flags: GeneratorFlags, basePath: string) => {
+  const displayName = requireName('content-type', flags);
+
+  const singularName = optionalFlag(flags.singularName, '--singular-name') ?? slugify(displayName);
+  assertValid(kebabCase(singularName), '--singular-name', singularName);
+
+  const pluralName = optionalFlag(flags.pluralName, '--plural-name') ?? pluralize(singularName);
+  assertValid(kebabCase(pluralName), '--plural-name', pluralName);
+  assertDifferentNames(singularName, pluralName);
+
+  const kind = resolveKind(flags) ?? 'collectionType';
+  const attributes = parseAttributes(flags.attribute);
+  const resolved = resolveDestinationFlags(flags, basePath);
 
   // Without --api, the content type gets a new API named after it, as the interactive default
   // does. Like the prompt, it refuses a name that an API already uses: only --api adds to one.
   let destination: Record<string, string>;
 
-  if (resolved.destination === 'plugin') {
-    destination = resolved;
-  } else if (resolved.destination === 'api') {
-    const exists = listDirectories(join(basePath, 'api')).includes(resolved.api);
-
-    destination = exists ? resolved : { destination: 'new', id: resolved.api };
+  if (resolved !== undefined) {
+    destination = contentTypeDestination(resolved, basePath);
   } else {
     if (listDirectories(join(basePath, 'api')).includes(singularName)) {
       throw new GeneratorError(
@@ -380,15 +478,25 @@ const resolveContentTypeAnswers = (options: GeneratorOptions, basePath: string) 
     destination = { destination: 'new', id: singularName };
   }
 
+  const folder = optionalFlag(flags.folder, '--folder');
+
   return {
     displayName,
     singularName,
     pluralName,
     kind,
     attributes,
-    bootstrapApi: options.bootstrapApi ?? true,
+    bootstrapApi: flags.bootstrapApi ?? true,
     ...destination,
-    ...resolveFolder(options.folder, { basePath, kind, destination: destination.destination }),
+    ...(folder === undefined
+      ? {}
+      : {
+          folder: resolveFolder(folder, {
+            basePath,
+            kind,
+            destination: destination.destination,
+          }),
+        }),
   };
 };
 
@@ -400,7 +508,7 @@ const resolveContentTypeAnswers = (options: GeneratorOptions, basePath: string) 
  */
 export const resolveAnswers = (
   generator: string,
-  options: GeneratorOptions,
+  flags: GeneratorFlags,
   { dir = process.cwd() }: { dir?: string } = {}
 ): Record<string, unknown> => {
   if (!isGeneratorName(generator)) {
@@ -413,20 +521,20 @@ export const resolveAnswers = (
 
   switch (generator) {
     case 'content-type':
-      return resolveContentTypeAnswers(options, basePath);
+      return resolveContentTypeAnswers(flags, basePath);
 
     case 'migration': {
-      const name = requireName(generator, options);
+      const name = requireName(generator, flags);
       assertValid(validateFileNameInput(name), '--name', name);
 
       return { name };
     }
 
     case 'api': {
-      const id = requireName(generator, options);
+      const id = requireName(generator, flags);
       assertValid(validateInput(id), '--name', id);
 
-      const plugin = clean(options.plugin);
+      const plugin = optionalFlag(flags.plugin, '--plugin');
 
       if (plugin === undefined) {
         return { id, isPluginApi: false };
@@ -436,34 +544,201 @@ export const resolveAnswers = (
     }
 
     case 'middleware': {
-      const name = requireName(generator, options);
+      const name = requireName(generator, flags);
       assertValid(validateInput(name), '--name', name);
 
-      return { name, ...resolveDestination(options, basePath, 'root') };
+      return { name, ...(resolveDestinationFlags(flags, basePath) ?? { destination: 'root' }) };
     }
 
     case 'policy': {
-      const id = requireName(generator, options);
+      const id = requireName(generator, flags);
       assertValid(validateInput(id), '--name', id);
 
-      return { id, ...resolveDestination(options, basePath, 'root') };
+      return { id, ...(resolveDestinationFlags(flags, basePath) ?? { destination: 'root' }) };
     }
 
     case 'service': {
       // The service prompt has no validator. Only reject what cannot be a file name, so a name
       // the prompt accepts (for example "email_service") also works as a flag.
-      const id = requireName(generator, options);
+      const id = requireName(generator, flags);
       assertValid(validateFileNameInput(id), '--name', id);
 
-      return { id, ...resolveDestination(options, basePath, 'new') };
+      return { id, ...(resolveDestinationFlags(flags, basePath) ?? { destination: 'new' }) };
     }
 
     case 'controller':
     default: {
-      const id = requireName(generator, options);
+      const id = requireName(generator, flags);
       assertValid(validateInput(id), '--name', id);
 
-      return { id, ...resolveDestination(options, basePath, 'new') };
+      return { id, ...(resolveDestinationFlags(flags, basePath) ?? { destination: 'new' }) };
     }
   }
+};
+
+/**
+ * The answers that the flags give before the prompts run, for `--interactive` with flags. The
+ * prompts skip a question whose answer is in `answers`.
+ */
+export interface Prefill {
+  answers: Record<string, unknown>;
+  /** The `--folder` flag. The content type prompts resolve it once the kind is known. */
+  folder?: (context: { kind: string; destination?: string }) => FolderSelection;
+}
+
+const NAME_ANSWER: Record<GeneratorName, string> = {
+  api: 'id',
+  controller: 'id',
+  'content-type': 'displayName',
+  policy: 'id',
+  middleware: 'name',
+  migration: 'name',
+  service: 'id',
+};
+
+const NAME_VALIDATORS: Record<GeneratorName, ((input: string) => true | string) | undefined> = {
+  api: validateInput,
+  controller: validateInput,
+  'content-type': undefined,
+  policy: validateInput,
+  middleware: validateInput,
+  migration: validateFileNameInput,
+  service: validateFileNameInput,
+};
+
+const resolveContentTypePrefill = (flags: GeneratorFlags, basePath: string): Prefill => {
+  const answers: Record<string, unknown> = {};
+
+  const displayName = optionalFlag(flags.name, '--name');
+
+  const givenSingularName = optionalFlag(flags.singularName, '--singular-name');
+  if (givenSingularName !== undefined) {
+    assertValid(kebabCase(givenSingularName), '--singular-name', givenSingularName);
+  }
+
+  const givenPluralName = optionalFlag(flags.pluralName, '--plural-name');
+  if (givenPluralName !== undefined) {
+    assertValid(kebabCase(givenPluralName), '--plural-name', givenPluralName);
+  }
+
+  if (givenSingularName !== undefined && givenPluralName !== undefined) {
+    assertDifferentNames(givenSingularName, givenPluralName);
+  }
+
+  // As in flag mode, the singular and plural names come from --name when they are not given. A
+  // name worked out from --name is used only when it is valid: otherwise its prompt asks for it.
+  const derivedSingularName = displayName === undefined ? undefined : slugify(displayName);
+  const singularName =
+    givenSingularName ??
+    (derivedSingularName !== undefined && kebabCase(derivedSingularName) === true
+      ? derivedSingularName
+      : undefined);
+  if (singularName !== undefined) {
+    answers.singularName = singularName;
+  }
+
+  const derivedPluralName =
+    displayName === undefined || singularName === undefined ? undefined : pluralize(singularName);
+  const pluralName =
+    givenPluralName ??
+    (derivedPluralName !== undefined &&
+    kebabCase(derivedPluralName) === true &&
+    derivedPluralName !== singularName
+      ? derivedPluralName
+      : undefined);
+  if (pluralName !== undefined) {
+    answers.pluralName = pluralName;
+  }
+
+  const kind = resolveKind(flags);
+  if (kind !== undefined) {
+    answers.kind = kind;
+  }
+
+  if (flags.attribute !== undefined) {
+    answers.attributes = parseAttributes(flags.attribute);
+  }
+
+  if (flags.bootstrapApi !== undefined) {
+    answers.bootstrapApi = flags.bootstrapApi;
+  }
+
+  const resolved = resolveDestinationFlags(flags, basePath);
+  if (resolved !== undefined) {
+    Object.assign(answers, contentTypeDestination(resolved, basePath));
+  }
+
+  const folder = optionalFlag(flags.folder, '--folder');
+
+  if (folder === undefined) {
+    return { answers };
+  }
+
+  // Check now what does not depend on the answers to the prompts.
+  assertFolderDestination(answers.destination as string | undefined);
+
+  if (kind !== undefined) {
+    const selection = resolveFolder(folder, { basePath, kind });
+
+    return {
+      answers,
+      folder({ destination }) {
+        assertFolderDestination(destination);
+
+        return selection;
+      },
+    };
+  }
+
+  // The section to read depends on the kind, which a prompt gives later. Check the file only.
+  if (readContentStructureFile(basePath).status === 'invalid') {
+    readFolderGroups(basePath, 'collectionType');
+  }
+
+  return {
+    answers,
+    folder: (context) => resolveFolder(folder, { basePath, ...context }),
+  };
+};
+
+/**
+ * Like `resolveAnswers`, but every flag is optional: it validates the flags that are given and
+ * returns their answers, so the prompts ask only for the others.
+ */
+export const resolvePrefill = (
+  generator: GeneratorName,
+  flags: GeneratorFlags,
+  { dir = process.cwd() }: { dir?: string } = {}
+): Prefill => {
+  const basePath = join(resolve(dir), 'src');
+  let prefill: Prefill;
+
+  if (generator === 'content-type') {
+    prefill = resolveContentTypePrefill(flags, basePath);
+  } else if (generator === 'api') {
+    const plugin = optionalFlag(flags.plugin, '--plugin');
+
+    prefill = {
+      answers:
+        plugin === undefined ? {} : { isPluginApi: true, plugin: resolvePlugin(basePath, plugin) },
+    };
+  } else if (generator === 'migration') {
+    prefill = { answers: {} };
+  } else {
+    prefill = { answers: { ...resolveDestinationFlags(flags, basePath) } };
+  }
+
+  const name = optionalFlag(flags.name, '--name');
+
+  if (name !== undefined) {
+    const validator = NAME_VALIDATORS[generator];
+
+    if (validator) {
+      assertValid(validator(name), '--name', name);
+    }
+
+    prefill.answers[NAME_ANSWER[generator]] = name;
+  }
+
+  return prefill;
 };
