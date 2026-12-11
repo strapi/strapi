@@ -81,7 +81,7 @@ export const LicenseLimitBanner = () => {
   const { license, isError, isLoading } = useLicenseLimits();
   const [isClosed, setIsClosed] = React.useState(false);
 
-  if (isError || isLoading || !license || isClosed) {
+  if (isError || isLoading || !license) {
     return null;
   }
 
@@ -93,6 +93,13 @@ export const LicenseLimitBanner = () => {
 
   const { count, limit, isAcrossInstances } = reachedLimit;
   const isOverLimit = count > limit;
+
+  // Only the banner shown at the limit can be closed. Over the limit, it stays until users are
+  // removed or seats are added, even if it was closed while at the limit.
+  if (isClosed && !isOverLimit) {
+    return null;
+  }
+
   const isGrowth =
     getLicensedPlan({
       licenseStatus: license.licenseStatus,
@@ -120,7 +127,7 @@ export const LicenseLimitBanner = () => {
               })
         }
         closeLabel={formatMessage({ id: 'global.close', defaultMessage: 'Close' })}
-        onClose={() => setIsClosed(true)}
+        onClose={isOverLimit ? undefined : () => setIsClosed(true)}
         action={
           <AlertAction>
             {isGrowth ? (
