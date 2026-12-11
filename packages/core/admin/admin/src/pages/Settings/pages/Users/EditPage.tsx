@@ -36,6 +36,7 @@ import {
   type CredentialChangeError,
 } from './components/CredentialChangeDialog';
 import { MagicLinkCE } from './components/MagicLinkCE';
+import { RegenerateInvitationLink } from './components/RegenerateInvitationLink';
 import { SelectRoles } from './components/SelectRoles';
 import { TwoFactorPanel } from './components/TwoFactorPanel';
 import { UserLockStatus } from './components/UserLockStatus';
@@ -310,9 +311,14 @@ const EditPage = () => {
                 }
               />
               <Layouts.Content>
-                {user?.registrationToken && (
+                {user?.isRegistrationPending && (
                   <Box paddingBottom={6}>
-                    <MagicLink registrationToken={user.registrationToken} />
+                    <RegenerateInvitationLink
+                      userId={user.id}
+                      MagicLink={MagicLink}
+                      canRegenerate={canUpdate}
+                      needsStepUp={credentialChangeNeedsStepUp}
+                    />
                   </Box>
                 )}
                 <Flex direction="column" alignItems="stretch" gap={7}>

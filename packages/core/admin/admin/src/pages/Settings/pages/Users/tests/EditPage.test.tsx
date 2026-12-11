@@ -759,4 +759,92 @@ describe('Users | EditPage', () => {
       });
     });
   });
+
+  describe('invitation link', () => {
+    const pendingUser = {
+      id: 1,
+      firstname: 'John',
+      lastname: 'Doe',
+      email: 'john@doe.com',
+      isActive: false,
+      isRegistrationPending: true,
+      roles: [{ id: 1, code: 'strapi-editor', name: 'Editor' }],
+    };
+
+    const setup = (user: object = pendingUser) => {
+      const requests: Array<{ header: string | null }> = [];
+      server.use(
+        http.get('/admin/users/1', () => HttpResponse.json({ data: user })),
+        http.post('/admin/users/1/registration-token', ({ request }) => {
+          requests.push({ header: request.headers.get('X-Strapi-Reauth') });
+          return HttpResponse.json({
+            data: {
+              registrationToken: 'fresh-token',
+              registrationTokenExpiresAt: '2026-12-18T10:00:00.000Z',
+            },
+          });
+        })
+      );
+      return requests;
+    };
+
+    it('offers a new link for a pending user and shows it once issued', async () => {
+      const requests = setup();
+      const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      await user.click(await screen.findByRole('button', { name: 'Regenerate invitation link' }));
+
+      // The link box, which shows the new link with a copy button
+      expect(
+        await screen.findByText('Copy and share this link to give access to this user')
+      ).toBeInTheDocument();
+      expect(requests).toEqual([{ header: null }]);
+    });
+
+    it('offers nothing for a user who has registered', async () => {
+      setup({ ...pendingUser, isActive: true, isRegistrationPending: false });
+      render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+      await screen.findByRole('heading', { name: 'Edit John Doe' });
+      expect(
+        screen.queryByRole('button', { name: 'Regenerate invitation link' })
+      ).not.toBeInTheDocument();
+    });
+
+    describe('with two-factor authentication on', () => {
+      const originalFuture = window.strapi.future;
+
+      beforeEach(() => {
+        window.strapi.future = { isEnabled: (name) => name === 'unstableAdminMfa' };
+      });
+
+      afterEach(() => {
+        window.strapi.future = originalFuture;
+      });
+
+      it('asks an enrolled admin for a step-up naming the user first', async () => {
+        const { handlers, record } = mockStepUp({ methods: ['totp', 'recovery'] });
+        server.use(...handlers);
+        const requests = setup();
+        const { user } = render(<EditPage />, { initialEntries: ['/settings/users/1'] });
+
+        await user.click(await screen.findByRole('button', { name: 'Regenerate invitation link' }));
+        await user.type(await screen.findByLabelText(/authentication code/i), '123456');
+        const dialog = await screen.findByRole('alertdialog');
+        await user.click(
+          within(dialog).getByRole('button', { name: 'Regenerate invitation link' })
+        );
+
+        await waitFor(() => expect(requests).toHaveLength(1));
+        expect(record.bodies).toEqual([
+          { action: 'users.credentials', subjectId: 1, method: 'totp', code: '123456' },
+        ]);
+        expect(requests[0]).toEqual({ header: 'step-up-token-1' });
+        // The link box, which shows the new link with a copy button
+        expect(
+          await screen.findByText('Copy and share this link to give access to this user')
+        ).toBeInTheDocument();
+      });
+    });
+  });
 });

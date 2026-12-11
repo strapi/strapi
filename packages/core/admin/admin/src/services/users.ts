@@ -9,7 +9,8 @@ import type { Data } from '@strapi/types';
 
 /** `GET /admin/users(/:id)` append the two-factor state for `admin::users.update` holders. */
 type AdminUserListItem = Users.FindAll.Response['data']['results'][number] &
-  Users.AdminUserMfaState;
+  Users.AdminUserMfaState &
+  Pick<Users.FindOne.Response['data'], 'isRegistrationPending'>;
 
 const usersService = adminApi
   .enhanceEndpoints({
@@ -90,6 +91,19 @@ const usersService = adminApi
             ];
           }
         },
+      }),
+      regenerateRegistrationToken: builder.mutation<
+        Users.RegenerateRegistrationToken.Response['data'],
+        /** `reauthToken`: a step-up for `users.credentials` naming this user, when two-factor
+         * authentication asks the acting admin for one. */
+        Users.RegenerateRegistrationToken.Params & { reauthToken?: string }
+      >({
+        query: ({ id, reauthToken }) => ({
+          url: `/admin/users/${id}/registration-token`,
+          method: 'POST',
+          ...(reauthToken ? { config: { headers: { [REAUTH_HEADER]: reauthToken } } } : {}),
+        }),
+        transformResponse: (res: Users.RegenerateRegistrationToken.Response) => res.data,
       }),
       deleteManyUsers: builder.mutation<
         Users.DeleteMany.Response['data'],
@@ -218,6 +232,7 @@ const {
   useGetUsersQuery,
   useUpdateUserMutation,
   useDeleteManyUsersMutation,
+  useRegenerateRegistrationTokenMutation,
   useGetRolesQuery,
   useCreateRoleMutation,
   useUpdateRoleMutation,
@@ -230,6 +245,7 @@ const useAdminUsers = useGetUsersQuery;
 
 export {
   useUpdateUserMutation,
+  useRegenerateRegistrationTokenMutation,
   useGetRolesQuery,
   useAdminUsers,
   useDeleteManyUsersMutation,
