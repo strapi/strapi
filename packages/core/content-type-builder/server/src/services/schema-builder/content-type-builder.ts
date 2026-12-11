@@ -136,7 +136,7 @@ const toTargetAttributeFormat = (attribute: InternalAttribute): InternalAttribut
 
   const targetAttribute = inversedBy || mappedBy;
 
-  if (_.isNil(targetAttribute)) {
+  if (targetAttribute == null) {
     return attribute;
   }
 
@@ -721,7 +721,7 @@ export default function createComponentBuilder() {
         (Object.values(newAttributes) as InternalAttribute[])
           .filter((attribute) => isRelation(attribute))
           .map((attribute) => attribute as InternalRelationAttribute)
-          .filter(({ targetAttribute }) => !_.isNil(targetAttribute)),
+          .filter(({ targetAttribute }) => targetAttribute != null),
         ({ target, targetAttribute }) => `${target}.${targetAttribute}`
       );
       const counterpartBeforeSave = (attribute: InternalRelationAttribute) =>
@@ -951,7 +951,7 @@ export default function createComponentBuilder() {
 
             // In a self pair, the other side that the save already decided comes first
             const decidedOtherSide =
-              relationAttribute.target === uid && !_.isNil(relationAttribute.targetAttribute)
+              relationAttribute.target === uid && relationAttribute.targetAttribute != null
                 ? (newAttributes[relationAttribute.targetAttribute] as InternalRelationAttribute)
                     ?.dominant
                 : undefined;

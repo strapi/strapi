@@ -1,4 +1,4 @@
-import { get, isString, toNumber } from 'lodash';
+import { get, toNumber } from 'lodash';
 import type { Schema } from '@strapi/types';
 import bcrypt from 'bcryptjs';
 
@@ -20,7 +20,7 @@ const transforms: Transforms = {
       throw new Error('Invalid attribute type');
     }
 
-    if (!isString(value) && !(value instanceof Buffer)) {
+    if (typeof value !== 'string' && !(value instanceof Buffer)) {
       return value;
     }
 

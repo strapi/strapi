@@ -3,7 +3,7 @@
  * You can read more here: https://docs.strapi.io/developer-docs/latest/developer-resources/database-apis-reference/rest-api.html#filters
  */
 
-import _, { cloneDeep, get, isEmpty, isObject, isString, toNumber } from 'lodash';
+import _, { cloneDeep, get, isEmpty, isObject, toNumber } from 'lodash';
 import {
   constants,
   hasDraftAndPublish,
@@ -242,7 +242,7 @@ class InvalidPopulateError extends ValidationError {
 }
 
 function validateOrder(order: string): asserts order is SortOrder {
-  if (!isString(order) || !['asc', 'desc'].includes(order.toLocaleLowerCase())) {
+  if (typeof order !== 'string' || !['asc', 'desc'].includes(order.toLocaleLowerCase())) {
     throw new InvalidOrderError();
   }
 }
@@ -256,7 +256,7 @@ const convertOrderingQueryParams = (ordering: unknown) => {
 };
 
 const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every(isString);
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
 
 /**
  * Describes a filter key that `convertAndSanitizeFilters` removed because it is neither an
@@ -347,7 +347,7 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
       return {};
     }
 
-    if (!isString(trimmed)) {
+    if (typeof trimmed !== 'string') {
       throw new ValidationError('Invalid sort query');
     }
 
@@ -413,7 +413,7 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
   const convertStartQueryParams = (startQuery: unknown): number => {
     const startAsANumber = toNumber(startQuery);
 
-    if (!_.isInteger(startAsANumber) || startAsANumber < 0) {
+    if (!Number.isInteger(startAsANumber) || startAsANumber < 0) {
       throw new ValidationError(
         `convertStartQueryParams expected a positive integer got ${startAsANumber}`
       );
@@ -428,7 +428,7 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
   const convertLimitQueryParams = (limitQuery: unknown): number | undefined => {
     const limitAsANumber = toNumber(limitQuery);
 
-    if (!_.isInteger(limitAsANumber) || (limitAsANumber !== -1 && limitAsANumber < 0)) {
+    if (!Number.isInteger(limitAsANumber) || (limitAsANumber !== -1 && limitAsANumber < 0)) {
       throw new ValidationError(
         `convertLimitQueryParams expected a positive integer got ${limitAsANumber}`
       );
@@ -538,7 +538,7 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
     const { attributes } = schema;
     return Object.entries(populate).reduce((acc, [key, subPopulate]) => {
       // Try converting strings to regular booleans if possible
-      if (_.isString(subPopulate)) {
+      if (typeof subPopulate === 'string') {
         try {
           const subPopulateAsBoolean = parseType({ type: 'boolean', value: subPopulate });
           // Only true is accepted as a boolean populate value
@@ -548,7 +548,7 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
         }
       }
 
-      if (_.isBoolean(subPopulate)) {
+      if (typeof subPopulate === 'boolean') {
         // Only true is accepted as a boolean populate value
         return subPopulate === true ? { ...acc, [key]: true } : acc;
       }
@@ -667,11 +667,11 @@ const createTransformer = ({ getModel, onUnknownFilterKey }: TransformerOptions)
   };
 
   const convertNestedPopulate = (subPopulate: boolean | PopulateObjectParams, schema?: Model) => {
-    if (_.isString(subPopulate)) {
+    if (typeof subPopulate === 'string') {
       return parseType({ type: 'boolean', value: subPopulate, forceCast: true });
     }
 
-    if (_.isBoolean(subPopulate)) {
+    if (typeof subPopulate === 'boolean') {
       return subPopulate;
     }
 

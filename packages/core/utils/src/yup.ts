@@ -1,6 +1,6 @@
 /* eslint-disable no-template-curly-in-string */
 import * as yup from 'yup';
-import _, { isNumber, get } from 'lodash';
+import { get } from 'lodash';
 import { strings } from './primitives';
 import { printValue } from './print-value';
 import { EMAIL_REGEX } from './email-regex';
@@ -9,9 +9,9 @@ export * from 'yup';
 
 export const strapiID = (): InstanceType<typeof StrapiIDSchema> => new StrapiIDSchema();
 
-const isNotNilTest = (value: unknown) => !_.isNil(value);
+const isNotNilTest = (value: unknown) => value != null;
 
-const isNotNullTest = (value: unknown) => !_.isNull(value);
+const isNotNullTest = (value: unknown) => value !== null;
 
 yup.addMethod(yup.mixed, 'notNil', function isNotNill(msg = '${path} must be defined.') {
   return this.test('defined', msg, isNotNilTest);
@@ -25,7 +25,7 @@ yup.addMethod(yup.mixed, 'isFunction', function isFunction(message = '${path} is
   return this.test(
     'is a function',
     message,
-    (value) => _.isUndefined(value) || _.isFunction(value)
+    (value) => value === undefined || typeof value === 'function'
   );
 });
 
@@ -56,7 +56,9 @@ yup.addMethod(
     return this.test(
       'only contains functions',
       message,
-      (value) => _.isUndefined(value) || (value && Object.values(value).every(_.isFunction))
+      (value) =>
+        value === undefined ||
+        (value && Object.values(value).every((item) => typeof item === 'function'))
     );
   }
 );
@@ -115,7 +117,10 @@ export class StrapiIDSchema extends yup.MixedSchema {
   }
 
   _typeCheck(value: unknown): value is string | number {
-    return typeof value === 'string' || (isNumber(value) && Number.isInteger(value) && value >= 0);
+    return (
+      typeof value === 'string' ||
+      (typeof value === 'number' && Number.isInteger(value) && value >= 0)
+    );
   }
 }
 

@@ -3,7 +3,6 @@ import * as React from 'react';
 import { darkTheme, lightTheme } from '@strapi/design-system';
 import { Cloud, Clock, User, TrendUp } from '@strapi/icons';
 import invariant from 'invariant';
-import isFunction from 'lodash/isFunction';
 import merge from 'lodash/merge';
 import pick from 'lodash/pick';
 import uniq from 'lodash/uniq';
@@ -295,7 +294,7 @@ class StrapiApp {
       }
     });
 
-    if (isFunction(customBootstrap)) {
+    if (typeof customBootstrap === 'function') {
       customBootstrap({
         addComponents: this.addComponents,
         addFields: this.addFields,
@@ -433,7 +432,7 @@ class StrapiApp {
       this.appPlugins[plugin].register(this);
     });
 
-    if (isFunction(customRegister)) {
+    if (typeof customRegister === 'function') {
       customRegister(this);
     }
 

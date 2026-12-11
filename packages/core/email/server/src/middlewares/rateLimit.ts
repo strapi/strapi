@@ -1,6 +1,6 @@
 import type { Context, Next } from 'koa';
 import { errors } from '@strapi/utils';
-import { get, isString } from 'lodash';
+import { get } from 'lodash';
 import type { Core } from '@strapi/types';
 
 const { RateLimitError } = errors;
@@ -19,7 +19,8 @@ export default (config: any, { strapi }: { strapi: Core.Strapi }) =>
       const rateLimit = require('koa2-ratelimit').RateLimit;
 
       const requestEmail = get(ctx, 'request.body.email');
-      const userEmail = isString(requestEmail) ? requestEmail.toLowerCase() : 'unknownEmail';
+      const userEmail =
+        typeof requestEmail === 'string' ? requestEmail.toLowerCase() : 'unknownEmail';
 
       const loadConfig = {
         interval: { min: 5 },

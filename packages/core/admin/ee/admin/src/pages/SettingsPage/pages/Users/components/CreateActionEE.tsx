@@ -2,7 +2,6 @@ import * as React from 'react';
 
 import { Button, Flex, Tooltip } from '@strapi/design-system';
 import { Mail, WarningCircle } from '@strapi/icons';
-import isNil from 'lodash/isNil';
 import { useIntl } from 'react-intl';
 
 import { getLicensedPlan } from '../../../../../../../../shared/utils/get-project-type';
@@ -30,7 +29,7 @@ export const CreateActionEE = React.forwardRef<HTMLButtonElement, CreateActionCE
 
     return (
       <Flex width="100%" gap={2}>
-        {!isNil(permittedSeats) && shouldStopCreate && (
+        {permittedSeats != null && shouldStopCreate && (
           <Tooltip
             label={formatMessage(
               {

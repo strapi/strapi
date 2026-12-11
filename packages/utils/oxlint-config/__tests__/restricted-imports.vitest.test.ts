@@ -59,7 +59,19 @@ const nativeStringArrayHelpers = [
   'every',
 ];
 
-describe('no-restricted-imports for lodash string and array helpers', () => {
+const nativeTypeChecks = [
+  'isString',
+  'isNil',
+  'isNull',
+  'isUndefined',
+  'isNumber',
+  'isBoolean',
+  'isFunction',
+  'isInteger',
+  'isDate',
+];
+
+describe('no-restricted-imports for lodash string and array helpers and type checks', () => {
   test.each(nativeStringArrayHelpers)('reports %s as a named, deep and deep .js import', (name) => {
     const source = [
       `import { ${name} } from 'lodash';`,
@@ -76,6 +88,16 @@ describe('no-restricted-imports for lodash string and array helpers', () => {
     );
 
     expect(lintLines(source)).toEqual([1, 2]);
+  });
+
+  test.each(nativeTypeChecks)('reports %s as a named, deep and deep .js import', (name) => {
+    const source = [
+      `import { ${name} } from 'lodash';`,
+      `import a from 'lodash/${name}';`,
+      `import b from 'lodash/${name}.js';`,
+    ].join('\n');
+
+    expect(lintLines(source)).toEqual([1, 2, 3]);
   });
 
   test('ignores unrestricted lodash imports', () => {

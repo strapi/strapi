@@ -92,7 +92,7 @@ export const isValidDefaultJSON: CommonTestConfig = {
       return true;
     }
 
-    if (_.isNumber(val) || _.isNull(val) || _.isObject(val) || Array.isArray(val)) {
+    if (typeof val === 'number' || val === null || _.isObject(val) || Array.isArray(val)) {
       return true;
     }
 

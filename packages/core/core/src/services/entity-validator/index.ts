@@ -3,7 +3,7 @@
  * Module that will validate input data for entity creation or edition
  */
 
-import { uniqBy, castArray, isNil, mergeWith, get, has, isEmpty, isObject } from 'lodash';
+import { uniqBy, castArray, mergeWith, get, has, isEmpty, isObject } from 'lodash';
 import jsonLogic from 'json-logic-js';
 import * as strapiUtils from '@strapi/utils';
 import type { Modules, UID, Struct, Schema } from '@strapi/types';
@@ -267,7 +267,7 @@ const createDzValidator =
  * regardless of the input shape (mirrors `buildRelationsStore`'s source extraction).
  */
 const hasRelationValue = (value: unknown): boolean => {
-  if (isNil(value)) {
+  if (value == null) {
     return false;
   }
 
@@ -279,10 +279,10 @@ const hasRelationValue = (value: unknown): boolean => {
     const connect = (value as { connect?: unknown }).connect;
     const set = (value as { set?: unknown }).set;
 
-    if (!isNil(connect)) {
+    if (connect != null) {
       return Array.isArray(connect) ? connect.length > 0 : true;
     }
-    if (!isNil(set)) {
+    if (set != null) {
       return Array.isArray(set) ? set.length > 0 : true;
     }
 
@@ -313,16 +313,16 @@ const isDisconnectOnly = (value: unknown): boolean => {
     disconnect?: unknown;
   };
 
-  if (!isNil(set)) {
+  if (set != null) {
     return false;
   }
 
-  const hasAdditions = !isNil(connect) && (!Array.isArray(connect) || connect.length > 0);
+  const hasAdditions = connect != null && (!Array.isArray(connect) || connect.length > 0);
   if (hasAdditions) {
     return false;
   }
 
-  return !isNil(disconnect) && (!Array.isArray(disconnect) || disconnect.length > 0);
+  return disconnect != null && (!Array.isArray(disconnect) || disconnect.length > 0);
 };
 
 /**
@@ -376,9 +376,9 @@ const relationRequiredFails = (
     }
 
     // A connect-only empty is a no-op, not an emptying operation.
-    if (isObject(value) && !isNil((value as { connect?: unknown }).connect)) {
+    if (isObject(value) && (value as { connect?: unknown }).connect != null) {
       const connect = (value as { connect?: unknown }).connect;
-      const hasSet = !isNil((value as { set?: unknown }).set);
+      const hasSet = (value as { set?: unknown }).set != null;
       if (!hasSet && Array.isArray(connect) && connect.length === 0) {
         return false;
       }
@@ -709,7 +709,7 @@ const buildRelationsStore = <TUID extends UID.Schema>({
       const attribute = currentModel.attributes[attributeName];
       const value = data[attributeName];
 
-      if (isNil(value)) {
+      if (value == null) {
         return result;
       }
 
@@ -731,9 +731,9 @@ const buildRelationsStore = <TUID extends UID.Schema>({
           if (Array.isArray(value)) {
             source = value;
           } else if (isObject(value)) {
-            if ('connect' in value && !isNil(value.connect)) {
+            if ('connect' in value && value.connect != null) {
               source = value.connect as RelationSource[];
-            } else if ('set' in value && !isNil(value.set)) {
+            } else if ('set' in value && value.set != null) {
               source = value.set as RelationSource[];
             } else {
               source = [];
