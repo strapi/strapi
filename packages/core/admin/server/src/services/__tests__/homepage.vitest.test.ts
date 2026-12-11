@@ -14,6 +14,14 @@ const createMockAdminStore = (initialValue?: any) => {
   };
 };
 
+const updatedAt = '2026-01-01T00:00:00.000Z';
+const invalidStoredLayouts: Record<string, unknown> = {
+  'an unknown key': { version: 1, widgets: [{ uid: 'a', width: 6 }], updatedAt, extra: true },
+  'a width that is not allowed': { version: 1, widgets: [{ uid: 'a', width: 3 }], updatedAt },
+  'an invalid updatedAt': { version: 1, widgets: [{ uid: 'a', width: 6 }], updatedAt: 'today' },
+  'no version': { widgets: [{ uid: 'a', width: 6 }], updatedAt },
+};
+
 type I18nMock = { locales: Array<{ code: string; name: string }> } | undefined;
 
 const createKeyStatisticsStrapi = (i18n: I18nMock) => {
@@ -121,6 +129,43 @@ describe('homepageService', () => {
       expect(result).toEqual(stored);
       expect(mockStore.get).toHaveBeenCalledWith({ key: 'homepage-layout:7' });
     });
+
+    test('returns a stored layout saved without updatedAt, stamped with the current time', async () => {
+      const stored = {
+        version: 1,
+        widgets: [
+          { uid: 'w-1', width: 6 },
+          { uid: 'w-2', width: 12 },
+        ],
+      };
+      const mockStore = createMockAdminStore(stored);
+      const mockStrapi = {
+        store: () => mockStore,
+      } as unknown as Core.Strapi;
+
+      const result = await homepageService({ strapi: mockStrapi }).getHomepageLayout(7);
+
+      expect(result?.version).toBe(1);
+      expect(result?.widgets).toEqual(stored.widgets);
+      expect(Number.isNaN(Date.parse(result?.updatedAt ?? ''))).toBe(false);
+    });
+
+    test.each(Object.entries(invalidStoredLayouts))(
+      'returns null and logs a warning when the stored layout has %s',
+      async (_, stored) => {
+        const mockStore = createMockAdminStore(stored);
+        const warn = vi.fn();
+        const mockStrapi = {
+          store: () => mockStore,
+          log: { warn },
+        } as unknown as Core.Strapi;
+
+        const result = await homepageService({ strapi: mockStrapi }).getHomepageLayout(7);
+
+        expect(result).toBeNull();
+        expect(warn).toHaveBeenCalledTimes(1);
+      }
+    );
   });
 
   describe('updateHomepageLayout', () => {
@@ -187,5 +232,47 @@ describe('homepageService', () => {
       expect(mockStore.get).toHaveBeenCalledWith({ key: 'homepage-layout:9' });
       expect(mockStore.set).toHaveBeenCalledWith({ key: 'homepage-layout:9', value: updated });
     });
+
+    test('removes a widget from a stored layout saved without updatedAt', async () => {
+      const existing = {
+        version: 1,
+        widgets: [
+          { uid: 'x', width: 6 },
+          { uid: 'y', width: 12 },
+        ],
+      };
+      const mockStore = createMockAdminStore(existing);
+      const mockStrapi = {
+        store: () => mockStore,
+      } as unknown as Core.Strapi;
+
+      const service = homepageService({ strapi: mockStrapi });
+      const updated = await service.updateHomepageLayout(9, { widgets: [{ uid: 'y', width: 12 }] });
+
+      expect(updated.widgets).toEqual([{ uid: 'y', width: 12 }]);
+      expect(Number.isNaN(Date.parse(updated.updatedAt))).toBe(false);
+      expect(mockStore.set).toHaveBeenCalledWith({ key: 'homepage-layout:9', value: updated });
+      await expect(service.getHomepageLayout(9)).resolves.toEqual(updated);
+    });
+
+    test.each(Object.entries(invalidStoredLayouts))(
+      'replaces a stored layout that has %s',
+      async (_, stored) => {
+        const mockStore = createMockAdminStore(stored);
+        const mockStrapi = {
+          store: () => mockStore,
+          log: { warn: vi.fn() },
+        } as unknown as Core.Strapi;
+
+        const service = homepageService({ strapi: mockStrapi });
+        const updated = await service.updateHomepageLayout(9, {
+          widgets: [{ uid: 'a', width: 6 }],
+        });
+
+        expect(updated.widgets).toEqual([{ uid: 'a', width: 6 }]);
+        expect(mockStore.set).toHaveBeenCalledWith({ key: 'homepage-layout:9', value: updated });
+        await expect(service.getHomepageLayout(9)).resolves.toEqual(updated);
+      }
+    );
   });
 });
