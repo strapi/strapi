@@ -7,6 +7,7 @@ import {
   adminApi,
   unstable_SettingsListToolbarSelect as SettingsListToolbarSelect,
 } from '@strapi/admin/strapi-admin';
+import { Menu } from '@strapi/design-system';
 import { within } from '@testing-library/react';
 import { defaultTestStoreConfig, fireEvent, render, server, screen, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
@@ -1087,6 +1088,41 @@ describe('Releases home page plugin extensions', () => {
 
     await user.click(within(firstRow).getByText(/^France/));
     expect(screen.getByTestId('location-pathname')).not.toHaveTextContent(/^\/$/);
+  });
+
+  it("doesn't open the release from a menu a plugin cell opens", async () => {
+    capturePluginParams();
+    const onSelect = jest.fn();
+    const addColumn = (name: string, value: unknown) =>
+      name === HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE
+        ? {
+            displayedHeaders: [
+              ...(value as InjectReleasesColumnsArgs).displayedHeaders,
+              {
+                name: 'spaces.scope',
+                label: 'scope',
+                cellFormatter: () => (
+                  <Menu.Root>
+                    <Menu.Trigger>Space actions</Menu.Trigger>
+                    <Menu.Content>
+                      <Menu.Item onSelect={onSelect}>Move to France</Menu.Item>
+                    </Menu.Content>
+                  </Menu.Root>
+                ),
+              },
+            ],
+          }
+        : value;
+    const { user } = renderPage('', addColumn);
+
+    await screen.findByRole('link', { name: 'Holiday newsletter' });
+    const firstRow = screen.getAllByRole('row')[1];
+
+    await user.click(within(firstRow).getByRole('button', { name: 'Space actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move to France' }));
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('location-pathname')).toHaveTextContent(/^\/$/);
   });
 
   it('lets a plugin relabel the name column, which stays first', async () => {

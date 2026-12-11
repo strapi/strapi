@@ -552,6 +552,12 @@ const RELEASES_TABLE_HEADERS: ReleasesTableHeader[] = [
 const CONTROL_SELECTOR =
   'a, button, input, select, textarea, label, [role="button"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="combobox"]';
 
+// A click in a menu, popover or dialog that a plugin cell opens in a portal bubbles to the row
+// through React, though it isn't in the row. Like the Media Library rows, the row ignores it
+// rather than stopping it, so the click still reaches the document, where the menu listens.
+const isClickFromWithin = (event: React.MouseEvent<HTMLElement>) =>
+  event.target instanceof Node && event.currentTarget.contains(event.target);
+
 const stopControlClicks = (event: React.MouseEvent<HTMLElement>) => {
   const control = (event.target as Element).closest(CONTROL_SELECTOR);
 
@@ -616,7 +622,11 @@ const ReleasesTable = ({
               <Table.Row
                 key={release.id}
                 cursor="pointer"
-                onClick={() => navigate(`${release.id}`)}
+                onClick={(event) => {
+                  if (isClickFromWithin(event)) {
+                    navigate(`${release.id}`);
+                  }
+                }}
               >
                 {headers.map(({ name, cellFormatter }) => {
                   switch (name) {
