@@ -6,6 +6,7 @@ package: 'create-strapi-app'
 status: draft
 review_notes:
   - Written from the package source on develop. It needs a maintainer review.
+  - Prompt mode rule 3 (agent sessions) and the split between `AGENT_SESSION_MARKERS` and the weak `@vercel/detect-agent` markers were added in #29133. Check them against `src/utils/invocation.ts`.
 ---
 
 ## Purpose
@@ -15,7 +16,7 @@ Provides the official CLI for Strapi app developers to create new Strapi project
 ## Key concepts
 
 - **Entry point**: `run()` function processes CLI arguments and guides project creation. See [index.ts](https://github.com/strapi/strapi/tree/develop/packages/cli/create-strapi-app).
-- **Interactive prompts**: `prompts.ts` asks for the project directory, the language, the example app, git initialization, and dependency installation. `utils/database.ts` asks for the database. The CLI skips the prompts with `--non-interactive`, in CI, or without a terminal, unless you pass `--interactive`. See [Prompt mode](#prompt-mode).
+- **Interactive prompts**: `prompts.ts` asks for the project directory, the language, the example app, git initialization, and dependency installation. `utils/database.ts` asks for the database. The CLI skips the prompts with `--non-interactive`, when a coding agent runs it, in CI, or without a terminal, unless you pass `--interactive`. See [Prompt mode](#prompt-mode).
 - **No Cloud login**: The CLI does not ask the user to log in to Strapi Cloud. It accepts `--skip-cloud` as a hidden flag that does nothing, so old scripts keep working.
 
 ## Prompt mode
@@ -23,11 +24,12 @@ Provides the official CLI for Strapi app developers to create new Strapi project
 `resolvePromptMode()` in `src/utils/invocation.ts` decides whether the CLI shows prompts. The CLI uses the first rule that matches:
 
 1. `--non-interactive`: the CLI shows no prompts.
-2. `--interactive`: the CLI does not switch to non-interactive mode, also in CI or without a terminal. Each prompt opens its own readline, so the first prompt reads all of a piped stdin. You cannot pipe several answers at once: send each answer after its prompt shows. Other flags still apply: `--quickstart` still skips the prompts, and a flag such as `--typescript` still answers its prompt.
-3. A CI environment, which `ci-info` detects: the CLI shows no prompts, because nobody answers them.
-4. No terminal on stdin or on stdout: the CLI shows no prompts.
+2. `--interactive`: the CLI does not switch to non-interactive mode, also for a coding agent, in CI or without a terminal. Each prompt opens its own readline, so the first prompt reads all of a piped stdin. You cannot pipe several answers at once: send each answer after its prompt shows. Other flags still apply: `--quickstart` still skips the prompts, and a flag such as `--typescript` still answers its prompt.
+3. A coding agent session, which `detectInvocation()` returns as `agentSession`: the CLI shows no prompts. Some agents run commands in a pseudo-terminal (a terminal that a program emulates) without setting `CI`, so rules 4 and 5 do not match for them, and the prompts block the agent. `agentSession` is `true` for `--agent`, for `STRAPI_AGENT`, and for the markers in `AGENT_SESSION_MARKERS`, such as `CLAUDECODE`, `CURSOR_AGENT` and `CODEX_SANDBOX`. These markers are only in the shells where an agent runs commands. `@vercel/detect-agent` also reads markers that a person's terminal sets: `CURSOR_TRACE_ID` (every Cursor integrated terminal), `REPL_ID` (every Replit shell), the `COPILOT_*` settings and the `/opt/.devin` file. These markers give `invocation: 'agent'` for telemetry, but the CLI still shows the prompts.
+4. A CI environment, which `ci-info` detects: the CLI shows no prompts, because nobody answers them.
+5. No terminal on stdin or on stdout: the CLI shows no prompts.
 
-If you use both flags, the CLI stops with an error. When rule 3 or 4 matches, the CLI logs the reason and runs as if you used `--non-interactive`. In this mode, you must give the project directory as an argument.
+If you use both flags, the CLI stops with an error. When rule 3, 4 or 5 matches, the CLI logs the reason and runs as if you used `--non-interactive`. In this mode, you must give the project directory as an argument.
 
 In non-interactive mode, the CLI uses your flags. For each option that you do not give, it uses the default value:
 
@@ -37,11 +39,11 @@ In non-interactive mode, the CLI uses your flags. For each option that you do no
 - Install the dependencies.
 - Initialize a git repository.
 
-If you pipe the output at a terminal, rule 4 also matches. For example, `npx create-strapi my-app | tee log` runs without prompts, because stdout is not a terminal.
+If you pipe the output at a terminal, rule 5 also matches. For example, `npx create-strapi my-app | tee log` runs without prompts, because stdout is not a terminal.
 
 When you pass `--template`, the CLI does not add `typescript` or `@types/*` dependencies. The template's own `package.json` gives the TypeScript dependency versions. This is the same in interactive and non-interactive mode. Without `--template`, the CLI adds these dependencies only for a TypeScript project.
 
-`detectInvocation()` and `resolvePromptMode()` read the same CI and terminal facts from `readEnvironment()`. The two results can still differ. For example, an agent that has a terminal gets `agent` and the prompts, and `--interactive` in CI gives `ci` and the prompts.
+`run()` calls `detectInvocation()` before `resolvePromptMode()` and passes it `agentSession`. Both functions read the same CI and terminal facts from `readEnvironment()`. The two results can still differ. For example, `--interactive` in CI gives `ci` and the prompts, and an agent with `--interactive` gives `agent` and the prompts.
 
 ## Admin user
 
@@ -79,7 +81,7 @@ The CLI sends project-creation events through `src/utils/usage.ts`. Each event c
 `src/utils/invocation.ts` sets these two values. `invocation` is one of `agent`, `ci`, `human`, or `unknown`. The CLI uses the first signal that matches:
 
 1. The `--agent <name>` flag, or the `STRAPI_AGENT` environment variable. The flag wins. An empty value does not count.
-2. Environment markers that coding agents set. The `@vercel/detect-agent` package reads them.
+2. Environment markers that coding agents set. The `@vercel/detect-agent` package reads them. Some of these markers are also in a person's terminal: see the weak markers in [Prompt mode](#prompt-mode) rule 3.
 3. If no agent signal is present, a CI environment, which the `ci-info` package detects. An agent signal still wins in CI.
 4. A terminal on both stdin and stdout means `human`. Without a terminal, the value is `unknown`, because a missing terminal alone does not prove that an agent ran the command.
 

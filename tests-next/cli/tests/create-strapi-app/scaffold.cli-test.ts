@@ -40,10 +40,42 @@ const tempDir = () => {
 };
 
 /**
- * The runner's env without `STRAPI_INITIAL_ADMIN_PASSWORD`: a value exported in the shell would
- * give a password to the rows that test a missing one.
+ * Variables the runner's shell can set that change what the CLI does:
+ * - `STRAPI_INITIAL_ADMIN_PASSWORD` would give a password to the rows that test a missing one.
+ * - `STRAPI_AGENT` and the markers in `AGENT_SESSION_MARKERS` (create-strapi-app) switch off the
+ *   prompts with the agent reason. A run inside Claude Code, Cursor or Codex would otherwise fail
+ *   the rows that expect the CI or terminal reason.
+ * - The other markers that `@vercel/detect-agent` reads (`CURSOR_TRACE_ID`, `REPL_ID`, the
+ *   `COPILOT_*` settings) keep the prompts. They only change the invocation label, and removing them
+ *   keeps that label the same on every machine.
  */
-const { STRAPI_INITIAL_ADMIN_PASSWORD: _shellAdminPassword, ...runnerEnv } = process.env;
+const shellOnlyVariables = [
+  'STRAPI_INITIAL_ADMIN_PASSWORD',
+  'STRAPI_AGENT',
+  'AI_AGENT',
+  'CURSOR_TRACE_ID',
+  'CURSOR_AGENT',
+  'CURSOR_EXTENSION_HOST_ROLE',
+  'GEMINI_CLI',
+  'CODEX_SANDBOX',
+  'CODEX_CI',
+  'CODEX_THREAD_ID',
+  'ANTIGRAVITY_AGENT',
+  'AUGMENT_AGENT',
+  'OPENCODE',
+  'OPENCODE_CLIENT',
+  'CLAUDECODE',
+  'CLAUDE_CODE',
+  'CLAUDE_CODE_IS_COWORK',
+  'REPL_ID',
+  'COPILOT_MODEL',
+  'COPILOT_ALLOW_ALL',
+  'COPILOT_GITHUB_TOKEN',
+];
+
+const runnerEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !shellOnlyVariables.includes(name))
+);
 
 /** `env` is added to the runner's env. */
 const csa = (args: string[], { env, ...options }: RunOptions = {}) =>
@@ -335,6 +367,26 @@ describe.concurrent('create-strapi-app', () => {
     expect(result.stdout).toContain('What is the name of your project?');
     expect(result.stdout).not.toMatch(/not a terminal|CI environment was detected/i);
     expect(exists(projectDir, 'package.json')).toBe(true);
+  });
+
+  it('switches to non-interactive mode when STRAPI_AGENT is set', async () => {
+    const projectDir = tempDir();
+    const result = await csa([projectDir, '--no-install', '--no-git-init'], {
+      env: { CI: 'false', STRAPI_AGENT: 'claude-code' },
+    });
+
+    expectExitCode(result, 0);
+    expect(result.stdout).toContain('A coding agent is running the CLI');
+    expect(result.stdout).toContain('Your application was created');
+    expect(exists(projectDir, 'package.json')).toBe(true);
+  });
+
+  it('keeps the agent reason ahead of CI', async () => {
+    const result = await csa([], { env: { CI: 'true', CLAUDECODE: '1' } });
+
+    expectExitCode(result, 1);
+    expect(result.output).toMatch(/directory/i);
+    expect(result.output).toContain('A coding agent is running the CLI');
   });
 
   it('fails without a directory when there is no terminal', async () => {
