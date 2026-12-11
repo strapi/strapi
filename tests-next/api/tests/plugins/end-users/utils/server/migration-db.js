@@ -252,12 +252,12 @@ const operations = {
         });
         // The link rows keep their own ids out of the insert
 
-        const { id: roleLinkId, ...roleRest } = roleLink;
+        const { id: _roleLinkId, ...roleRest } = roleLink;
 
         roles.push({ ...roleRest, user_id: id });
 
         if (n % 10 === 0) {
-          const { id: mediaLinkId, ...mediaRest } = mediaLink;
+          const { id: _mediaLinkId, ...mediaRest } = mediaLink;
 
           media.push({ ...mediaRest, related_id: id });
         }
