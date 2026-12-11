@@ -89,6 +89,8 @@ interface ReleaseDrawerProps {
   onSubmit: (values: ReleaseDrawerValues) => Promise<BaseQueryError | void> | void;
   /** The edited release, for the plugin fields. Unset when the drawer creates one */
   releaseId?: Data.ID;
+  /** The release a new one starts from, for the plugin fields */
+  copyOf?: Data.ID;
   title: string;
   submitLabel: string;
   initialValues: Omit<ReleaseDrawerValues, 'scheduledAt'> & {
@@ -112,6 +114,7 @@ export const ReleaseDrawer = ({
   submitLabel,
   initialValues,
   releaseId,
+  copyOf,
   defaultTimezone: settingsTimezone,
   isSubmitting = false,
   isSubmitDisabled = false,
@@ -264,7 +267,11 @@ export const ReleaseDrawer = ({
                     <div className="border-t border-border" />
                     <div className="p-4">
                       <Grid.Root gap={4}>
-                        <FormikPluginFormFields form="release" entityId={releaseId} />
+                        <FormikPluginFormFields
+                          form="release"
+                          entityId={releaseId}
+                          copyOf={copyOf}
+                        />
                       </Grid.Root>
                     </div>
                   </>

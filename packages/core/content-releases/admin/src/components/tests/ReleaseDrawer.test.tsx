@@ -23,11 +23,12 @@ const SCHEDULED_RELEASE = {
 } as const;
 
 /** A plugin field that sets `{ teams: ['blue'] }` when clicked, and shows its server error */
-const TeamsField = ({ value, error, onChange, entityId }: unstable_FormFieldsProps) => (
+const TeamsField = ({ value, error, onChange, entityId, copyOf }: unstable_FormFieldsProps) => (
   <>
     <button type="button" onClick={() => onChange({ teams: ['blue'] })}>
       {`Teams of ${entityId ?? 'new'}: ${JSON.stringify(value ?? null)}`}
     </button>
+    {copyOf ? <p>{`Copy of ${copyOf}`}</p> : null}
     {error ? <p>{`Teams error: ${String(error)}`}</p> : null}
   </>
 );
@@ -371,6 +372,13 @@ describe('ReleaseDrawer keyboard and validation', () => {
       const mode = screen.getByRole('radio', { name: 'Release all ready items' });
 
       expect(mode.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('gives a plugin field the release a new one starts from', async () => {
+      renderDrawer({ copyOf: 4 }, { withTeamsField: true });
+
+      await screen.findByRole('button', { name: 'Teams of new: null' });
+      expect(screen.getByText('Copy of 4')).toBeInTheDocument();
     });
 
     it('sends the plugin values once the field changed, and only then', async () => {

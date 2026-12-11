@@ -209,6 +209,29 @@ describe('Form extensions service', () => {
     expect(steps.afterSave).toHaveBeenCalledWith(expect.objectContaining({ entityId: 3 }));
   });
 
+  test('gives every step of a create the entity it starts from', async () => {
+    const formExtensions = createService();
+    const steps = {
+      validate: vi.fn(),
+      beforeSave: vi.fn(({ data }) => data),
+      afterSave: vi.fn(),
+    };
+    formExtensions.unstable_addInputParams('release', { spaces: steps });
+
+    const { data, save } = await formExtensions.internal_prepare('release', {
+      ...request,
+      body: { name: 'Retry' },
+      copyOf: 4,
+    });
+    await save(() => Promise.resolve({ id: 9, ...data }));
+
+    expect(steps.validate).toHaveBeenCalledWith(expect.objectContaining({ copyOf: 4 }));
+    expect(steps.beforeSave).toHaveBeenCalledWith(expect.objectContaining({ copyOf: 4 }));
+    expect(steps.afterSave).toHaveBeenCalledWith(
+      expect.objectContaining({ copyOf: 4, entityId: 9 })
+    );
+  });
+
   test('runs a plugin check also when the body has none of its values', async () => {
     const formExtensions = createService();
     formExtensions.unstable_addInputParams('content-api-token', {

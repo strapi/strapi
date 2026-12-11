@@ -25,7 +25,7 @@ type ReleaseWithPopulatedActions = Release & { actions: { count: number } };
 interface ReleaseFormExtensions {
   internal_prepare: <TBody>(
     form: 'release',
-    context: { body: TBody; user: unknown; ability: unknown; entityId?: Data.ID }
+    context: { body: TBody; user: unknown; ability: unknown; entityId?: Data.ID; copyOf?: Data.ID }
   ) => Promise<{
     data: Omit<TBody, 'plugins'>;
     save: <TEntity extends { id: Data.ID } | null>(
@@ -360,6 +360,7 @@ const releaseController = {
       body: ctx.request.body as CreateReleaseFromSkippedEntries.Request['body'],
       user: ctx.state.user,
       ability: ctx.state.userAbility,
+      copyOf: sourceId,
     });
 
     await validateCreateFromSkippedEntries(releaseArgs);
