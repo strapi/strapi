@@ -290,6 +290,207 @@ const mapBlocksImages = async (
   });
 };
 
+/**
+ * The fields a blocks `image` node keeps, matching the ones the Blocks editor
+ * stores on insert (`IMAGE_SCHEMA_FIELDS` in the content manager). The file row
+ * also holds private fields (the folder, `folderPath`, …) that must not leak
+ * into the JSON value.
+ */
+const BLOCKS_IMAGE_FIELDS = [
+  'name',
+  'alternativeText',
+  'url',
+  'caption',
+  'width',
+  'height',
+  'formats',
+  'hash',
+  'ext',
+  'mime',
+  'size',
+  'previewUrl',
+  'provider',
+  'provider_metadata',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const getBlocksImageNodeHash = (node: unknown): string | undefined => {
+  if (!isRecord(node) || node.type !== 'image' || !isRecord(node.image)) {
+    return undefined;
+  }
+
+  return typeof node.image.hash === 'string' && node.image.hash.length > 0
+    ? node.image.hash
+    : undefined;
+};
+
+/** Collect the hash of every image node of a blocks value, recursively. */
+const collectBlocksImageHashes = (value: unknown, hashes: Set<string>) => {
+  if (!Array.isArray(value)) {
+    return;
+  }
+
+  value.forEach((node) => {
+    const hash = getBlocksImageNodeHash(node);
+
+    if (hash) {
+      hashes.add(hash);
+    }
+
+    if (isRecord(node) && Array.isArray(node.children)) {
+      collectBlocksImageHashes(node.children, hashes);
+    }
+  });
+};
+
+/**
+ * The `image` object of a block, rebuilt from the current file row.
+ *
+ * The file url is only kept from the block when the file is still on the same
+ * provider: the Blocks editor stores an absolute url, and same-provider
+ * replacements keep it valid (the hash and extension are preserved), so
+ * consumers keep the url they already had. A provider change makes the stored
+ * url wrong, and the file url is used instead.
+ */
+const toBlocksImage = (file: File, stored: Record<string, unknown>) => {
+  const image: Record<string, unknown> = Object.fromEntries(
+    BLOCKS_IMAGE_FIELDS.map((field) => [field, file[field]])
+  );
+
+  image.alternativeText = file.alternativeText || file.name;
+
+  if (file.provider === stored.provider && typeof stored.url === 'string') {
+    image.url = stored.url;
+  }
+
+  return image;
+};
+
+/**
+ * Rebuild every image node of a blocks value from the current file rows.
+ *
+ * An image node whose file is gone (deleted from the Media Library) or is no
+ * longer an image (replaced with another kind of file) cannot be rendered as
+ * an image anymore: it is removed. Nodes without a hash are left as they are;
+ * they were not inserted from the Media Library.
+ *
+ * A new array is always returned, the original value is never mutated.
+ */
+const refreshBlocksImages = (value: unknown, filesByHash: Map<string, File>): unknown => {
+  if (!Array.isArray(value)) {
+    return value;
+  }
+
+  return value
+    .map((node) => {
+      if (!isRecord(node)) {
+        return node;
+      }
+
+      const hash = getBlocksImageNodeHash(node);
+
+      if (hash !== undefined) {
+        if (!isRecord(node.image)) {
+          return node;
+        }
+
+        const file = filesByHash.get(hash);
+
+        if (!file || !String(file.mime ?? '').startsWith('image/')) {
+          return null;
+        }
+
+        return { ...node, image: toBlocksImage(file, node.image) };
+      }
+
+      if (Array.isArray(node.children)) {
+        return { ...node, children: refreshBlocksImages(node.children, filesByHash) };
+      }
+
+      return node;
+    })
+    .filter((node) => node !== null);
+};
+
+type BlocksValueRef = {
+  key: string;
+  value: unknown;
+  set: (key: string, value: unknown) => void;
+};
+
+/**
+ * Update the blocks image nodes of entities (including the ones nested in
+ * components and dynamic zones) with the current files. Image nodes are
+ * snapshots taken on insert, so they keep the formats, dimensions and urls of
+ * the image they were inserted with after the file is replaced or deleted in
+ * the Media Library.
+ *
+ * Every blocks value of every entity is collected in a single traversal per
+ * entity. All hashes are resolved with one query, then the values are replaced
+ * in the traversed copies. The entities are never mutated.
+ */
+const refreshEntitiesBlocksImages = async <T>(entities: T[], uid: UID.Schema): Promise<T[]> => {
+  if (entities.length === 0 || uid === FILE_MODEL_UID) {
+    return entities;
+  }
+
+  const model = strapi.getModel(uid);
+
+  if (!model) {
+    return entities;
+  }
+
+  const blocksValues: BlocksValueRef[] = [];
+  const hashes = new Set<string>();
+
+  const traversedEntities = await Promise.all(
+    entities.map(async (entity) => {
+      if (!entity) {
+        return entity;
+      }
+
+      return traverseEntity(
+        ({ key, value, attribute }, { set }) => {
+          if (attribute?.type !== 'blocks') {
+            return;
+          }
+
+          blocksValues.push({ key, value, set });
+          collectBlocksImageHashes(value, hashes);
+        },
+        { schema: model, getModel: strapi.getModel.bind(strapi) },
+        entity as Record<string, unknown>
+      );
+    })
+  );
+
+  if (hashes.size === 0) {
+    return traversedEntities as T[];
+  }
+
+  const files: File[] = await strapi.db.query(FILE_MODEL_UID).findMany({
+    where: { hash: { $in: Array.from(hashes) } },
+  });
+
+  const filesByHash = new Map(files.map((file) => [file.hash, file]));
+
+  for (const { key, value, set } of blocksValues) {
+    set(key, refreshBlocksImages(value, filesByHash));
+  }
+
+  return traversedEntities as T[];
+};
+
+const refreshEntityBlocksImages = async <T>(entity: T, uid: UID.Schema): Promise<T> => {
+  const [refreshedEntity] = await refreshEntitiesBlocksImages([entity], uid);
+
+  return refreshedEntity;
+};
+
 const getImageFormats = (image: File): [string, ImageFormat][] =>
   Object.entries(image.formats ?? {}) as [string, ImageFormat][];
 
@@ -484,6 +685,8 @@ export {
   unsignEntityMedia,
   mapRichtextUrls,
   mapBlocksImages,
+  refreshEntitiesBlocksImages,
+  refreshEntityBlocksImages,
   stripSignedUrl,
   unsignImage,
 };

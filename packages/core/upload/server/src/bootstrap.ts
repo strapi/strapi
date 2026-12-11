@@ -71,6 +71,8 @@ export async function bootstrap({ strapi }: { strapi: Core.Strapi }) {
   getService('metrics').sendUploadPluginMetrics();
 
   getService('extensions').signFileUrlsOnDocumentService();
+  // Registered after signing so refreshed blocks urls are signed in the response.
+  getService('extensions').refreshBlocksImagesOnDocumentService();
 }
 
 /**
