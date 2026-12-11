@@ -4773,6 +4773,35 @@ describe('mfa service: enforce', () => {
       await expect(service.isLocked(1)).resolves.toBe(false);
     });
 
+    // As password login decides it: a stored lock that login would not enforce does not count
+    test('is false while enforcement is off, the lock left in place', async () => {
+      const { service, users } = setup({
+        stored: { mfa: { mode: 'off' } },
+        user: { mfaLockedAt: new Date() },
+      });
+
+      await expect(service.isLocked(1)).resolves.toBe(false);
+      expect(users.get('1')!.mfaLockedAt).not.toBeNull();
+    });
+
+    test('is false for an account no longer required, without clearing the lock', async () => {
+      const { service, users } = setup({
+        stored: { mfa: { mode: 'optional' } },
+        user: { mfaLockedAt: new Date() },
+      });
+
+      await expect(service.isLocked(1)).resolves.toBe(false);
+      expect(users.get('1')!.mfaLockedAt).not.toBeNull();
+    });
+
+    test('is false for a locked account that has since set up a usable factor', async () => {
+      const { service } = setup({
+        user: { mfaLockedAt: new Date(), mfaSecret: 'enc:SECRET', mfaEnabledAt: new Date() },
+      });
+
+      await expect(service.isLocked(1)).resolves.toBe(false);
+    });
+
     test('is false without a query while the future flag is off', async () => {
       const { strapi, stateMocks } = buildStrapi({
         features: { future: { isEnabled: vi.fn(() => false) } },

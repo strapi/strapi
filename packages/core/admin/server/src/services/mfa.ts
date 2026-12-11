@@ -276,17 +276,32 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }) as Promise<MfaUserStateRow | null>;
 
   /**
-   * Whether the account is locked out for missing its enrolment deadline. The stored lock, as an
-   * administrator sees it: password login refuses it, and so does an admin API token the account
-   * owns. False without a query while the feature is off (flag or kill switch), when login does not
-   * enforce the lock either.
+   * Whether the account is locked out for missing its enrolment deadline, decided as password login
+   * decides it (`evaluateEnforcement`): a stored lock counts only while enforcement is on, the
+   * account is still required and it has no usable factor. Read-only: it stamps and clears nothing.
+   * An admin API token the account owns is refused while this holds. False without a query while
+   * the feature is off (flag or kill switch), and a single query for an account with no lock.
    */
   const isLocked = async (userId: Data.ID): Promise<boolean> => {
     if (!isEnabled()) {
       return false;
     }
     const state = await findState(String(userId));
-    return Boolean(state?.lockedAt);
+    if (!state?.lockedAt) {
+      return false;
+    }
+    const enforcement = await readMfaEnforcement(strapi);
+    if (enforcement.mode === 'off') {
+      return false;
+    }
+    const row = (await userQuery().findOne({
+      where: { id: userId },
+      populate: ['roles'],
+    })) as AdminUserRow | null;
+    if (!row || !(await isMfaRequiredFor(row, enforcement))) {
+      return false;
+    }
+    return !(await hasUsableFactor(String(userId)));
   };
 
   /**
