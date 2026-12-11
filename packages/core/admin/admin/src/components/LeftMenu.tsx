@@ -142,7 +142,7 @@ const LeftMenu = ({
       <MainNav>
         <NavBrand />
 
-        {isDesktop && <Divider />}
+        {isDesktop && <Divider data-main-nav-line />}
 
         <MenuDetails>
           <NavListWrapper
@@ -188,6 +188,7 @@ const LeftMenu = ({
             }}
             borderColor="neutral150"
             padding={3}
+            data-main-nav-line
           >
             <Flex direction="column" gap={3}>
               {/* Hidden with CSS below the large breakpoint, where the burger menu renders them */}
