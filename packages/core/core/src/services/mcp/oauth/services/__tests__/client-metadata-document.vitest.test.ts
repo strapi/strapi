@@ -46,6 +46,8 @@ describe('client ID metadata documents', () => {
       CLIENT_ID,
       'https://example.com/client.json',
       'https://example.com/client?version=2',
+      // An encoded backslash is not a separator: the path is fetched as written
+      'https://example.com/a%5Cb/client',
     ])('accepts %s', (url) => {
       expect(isValidClientIdMetadataDocumentUrl(url)).toBe(true);
     });
@@ -59,6 +61,16 @@ describe('client ID metadata documents', () => {
       ['dot segment', 'https://example.com/a/../client'],
       ['encoded dot segment', 'https://example.com/a/%2e%2e/client'],
       ['single dot segment', 'https://example.com/./client'],
+      // The URL parser reads a backslash as a slash, so these would fetch /client
+      ['backslash dot segment', 'https://example.com/a\\..\\client'],
+      ['backslash before the path', 'https://example.com\\client'],
+      // The URL parser drops tabs and newlines, so these would fetch /client too
+      ['tab inside a dot segment', 'https://example.com/a/.\t./client'],
+      ['newline inside a dot segment', 'https://example.com/a/.\n./client'],
+      ['tab in the host', 'https://exam\tple.com/client'],
+      ['leading space', ' https://example.com/client'],
+      ['trailing space', 'https://example.com/client '],
+      ['space in the path', 'https://example.com/my client'],
       ['explicit port', 'https://example.com:8443/client'],
       ['IPv4 literal', 'https://127.0.0.1/client'],
       ['IPv6 literal', 'https://[::1]/client'],

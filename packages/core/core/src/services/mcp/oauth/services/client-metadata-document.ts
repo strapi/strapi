@@ -46,11 +46,23 @@ export const looksLikeClientIdMetadataDocumentUrl = (clientId: string): boolean 
 
 /**
  * URL rules of the draft (§3): https, a path component, no dot segments, no fragment, no
- * credentials. Ports other than 443 and IP literals are refused on top of that (SSRF). The
- * same rules apply to a client's `jwks_uri`, which is fetched the same way.
+ * credentials. Ports other than 443, IP literals, backslashes, whitespace and control
+ * characters are refused on top of that (SSRF, and so the id is the URL that gets fetched).
+ * The same rules apply to a client's `jwks_uri`, which is fetched the same way.
  */
 export const isValidClientIdMetadataDocumentUrl = (clientId: string): boolean => {
   if (clientId.length > MAX_CLIENT_ID_URL_LENGTH) {
+    return false;
+  }
+
+  // The URL parser (the one the fetch uses too) rewrites these before it resolves the path:
+  // it reads a backslash as a slash, drops tabs and newlines, and trims surrounding spaces
+  // and control characters. With any of them, the URL fetched could differ from the id
+  // checked below.
+  const isRewrittenByUrlParser = (char: string) =>
+    char === '\\' || char <= ' ' || char === '\u007f';
+
+  if ([...clientId].some(isRewrittenByUrlParser)) {
     return false;
   }
 
