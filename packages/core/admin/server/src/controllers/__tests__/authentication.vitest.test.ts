@@ -1542,3 +1542,87 @@ describe('Authentication controller, forgot password', () => {
     });
   });
 });
+
+describe('Authentication controller, logout', () => {
+  const invalidateRefreshToken = vi.fn();
+
+  const buildStrapi = (withSessionManager = true) => {
+    const sessionManager = Object.assign(() => ({ invalidateRefreshToken }), {
+      hasOrigin: () => true,
+    });
+    const logger = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
+    global.strapi = {
+      config: { get: vi.fn((_key: string, fallback?: unknown) => fallback) },
+      log: logger,
+      eventHub: { emit: vi.fn() },
+      sessionManager: withSessionManager ? sessionManager : undefined,
+    } as any;
+    return { logger };
+  };
+
+  const buildCtx = () => {
+    const cookiesSet = vi.fn();
+    const internalServerError = vi.fn();
+    const ctx = {
+      state: { user: { id: 3, email: 'admin@example.com' }, session: undefined },
+      request: { body: {}, headers: {}, secure: false },
+      cookies: { set: cookiesSet },
+      internalServerError,
+      body: undefined as unknown,
+    };
+    return { ctx, cookiesSet, internalServerError };
+  };
+
+  const expectCookieCleared = (cookiesSet: ReturnType<typeof vi.fn>) => {
+    expect(cookiesSet).toHaveBeenCalledWith(
+      REFRESH_COOKIE_NAME,
+      '',
+      expect.objectContaining({ expires: new Date(0) })
+    );
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getService.mockReturnValue({ sanitizeUser: (user: unknown) => user });
+  });
+
+  test('clears the cookie and answers 200 once the session is revoked', async () => {
+    buildStrapi();
+    invalidateRefreshToken.mockResolvedValue(undefined);
+    const { ctx, cookiesSet, internalServerError } = buildCtx();
+
+    await authenticationController.logout(ctx as any);
+
+    expectCookieCleared(cookiesSet);
+    expect(invalidateRefreshToken).toHaveBeenCalledWith('3');
+    expect(internalServerError).not.toHaveBeenCalled();
+    expect(ctx.body).toEqual({ data: {} });
+  });
+
+  test('clears the cookie and answers a 500 when revoking the session fails', async () => {
+    const { logger } = buildStrapi();
+    invalidateRefreshToken.mockRejectedValue(new Error('database unavailable'));
+    const { ctx, cookiesSet, internalServerError } = buildCtx();
+
+    await authenticationController.logout(ctx as any);
+
+    expectCookieCleared(cookiesSet);
+    expect(logger.error).toHaveBeenCalledWith(
+      'Failed to revoke admin sessions during logout',
+      expect.any(Error)
+    );
+    expect(internalServerError).toHaveBeenCalledWith('Failed to end the session on the server');
+    expect(ctx.body).toBeUndefined();
+  });
+
+  test('answers 200 when there is no session manager', async () => {
+    buildStrapi(false);
+    const { ctx, cookiesSet, internalServerError } = buildCtx();
+
+    await authenticationController.logout(ctx as any);
+
+    expectCookieCleared(cookiesSet);
+    expect(internalServerError).not.toHaveBeenCalled();
+    expect(ctx.body).toEqual({ data: {} });
+  });
+});

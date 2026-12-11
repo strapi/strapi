@@ -532,22 +532,28 @@ export default {
       expires: new Date(0),
     });
 
-    try {
-      const sessionManager = getSessionManager();
-      if (sessionManager) {
-        const userId = String(ctx.state.user.id);
-        const bodyDeviceId = (ctx.request.body as { deviceId?: string } | undefined)?.deviceId;
-        const sessionId = (ctx.state.session as { id?: string } | undefined)?.id;
+    const sessionManager = getSessionManager();
+    if (!sessionManager) {
+      ctx.body = { data: {} };
+      return;
+    }
 
-        if (typeof bodyDeviceId === 'string' && bodyDeviceId.length > 0) {
-          const deviceId = await resolveLogoutDeviceId(userId, sessionId, bodyDeviceId);
-          await sessionManager('admin').invalidateRefreshToken(userId, deviceId);
-        } else {
-          await sessionManager('admin').invalidateRefreshToken(userId);
-        }
+    try {
+      const userId = String(ctx.state.user.id);
+      const bodyDeviceId = (ctx.request.body as { deviceId?: string } | undefined)?.deviceId;
+      const sessionId = (ctx.state.session as { id?: string } | undefined)?.id;
+
+      if (typeof bodyDeviceId === 'string' && bodyDeviceId.length > 0) {
+        const deviceId = await resolveLogoutDeviceId(userId, sessionId, bodyDeviceId);
+        await sessionManager('admin').invalidateRefreshToken(userId, deviceId);
+      } else {
+        await sessionManager('admin').invalidateRefreshToken(userId);
       }
     } catch (err) {
+      // The cookie is gone from this browser, but the refresh session is still valid on the
+      // server: say so instead of reporting a sign-out that did not happen.
       strapi.log.error('Failed to revoke admin sessions during logout', err as any);
+      return ctx.internalServerError('Failed to end the session on the server');
     }
 
     ctx.body = { data: {} };
