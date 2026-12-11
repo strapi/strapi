@@ -10,8 +10,8 @@ import {
   traverseQuerySort,
   traverseQueryPopulate,
   traverseQueryFields,
+  isOperatorMapSchema,
 } from '../traverse';
-import { isOperatorMapSchema } from '../traverse/query-filters';
 
 import {
   removePassword,

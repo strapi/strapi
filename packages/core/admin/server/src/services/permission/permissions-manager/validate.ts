@@ -9,6 +9,7 @@ import {
   async,
   errors,
   createModelCache,
+  isOperator,
 } from '@strapi/utils';
 import { createPermissionFieldsCache } from './permission-fields';
 
@@ -58,6 +59,7 @@ export default ({ action, ability, model }: any) => {
 
     const createValidateFilters = (ctx: any) =>
       async.pipe(
+        traverse.traverseQueryFilters(throwNonOperatorKeys, ctx),
         traverse.traverseQueryFilters(throwDisallowedFields(permittedFields), ctx),
         traverse.traverseQueryFilters(throwDisallowedAdminUserFields, ctx),
         traverse.traverseQueryFilters(throwPassword, ctx),
@@ -206,6 +208,15 @@ export default ({ action, ability, model }: any) => {
     const isHidden = get(schema, ['config', 'attributes', key, 'hidden'], false);
 
     if (isHidden) {
+      throwInvalidKey({ key, path: path.attribute });
+    }
+  };
+
+  /**
+   * Visitor used to reject keys other than operators in the operator map of a scalar attribute, `id` or `documentId`
+   */
+  const throwNonOperatorKeys = ({ key, schema, path }: any) => {
+    if (traverse.isOperatorMapSchema(schema) && !isOperator(key)) {
       throwInvalidKey({ key, path: path.attribute });
     }
   };

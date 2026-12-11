@@ -4,8 +4,9 @@ import { describe, test, expect, vi } from 'vitest';
 import { ValidationError } from '../errors';
 import { sanitizers } from '../sanitize';
 import { traverseQueryFilters } from '../traverse';
+import type { Model } from '../types';
 import { validators } from '../validate';
-import { articleModel, getModel } from './test-fixtures';
+import { adminUserModel, articleModel, getModel } from './test-fixtures';
 
 // The private-attribute helpers read the `strapi` global
 vi.stubGlobal('strapi', undefined);
@@ -50,6 +51,9 @@ describe('filters - keys under a scalar attribute', () => {
       'createdBy.firstname',
     ],
     ['an attribute in a $or list', { $or: [{ title: { title: { $eq: 'x' } } }] }, 'title', 'title'],
+    ['an attribute in a list', { title: [{ title: { $eq: 'x' } }] }, 'title', 'title'],
+    ['a key of Object.prototype', { title: { constructor: { $eq: 'x' } } }, 'constructor', 'title'],
+    ['an attribute in an object operand', { title: { $eq: { title: 'x' } } }, '$eq', 'title'],
     ['id', { title: { id: { $eq: 1 } } }, 'id', 'title'],
     ['documentId', { title: { documentId: { $eq: 'x' } } }, 'documentId', 'title'],
     ['id under $not', { title: { $not: { id: { $eq: 1 } } } }, 'id', 'title'],
@@ -68,6 +72,7 @@ describe('filters - keys under a scalar attribute', () => {
 
   test.each([
     ['an operator', { title: { $eq: 'x' } }],
+    ['a list of values', { title: ['a', 'b'] }],
     ['$not over an operator', { title: { $not: { $eq: 'x' } } }],
     ['a scalar attribute of a relation target', { createdBy: { firstname: { $eq: 'x' } } }],
     ['id at the root', { id: { $eq: 1 } }],
@@ -89,6 +94,13 @@ describe('filters - keys under a scalar attribute', () => {
       { createdBy: {} },
     ],
     ['an operator', { title: { $not: { $eq: 'x' } } }, { title: { $not: { $eq: 'x' } } }],
+    ['an attribute in a list', { title: ['a', { title: { $eq: 'x' } }] }, { title: ['a'] }],
+    ['an attribute in an object operand', { title: { $eq: { title: 'x' } } }, { title: {} }],
+    [
+      'a key in an object operand',
+      { title: { $eq: { foo: 'x' } } },
+      { title: { $eq: { foo: 'x' } } },
+    ],
     ['id', { title: { id: { $eq: 1 } } }, {}],
     ['documentId under $not', { title: { $not: { documentId: { $eq: 'x' } } } }, { title: {} }],
     ['documentId at the root', { documentId: { $in: ['a'] } }, { documentId: { $in: ['a'] } }],
@@ -99,6 +111,56 @@ describe('filters - keys under a scalar attribute', () => {
     ],
   ])('sanitization of %s', async (_, filters, expected) => {
     await expect(sanitizers.defaultSanitizeFilters(ctx, filters)).resolves.toEqual(expected);
+  });
+
+  test('sanitization of a password attribute in an object operand', async () => {
+    const userCtx = { schema: adminUserModel, getModel };
+
+    await expect(
+      sanitizers.defaultSanitizeFilters(userCtx, { firstname: { $eq: { password: 'x' } } })
+    ).resolves.toEqual({ firstname: {} });
+  });
+});
+
+describe('filters - keys under a scalar attribute of a component', () => {
+  const seoComponent = {
+    uid: 'default.seo',
+    modelType: 'component',
+    attributes: { metaTitle: { type: 'string' } },
+  } satisfies Model;
+
+  const pageModel = {
+    uid: 'api::page.page',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    attributes: {
+      title: { type: 'string' },
+      seo: { type: 'component', component: 'default.seo', repeatable: false },
+    },
+  } satisfies Model;
+
+  const models: Record<string, Model> = { [seoComponent.uid]: seoComponent };
+  const ctx = { schema: pageModel, getModel: (uid: string) => models[uid] };
+
+  test('validation throws on an attribute of the component', async () => {
+    const error = await validators
+      .defaultValidateFilters(ctx, { seo: { metaTitle: { metaTitle: { $eq: 'x' } } } })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error).toMatchObject({ details: { key: 'metaTitle', path: 'seo.metaTitle' } });
+  });
+
+  test('validation accepts an operator', async () => {
+    const filters = { seo: { metaTitle: { $eq: 'x' } } };
+
+    await expect(validators.defaultValidateFilters(ctx, filters)).resolves.toEqual(filters);
+  });
+
+  test('sanitization of an attribute of the component', async () => {
+    await expect(
+      sanitizers.defaultSanitizeFilters(ctx, { seo: { metaTitle: { metaTitle: { $eq: 'x' } } } })
+    ).resolves.toEqual({ seo: {} });
   });
 });
 

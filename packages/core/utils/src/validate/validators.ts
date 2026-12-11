@@ -15,8 +15,8 @@ import {
   traverseQuerySort,
   traverseQueryFields,
   traverseQueryPopulate,
+  isOperatorMapSchema,
 } from '../traverse';
-import { isOperatorMapSchema } from '../traverse/query-filters';
 import { throwPassword, throwPrivate, throwDynamicZones, throwMorphToRelations } from './visitors';
 import { isOperator } from '../operators';
 import { asyncCurry, throwInvalidKey } from './utils';

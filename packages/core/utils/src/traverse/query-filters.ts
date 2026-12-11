@@ -10,21 +10,25 @@ const isObj = (value: unknown): value is Record<string, unknown> => isObject(val
 
 const { ID_ATTRIBUTE, DOC_ID_ATTRIBUTE } = constants;
 
-const operatorMapSchemas = new WeakSet<Model>();
+const operatorMapModels = new WeakMap<Model, Model>();
 
 export const isOperatorMapSchema = (schema: Model | undefined) =>
-  schema !== undefined && operatorMapSchemas.has(schema);
+  schema !== undefined && operatorMapModels.has(schema);
 
 const createOperatorMapSchema = (schema: Model): Model => {
-  const operatorMapSchema = { ...schema, attributes: {} };
-  operatorMapSchemas.add(operatorMapSchema);
+  const model = operatorMapModels.get(schema) ?? schema;
+  const operatorMapSchema: Model = { ...model, attributes: Object.create(null) };
+  operatorMapModels.set(operatorMapSchema, model);
 
   return operatorMapSchema;
 };
 
 /** True if this object should be walked as a filter subtree (operators / attributes), not an opaque operand. */
-const isFilterLikeObject = (value: Record<string, unknown>, schema?: Model) =>
-  Object.keys(value).some((k) => isOperator(k) || Boolean(schema?.attributes?.[k]));
+const isFilterLikeObject = (value: Record<string, unknown>, schema?: Model) => {
+  const model = schema === undefined ? undefined : (operatorMapModels.get(schema) ?? schema);
+
+  return Object.keys(value).some((k) => isOperator(k) || Boolean(model?.attributes?.[k]));
+};
 
 const filters = traverseFactory()
   .intercept(
@@ -154,10 +158,9 @@ const filters = traverseFactory()
 
     set(key, newValue);
   })
-  // Scalar fields: recurse into operator maps (e.g. { $contains: 'x' }) so visitors see nested keys.
+  // Scalar fields: recurse into operator maps (e.g. { $contains: 'x' }) and lists so visitors see nested keys.
   .onAttribute(
-    ({ attribute, value }) =>
-      Boolean(isScalarAttribute(attribute)) && isObj(value) && !Array.isArray(value),
+    ({ attribute, value }) => Boolean(isScalarAttribute(attribute)) && isObj(value),
     async ({ key, visitor, path, value, schema, getModel, attribute }, { set, recurse }) => {
       const parent: Parent = { key, path, schema, attribute };
       const operatorMapSchema = createOperatorMapSchema(schema);

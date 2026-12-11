@@ -306,6 +306,54 @@ describe('Permissions Manager - Sanitize', () => {
     });
   });
 
+  describe('Sanitize Query removes keys other than operators under a scalar attribute', () => {
+    let userSanitizeHelpers: any;
+
+    beforeAll(() => {
+      userSanitizeHelpers = createSanitizeHelpers({
+        action: 'read',
+        model: adminUserModel.uid,
+        ability: defineAbility((can: any) => can('read', 'admin::user')),
+      });
+    });
+
+    it.each([
+      ['resetPasswordToken', { firstname: { resetPasswordToken: { $eq: 'x' } } }, {}],
+      ['password', { firstname: { password: { $eq: 'x' } } }, {}],
+      ['id', { firstname: { id: { $eq: 1 } } }, {}],
+      [
+        'an attribute under $not',
+        { firstname: { $not: { lastname: { $eq: 'x' } } } },
+        { firstname: {} },
+      ],
+      [
+        'an attribute in an object operand',
+        { firstname: { $eq: { resetPasswordToken: 'x' } } },
+        { firstname: {} },
+      ],
+    ])('removes %s', async (_, filters, expected) => {
+      const result = await userSanitizeHelpers.sanitizeQuery(
+        { filters: { ...filters, lastname: 'Doe' } },
+        { subject: adminUserModel.uid }
+      );
+
+      expect(result.filters).toEqual({ ...expected, lastname: 'Doe' });
+    });
+
+    it.each([
+      ['an operator', { firstname: { $eq: 'x' } }],
+      ['$not over an operator', { firstname: { $not: { $containsi: 'x' } } }],
+      ['a list of values', { firstname: { $in: ['a', 'b'] } }],
+    ])('keeps %s', async (_, filters) => {
+      const result = await userSanitizeHelpers.sanitizeQuery(
+        { filters },
+        { subject: adminUserModel.uid }
+      );
+
+      expect(result.filters).toEqual(filters);
+    });
+  });
+
   describe('Sanitize Query removes sensitive admin::user fields in relations', () => {
     let articleSanitizeHelpers: any;
 
