@@ -56,7 +56,8 @@ describe('WorkflowAttributes', () => {
 
     expect(getByRole('combobox', { name: /applies to/i })).toHaveAttribute('data-disabled');
 
-    await findByText('1 content type selected');
+    // Selected content types show as tags
+    await findByText('Collection CT 1');
   });
 
   /**
@@ -83,7 +84,7 @@ describe('WorkflowAttributes', () => {
     const { getByRole, user, queryByRole } = setup();
 
     expect(getByRole('combobox', { name: /applies to/i })).toBeEnabled();
-    await user.click(getByRole('combobox', { name: 'Associated to' }));
+    await user.click(getByRole('combobox', { name: /applies to/i }));
 
     expect(queryByRole('option', { name: /Collection Types/i })).not.toBeInTheDocument();
     expect(getByRole('option', { name: /Single Types/i })).toBeInTheDocument();
