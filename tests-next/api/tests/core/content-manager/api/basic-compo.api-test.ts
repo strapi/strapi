@@ -150,34 +150,29 @@ describe('CM API - Basic + compo', () => {
   });
 
   describe('validation', () => {
-    test.skip('Cannot publish product with compo - compo required', async () => {
+    test('Cannot create product with compo - compo required', async () => {
       const product = {
         name: 'Product 1',
         description: 'Product description',
       };
 
-      const creationRes = await rq({
+      const res = await rq({
         method: 'POST',
         url: '/content-manager/collection-types/api::product-with-compo.product-with-compo',
         body: product,
-      });
-
-      const res = await rq({
-        method: 'POST',
-        url: `/content-manager/collection-types/api::product-with-compo.product-with-compo/${creationRes.body.documentId}/actions/publish`,
       });
 
       expect(res.statusCode).toBe(400);
       expect(res.body).toMatchObject({
         data: null,
         error: {
-          message: 'compo must be a `object` type, but the final value was: `null`.',
+          message: 'compo must be defined.',
           name: 'ValidationError',
           details: {
             errors: [
               {
                 path: ['compo'],
-                message: 'compo must be a `object` type, but the final value was: `null`.',
+                message: 'compo must be defined.',
                 name: 'ValidationError',
               },
             ],
@@ -186,7 +181,7 @@ describe('CM API - Basic + compo', () => {
       });
     });
 
-    test.skip('Cannot publish product with compo - minLength', async () => {
+    test('Cannot create product with compo - minLength', async () => {
       const product = {
         name: 'Product 1',
         description: 'Product description',
@@ -196,15 +191,10 @@ describe('CM API - Basic + compo', () => {
         },
       };
 
-      const creationRes = await rq({
+      const res = await rq({
         method: 'POST',
         url: '/content-manager/collection-types/api::product-with-compo.product-with-compo',
         body: product,
-      });
-
-      const res = await rq({
-        method: 'POST',
-        url: `/content-manager/collection-types/api::product-with-compo.product-with-compo/${creationRes.body.documentId}/actions/publish`,
       });
 
       expect(res.statusCode).toBe(400);
@@ -261,7 +251,7 @@ describe('CM API - Basic + compo', () => {
       });
     });
 
-    test.skip('Cannot publish product with compo - required', async () => {
+    test('Cannot create product with compo - required', async () => {
       const product = {
         name: 'Product 1',
         description: 'Product description',
@@ -270,28 +260,23 @@ describe('CM API - Basic + compo', () => {
         },
       };
 
-      const creationRes = await rq({
+      const res = await rq({
         method: 'POST',
         url: '/content-manager/collection-types/api::product-with-compo.product-with-compo',
         body: product,
-      });
-
-      const res = await rq({
-        method: 'POST',
-        url: `/content-manager/collection-types/api::product-with-compo.product-with-compo/${creationRes.body.documentId}/actions/publish`,
       });
 
       expect(res.statusCode).toBe(400);
       expect(res.body).toMatchObject({
         data: null,
         error: {
-          message: 'compo.name must be a `string` type, but the final value was: `null`.',
+          message: 'compo.name must be defined.',
           name: 'ValidationError',
           details: {
             errors: [
               {
                 path: ['compo', 'name'],
-                message: 'compo.name must be a `string` type, but the final value was: `null`.',
+                message: 'compo.name must be defined.',
                 name: 'ValidationError',
               },
             ],

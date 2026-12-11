@@ -1,6 +1,11 @@
 import type { Data } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldComponent, scaffoldContentType, stopAllServers } from '@strapi/tests-shared';
+import {
+  queryDb,
+  scaffoldComponent,
+  scaffoldContentType,
+  stopAllServers,
+} from '@strapi/tests-shared';
 
 import { createAdminClient, setupApp, SUPER_ADMIN, type TestApp } from '../../../helpers';
 import { asRq, type Rq } from '../utils/rq';
@@ -165,7 +170,6 @@ describe('CM API - Basic', () => {
     data.productsWithDP[0] = res.body.data;
   });
 
-  // Fix: V5 - Test D&P
   test('Publish a product, expect publishedAt to be defined', async () => {
     const entry = data.productsWithDP[0];
     const product = {
@@ -232,61 +236,78 @@ describe('CM API - Basic', () => {
     expect(publishedDocument.body.data.publishedAt).toSatisfy(isISODate);
   });
 
-  // Fix: V5 - Test D&P
-  test.skip('Publish article1, expect article1 to be already published', async () => {
+  test('Publish an already published product, expect its published version to be replaced', async () => {
     const entry = data.productsWithDP[0];
 
-    const { body } = await rq({
+    const res = await rq({
       url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${entry.documentId}/actions/publish`,
       method: 'POST',
     });
 
-    expect(body).toMatchObject({
-      data: null,
-      error: {
-        status: 400,
-        name: 'ApplicationError',
-        message: 'already.published',
-        details: {},
-      },
-    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.documentId).toBe(entry.documentId);
+    expect(res.body.data.publishedAt).toSatisfy(isISODate);
+
+    const publishedVersions = await queryDb<number>(
+      ctx.server,
+      'api::product-with-dp.product-with-dp',
+      'count',
+      { where: { documentId: entry.documentId, publishedAt: { $notNull: true } } }
+    );
+    expect(publishedVersions).toBe(1);
   });
 
   describe('Unpublish', () => {
-    // FIX: We don't return the draft entry when unpublishing in v5
-    test.skip('Unpublish article1, expect article1 to be set to null', async () => {
+    test('Unpublish a product, expect only its draft to remain', async () => {
       const entry = data.productsWithDP[0];
 
-      const { body } = await rq({
+      const res = await rq({
         url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${entry.documentId}/actions/unpublish`,
         method: 'POST',
+        body: {},
       });
 
-      data.productsWithDP[0] = body;
+      expect(res.statusCode).toBe(200);
 
-      expect(body.publishedAt).toBeNull();
+      const [draft, published] = await Promise.all([
+        rq({
+          method: 'GET',
+          url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${entry.documentId}`,
+          qs: { status: 'draft' },
+        }),
+        rq({
+          method: 'GET',
+          url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${entry.documentId}`,
+          qs: { status: 'published' },
+        }),
+      ]);
+
+      expect(draft.statusCode).toBe(200);
+      expect(draft.body.data.publishedAt).toBeNull();
+      expect(draft.body.meta.availableStatus).toEqual([]);
+      expect(published.statusCode).toBe(200);
+      expect(published.body.data).toEqual({});
     });
 
-    test.skip('Unpublish article1, expect article1 to already be a draft', async () => {
+    test('Unpublish a product that is only a draft, expect 404', async () => {
       const entry = data.productsWithDP[0];
 
-      const { body } = await rq({
+      const res = await rq({
         url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${entry.documentId}/actions/unpublish`,
         method: 'POST',
+        body: {},
       });
 
-      expect(body).toMatchObject({
+      expect(res.statusCode).toBe(404);
+      expect(res.body).toMatchObject({
         data: null,
         error: {
-          status: 400,
-          name: 'ApplicationError',
-          message: 'already.draft',
-          details: {},
+          status: 404,
+          name: 'NotFoundError',
         },
       });
     });
 
-    // Fix: V5 - Test D&P
     test('Unpublish and discard a draft, expect the draft to contain the published data', async () => {
       // Create and publish product
       const product = {
@@ -335,17 +356,22 @@ describe('CM API - Basic', () => {
     });
   });
 
-  // FIX: We don't return the draft entry when deleting in v5
-  test.skip('Delete a draft', async () => {
+  test('Delete a draft, expect the document to be gone', async () => {
+    const entry = data.productsWithDP[0];
+
     const res = await rq({
       method: 'DELETE',
-      url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${data.productsWithDP[0].documentId}`,
+      url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${entry.documentId}`,
     });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body).toMatchObject(data.productsWithDP[0]);
-    expect(res.body.documentId).toEqual(data.productsWithDP[0].documentId);
-    expect(res.body.publishedAt).toBeNull();
+
+    const getRes = await rq({
+      method: 'GET',
+      url: `/content-manager/collection-types/api::product-with-dp.product-with-dp/${entry.documentId}`,
+    });
+
+    expect(getRes.statusCode).toBe(404);
     data.productsWithDP.shift();
   });
 

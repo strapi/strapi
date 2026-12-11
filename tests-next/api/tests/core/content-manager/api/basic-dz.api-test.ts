@@ -161,7 +161,7 @@ describe('CM API - Basic + dz', () => {
   });
 
   describe('validation', () => {
-    test('Cannot publish product with compo - compo required', async () => {
+    test('Cannot create product with compo - dz not provided', async () => {
       const product = {
         name: 'Product 1',
         description: 'Product description',
@@ -189,6 +189,29 @@ describe('CM API - Basic + dz', () => {
             ],
           },
         },
+      });
+    });
+
+    // The publish answers 200: the server only checks that a required dz is defined, not that it
+    // holds a component, while the admin refuses to publish an empty one
+    test.skip('Cannot publish product with compo - compo required', async () => {
+      const creationRes = await rq({
+        method: 'POST',
+        url: '/content-manager/collection-types/api::product-with-dz.product-with-dz',
+        body: { name: 'Product 1', description: 'Product description', dz: [] },
+      });
+
+      expect(creationRes.statusCode).toBe(201);
+
+      const res = await rq({
+        method: 'POST',
+        url: `/content-manager/collection-types/api::product-with-dz.product-with-dz/${creationRes.body.data.documentId}/actions/publish`,
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        details: { errors: [expect.objectContaining({ path: ['dz'] })] },
       });
     });
 

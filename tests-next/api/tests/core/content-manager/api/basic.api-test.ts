@@ -174,7 +174,6 @@ describe('CM API - Basic', () => {
     });
   });
 
-  // TODO: Fix document service validations
   describe('validators', () => {
     test('Cannot publish a product - minLength', async () => {
       const product = {
