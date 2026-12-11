@@ -428,7 +428,7 @@ const EditPage = () => {
                 currentWorkflow?.name ||
                 formatMessage({
                   id: 'Settings.review-workflows.create.page.title',
-                  defaultMessage: 'Create Review Workflow',
+                  defaultMessage: 'Create workflow',
                 })
               }
             />
