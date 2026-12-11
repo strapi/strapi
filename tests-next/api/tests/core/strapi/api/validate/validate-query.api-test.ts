@@ -15,7 +15,14 @@ import {
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
 
-import { createClient, createContentAPIClient, setupApp, type TestApp } from '../../../../helpers';
+import {
+  createAdminClient,
+  createClient,
+  createContentAPIClient,
+  setupApp,
+  SUPER_ADMIN,
+  type TestApp,
+} from '../../../../helpers';
 import {
   createFixtures,
   sanitizeFixtures,
@@ -29,6 +36,7 @@ let ctx: TestApp;
 let data: Record<string, Fixture[]>;
 let rq: Rq;
 let publicRq: Rq;
+let unauthenticatedRq: Rq;
 
 const addSchemas = (app: App) => {
   for (const component of Object.values(schemas.components)) {
@@ -72,6 +80,20 @@ const sanitizedFixtures = async (created: Record<string, Fixture[]>) => {
   return sanitized;
 };
 
+/** Lets the Users & Permissions public role (requests without a token) list documents. */
+const allowPublicDocumentFind = async () => {
+  const admin = await createAdminClient(ctx.server, SUPER_ADMIN);
+  const roles = await admin.get('/users-permissions/roles');
+  const publicRole = roles.body.roles.find(({ type }: { type: string }) => type === 'public');
+  const role = await admin.get(`/users-permissions/roles/${publicRole.id}`);
+  const { permissions } = role.body.role;
+  permissions['api::document'].controllers.document.find = { enabled: true, policy: '' };
+  const res = await admin.put(`/users-permissions/roles/${publicRole.id}`, {
+    body: { permissions },
+  });
+  expect(res.status).toBe(200);
+};
+
 const init = async () => {
   ctx = await setupApp({
     name: 'api-validate-validate-query',
@@ -80,7 +102,10 @@ const init = async () => {
       scaffoldFixtures(app);
       scaffoldServerScript(app, path.join(__dirname, 'server/validate-query.js'));
     },
-    seed: { apiTokens: [{ name: 'full-access', type: 'full-access' }] },
+    seed: {
+      adminUsers: [SUPER_ADMIN],
+      apiTokens: [{ name: 'full-access', type: 'full-access' }],
+    },
   });
 
   const created = await addFixtures();
@@ -88,6 +113,8 @@ const init = async () => {
   const token = ctx.seeded.apiTokens[0].accessKey;
   rq = asRq(createClient(ctx.server, { token }));
   publicRq = asRq(createContentAPIClient(ctx.server, { token }));
+  unauthenticatedRq = asRq(createContentAPIClient(ctx.server));
+  await allowPublicDocumentFind();
 
   data = await sanitizedFixtures(created);
 };
@@ -689,7 +716,7 @@ describe('Core API - Validate', () => {
             ['isActive $eq', { createdBy: { isActive: true } }],
             ['blocked $eq', { createdBy: { blocked: false } }],
           ])('Returns 400 on createdBy.%s filter (unauthenticated)', async (_label, filters) => {
-            const res = await publicRq.get('/documents', { qs: { filters } });
+            const res = await unauthenticatedRq.get('/documents', { qs: { filters } });
             expect(res.status).toEqual(400);
           });
         });
@@ -727,7 +754,7 @@ describe('Core API - Validate', () => {
             // field check the way the plain attribute name does.
             ['t1.password $startsWith', { updatedBy: { 't1.password': { $startsWith: '$2' } } }],
           ])('Returns 400 on updatedBy.%s filter (unauthenticated)', async (_label, filters) => {
-            const res = await publicRq.get('/documents', { qs: { filters } });
+            const res = await unauthenticatedRq.get('/documents', { qs: { filters } });
             expect(res.status).toEqual(400);
           });
         });
@@ -765,7 +792,7 @@ describe('Core API - Validate', () => {
               { $not: { updatedBy: { password: { $contains: 'hash' } } } },
             ],
           ])('Returns 400 on %s filter (unauthenticated)', async (_label, filters) => {
-            const res = await publicRq.get('/documents', { qs: { filters } });
+            const res = await unauthenticatedRq.get('/documents', { qs: { filters } });
             expect(res.status).toEqual(400);
           });
         });
@@ -814,8 +841,10 @@ describe('Core API - Validate', () => {
           ])(
             'do not affect the response (unauthenticated) - %s',
             async (_label, unrecognizedParams) => {
-              const base = await publicRq.get('/documents');
-              const withParams = await publicRq.get('/documents', { qs: unrecognizedParams });
+              const base = await unauthenticatedRq.get('/documents');
+              const withParams = await unauthenticatedRq.get('/documents', {
+                qs: unrecognizedParams,
+              });
               expect(base.status).toEqual(200);
               expect(withParams.status).toEqual(200);
               expect(withParams.body.data).toHaveLength(base.body.data.length);
@@ -850,7 +879,7 @@ describe('Core API - Validate', () => {
             ],
             ['lookup on a public field', { lookup: { name: 'test' } }],
           ])('Returns 400 on %s (unauthenticated)', async (_label, qs) => {
-            const res = await publicRq.get('/documents', { qs });
+            const res = await unauthenticatedRq.get('/documents', { qs });
             expect(res.status).toEqual(400);
           });
         });
@@ -1013,7 +1042,7 @@ describe('Core API - Validate', () => {
           ['updatedBy.isActive asc', { updatedBy: { isActive: 'asc' } }],
           ['createdBy.blocked desc', { createdBy: { blocked: 'desc' } }],
         ])('Returns 400 on %s sort (private field, unauthenticated)', async (_label, sort) => {
-          const res = await publicRq.get('/documents', { qs: { sort } });
+          const res = await unauthenticatedRq.get('/documents', { qs: { sort } });
           expect(res.status).toEqual(400);
         });
       });
