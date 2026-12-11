@@ -13,6 +13,8 @@ export default (plop: NodePlopAPI) => {
   // Plop config
   plop.setWelcomeMessage('Strapi Generators');
   plop.setHelper('pluralize', (text: string) => pluralize(text));
+  // Writes a value as a JSON string, quotes included. Use it with {{{ }}}, which does not escape HTML.
+  plop.setHelper('json', (value: unknown) => JSON.stringify(value));
 
   // Generators
   generateApi(plop);

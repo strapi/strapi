@@ -1,3 +1,4 @@
+import { dirname } from 'node:path';
 import type { NodePlopAPI } from 'plop';
 import * as tsUtils from '@strapi/typescript-utils';
 import validateFileNameInput from './utils/validate-file-name-input';
@@ -16,7 +17,8 @@ export default (plop: NodePlopAPI) => {
       },
     ],
     actions() {
-      const currentDir = process.cwd();
+      // The destination base path is `<project>/src`, and migrations live in `<project>/database`.
+      const currentDir = dirname(plop.getDestBasePath());
       const language = tsUtils.isUsingTypeScriptSync(currentDir) ? 'ts' : 'js';
       const timestamp = getFormattedDate();
 

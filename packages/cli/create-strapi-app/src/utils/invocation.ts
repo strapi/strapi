@@ -77,6 +77,11 @@ export async function detectInvocation({
   return { invocation: hasTerminal ? 'human' : 'unknown', agentName: null };
 }
 
+/*
+ * Keep these rules the same as `resolvePromptMode` in @strapi/strapi
+ * (packages/core/strapi/src/cli/utils/prompt-mode.ts), so both CLIs decide in the same way
+ * whether they can ask questions.
+ */
 export type NonInteractiveReason = 'flag' | 'ci' | 'no-tty';
 
 type InteractiveMode = { interactive: true };

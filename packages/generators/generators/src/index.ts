@@ -1,9 +1,34 @@
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, isAbsolute, relative, sep } from 'node:path';
 import handlebars from 'handlebars';
 import fs from 'fs-extra';
 
-// Starts the Plop CLI programmatically
-export const runCLI = async () => {
+import { GeneratorError, isGeneratorName, resolvePrefill } from './non-interactive';
+import type { GeneratorFlags } from './non-interactive';
+
+export { GENERATOR_NAMES, GeneratorError, resolveAnswers } from './non-interactive';
+export type { GeneratorName, GeneratorFlags } from './non-interactive';
+
+type RunCLIOptions = {
+  /** The generator to run. */
+  generator: string;
+  /** The answers given as flags. The prompts ask only for the others. */
+  flags: GeneratorFlags;
+  /** The root of the Strapi project. */
+  dir?: string;
+};
+
+/**
+ * Without options, starts the Plop CLI: the generator menu, or the prompts of the generator that
+ * `process.argv` names. With options, validates the flags, prompts only for the answers they
+ * leave out, then generates the files with `overwrite: false`.
+ */
+export async function runCLI(): Promise<void>;
+export async function runCLI(options: RunCLIOptions): Promise<{ files: string[] }>;
+export async function runCLI(options?: RunCLIOptions): Promise<{ files: string[] } | void> {
+  if (options) {
+    return promptWithFlags(options);
+  }
+
   const { Plop, run } = await import('plop');
 
   Plop.prepare(
@@ -20,44 +45,44 @@ export const runCLI = async () => {
       });
     }
   );
-};
+}
 
-type GenerateOptions = {
+export type GenerateOptions = {
   dir?: string;
   plopFile?: string;
+  /**
+   * When `false`, the generator writes nothing if a file it adds already exists, and throws a
+   * `GeneratorError` that lists those files. Defaults to `true`: existing files are replaced.
+   */
+  overwrite?: boolean;
 };
 
 type GeneratorFileAction = {
   type: 'add' | 'modify';
   path: string;
   templateFile?: string;
+  skipIfExists?: boolean;
   data?: Record<string, any>;
   transform?: (content: string) => string;
 };
 
-type GeneratorAction = GeneratorFileAction | ((options: Record<string, any>) => unknown);
+// A function action can list the absolute paths of the files it writes in `files`.
+type GeneratorFunctionAction = ((options: Record<string, any>) => unknown) & { files?: string[] };
 
-export const generate = async <T extends Record<string, any>>(
-  generatorName: string,
-  options: T,
-  { dir = process.cwd(), plopFile = 'plopfile.js' }: GenerateOptions = {}
-) => {
-  const resolvedDir = resolve(dir);
+type GeneratorAction = GeneratorFileAction | GeneratorFunctionAction;
 
-  // Resolve the absolute path to the plopfile (generator definitions)
-  const plopfilePath = join(__dirname, plopFile);
-  // Dynamically require the plopfile module.
+/**
+ * Runs the plopfile against a minimal Plop API, which exposes only the methods the plopfile uses,
+ * and returns the generators and helpers it registers.
+ */
+const loadPlopfile = (dir: string, plopFile = 'plopfile.js') => {
   // Note: This allows loading either CommonJS or transpiled ESM plopfiles.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const plopModule = require(plopfilePath);
+  const plopModule = require(join(__dirname, plopFile));
 
-  // Internal objects to store registered generators and helpers.
-  // These will be populated by the plopfile when it is executed.
   const generators: Record<string, any> = {};
   const helpers: Record<string, any> = {};
 
-  // Minimal mock Plop API implementation, exposing only the methods needed by our plopfile.
-  // This allows the plopfile to register generators and helpers as it would in a real Plop environment.
   const plopApi = {
     setGenerator(name: string, config: any) {
       generators[name] = config;
@@ -66,19 +91,27 @@ export const generate = async <T extends Record<string, any>>(
       helpers[name] = fn;
     },
     getDestBasePath() {
-      return join(resolvedDir, 'src');
+      return join(dir, 'src');
     },
     setWelcomeMessage() {}, // no-op
   };
 
-  // Execute the plopfile, passing in our API.
-  // This will populate the `generators` and `helpers` objects.
-  // Support both CommonJS and ESM default exports.
   if (typeof plopModule.default === 'function') {
     plopModule.default(plopApi);
   } else {
     plopModule(plopApi);
   }
+
+  return { generators, helpers };
+};
+
+export const generate = async <T extends Record<string, any>>(
+  generatorName: string,
+  answers: T,
+  { dir = process.cwd(), plopFile = 'plopfile.js', overwrite = true }: GenerateOptions = {}
+) => {
+  const resolvedDir = resolve(dir);
+  const { generators, helpers } = loadPlopfile(resolvedDir, plopFile);
 
   const generator = generators[generatorName];
   if (!generator) {
@@ -87,31 +120,119 @@ export const generate = async <T extends Record<string, any>>(
 
   registerHandlebarsHelpers(helpers);
   const actions: GeneratorAction[] =
-    typeof generator.actions === 'function' ? generator.actions(options) : generator.actions || [];
+    typeof generator.actions === 'function' ? generator.actions(answers) : generator.actions || [];
 
-  await executeActions(actions, options, resolvedDir);
+  if (!overwrite) {
+    await assertNoExistingFiles(actions, answers, resolvedDir);
+  }
 
-  return { success: true };
+  const files = await executeActions(actions, answers, resolvedDir);
+
+  return { success: true, files };
+};
+
+const promptWithFlags = async ({
+  generator: generatorName,
+  flags,
+  dir = process.cwd(),
+}: RunCLIOptions) => {
+  if (!isGeneratorName(generatorName)) {
+    throw new GeneratorError(`Unknown generator "${generatorName}".`);
+  }
+
+  const resolvedDir = resolve(dir);
+
+  // Validate the flags before the first prompt, so a wrong flag does not waste the answers.
+  const prefill = resolvePrefill(generatorName, flags, { dir: resolvedDir });
+
+  const { generators } = loadPlopfile(resolvedDir);
+  const { prompts } = generators[generatorName];
+  const { default: inquirer } = await import('inquirer');
+
+  // Inquirer skips a question whose answer it is given. The content type prompts are a function,
+  // so they receive the prefill and pass it on to each of their prompts.
+  const answers =
+    typeof prompts === 'function'
+      ? await prompts(inquirer, prefill)
+      : await inquirer.prompt(prompts, { ...prefill.answers });
+
+  const { files } = await generate(generatorName, answers, { dir: resolvedDir, overwrite: false });
+
+  return { files };
 };
 
 const registerHandlebarsHelpers = (helpers: Record<string, any>) => {
   Object.entries(helpers).forEach(([name, fn]) => handlebars.registerHelper(name, fn));
 };
 
-// Executes generator actions: add or modify files as specified
+// An action path is relative to `<dir>/src`, unless it is absolute (the migration generator).
+// It must stay inside `dir`.
+const resolveActionPath = (
+  action: GeneratorFileAction,
+  options: Record<string, any>,
+  dir: string
+) => {
+  const outputPath = handlebars.compile(action.path)(options);
+  const fullPath = isAbsolute(outputPath) ? resolve(outputPath) : resolve(dir, 'src', outputPath);
+  const fromDir = relative(dir, fullPath);
+
+  // A name in the answers must not move a file out of the project, for example "../evil".
+  if (fromDir === '' || fromDir === '..' || fromDir.startsWith(`..${sep}`) || isAbsolute(fromDir)) {
+    throw new GeneratorError(
+      `Nothing was generated, because the path "${outputPath}" is outside the project.`
+    );
+  }
+
+  return fullPath;
+};
+
+const assertNoExistingFiles = async (
+  actions: GeneratorAction[],
+  options: Record<string, any>,
+  dir: string
+) => {
+  const existing: string[] = [];
+
+  for (const action of actions) {
+    if (typeof action === 'function' || action.type !== 'add' || action.skipIfExists) {
+      continue;
+    }
+
+    const fullPath = resolveActionPath(action, options, dir);
+
+    if (await fs.pathExists(fullPath)) {
+      existing.push(relative(dir, fullPath));
+    }
+  }
+
+  if (existing.length > 0) {
+    throw new GeneratorError(
+      `Nothing was generated, because these files already exist: ${existing.join(', ')}.`
+    );
+  }
+};
+
+// Executes generator actions: add or modify files as specified.
+// Returns the absolute paths of the files it added or changed.
 const executeActions = async (
   actions: GeneratorAction[],
   options: Record<string, any>,
   dir: string
 ) => {
+  const files: string[] = [];
+
   for (const action of actions) {
     if (typeof action === 'function') {
       await action(options);
+      files.push(...(action.files ?? []));
       continue;
     }
 
-    const outputPath = handlebars.compile(action.path)(options);
-    const fullPath = join(dir, 'src', outputPath);
+    const fullPath = resolveActionPath(action, options, dir);
+
+    if (action.type === 'add' && action.skipIfExists && (await fs.pathExists(fullPath))) {
+      continue;
+    }
 
     if (action.type === 'add' && action.templateFile) {
       const templatePath = join(__dirname, action.templateFile);
@@ -121,6 +242,7 @@ const executeActions = async (
 
       await fs.ensureDir(dirname(fullPath));
       await fs.writeFile(fullPath, output);
+      files.push(fullPath);
     }
 
     if (action.type === 'modify') {
@@ -128,7 +250,10 @@ const executeActions = async (
         const content = await fs.readFile(fullPath, 'utf8');
         const modified = action.transform ? action.transform(content) : content;
         await fs.writeFile(fullPath, modified);
+        files.push(fullPath);
       }
     }
   }
+
+  return [...new Set(files)];
 };
