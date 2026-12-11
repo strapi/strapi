@@ -96,10 +96,26 @@ export const maybeWithDefault = (defaultValue?: unknown) => {
 };
 
 /**
+ * Converts a min/max bound to a finite number.
+ * Bounds can come from a schema as strings (custom field options, a hand-edited schema.json),
+ * so they are converted with `Number()`. Returns `undefined` when the bound is missing, empty
+ * or not a finite number.
+ */
+const toFiniteBound = (value: unknown): number | undefined => {
+  if (value == null || (typeof value === 'string' && value.trim() === '')) {
+    return undefined;
+  }
+
+  const bound = Number(value);
+
+  return Number.isFinite(bound) ? bound : undefined;
+};
+
+/**
  * Conditionally applies `min` and `max` constraints to a Zod string, number, or array schema.
  *
- * @param min - The minimum value/length. If `undefined` or `null`, no minimum constraint is applied.
- * @param max - The maximum value/length. If `undefined` or `null`, no maximum constraint is applied.
+ * @param min - The minimum value/length. If missing or not a finite number, no minimum constraint is applied.
+ * @param max - The maximum value/length. If missing or not a finite number, no maximum constraint is applied.
  * @returns A function that takes a Zod string, number, or array schema and returns a modified schema (with min/max constraints or original).
  * @example
  * ```typescript
@@ -108,15 +124,18 @@ export const maybeWithDefault = (defaultValue?: unknown) => {
  * ```
  */
 export const maybeWithMinMax = (min?: number, max?: number) => {
+  const minBound = toFiniteBound(min);
+  const maxBound = toFiniteBound(max);
+
   return <R extends z.ZodString | z.ZodEmail | z.ZodNumber | z.ZodArray<z.ZodAny>>(schema: R) => {
     let result = schema;
 
-    if (min != null) {
-      result = result.min(min) as R;
+    if (minBound !== undefined) {
+      result = result.min(minBound) as R;
     }
 
-    if (max != null) {
-      result = result.max(max) as R;
+    if (maxBound !== undefined) {
+      result = result.max(maxBound) as R;
     }
 
     return result;

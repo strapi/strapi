@@ -84,6 +84,29 @@ describe('validation utilities (schema modifiers)', () => {
       expect(schema.safeParse(-100).success).toBe(true);
       expect(schema.safeParse(6).success).toBe(false);
     });
+
+    it('converts string bounds to numbers', () => {
+      const schema = maybeWithMinMax('2' as unknown as number, '5' as unknown as number)(
+        z.number()
+      );
+      expect(schema.safeParse(1).success).toBe(false);
+      expect(schema.safeParse(3).success).toBe(true);
+      expect(schema.safeParse(6).success).toBe(false);
+    });
+
+    it('applies a single string bound', () => {
+      const schema = maybeWithMinMax(undefined, '5' as unknown as number)(z.string());
+      expect(schema.safeParse('abcde').success).toBe(true);
+      expect(schema.safeParse('abcdef').success).toBe(false);
+    });
+
+    it('ignores bounds that are not finite numbers', () => {
+      const schema = maybeWithMinMax('abc' as unknown as number, '' as unknown as number)(
+        z.number()
+      );
+      expect(schema.safeParse(-100).success).toBe(true);
+      expect(schema.safeParse(100).success).toBe(true);
+    });
   });
 
   describe('augmentSchema', () => {
