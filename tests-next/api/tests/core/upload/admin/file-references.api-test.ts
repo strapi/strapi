@@ -31,6 +31,7 @@ const FUTURE_FLAG = 'features.future.unstableMediaLibraryAssetUsage';
 const ARTICLE_UID: UID.ContentType = 'api::file-refs-article.file-refs-article';
 const NOTE_UID: UID.ContentType = 'api::file-refs-note.file-refs-note';
 const SECRET_UID: UID.ContentType = 'api::file-refs-secret.file-refs-secret';
+const ORDER_UID: UID.ContentType = 'api::file-refs-order.file-refs-order';
 const SEO_UID: UID.Component = 'default.file-refs-seo';
 
 const READ = 'plugin::content-manager.explorer.read';
@@ -81,6 +82,9 @@ const USERS = {
       properties: { locales: ['en', 'fr'], fields: ['cover', 'gallery', 'seo.image'] },
       conditions: [],
     },
+  ]),
+  noUpload: restricted('file-refs-no-upload', [
+    { action: READ, subject: ARTICLE_UID, properties: { locales: ['en', 'fr'] }, conditions: [] },
   ]),
   noCover: restricted('file-refs-no-cover', [
     UPLOAD_READ,
@@ -139,6 +143,19 @@ beforeAll(async () => {
           attachment: { type: 'media', multiple: false },
         },
       });
+      // Its main field is set to each of its non-scalar attributes in turn
+      scaffoldContentType(app, {
+        singularName: 'file-refs-order',
+        pluralName: 'file-refs-orders',
+        displayName: 'File refs order',
+        draftAndPublish: false,
+        attributes: {
+          reference: { type: 'string' },
+          customer: { type: 'relation', relation: 'manyToOne', target: NOTE_UID },
+          photo: { type: 'media', multiple: false },
+          details: { type: 'component', component: SEO_UID },
+        },
+      });
       scaffoldServerScript(app, path.join(__dirname, 'server/file-references.js'));
     },
     seed: {
@@ -175,6 +192,7 @@ describe('Upload admin API - file references', () => {
   let ownArticlesRq: Rq;
   let noTitleRq: Rq;
   let noCoverRq: Rq;
+  let noUploadRq: Rq;
   let uploadOnlyTokenRq: Rq;
   let enOnlyTokenRq: Rq;
 
@@ -221,6 +239,7 @@ describe('Upload admin API - file references', () => {
     ownArticlesRq = await loginAs(USERS.ownArticles);
     noTitleRq = await loginAs(USERS.noTitle);
     noCoverRq = await loginAs(USERS.noCover);
+    noUploadRq = await loginAs(USERS.noUpload);
     uploadOnlyTokenRq = withToken('upload-only');
     enOnlyTokenRq = withToken('en-only');
 
@@ -229,6 +248,7 @@ describe('Upload admin API - file references', () => {
     await upload('filler.jpg');
     await upload('shared.jpg');
     await upload('unused.jpg');
+    await upload('order.jpg');
 
     // Published in en with the file in a required field, and a never published fr draft
     const alpha = await documents<{ documentId: Data.DocumentID }>(
@@ -296,6 +316,14 @@ describe('Upload admin API - file references', () => {
       locale: 'fr',
       data: { title: 'Zeta', cover: files['shared.jpg'] },
     });
+
+    await documents(ctx.server, ORDER_UID, 'create', {
+      data: {
+        reference: 'ORD-1',
+        photo: files['order.jpg'],
+        details: { image: files['filler.jpg'] },
+      },
+    });
   });
 
   test('returns 404 when the future flag is off', async () => {
@@ -320,6 +348,46 @@ describe('Upload admin API - file references', () => {
     const res = await findReferences(creatorOnlyRq, 'shared.jpg');
 
     expect(res.statusCode).toBe(403);
+  });
+
+  test('returns 403 to a user without the upload read permission', async () => {
+    const res = await findReferences(noUploadRq, 'shared.jpg');
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body.error.name).toBe('PolicyError');
+  });
+
+  test.each([0, -1, 'ten'])('returns 400 for pageSize=%s', async (pageSize) => {
+    const res = await findReferences(rq, 'shared.jpg', { pageSize });
+
+    expect(res.statusCode).toBe(400);
+  });
+
+  // A relation title would need the related entry and its own read permission: left out for now
+  test.each([
+    ['customer', null],
+    ['photo', null],
+    ['details', null],
+    // The contrast: a scalar main field gives the title
+    ['reference', 'ORD-1'],
+  ])('takes the title from the main field %s: %s', async (mainField, title) => {
+    const configurationUrl = `/content-manager/content-types/${ORDER_UID}/configuration`;
+    const configuration = await rq({ method: 'GET', url: configurationUrl });
+    const { settings } = configuration.body.data.contentType;
+
+    const update = await rq({
+      method: 'PUT',
+      url: configurationUrl,
+      body: { settings: { ...settings, mainField } },
+    });
+    expect(update.statusCode).toBe(200);
+
+    const res = await findReferences(rq, 'order.jpg');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toEqual([
+      expect.objectContaining({ contentType: expect.objectContaining({ uid: ORDER_UID }), title }),
+    ]);
   });
 
   test('returns 400 for an unknown status', async () => {
