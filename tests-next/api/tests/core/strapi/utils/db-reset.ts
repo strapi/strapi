@@ -21,6 +21,16 @@ type TestFn = () => Promise<void> | void;
 type TestInTransaction = ((name: string, fn: TestFn, timeout?: number) => void) &
   Pick<TestAPI, 'skip' | 'todo' | 'each'>;
 
+/** Runs `fn`, then undoes its database writes, whether it passes or fails. */
+export const withDatabaseReset = async (server: Server, fn: TestFn) => {
+  await capture(server);
+  try {
+    await fn();
+  } finally {
+    await restore(server);
+  }
+};
+
 /**
  * `testInTransaction(name, fn)`: a test whose database writes are undone after it, whether it
  * passes or fails. Like the old helper, `.each` runs plain tests, without the reset.
@@ -28,18 +38,7 @@ type TestInTransaction = ((name: string, fn: TestFn, timeout?: number) => void) 
 export const createTestInTransaction = (getServer: () => Server): TestInTransaction =>
   Object.assign(
     (name: string, fn: TestFn, timeout?: number) =>
-      test(
-        name,
-        async () => {
-          await capture(getServer());
-          try {
-            await fn();
-          } finally {
-            await restore(getServer());
-          }
-        },
-        timeout
-      ),
+      test(name, () => withDatabaseReset(getServer(), fn), timeout),
     { skip: test.skip, todo: test.todo, each: test.each.bind(test) }
   );
 
