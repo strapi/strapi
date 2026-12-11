@@ -101,6 +101,10 @@ export {
 export { useSettingsListPluginParams } from './hooks/useSettingsListExtensions';
 export { useClearAdminCache as unstable_useClearAdminCache } from './hooks/useClearAdminCache';
 export { hasUnsavedChanges as unstable_hasUnsavedChanges } from './utils/unsavedChangesRegistry';
+/** @internal */
+export { usePluginListHeaders, usePluginToolbarFilters } from './hooks/usePluginListExtensions';
+/** @internal */
+export type { PluginListHeader, ResolvedPluginListHeader } from './hooks/usePluginListExtensions';
 export { useAdminUsers } from './services/users';
 export { useGetCountDocumentsQuery } from './services/homepage';
 

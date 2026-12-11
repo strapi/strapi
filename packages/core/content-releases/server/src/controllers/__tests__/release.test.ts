@@ -79,6 +79,37 @@ describe('Release controller', () => {
       // @ts-expect-error the context gets a body
       expect(ctx.body.meta).toEqual({ pagination: {}, pendingReleasesCount: 2, statusCounts });
     });
+
+    it('drops the plugin list filters before it validates and queries', async () => {
+      mockFindPage.mockResolvedValue({ results: [], pagination: {} });
+      mockCountNotReadyByRelease.mockResolvedValue(new Map());
+      mockCountByStatus.mockResolvedValue({});
+      const validateQuery = jest.fn();
+      const sanitizeQuery = jest.fn((query) => query);
+      const ctx = {
+        state: { userAbility: {} },
+        query: { page: 1, plugins: { spaces: { space: 'france' } } },
+      };
+      global.strapi = {
+        admin: {
+          services: {
+            permission: {
+              createPermissionsManager: jest.fn(() => ({ validateQuery, sanitizeQuery })),
+            },
+          },
+        },
+        db: {
+          query: jest.fn().mockReturnValue({ count: jest.fn().mockResolvedValue(0) }),
+        },
+      } as unknown as typeof global.strapi;
+
+      // @ts-expect-error partial context
+      await releaseController.findPage(ctx);
+
+      expect(validateQuery).toHaveBeenCalledWith({ page: 1 });
+      expect(sanitizeQuery).toHaveBeenCalledWith({ page: 1 });
+      expect(mockFindPage).toHaveBeenLastCalledWith({ page: 1 });
+    });
   });
   describe('create', () => {
     it('throws an error given bad request arguments', async () => {
