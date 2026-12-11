@@ -202,8 +202,8 @@ describe('Upload | extensions | entity-manager', () => {
      * Mimics the real `signFileUrls`: the provider only rewrites URLs from its
      * own bucket and hands every other URL back untouched. The signature always
      * replaces whatever query string the stored URL had, and `isUrlSigned` is
-     * set on the file and on each format only when its URL changed, as the real
-     * one does.
+     * true on the file and on each format when it was already true or its URL
+     * changed, as the real one does.
      */
     const fakeSignFileUrls = jest.fn(async (file: any) => {
       const isOwned = (url: string) => url.startsWith(`${BUCKET_URL}/`);
@@ -216,13 +216,17 @@ describe('Upload | extensions | entity-manager', () => {
       }
 
       signed.url = sign(file.url);
-      signed.isUrlSigned = signed.url !== file.url;
+      signed.isUrlSigned = file.isUrlSigned === true || signed.url !== file.url;
 
       if (file.formats) {
         signed.formats = Object.fromEntries(
           Object.entries(file.formats).map(([key, format]: [string, any]) => [
             key,
-            { ...format, url: sign(format.url), isUrlSigned: sign(format.url) !== format.url },
+            {
+              ...format,
+              url: sign(format.url),
+              isUrlSigned: format.isUrlSigned === true || sign(format.url) !== format.url,
+            },
           ])
         );
       }

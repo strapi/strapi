@@ -31,9 +31,9 @@ const models = {
 
 /**
  * Builds a fake `signFileUrls`: `isOwned` decides which URLs the provider
- * rewrites, and `isUrlSigned` is set on the file and on each format only when
- * its URL changed. The signature replaces any query string already there, as
- * the S3 presigner does.
+ * rewrites, and `isUrlSigned` is true on the file and on each format when it
+ * was already true or its URL changed. The signature replaces any query string
+ * already there, as the S3 presigner does.
  */
 const createSignFileUrls = (isOwned: (url: string) => boolean) =>
   jest.fn(async (file: any) => {
@@ -45,13 +45,17 @@ const createSignFileUrls = (isOwned: (url: string) => boolean) =>
     }
 
     signed.url = sign(file.url);
-    signed.isUrlSigned = signed.url !== file.url;
+    signed.isUrlSigned = file.isUrlSigned === true || signed.url !== file.url;
 
     if (file.formats) {
       signed.formats = Object.fromEntries(
         Object.entries(file.formats).map(([key, format]: [string, any]) => [
           key,
-          { ...format, url: sign(format.url), isUrlSigned: sign(format.url) !== format.url },
+          {
+            ...format,
+            url: sign(format.url),
+            isUrlSigned: format.isUrlSigned === true || sign(format.url) !== format.url,
+          },
         ])
       );
     }

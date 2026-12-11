@@ -12,8 +12,8 @@ const trx = { schema: {} } as any;
 
 /**
  * Mimics the real `signFileUrls`: the provider only rewrites URLs from its own
- * bucket and hands every other URL back untouched, and `isUrlSigned` is set on
- * the file and on each format only when its URL changed.
+ * bucket and hands every other URL back untouched, and `isUrlSigned` is true on
+ * the file and on each format when it was already true or its URL changed.
  */
 const signFileUrls = jest.fn(async (file: any) => {
   const url = String(file.url ?? '');
@@ -29,13 +29,21 @@ const signFileUrls = jest.fn(async (file: any) => {
   const sign = (value: string) =>
     value.startsWith(`${BUCKET_URL}/`) ? `${value.split('?')[0]}?${FRESH_SIGNATURE}` : value;
 
-  const signed = { ...file, url: sign(url), isUrlSigned: sign(url) !== url };
+  const signed = {
+    ...file,
+    url: sign(url),
+    isUrlSigned: file.isUrlSigned === true || sign(url) !== url,
+  };
 
   if (file.formats) {
     signed.formats = Object.fromEntries(
       Object.entries(file.formats).map(([key, format]: [string, any]) => [
         key,
-        { ...format, url: sign(format.url), isUrlSigned: sign(format.url) !== format.url },
+        {
+          ...format,
+          url: sign(format.url),
+          isUrlSigned: format.isUrlSigned === true || sign(format.url) !== format.url,
+        },
       ])
     );
   }
