@@ -1,302 +1,312 @@
-import fs from 'fs';
-import path from 'path';
+import path from 'node:path';
 
-import { createTestBuilder } from 'api-tests/builder';
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest, createRequest } from 'api-tests/request';
-import { createUtils } from 'api-tests/utils';
+import type { Data, UID } from '@strapi/types';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import {
+  documents,
+  queryDb,
+  runInServer,
+  scaffoldComponent,
+  scaffoldContentType,
+  scaffoldServerScript,
+  stopAllServers,
+  type AdminPermission,
+} from '@strapi/tests-shared';
+
+import {
+  createAdminClient,
+  createClient,
+  setupApp,
+  SUPER_ADMIN,
+  type TestApp,
+} from '../../../helpers';
+import { asRq, fixture, type Rq, type RqResponse } from '../utils/upload-files';
 
 /**
  * `GET /upload/files/:id/references`, gated by the `unstableMediaLibraryAssetUsage` future flag:
  * the documents that use a file, as the user is allowed to see them. How references are resolved
- * (components, dynamic zones, statuses) is covered by `asset-references.test.api.ts`.
+ * (components, dynamic zones, statuses) is covered by `../asset-references.api-test.ts`.
  */
 const FUTURE_FLAG = 'features.future.unstableMediaLibraryAssetUsage';
-const ARTICLE_UID = 'api::file-refs-article.file-refs-article';
-const NOTE_UID = 'api::file-refs-note.file-refs-note';
-const SECRET_UID = 'api::file-refs-secret.file-refs-secret';
-const SEO_UID = 'default.file-refs-seo';
+const ARTICLE_UID: UID.ContentType = 'api::file-refs-article.file-refs-article';
+const NOTE_UID: UID.ContentType = 'api::file-refs-note.file-refs-note';
+const SECRET_UID: UID.ContentType = 'api::file-refs-secret.file-refs-secret';
+const SEO_UID: UID.Component = 'default.file-refs-seo';
+
+const READ = 'plugin::content-manager.explorer.read';
+const UPLOAD_READ: AdminPermission = {
+  action: 'plugin::upload.read',
+  subject: null,
+  properties: {},
+  conditions: [],
+};
 
 const localized = { pluginOptions: { i18n: { localized: true } } };
 
-const seoComponent = {
-  displayName: 'file-refs-seo',
-  attributes: {
-    image: { type: 'media', multiple: false, required: true },
+/** An admin user with a role of its own, holding only the given permissions */
+const restricted = (code: string, permissions: AdminPermission[]) => ({
+  role: { name: code, code, permissions },
+  user: {
+    email: `${code}@strapi.io`,
+    password: SUPER_ADMIN.password,
+    firstname: code,
+    lastname: 'User',
+    roles: [code],
   },
+});
+
+const USERS = {
+  enOnly: restricted('file-refs-en-only', [
+    UPLOAD_READ,
+    { action: READ, subject: ARTICLE_UID, properties: { locales: ['en'] }, conditions: [] },
+    { action: READ, subject: NOTE_UID, properties: {}, conditions: [] },
+  ]),
+  creatorOnly: restricted('file-refs-creator-only', [
+    { ...UPLOAD_READ, conditions: ['admin::is-creator'] },
+  ]),
+  ownArticles: restricted('file-refs-own-articles', [
+    UPLOAD_READ,
+    {
+      action: READ,
+      subject: ARTICLE_UID,
+      properties: { locales: ['en', 'fr'] },
+      conditions: ['admin::is-creator'],
+    },
+  ]),
+  noTitle: restricted('file-refs-no-title', [
+    UPLOAD_READ,
+    {
+      action: READ,
+      subject: ARTICLE_UID,
+      properties: { locales: ['en', 'fr'], fields: ['cover', 'gallery', 'seo.image'] },
+      conditions: [],
+    },
+  ]),
+  noCover: restricted('file-refs-no-cover', [
+    UPLOAD_READ,
+    {
+      action: READ,
+      subject: ARTICLE_UID,
+      properties: { locales: ['en', 'fr'], fields: ['title', 'gallery', 'seo.image'] },
+      conditions: [],
+    },
+  ]),
 };
 
-const articleModel = {
-  displayName: 'File refs article',
-  singularName: 'file-refs-article',
-  pluralName: 'file-refs-articles',
-  draftAndPublish: true,
-  ...localized,
-  attributes: {
-    title: { type: 'string', ...localized },
-    cover: { type: 'media', multiple: false, required: true, ...localized },
-    gallery: { type: 'media', multiple: true, ...localized },
-    seo: { type: 'component', component: SEO_UID, ...localized },
-  },
-};
+let ctx: TestApp;
 
-const noteModel = {
-  displayName: 'File refs note',
-  singularName: 'file-refs-note',
-  pluralName: 'file-refs-notes',
-  draftAndPublish: false,
-  attributes: {
-    title: { type: 'string' },
-    attachment: { type: 'media', multiple: false },
-  },
-};
+beforeAll(async () => {
+  ctx = await setupApp({
+    name: 'upload-file-references',
+    scaffold(app) {
+      scaffoldComponent(app, {
+        uid: SEO_UID,
+        displayName: 'file-refs-seo',
+        attributes: {
+          image: { type: 'media', multiple: false, required: true },
+        },
+      });
+      scaffoldContentType(app, {
+        singularName: 'file-refs-article',
+        pluralName: 'file-refs-articles',
+        displayName: 'File refs article',
+        draftAndPublish: true,
+        ...localized,
+        attributes: {
+          title: { type: 'string', ...localized },
+          cover: { type: 'media', multiple: false, required: true, ...localized },
+          gallery: { type: 'media', multiple: true, ...localized },
+          seo: { type: 'component', component: SEO_UID, ...localized },
+        },
+      });
+      scaffoldContentType(app, {
+        singularName: 'file-refs-note',
+        pluralName: 'file-refs-notes',
+        displayName: 'File refs note',
+        draftAndPublish: false,
+        attributes: {
+          title: { type: 'string' },
+          attachment: { type: 'media', multiple: false },
+        },
+      });
+      scaffoldContentType(app, {
+        singularName: 'file-refs-secret',
+        pluralName: 'file-refs-secrets',
+        displayName: 'File refs secret',
+        draftAndPublish: false,
+        attributes: {
+          title: { type: 'string' },
+          attachment: { type: 'media', multiple: false },
+        },
+      });
+      scaffoldServerScript(app, path.join(__dirname, 'server/file-references.js'));
+    },
+    seed: {
+      locales: [{ code: 'fr', name: 'French (fr)' }],
+      adminRoles: Object.values(USERS).map(({ role }) => role),
+      adminUsers: [SUPER_ADMIN, ...Object.values(USERS).map(({ user }) => user)],
+      apiTokens: [
+        {
+          kind: 'admin',
+          name: 'upload-only',
+          owner: SUPER_ADMIN.email,
+          permissions: [UPLOAD_READ],
+        },
+        {
+          kind: 'admin',
+          name: 'en-only',
+          owner: SUPER_ADMIN.email,
+          permissions: [
+            UPLOAD_READ,
+            { action: READ, subject: ARTICLE_UID, properties: { locales: ['en'] }, conditions: [] },
+          ],
+        },
+      ],
+    },
+  });
+});
 
-const secretModel = {
-  displayName: 'File refs secret',
-  singularName: 'file-refs-secret',
-  pluralName: 'file-refs-secrets',
-  draftAndPublish: false,
-  attributes: {
-    title: { type: 'string' },
-    attachment: { type: 'media', multiple: false },
-  },
-};
+afterAll(stopAllServers);
 
 describe('Upload admin API - file references', () => {
-  const builder = createTestBuilder();
-  let strapi: any;
-  let utils: any;
-  let rq: any;
-  let enOnlyRq: any;
-  let creatorOnlyRq: any;
-  let ownArticlesRq: any;
-  let noTitleRq: any;
-  let noCoverRq: any;
-  let uploadOnlyTokenRq: any;
-  let enOnlyTokenRq: any;
-  const roles: any[] = [];
-  const tokenIds: number[] = [];
-  const users: any[] = [];
+  let rq: Rq;
+  let enOnlyRq: Rq;
+  let creatorOnlyRq: Rq;
+  let ownArticlesRq: Rq;
+  let noTitleRq: Rq;
+  let noCoverRq: Rq;
+  let uploadOnlyTokenRq: Rq;
+  let enOnlyTokenRq: Rq;
 
   // file name -> file id
-  const files: Record<string, number> = {};
+  const files: Record<string, Data.ID> = {};
+
+  const setFutureFlag = (value: boolean) =>
+    runInServer(ctx.server, 'file-references', 'setConfig', { path: FUTURE_FLAG, value });
 
   const upload = async (name: string) => {
     const res = await rq({
       method: 'POST',
       url: '/upload',
-      formData: {
-        files: fs.createReadStream(path.join(__dirname, '../utils/rec.jpg')),
-        fileInfo: JSON.stringify({ name }),
-      },
+      formData: { files: fixture('rec.jpg'), fileInfo: JSON.stringify({ name }) },
     });
+    expect(res.statusCode).toBe(201);
 
     files[name] = res.body[0].id;
   };
 
-  const findReferences = (request: any, name: string, qs: Record<string, unknown> = {}) =>
+  const findReferences = (request: Rq, name: string, qs: Record<string, unknown> = {}) =>
     request({ method: 'GET', url: `/upload/files/${files[name]}/references`, qs });
 
-  const createRestrictedUser = async (name: string, permissions: Record<string, unknown>[]) => {
-    const role = await utils.createRole({ name, description: name });
-    await utils.assignPermissionsToRole(role.id, permissions);
-    roles.push(role);
+  const byTitle = (res: RqResponse, title: string) =>
+    res.body.data.find((document: { title: string | null }) => document.title === title);
 
-    const user = await utils.createUser({
-      firstname: name,
-      lastname: 'User',
-      email: `${name}@strapi.io`,
-      roles: [role.id],
-    });
-    users.push(user);
+  const titles = (res: RqResponse) =>
+    res.body.data.map(({ title }: { title: string | null }) => title);
 
-    return createAuthRequest({ strapi, userInfo: user });
-  };
+  const loginAs = async ({ user }: (typeof USERS)[keyof typeof USERS]) =>
+    asRq(await createAdminClient(ctx.server, user));
 
-  /** An admin token owned by the super admin, holding only the given permissions */
-  const createAdminToken = async (name: string, adminPermissions: Record<string, unknown>[]) => {
-    const res = await rq({
-      method: 'POST',
-      url: '/admin/admin-tokens',
-      body: { name, adminPermissions },
-    });
-
-    tokenIds.push(res.body.data.id);
-
-    return createRequest({ strapi }).setToken(res.body.data.accessKey);
-  };
+  const withToken = (name: string) =>
+    asRq(
+      createClient(ctx.server, {
+        token: ctx.seeded.apiTokens.find((token) => token.name === name)!.accessKey,
+      })
+    );
 
   beforeAll(async () => {
-    await builder
-      .addComponent(seoComponent)
-      .addContentType(articleModel)
-      .addContentType(noteModel)
-      .addContentType(secretModel)
-      .build();
+    rq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
+    enOnlyRq = await loginAs(USERS.enOnly);
+    creatorOnlyRq = await loginAs(USERS.creatorOnly);
+    ownArticlesRq = await loginAs(USERS.ownArticles);
+    noTitleRq = await loginAs(USERS.noTitle);
+    noCoverRq = await loginAs(USERS.noCover);
+    uploadOnlyTokenRq = withToken('upload-only');
+    enOnlyTokenRq = withToken('en-only');
 
-    strapi = await createStrapiInstance();
-    utils = createUtils(strapi);
-    rq = await createAuthRequest({ strapi });
-
-    strapi.config.set(FUTURE_FLAG, true);
-
-    await rq({
-      method: 'POST',
-      url: '/i18n/locales',
-      body: { code: 'fr', name: 'French (fr)', isDefault: false },
-    });
-
-    enOnlyRq = await createRestrictedUser('file-refs-en-only', [
-      { action: 'plugin::upload.read', subject: null },
-      {
-        action: 'plugin::content-manager.explorer.read',
-        subject: ARTICLE_UID,
-        properties: { locales: ['en'] },
-      },
-      { action: 'plugin::content-manager.explorer.read', subject: NOTE_UID },
-    ]);
-
-    creatorOnlyRq = await createRestrictedUser('file-refs-creator-only', [
-      { action: 'plugin::upload.read', subject: null, conditions: ['admin::is-creator'] },
-    ]);
-
-    ownArticlesRq = await createRestrictedUser('file-refs-own-articles', [
-      { action: 'plugin::upload.read', subject: null },
-      {
-        action: 'plugin::content-manager.explorer.read',
-        subject: ARTICLE_UID,
-        properties: { locales: ['en', 'fr'] },
-        conditions: ['admin::is-creator'],
-      },
-    ]);
-    const ownArticlesUser = users[users.length - 1];
-
-    noTitleRq = await createRestrictedUser('file-refs-no-title', [
-      { action: 'plugin::upload.read', subject: null },
-      {
-        action: 'plugin::content-manager.explorer.read',
-        subject: ARTICLE_UID,
-        properties: { locales: ['en', 'fr'], fields: ['cover', 'gallery', 'seo.image'] },
-      },
-    ]);
-
-    noCoverRq = await createRestrictedUser('file-refs-no-cover', [
-      { action: 'plugin::upload.read', subject: null },
-      {
-        action: 'plugin::content-manager.explorer.read',
-        subject: ARTICLE_UID,
-        properties: { locales: ['en', 'fr'], fields: ['title', 'gallery', 'seo.image'] },
-      },
-    ]);
-
-    const uploadRead = {
-      action: 'plugin::upload.read',
-      subject: null,
-      properties: {},
-      conditions: [],
-    };
-
-    uploadOnlyTokenRq = await createAdminToken('file-refs-upload-only', [uploadRead]);
-    enOnlyTokenRq = await createAdminToken('file-refs-en-only', [
-      uploadRead,
-      {
-        action: 'plugin::content-manager.explorer.read',
-        subject: ARTICLE_UID,
-        properties: { locales: ['en'] },
-        conditions: [],
-      },
-    ]);
+    await setFutureFlag(true);
 
     await upload('filler.jpg');
     await upload('shared.jpg');
     await upload('unused.jpg');
 
-    const articles = strapi.documents(ARTICLE_UID);
-
     // Published in en with the file in a required field, and a never published fr draft
-    const alpha = await articles.create({
+    const alpha = await documents<{ documentId: Data.DocumentID }>(
+      ctx.server,
+      ARTICLE_UID,
+      'create',
+      { locale: 'en', data: { title: 'Alpha', cover: files['shared.jpg'] } }
+    );
+    await documents(ctx.server, ARTICLE_UID, 'publish', {
+      documentId: alpha.documentId,
       locale: 'en',
-      data: { title: 'Alpha', cover: files['shared.jpg'] },
     });
-    await articles.publish({ documentId: alpha.documentId, locale: 'en' });
-    await articles.update({
+    await documents(ctx.server, ARTICLE_UID, 'update', {
       documentId: alpha.documentId,
       locale: 'fr',
       data: { title: 'Alpha fr', cover: files['filler.jpg'], gallery: [files['shared.jpg']] },
     });
 
     // A draft using the file in the required field of a component, created by the own-articles user
-    const beta = await articles.create({
-      locale: 'en',
-      data: { title: 'Beta', cover: files['filler.jpg'], seo: { image: files['shared.jpg'] } },
-    });
+    const beta = await documents<{ documentId: Data.DocumentID }>(
+      ctx.server,
+      ARTICLE_UID,
+      'create',
+      {
+        locale: 'en',
+        data: { title: 'Beta', cover: files['filler.jpg'], seo: { image: files['shared.jpg'] } },
+      }
+    );
+    const ownArticlesUser = ctx.seeded.adminUsers.find(
+      ({ email }) => email === USERS.ownArticles.user.email
+    )!;
     // Beta only has an en draft, so this is its only row
-    await strapi.db.query(ARTICLE_UID).update({
+    await queryDb(ctx.server, ARTICLE_UID, 'update', {
       where: { documentId: beta.documentId },
       data: { createdBy: ownArticlesUser.id },
     });
 
     // Published without the file, which only its draft uses afterwards
-    const gamma = await articles.create({
+    const gamma = await documents<{ documentId: Data.DocumentID }>(
+      ctx.server,
+      ARTICLE_UID,
+      'create',
+      { locale: 'en', data: { title: 'Gamma', cover: files['filler.jpg'] } }
+    );
+    await documents(ctx.server, ARTICLE_UID, 'publish', {
+      documentId: gamma.documentId,
       locale: 'en',
-      data: { title: 'Gamma', cover: files['filler.jpg'] },
     });
-    await articles.publish({ documentId: gamma.documentId, locale: 'en' });
-    await articles.update({
+    await documents(ctx.server, ARTICLE_UID, 'update', {
       documentId: gamma.documentId,
       locale: 'en',
       data: { gallery: [files['shared.jpg']] },
     });
 
-    await strapi.documents(NOTE_UID).create({
+    await documents(ctx.server, NOTE_UID, 'create', {
       data: { title: 'Delta', attachment: files['shared.jpg'] },
     });
 
-    await strapi.documents(SECRET_UID).create({
+    await documents(ctx.server, SECRET_UID, 'create', {
       data: { title: 'Epsilon', attachment: files['shared.jpg'] },
     });
 
     // Only in fr, so the title cannot come from the default locale
-    await articles.create({
+    await documents(ctx.server, ARTICLE_UID, 'create', {
       locale: 'fr',
       data: { title: 'Zeta', cover: files['shared.jpg'] },
     });
   });
 
-  afterAll(async () => {
-    strapi.config.set(FUTURE_FLAG, false);
-
-    await rq({
-      method: 'POST',
-      url: '/upload/actions/bulk-delete',
-      body: { fileIds: Object.values(files) },
-    });
-
-    for (const id of tokenIds) {
-      await rq({ method: 'DELETE', url: `/admin/admin-tokens/${id}` });
-    }
-
-    await utils.deleteUsersById(users.map(({ id }) => id));
-    await utils.deleteRolesById(roles.map(({ id }) => id));
-
-    await strapi.db.query('plugin::i18n.locale').deleteMany({ where: { code: { $ne: 'en' } } });
-
-    await strapi.destroy();
-    await builder.cleanup();
-  });
-
-  const byTitle = (res: any, title: string) =>
-    res.body.data.find((document: any) => document.title === title);
-
   test('returns 404 when the future flag is off', async () => {
-    strapi.config.set(FUTURE_FLAG, false);
+    await setFutureFlag(false);
 
     try {
       const res = await findReferences(rq, 'shared.jpg');
 
       expect(res.statusCode).toBe(404);
     } finally {
-      strapi.config.set(FUTURE_FLAG, true);
+      await setFutureFlag(true);
     }
   });
 
@@ -339,7 +349,7 @@ describe('Upload admin API - file references', () => {
       pagination: { page: 1, pageSize: 10, pageCount: 1, total: 6 },
       counts: { total: 6, published: 3, modified: 1, draft: 2, hidden: 0 },
     });
-    expect(res.body.data.map(({ status }: any) => status)).toEqual([
+    expect(res.body.data.map(({ status }: { status: string }) => status)).toEqual([
       'published',
       'published',
       'published',
@@ -383,12 +393,7 @@ describe('Upload admin API - file references', () => {
       draft: 1,
       hidden: 2,
     });
-    expect(res.body.data.map(({ title }: any) => title).sort()).toEqual([
-      'Alpha',
-      'Beta',
-      'Delta',
-      'Gamma',
-    ]);
+    expect(titles(res).sort()).toEqual(['Alpha', 'Beta', 'Delta', 'Gamma']);
     expect(byTitle(res, 'Alpha').versions).toEqual([{ locale: 'en', status: 'published' }]);
   });
 
@@ -396,7 +401,7 @@ describe('Upload admin API - file references', () => {
     const res = await findReferences(ownArticlesRq, 'shared.jpg');
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.map(({ title }: any) => title)).toEqual(['Beta']);
+    expect(titles(res)).toEqual(['Beta']);
     expect(res.body.meta.counts).toEqual({
       total: 6,
       published: 0,
@@ -411,7 +416,7 @@ describe('Upload admin API - file references', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toHaveLength(4);
-    expect(res.body.data.every(({ title }: any) => title === null)).toBe(true);
+    expect(titles(res).every((title: string | null) => title === null)).toBe(true);
     expect(res.body.meta.counts.hidden).toBe(2);
 
     const search = await findReferences(noTitleRq, 'shared.jpg', { search: 'Alpha' });
@@ -474,7 +479,7 @@ describe('Upload admin API - file references', () => {
     const res = await findReferences(rq, 'shared.jpg', { status: 'draft' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.map(({ title }: any) => title).sort()).toEqual(['Beta', 'Zeta']);
+    expect(titles(res).sort()).toEqual(['Beta', 'Zeta']);
     expect(res.body.meta.pagination.total).toBe(2);
     expect(res.body.meta.counts.total).toBe(6);
   });
@@ -483,7 +488,7 @@ describe('Upload admin API - file references', () => {
     const res = await findReferences(rq, 'shared.jpg', { search: 'ALP' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.map(({ title }: any) => title)).toEqual(['Alpha']);
+    expect(titles(res)).toEqual(['Alpha']);
     expect(res.body.meta.pagination.total).toBe(1);
     expect(res.body.meta.counts.total).toBe(6);
   });
