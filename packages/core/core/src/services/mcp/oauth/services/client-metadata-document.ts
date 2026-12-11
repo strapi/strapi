@@ -46,9 +46,10 @@ export const looksLikeClientIdMetadataDocumentUrl = (clientId: string): boolean 
 
 /**
  * URL rules of the draft (§3): https, a path component, no dot segments, no fragment, no
- * credentials. Ports other than 443, IP literals, backslashes, whitespace and control
- * characters are refused on top of that (SSRF, and so the id is the URL that gets fetched).
- * The same rules apply to a client's `jwks_uri`, which is fetched the same way.
+ * credentials. On top of that the URL must be written exactly as the URL parser writes it
+ * back (so the id is the URL that gets fetched), and explicit ports and IP literals are
+ * refused (SSRF). The same rules apply to a client's `jwks_uri`, which is fetched the same
+ * way.
  */
 export const isValidClientIdMetadataDocumentUrl = (clientId: string): boolean => {
   if (clientId.length > MAX_CLIENT_ID_URL_LENGTH) {
@@ -85,18 +86,15 @@ export const isValidClientIdMetadataDocumentUrl = (clientId: string): boolean =>
     return false;
   }
 
-  // The URL parser resolves dot segments, so compare against the raw path instead.
-  const rawPath = clientId.slice(clientId.indexOf('//') + 2).replace(/^[^/?]*/, '');
-  const pathOnly = rawPath.split('?')[0];
-
-  if (pathOnly === '' || pathOnly === '/') {
+  // The fetch goes to the URL as the parser writes it back, so the id must already be that
+  // exact string. This refuses everything the parser would rewrite: dot segments (plain or
+  // percent-encoded), a missing or extra slash after the scheme ("https:host/a//../b" would
+  // fetch "/a/b"), an uppercase scheme or host, an explicit ":443", unencoded characters.
+  if (url.href !== clientId) {
     return false;
   }
 
-  return !pathOnly.split('/').some((segment) => {
-    const decoded = segment.toLowerCase().replace(/%2e/g, '.');
-    return decoded === '.' || decoded === '..';
-  });
+  return url.pathname !== '/';
 };
 
 // Two lists: a BlockList also matches IPv4 addresses against IPv4-mapped IPv6 rules, so the

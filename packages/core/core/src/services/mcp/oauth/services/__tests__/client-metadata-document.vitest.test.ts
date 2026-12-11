@@ -48,6 +48,8 @@ describe('client ID metadata documents', () => {
       'https://example.com/client?version=2',
       // An encoded backslash is not a separator: the path is fetched as written
       'https://example.com/a%5Cb/client',
+      'https://example.com/caf%C3%A9',
+      'https://example.com//client',
     ])('accepts %s', (url) => {
       expect(isValidClientIdMetadataDocumentUrl(url)).toBe(true);
     });
@@ -71,6 +73,18 @@ describe('client ID metadata documents', () => {
       ['leading space', ' https://example.com/client'],
       ['trailing space', 'https://example.com/client '],
       ['space in the path', 'https://example.com/my client'],
+      // Without the two slashes, the parser still reads a host and would fetch /x/client
+      ['no slashes after the scheme', 'https:example.com/x//../client'],
+      ['one slash after the scheme', 'https:/example.com/x//../client'],
+      ['three slashes after the scheme', 'https:///example.com/client'],
+      ['uppercase dot segment encoding', 'https://example.com/a/%2E%2E/client'],
+      ['half-encoded dot segment', 'https://example.com/a/.%2e/client'],
+      ['uppercase scheme', 'HTTPS://example.com/client'],
+      ['uppercase host', 'https://Example.com/client'],
+      ['explicit default port', 'https://example.com:443/client'],
+      ['empty credentials', 'https://@example.com/client'],
+      ['unencoded non-ASCII path', 'https://example.com/caf\u00e9'],
+      ['empty fragment', 'https://example.com/client#'],
       ['explicit port', 'https://example.com:8443/client'],
       ['IPv4 literal', 'https://127.0.0.1/client'],
       ['IPv6 literal', 'https://[::1]/client'],
@@ -242,6 +256,23 @@ describe('client ID metadata documents', () => {
           tokenEndpointAuthMethods: ['none'],
           jwksUri: null,
         },
+      });
+    });
+
+    test('drops private_key_jwt when the jwks_uri is one the URL parser would rewrite', () => {
+      const result = parseMetadataDocument(
+        CLIENT_ID,
+        makeDocument({
+          token_endpoint_auth_method: 'private_key_jwt',
+          token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+          // Parsed as https://claude.ai/tenant/jwks.json
+          jwks_uri: 'https:claude.ai/tenant//../jwks.json',
+        })
+      );
+
+      expect(result).toMatchObject({
+        ok: true,
+        client: { tokenEndpointAuthMethods: ['none'], jwksUri: null },
       });
     });
 
