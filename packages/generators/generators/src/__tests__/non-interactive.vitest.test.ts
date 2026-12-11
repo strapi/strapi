@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'fs-extra';
 
-import { GeneratorError, parseAttributes, resolveAnswers } from '../non-interactive';
+import {
+  GENERATOR_NAMES,
+  GeneratorError,
+  parseAttributes,
+  resolveAnswers,
+  resolvePrefill,
+} from '../non-interactive';
 // `generate` reads its templates next to the built file, so it is tested from dist/.
 import * as strapiGenerators from '../../dist/index.js';
 
@@ -87,7 +93,7 @@ describe('resolveAnswers', () => {
           singularName: 'home-page',
           pluralName: 'home-pages',
           kind: 'singleType',
-          attributes: 'title:string',
+          attribute: ['title:string'],
           bootstrapApi: false,
           api: 'pages',
         },
@@ -200,6 +206,22 @@ describe('resolveAnswers', () => {
     );
   });
 
+  test.each([
+    ['controller', { name: 'shop', api: '' }, '--api'],
+    ['controller', { name: 'shop', plugin: '  ' }, '--plugin'],
+    ['api', { name: 'shop', plugin: '' }, '--plugin'],
+    ['content-type', { name: 'a', folder: '' }, '--folder'],
+    ['content-type', { name: 'a', kind: '' }, '--kind'],
+    ['content-type', { name: 'a', singularName: ' ' }, '--singular-name'],
+    ['content-type', { name: 'a', pluralName: '' }, '--plural-name'],
+  ])('%s rejects a blank optional flag: %o', (generator, flags, flag) => {
+    expectGeneratorError(
+      () => resolveAnswers(generator, flags, { dir }),
+      flag,
+      new RegExp(`^Invalid ${flag}: the value is empty`)
+    );
+  });
+
   describe('--folder', () => {
     const writeGroups = (groups: unknown[]) => {
       return fs.outputJSON(path.join(dir, 'src/content-structure/groups.json'), {
@@ -238,6 +260,32 @@ describe('resolveAnswers', () => {
       );
     });
 
+    test('fails when groups.json is not valid JSON', async () => {
+      await fs.outputFile(path.join(dir, 'src/content-structure/groups.json'), '{ not json');
+
+      expectGeneratorError(
+        () => resolveAnswers('content-type', { name: 'a', folder: 'Shop' }, { dir }),
+        '--folder',
+        /not a valid content-structure file/
+      );
+    });
+
+    test('fails when the section of the kind is malformed', async () => {
+      await fs.outputJSON(path.join(dir, 'src/content-structure/groups.json'), {
+        version: 1,
+        sections: { collectionTypes: { groups: 'nope' }, singleTypes: { groups: [] } },
+      });
+
+      expectGeneratorError(
+        () => resolveAnswers('content-type', { name: 'a', folder: 'Shop' }, { dir }),
+        '--folder',
+        /"collectionTypes" section .* is malformed/
+      );
+      expect(
+        resolveAnswers('content-type', { name: 'a', kind: 'singleType', folder: 'Shop' }, { dir })
+      ).toMatchObject({ folder: { newFolderName: 'Shop' } });
+    });
+
     test('cannot be used with --plugin', async () => {
       await fs.ensureDir(path.join(dir, 'src/plugins/my-plugin'));
 
@@ -252,11 +300,14 @@ describe('resolveAnswers', () => {
 });
 
 describe('parseAttributes', () => {
-  test('parses name:type pairs and their options', () => {
+  test('parses one name:type spec for each attribute, with its option', () => {
     expect(
-      parseAttributes(
-        'title:string, status:enumeration:draft|published ,cover:media,avatar:media:single'
-      )
+      parseAttributes([
+        'title:string',
+        ' status : enumeration : draft, published ',
+        'cover:media',
+        'avatar:media:single',
+      ])
     ).toEqual([
       { attributeName: 'title', attributeType: 'string' },
       { attributeName: 'status', attributeType: 'enumeration', enum: 'draft,published' },
@@ -265,21 +316,158 @@ describe('parseAttributes', () => {
     ]);
   });
 
-  test('returns no attribute for an empty value', () => {
+  test('splits a spec on its first two colons only', () => {
+    expect(parseAttributes(['time:enumeration:at 10:30,at 11:00'])).toEqual([
+      { attributeName: 'time', attributeType: 'enumeration', enum: 'at 10:30,at 11:00' },
+    ]);
+  });
+
+  test('returns no attribute without the flag', () => {
     expect(parseAttributes(undefined)).toEqual([]);
-    expect(parseAttributes('')).toEqual([]);
   });
 
   test.each([
+    ['', /value is empty/],
     ['title', /type is missing/],
     ['title:strng', /unknown type "strng"/],
     ['status:enumeration', /needs its values/],
+    ['status:enumeration:', /needs its values/],
+    ['status:enumeration:draft,,published', /value is empty/],
+    ['status:enumeration:draft,', /value is empty/],
+    ['status:enumeration:draft|published', /contains "\|"/],
+    ['rank:enumeration:1,2,3', /value "1" must start with a letter/],
+    ['status:enumeration:draft,!!!', /value "!!!" must start with a letter/],
+    ['status:enumeration:draft,Draft,draft', /"draft" and "draft" are the same/],
+    ['status:enumeration:in progress,in_progress', /same once normalised to "in_progress"/],
     ['cover:media:many', /single" or "multiple/],
     ['title:string:long', /takes no option/],
-    ['title:string,title:text', /listed twice/],
+    ['title:string:', /takes no option/],
     ['my title:string', /letters/],
-  ])('rejects "%s"', (value, message) => {
-    expectGeneratorError(() => parseAttributes(value), '--attributes', message);
+    ['a|b:string', /cannot contain "\|"/],
+    ['__proto__:string', /reserved name/],
+    ['constructor:string', /reserved name/],
+    ['prototype:string', /reserved name/],
+  ])('rejects "%s" and names it', (spec, message) => {
+    expectGeneratorError(() => parseAttributes([spec]), '--attribute', message);
+    expectGeneratorError(
+      () => parseAttributes([spec]),
+      '--attribute',
+      new RegExp(`^Invalid --attribute "${spec.replace(/[|]/g, '\\|')}"`)
+    );
+  });
+
+  test('rejects an attribute given twice', () => {
+    expectGeneratorError(
+      () => parseAttributes(['title:string', 'title:text']),
+      '--attribute',
+      /given twice/
+    );
+  });
+});
+
+describe('resolvePrefill', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'strapi-generators-'));
+  });
+
+  afterEach(async () => {
+    await fs.remove(dir);
+  });
+
+  test('returns only the answers of the flags that are given', () => {
+    expect(resolvePrefill('controller', {}, { dir }).answers).toEqual({});
+    expect(resolvePrefill('controller', { api: 'shop' }, { dir }).answers).toEqual({
+      destination: 'api',
+      api: 'shop',
+    });
+    expect(resolvePrefill('middleware', { name: 'logger' }, { dir }).answers).toEqual({
+      name: 'logger',
+    });
+    expect(
+      resolvePrefill('content-type', { name: 'Blog post', kind: 'singleType' }, { dir }).answers
+    ).toEqual({
+      displayName: 'Blog post',
+      singularName: 'blog-post',
+      pluralName: 'blog-posts',
+      kind: 'singleType',
+    });
+  });
+
+  test('derives the content type names from --name unless they are given', () => {
+    expect(
+      resolvePrefill('content-type', { name: 'Article', pluralName: 'news' }, { dir }).answers
+    ).toEqual({ displayName: 'Article', singularName: 'article', pluralName: 'news' });
+    expect(resolvePrefill('content-type', { singularName: 'article' }, { dir }).answers).toEqual({
+      singularName: 'article',
+    });
+  });
+
+  test('leaves a name worked out from --name to its prompt when that name is invalid', () => {
+    // pluralize('news') is 'news', so the prompt asks for the plural name.
+    expect(resolvePrefill('content-type', { name: 'News' }, { dir }).answers).toEqual({
+      displayName: 'News',
+      singularName: 'news',
+    });
+    // '2024-report' is not kebab-case, so the prompts ask for both names.
+    expect(resolvePrefill('content-type', { name: '2024 report' }, { dir }).answers).toEqual({
+      displayName: '2024 report',
+    });
+    expectGeneratorError(
+      () => resolvePrefill('content-type', { singularName: 'news', pluralName: 'news' }, { dir }),
+      '--plural-name',
+      /both "news"/
+    );
+    expectGeneratorError(
+      () => resolvePrefill('content-type', { name: 'News', singularName: 'Bad Name' }, { dir }),
+      '--singular-name',
+      /Invalid --singular-name/
+    );
+  });
+
+  test('validates the flags that are given', () => {
+    expectGeneratorError(
+      () => resolvePrefill('controller', { name: '../evil' }, { dir }),
+      '--name',
+      /Invalid --name/
+    );
+    expectGeneratorError(
+      () => resolvePrefill('content-type', { attribute: ['title'] }, { dir }),
+      '--attribute',
+      /type is missing/
+    );
+    expectGeneratorError(
+      () => resolvePrefill('service', { plugin: '' }, { dir }),
+      '--plugin',
+      /value is empty/
+    );
+  });
+
+  test('resolves --folder once the kind is known', () => {
+    const { folder } = resolvePrefill('content-type', { folder: 'Shop' }, { dir });
+
+    expect(folder?.({ kind: 'collectionType', destination: 'new' })).toEqual({
+      newFolderName: 'Shop',
+    });
+    expect(() => folder?.({ kind: 'collectionType', destination: 'plugin' })).toThrow(/--plugin/);
+  });
+});
+
+describe('the generator names', () => {
+  test('are the generators that the plopfile registers', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const plopfile = require('../../dist/plopfile.js');
+    const registered: string[] = [];
+
+    (plopfile.default ?? plopfile)({
+      setGenerator: (name: string) => registered.push(name),
+      setHelper() {},
+      setWelcomeMessage() {},
+      getDestBasePath: () => '/tmp/src',
+    });
+
+    expect(registered).toEqual([...GENERATOR_NAMES]);
   });
 });
 
@@ -333,6 +521,63 @@ describe('generate with overwrite: false', () => {
     expect(await fs.pathExists(path.join(dir, 'elsewhere'))).toBe(false);
   }, 30000);
 
+  test('with a plugin, adds to its index files that already exist', async () => {
+    await fs.ensureDir(path.join(dir, 'src/plugins/shop'));
+
+    await strapiGenerators.generate(
+      'controller',
+      resolveAnswers('controller', { name: 'cart', plugin: 'shop' }, { dir }),
+      { dir, overwrite: false }
+    );
+    const { files } = await strapiGenerators.generate(
+      'controller',
+      resolveAnswers('controller', { name: 'order', plugin: 'shop' }, { dir }),
+      { dir, overwrite: false }
+    );
+
+    const index = path.join(dir, 'src/plugins/shop/server/src/controllers/index.js');
+    expect(files).toContain(index);
+    expect(await fs.readFile(index, 'utf8')).toMatch(/cart[\s\S]*order/);
+  }, 30000);
+
+  test('without overwrite, replaces a file that already exists', async () => {
+    const answers = resolveAnswers('service', { name: 'mailer', api: 'mail' }, { dir });
+    const service = path.join(dir, 'src/api/mail/services/mailer.js');
+
+    await strapiGenerators.generate('service', answers, { dir });
+    await fs.writeFile(service, '// edited');
+    await strapiGenerators.generate('service', answers, { dir });
+
+    expect(await fs.readFile(service, 'utf8')).not.toBe('// edited');
+  }, 30000);
+
+  test('refuses a path outside the project', async () => {
+    await expect(
+      strapiGenerators.generate('controller', { id: '../../../evil', destination: 'new' }, { dir })
+    ).rejects.toThrow(/outside the project/);
+    expect(await fs.pathExists(path.join(dir, '..', 'evil.js'))).toBe(false);
+  }, 30000);
+
+  test('writes a display name with quotes and backslashes as valid JSON', async () => {
+    const displayName = 'Say "hi" \\ <now>';
+
+    await strapiGenerators.generate(
+      'content-type',
+      resolveAnswers(
+        'content-type',
+        { name: displayName, singularName: 'greeting', attribute: ['title:string'] },
+        { dir }
+      ),
+      { dir, overwrite: false }
+    );
+
+    const schema = await fs.readJSON(
+      path.join(dir, 'src/api/greeting/content-types/greeting/schema.json')
+    );
+    expect(schema.info.displayName).toBe(displayName);
+    expect(schema.attributes).toEqual({ title: { type: 'string' } });
+  }, 30000);
+
   test('lists the content-structure file when it assigns a folder', async () => {
     const { files } = await strapiGenerators.generate(
       'content-type',
@@ -347,4 +592,44 @@ describe('generate with overwrite: false', () => {
       sections: { collectionTypes: { groups: [{ name: 'Kitchen' }] } },
     });
   }, 30000);
+});
+
+describe('runCLI with flags', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'strapi-generators-'));
+  });
+
+  afterEach(async () => {
+    await fs.remove(dir);
+  });
+
+  test('does not prompt for answers that the flags give', async () => {
+    const { files } = await strapiGenerators.runCLI({
+      generator: 'content-type',
+      flags: {
+        name: 'Recipe',
+        singularName: 'recipe',
+        pluralName: 'recipes',
+        kind: 'collectionType',
+        attribute: ['title:string'],
+        api: 'kitchen',
+        bootstrapApi: false,
+        folder: 'Kitchen',
+      },
+      dir,
+    });
+
+    expect(files.map((file: string) => path.relative(dir, file)).sort()).toEqual([
+      path.join('src/api/kitchen/content-types/recipe/schema.json'),
+      path.join('src/content-structure/groups.json'),
+    ]);
+  }, 30000);
+
+  test('rejects an invalid flag before it prompts', async () => {
+    await expect(
+      strapiGenerators.runCLI({ generator: 'controller', flags: { api: '../evil' }, dir })
+    ).rejects.toThrow(/Invalid --api/);
+  });
 });

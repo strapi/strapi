@@ -15,52 +15,72 @@ import bootstrapApiPrompts from './prompts/bootstrap-api-prompts';
 import getFolderPrompts from './prompts/get-folder-prompts';
 import { appendToFile } from './utils/extend-plugin-index-files';
 import { getContentStructureFilePath, planContentTypeToFolder } from './utils/content-structure';
+import { GeneratorError, type Prefill } from '../non-interactive';
 
 export default (plop: NodePlopAPI) => {
   // Model generator
   plop.setGenerator('content-type', {
     description: 'Generate a content type for an API',
-    async prompts(inquirer) {
-      const config = await inquirer.prompt([...ctNamesPrompts, ...kindPrompts]);
-      const attributes = await getAttributesPrompts(inquirer);
+    // `prefill` holds the answers given as flags with `--interactive`. Plop gives no prefill.
+    async prompts(inquirer, prefill?: Prefill) {
+      const given = prefill?.answers ?? {};
 
-      const api = await inquirer.prompt([
-        ...getDestinationPrompts('model', plop.getDestBasePath()),
-        {
-          when: (answers) => answers.destination === 'new',
-          type: 'input',
-          name: 'id',
-          default: config.singularName,
-          message: 'Name of the new API?',
-          async validate(input) {
-            if (!strings.isKebabCase(input)) {
-              return 'Value must be in kebab-case';
-            }
+      // Inquirer skips a question whose answer it is given.
+      const config = await inquirer.prompt([...ctNamesPrompts, ...kindPrompts], { ...given });
 
-            const apiPath = join(plop.getDestBasePath(), 'api');
-            const exists = await fs.pathExists(apiPath);
+      // With --plural-name, the singular name prompt cannot compare the two names.
+      if (config.singularName === config.pluralName) {
+        throw new GeneratorError(
+          `The singular and plural names are both "${config.singularName}". Set a different --plural-name.`,
+          { flag: '--plural-name' }
+        );
+      }
 
-            if (!exists) {
+      const attributes =
+        given.attributes !== undefined ? given.attributes : await getAttributesPrompts(inquirer);
+
+      const api = await inquirer.prompt(
+        [
+          ...getDestinationPrompts('model', plop.getDestBasePath()),
+          {
+            when: (answers) => answers.destination === 'new',
+            type: 'input',
+            name: 'id',
+            default: config.singularName,
+            message: 'Name of the new API?',
+            async validate(input) {
+              if (!strings.isKebabCase(input)) {
+                return 'Value must be in kebab-case';
+              }
+
+              const apiPath = join(plop.getDestBasePath(), 'api');
+              const exists = await fs.pathExists(apiPath);
+
+              if (!exists) {
+                return true;
+              }
+
+              const apiDir = await fs.readdir(apiPath, { withFileTypes: true });
+              const apiDirContent = apiDir.filter((fd) => fd.isDirectory());
+
+              if (apiDirContent.findIndex((dir) => dir.name === input) !== -1) {
+                throw new Error('This name is already taken.');
+              }
+
               return true;
-            }
-
-            const apiDir = await fs.readdir(apiPath, { withFileTypes: true });
-            const apiDirContent = apiDir.filter((fd) => fd.isDirectory());
-
-            if (apiDirContent.findIndex((dir) => dir.name === input) !== -1) {
-              throw new Error('This name is already taken.');
-            }
-
-            return true;
+            },
           },
-        },
-        ...bootstrapApiPrompts,
-      ]);
+          ...bootstrapApiPrompts,
+        ],
+        { ...given, ...config }
+      );
 
-      const folder = await getFolderPrompts(inquirer, plop, {
-        destination: api.destination,
-        kind: config.kind,
-      });
+      const folder = prefill?.folder
+        ? { folder: prefill.folder({ kind: config.kind, destination: api.destination }) }
+        : await getFolderPrompts(inquirer, plop, {
+            destination: api.destination,
+            kind: config.kind,
+          });
 
       return {
         ...config,
@@ -74,6 +94,7 @@ export default (plop: NodePlopAPI) => {
         return [];
       }
 
+      // An object without a prototype, so an attribute name such as "__proto__" stays a key.
       const attributes = answers.attributes.reduce((object: any, answer: any) => {
         const val: any = { type: answer.attributeType };
 
@@ -86,8 +107,10 @@ export default (plop: NodePlopAPI) => {
           val.multiple = answer.multiple;
         }
 
-        return Object.assign(object, { [answer.attributeName]: val }, {});
-      }, {});
+        object[answer.attributeName] = val;
+
+        return object;
+      }, Object.create(null));
 
       const filePath = getFilePath(answers.destination);
       const language = getGeneratorLanguage({ plugin: answers.plugin, filePath }, plop);
