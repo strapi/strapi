@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import _ from 'lodash';
 import { errors, queryParams, emitAudit } from '@strapi/utils';
@@ -27,7 +28,13 @@ const {
   displayWarningIfUsersDontHaveRole,
   resetPasswordByEmail,
   getLanguagesInUse,
+  isRegistrationPending,
+  regenerateRegistrationToken,
 } = userService;
+
+const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const defaultConfig = { get: (_key: string, fallback?: unknown) => fallback };
 
 describe('User', () => {
   global.strapi = {
@@ -55,6 +62,8 @@ describe('User', () => {
         otherField: 'Hello',
         password: '$5IAZUDB871',
         resetPasswordToken: '3456-5678-6789-789',
+        registrationToken: 'stored-hash',
+        registrationTokenExpiresAt: new Date(),
         roles: [],
       } as any);
 
@@ -89,6 +98,7 @@ describe('User', () => {
             metrics: { sendDidInviteUser },
           },
         },
+        config: defaultConfig,
         db: {
           query() {
             return { create: dbCreate, count };
@@ -99,11 +109,21 @@ describe('User', () => {
       const input = { firstname: 'Kai', lastname: 'Doe', email: 'kaidoe@email.com' };
       const expected = { ...input, isActive: false, roles: [], registrationToken: 'token' };
 
+      const before = Date.now();
       const result = await create(input);
 
       expect(dbCreate).toHaveBeenCalled();
       expect(createToken).toHaveBeenCalled();
       expect(result).toMatchObject(expected);
+
+      // Only the hash and an expiry, 7 days by default, reach the database
+      const { data } = dbCreate.mock.calls[0][0];
+      expect(data.registrationToken).toBe(sha256('token'));
+      expect(data.registrationTokenExpiresAt).toBeInstanceOf(Date);
+      expect(data.registrationTokenExpiresAt.getTime()).toBeGreaterThanOrEqual(before + 7 * DAY_MS);
+      expect(data.registrationTokenExpiresAt.getTime()).toBeLessThanOrEqual(
+        Date.now() + 7 * DAY_MS
+      );
     });
 
     test('Creates a user and hash password if provided', async () => {
@@ -124,6 +144,7 @@ describe('User', () => {
             metrics: { sendDidInviteUser },
           },
         },
+        config: defaultConfig,
         db: {
           query() {
             return { create: dbCreate, count };
@@ -172,6 +193,7 @@ describe('User', () => {
             metrics: { sendDidInviteUser },
           },
         },
+        config: defaultConfig,
         db: {
           query() {
             return { create: dbCreate, count };
@@ -192,6 +214,63 @@ describe('User', () => {
       const result = await create(input);
 
       expect(result).toMatchObject(expected);
+      expect(dbCreate.mock.calls[0][0].data.registrationToken).toBe(sha256('another-token'));
+    });
+
+    test('Creates a user with no invitation when the token is null', async () => {
+      const dbCreate = vi.fn(({ data }) => Promise.resolve(data));
+      const createToken = vi.fn(() => 'token');
+
+      global.strapi = {
+        ...global.strapi,
+        eventHub: { emit: vi.fn() },
+        admin: {
+          services: { token: { createToken }, role: { count }, metrics: { sendDidInviteUser } },
+        },
+        config: defaultConfig,
+        db: { query: () => ({ create: dbCreate, count }) },
+      } as any;
+
+      const result = await create({
+        email: 'sso@email.com',
+        isActive: true,
+        registrationToken: null,
+      });
+
+      expect(createToken).not.toHaveBeenCalled();
+      expect(dbCreate.mock.calls[0][0].data).toMatchObject({
+        registrationToken: null,
+        registrationTokenExpiresAt: null,
+      });
+      expect(result.registrationToken).toBeNull();
+    });
+
+    test('Uses the configured invitation lifetime', async () => {
+      const dbCreate = vi.fn(({ data }) => Promise.resolve(data));
+
+      global.strapi = {
+        ...global.strapi,
+        eventHub: { emit: vi.fn() },
+        admin: {
+          services: {
+            token: { createToken: () => 'token' },
+            role: { count },
+            metrics: { sendDidInviteUser },
+          },
+        },
+        config: {
+          get: (key: string, fallback?: unknown) =>
+            key === 'admin.auth.registrationToken.expiresIn' ? '48h' : fallback,
+        },
+        db: { query: () => ({ create: dbCreate, count }) },
+      } as any;
+
+      const before = Date.now();
+      await create({ email: 'kaidoe@email.com' });
+
+      const expiresAt: Date = dbCreate.mock.calls[0][0].data.registrationTokenExpiresAt;
+      expect(expiresAt.getTime()).toBeGreaterThanOrEqual(before + 2 * DAY_MS);
+      expect(expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 2 * DAY_MS);
     });
   });
 
@@ -981,7 +1060,13 @@ describe('User', () => {
 
       const res = await findRegistrationInfo('ABCD');
       expect(res).toBeUndefined();
-      expect(findOne).toHaveBeenCalledWith({ where: { registrationToken: 'ABCD' } });
+      // Looked up by its hash, and only while unexpired: an expired token matches nothing
+      expect(findOne).toHaveBeenCalledWith({
+        where: {
+          registrationToken: sha256('ABCD'),
+          registrationTokenExpiresAt: { $gt: expect.any(Date) },
+        },
+      });
     });
 
     test('Returns correct user registration info', async () => {
@@ -1010,6 +1095,75 @@ describe('User', () => {
         firstname: user.firstname,
         lastname: user.lastname,
       });
+    });
+  });
+
+  describe('regenerateRegistrationToken', () => {
+    const pending = {
+      id: 5,
+      email: 'pending@strapi.io',
+      isActive: false,
+      password: null,
+      registrationToken: 'old-hash',
+    };
+
+    const setup = (user: unknown) => {
+      const findOne = vi.fn(() => Promise.resolve(user));
+      const update = vi.fn(() => Promise.resolve(user));
+
+      global.strapi = {
+        ...global.strapi,
+        config: defaultConfig,
+        admin: { services: { token: { createToken: () => 'fresh-token' } } },
+        db: { query: () => ({ findOne, update }) },
+      } as any;
+      vi.mocked(emitAudit).mockClear();
+
+      return { findOne, update };
+    };
+
+    test('replaces the stored hash and returns the plaintext once', async () => {
+      const { update } = setup(pending);
+
+      const result = await regenerateRegistrationToken(5);
+
+      expect(result.registrationToken).toBe('fresh-token');
+      expect(update).toHaveBeenCalledWith({
+        where: { id: 5 },
+        data: {
+          registrationToken: sha256('fresh-token'),
+          registrationTokenExpiresAt: result.registrationTokenExpiresAt,
+        },
+      });
+      expect(emitAudit).toHaveBeenCalledWith(
+        { strapi: global.strapi },
+        'admin-user.invite.regenerate',
+        { userId: 5, email: 'pending@strapi.io', expiresAt: result.registrationTokenExpiresAt }
+      );
+    });
+
+    test.each([
+      ['an active user', { isActive: true }],
+      ['a user who has set a password', { password: 'bcrypt-hash' }],
+      ['a user created without an invitation', { registrationToken: null }],
+    ])('refuses %s', async (_label, overrides) => {
+      const { update } = setup({ ...pending, ...overrides });
+
+      await expect(regenerateRegistrationToken(5)).rejects.toThrow(
+        'This user has already registered'
+      );
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    test('answers not found for an unknown user', async () => {
+      setup(null);
+
+      await expect(regenerateRegistrationToken(5)).rejects.toBeInstanceOf(errors.NotFoundError);
+    });
+
+    test('isRegistrationPending is true only for an invited user who never signed in', () => {
+      expect(isRegistrationPending(pending as any)).toBe(true);
+      expect(isRegistrationPending({ ...pending, isActive: true } as any)).toBe(false);
     });
   });
 
@@ -1071,9 +1225,22 @@ describe('User', () => {
 
       await register(input);
 
+      expect(findOne).toHaveBeenCalledWith({
+        where: {
+          registrationToken: sha256('123'),
+          registrationTokenExpiresAt: { $gt: expect.any(Date) },
+        },
+      });
       expect(updateById).toHaveBeenCalledWith(
         1,
-        expect.objectContaining({ firstname: 'test', lastname: 'Strapi', password: 'Test1234' })
+        expect.objectContaining({
+          firstname: 'test',
+          lastname: 'Strapi',
+          password: 'Test1234',
+          registrationToken: null,
+          registrationTokenExpiresAt: null,
+          isActive: true,
+        })
       );
     });
 

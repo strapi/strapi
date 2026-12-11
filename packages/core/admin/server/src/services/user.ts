@@ -24,10 +24,57 @@ import type {
 import { password as passwordValidator } from '../validation/common-validators';
 import { getService } from '../utils';
 import type { AdminRoleWithUsersCount } from './role';
+import { hashTrustToken as hashToken } from './mfa-trusted-devices';
+import { expiresInToSeconds } from './token';
 
 const { SUPER_ADMIN_CODE } = constants;
 
-const { ApplicationError, ValidationError } = errors;
+const { ApplicationError, NotFoundError, ValidationError } = errors;
+
+/**
+ * Default lifetime of an invitation (registration) link. Overridable via
+ * `admin.auth.registrationToken.expiresIn` (number of seconds or a shorthand like '48h', '7d').
+ */
+export const DEFAULT_REGISTRATION_TOKEN_EXPIRES_IN = '7d';
+
+/**
+ * Resolve the registration token lifetime, in milliseconds, from config.
+ * Falls back to {@link DEFAULT_REGISTRATION_TOKEN_EXPIRES_IN} for unset or invalid values.
+ */
+const getRegistrationTokenTTL = (): number => {
+  const configured = strapi.config.get(
+    'admin.auth.registrationToken.expiresIn',
+    DEFAULT_REGISTRATION_TOKEN_EXPIRES_IN
+  );
+  const seconds =
+    expiresInToSeconds(configured) ??
+    (expiresInToSeconds(DEFAULT_REGISTRATION_TOKEN_EXPIRES_IN) as number);
+  return seconds * 1000;
+};
+
+/**
+ * A new invitation token. The plaintext goes into the invitation link and is handed out once;
+ * the database stores only its sha256 and an expiry.
+ */
+const issueRegistrationToken = (token: string = getService('token').createToken()) => {
+  return {
+    token,
+    stored: {
+      registrationToken: hashToken(token),
+      registrationTokenExpiresAt: new Date(Date.now() + getRegistrationTokenTTL()),
+    },
+  };
+};
+
+/**
+ * Where clause matching the user a plaintext registration token belongs to, while it is unexpired.
+ * An unknown token and an expired one both match nothing, so callers answer them the same way.
+ */
+const registrationTokenWhere = (registrationToken: string) => ({
+  registrationToken: hashToken(registrationToken),
+  registrationTokenExpiresAt: { $gt: new Date() },
+});
+
 const sanitizeUserRoles = (role: AdminRole): SanitizedAdminRole =>
   _.pick(role, ['id', 'name', 'description', 'code']);
 
@@ -63,6 +110,7 @@ const sanitizeUser = (user: AdminUser): SanitizedAdminUser => {
       'resetPasswordToken',
       'resetPasswordTokenExpiresAt',
       'registrationToken',
+      'registrationTokenExpiresAt',
       'roles',
     ]),
     roles: user.roles && user.roles.map(sanitizeUserRoles),
@@ -70,16 +118,27 @@ const sanitizeUser = (user: AdminUser): SanitizedAdminUser => {
 };
 
 /**
- * Create and save a user in database
+ * Create and save a user in database.
+ *
+ * Unless `attributes.registrationToken` is null (a user who needs no invitation), the user gets an
+ * invitation token, the one given or a new one: its hash and expiry are stored, and the returned
+ * user carries the plaintext in `registrationToken`, the only time it can be read.
  * @param attributes A partial user object
  */
 const createUserInDatabase = async (
   // isActive is added in the controller, it's not sent by the API.
   attributes: Partial<AdminUserCreationPayload> & { isActive?: true }
 ): Promise<AdminUser> => {
+  const invitation =
+    attributes.registrationToken === null
+      ? null
+      : issueRegistrationToken(attributes.registrationToken);
+
   const userInfo = {
-    registrationToken: getService('token').createToken(),
     ...attributes,
+    ...(invitation
+      ? invitation.stored
+      : { registrationToken: null, registrationTokenExpiresAt: null }),
   };
 
   if (_.has(attributes, 'password')) {
@@ -88,11 +147,11 @@ const createUserInDatabase = async (
 
   const user = createUser(userInfo);
 
-  const createdUser = await strapi.db
+  const createdUser: AdminUser = await strapi.db
     .query('admin::user')
     .create({ data: user, populate: ['roles'] });
 
-  return createdUser;
+  return invitation ? { ...createdUser, registrationToken: invitation.token } : createdUser;
 };
 
 const emitUserCreated = async (user: AdminUser) => {
@@ -331,7 +390,9 @@ const exists = async (attributes = {} as unknown): Promise<boolean> => {
 const findRegistrationInfo = async (
   registrationToken: string
 ): Promise<Pick<AdminUser, 'email' | 'firstname' | 'lastname'> | undefined> => {
-  const user = await strapi.db.query('admin::user').findOne({ where: { registrationToken } });
+  const user = await strapi.db
+    .query('admin::user')
+    .findOne({ where: registrationTokenWhere(registrationToken) });
 
   if (!user) {
     return undefined;
@@ -355,7 +416,7 @@ const register = async ({
 }) => {
   const matchingUser = await strapi.db
     .query('admin::user')
-    .findOne({ where: { registrationToken } });
+    .findOne({ where: registrationTokenWhere(registrationToken) });
 
   if (!matchingUser) {
     throw new ValidationError('Invalid registration info');
@@ -366,6 +427,7 @@ const register = async ({
     firstname: userInfo.firstname,
     lastname: userInfo.lastname,
     registrationToken: null,
+    registrationTokenExpiresAt: null,
     isActive: true,
   });
 
@@ -377,6 +439,52 @@ const register = async ({
   await emitAudit({ strapi }, AUDITED_EVENTS.INVITE_ACCEPT, toAdminUserEvent(registeredUser));
 
   return registeredUser;
+};
+
+/**
+ * Whether a user has never completed their invitation: inactive, with no local password, and still
+ * holding an invitation token (expired or not). Registering clears the token, and a user created
+ * without an invitation (SSO, the first admin) never had one, so neither is pending: a new link is
+ * only ever issued to a user who has never signed in.
+ */
+export const isRegistrationPending = (
+  user: Pick<AdminUser, 'isActive' | 'password' | 'registrationToken'>
+): boolean => user.isActive !== true && !user.password && user.registrationToken != null;
+
+/**
+ * Issue a new invitation link for a user who has not registered yet, replacing the previous one,
+ * which stops working. The plaintext token is returned once and cannot be read back later.
+ * @param id - the user id
+ */
+const regenerateRegistrationToken = async (
+  id: Data.ID
+): Promise<{ registrationToken: string; registrationTokenExpiresAt: Date }> => {
+  const user = await strapi.db.query('admin::user').findOne({
+    where: { id },
+    select: ['id', 'email', 'isActive', 'password', 'registrationToken'],
+  });
+
+  if (!user) {
+    throw new NotFoundError('User does not exist');
+  }
+
+  if (!isRegistrationPending(user)) {
+    throw new ApplicationError('This user has already registered');
+  }
+
+  const { token, stored } = issueRegistrationToken();
+
+  await strapi.db.query('admin::user').update({ where: { id }, data: stored });
+
+  await emitAudit({ strapi }, AUDITED_EVENTS.INVITE_REGENERATE, {
+    ...toAdminUserEvent(user),
+    expiresAt: stored.registrationTokenExpiresAt,
+  });
+
+  return {
+    registrationToken: token,
+    registrationTokenExpiresAt: stored.registrationTokenExpiresAt,
+  };
 };
 
 /**
@@ -564,6 +672,8 @@ export default {
   exists,
   findRegistrationInfo,
   register,
+  isRegistrationPending,
+  regenerateRegistrationToken,
   sanitizeUser,
   findOne,
   findOneByEmail,

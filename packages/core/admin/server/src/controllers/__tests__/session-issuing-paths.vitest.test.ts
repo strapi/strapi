@@ -392,8 +392,10 @@ describe('session issuing paths', () => {
 
   test('a user may never hold both a registration token and an active enrolment', async () => {
     // `registrationToken` can only be non-null on a user who has never logged in, and so cannot be
-    // enrolled, because one place mints it and one clears it. If a future change lets an admin
-    // re-issue one to an active user, `/admin/register` becomes an MFA-skipping account takeover.
+    // enrolled, because one place mints it and one clears it. A new invitation link replaces the
+    // token of a user who still holds one and has never registered, nothing else. If a future
+    // change lets an admin issue one to an active user, `/admin/register` would let that user in
+    // without their second factor.
 
     // Content-type and validation files declare shape rather than write, so they are excluded.
     const files = walk(SERVER_SRC).filter(
@@ -411,10 +413,12 @@ describe('session issuing paths', () => {
       return Array(count).fill(path.relative(SERVER_SRC, file));
     });
 
-    // `services/user.ts` is the only place that assigns it: mint, null it for the bootstrap admin,
-    // and null it on registration acceptance -- the write this test exists to protect.
+    // `services/user.ts` is the only place that assigns it: mint (stored hashed), look it up by
+    // its hash, null it for a user created without an invitation and for the bootstrap admin, hand
+    // the plaintext back once on create and on a new link, and null it on registration acceptance
+    // -- the write this test exists to protect.
     expect(writeSites.sort()).toEqual(
-      ['controllers/user.ts', 'services/user.ts', 'services/user.ts', 'services/user.ts'].sort()
+      ['controllers/user.ts', ...Array<string>(7).fill('services/user.ts')].sort()
     );
 
     // The behavioural half: the real `register` must be the site that nulls the token.
@@ -436,8 +440,21 @@ describe('session issuing paths', () => {
 
     expect(updateById).toHaveBeenCalledWith(
       42,
-      expect.objectContaining({ registrationToken: null, isActive: true })
+      expect.objectContaining({
+        registrationToken: null,
+        registrationTokenExpiresAt: null,
+        isActive: true,
+      })
     );
+  });
+
+  test('a new invitation link is refused to a user who has signed in or holds no invitation', () => {
+    const user = { isActive: false, password: undefined, registrationToken: 'stored-hash' };
+
+    expect(userService.isRegistrationPending(user)).toBe(true);
+    expect(userService.isRegistrationPending({ ...user, isActive: true })).toBe(false);
+    expect(userService.isRegistrationPending({ ...user, password: 'bcrypt-hash' })).toBe(false);
+    expect(userService.isRegistrationPending({ ...user, registrationToken: null })).toBe(false);
   });
 
   describe('enforcement runs before every session is minted', () => {
