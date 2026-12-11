@@ -9,6 +9,7 @@ import {
   getExtraRootKeysFromRouteBody,
 } from '../content-api-route-params';
 import { pipe as pipeAsync } from '../async';
+import { safeParseRouteParam } from '../safe-parse-route-param';
 
 import * as visitors from './visitors';
 import * as sanitizers from './sanitizers';
@@ -114,7 +115,7 @@ const createAPISanitizers = (opts: APIOptions) => {
     opts?.sanitizers?.input?.forEach((sanitizer: Sanitizer) => transforms.push(sanitizer(schema)));
 
     /**
-     * For each extra root key from the route's body schema present in data, run Zod safeParse.
+     * For each extra root key from the route's body schema present in data, run Zod (asynchronously when the schema can).
      * If parsing fails, the key is removed from the output.
      *
      * Content-api sends the document payload as body.data; the controller calls sanitizeInput(body.data, ctx),
@@ -134,7 +135,7 @@ const createAPISanitizers = (opts: APIOptions) => {
           if (key === 'data' || !(key in obj)) continue;
           const zodSchema = shape[key];
           if (zodSchema && typeof (zodSchema as z.ZodTypeAny).safeParse === 'function') {
-            const result = (zodSchema as z.ZodTypeAny).safeParse(obj[key]);
+            const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, obj[key]);
             if (result.success) {
               obj[key] = result.data;
             } else {
@@ -221,7 +222,7 @@ const createAPISanitizers = (opts: APIOptions) => {
         if (key in query) {
           const zodSchema = routeQuerySchema[key];
           if (zodSchema && typeof (zodSchema as z.ZodTypeAny).safeParse === 'function') {
-            const result = (zodSchema as z.ZodTypeAny).safeParse(query[key]);
+            const result = await safeParseRouteParam(zodSchema as z.ZodTypeAny, query[key]);
             if (result.success) {
               sanitizedQuery[key] = result.data;
             } else {

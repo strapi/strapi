@@ -1,6 +1,6 @@
 import { describe, it, test, expect, vi, beforeEach } from 'vitest';
 import * as z from 'zod/v4';
-import { z as exportedZ } from '@strapi/utils';
+import { validate, z as exportedZ } from '@strapi/utils';
 
 import createContentAPI from '../content-api';
 
@@ -520,6 +520,40 @@ describe('Content API - Permissions', () => {
       expect(bodySchema.safeParse({ title: 'Document', metadata: { label: '' } }).success).toBe(
         false
       );
+    });
+
+    describe('a registered input param on a route that declares its body', () => {
+      // An article model with one attribute, as `validate.createAPIValidators` reads it.
+      const model = {
+        uid: 'api::article.article',
+        kind: 'collectionType',
+        modelType: 'contentType',
+        modelName: 'article',
+        info: { singularName: 'article', pluralName: 'articles', displayName: 'Article' },
+        options: {},
+        attributes: { title: { type: 'string' } },
+      } as any;
+      const validators = validate.createAPIValidators({ getModel: () => model });
+      const data = z.object({ title: z.string() });
+
+      it.each([
+        ['a strict object', { 'application/json': z.strictObject({ data }) }],
+        [
+          'a union',
+          { 'application/json': z.union([z.object({ data }), z.object({ id: z.number() })]) },
+        ],
+        ['an optional object', { 'application/json': z.object({ data }).optional() }],
+        ['a multipart body only', { 'multipart/form-data': z.object({ title: z.string() }) }],
+      ])('is accepted by validateInput when the body is %s', async (_, body) => {
+        contentAPI.addInputParams({ clientMutationId: { schema: z.string().optional() } });
+        const route = contentAPIRoute({ method: 'POST', path: '/api/articles', request: { body } });
+
+        contentAPI.applyExtraParamsToRoutes([route]);
+
+        await expect(
+          validators.input({ title: 't', clientMutationId: 'abc' }, model, { route } as any)
+        ).resolves.toBeUndefined();
+      });
     });
   });
 });
