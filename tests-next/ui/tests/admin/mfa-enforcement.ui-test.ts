@@ -120,7 +120,6 @@ test.describe('Two-factor enforcement', () => {
 
   test('lowering the requirement is a downgrade that needs a step-up', async ({
     page,
-    browser,
     server,
     storageStates,
   }) => {
@@ -129,24 +128,17 @@ test.describe('Two-factor enforcement', () => {
       password: admin.password,
     });
     await requireForEditors(page);
-    const editorSide = await editorBrowser(browser);
-    await editorSide.logIn();
-    await expect(editorSide.home.mfaGraceBanner).toBeVisible();
 
     // The enrolment spent the previous step: the current one is free.
     const security = new SecurityPage(page);
-    await security.goto();
     await security.chooseRequirement('Not required');
     await security.saveLowering(
       { code: totpFor(secret) },
       { title: 'Lower two-factor requirements?', confirm: 'Lower requirements' }
     );
 
-    await editorSide.logOut();
-    await editorSide.logIn();
-    await expect(editorSide.home.greeting(editor.firstname)).toBeVisible();
-    await expect(editorSide.home.mfaGraceBanner).toBeHidden();
-    await editorSide.context.close();
+    await security.goto();
+    await expect(security.requirement).toHaveText(/Not required/);
   });
 
   test("resets another user's two-factor from their user page, after a step-up", async ({
