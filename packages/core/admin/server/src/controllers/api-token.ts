@@ -85,15 +85,8 @@ export default {
   async revoke(ctx: Context) {
     const { id } = ctx.params as Revoke.Params;
     const apiTokenService = getService('api-token-content-api');
-
-    // Only content-api tokens (and legacy tokens without a kind) can be revoked here.
-    const token = await apiTokenService.getById(id);
-    if (!token) {
-      return ctx.notFound('API Token not found');
-    }
-
     const apiToken = await apiTokenService.revoke(id);
-    if (!apiToken) {
+    if (apiToken === null) {
       return ctx.notFound('API Token not found');
     }
 
