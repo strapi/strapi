@@ -11,6 +11,7 @@ review_notes:
   - 2026-12-10, throttling rewritten for the attempt counter column on `admin::mfa-user-state` (fixed window, refunds bound to their window, no row for a success or a setup typo). Checked against the code.
   - 2026-12-10, step-up re-authentication section added and the enrolment, disabling, removal, recovery-code, status and data model sections updated for the step-up token that replaced the inline password and code. Checked against the code.
   - 2026-12-10, the admin panel's step-up client (`useStepUp`, `StepUpFields`, `StepUpDialog`) described under step-up re-authentication. Checked against the code.
+  - 2026-12-11, the admin API token refusal (`admin::isSessionAuthenticated`), the locked owner's tokens and the eviction after enrolment added. Checked against the code.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -72,7 +73,8 @@ return early when `strapi.features.future.isEnabled('unstableAdminMfa')` is fals
 - no model: the seven internal models of the [data model](#data-model) are added to the model
   registry in `register`, before the database loads its schema, so with the flag off none of their
   tables is created and nothing can query them.
-- no `admin::isMfaEnabled` policy and no `admin::mfa-rate-limit` middleware (`register`).
+- no `admin::isMfaEnabled` or `admin::isSessionAuthenticated` policy and no `admin::mfa-rate-limit`
+  middleware (`register`).
 - no `security-settings.*` permission action, no `admin::user` lifecycle subscriber
   (`server/src/mfa/model-hooks.ts`), no `strapi_admin_mfa` entry in the persisted tables, no daily
   sweep and no boot reconcile (`bootstrap`).
@@ -119,6 +121,22 @@ Turning `admin.auth.mfa.enabled` off does **not** delete enrolment data. Nobody 
 nobody is locked out, and re-enabling restores the previous state. That is what makes it usable as
 a kill switch.
 
+**Admin API tokens are refused.** Every `/mfa/*` route that needs a login (the step-up included)
+and every `/security-settings` route also carries `admin::isSessionAuthenticated`
+(`server/src/policies/isSessionAuthenticated.ts`), right after `admin::isAuthenticatedAdmin`. It
+answers a request authenticated by an admin API token with a 403 `PolicyError`: the token is valid,
+but the factors, the step-up and the security policy belong to interactive logins. A 403 rather
+than a 401 matches the admin token refusal on `PUT /users/me`. The three `/login/mfa*` routes do
+not carry it: nobody is authenticated there yet. The routes test
+(`server/src/routes/__tests__/mfa.vitest.test.ts`) pins it on every route.
+
+**A locked owner's tokens stop working.** `authenticateAdminToken` (`server/src/services/api-token.ts`)
+asks `mfa.isLocked` after its owner checks and answers 401 `Token owner is locked` while it holds.
+`isLocked` decides as password login does: a stored lock counts only while enforcement is on, the
+account is still required and it has no usable factor (see
+[Enforcement](./13-admin-mfa-enforcement.md)). It writes nothing, costs one query for an account
+with no lock and none while the feature is off. An unlock makes the tokens work again.
+
 In the admin panel every two-factor query and UI is gated on
 `window.strapi.future.isEnabled('unstableAdminMfa')` (`admin/src/utils/mfaFeature.ts`), so a build
 without the flag makes no two-factor request. With the flag on, a 404 from a two-factor endpoint
@@ -137,8 +155,10 @@ like the trusted devices.
 | `POST /admin/mfa/reauth/options` | none                                                                               | `{ challengeToken, options }`    |
 | `POST /admin/mfa/reauth`         | `{ action, subjectId?, method, code? \| password? \| challengeToken + assertion }` | `{ reauthToken, expiresIn: 90 }` |
 
-Both are rate limited per account and route, like the login, and refused to an admin API token:
-a step-up proves an interactive login.
+Both are rate limited per account and route, like the login, and refused to an admin API token by
+`admin::isSessionAuthenticated` (see [Feature gating](#feature-gating)): a step-up proves an
+interactive login. The service refuses a token on its own as well (`familyOf` finds no login
+family), which covers `PUT /users/me` and `PUT /users/:id`, the two consumers outside the policy.
 
 **Which proof is accepted** depends on the account, never on the caller's choice. `/mfa/me`
 reports the methods as `reauthMethods`:
@@ -270,6 +290,13 @@ guard (`lastUsedStep`) carries over: the pending factor takes the step of the co
 it, which is never below the retired factor's watermark, so a code spent on either is refused on
 the other. Every verify issues a fresh set of recovery codes, an app added beside a passkey
 included.
+
+A successful `/mfa/enrol/verify`, for a first enrolment as for a replacement, then signs out every
+other device of the account and keeps the caller's (`evictOtherDevices` in
+`server/src/controllers/mfa.ts`, the eviction `/mfa/disable` uses: by device, so a superseded
+refresh row goes too). A session that predates the second factor, or the authenticator it
+replaces, must not outlive it. A deployment without a session manager is refused before the code
+is checked. Adding a passkey signs nobody out.
 
 `/mfa/recovery-codes/ack` exists so the UI can stop nagging. `codesAcknowledged` on `/mfa/me`
 reflects it.

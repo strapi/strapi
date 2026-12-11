@@ -186,4 +186,6 @@ header and bound to the user, the login family, the action and the target user. 
 [Step-up re-authentication](./12-admin-two-factor.md#step-up-re-authentication). The header is in
 the default allowed headers of `strapi::cors` (`packages/core/core/src/middlewares/cors.ts`); a
 deployment that serves the admin from another origin with its own `headers` list must add it. An
-admin API token cannot obtain a step-up token.
+admin API token cannot obtain a step-up token: the `admin::isSessionAuthenticated` policy refuses it
+on every two-factor and security settings route (403), and a token whose owner is locked out of
+two-factor authentication is refused at authentication (401).

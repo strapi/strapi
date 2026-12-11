@@ -8,6 +8,7 @@ review_notes:
   - 2026-12-10, a usable factor (not any stored one) now satisfies enforcement; the impact counts, the last-factor refusal and the users pages updated and checked against the code.
   - 2026-12-10, administrator actions and downgrades rewritten for the step-up token (no inline credentials, no password-less exemptions, recent login for SSO-only admins). Checked against the server code.
   - 2026-12-10, the admin panel paragraphs updated for the step-up client (`ConfirmDowngradeDialog` on `StepUpDialog`, no client exemption). Checked against the code.
+  - 2026-12-11, the refusal of a locked account's admin API tokens added. Checked against the code.
 ---
 
 Enrolment on its own is opt-in. Enforcement is the policy that makes it mandatory, runs a grace
@@ -105,6 +106,12 @@ The first session of a required user with no usable factor stamps `graceUntil` o
 session attempt sets `lockedAt`, **invalidates every session for the account**, records
 a `locked` event and emits `admin.mfa.locked`, then refuses. A lock is **not** emailed: the
 user learns of it at the login screen, and the audit log carries it.
+
+The account's admin API tokens are refused too (401 `Token owner is locked`) while the lock holds:
+`authenticateAdminToken` asks `mfa.isLocked`, which counts a stored lock only where login would
+refuse it (enforcement on, account still required, no usable factor) and changes nothing. An
+unlock makes them work again. See
+[Feature gating](./12-admin-two-factor.md#feature-gating).
 
 Both stamps are written as **conditional single UPDATEs whose affected-row count is the decision**,
 never read-then-write. A read-then-write would let a refresh-path lock race an administrator's
