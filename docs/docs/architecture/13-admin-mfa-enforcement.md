@@ -1,14 +1,6 @@
 ---
 title: Admin 2FA enforcement
 description: 'How the admin panel requires two-factor authentication: enforcement modes, grace periods, locks, and the security-settings endpoint.'
-status: needs-review
-review_notes:
-  - Corrected on 2026-10-16 after a code review (lock mail, refresh status, line anchors, users list, the save path). The rest of the page has not been re-verified claim by claim.
-  - 2026-12-10, storage updated for the internal models (role requirements, user state, `summariseUsers`). The rest of the page was not re-checked in that pass.
-  - 2026-12-10, a usable factor (not any stored one) now satisfies enforcement; the impact counts, the last-factor refusal and the users pages updated and checked against the code.
-  - 2026-12-10, administrator actions and downgrades rewritten for the step-up token (no inline credentials, no password-less exemptions, recent login for SSO-only admins). Checked against the server code.
-  - 2026-12-10, the admin panel paragraphs updated for the step-up client (`ConfirmDowngradeDialog` on `StepUpDialog`, no client exemption). Checked against the code.
-  - 2026-12-11, the refusal of a locked account's admin API tokens added. Checked against the code.
 ---
 
 Enrolment on its own is opt-in. Enforcement is the policy that makes it mandatory, runs a grace
@@ -213,14 +205,20 @@ The route refuses the caller's own id with 400. Resetting yourself goes through
 ```
 GET  /admin/security-settings              # admin::security-settings.read
 PUT  /admin/security-settings              # admin::security-settings.update
-GET  /admin/security-settings/mfa-impact   # admin::security-settings.read
+GET  /admin/security-settings/mfa-impact        # admin::security-settings.read
+GET  /admin/security-settings/passkeys-impact   # admin::security-settings.read
 ```
 
-Both actions are defined in `server/src/config/admin-actions.ts` under the `security` category.
-`bootstrap.ts` registers them only while the future flag is on, so with the flag off they never
-appear in the RBAC matrix for a page that does not exist.
+Every route also carries `admin::isMfaEnabled` and `admin::isSessionAuthenticated`, so an admin API
+token is refused with 403 (see [Feature gating](./12-admin-two-factor.md#feature-gating)).
 
-`PUT` is behind `admin::rateLimit` like the other credential routes, and every save records
+Both actions are defined in `server/src/config/admin-actions.ts` under the `security` category.
+The admin bootstrap leaves them out, and the feature's own bootstrap (`server/src/mfa/index.ts`)
+registers them only while the future flag is on and the kill switch leaves the feature on, so they
+never appear in the RBAC matrix for a page that does not exist. A role's grants of them are kept
+while they are unregistered.
+
+`PUT` keeps `admin::rateLimit`, keyed on the account, and every save records
 `admin.security-settings.update` in the EE audit log with the changed fields.
 
 `mfa-impact?mode=&requiredRoles[]=` answers `{ affected, enrolled }` for a proposed policy:

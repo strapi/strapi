@@ -1,18 +1,6 @@
 ---
 title: Admin two-factor authentication
-description: 'How TOTP second-factor authentication works for the admin panel: enrolment, login, recovery codes, throttling, and the data it stores.'
-status: needs-review
-review_notes:
-  - Corrected on 2026-10-16 against a code review of the branch, which found fifteen statements that no longer matched the code. The corrections are checked; the rest of the page has not been re-verified claim by claim, and needs a maintainer pass before the status is removed.
-  - 2026-12-10, feature gating rewritten for registration-time gating on the future flag (routes, policy, middleware, actions, lifecycles, persisted tables, audit events, CLI).
-  - 2026-12-10, data model rewritten for the move from content types and `admin::user`/`admin::role` columns to internal models (factor table, user state, role requirements, foreign keys, password binding, reconcile). Checked against the code.
-  - 2026-12-10, separate factors (enrolled and usable, removing the authenticator app, the challenge `factors`, `/mfa/me` `factors`, recovery codes and the last factor) checked against the code.
-  - 2026-12-10, data transfer paragraph added for the restore exclusions and the security settings in the configuration stage. Checked against the code.
-  - 2026-12-10, throttling rewritten for the attempt counter column on `admin::mfa-user-state` (fixed window, refunds bound to their window, no row for a success or a setup typo). Checked against the code.
-  - 2026-12-10, step-up re-authentication section added and the enrolment, disabling, removal, recovery-code, status and data model sections updated for the step-up token that replaced the inline password and code. Checked against the code.
-  - 2026-12-10, the admin panel's step-up client (`useStepUp`, `StepUpFields`, `StepUpDialog`) described under step-up re-authentication. Checked against the code.
-  - 2026-12-11, the admin API token refusal (`admin::isSessionAuthenticated`), the locked owner's tokens and the eviction after enrolment added. Checked against the code.
-  - 2026-12-11, Tests moved to the tests-next/ui specs on the `admin-mfa` app variant and the shared TOTP generator. Checked against the specs.
+description: 'How admin two-factor authentication works: factors, enrolment, login, step-up re-authentication, recovery codes, throttling, and the data it stores.'
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -39,8 +27,6 @@ Recovery codes are a fallback, not a factor. They are issued with the authentica
 deleted when the account's last active factor goes. The password is always the first step: there
 is no passwordless flow. The v1 profile starts every account with an authenticator app; a passkey
 is added to an enrolled account, never as its first factor.
-
-It is intentionally concise for contributors working in the monorepo.
 
 ## Feature gating
 
@@ -71,7 +57,7 @@ return early when `strapi.features.future.isEnabled('unstableAdminMfa')` is fals
   deep-merges the EE routes into that one.
 - `/reset-password` is exactly the route on develop. It is built by the `reset-password` router
   callback, which adds `admin::mfa-rate-limit` only with the flag on.
-- no model: the seven internal models of the [data model](#data-model) are added to the model
+- no model: the eight internal models of the [data model](#data-model) are added to the model
   registry in `register`, before the database loads its schema, so with the flag off none of their
   tables is created and nothing can query them.
 - no `admin::isMfaEnabled` or `admin::isSessionAuthenticated` policy and no `admin::mfa-rate-limit`
@@ -355,7 +341,7 @@ The caller then completes the challenge:
 | `POST /admin/login/mfa/webauthn/options` | `{ challengeToken }`                                                  | Passkey ceremony, charges no attempt         |
 | `POST /admin/login/mfa/webauthn`         | `{ challengeToken, assertion, trustDevice?, deviceId?, rememberMe? }` | Passkey assertion                            |
 
-All four routes are `auth: false` and carry `admin::rateLimit`. The challenge token is the only
+All three routes are `auth: false` and carry `admin::rateLimit`, keyed on the address with a ceiling of 50 because the body has no email. The challenge token is the only
 credential on the follow-up call, and it is single-use. The row stores its sha256 (`hashTrustToken`),
 as trusted devices do, so a database read does not yield a usable token.
 
@@ -367,9 +353,9 @@ reads both from that request body, so omitting them loses the user's "remember m
 `POST /admin/mfa/disable` spends a step-up for `mfa.disable`, which an enrolled account obtains only
 with a second factor: the session may be the thing that was taken. In order:
 
-- It is refused with 403 `MFA_REQUIRED` while the policy requires the account, before any token
-  is spent.
-- It needs the session manager, and answers 500 without it.
+- It needs the session manager, and answers 500 without it, before any token is spent.
+- It is refused with 403 `MFA_REQUIRED` while the policy requires the account, and with 400 for
+  an account with no factor, also before any token is spent.
 - On success it removes every factor (the authenticator app and the passkeys), the recovery codes
   and every trusted device, evicts the user's sessions on other devices while keeping the
   caller's, and answers 204.
@@ -543,7 +529,7 @@ so a passkey is never the first factor.
 the first time something needs it (`ensureState`: an insert, and a re-read when a concurrent first
 use won the unique `user_id`). `webauthnUserHandle` is the account's random WebAuthn user handle
 (see [Passkeys](./15-admin-passkeys.md)). `failedAttempts` and `failedAttemptsWindowStartedAt`
-exist for a later change and are not read yet.
+are the account attempt counter (see [Throttling](#throttling)).
 
 **What the API shows.** `GET /admin/users[/:id]` and `GET /admin/mfa/me` keep their response
 fields. `summariseUsers` computes them for a page of users with two queries: `mfaEnabledAt` (and
@@ -566,8 +552,8 @@ tables, the way the admin bootstrap does for `strapi_audit_logs`. A boot with th
 rollback to a version without this feature, then keeps the tables instead of dropping them. The
 rows of a user deleted meanwhile go with the foreign keys.
 
-At every boot with the feature on, `reconcileOrphanedRows` deletes the factors, user state and
-events of users that no longer exist (for a database where the cascade did not fire), then the
+At every boot with the feature on, `reconcileOrphanedRows` deletes the factors, user state,
+events and step-up tokens of users that no longer exist (for a database where the cascade did not fire), then the
 recovery codes, challenges and trusted devices of users with no active factor. A first enrolment
 (no active factor before it) also deletes the user's trusted devices, passkeys and challenges, and
 the recovery codes are replaced as a set, so nothing from an earlier enrolment survives into the new
@@ -582,15 +568,15 @@ Reset such a database, or drop the `strapi_admin_mfa_*` tables and remove them f
 `persisted_tables` entry in `strapi_core_store_settings`. The `mfa_*` columns on `admin_users` and
 `mfa_required` on `admin_roles` are dropped by the next boot.
 
-Expired challenge and trusted-device rows are swept at bootstrap and again daily at 03:30
+Expired challenge, step-up and trusted-device rows are swept at bootstrap and again daily at 03:30
 (`bootstrap` in `server/src/services/mfa.ts`, called from the feature's bootstrap in `server/src/mfa/index.ts`, through `strapi.cron.add`). The sweep is wrapped in a `try`/`catch` so
 cleanup can never stop the admin booting. Nothing about the security of the flow depends on the
-sweep having run: expired rows are rejected, and deleted, on read. Both tables index `expires_at`,
-so the sweep does not read the whole table to find the expired set.
+sweep having run: expired rows are rejected on read. The three tables index `expires_at`, so the
+sweep does not read the whole table to find the expired set.
 
 Every instance runs the sweep. In a deployment with several replicas they all issue the same
 `DELETE` at boot and at 03:30. The delete is idempotent, so this is not a correctness problem, but
-it is one statement per replica against the same two tables at the same moment.
+it is one statement per replica against the same three tables at the same moment.
 
 ## Notices and events
 
@@ -674,8 +660,8 @@ enrolled the account) and `locked` as info (only ever seen next to the `unlocked
 never shows on the profile page itself, which lists the same rows in its two-factor section with
 its own "Mark all as seen". Arriving there hides the notice without marking anything seen.
 
-The EE audit log records fourteen of these, plus `admin.auth.mfa_required` and
-`admin.security-settings.update`, on the standard shape. They are registered through
+The EE audit log records the fifteen hub events of `MFA_NOTICE_EVENTS`, plus `admin.mfa.reauth`,
+`admin.auth.mfa_required` and `admin.security-settings.update`, on the standard shape. They are registered through
 `registerEvent` in `server/src/audit-logs/mfa.ts`, only with the future flag on. The actor is the session user when there is one
 and `unknown` when there is not, as on `/login/mfa`, and the account the event concerns is the
 `resource`. Attributing a sessionless row to the account holder would put a failed guess by an
@@ -776,13 +762,13 @@ Admin panel:
 
 ## Tests
 
-| Kind           | Location                                                                                                                                                                                                                                       |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `mfa-step-up.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                                               |
-| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                                                                                |
-| API            | `tests-next/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, step-up (`admin-mfa-reauth`), enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, credential changes, flag off and flag switch |
-| E2E            | `tests-next/ui/tests/admin/mfa-{totp,enforcement,trusted-devices,passkeys}.ui-test.ts`, on the `admin-mfa` app variant                                                                                                                         |
-| Shared helpers | `tests-next/shared/src/totp.ts` (independent TOTP generation, both suites), `tests-next/ui/fixtures/mfa.ts` and the page objects of `tests-next/ui/pages` (ui), `tests-next/api/tests/core/admin/utils/{mfa,software-authenticator}.ts` (API)  |
+| Kind           | Location                                                                                                                                                                                                                                                                                                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `mfa-step-up.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                                                                                                                   |
+| Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                                                                                                                                                    |
+| API            | `tests-next/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, step-up (`admin-mfa-reauth`), enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, credential changes, admin API token refusals and eviction (`admin-mfa-session-guards`), flag off and flag switch |
+| E2E            | `tests-next/ui/tests/admin/mfa-{totp,enforcement,trusted-devices,passkeys}.ui-test.ts`, on the `admin-mfa` app variant                                                                                                                                                                                             |
+| Shared helpers | `tests-next/shared/src/totp.ts` (independent TOTP generation, both suites), `tests-next/ui/fixtures/mfa.ts` and the page objects of `tests-next/ui/pages` (ui), `tests-next/api/tests/core/admin/utils/{mfa,software-authenticator}.ts` (API)                                                                      |
 
 The ui specs run on the `admin-mfa` app variant of `tests-next/ui` (`setup/app-variants.ts`), whose
 config turns the future flag on. The flag is baked into the admin bundle at build time, so the
@@ -794,12 +780,12 @@ leaves the current step free: no spec waits for the next step, and recovery code
 spec needs more codes than that. The passkey spec opens the panel on `localhost`; see
 [Passkeys](./15-admin-passkeys.md).
 
-The API suites (`tests-next/api`) run one app per file, generated without that template, so the
-flag is off there. Every `admin-mfa-*` API suite turns it on in its app's config before boot
+The API suites (`tests-next/api`) run one app per file, and the flag is off unless the suite
+turns it on. Every `admin-mfa-*` API suite turns it on in its app's config before boot
 (`setupMfaApp` in `utils/mfa.ts`), except `admin-mfa-flag-off.api-test.ts`, which pins it off and
 checks that nothing of the feature is registered, and `admin-mfa-flag-toggle.api-test.ts`, which
 restarts its server with the flag switched over one database. Suites that do not touch MFA (such
 as `admin-permission`) therefore see the feature off, including the absence of the
 security-settings permissions. What the old suites did with `strapi` in the test process goes
-through the server script `server/admin-mfa.js`: the state reset, a session minted without a
+through the server script `tests/core/admin/server/admin-mfa.js`: the state reset, a session minted without a
 challenge (the old `createUtils().login()`), runtime config changes and the schema inspector.

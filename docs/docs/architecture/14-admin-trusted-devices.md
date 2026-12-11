@@ -1,11 +1,6 @@
 ---
 title: Admin trusted devices
 description: 'How a browser earns the right to skip the admin second factor for a bounded period, and how that trust is bounded, listed and revoked.'
-status: needs-review
-review_notes:
-  - Corrected on 2026-10-16 after a code review (sweep schedule, cascades). The rest of the page has not been re-verified claim by claim.
-  - 2026-12-10, password binding and the foreign key cascade added; checked against the code.
-  - 2026-12-10, the settings relaxation now spends a step-up instead of inline credentials; checked against the code.
 ---
 
 A trusted device is a browser allowed to skip the second factor until an absolute expiry. It
@@ -147,7 +142,7 @@ Trust is destroyed, not merely expired, when:
 - An administrator revokes their devices
 - The organisation turns the setting off (every row is cleared)
 
-Expired rows (and expired challenges) are also swept at bootstrap and then daily at 03:30 server
+Expired rows (with expired challenges and step-up tokens) are also swept at bootstrap and then daily at 03:30 server
 time through `strapi.cron`, best-effort, for table hygiene only. Nothing about the
 security of the flow depends on the sweep having run.
 
