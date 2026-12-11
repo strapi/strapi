@@ -45,7 +45,8 @@ export interface ReleaseDataResponse extends Omit<Release, 'actions'> {
 }
 
 export interface ReleaseForContentTypeEntryDataResponse extends Omit<Release, 'actions'> {
-  actions: ReleaseAction[];
+  // Never set by core: a plugin flags the entries a user can't change, as on the release actions
+  actions: Array<ReleaseAction & { readOnly?: boolean; readOnlyReason?: string }>;
 }
 
 /**

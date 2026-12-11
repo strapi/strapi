@@ -146,10 +146,13 @@ const Panel: PanelComponent = ({
               {canDeleteAction ? (
                 <ReleaseActionMenu.Root hasTriggerBorder>
                   <ReleaseActionMenu.EditReleaseItem releaseId={release.id} />
-                  <ReleaseActionMenu.DeleteReleaseActionItem
-                    releaseId={release.id}
-                    actionId={release.actions[0].id}
-                  />
+                  {/* An entry a plugin flags can't be removed, as on the release details page */}
+                  {release.actions[0].readOnly !== true && (
+                    <ReleaseActionMenu.DeleteReleaseActionItem
+                      releaseId={release.id}
+                      actionId={release.actions[0].id}
+                    />
+                  )}
                 </ReleaseActionMenu.Root>
               ) : null}
             </Flex>

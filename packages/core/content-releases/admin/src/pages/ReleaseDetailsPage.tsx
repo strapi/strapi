@@ -875,7 +875,7 @@ const ReleaseInformations = ({
       {readOnlyReason && (
         <div className="flex items-start gap-2 rounded-md border border-border bg-muted p-4">
           <Lock fill="neutral600" width="1.6rem" height="1.6rem" aria-hidden />
-          <p>{readOnlyReason}</p>
+          <Typography>{readOnlyReason}</Typography>
         </div>
       )}
       <InjectionZone area="releaseDetailsView.informations" release={release} />

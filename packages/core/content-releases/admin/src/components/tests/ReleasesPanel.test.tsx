@@ -1,3 +1,4 @@
+import { useRBAC } from '@strapi/admin/strapi-admin';
 import { lightTheme } from '@strapi/design-system';
 import { render, screen } from '@tests/utils';
 
@@ -19,11 +20,21 @@ jest.mock('../../services/release', () => ({
   useGetReleasesForEntryQuery: jest.fn(),
 }));
 
-const renderPanel = (action: { type: 'publish' | 'unpublish'; isEntryValid?: boolean | null }) => {
+const renderPanel = (action: {
+  type: 'publish' | 'unpublish';
+  isEntryValid?: boolean | null;
+  readOnly?: boolean;
+}) => {
   (useGetReleasesForEntryQuery as jest.Mock).mockReturnValue({
     data: {
       data: [
-        { id: 1, name: 'Matchday release', scheduledAt: null, timezone: null, actions: [action] },
+        {
+          id: 1,
+          name: 'Matchday release',
+          scheduledAt: null,
+          timezone: null,
+          actions: [{ id: 10, ...action }],
+        },
       ],
     },
   });
@@ -51,6 +62,40 @@ describe('ReleasesPanel', () => {
 
     expect(screen.getByText('Not ready to be published in')).toBeInTheDocument();
     expect(screen.queryByText('Will be published in')).not.toBeInTheDocument();
+  });
+
+  describe('with the permission to remove entries', () => {
+    beforeEach(() => {
+      (useRBAC as jest.Mock).mockReturnValue({
+        allowedActions: { canRead: true, canDeleteAction: true, canUpdate: true },
+      });
+    });
+
+    afterEach(() => {
+      (useRBAC as jest.Mock).mockReturnValue({
+        allowedActions: { canRead: true, canDeleteAction: false },
+      });
+    });
+
+    it('offers to remove the entry from the release', async () => {
+      const { user } = renderPanel({ type: 'publish', isEntryValid: true });
+
+      await user.click(screen.getByRole('button', { name: 'Release action options' }));
+
+      expect(await screen.findByRole('menuitem', { name: /Edit release/ })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: /Remove from release/ })).toBeInTheDocument();
+    });
+
+    it("doesn't offer it for an entry a plugin made read-only", async () => {
+      const { user } = renderPanel({ type: 'publish', isEntryValid: true, readOnly: true });
+
+      await user.click(screen.getByRole('button', { name: 'Release action options' }));
+
+      expect(await screen.findByRole('menuitem', { name: /Edit release/ })).toBeInTheDocument();
+      expect(
+        screen.queryByRole('menuitem', { name: /Remove from release/ })
+      ).not.toBeInTheDocument();
+    });
   });
 
   it('says a valid publish entry will be published', () => {
