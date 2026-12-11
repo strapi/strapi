@@ -306,8 +306,10 @@ const signFileUrls = async (file: File) => {
 
   const signUrl = async (file: File) => {
     const signedUrl = await provider.getSignedUrl(file);
+    // A provider can return the URL unchanged (e.g. S3 with a CDN `baseUrl`). Flagging it as
+    // signed would make the admin skip its cache-buster and show a stale image after a crop.
+    file.isUrlSigned = signedUrl.url !== file.url;
     file.url = signedUrl.url;
-    file.isUrlSigned = true;
   };
 
   const signedFile = cloneDeep(file);

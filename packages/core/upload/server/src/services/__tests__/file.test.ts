@@ -127,6 +127,23 @@ describe('file', () => {
       expect(provider.isPrivate).toHaveBeenCalledTimes(1);
       expect(provider.getSignedUrl).not.toHaveBeenCalled();
     });
+
+    // The admin skips its `?updatedAt=` cache-buster for signed URLs, so a URL wrongly
+    // flagged as signed keeps showing the stale image after a crop or replace.
+    test('Do not flag the URL as signed when the private provider returns it unchanged', async () => {
+      provider.isPrivate.mockResolvedValue(true);
+      provider.getSignedUrl.mockImplementation(async (f: any) => ({ url: f.url }));
+
+      const result = await fileService.signFileUrls({
+        provider: 'private-provider',
+        url: 'https://cdn.example.com/image.jpg',
+        formats: { thumbnail: { url: 'https://cdn.example.com/thumbnail_image.jpg' } },
+      } as any);
+
+      expect(result).toHaveProperty('url', 'https://cdn.example.com/image.jpg');
+      expect(result).toHaveProperty('isUrlSigned', false);
+      expect(result.formats?.thumbnail).toHaveProperty('isUrlSigned', false);
+    });
   });
 
   describe('fetchUrlToInputFile', () => {

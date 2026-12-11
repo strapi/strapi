@@ -11,10 +11,9 @@ const FRESH_SIGNATURE = 'X-Amz-Signature=fresh&X-Amz-Expires=900';
 const trx = { schema: {} } as any;
 
 /**
- * Mimics the real `signFileUrls`: `isUrlSigned` is set for every file of the
- * configured private provider, on the file and on each format, but the
- * provider itself only rewrites URLs from its own bucket and hands every other
- * URL back untouched.
+ * Mimics the real `signFileUrls`: the provider only rewrites URLs from its own
+ * bucket and hands every other URL back untouched, and `isUrlSigned` is set on
+ * the file and on each format only when its URL changed.
  */
 const signFileUrls = jest.fn(async (file: any) => {
   const url = String(file.url ?? '');
@@ -30,13 +29,13 @@ const signFileUrls = jest.fn(async (file: any) => {
   const sign = (value: string) =>
     value.startsWith(`${BUCKET_URL}/`) ? `${value.split('?')[0]}?${FRESH_SIGNATURE}` : value;
 
-  const signed = { ...file, url: sign(url), isUrlSigned: true };
+  const signed = { ...file, url: sign(url), isUrlSigned: sign(url) !== url };
 
   if (file.formats) {
     signed.formats = Object.fromEntries(
       Object.entries(file.formats).map(([key, format]: [string, any]) => [
         key,
-        { ...format, url: sign(format.url), isUrlSigned: true },
+        { ...format, url: sign(format.url), isUrlSigned: sign(format.url) !== format.url },
       ])
     );
   }
