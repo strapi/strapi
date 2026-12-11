@@ -29,6 +29,7 @@ import * as inverseMorphRelations from './utils/inverse-morph-relations';
 import entityValidator from '../entity-validator';
 import { addFirstPublishedAtToDraft, filterDataFirstPublishedAt } from './first-published-at';
 import { runParallelWithOrderedErrors } from './utils/ordered-parallel';
+import { mapSequentially } from './utils/sequential-map';
 import { createStrapiUnavailableError, isStrapiUnavailableError } from './middlewares/errors';
 import {
   applyDeferredCloneRelationCopies,
@@ -484,7 +485,8 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
 
     const newDocumentId = createDocumentId();
 
-    const clonedEntries = await async.map(
+    // One at a time: each copy's queries run on this transaction's connection
+    const clonedEntries = await mapSequentially(
       entriesToClone,
       async (entryToClone: Record<string, unknown>) => {
         const sourceEntryId = entryToClone.id as number;
@@ -501,6 +503,8 @@ export const createContentTypeRepository: RepositoryFactoryMethod = (
         const dataWithDocumentId = { ...data, documentId: newDocumentId };
         const doc = await entries.create({
           ...queryParams,
+          // Each copy checks uniqueness within its own locale, not the whole requested list
+          locale: (entryToClone.locale as string | undefined) ?? queryParams.locale,
           data: dataWithDocumentId,
           status: 'draft',
         });
