@@ -62,6 +62,23 @@ describe('module routers', () => {
         expectTypeOf(router).toEqualTypeOf<RouterFactoryLike<TestRoute>>();
       }
     });
+
+    it('does not take a factory for a router object', () => {
+      expectTypeOf<RouterFactoryLike<TestRoute>>().not.toMatchTypeOf<RouterObjectLike<TestRoute>>();
+      expectTypeOf<() => unknown>().not.toMatchTypeOf<RouterObjectLike<TestRoute>>();
+      expectTypeOf<TypedRouter>().toMatchTypeOf<RouterObjectLike<TestRoute>>();
+    });
+
+    it('keeps the routes of a narrowed router object optional', () => {
+      // e.g. an API router file that exports `{}`: it has no routes in any phase
+      const router = {} as RouterObjectLike<TestRoute> | RouterFactoryLike<TestRoute>;
+
+      if (isBuiltRouter(router) === true) {
+        expectTypeOf(router.routes).toEqualTypeOf<TestRoute[] | undefined>();
+        // @ts-expect-error `routes` may be undefined, read it with `routesOf`
+        expect(() => router.routes.length).toThrow(TypeError);
+      }
+    });
   });
 
   describe('routesOf', () => {
@@ -70,6 +87,15 @@ describe('module routers', () => {
       const router = { type: 'admin', prefix: '/admin', routes };
 
       expect(routesOf(router)).toBe(routes);
+    });
+
+    it('returns no routes for a router object without routes', () => {
+      // e.g. an API router file that exports `{}`
+      const router: RouterObjectLike<TestRoute> = {};
+
+      expect(routesOf(router)).toEqual([]);
+      expect(routesOf({})).toEqual([]);
+      expectTypeOf(routesOf<TestRoute>({})).toEqualTypeOf<TestRoute[]>();
     });
 
     it('returns the routes of the router built from a factory', () => {
@@ -127,6 +153,7 @@ describe('module routers', () => {
         'content-api': createContentApiRoutesFactory(() => [{ method: 'POST', path: '/items' }]),
         custom: () => ({ type: 'content-api', routes: [route] }),
         array: [{ method: 'PUT', path: '/items' }],
+        empty: {},
       };
 
       expect(Object.values(declared).flatMap(routesOf)).toEqual([

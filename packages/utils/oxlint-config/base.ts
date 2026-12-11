@@ -1,5 +1,40 @@
 import type { OxlintConfig } from 'oxlint';
 
+// Lodash methods with a native equivalent; banned for named imports and `_.<name>` calls.
+const nativeLodash = {
+  names: [
+    'isArray',
+    'forEach',
+    'each',
+    'keys',
+    'values',
+    'entries',
+    'concat',
+    'filter',
+    'find',
+    'map',
+  ],
+  message:
+    'Use native Array.isArray, Array.prototype.forEach / filter / find / map, `[a, b].flat()` instead of concat (it matches `_.concat`; an array spread throws on null/undefined and splits strings), or Object.keys / Object.values / Object.entries instead (also for map over objects). Native forEach / filter / find / map and Object.keys / Object.values / Object.entries throw on null/undefined, so guard nullish input (`?? []` for arrays, `?? {}` for objects). Native filter / find / map need a callback, so rewrite object or shorthand iteratees such as `{ id }` or `"id"`.',
+};
+
+// Lodash string and array helpers with a native equivalent; banned the same way.
+const nativeLodashStringArray = {
+  names: [
+    'toLower',
+    'toUpper',
+    'trim',
+    'trimStart',
+    'trimEnd',
+    'padEnd',
+    'padStart',
+    'includes',
+    'every',
+  ],
+  message:
+    'Use native String.prototype.toLowerCase / toUpperCase / trim / trimStart / trimEnd / padEnd / padStart and Array.prototype.includes / every. Lodash coerces input to a string (null/undefined become "") and returns false / true for nullish collections, so coerce or guard untrusted input (e.g. `String(x ?? "")`). For trim with custom chars use a regex replace; lodash includes also searches object values; lodash every accepts shorthand predicates and visits sparse-array holes, which native every skips (use `Array.from(arr).every(...)` for untrusted arrays such as auth scopes).',
+};
+
 /**
  * Shared baseline applied to every file in the monorepo.
  *
@@ -19,7 +54,7 @@ import type { OxlintConfig } from 'oxlint';
  */
 export const base = {
   plugins: ['typescript', 'react', 'import', 'unicorn'],
-  jsPlugins: ['./no-lodash-fp.js'],
+  jsPlugins: ['./lodash-rules.js'],
   categories: {
     // Blocking bar: correctness plus extra-policy `perf`.
     // Later categories (suspicious/pedantic/style) are not extra policy yet.
@@ -71,29 +106,33 @@ export const base = {
             message:
               'Use `[a, b].flat()` instead of concat (it matches `_.concat`; an array spread throws on null/undefined and splits strings), and native filter or find. Native filter and find throw when the array is null/undefined and need a callback, so guard nullish input and rewrite object or shorthand predicates such as `{ id }`.',
           },
+          {
+            group: ['lodash/map', 'lodash/map.js'],
+            message:
+              'Use native Array.prototype.map, or Object.values / Object.entries for objects. It throws on null/undefined and needs a callback, so guard nullish input (e.g. `?? []`) and rewrite shorthand iteratees such as `"id"`.',
+          },
+          {
+            group: nativeLodashStringArray.names.flatMap((name) => [
+              `lodash/${name}`,
+              `lodash/${name}.js`,
+            ]),
+            message: nativeLodashStringArray.message,
+          },
         ],
         paths: [
+          { name: 'lodash', importNames: nativeLodash.names, message: nativeLodash.message },
           {
             name: 'lodash',
-            importNames: [
-              'isArray',
-              'forEach',
-              'each',
-              'keys',
-              'values',
-              'entries',
-              'concat',
-              'filter',
-              'find',
-            ],
-            message:
-              'Use native Array.isArray, Array.prototype.forEach / filter / find, `[a, b].flat()` instead of concat (it matches `_.concat`; an array spread throws on null/undefined and splits strings), or Object.keys / Object.values / Object.entries instead. Native forEach / filter / find and Object.keys / Object.values / Object.entries throw on null/undefined, so guard nullish input (e.g. `?? {}`). Native filter / find need a callback, so rewrite object or shorthand predicates such as `{ id }`.',
+            importNames: nativeLodashStringArray.names,
+            message: nativeLodashStringArray.message,
           },
         ],
       },
     ],
     // Oxlint 1.72's native rule does not check require() or import() calls.
     'strapi/no-lodash-fp-calls': 'error',
+    // Also catches `_.map(...)` and `require('lodash')`, which the native rule cannot see.
+    'strapi/no-restricted-lodash-calls': ['error', nativeLodash, nativeLodashStringArray],
     // Yup `.when({ then, otherwise })` objects are not Promise thenables; the
     // rule cannot distinguish DSL keys from real thenable misuse.
     'unicorn/no-thenable': 'off',
@@ -125,7 +164,7 @@ export const base = {
     // .github/actions/check-pr-status has an Nx lint target; these paths do not.
     '.github/scripts/**',
     '.github/actions/community-pr-triage/**',
-    // Parser TS(1016) on can/cannot cannot be suppressed locally; restore via CMS-1692.
+    // Parser TS(1016) on can/cannot cannot be suppressed locally; temporary, restore once the parser handles it.
     'packages/core/content-manager/server/src/services/permission-checker.ts',
   ],
 } satisfies Partial<OxlintConfig>;

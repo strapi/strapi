@@ -9,7 +9,8 @@
  * - Every route answers only to loopback requests (`plugin::tests.loopback` policy).
  *
  * Routes, under /api/tests:
- * - POST /rate-limit { enabled }  turn the admin login rate limit on or off
+ * - POST /rate-limit { enabled }  turn the login rate limits on or off: admin, and Users &
+ *                                  Permissions (`auth/local`, register, password routes)
  * - POST /transfer-token          make sure the test transfer token exists (CLI transfer tests)
  * - GET  /features                feature flags and license features, to gate tests on them
  * - GET  /config?path=a.b         a config value, to check what the config scaffolders wrote
@@ -20,6 +21,14 @@
  * - POST /db/snapshot             SQLite snapshot of the live DB (lib/sqlite-snapshot.js)
  * - POST /db/restore              restore it, without a restart
  * - POST /seed <SeedPlan>         run the seeders in the running server (lib/seed.js)
+ * - POST /db/query { uid, method, params }    strapi.db.query(uid)[method](params) (lib/data.js)
+ * - POST /documents { uid, method, params }   strapi.documents(uid)[method](params)
+ * - POST /scripts/run { script, action, args } an action of a server script (lib/scripts.js)
+ * - POST /content-releases/run-scheduled { releaseId }  run now the job the scheduler armed for a
+ *                                  release, as its cron would (lib/scheduled-release.js)
+ *
+ * The server scripts of the app (`test-scripts/*.js`, see lib/scripts.js) are loaded in
+ * `register`, and their own `register` and `bootstrap` run in the plugin's.
  *
  * With `STRAPI_TEST_AI_PROVIDER=fake`, registers a fake AI translations provider. Strapi only
  * accepts a custom provider in EE with the `cms-byok-ai` license feature, and otherwise
@@ -31,6 +40,9 @@ const { isLoopbackAddress } = require('./lib/loopback');
 const { createFakeAiTranslationsProvider } = require('./lib/fake-ai-provider');
 const sqliteSnapshot = require('./lib/sqlite-snapshot');
 const { runSeed } = require('./lib/seed');
+const { runDocuments, runQuery } = require('./lib/data');
+const serverScripts = require('./lib/scripts');
+const { runScheduledRelease } = require('./lib/scheduled-release');
 
 /** Changes on every worker start, so a restart can be told apart from the previous worker. */
 const BOOT_ID = `${process.pid}-${Date.now()}`;
@@ -42,6 +54,15 @@ const fakeAi = createFakeAiTranslationsProvider();
 /** True once Strapi has accepted the fake AI translations provider. */
 let fakeAiRegistered = false;
 
+/** Both middlewares read their config on every request: no restart needed. */
+const setLoginRateLimits = (strapi, enabled) => {
+  strapi.config.set('admin.rateLimit.enabled', enabled);
+  strapi.config.set('plugin::users-permissions.ratelimit.enabled', enabled);
+};
+
+/** The app's server scripts, loaded in `register`. */
+let scripts = new Map();
+
 const route = (method, path, handler) => ({
   method,
   path,
@@ -49,8 +70,24 @@ const route = (method, path, handler) => ({
   config: { auth: false, policies: ['plugin::tests.loopback'] },
 });
 
+/**
+ * Answers `{ result }`. An error is a test mistake (unknown uid, bad params) or what the test
+ * checks (a validation error): return it whole, with its name, instead of a bare 500.
+ */
+const answerData = async (ctx, run, { stack = false } = {}) => {
+  try {
+    // JSON drops an `undefined` value: `null` keeps `result` in the body when a method returns
+    // nothing.
+    ctx.body = { result: (await run()) ?? null };
+  } catch (error) {
+    const { stack: errorStack, ...serialized } = serverScripts.serializeError(error);
+    ctx.status = 400;
+    ctx.body = { error: stack ? { ...serialized, stack: errorStack } : serialized };
+  }
+};
+
 module.exports = {
-  register({ strapi }) {
+  async register({ strapi }) {
     if (!isEnabled()) {
       throw new Error(
         `The tests plugin is loaded but ${constants.envVar} is not "true". It must never run outside the test apps.`
@@ -70,11 +107,15 @@ module.exports = {
       }
       fakeAiRegistered = true;
     }
+
+    scripts = serverScripts.loadScripts(strapi);
+    await serverScripts.runHook(scripts, 'register', strapi);
   },
 
   async bootstrap({ strapi }) {
-    // The old app template turned the rate limit off on every boot; tests turn it back on.
-    strapi.config.set('admin.rateLimit.enabled', false);
+    // The old app template turned the rate limits off on every boot; tests turn them back on.
+    setLoginRateLimits(strapi, false);
+    await serverScripts.runHook(scripts, 'bootstrap', strapi);
   },
 
   policies: {
@@ -96,6 +137,10 @@ module.exports = {
         route('POST', '/db/snapshot', 'snapshotDb'),
         route('POST', '/db/restore', 'restoreDb'),
         route('POST', '/seed', 'seed'),
+        route('POST', '/db/query', 'query'),
+        route('POST', '/documents', 'documents'),
+        route('POST', '/scripts/run', 'runScript'),
+        route('POST', '/content-releases/run-scheduled', 'runScheduledRelease'),
       ],
     },
   },
@@ -107,7 +152,7 @@ module.exports = {
         if (typeof enabled !== 'boolean') {
           return ctx.badRequest('Expected { "enabled": boolean }');
         }
-        strapi.config.set('admin.rateLimit.enabled', enabled);
+        setLoginRateLimits(strapi, enabled);
         ctx.body = { enabled };
       },
 
@@ -201,6 +246,24 @@ module.exports = {
             error: { name: error.name, message: error.message, details: error.details },
           };
         }
+      },
+
+      async query(ctx) {
+        await answerData(ctx, () => runQuery(strapi, ctx.request.body));
+      },
+
+      async documents(ctx) {
+        await answerData(ctx, () => runDocuments(strapi, ctx.request.body));
+      },
+
+      async runScript(ctx) {
+        await answerData(ctx, () => serverScripts.runScript(strapi, scripts, ctx.request.body), {
+          stack: true,
+        });
+      },
+
+      async runScheduledRelease(ctx) {
+        await answerData(ctx, () => runScheduledRelease(strapi, ctx.request.body?.releaseId));
       },
 
       clearAiCalls(ctx) {

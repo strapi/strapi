@@ -26,6 +26,16 @@ export interface FolderDefinition extends Omit<Folder, 'children' | 'files' | 'p
 export interface Folder {
   id: number;
   name: string;
+  /**
+   * Set by a plugin's server code when the user may not edit, delete or move this
+   * item. Core never sets it, and core's upload routes do not enforce it: it only
+   * tells the admin what to show, so the plugin must refuse the changes itself.
+   */
+  readOnly?: boolean;
+  /**
+   * Why the item is read-only, shown to the user
+   */
+  readOnlyReason?: string;
   pathId?: number;
   /**
    * parent id
@@ -92,7 +102,9 @@ export declare namespace GetFolders {
  */
 export declare namespace CreateFolders {
   export interface Request {
-    body: Pick<Folder, 'name' | 'parent'>;
+    body: Pick<Folder, 'name' | 'parent'> & {
+      plugins?: Record<string, unknown>;
+    };
   }
 
   export interface Response {
@@ -111,6 +123,7 @@ export declare namespace UpdateFolder {
     body: {
       name: string;
       parent: number | null;
+      plugins?: Record<string, unknown>;
     };
   }
 

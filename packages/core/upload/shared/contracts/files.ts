@@ -1,5 +1,7 @@
 import { errors } from '@strapi/utils';
 
+import type { Data } from '@strapi/types';
+
 type SortOrder = 'ASC' | 'DESC';
 
 type SortKey = 'createdAt' | 'name' | 'updatedAt';
@@ -64,6 +66,16 @@ export interface FocalPoint {
 export interface File {
   id: number;
   name: string;
+  /**
+   * Set by a plugin's server code when the user may not edit, delete or move this
+   * item. Core never sets it, and core's upload routes do not enforce it: it only
+   * tells the admin what to show, so the plugin must refuse the changes itself.
+   */
+  readOnly?: boolean;
+  /**
+   * Why the item is read-only, shown to the user
+   */
+  readOnlyReason?: string;
   alternativeText?: string | null;
   caption?: string | null;
   focalPoint?: FocalPoint | null;
@@ -109,7 +121,10 @@ export interface File {
 export type UploadFileInfo = Pick<
   File,
   'name' | 'alternativeText' | 'caption' | 'focalPoint' | 'folder'
->;
+> & {
+  /** `POST /upload/files` only: the copied file. Not saved; plugins read it from the request */
+  copyOf?: Data.ID | null;
+};
 
 export interface RawFile extends Blob {
   size: number;

@@ -1,8 +1,7 @@
 import { describe, test, expect, vi } from 'vitest';
 import { errors } from '@strapi/utils';
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
+import formExtensionsService from '../../services/form-extensions';
 import userController from '../user';
 
 describe('User Controller', () => {
@@ -265,6 +264,7 @@ describe('User Controller', () => {
 
     test('User not found', async () => {
       const fakeId = 42;
+      const exists = vi.fn(() => Promise.resolve(false));
       const updateById = vi.fn(() => null);
       const notFound = vi.fn();
       const body = { username: 'Foo' };
@@ -274,21 +274,62 @@ describe('User Controller', () => {
       global.strapi = {
         admin: {
           services: {
-            user: { updateById },
+            user: { exists, updateById },
           },
         },
       } as any;
 
       await userController.update(ctx);
 
-      expect(updateById).toHaveReturnedWith(null);
+      // Checked before plugin steps and validation
+      expect(exists).toHaveBeenCalledWith({ id: fakeId });
+      expect(updateById).not.toHaveBeenCalled();
       expect(notFound).toHaveBeenCalledWith('User does not exist');
+    });
+
+    test('answers 404 when the user is deleted during the update, without afterSave', async () => {
+      const afterSave = vi.fn();
+      const notFound = vi.fn();
+      const formExtensions = formExtensionsService({ strapi: { log: { error: vi.fn() } } as any });
+      formExtensions.unstable_addInputParams('user', { spaces: { afterSave } });
+      // Another request deleted the user after the existence check
+      const updateById = vi.fn(() => Promise.resolve(null));
+
+      const ctx = createContext(
+        { params: { id: user.id }, body: { firstname: 'Kai' } },
+        {
+          notFound,
+        }
+      ) as any;
+
+      global.strapi = {
+        admin: {
+          services: {
+            'form-extensions': formExtensions,
+            user: { exists: vi.fn(() => Promise.resolve(true)), updateById },
+          },
+        },
+      } as any;
+
+      await userController.update(ctx);
+
+      expect(updateById).toHaveBeenCalledWith(user.id, { firstname: 'Kai' });
+      expect(notFound).toHaveBeenCalledWith('User does not exist');
+      expect(afterSave).not.toHaveBeenCalled();
     });
 
     test('Validation error', async () => {
       const body = { firstname: 21 };
 
       const ctx = createContext({ params: { id: user.id }, body }) as any;
+
+      global.strapi = {
+        admin: {
+          services: {
+            user: { exists: vi.fn(() => Promise.resolve(true)) },
+          },
+        },
+      } as any;
 
       expect.assertions(2);
 
@@ -312,7 +353,7 @@ describe('User Controller', () => {
       global.strapi = {
         admin: {
           services: {
-            user: { updateById, sanitizeUser },
+            user: { exists: vi.fn(() => Promise.resolve(true)), updateById, sanitizeUser },
           },
         },
       } as any;
@@ -326,7 +367,8 @@ describe('User Controller', () => {
 
     test('Lowercases email before uniqueness check and update', async () => {
       const updateById = vi.fn((_, input) => ({ ...user, ...input }));
-      const exists = vi.fn(() => Promise.resolve(false));
+      // The user exists, and no other user has the email
+      const exists = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
       const sanitizeUser = vi.fn((user) => user);
       const body = { email: 'UPPER@EXAMPLE.COM' };
       const ctx = createContext({ params: { id: user.id }, body }) as any;
@@ -561,5 +603,35 @@ describe('User Controller', () => {
 
       expect(deleteByIds).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('User controller | plugin list filters', () => {
+  test('Leaves the plugins param out of the users query', async () => {
+    const findPage = vi.fn(() => ({ results: [], pagination: {} }));
+    const validateQuery = vi.fn();
+    const ctx = createContext({
+      query: { _q: 'foo', plugins: { spaces: { space: 'france' } } },
+    }) as any;
+    ctx.state = { userAbility: {} };
+
+    global.strapi = {
+      admin: {
+        services: {
+          user: { findPage, sanitizeUser: vi.fn() },
+          permission: {
+            createPermissionsManager: () => ({
+              validateQuery,
+              sanitizeQuery: (query: any) => query,
+            }),
+          },
+        },
+      },
+    } as any;
+
+    await userController.find(ctx);
+
+    expect(validateQuery).toHaveBeenCalledWith({ _q: 'foo' });
+    expect(findPage).toHaveBeenCalledWith({ _q: 'foo' });
   });
 });

@@ -162,7 +162,7 @@ const makePopulateBuilder = () => {
   return jest.fn(() => builder);
 };
 
-// Minimal strapi-shaped object that satisfies the unit.setup.js global setter.
+// Minimal strapi-shaped object that satisfies the unit-test-utils/jest-setup.js global setter.
 // Used by handlers that reference bare `global.strapi` (singleGetHandler).
 const makeMinimalGlobalStrapi = (dbOverrides?: Record<string, unknown>): Core.Strapi =>
   ({
@@ -2634,6 +2634,23 @@ describe('single-type handler: unpublish', () => {
     expect(mockDocumentManager.unpublish).toHaveBeenCalled();
     expect(mockDocumentManager.findMany).toHaveBeenCalledTimes(1);
     expect(result.isError).toBeUndefined();
+  });
+
+  it('looks up the published version, so a never published single type is not found', async () => {
+    mockDocumentManager.findMany.mockResolvedValueOnce([]);
+    const strapi = makeStrapiWithDb();
+    const handler = unpublishTool.createHandler(strapi, context);
+
+    await expect(
+      handler({ args: { discardDraft: true, locale: 'en' }, extra: mockExtra })
+    ).rejects.toThrow('Document not found');
+
+    expect(mockDocumentManager.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ locale: 'en', status: 'published' }),
+      uid
+    );
+    expect(mockDocumentManager.discardDraft).not.toHaveBeenCalled();
+    expect(mockDocumentManager.unpublish).not.toHaveBeenCalled();
   });
 });
 

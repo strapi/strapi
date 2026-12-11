@@ -1,8 +1,6 @@
 import { describe, test, expect, vi, type Mock } from 'vitest';
 import { errors } from '@strapi/utils';
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import roleController from '../role';
 
 describe('Role controller', () => {
@@ -477,5 +475,35 @@ describe('Role controller', () => {
         expect(assignPermissions).not.toHaveBeenCalled();
       });
     });
+  });
+});
+
+describe('Role controller | plugin list filters', () => {
+  test('Leaves the plugins param out of the roles query', async () => {
+    const findAllWithUsersCount = vi.fn(() => []);
+    const validateQuery = vi.fn();
+    const ctx = createContext({
+      query: { sort: 'name:ASC', plugins: { spaces: { space: 'france' } } },
+    }) as any;
+    ctx.state = { userAbility: {} };
+
+    global.strapi = {
+      admin: {
+        services: {
+          role: { findAllWithUsersCount },
+          permission: {
+            createPermissionsManager: () => ({
+              validateQuery,
+              sanitizeQuery: (query: any) => query,
+            }),
+          },
+        },
+      },
+    } as any;
+
+    await roleController.findAll(ctx);
+
+    expect(validateQuery).toHaveBeenCalledWith({ sort: 'name:ASC' });
+    expect(findAllWithUsersCount).toHaveBeenCalledWith({ sort: 'name:ASC' });
   });
 });

@@ -1,4 +1,10 @@
-import { isEqual, getCommonPath, toRegressedEnumValue, joinBy } from '../strings';
+import {
+  isEqual,
+  getCommonPath,
+  toRegressedEnumValue,
+  toGraphQLEnumName,
+  joinBy,
+} from '../strings';
 
 describe('string-formatting', () => {
   describe('isEqual', () => {
@@ -57,6 +63,20 @@ describe('string-formatting', () => {
     });
   });
 
+  describe('toGraphQLEnumName', () => {
+    test.each([
+      ['true', 'TRUE'],
+      ['false', 'FALSE'],
+      ['null', 'NULL'],
+      ['True', 'True'],
+      ['TRUE', 'TRUE'],
+      ['_true', 'TRUE'],
+      ['a a', 'a_a'],
+    ])('%s => %s', (string, expectedResult) => {
+      expect(toGraphQLEnumName(string)).toBe(expectedResult);
+    });
+  });
+
   describe('joinBy', () => {
     test.each([
       [['/', ''], ''],
@@ -73,9 +93,19 @@ describe('string-formatting', () => {
       [['/', 'a/', '/b/', '/c'], 'a/b/c'],
       [['/', 'a//', '//b//', '//c'], 'a/b/c'],
       [['/', '///a///', '///b///', '///c///'], '///a/b/c///'],
+      [['-', 'a--', '--b--', '--c'], 'a-b-c'],
+      [['^', '^a^', '^b^'], '^a^b^'],
+      [[']', 'a]]', ']]b'], 'a]b'],
+      [['\\', 'a\\', '\\b'], 'a\\b'],
+      [['/.', 'a./', '/.b./', './c'], 'a/.b/.c'],
     ])('%s => %s', (args, expectedResult) => {
       const [joint, ...rest] = args;
       expect(joinBy(joint, ...rest)).toBe(expectedResult);
+    });
+
+    test('treats a nullish segment as empty, like lodash trim', () => {
+      expect(joinBy('/', null as unknown as string, 'b')).toBe('/b');
+      expect(joinBy('/', 'a', undefined as unknown as string)).toBe('a/');
     });
   });
 });

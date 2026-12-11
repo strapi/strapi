@@ -6,6 +6,7 @@ import { errors } from '@strapi/utils';
 
 import { getService } from '../utils';
 import { FOLDER_MODEL_UID } from '../constants';
+import { isIntegerId } from '../utils/integer-id';
 import { validateCreateFolder, validateUpdateFolder } from './validation/admin/folder';
 
 export default {
@@ -52,8 +53,11 @@ export default {
       model: FOLDER_MODEL_UID,
     });
 
-    await permissionsManager.validateQuery(ctx.query);
-    const query = await permissionsManager.sanitizeQuery(ctx.query);
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...userQuery } = ctx.query;
+
+    await permissionsManager.validateQuery(userQuery);
+    const query = await permissionsManager.sanitizeQuery(userQuery);
 
     const dbQuery = strapi.get('query-params').transform(
       FOLDER_MODEL_UID,
@@ -106,14 +110,20 @@ export default {
     };
   },
   async create(ctx: Context) {
-    const { user } = ctx.state;
-    const { body } = ctx.request;
+    const { user, userAbility } = ctx.state;
+
+    const { data: body, save } = await strapi
+      .service('admin::form-extensions')
+      .internal_prepare('upload-folder', { body: ctx.request.body, user, ability: userAbility });
 
     await validateCreateFolder(body);
 
     const folderService = getService('folder');
 
-    const folder = await folderService.create(body, { user });
+    const folder = await save(
+      () => folderService.create(body, { user }),
+      (created: { id: number }) => folderService.deleteByIds([created.id])
+    );
 
     const permissionsManager = strapi.service('admin::permission').createPermissionsManager({
       ability: ctx.state.userAbility,
@@ -127,19 +137,33 @@ export default {
 
   async update(ctx: Context) {
     const { id } = ctx.params;
-    const { user } = ctx.state;
-    const { body } = ctx.request;
+    const { user, userAbility } = ctx.state;
 
     const permissionsManager = strapi.service('admin::permission').createPermissionsManager({
-      ability: ctx.state.userAbility,
+      ability: userAbility,
       model: FOLDER_MODEL_UID,
     });
 
-    await validateUpdateFolder(id)(body);
-
     const folderService = getService('folder');
 
-    const updatedFolder = await folderService.update(id, body, { user });
+    // Before the plugin steps, which get the folder's id. Postgres refuses a query on an id that
+    // is not an integer
+    if (!isIntegerId(id) || !(await folderService.exists({ id }))) {
+      return ctx.notFound('folder not found');
+    }
+
+    const { data: body, save } = await strapi
+      .service('admin::form-extensions')
+      .internal_prepare('upload-folder', {
+        body: ctx.request.body,
+        user,
+        ability: userAbility,
+        entityId: Number(id),
+      });
+
+    await validateUpdateFolder(id)(body);
+
+    const updatedFolder = await save(() => folderService.update(id, body, { user }));
 
     if (!updatedFolder) {
       return ctx.notFound('folder not found');

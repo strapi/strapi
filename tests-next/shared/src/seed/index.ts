@@ -11,7 +11,7 @@ import { databaseFromEnv, type Database } from '../db/database';
 import { editionFromEnv, type Edition } from '../edition';
 import type { SeedPlan, SeedResult } from './types';
 
-export type { AdminPermission, SeedPlan, SeedResult } from './types';
+export type { AdminPermission, SeedPlan, SeedRef, SeedResult } from './types';
 
 export interface SeedAppOptions {
   /**
