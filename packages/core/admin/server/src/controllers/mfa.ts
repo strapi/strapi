@@ -83,7 +83,8 @@ const assertMayRemoveLastFactor = async (mfa: MfaService, user: AdminUser): Prom
 type SessionManager = NonNullable<ReturnType<typeof getSessionManager>>;
 
 /**
- * Signs out every device of `userId` but the caller's, for when the account's last factor goes.
+ * Signs out every device of `userId` but the caller's, for when the account's last factor goes and
+ * when an authenticator is set up or replaced.
  *
  * By *device*, not by session row. `listSessions` returns only active rows, but a rotation leaves
  * the superseded row behind with its original `expiresAt`, and the auth strategy's
@@ -275,14 +276,27 @@ export default {
     ctx.body = { data: { secret, otpauthUri } } satisfies Enrol.Response;
   },
 
+  /**
+   * Activates the pending authenticator, then signs out every other device of the account: a
+   * session that predates the account's second factor (or its replacement) must not outlive it.
+   * The caller's own device stays signed in. Adding a passkey does not do this.
+   */
   async verifyEnrolment(ctx: Context) {
     const mfa = mfaService();
+
+    // Before the code is checked, as for disable: the eviction is part of the change, so a
+    // deployment that cannot evict must not activate the authenticator and then fail.
+    const sessionManager = getSessionManager();
+    if (!sessionManager) {
+      return ctx.internalServerError();
+    }
 
     await validateMfaCodeInput(ctx.request.body ?? {});
     const { code } = ctx.request.body as VerifyEnrolment.Request['body'];
     const userId = String(ctx.state.user.id);
 
     const { recoveryCodes, replaced } = await mfa.completeEnrolment(userId, code);
+    await evictOtherDevices(ctx, sessionManager, userId);
     const event = replaced ? 'authenticator_replaced' : 'enabled';
     // A first enrolment is recorded already seen: the user just did it, and every other login
     // learns of it anyway, by the email and by being asked for a code at its next login. Raising

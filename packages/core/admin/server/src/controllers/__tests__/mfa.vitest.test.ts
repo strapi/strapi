@@ -424,12 +424,11 @@ describe('mfa controller', () => {
     const recordEvent = vi.fn(() => Promise.resolve());
     const notify = vi.fn();
 
-    setStrapi({
-      admin: {
-        services: {
-          mfa: { isEnabled: vi.fn(() => true), completeEnrolment, recordEvent, notify },
-        },
-      },
+    buildStrapiWithSessionManager({
+      isEnabled: vi.fn(() => true),
+      completeEnrolment,
+      recordEvent,
+      notify,
     });
 
     const { ctx } = buildCtx({ code: '123456' });
@@ -460,12 +459,11 @@ describe('mfa controller', () => {
     const recordEvent = vi.fn(() => Promise.resolve());
     const notify = vi.fn();
 
-    setStrapi({
-      admin: {
-        services: {
-          mfa: { isEnabled: vi.fn(() => true), completeEnrolment, recordEvent, notify },
-        },
-      },
+    buildStrapiWithSessionManager({
+      isEnabled: vi.fn(() => true),
+      completeEnrolment,
+      recordEvent,
+      notify,
     });
 
     const { ctx: firstCtx } = buildCtx({ code: '123456' });
@@ -501,10 +499,11 @@ describe('mfa controller', () => {
     const completeEnrolment = vi.fn(() =>
       Promise.resolve({ recoveryCodes: ['A'], replaced: true })
     );
-    setStrapi({
-      admin: {
-        services: { mfa: { isEnabled: () => true, completeEnrolment, recordEvent, notify } },
-      },
+    buildStrapiWithSessionManager({
+      isEnabled: () => true,
+      completeEnrolment,
+      recordEvent,
+      notify,
     });
     const { ctx } = buildCtx({ code: '123456' });
 
@@ -524,10 +523,11 @@ describe('mfa controller', () => {
     const completeEnrolment = vi.fn(() =>
       Promise.resolve({ recoveryCodes: ['A'], replaced: false })
     );
-    setStrapi({
-      admin: {
-        services: { mfa: { isEnabled: () => true, completeEnrolment, recordEvent, notify } },
-      },
+    buildStrapiWithSessionManager({
+      isEnabled: () => true,
+      completeEnrolment,
+      recordEvent,
+      notify,
     });
     const { ctx } = buildCtx({ code: '123456' });
 
@@ -536,6 +536,79 @@ describe('mfa controller', () => {
     expect(recordEvent).toHaveBeenCalledWith('7', 'enabled', expect.any(Object), { seen: true });
     // Still emailed and audited.
     expect(notify).toHaveBeenCalledWith('7', 'enabled');
+  });
+
+  describe('enrol/verify signs out the other devices', () => {
+    const enrolmentRow = (sessionId: string, deviceId: string) => ({
+      sessionId,
+      userId: '7',
+      deviceId,
+      origin: 'admin',
+      expiresAt: new Date(),
+    });
+
+    test.each([
+      ['a first enrolment', false],
+      ['an authenticator replacement', true],
+    ])('%s keeps the caller device and evicts every other one', async (_label, replaced) => {
+      const completeEnrolment = vi.fn(() => Promise.resolve({ recoveryCodes: ['A'], replaced }));
+      const recordEvent = vi.fn(() => Promise.resolve());
+      const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
+        isEnabled: () => true,
+        completeEnrolment,
+        recordEvent,
+      });
+      listSessions.mockResolvedValue([
+        enrolmentRow('s-current', 'device-current'),
+        enrolmentRow('s-current-older', 'device-current'),
+        enrolmentRow('s-other', 'device-other'),
+        enrolmentRow('s-third', 'device-third'),
+      ]);
+      const { ctx } = buildCtx({ code: '123456' }, {}, { session: { id: 's-current' } });
+
+      await mfaController.verifyEnrolment(ctx);
+
+      expect(listSessions).toHaveBeenCalledWith('7');
+      expect(invalidateRefreshToken).toHaveBeenCalledTimes(2);
+      expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-other');
+      expect(invalidateRefreshToken).toHaveBeenCalledWith('7', 'device-third');
+      expect(invalidateRefreshToken).not.toHaveBeenCalledWith('7', 'device-current');
+      // After the authenticator is active, before the change is recorded
+      expect(completeEnrolment.mock.invocationCallOrder[0]).toBeLessThan(
+        invalidateRefreshToken.mock.invocationCallOrder[0]
+      );
+      expect(invalidateRefreshToken.mock.invocationCallOrder[1]).toBeLessThan(
+        recordEvent.mock.invocationCallOrder[0]
+      );
+    });
+
+    test('a wrong code evicts nobody', async () => {
+      const completeEnrolment = vi.fn(() =>
+        Promise.reject(new errors.ValidationError('Invalid code'))
+      );
+      const { invalidateRefreshToken, listSessions } = buildStrapiWithSessionManager({
+        isEnabled: () => true,
+        completeEnrolment,
+      });
+      const { ctx } = buildCtx({ code: '123456' }, {}, { session: { id: 's-current' } });
+
+      await expect(mfaController.verifyEnrolment(ctx)).rejects.toMatchObject({
+        name: 'ValidationError',
+      });
+      expect(listSessions).not.toHaveBeenCalled();
+      expect(invalidateRefreshToken).not.toHaveBeenCalled();
+    });
+
+    test('without a session manager nothing is activated', async () => {
+      const completeEnrolment = vi.fn();
+      setStrapi({ admin: { services: { mfa: { isEnabled: () => true, completeEnrolment } } } });
+      const { ctx, internalServerError } = buildCtx({ code: '123456' });
+
+      await mfaController.verifyEnrolment(ctx);
+
+      expect(internalServerError).toHaveBeenCalled();
+      expect(completeEnrolment).not.toHaveBeenCalled();
+    });
   });
 
   test('disable spends a step-up for mfa.disable before anything is changed', async () => {
