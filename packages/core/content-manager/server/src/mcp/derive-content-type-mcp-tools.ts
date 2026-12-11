@@ -22,6 +22,7 @@ import {
   buildDocumentOutputSchema,
   buildListOutputSchema,
   buildDeleteOutputSchema,
+  getRequiredOnCreateFields,
 } from './schemas';
 import {
   createCollectionListHandler,
@@ -268,6 +269,7 @@ const buildCollectionTools = (
         operation: 'update',
         draftAndPublish,
         localized,
+        requiredOnCreate: getRequiredOnCreateFields(model, attributes),
       }),
       auth: { policies: [{ action: ACTIONS.update, subject: uid }] },
       resolveInputSchema: resolveUpdateInputSchema,
@@ -476,7 +478,14 @@ const buildSingleTypeTools = (
     {
       name: `write_${slug}`,
       telemetry: { source: 'content-manager', name: 'write' },
-      ...describeTool({ apiID: model.apiID, uid, operation: 'write', draftAndPublish }),
+      ...describeTool({
+        apiID: model.apiID,
+        uid,
+        operation: 'write',
+        draftAndPublish,
+        localized: isContentTypeLocalized(strapi, uid),
+        requiredOnCreate: getRequiredOnCreateFields(model, attributes),
+      }),
       auth: {
         policies: [
           { action: ACTIONS.create, subject: uid },

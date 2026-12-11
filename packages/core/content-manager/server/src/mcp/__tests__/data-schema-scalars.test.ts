@@ -12,7 +12,7 @@ import {
   makeDpModel,
   makeFieldRestrictedAbility,
   type TestAttrs,
-} from '../test-fixtures';
+} from './mcp-fixtures.test.utils';
 
 // ---------------------------------------------------------------------------
 // `data` input-schema derivation — scalar attributes.
@@ -21,7 +21,7 @@ import {
 // and draftAndPublish, and the permission filtering applied to the resulting
 // shape. Relations and media live in `data-schema-relations.test.ts`; components
 // and dynamic zones in `data-schema-components.test.ts`. Shared model builders
-// come from `../test-fixtures`.
+// come from `./mcp-fixtures.test.utils`.
 // ---------------------------------------------------------------------------
 
 describe('buildDataSchema | scalars, required/min projection, permissions', () => {
@@ -238,19 +238,54 @@ describe('buildDataSchema | scalars, required/min projection, permissions', () =
       sections: { type: 'dynamiczone', components: ['shared.seo'], min: 2 },
     } as TestAttrs;
 
-    // Published create keeps the aggregate lower bound.
+    // Published create keeps the aggregate lower bound on a non-empty list. These aggregates are
+    // not required, so `[]` is the clear and passes, as in `addMinMax`.
     const create = buildDataSchema(mockStrapi, makeModel(attrs), attrs);
-    expect(create.safeParse({ links: [] }).success).toBe(false);
-    expect(create.safeParse({ sections: [] }).success).toBe(false);
     const section = { __component: 'shared.seo' };
+    expect(create.safeParse({ links: [{}] }).success).toBe(false);
+    expect(create.safeParse({ sections: [section] }).success).toBe(false);
+    expect(create.safeParse({ links: [], sections: [] }).success).toBe(true);
     expect(create.safeParse({ links: [{}, {}], sections: [section, section] }).success).toBe(true);
 
     // A non-D&P update is published too, so the bound stays.
     const update = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
       operation: 'update',
     });
-    expect(update.safeParse({ links: [] }).success).toBe(false);
-    expect(update.safeParse({ sections: [] }).success).toBe(false);
+    expect(update.safeParse({ links: [{ title: 'x' }] }).success).toBe(false);
+    expect(update.safeParse({ sections: [section] }).success).toBe(false);
+    expect(update.safeParse({ links: [], sections: [] }).success).toBe(true);
+
+    // The bound is not advertised as `minItems` there (it would reject `[]`), so it is described.
+    const json = z.toJSONSchema(create) as {
+      properties?: Record<string, { minItems?: number; description?: string }>;
+    };
+    expect(json.properties?.links?.minItems).toBeUndefined();
+    expect(JSON.stringify(json.properties?.links)).toContain('at least 2 items when not empty');
+  });
+
+  it('non-D&P writes keep the aggregate min on a required list, empty or not', () => {
+    const attrs = {
+      links: {
+        type: 'component',
+        component: 'shared.seo',
+        repeatable: true,
+        min: 2,
+        required: true,
+      },
+      sections: { type: 'dynamiczone', components: ['shared.seo'], min: 2, required: true },
+    } as TestAttrs;
+
+    // `addMinMax` checks `min` on a required aggregate whatever its length.
+    const create = buildDataSchema(mockStrapi, makeModel(attrs), attrs);
+    const section = { __component: 'shared.seo' };
+    expect(create.safeParse({ links: [], sections: [section, section] }).success).toBe(false);
+    expect(create.safeParse({ links: [{}, {}], sections: [] }).success).toBe(false);
+    expect(create.safeParse({ links: [{}, {}], sections: [section, section] }).success).toBe(true);
+
+    const json = z.toJSONSchema(create) as {
+      properties?: Record<string, { minItems?: number }>;
+    };
+    expect(json.properties?.links?.minItems).toBe(2);
   });
 
   it('required aggregates keep their key on create even on a D&P draft', () => {

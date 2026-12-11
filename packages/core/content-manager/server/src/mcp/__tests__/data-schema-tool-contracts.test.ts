@@ -4,6 +4,8 @@ import {
   deriveDisplayedContentTypeMcpToolDefinitions,
   buildDataSchema,
 } from '../derive-content-type-mcp-tools';
+import { getRequiredOnCreateFields } from '../schemas';
+import { describeTool } from '../utils';
 import {
   mockStrapi,
   mockContext,
@@ -11,7 +13,7 @@ import {
   makeModel,
   makeDpModel,
   type TestAttrs,
-} from '../test-fixtures';
+} from './mcp-fixtures.test.utils';
 
 // ---------------------------------------------------------------------------
 // `data` input-schema derivation — the contract advertised to MCP clients.
@@ -163,7 +165,7 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const data = jsonSchema.properties?.data;
     expect(data?.required ?? []).not.toContain('title');
-    expect(data?.properties?.title?.description).toContain('when the entry is saved');
+    expect(data?.properties?.title?.description).toContain('omit it to keep the current value');
   });
 
   it('Layer B: non-D&P single-type write accepts empty data (first-write validated late server-side)', () => {
@@ -186,7 +188,7 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const data = jsonSchema.properties?.data;
     expect(data?.required ?? []).not.toContain('title');
-    expect(data?.properties?.title?.description).toContain('when the entry is saved');
+    expect(data?.properties?.title?.description).toContain('omit it to keep the current value');
   });
 
   it('D&P create: relaxed fields drop out of the JSON Schema required array + hint present', () => {
@@ -214,10 +216,10 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
 
   it('partial update: required scalar is optional but keeps the required hint (D&P + non-D&P)', () => {
     // The hint wording is mode-aware: a D&P update targets a draft (publish step), a non-D&P
-    // update is published immediately (enforced on save).
+    // update is partial, so an omitted required field keeps its current value.
     const cases = [
       { make: makeDpModel, hint: 'before publishing' },
-      { make: makeModel, hint: 'when the entry is saved' },
+      { make: makeModel, hint: 'omit it to keep the current value' },
     ] as const;
     for (const { make, hint } of cases) {
       const attrs = {
@@ -290,7 +292,7 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const partialDescription = partialJson.properties?.body?.description ?? '';
     expect(partialDescription).toContain('structured rich text content');
-    expect(partialDescription).toContain('when the entry is saved');
+    expect(partialDescription).toContain('omit it to keep the current value');
   });
 
   it('update: repeatable component and dynamic zone arrays carry the wholesale-replace hint', () => {
@@ -353,6 +355,91 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const description = jsonSchema.properties?.links?.description ?? '';
     expect(description).toContain('permanently deleted');
-    expect(description).toContain('when the entry is saved');
+    expect(description).toContain('omit it to keep the current value');
+  });
+});
+
+describe('update_* / write_* descriptions for a write that creates', () => {
+  const attrs = {
+    title: { type: 'string', required: true },
+    seo: { type: 'component', component: 'shared.seo', required: true },
+    items: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
+    blocks: { type: 'dynamiczone', components: ['shared.hero'], required: true },
+    optionalItems: { type: 'component', component: 'shared.seo', repeatable: true },
+    author: { type: 'relation', relation: 'manyToOne', target: 'api::a.a', required: true },
+    cover: { type: 'media', required: true },
+  } as TestAttrs;
+
+  it('lists every required field on a non-D&P model, and only aggregates on a D&P one', () => {
+    // A published create enforces every required field; relations and media depend on
+    // `api.documents.strictRelations`, so they are left out.
+    expect(getRequiredOnCreateFields(makeModel(attrs), attrs)).toEqual([
+      'title',
+      'seo',
+      'items',
+      'blocks',
+    ]);
+    // A draft create skips required scalars and single components, but the entity validator
+    // still requires repeatable components and dynamic zones on every create.
+    expect(getRequiredOnCreateFields(makeDpModel(attrs), attrs)).toEqual(['items', 'blocks']);
+  });
+
+  it('names the fields on update and write, whatever the D&P setting', () => {
+    const toolsFor = (model: ReturnType<typeof makeModel>, kind: 'collectionType' | 'singleType') =>
+      deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [{ ...model, kind }]);
+
+    const dpUpdate = toolsFor(makeDpModel(attrs), 'collectionType').find((tool) =>
+      tool.name.startsWith('update_')
+    );
+    expect(dpUpdate?.description).toContain('saves a draft');
+    expect(dpUpdate?.description).toContain(': items, blocks.');
+
+    const dpWrite = toolsFor(makeDpModel(attrs), 'singleType').find((tool) =>
+      tool.name.startsWith('write_')
+    );
+    expect(dpWrite?.description).toContain(': items, blocks.');
+
+    const update = toolsFor(makeModel(attrs), 'collectionType').find((tool) =>
+      tool.name.startsWith('update_')
+    );
+    expect(update?.description).toContain('published immediately');
+    expect(update?.description).toContain(': title, seo, items, blocks.');
+
+    // Create tools advertise required fields in the schema itself, so they get no note.
+    const create = toolsFor(makeDpModel(attrs), 'collectionType').find((tool) =>
+      tool.name.startsWith('create_')
+    );
+    expect(create?.description).not.toContain('although this schema marks them optional');
+  });
+
+  it('adds no note when nothing is required on that create', () => {
+    const plain = { title: { type: 'string', required: true } } as TestAttrs;
+    const [dpUpdate] = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+      makeDpModel(plain),
+    ]).filter((tool) => tool.name.startsWith('update_'));
+    expect(dpUpdate.description).not.toContain('although this schema marks them optional');
+  });
+
+  it('tells localized update and write about the new-locale fill and component ids', () => {
+    for (const operation of ['update', 'write']) {
+      const { description } = describeTool({
+        apiID: 'article',
+        uid: 'api::article.article',
+        operation,
+        draftAndPublish: true,
+        localized: true,
+      });
+      expect(description).toContain('copied from an existing locale');
+      expect(description).toContain('send components without "id" when creating one');
+    }
+
+    const { description: notLocalized } = describeTool({
+      apiID: 'article',
+      uid: 'api::article.article',
+      operation: 'write',
+      draftAndPublish: true,
+      localized: false,
+    });
+    expect(notLocalized).not.toContain('copied from an existing locale');
   });
 });

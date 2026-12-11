@@ -6,7 +6,12 @@ export {
   pageSchema,
   pageSizeSchema,
 } from './input-schemas';
-export { buildDataSchema, buildComponentInputSchema, attributeToInputSchema } from './data-schema';
+export {
+  buildDataSchema,
+  buildComponentInputSchema,
+  attributeToInputSchema,
+  getRequiredOnCreateFields,
+} from './data-schema';
 export { buildSortSchema, getScalarAttributeKeys, SCALAR_ATTRIBUTE_TYPES } from './sort-schema';
 export { buildFiltersSchema, FILTER_OPERATORS, attributeTypeToFilterValue } from './filters-schema';
 export {

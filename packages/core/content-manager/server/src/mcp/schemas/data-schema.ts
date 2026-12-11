@@ -52,6 +52,14 @@ const isCustomFieldAttribute = (attr: unknown): attr is CustomFieldAttribute =>
 export type InputSchemaMode = {
   operation: 'create' | 'update';
   draftAndPublish: boolean;
+  /**
+   * Set on the id-less branch of a component on update: the object replaces the current
+   * component with a new row. On a non-draft write the entity validator checks that object as
+   * a creation (`getComponentCreateOrUpdate`). On a draft it keeps update semantics, so the
+   * nested required aggregates the create projection would demand may be omitted (see
+   * `applyAggregateRequired`).
+   */
+  replacement?: boolean;
 };
 
 /** Default mode for callers that don't specify one: a published (non-D&P) create — the strictest. */
@@ -69,13 +77,20 @@ const relaxesMin = (mode: InputSchemaMode): boolean => targetsDraft(mode) === tr
 
 /**
  * Hint appended to required attributes when their hard gate is dropped. Wording is
- * mode-aware: only D&P models have a publish step, so the "before publishing" phrasing
- * would be misleading on a non-D&P write (which is enforced when the entry is saved).
+ * mode-aware, because the two cases have different contracts:
+ *
+ * - On a D&P model the gate is dropped because the write targets a draft, which is checked
+ *   when it is published.
+ * - On a non-D&P model the gate is dropped only on a partial update. The entity validator
+ *   applies `notNull()` there, so an omitted field keeps its current value and is not checked
+ *   at all — promising save-time enforcement would be false. The one case where it is checked,
+ *   an update that creates, is named in the `update_*` / `write_*` tool description
+ *   (`describeTool`), not here.
  */
 const requiredHint = (mode: InputSchemaMode): string =>
   mode.draftAndPublish === true
     ? 'Marked required in the content-type schema — fill it in before publishing.'
-    : 'Marked required in the content-type schema — the server enforces it when the entry is saved.';
+    : 'Marked required in the content-type schema — omit it to keep the current value.';
 
 /**
  * Appends the required hint to a schema's description without clobbering an existing one.
@@ -226,6 +241,42 @@ const applyMin = <T extends z.ZodString | z.ZodNumber>(
 ): T => (relaxesMin(mode) === true ? s : (s.min(min) as T));
 
 /**
+ * Applies `min`/`max` to a repeatable component or dynamic zone the way the entity validator's
+ * `addMinMax` does.
+ *
+ * - `max` always applies.
+ * - `min` is skipped on drafts (`relaxesMin`).
+ * - Otherwise `min` applies to a required aggregate, but to a non-required one only when the
+ *   list is not empty: `addMinMax` checks `min` when the attribute is required or the value is
+ *   a non-empty array. A plain `.min()` would reject `[]`, which is how a non-required list is
+ *   cleared. That case is a refinement, so the advertised JSON Schema has no `minItems` there
+ *   and the bound is stated in the description instead.
+ */
+const applyAggregateBounds = (
+  s: z.ZodArray<z.ZodTypeAny>,
+  attr: { required?: boolean; min?: number; max?: number },
+  mode: InputSchemaMode
+): z.ZodTypeAny => {
+  let bounded: z.ZodArray<z.ZodTypeAny> = attr.max !== undefined ? s.max(attr.max) : s;
+  const { min } = attr;
+
+  if (min === undefined || relaxesMin(mode) === true) {
+    return bounded;
+  }
+
+  if (attr.required === true) {
+    bounded = bounded.min(min);
+    return bounded;
+  }
+
+  return bounded
+    .refine((items) => items.length === 0 || items.length >= min, {
+      message: `Too small: expected an empty list or at least ${min} items`,
+    })
+    .describe(`Holds at least ${min} items when not empty.`);
+};
+
+/**
  * Applies the required constraint to *aggregate* attributes — repeatable components and
  * dynamic zones — which do not follow the scalar draft projection.
  *
@@ -246,6 +297,11 @@ const applyMin = <T extends z.ZodString | z.ZodNumber>(
  * This is deliberately stricter than the scalar projection, and should be revisited if the
  * entity validator ever starts honouring `isDraft` for aggregates.
  *
+ * The id-less branch of a component on a draft update (`mode.replacement`) is the exception:
+ * it is built with the create projection, but the entity validator keeps update semantics for
+ * it on a draft (`getComponentCreateOrUpdate` only switches non-draft writes to creation), so
+ * its nested aggregates may be omitted too.
+ *
  * Aggregates are also excluded from the draft nullability of `nullableForMode`, and use a bare
  * `.optional()`. Because `required: true` is hard-coded, `addRequiredValidation` keeps
  * `notNull()` on update even for a draft, so an explicit `null` is rejected server-side —
@@ -259,8 +315,8 @@ const applyAggregateRequired = (
   mode: InputSchemaMode
 ): z.ZodTypeAny => {
   if (required === true) {
-    // Only a partial update lets the key be absent; drafts do not.
-    if (mode.operation === 'update') {
+    // Only update semantics let the key be absent: a partial update, or a draft replacement.
+    if (mode.operation === 'update' || (mode.replacement === true && targetsDraft(mode))) {
       return withRequiredHint(s, mode).optional();
     }
     return s;
@@ -315,41 +371,116 @@ const componentIdSchema = z
   ])
   .describe('ID of an existing component row.');
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const formatIssue = (issue: z.core.$ZodIssue): string =>
+  issue.path.length > 0 ? `${issue.path.join('.')}: ${issue.message}` : issue.message;
+
 /**
- * Builds a structured Zod object schema for a Strapi component UID.
- * Declared as a regular function so it is hoisted above `attributeToInputSchema`
- * — the two functions are mutually recursive (component attrs recurse into
- * attributeToInputSchema; attributeToInputSchema calls this for 'component' cases).
+ * A union that reports the failure of the branch the input was meant for.
  *
- * On create this is a single object. On update it is a union of a patch branch (requires
- * `id`, contents optional) and a create branch (no `id`, required fields enforced), matching
- * how `updateOrCreateComponent` dispatches server-side. Without the split, a partial update
- * made every nested field optional, so an id-less `{ seo: {} }` passed Zod and then replaced
- * a valid row with one missing its required fields — the entity validator does not catch it
- * because recursive update semantics downgrade `required` to `notNull`, which an absent key
- * satisfies.
+ * A plain `z.union` reports only `Invalid input` at the union's own path when no branch
+ * matches, and the MCP SDK prints exactly that (`data.seo: Invalid input`), which gives an
+ * agent nothing to fix. The branches here are told apart by the input itself (an `id` on a
+ * component, `__component` on a dynamic-zone entry), so `pick` chooses the intended branch and
+ * the error lists that branch's issues with their field paths, for example
+ * `data.seo: component without "id" (created from scratch): label: Invalid input: expected
+ * string, received undefined`.
  *
- * @param strapi - Strapi instance (components registry available post-load).
- * @param componentUid - e.g. "common.seo".
- * @param visited - cycle-guard; prevents infinite recursion on self-referencing components.
- * @param mode - required-projection mode; propagated so component contents follow the caller's rule.
+ * It stays a `z.union`, so the advertised JSON Schema is the same `anyOf` as before.
  */
-export function buildComponentInputSchema(
+const dispatchUnion = (
+  options: z.ZodTypeAny[],
+  pick: (input: unknown) => number | undefined,
+  describeBranch: (index: number) => string,
+  noBranch: (input: unknown) => string
+): z.ZodTypeAny =>
+  z.union(options as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]], {
+    error(issue) {
+      if (issue.code !== 'invalid_union' || !Array.isArray(issue.errors)) {
+        return undefined;
+      }
+      const index = pick(issue.input);
+      if (index === undefined) {
+        return noBranch(issue.input);
+      }
+      const details = (issue.errors[index] ?? []).map(formatIssue).join('; ');
+      return `${describeBranch(index)}: ${details}`;
+    },
+  });
+
+/**
+ * Agent-facing description of the component patch/create union.
+ *
+ * What happens to omitted fields of an id-less object differs by mode. Without draft & publish
+ * the replacement is validated as a creation (`getComponentCreateOrUpdate`), so it must carry
+ * the required fields. On a draft it is not, so any subset parses — but the old row is still
+ * deleted and replaced, so omitted fields end up empty rather than kept.
+ */
+const componentUnionDescription = (mode: InputSchemaMode): string => {
+  const replace = targetsDraft(mode)
+    ? 'Omit "id" to replace it with a new component built only from the fields you send: ' +
+      'anything omitted is left empty, not kept.'
+    : 'Omit "id" to replace it: the replacement is created from scratch, so it must include ' +
+      'the required fields, and anything omitted is left empty.';
+
+  return (
+    'Include "id" to update an existing component in place — other fields are optional and ' +
+    `anything omitted keeps its current value. ${replace} An "id" only applies to a locale ` +
+    'that already exists: when the call creates the locale (or the first version of a single ' +
+    'type), send components without "id".'
+  );
+};
+
+/** The `id` patch branch and the id-less replacement branch of a component on update. */
+const COMPONENT_BRANCH_NAMES = [
+  'component with "id" (updated in place)',
+  'component without "id" (created from scratch)',
+];
+
+/**
+ * Joins the patch and replacement branches into the union `updateOrCreateComponent` mirrors.
+ * The branch is chosen by the presence of `id`, so a failure names the fields of that branch.
+ */
+const joinComponentBranches = (
+  patchBranch: z.ZodTypeAny,
+  createBranch: z.ZodTypeAny,
+  mode: InputSchemaMode
+): z.ZodTypeAny =>
+  dispatchUnion(
+    [patchBranch, createBranch],
+    (input) => (isPlainObject(input) && input.id !== undefined ? 0 : 1),
+    (index) => COMPONENT_BRANCH_NAMES[index],
+    () => 'expected a component object'
+  ).describe(componentUnionDescription(mode));
+
+type ComponentObjectSchemas = {
+  /** Present on update only: `{ id, ...fields }`, contents optional. */
+  patch?: z.ZodObject<z.ZodRawShape>;
+  /** The create shape on create; the id-less replacement on update. */
+  create: z.ZodObject<z.ZodRawShape>;
+};
+
+/**
+ * Builds the object schemas of a component under `mode`, or `null` when the component cannot
+ * be modelled (unknown uid, or a cycle back to a component being built).
+ */
+const buildComponentObjects = (
   strapi: Core.Strapi,
   componentUid: string,
-  visited: Set<string> = new Set(),
-  mode: InputSchemaMode = DEFAULT_MODE
-): z.ZodTypeAny {
+  visited: Set<string>,
+  mode: InputSchemaMode
+): ComponentObjectSchemas | null => {
   if (visited.has(componentUid) === true) {
-    // Circular reference — fall back to permissive but non-empty JSON Schema
-    return z.record(z.string(), z.unknown());
+    return null;
   }
 
   type ComponentEntry = { attributes: Record<string, Schema.Attribute.AnyAttribute> };
   const componentsMap = strapi.components as unknown as Record<string, ComponentEntry | undefined>;
   const component = componentsMap[componentUid];
   if (component === undefined) {
-    return z.record(z.string(), z.unknown());
+    return null;
   }
 
   visited.add(componentUid);
@@ -368,9 +499,9 @@ export function buildComponentInputSchema(
 
   // On create there is no existing row to patch — a single create-semantics object.
   if (mode.operation !== 'update') {
-    const schema = z.object(shapeFor(mode)).strict();
+    const create = z.object(shapeFor(mode)).strict();
     visited.delete(componentUid);
-    return schema;
+    return { create };
   }
 
   // On update the server branches on `id` (`document-service/components.ts`
@@ -378,50 +509,79 @@ export function buildComponentInputSchema(
   // without one it CREATEs a fresh row (and strips any `id`), replacing the old one. Mirror
   // both branches so an id-less object — a genuine create — is validated with create
   // semantics instead of inheriting the update's blanket optionality.
-  const patchBranch = z
+  const patch = z
     .object({
       id: componentIdSchema.describe('ID of the existing component row to update in place.'),
       ...shapeFor(mode),
     })
     .strict();
 
-  const createBranch = z.object(shapeFor({ ...mode, operation: 'create' })).strict();
+  const create = z.object(shapeFor({ ...mode, operation: 'create', replacement: true })).strict();
 
   visited.delete(componentUid);
 
-  return z
-    .union([patchBranch, createBranch])
-    .describe(
-      'Include "id" to update an existing component in place — other fields are optional ' +
-        'and anything omitted keeps its current value. Omit "id" to replace it: the ' +
-        'replacement is created from scratch, so it must satisfy the required fields.'
-    );
+  return { patch, create };
+};
+
+/**
+ * Builds a structured Zod schema for a Strapi component UID.
+ * Declared as a regular function so it is hoisted above `attributeToInputSchema`
+ * — the two functions are mutually recursive (component attrs recurse into
+ * attributeToInputSchema; attributeToInputSchema calls this for 'component' cases).
+ *
+ * On create this is a single object. On update it is a union of a patch branch (requires
+ * `id`, contents optional) and a replacement branch (no `id`), matching how
+ * `updateOrCreateComponent` dispatches server-side.
+ *
+ * The replacement branch uses the create projection. On a non-draft write that is what the
+ * entity validator does too: `getComponentCreateOrUpdate` validates an id-less component on
+ * update as a creation, so a replacement missing a required field is rejected either way; the
+ * schema only rejects it earlier, with the field named. On a draft the create projection is
+ * already lenient (required and `min` are relaxed, and `mode.replacement` relaxes nested
+ * aggregates), which matches the draft update semantics the entity validator keeps.
+ *
+ * @param strapi - Strapi instance (components registry available post-load).
+ * @param componentUid - e.g. "common.seo".
+ * @param visited - cycle-guard; prevents infinite recursion on self-referencing components.
+ * @param mode - required-projection mode; propagated so component contents follow the caller's rule.
+ */
+export function buildComponentInputSchema(
+  strapi: Core.Strapi,
+  componentUid: string,
+  visited: Set<string> = new Set(),
+  mode: InputSchemaMode = DEFAULT_MODE
+): z.ZodTypeAny {
+  const objects = buildComponentObjects(strapi, componentUid, visited, mode);
+
+  if (objects === null) {
+    // Unknown component or circular reference — permissive but non-empty JSON Schema.
+    return z.record(z.string(), z.unknown());
+  }
+
+  return objects.patch === undefined
+    ? objects.create
+    : joinComponentBranches(objects.patch, objects.create, mode);
 }
 
 /**
  * Builds the item schema for a dynamic zone: a union over the components the zone allows,
- * discriminated by `__component`.
+ * selected by `__component`.
  *
  * Dynamic-zone entries reach `updateOrCreateComponent` through the same dispatch as ordinary
- * components, so they inherit the same hazard: an entry carrying `id` patches that row, while
- * an id-less entry CREATEs a replacement and deletes the old row. Modelling items as
- * `z.array(z.any())` validated neither `__component` nor the component's required fields, so
- * an id-less `{ __component: 'shared.hero', subtitle: 'new' }` could replace a hero and drop
- * its required `title` — recursive entity validation applies update semantics and only checks
- * `notNull`, which an absent key satisfies. On a non-D&P model that incomplete content is
- * immediately live.
+ * components, so they inherit the same split: an entry carrying `id` patches that row, while
+ * an id-less entry CREATEs a replacement and deletes the old row. Each allowed component gets
+ * the patch / replacement branches of `buildComponentObjects`, with `__component` fixed to its
+ * uid on every branch.
  *
- * Delegating to `buildComponentInputSchema` means each branch gets the id-patch / id-less-create
- * split for free, so required fields are enforced exactly on the branch that creates a row.
+ * The union is chosen by `__component` (`dispatchUnion`): an unknown or missing value fails with
+ * the list of allowed components, and an entry of a known component fails with that
+ * component's own field errors instead of a bare `Invalid input`. A `z.discriminatedUnion`
+ * cannot do this here, because on update each option is itself a patch / replacement union.
  *
  * A zone declaring no components keeps the previous permissive item schema — there is nothing
- * to discriminate on, so rejecting every entry would be worse than accepting any.
- *
- * Note that a UID that does not resolve in the registry degrades to `z.record` inside
- * `buildComponentInputSchema`, and a `z.record` branch accepts any object. One unresolvable
- * component therefore makes the whole zone's union permissive again. That is the pre-existing
- * behaviour for unknown components rather than a regression, and it only arises for a zone
- * pointing at a component that was never registered.
+ * to discriminate on, so rejecting every entry would be worse than accepting any. A component
+ * uid that does not resolve accepts any object carrying its `__component`, the pre-existing
+ * behaviour for unknown components.
  */
 const buildDynamicZoneItemSchema = (
   strapi: Core.Strapi,
@@ -429,31 +589,42 @@ const buildDynamicZoneItemSchema = (
   visited: Set<string>,
   mode: InputSchemaMode
 ): z.ZodTypeAny => {
+  if (componentUids.length === 0) {
+    return z.any();
+  }
+
   const branches = componentUids.map((uid) => {
     // `__component` selects which component the entry is, so it is required on every entry
     // regardless of mode — without it the server cannot resolve a model at all.
-    const componentSchema = buildComponentInputSchema(strapi, uid, new Set(visited), mode);
-    const withDiscriminator = (branch: z.ZodTypeAny): z.ZodTypeAny =>
-      branch instanceof z.ZodObject
-        ? branch.extend({ __component: z.literal(uid) }).strict()
-        : branch;
+    const discriminator = { __component: z.literal(uid) };
+    const objects = buildComponentObjects(strapi, uid, new Set(visited), mode);
 
-    // On update `buildComponentInputSchema` returns the patch/create union — extend each of
-    // its branches rather than wrapping, so the discriminator sits on the objects themselves.
-    if (componentSchema instanceof z.ZodUnion) {
-      const options = (componentSchema.options as z.ZodTypeAny[]).map(withDiscriminator);
-      return z.union(options as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]);
+    if (objects === null) {
+      return z.object(discriminator).catchall(z.unknown());
     }
-    return withDiscriminator(componentSchema);
+
+    const create = objects.create.extend(discriminator).strict();
+
+    return objects.patch === undefined
+      ? create
+      : joinComponentBranches(objects.patch.extend(discriminator).strict(), create, mode);
   });
 
-  if (branches.length === 0) {
-    return z.any();
-  }
   if (branches.length === 1) {
     return branches[0];
   }
-  return z.union(branches as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]);
+
+  const allowed = componentUids.map((uid) => `"${uid}"`).join(', ');
+
+  return dispatchUnion(
+    branches,
+    (input) => {
+      const index = isPlainObject(input) ? componentUids.indexOf(input.__component as string) : -1;
+      return index === -1 ? undefined : index;
+    },
+    (index) => componentUids[index],
+    () => `__component: expected one of ${allowed}`
+  );
 };
 
 /**
@@ -560,19 +731,9 @@ export const attributeToInputSchema = (
           ? buildComponentInputSchema(strapi, componentUid, visited, mode)
           : z.record(z.string(), z.unknown());
 
-      let s: z.ZodTypeAny =
-        componentAttr.repeatable === true ? z.array(componentSchema) : componentSchema;
-      if (
-        componentAttr.repeatable === true &&
-        componentAttr.min !== undefined &&
-        relaxesMin(mode) !== true
-      ) {
-        s = (s as z.ZodArray<z.ZodTypeAny>).min(componentAttr.min);
-      }
-      if (componentAttr.repeatable === true && componentAttr.max !== undefined) {
-        s = (s as z.ZodArray<z.ZodTypeAny>).max(componentAttr.max);
-      }
+      let s: z.ZodTypeAny = componentSchema;
       if (componentAttr.repeatable === true) {
+        s = applyAggregateBounds(z.array(componentSchema), componentAttr, mode);
         s = withWholesaleReplaceHint(s, mode);
       }
       // Repeatable components are aggregates: the entity validator requires the key on
@@ -594,11 +755,7 @@ export const attributeToInputSchema = (
         visited,
         mode
       );
-      let s: z.ZodTypeAny = z.array(itemSchema);
-      if (dzAttr.min !== undefined && relaxesMin(mode) !== true) {
-        s = (s as z.ZodArray<z.ZodTypeAny>).min(dzAttr.min);
-      }
-      if (dzAttr.max !== undefined) s = (s as z.ZodArray<z.ZodTypeAny>).max(dzAttr.max);
+      let s = applyAggregateBounds(z.array(itemSchema), dzAttr, mode);
       s = withWholesaleReplaceHint(s, mode);
       return applyAggregateRequired(s, dzAttr.required === true, mode);
     }
@@ -731,6 +888,49 @@ export type BuildDataSchemaOptions = {
   operation?: 'create' | 'update';
 };
 
+const isAggregateAttribute = (attr: Schema.Attribute.AnyAttribute): boolean =>
+  attr.type === 'dynamiczone' ||
+  (attr.type === 'component' && (attr as { repeatable?: boolean }).repeatable === true);
+
+/**
+ * Lists the writable attributes the server requires when `update_*` or `write_*` creates a
+ * document version, although their update schema marks them optional.
+ *
+ * - Without draft & publish the create is published: every required attribute, except
+ *   relations and media, whose enforcement depends on `api.documents.strictRelations`.
+ * - With draft & publish the create is a draft, which skips required scalars and single
+ *   components. Required repeatable components and dynamic zones are still required on every
+ *   create (see `applyAggregateRequired`).
+ *
+ * `describeTool` names them in the tool description, because the per-tool input schema cannot
+ * know whether a call will update or create.
+ */
+export const getRequiredOnCreateFields = (
+  schema: Struct.ContentTypeSchema | ContentManagerModelForMcp,
+  attributes: Struct.SchemaAttributes
+): string[] => {
+  const draftAndPublish =
+    (schema as { options?: { draftAndPublish?: boolean } }).options?.draftAndPublish === true;
+
+  return Object.entries(attributes)
+    .filter(([key, attr]) => {
+      if ((attr as { required?: boolean }).required !== true) {
+        return false;
+      }
+      if (
+        contentTypes.isWritableAttribute(schema as Struct.ContentTypeSchema, key) !== true ||
+        contentTypes.isPrivateAttribute(schema as Struct.ContentTypeSchema, key) === true
+      ) {
+        return false;
+      }
+      if (attr.type === 'relation' || attr.type === 'media') {
+        return false;
+      }
+      return draftAndPublish ? isAggregateAttribute(attr) : true;
+    })
+    .map(([key]) => key);
+};
+
 /**
  * Derives a per-content-type `data` Zod schema from the model's writable attributes.
  * Uses `contentTypes.isWritableAttribute` to filter system-managed keys
@@ -753,15 +953,19 @@ export type BuildDataSchemaOptions = {
  *   `notNull()` to them. See `nullableForMode` and `applyAggregateRequired`.
  * - Create on a non-D&P model keeps the hard gate on required scalars and on `min` (writes
  *   are published and the entity validator enforces them). A non-D&P update stays partial
- *   (required relaxed) but keeps `min`, since the write is published.
+ *   (required relaxed) but keeps `min`, since the write is published. On a non-required
+ *   repeatable component or dynamic zone, `min` lets `[]` through, as `addMinMax` does (see
+ *   `applyAggregateBounds`).
  * - Relations and media are never hard-gated (flag-dependent, lenient by default), and
  *   carry configuration-neutral required wording since enforcement hinges on
  *   `api.documents.strictRelations`.
  * - Component values on update are a union: an `id`-bearing patch (contents optional, the
- *   server UPDATEs that row) or an id-less replacement (validated as a create, since the
- *   server CREATEs a fresh row). See `buildComponentInputSchema`. Dynamic-zone entries are a
- *   `__component`-discriminated union over the zone's allowed components and inherit the same
- *   split, so an id-less entry cannot omit that component's required fields.
+ *   server UPDATEs that row) or an id-less replacement (validated with the create projection,
+ *   since the server CREATEs a fresh row). Without draft & publish the replacement must carry
+ *   its required fields, as the entity validator also demands; on a draft it is lenient, as
+ *   the server is. See `buildComponentInputSchema`. Dynamic-zone entries are a union over the
+ *   zone's allowed components, selected by `__component`, and inherit the same split. Both
+ *   unions report the failing branch's field errors (`dispatchUnion`).
  * - Required *aggregates* (repeatable components, dynamic zones) are the one exception to
  *   draft leniency: the entity validator requires their key on create regardless of
  *   `isDraft`, so relaxing it here would advertise a write the server rejects. See
@@ -769,12 +973,14 @@ export type BuildDataSchemaOptions = {
  *
  * NOTE: `update_*` (collection) and `write_*` (single-type upsert) can reach a *create*
  * on the server — a missing locale is created (`collection-handlers.ts`), and an upsert
- * creates on first write (`single-type-handlers.ts`). On a non-D&P model that create is
- * published, so required fields are enforced late, by the entity validator, rather than at
- * this Zod boundary. This is intentional: the input schema is resolved per-tool before the
+ * creates on first write or for a missing locale (`single-type-handlers.ts`). That create is
+ * checked late, by the entity validator, rather than at this Zod boundary: every required
+ * field on a non-D&P model, and the required aggregates on a D&P model too, since drafts do
+ * not relax those. This is intentional: the input schema is resolved per-tool before the
  * request, so it cannot know whether a given call will update an existing version or create
- * a new one. The partial schema keeps the common update path ergonomic; the server remains
- * the source of truth for the create path.
+ * a new one. The partial schema keeps the common update path ergonomic, the tool description
+ * names the fields checked on that create (`getRequiredOnCreateFields`), and the handlers
+ * reject component ids on it (`assertNoComponentIdsOnCreate`).
  */
 export const buildDataSchema = (
   strapi: Core.Strapi,

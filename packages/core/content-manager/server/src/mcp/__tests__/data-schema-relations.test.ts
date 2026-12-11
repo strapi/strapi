@@ -1,7 +1,13 @@
 import { z } from '@strapi/utils';
 
 import { buildDataSchema } from '../derive-content-type-mcp-tools';
-import { mockStrapi, baseModel, makeModel, makeDpModel, type TestAttrs } from '../test-fixtures';
+import {
+  mockStrapi,
+  baseModel,
+  makeModel,
+  makeDpModel,
+  type TestAttrs,
+} from './mcp-fixtures.test.utils';
 
 // ---------------------------------------------------------------------------
 // `data` input-schema derivation — relations and media.
@@ -21,7 +27,7 @@ describe('buildDataSchema | relations and media', () => {
 
   it('required relation/media use configuration-neutral hint wording (not the scalar guarantee)', () => {
     // Relation/media enforcement depends on api.documents.strictRelations, which is off by
-    // default — so the scalar "the server enforces it when the entry is saved" would be false.
+    // default — so promising the server enforces the field would be false.
     const attrs = {
       title: { type: 'string', required: true },
       author: {
@@ -36,14 +42,14 @@ describe('buildDataSchema | relations and media', () => {
     const nonDp = z.toJSONSchema(
       buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, { operation: 'update' })
     ) as { properties?: Record<string, { description?: string }> };
-    // The scalar keeps its enforcement guarantee...
-    expect(nonDp.properties?.title?.description).toContain('when the entry is saved');
+    // The scalar gets the update wording...
+    expect(nonDp.properties?.title?.description).toContain('omit it to keep the current value');
     // ...while relation/media stay neutral about enforcement.
     for (const key of ['author', 'cover']) {
       const description = nonDp.properties?.[key]?.description ?? '';
       expect(description).toContain('Marked required in the content-type schema');
       expect(description).toContain('keep the entry complete');
-      expect(description).not.toContain('the server enforces it');
+      expect(description).not.toContain('keep the current value');
     }
 
     // On a D&P model the relational wording uses the publish step, still without promising
@@ -54,7 +60,7 @@ describe('buildDataSchema | relations and media', () => {
     for (const key of ['author', 'cover']) {
       const description = dp.properties?.[key]?.description ?? '';
       expect(description).toContain('populate it before publishing');
-      expect(description).not.toContain('the server enforces it');
+      expect(description).not.toContain('keep the current value');
     }
   });
 

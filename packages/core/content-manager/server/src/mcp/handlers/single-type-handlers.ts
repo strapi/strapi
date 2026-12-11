@@ -6,6 +6,7 @@ import { getDocumentLocaleAndStatus } from '../../controllers/validation/dimensi
 import { formatDocumentWithMetadata } from '../../controllers/utils/metadata';
 import { getPopulateForLocalizations } from '../../services/utils/populate';
 import { MCP_NOT_FOUND_DOCUMENT } from './constants';
+import { assertNoComponentIdsOnCreate } from '../component-ids';
 import { isContentTypeLocalized } from '../permissions';
 import { shapeRelationsForMcp } from '../sanitizers/shape-relations';
 import { ok, sanitizeFormatShape } from '../utils';
@@ -91,6 +92,11 @@ export const singleCreateOrUpdate = async (
     }
   } else if (permissionChecker.cannot.create()) {
     throw new errors.ForbiddenError();
+  }
+
+  // No draft in this locale: the write creates it (first write, or a new locale).
+  if (!documentVersion) {
+    assertNoComponentIdsOnCreate(strapi, typedUid, data);
   }
 
   const sanitizeInput = documentVersion

@@ -1,7 +1,7 @@
 import { z } from '@strapi/utils';
 
 import { buildDataSchema } from '../derive-content-type-mcp-tools';
-import { mockStrapi, makeModel, makeDpModel, type TestAttrs } from '../test-fixtures';
+import { mockStrapi, makeModel, makeDpModel, type TestAttrs } from './mcp-fixtures.test.utils';
 
 // ---------------------------------------------------------------------------
 // `data` input-schema derivation — components and dynamic zones.
@@ -36,19 +36,20 @@ describe('buildDataSchema | components and dynamic zones', () => {
         seo?: {
           anyOf?: {
             type?: string;
-            properties?: { title?: { anyOf?: { type?: string }[] } };
+            properties?: { title?: { type?: string | string[] } };
           }[];
         };
       };
     };
-    // Optional attributes are nullable (the server accepts a clear on any non-required field),
-    // so both the component and its leaves are an `anyOf` of the real shape and `null`. The
-    // object branch must still carry the component's attributes — the regression guarded here
-    // is an *empty* properties map, which the nullable wrapper must not reintroduce.
+    // Optional attributes are nullable (the server accepts a clear on any non-required field):
+    // the component is an `anyOf` of its object shape and `null`, and a scalar leaf is
+    // `type: [<type>, 'null']`. The object branch must still carry the component's attributes —
+    // the regression guarded here is an *empty* properties map, which the nullable wrapper must
+    // not reintroduce.
     const seo = jsonSchema.properties?.seo;
     expect(seo?.anyOf).toContainEqual({ type: 'null' });
     const objectBranch = seo?.anyOf?.find((b) => b.properties !== undefined);
-    expect(objectBranch?.properties?.title?.anyOf).toEqual([{ type: 'string' }, { type: 'null' }]);
+    expect(objectBranch?.properties?.title?.type).toEqual(['string', 'null']);
   });
 
   it('repeatable component maps to array of structured objects', () => {
@@ -120,6 +121,70 @@ describe('buildDataSchema | components and dynamic zones', () => {
     });
     expect(schema.safeParse({ seo: {} }).success).toBe(true);
     expect(schema.safeParse({ seo: { id: 42 } }).success).toBe(true);
+  });
+
+  it('a failed component union names the failing field of the branch chosen by "id"', () => {
+    const attrs = { seo: { type: 'component', component: 'shared.reqseo' } } as TestAttrs;
+    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
+      operation: 'update',
+    });
+
+    // A plain union reported only `Invalid input` at `seo`, which an agent cannot act on.
+    const replacement = schema.safeParse({ seo: {} });
+    expect(replacement.success).toBe(false);
+    const [replacementIssue] = replacement.error!.issues;
+    expect(replacementIssue.path).toEqual(['seo']);
+    expect(replacementIssue.message).toContain('component without "id"');
+    expect(replacementIssue.message).toContain('title:');
+
+    // With an `id` the patch branch is the one reported, not the replacement's required fields.
+    const patch = schema.safeParse({ seo: { id: 0 } });
+    expect(patch.success).toBe(false);
+    const message = patch.error!.issues.map((issue) => issue.message).join(' ');
+    expect(message).not.toContain('title:');
+  });
+
+  it('component union description follows the draft leniency of the replacement', () => {
+    const attrs = { seo: { type: 'component', component: 'shared.reqseo' } } as TestAttrs;
+    const describe = (make: typeof makeModel) => {
+      const json = z.toJSONSchema(
+        buildDataSchema(mockStrapi, make(attrs), attrs, null, { operation: 'update' })
+      ) as { properties?: Record<string, { description?: string }> };
+      return json.properties?.seo?.description ?? '';
+    };
+
+    // Non-D&P: the replacement is validated as a creation.
+    expect(describe(makeModel)).toContain('must include the required fields');
+    // D&P: `{ seo: {} }` parses, so the description must not promise required fields; it says
+    // what happens to them instead.
+    expect(describe(makeDpModel)).not.toContain('must include the required fields');
+    expect(describe(makeDpModel)).toContain('anything omitted is left empty, not kept');
+    // Both say that an `id` does not apply when the call creates the locale.
+    for (const make of [makeModel, makeDpModel]) {
+      expect(describe(make)).toContain('only applies to a locale that already exists');
+    }
+  });
+
+  it('D&P update: an id-less replacement may omit its nested required aggregates', () => {
+    // On a draft the entity validator keeps update semantics for an id-less component
+    // (`getComponentCreateOrUpdate` only switches non-draft writes to creation), so nested
+    // required repeatable components and dynamic zones may be absent.
+    const attrs = { box: { type: 'component', component: 'shared.withlists' } } as TestAttrs;
+    const dpUpdate = buildDataSchema(mockStrapi, makeDpModel(attrs), attrs, null, {
+      operation: 'update',
+    });
+    expect(dpUpdate.safeParse({ box: { label: 'x' } }).success).toBe(true);
+
+    // Without D&P the replacement is a creation, which requires them.
+    const update = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
+      operation: 'update',
+    });
+    expect(update.safeParse({ box: { label: 'x' } }).success).toBe(false);
+    expect(update.safeParse({ box: { label: 'x', links: [], blocks: [] } }).success).toBe(true);
+
+    // A D&P *create* still requires them: the entity validator requires aggregates on create.
+    const dpCreate = buildDataSchema(mockStrapi, makeDpModel(attrs), attrs);
+    expect(dpCreate.safeParse({ box: { label: 'x' } }).success).toBe(false);
   });
 
   it('partial update: repeatable component mixes id patches and id-less creates per item', () => {
@@ -296,6 +361,29 @@ describe('buildDataSchema | components and dynamic zones', () => {
     expect(
       schema.safeParse({ sections: [{ __component: 'shared.hero', url: '/foo' }] }).success
     ).toBe(false);
+  });
+
+  it('a failed dynamic-zone entry names the allowed components or the failing field', () => {
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
+    } as TestAttrs;
+    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
+      operation: 'update',
+    });
+
+    const unknown = schema.safeParse({ sections: [{ __component: 'shared.nope' }] });
+    expect(unknown.success).toBe(false);
+    expect(unknown.error!.issues[0].path).toEqual(['sections', 0]);
+    expect(unknown.error!.issues[0].message).toBe(
+      '__component: expected one of "shared.hero", "shared.seo"'
+    );
+
+    // A known component reports its own field error, not a bare `Invalid input`.
+    const missing = schema.safeParse({ sections: [{ __component: 'shared.hero', subtitle: 'x' }] });
+    expect(missing.success).toBe(false);
+    const message = missing.error!.issues[0].message;
+    expect(message).toContain('shared.hero');
+    expect(message).toContain('title:');
   });
 
   it('non-D&P create: dynamic-zone entry cannot omit its required leaf', () => {

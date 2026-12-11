@@ -18,7 +18,7 @@ import {
   makeUserAbility,
   makeFieldRestrictedAbility,
   type TestAttrs,
-} from '../test-fixtures';
+} from './mcp-fixtures.test.utils';
 
 // ---------------------------------------------------------------------------
 // Type helpers derived from the source module's exported signatures
@@ -1576,6 +1576,61 @@ describe('collection-type handler: update', () => {
     expect(mockSetCreatorFields).toHaveBeenCalledWith({ user: mockUser, isEdition: false });
   });
 
+  it('rejects a component id when the update creates the locale', async () => {
+    // `createComponent` drops the id and inserts an empty row, which i18n then copies to the
+    // other locales for a shared component. The handler must refuse before writing.
+    const strapiWithSeo = makeStrapiWithDb({
+      getModel: jest.fn(() => ({
+        attributes: {
+          seo: { type: 'component', component: 'shared.seo' },
+          sections: { type: 'dynamiczone', components: ['shared.nested'] },
+        },
+      })),
+      components: {
+        'shared.seo': { attributes: { title: { type: 'string' } } },
+        'shared.nested': {
+          attributes: { inner: { type: 'component', component: 'shared.seo' } },
+        },
+      },
+    });
+    const handler = updateTool.createHandler(strapiWithSeo, context);
+
+    mockDocumentManager.findOne.mockResolvedValueOnce(null);
+    mockDocumentManager.exists.mockResolvedValueOnce(true);
+    await expect(
+      handler({
+        args: { documentId: 'doc-1', data: { seo: { id: 3 } }, locale: 'fr' },
+        extra: mockExtra,
+      })
+    ).rejects.toThrow('data.seo.id: a component "id" refers to a row of a locale');
+
+    // Nested inside a dynamic-zone entry too.
+    mockDocumentManager.findOne.mockResolvedValueOnce(null);
+    mockDocumentManager.exists.mockResolvedValueOnce(true);
+    await expect(
+      handler({
+        args: {
+          documentId: 'doc-1',
+          data: { sections: [{ __component: 'shared.nested', inner: { id: 4 } }] },
+          locale: 'fr',
+        },
+        extra: mockExtra,
+      })
+    ).rejects.toThrow('data.sections.0.inner.id');
+
+    expect(mockDocumentManager.update).not.toHaveBeenCalled();
+
+    // On an existing locale the id names a real row and the update goes through.
+    mockDocumentManager.findOne.mockResolvedValueOnce({ documentId: 'doc-1' });
+    mockDocumentManager.exists.mockResolvedValueOnce(true);
+    mockDocumentManager.update.mockResolvedValueOnce({ documentId: 'doc-1' });
+    await handler({
+      args: { documentId: 'doc-1', data: { seo: { id: 3 } }, locale: 'en' },
+      extra: mockExtra,
+    });
+    expect(mockDocumentManager.update).toHaveBeenCalled();
+  });
+
   it('throws ForbiddenError when document exists, locale exists, but entity update is forbidden', async () => {
     mockDocumentManager.findOne.mockResolvedValueOnce({ documentId: 'doc-1' });
     mockDocumentManager.exists.mockResolvedValueOnce(true);
@@ -1900,6 +1955,46 @@ describe('single-type handler: create/update (write)', () => {
 
     expect(mockDocumentManager.update).toHaveBeenCalled();
     expect(mockSetCreatorFields).toHaveBeenCalledWith({ user: mockUser, isEdition: false });
+  });
+
+  it('rejects a component id on the first write and on a new locale', async () => {
+    const withSeo = (findOneResult: unknown) => {
+      const { strapi } = makeStrapiForWrite(findOneResult);
+      Object.assign(strapi, {
+        getModel: jest.fn(() => ({
+          attributes: { seo: { type: 'component', component: 'shared.seo' } },
+        })),
+        components: { 'shared.seo': { attributes: { title: { type: 'string' } } } },
+      });
+      return strapi;
+    };
+
+    // First write: no document at all.
+    mockDocumentManager.findMany.mockResolvedValueOnce([]);
+    await expect(
+      writeTool().createHandler(
+        withSeo(null),
+        context
+      )({
+        args: { data: { seo: { id: 1 } }, locale: 'en' },
+        extra: mockExtra,
+      })
+    ).rejects.toThrow('data.seo.id');
+
+    // New locale of an existing document.
+    mockDocumentManager.findMany.mockResolvedValueOnce([]);
+    await expect(
+      writeTool().createHandler(
+        withSeo({ documentId: 'st-1' }),
+        context
+      )({
+        args: { data: { seo: { id: 1 } }, locale: 'fr' },
+        extra: mockExtra,
+      })
+    ).rejects.toThrow('data.seo.id');
+
+    expect(mockDocumentManager.create).not.toHaveBeenCalled();
+    expect(mockDocumentManager.update).not.toHaveBeenCalled();
   });
 
   it('throws ForbiddenError when both create and update are forbidden', async () => {

@@ -1,16 +1,17 @@
 import { Ability, AbilityBuilder } from '@casl/ability';
 import type { Core } from '@strapi/types';
 
-import { type ContentManagerModelForMcp } from './derive-content-type-mcp-tools';
-import { ACTIONS } from '../services/permission-checker';
+import { type ContentManagerModelForMcp } from '../derive-content-type-mcp-tools';
+import { ACTIONS } from '../../services/permission-checker';
 
 // ---------------------------------------------------------------------------
 // Shared fixtures for the MCP test suites.
 //
 // `derive-content-type-mcp-tools.test.ts` covers tool derivation and handlers;
-// `data-schema.test.ts` covers the `data` schema builder. Both need the same
+// the `data-schema-*.test.ts` suites cover the `data` schema builder. All need the same
 // mock Strapi instance, model builders and request context, so they live here
-// rather than being duplicated (or re-exported from one suite into the other).
+// rather than being duplicated. The `.test.utils.ts` suffix keeps Jest from running this
+// file and the build (`**/*.test.*`) from publishing it.
 // ---------------------------------------------------------------------------
 
 export type TestAttrs = ContentManagerModelForMcp['attributes'];
@@ -54,6 +55,15 @@ export const mockStrapi = {
       attributes: {
         title: { type: 'string', required: true },
         subtitle: { type: 'string' },
+      },
+    },
+    // Required aggregates nested in a component: the create projection keeps their keys
+    // required, except on a draft replacement, which the server validates as an update.
+    'shared.withlists': {
+      attributes: {
+        label: { type: 'string' },
+        links: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
+        blocks: { type: 'dynamiczone', components: ['shared.hero'], required: true },
       },
     },
   },
