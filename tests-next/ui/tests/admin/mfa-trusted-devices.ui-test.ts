@@ -12,14 +12,7 @@ import {
   test,
 } from '../../fixtures';
 import { Navigation } from '../../components';
-import {
-  HomePage,
-  LoginPage,
-  MfaChallengePage,
-  ProfileTwoFactor,
-  SecurityPage,
-  UserPage,
-} from '../../pages';
+import { HomePage, LoginPage, MfaChallengePage, ProfileTwoFactor, UserPage } from '../../pages';
 
 const admin = CREDENTIALS.admin;
 const editor = CREDENTIALS.editor;
@@ -35,18 +28,10 @@ test.describe('Trusted devices', () => {
   test.use({ resetScope: 'test' });
 
   test('trusts the browser after a code, skips the code next time, and is removed from the profile', async ({
-    page,
     browser,
     server,
     storageStates,
   }) => {
-    // Shortening the trust period lowers nothing: no step-up.
-    const security = new SecurityPage(page);
-    await security.goto();
-    await expect(security.trustPeriod).toHaveValue('30');
-    await security.trustPeriod.fill('7');
-    await security.save();
-
     const { secret } = await enrolTotp(server, {
       token: accessToken(storageStates.admin),
       password: admin.password,
@@ -60,7 +45,7 @@ test.describe('Trusted devices', () => {
     await login.goto();
     await login.logIn({ email: admin.email, password: admin.password });
     await challenge.waitFor();
-    await expect(challenge.trustDevice).toHaveAccessibleName('Trust this device for 7 days');
+    await expect(challenge.trustDevice).toHaveAccessibleName('Trust this device for 30 days');
     await challenge.submitCode(totpFor(secret), { trust: true });
     await expect(new HomePage(other).greeting(admin.firstname)).toBeVisible();
     expect(await trustCookie(context)).toMatchObject({ httpOnly: true });

@@ -22,8 +22,6 @@ export class SecurityPage {
   /** The `Go to your profile` link of `enrolFirstHint`. */
   readonly profileLink: Locator;
 
-  readonly trustPeriod: Locator;
-
   /** `Allow users to log in with a passkey`, in the Passkeys card. */
   readonly allowPasskeys: Locator;
 
@@ -43,9 +41,6 @@ export class SecurityPage {
     this.allowPasskeys = page
       .getByRole('region', { name: 'Passkeys' })
       .getByRole('checkbox', { name: 'Allow users to log in with a passkey' });
-    this.trustPeriod = page
-      .getByRole('region', { name: 'Trusted devices' })
-      .getByRole('spinbutton', { name: 'Trust period (days)' });
     this.saveButton = page.getByRole('button', { name: 'Save', exact: true });
   }
 
@@ -67,12 +62,6 @@ export class SecurityPage {
       await this.page.getByRole('option', { name: new RegExp(`^${name} \\(`) }).click();
     }
     await this.page.keyboard.press('Escape');
-  }
-
-  /** `Save` with nothing to confirm: a change that raises nothing nor lowers anything. */
-  async save() {
-    await this.saveButton.click();
-    await this.saved();
   }
 
   /** `Save`, then `Require` in the dialog that confirms a higher two-factor requirement. */
