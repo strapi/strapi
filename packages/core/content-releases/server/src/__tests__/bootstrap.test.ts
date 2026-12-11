@@ -73,9 +73,10 @@ describe('content-releases bootstrap: overdue releases', () => {
 describe('content-releases bootstrap: afterDeleteMany subscriber', () => {
   const deletePlannedActions = jest.fn(async () => {});
 
-  const setupSubscriber = async () => {
+  const setupSubscriber = async ({ localized = true } = {}) => {
     const subscribe = jest.fn();
     const strapi = {
+      localization: { isLocalizedContentType: () => localized },
       ee: { features: { isEnabled: () => true } },
       contentTypes: { 'api::article.article': { options: { draftAndPublish: true } } },
       db: { lifecycles: { subscribe }, inTransaction: () => false },
@@ -140,6 +141,21 @@ describe('content-releases bootstrap: afterDeleteMany subscriber', () => {
     expect(deletePlannedActions).toHaveBeenCalledWith({
       contentType: 'api::article.article',
       locale: null,
+    });
+  });
+
+  // Before 5.62, the Content Manager stored its URL locale on actions of non-localized types
+  it('does not filter by locale when the content type is not localized', async () => {
+    const afterDeleteMany = await setupSubscriber({ localized: false });
+
+    afterDeleteMany({
+      model: { uid: 'api::article.article' },
+      params: { where: { documentId: 'doc-1' } },
+    });
+
+    expect(deletePlannedActions).toHaveBeenCalledWith({
+      contentType: 'api::article.article',
+      entryDocumentId: 'doc-1',
     });
   });
 });

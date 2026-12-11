@@ -45,6 +45,10 @@ export {
 } from './pages/Settings/pages/Roles/components/Permissions';
 export { SettingsListToolbarSelect as unstable_SettingsListToolbarSelect } from './components/SettingsListToolbarFilters';
 export {
+  ControlledPluginFormFields as unstable_PluginFormFields,
+  type ControlledPluginFormFieldsProps as unstable_PluginFormFieldsProps,
+} from './components/PluginFormFields';
+export {
   MainNavMenu as unstable_MainNavMenu,
   type MainNavMenuProps as unstable_MainNavMenuProps,
 } from './components/MainNav/NavMenus';

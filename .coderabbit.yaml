@@ -44,7 +44,6 @@ reviews:
     - '!**/.cache/**'
     - '!yarn.lock'
     - '!**/*.snap'
-    - '!**/tests/e2e/data/**'
     - '!**/tmp-dts-export/**'
     - '!test-apps/**'
 

@@ -1,4 +1,5 @@
 {
+  "apiError.FileToCopyNotFound": "The original file was deleted. The copy was not saved.",
   "apiError.FileTooBig": "The file is too large to be uploaded. It exceeds the maximum request size allowed by the server.",
   "apiError.FolderContainsUnauthorizedAssetsError": "The selected folders contain assets that you do not have permission to delete.",
   "assets.uploaded": "{number, plural, one {# asset} other {# assets}} uploaded successfully",

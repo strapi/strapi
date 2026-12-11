@@ -1,6 +1,6 @@
 ---
 title: Admin form extensions
-description: 'How a plugin adds fields to the role, user and API token forms, checks and saves their values, and makes some roles read-only.'
+description: 'How a plugin adds fields to the role, user, API token and Media Library folder forms, checks and saves their values, and makes some roles read-only.'
 status: draft
 review_notes:
   - New experimental API, written with the code; needs a maintainer review.
@@ -10,7 +10,7 @@ tags:
   - public-api
 ---
 
-Plugins can add their own fields to three admin forms: roles (create, edit, duplicate), users (invite, edit) and content API tokens (create, edit). The admin sends their values under `plugins.<pluginId>` in the request body. Core hands them to the plugin and stores none of them. A plugin uses both parts:
+Plugins can add their own fields to four admin forms: roles (create, edit, duplicate), users (invite, edit), content API tokens (create, edit) and Media Library folders (new folder, rename). The admin sends their values under `plugins.<pluginId>` in the request body. Core hands them to the plugin and stores none of them. A plugin uses both parts:
 
 - the admin part renders the fields: [`admin/src/core/apis/FormFields.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/core/apis/FormFields.ts);
 - the server part checks and saves the values: [`server/src/services/form-extensions.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/server/src/services/form-extensions.ts).
@@ -32,7 +32,7 @@ app.formFields.unstable_register('role', [
 ]);
 ```
 
-- Forms: `role`, `user`, `content-api-token` (content API tokens only). Adding the same plugin id twice to a form throws.
+- Forms: `role`, `user`, `content-api-token` (content API tokens only), `upload-folder` (see [Media Library folders](#media-library-folders)). Adding the same plugin id twice to a form throws.
 - `Component` renders on a row of its own, at the end of the role details, the user roles and the token details. It gets:
   - `value` and `onChange`: the plugin's value, sent as `plugins.<pluginId>`. It is `undefined` until the component changes it, also on edit: core answers never contain plugin values, so the component loads them from `entityId`. After a successful save on an edit form, the form sets it back to `undefined` and remounts the field, so the component loads its saved values again when it mounts. Role and token create open the edit page with fresh fields; the user invite keeps its fields, disabled, until the modal closes. Load them in the component, not through `onChange`, which would mark the form as changed. `onChange` stays the same function while the field is on screen, so an effect can list it in its dependencies.
   - `disabled`: true when the form cannot be edited, for example without the update permission.
@@ -70,7 +70,7 @@ formExtensions.unstable_addInputParams('role', {
 });
 ```
 
-- Forms: `role`, `user`, `content-api-token` (content API tokens only). A plugin calls it in `register` or `bootstrap`. Adding the same plugin id twice to a form throws.
+- Forms: `role`, `user`, `content-api-token` (content API tokens only), `upload-folder`. A plugin calls it in `register` or `bootstrap`. Adding the same plugin id twice to a form throws.
 - Types: `strapi.service()` returns an untyped service, so cast it as above. `unstable_FormInputParam`, `unstable_FormContext` and `unstable_ExtensibleForm` are exported too.
 - `schema` (optional): a Zod schema, or a synchronous factory that gets Strapi's Zod and returns one; core calls it once, when the param is added. Anything else, such as `null` or a factory that returns nothing, throws when the param is added. It checks the values when the body has them, and can be async (an async `refine` or `transform`). Errors answer 400 with a path under `plugins.<pluginId>`, also a `ValidationError` that an async `refine` throws. Without a schema, the plugin takes no values: a body with values for it answers 400 at `plugins.<pluginId>`, so core never hands unchecked JSON to the other steps. The steps below get the values with the type the schema returns when `schema` is a schema (`z` from `@strapi/utils`) or a factory with a typed parameter. Values are `undefined` when the body has none.
 - `validate` (optional): checks that need more than the shape, such as the database. It runs before core checks, also when the body has no values for the plugin, so a plugin can refuse a save it does not allow. Throw a `ValidationError` to answer 400: returning a value, such as `false`, refuses nothing, so core treats it as a plugin bug and answers 500. Its errors go under `plugins.<pluginId>`, like the schema's: without field errors in its details, core adds one at `plugins.<pluginId>`; field errors keep their message, and their path is put under `plugins.<pluginId>`, so `['teams']` answers `plugins.<pluginId>.teams`. Paths are relative to the plugin: a plugin cannot set an error on a core field. The admin shows them on the plugin's field. Core keeps the other details, such as a `code`. The same goes for `beforeSave`. Other Strapi errors answer as they do in any controller, not under `plugins.<pluginId>`, so the admin does not show them on the plugin's field: a `PolicyError` answers 403 with its message, a `NotFoundError` 404 with its message, a `ForbiddenError` 403 with the message `Forbidden` only, an `ApplicationError` 400 with its message, and any other error 500.
@@ -99,18 +99,69 @@ The save and the `afterSave` steps are not one transaction: if an `afterSave` th
 
 Plugin errors come first: a body with both plugin and core errors answers with the plugin ones.
 
-The steps run in the controllers of the CE and EE role, user and content API token routes. Core answers never contain plugin values: on edit, a plugin loads its own values from the entity id.
+The steps run in the controllers of the CE and EE role, user and content API token routes, and of `POST /upload/folders` and `PUT /upload/folders/:id`. Core answers never contain plugin values: on edit, a plugin loads its own values from the entity id.
 
-Form extensions are not an access-control hook: only the role, user and content API token create and update routes run them. Everything else skips the plugin steps. For example, and this list is not complete:
+Form extensions are not an access-control hook: only the role, user, content API token and Media Library folder create and update routes run them. Everything else skips the plugin steps. For example, and this list is not complete:
 
 - users created or changed elsewhere: the first admin registration, accepting an invite, forgot and reset password, the `admin:create-user` CLI command, SSO auto-registration in EE, and EE seat enforcement, which deactivates users;
 - roles created at bootstrap;
 - `PUT /admin/users/me` (the user's own profile);
 - `PUT /admin/roles/:id/permissions` (role permissions);
 - API token regenerate, and admin tokens;
-- deletes of roles, users and tokens.
+- deletes of roles, users and tokens;
+- Media Library folders moved with `POST /upload/actions/bulk-move`, created by the folder service from other code, or deleted.
 
 A plugin that needs values for every user handles the users created elsewhere itself, for example with a default.
+
+## Media Library folders
+
+The `upload-folder` form is the dialog of the Media Library that creates a folder ("New folder") or renames one. Plugin fields render below the folder name.
+
+- The component gets `parentFolderId` too: the folder the new folder goes in, or the renamed folder's parent, `null` for Home. `entityId` is the renamed folder, `undefined` on create. A plugin uses `parentFolderId` to show a value the folder inherits, for example a subfolder that follows its top-level folder.
+- `disabled` is true while the request runs. The dialog closes after a save, so `value` starts `undefined` each time it opens.
+- Rename: the save button turns on once the name or a plugin value changes, so a plugin can change its value without a new name.
+- Closing the dialog asks to confirm once the name or a plugin value changed. A component that sets a default value with `onChange` when it mounts therefore marks the dialog as changed: show the default and leave `value` undefined instead.
+- Errors at `plugins.<pluginId>` show on the plugin's field. A plugin without a field in the dialog has its errors under the name, until the name or a plugin value changes. Other errors still show under the name, as without plugins.
+- The dialog keeps its own state instead of the admin `Form`, and renders the fields with `unstable_PluginFormFields` from `@strapi/admin/strapi-admin`. Core code with such a form can use it too: it takes `form`, `values` (by plugin id), `errors` (the server errors under `plugins`, by plugin id), `onChange(pluginId, value)`, `disabled`, `entityId` and `parentFolderId`, and renders nothing when no plugin added fields to the form.
+
+On the server, the steps get the body without `plugins`, so `beforeSave` gets `data` with `name` and `parent` (create), and on rename the `name` and `parent` the admin sends. The dialog sends the folder's parent on every rename, as it did before plugins, so a plugin that handles a move differently compares `parent` with the stored folder, which it loads from `entityId`. `validate` gets no `data`: a plugin that checks the parent folder, for example to refuse a value a subfolder must inherit, does it in `beforeSave`. On create, when an `afterSave` fails, core deletes the new folder with the folder service, which emits `media-folder.delete`.
+
+`beforeSave` changes only `name` and `parent`: core validates the folder after it, and any other key answers 400. To save a value of its own in the same insert, a plugin uses a `beforeCreate` lifecycle on `plugin::upload.folder`, which runs after `beforeSave`. It reads its values from the request, which core has checked by then, and checks the route as for [Save as copy](#save-as-copy), since folders are created elsewhere too. `afterSave` is a second write. `folder-form-extensions.test.api.ts` checks this order.
+
+The steps run on every request to these routes, also when no plugin field was shown: with the `useLegacyMediaLibrary` feature flag, the legacy folder dialog creates and edits folders without plugin fields, and API clients can leave `plugins` out. A plugin treats missing values as "no field was shown", for example with a default, rather than refusing the save.
+
+Without a plugin, the folder routes answer as before, except:
+
+- `plugins: {}` and `plugins: null` are accepted; another `plugins` value answers 400 with a path under `plugins` instead of `this field has unspecified keys: plugins`;
+- `PUT /upload/folders/:id` for a folder that does not exist, or an id that is not plain digits, answers 404 before the body is checked: before, an invalid body answered 400.
+
+`folder-form-extensions.test.api.ts` checks these answers against develop's.
+
+### Save as copy
+
+"Save as copy" in the crop editor uploads a new file. The admin now sends `fileInfo.copyOf`, the id of the copied file, so a plugin can give the copy the original's settings, for example its space. No form extension runs: the copy is a plain `POST /upload/files`.
+
+- Core checks `copyOf` when it is set, and saves nothing when the check fails: it must be the id of an existing file, else 400 at `fileInfo.copyOf` with the message `FileToCopyNotFound`, a code the admin translates, and the user must be able to read that file, with the conditions of their read permission such as "is creator", else 403. The checks are database queries, so query scopes apply: a file a scope hides counts as missing. Core does not save it, and the answer is the same as without it.
+- A plugin reads it from the request, after core checked it, for example in a `beforeCreate` lifecycle of `plugin::upload.file`. Read it on `POST /upload/files` only: other routes that create files do not check it. `fileInfo` comes as a JSON string in the multipart body; core also accepts it as an object, or a list whose first item it uses:
+
+```ts
+strapi.db.lifecycles.subscribe({
+  models: ['plugin::upload.file'],
+  async beforeCreate(event) {
+    const request = strapi.requestContext.get()?.request;
+    if (request?.method !== 'POST' || request.path !== '/upload/files') {
+      return;
+    }
+
+    const raw = request.body?.fileInfo;
+    const first = Array.isArray(raw) ? raw[0] : raw;
+    const copyOf = (typeof first === 'string' ? JSON.parse(first) : first)?.copyOf;
+    // copyOf: the copied file's id as sent, a number or a string of digits
+  },
+});
+```
+
+- Only `POST /upload/files` checks it. Other upload routes, the content API included, accept `copyOf` and drop it, as before.
 
 ## Read-only roles
 

@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { UnsavedChangesModal, useNotification } from '@strapi/admin/strapi-admin';
+import {
+  UnsavedChangesModal,
+  unstable_PluginFormFields as PluginFormFields,
+  useNotification,
+  useStrapiApp,
+} from '@strapi/admin/strapi-admin';
 import { Button, Field, Flex, Modal, TextInput } from '@strapi/design-system';
+import set from 'lodash/set';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
@@ -22,6 +28,41 @@ type FolderFormDialogProps = FolderFormDialogBaseProps &
     | { mode: 'rename'; folderId: number; initialName: string }
   );
 
+type PluginValues = Record<string, unknown>;
+
+interface ApiError {
+  message?: string;
+  details?: { errors?: Array<{ path?: unknown; message?: unknown }> };
+}
+
+// A plugin can refuse a save without a field in the dialog: its message then shows on the name
+const splitPluginErrors = (error: ApiError, hasField: (pluginId: string) => boolean) => {
+  const onFields: Record<string, unknown> = {};
+  let onName: string | undefined;
+  let found = false;
+
+  for (const { path, message } of error?.details?.errors ?? []) {
+    if (Array.isArray(path) && path[0] === 'plugins' && typeof path[1] === 'string') {
+      const [, pluginId, ...fieldPath] = path.map(String);
+      found = true;
+
+      if (!hasField(pluginId)) {
+        onName ??= typeof message === 'string' ? message : error.message;
+      } else if (fieldPath.length === 0) {
+        onFields[pluginId] = message;
+      } else {
+        set(onFields, [pluginId, ...fieldPath], message);
+      }
+    }
+  }
+
+  if (!found) {
+    return undefined;
+  }
+
+  return { onFields: Object.keys(onFields).length > 0 ? onFields : undefined, onName };
+};
+
 const StyledModalContent = styled(Modal.Content)`
   max-width: 51.6rem;
 `;
@@ -35,7 +76,14 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
   const { trackUsage } = useTracking();
   const [name, setName] = useState(initialName);
   const [fieldError, setFieldError] = useState<string | undefined>();
+  // Undefined until a plugin sets a value: without plugins, the body stays `{ name, parent }`
+  const [pluginValues, setPluginValues] = useState<PluginValues | undefined>();
+  const [pluginErrors, setPluginErrors] = useState<Record<string, unknown> | undefined>();
+  const [pluginErrorOnName, setPluginErrorOnName] = useState<string | undefined>();
   const inputRef = useRef<HTMLInputElement>(null);
+  const pluginFields = useStrapiApp('FolderFormDialog', (state) =>
+    state.formFields.get('upload-folder')
+  );
   const [createFolder, { isLoading: isCreating }] = useCreateFolderMutation();
   const [updateFolder, { isLoading: isUpdating }] = useUpdateFolderMutation();
 
@@ -45,6 +93,11 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
     if (open) {
       setName(initialName);
       setFieldError(undefined);
+    } else {
+      // On close, so plugin fields mount with no value when the dialog opens again
+      setPluginValues(undefined);
+      setPluginErrors(undefined);
+      setPluginErrorOnName(undefined);
     }
   }, [open, initialName]);
 
@@ -69,6 +122,14 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
     }
   };
 
+  const handlePluginChange = useCallback((pluginId: string, value: unknown) => {
+    setPluginValues((current) => ({ ...current, [pluginId]: value }));
+    setPluginErrors((current) => (current ? { ...current, [pluginId]: undefined } : current));
+    setPluginErrorOnName(undefined);
+  }, []);
+
+  const plugins = pluginValues ? { plugins: pluginValues } : {};
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -90,6 +151,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
           id: props.folderId,
           name: trimmedName,
           parent: parentFolderId,
+          ...plugins,
         }).unwrap();
         // Matches the legacy folder-edit payload. This dialog only renames
         // (parent is fixed), so the location never changes here.
@@ -99,7 +161,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
           changeLocation: false,
         });
       } else {
-        await createFolder({ name: trimmedName, parent: parentFolderId }).unwrap();
+        await createFolder({ name: trimmedName, parent: parentFolderId, ...plugins }).unwrap();
         trackUsage('didAddMediaLibraryFolders', { location: MEDIA_LIBRARY_LOCATION });
       }
 
@@ -119,9 +181,15 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
 
       onClose();
     } catch (err) {
-      const apiError = err as { message?: string };
+      const apiError = err as ApiError;
+      const errorsOfPlugins = splitPluginErrors(apiError, (pluginId) =>
+        pluginFields.some((field) => field.pluginId === pluginId)
+      );
 
-      if (apiError?.message) {
+      if (errorsOfPlugins) {
+        setPluginErrors(errorsOfPlugins.onFields);
+        setPluginErrorOnName(errorsOfPlugins.onName);
+      } else if (apiError?.message) {
         setFieldError(apiError.message);
       } else {
         toggleNotification({
@@ -145,7 +213,7 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
     <UnsavedChangesModal
       open={open}
       onOpenChange={onClose}
-      hasUnsavedChanges={name !== initialName}
+      hasUnsavedChanges={name !== initialName || pluginValues !== undefined}
     >
       <StyledModalContent onOpenAutoFocus={handleOpenAutoFocus}>
         <Modal.Header>
@@ -166,23 +234,35 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
         </Modal.Header>
         <form onSubmit={handleSubmit}>
           <Modal.Body>
-            <Field.Root error={fieldError} name="name" required>
-              <Field.Label>
-                {formatMessage({
-                  id: getTranslationKey('folder.form.name.label'),
-                  defaultMessage: 'Folder name',
-                })}
-              </Field.Label>
-              <TextInput
-                ref={inputRef}
-                value={name}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-                  setName(e.target.value);
-                  setFieldError(undefined);
-                }}
+            <Flex direction="column" alignItems="stretch" gap={4}>
+              <Field.Root error={fieldError ?? pluginErrorOnName} name="name" required>
+                <Field.Label>
+                  {formatMessage({
+                    id: getTranslationKey('folder.form.name.label'),
+                    defaultMessage: 'Folder name',
+                  })}
+                </Field.Label>
+                <TextInput
+                  ref={inputRef}
+                  value={name}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+                    setName(e.target.value);
+                    setFieldError(undefined);
+                    setPluginErrorOnName(undefined);
+                  }}
+                />
+                <Field.Error />
+              </Field.Root>
+              <PluginFormFields
+                form="upload-folder"
+                values={pluginValues}
+                errors={pluginErrors}
+                onChange={handlePluginChange}
+                disabled={isLoading}
+                entityId={props.mode === 'rename' ? props.folderId : undefined}
+                parentFolderId={parentFolderId}
               />
-              <Field.Error />
-            </Field.Root>
+            </Flex>
           </Modal.Body>
           <Modal.Footer>
             <Flex gap={2} justifyContent="space-between" width="100%">
@@ -194,7 +274,11 @@ export const FolderFormDialog = (props: FolderFormDialogProps) => {
               <Button
                 type="submit"
                 loading={isLoading}
-                disabled={mode === 'rename' && name.trim() === initialName.trim()}
+                disabled={
+                  mode === 'rename' &&
+                  name.trim() === initialName.trim() &&
+                  pluginValues === undefined
+                }
               >
                 {mode === 'rename'
                   ? formatMessage({

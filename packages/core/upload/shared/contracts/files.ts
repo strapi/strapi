@@ -1,5 +1,7 @@
 import { errors } from '@strapi/utils';
 
+import type { Data } from '@strapi/types';
+
 type SortOrder = 'ASC' | 'DESC';
 
 type SortKey = 'createdAt' | 'name' | 'updatedAt';
@@ -119,7 +121,10 @@ export interface File {
 export type UploadFileInfo = Pick<
   File,
   'name' | 'alternativeText' | 'caption' | 'focalPoint' | 'folder'
->;
+> & {
+  /** `POST /upload/files` only: the copied file. Not saved; plugins read it from the request */
+  copyOf?: Data.ID | null;
+};
 
 export interface RawFile extends Blob {
   size: number;
