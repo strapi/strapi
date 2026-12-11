@@ -1604,7 +1604,9 @@ describe('collection-type handler: update', () => {
         args: { documentId: 'doc-1', data: { seo: { id: 3 } }, locale: 'fr' },
         extra: mockExtra,
       })
-    ).rejects.toThrow('data.seo.id: a component "id" refers to a row of a locale');
+    ).rejects.toThrow(
+      'data.seo.id: this write creates a new version (a new locale, or the single type'
+    );
 
     // Nested inside a dynamic-zone entry too.
     mockDocumentManager.findOne.mockResolvedValueOnce(null);

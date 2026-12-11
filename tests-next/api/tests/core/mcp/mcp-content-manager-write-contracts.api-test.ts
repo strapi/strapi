@@ -178,6 +178,8 @@ describe('MCP content-manager write contracts (api)', () => {
           uid: RELATED_COMPONENT,
           attributes: {
             targets: { type: 'relation', relation: 'oneToMany', target: NO_DP_UID },
+            // `get_*` returns an admin::user relation as the user object, with no documentId.
+            reviewers: { type: 'relation', relation: 'oneToMany', target: 'admin::user' },
           },
         });
 
@@ -535,7 +537,7 @@ describe('MCP content-manager write contracts (api)', () => {
           data: { title: 'Français', items: [], seo: { id: english.seo!.id } },
         }),
         `update_${DP_SLUG}`,
-        'data.seo.id: a component "id" refers to a row of a locale that already exists'
+        'data.seo.id: this write creates a new version (a new locale, or the single type'
       );
 
       await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
@@ -742,6 +744,45 @@ describe('MCP content-manager write contracts (api)', () => {
       expect(stored.blocks).toHaveLength(1);
       expect(stored.blocks[0].targets.map((row) => row.documentId)).toEqual([other.documentId]);
     });
+
+    test('an admin::user relation in a zone read with get_* is written back as is', async () => {
+      const admin = await queryDb<{ id: Data.ID } | null>(ctx.server, 'admin::user', 'findOne', {
+        where: { email: SUPER_ADMIN.email },
+      });
+      expect(admin).not.toBeNull();
+
+      expectToolOk(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: {
+            blocks: [{ __component: RELATED_COMPONENT, reviewers: [{ id: admin!.id }] }],
+          },
+        })
+      );
+
+      const read = await call(`get_${SINGLE_SLUG}`, { locale: 'en' });
+      expectToolOk(read);
+      const blocks = (read.result?.structuredContent?.data as { blocks: unknown[] }).blocks;
+      // The user object, unshaped: an `id` and profile keys, no documentId.
+      expect(blocks).toEqual([
+        expect.objectContaining({
+          __component: RELATED_COMPONENT,
+          reviewers: [expect.objectContaining({ id: admin!.id, email: SUPER_ADMIN.email })],
+        }),
+      ]);
+
+      // Written back unchanged: the schema keeps the `id`, and the server links that user.
+      expectToolOk(await call(`write_${SINGLE_SLUG}`, { locale: 'en', data: { blocks } }));
+
+      const stored = await documents<{
+        blocks: Array<{ reviewers: Array<{ id: Data.ID }> }>;
+      }>(ctx.server, SINGLE_UID, 'findFirst', {
+        locale: 'en',
+        populate: { blocks: { on: { [RELATED_COMPONENT]: { populate: ['reviewers'] } } } },
+      });
+      expect(stored.blocks).toHaveLength(1);
+      expect(stored.blocks[0].reviewers.map((row) => row.id)).toEqual([admin!.id]);
+    });
   });
 
   describe('single-type write that creates', () => {
@@ -831,10 +872,9 @@ describe('MCP content-manager write contracts (api)', () => {
       expect(singleWrite).toContain('The first write of this single type saves a draft');
       expect(singleWrite).toContain(': blocks.');
 
-      // Non-D&P: every required field, because that create is published.
+      // A non-localized collection type never creates on update, so it gets no note.
       const noDpUpdate = findTool(tools, `update_${NO_DP_SLUG}`).description;
-      expect(noDpUpdate).toContain('published immediately');
-      expect(noDpUpdate).toContain(': title.');
+      expect(noDpUpdate).not.toContain('although this schema marks them optional');
 
       // Localized without D&P: a new locale copies the shared `code`, so only `name` is named.
       const i18nUpdate = findTool(tools, `update_${I18N_SLUG}`).description;

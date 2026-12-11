@@ -408,6 +408,56 @@ describe('buildDataSchema | components and dynamic zones', () => {
     expect(strict.error!.issues[0].message).toContain('url');
   });
 
+  it('an admin::user relation in a dynamic-zone entry accepts the user object get_* returns', () => {
+    // `get_*` leaves admin::user relations unshaped: the user object, with an `id` and no
+    // `documentId`. The server links an entry given by `id`, so the schema keeps only the `id`.
+    const strapi = {
+      ...mockStrapi,
+      components: {
+        ...mockStrapi.components,
+        'shared.owned': {
+          attributes: {
+            reviewer: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
+            reviewers: { type: 'relation', relation: 'oneToMany', target: 'admin::user' },
+          },
+        },
+      },
+    } as unknown as typeof mockStrapi;
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.owned'] },
+      single: { type: 'component', component: 'shared.owned' },
+    } as TestAttrs;
+    const user = {
+      id: 3,
+      firstname: 'Ada',
+      lastname: 'Lovelace',
+      username: null,
+      email: 'ada@example.com',
+      isActive: true,
+    };
+
+    for (const operation of ['create', 'update'] as const) {
+      const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
+      const parsed = schema.safeParse({
+        sections: [{ __component: 'shared.owned', reviewer: user, reviewers: [user] }],
+      });
+      expect(parsed.success).toBe(true);
+      // The other keys are stripped, so the server receives `{ id }`.
+      const [entry] = (parsed.data as { sections: Array<Record<string, unknown>> }).sections;
+      expect(entry.reviewer).toEqual({ id: 3 });
+      expect(entry.reviewers).toEqual([{ id: 3 }]);
+
+      // An entry still needs a usable id.
+      expect(
+        schema.safeParse({
+          sections: [{ __component: 'shared.owned', reviewer: { email: 'ada@example.com' } }],
+        }).success
+      ).toBe(false);
+      // Outside a dynamic zone the relation keeps its documentId shapes, as on develop.
+      expect(schema.safeParse({ single: { reviewer: user } }).success).toBe(false);
+    }
+  });
+
   it('a to-many relation in a dynamic-zone entry also accepts the array get_* returns', () => {
     // `get_*` returns a to-many relation as `[{ documentId }]`, and the server stores that array
     // as `{ set }`. The entries used to be `z.any()`, so a zone must still round-trip.

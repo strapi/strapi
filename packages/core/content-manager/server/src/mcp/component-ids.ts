@@ -91,9 +91,9 @@ export const assertNoComponentIdsOnCreate = (
 
   if (path !== null) {
     throw new errors.ValidationError(
-      `${path.join('.')}: a component "id" refers to a row of a locale that already exists, ` +
-        'but this write creates the locale. Send the component without "id" to create it ' +
-        'from its fields, or leave the field out.'
+      `${path.join('.')}: this write creates a new version (a new locale, or the single ` +
+        'type\'s first write), so no component row has that "id". Send the component ' +
+        'without "id" to create it from its fields, or leave the field out.'
     );
   }
 };

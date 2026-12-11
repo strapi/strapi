@@ -165,7 +165,9 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const data = jsonSchema.properties?.data;
     expect(data?.required ?? []).not.toContain('title');
-    expect(data?.properties?.title?.description).toContain('omit it to keep the current value');
+    expect(data?.properties?.title?.description).toContain(
+      'when the entry already exists, omitting it keeps the current value'
+    );
   });
 
   it('Layer B: non-D&P single-type write accepts empty data (first-write validated late server-side)', () => {
@@ -188,7 +190,9 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const data = jsonSchema.properties?.data;
     expect(data?.required ?? []).not.toContain('title');
-    expect(data?.properties?.title?.description).toContain('omit it to keep the current value');
+    expect(data?.properties?.title?.description).toContain(
+      'when the entry already exists, omitting it keeps the current value'
+    );
   });
 
   it('D&P create: relaxed fields drop out of the JSON Schema required array + hint present', () => {
@@ -219,7 +223,10 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     // update is partial, so an omitted required field keeps its current value.
     const cases = [
       { make: makeDpModel, hint: 'before publishing' },
-      { make: makeModel, hint: 'omit it to keep the current value' },
+      {
+        make: makeModel,
+        hint: 'when the entry already exists, omitting it keeps the current value',
+      },
     ] as const;
     for (const { make, hint } of cases) {
       const attrs = {
@@ -292,7 +299,9 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const partialDescription = partialJson.properties?.body?.description ?? '';
     expect(partialDescription).toContain('structured rich text content');
-    expect(partialDescription).toContain('omit it to keep the current value');
+    expect(partialDescription).toContain(
+      'when the entry already exists, omitting it keeps the current value'
+    );
   });
 
   it('update: repeatable component and dynamic zone arrays carry the wholesale-replace hint', () => {
@@ -355,7 +364,9 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
     };
     const description = jsonSchema.properties?.links?.description ?? '';
     expect(description).toContain('permanently deleted');
-    expect(description).toContain('omit it to keep the current value');
+    expect(description).toContain(
+      'when the entry already exists, omitting it keeps the current value'
+    );
   });
 });
 
@@ -413,13 +424,13 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       getRequiredOnCreateFields(mockStrapi, makeModel(nestedAttrs), nestedAttrs).nested
     ).toEqual([]);
 
-    const [update] = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
-      makeDpModel(nestedAttrs),
-    ]).filter((tool) => tool.name.startsWith('update_'));
-    expect(update.description).toContain(
+    const [write] = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+      { ...makeDpModel(nestedAttrs), kind: 'singleType' },
+    ]).filter((tool) => tool.name.startsWith('write_'));
+    expect(write.description).toContain(
       ': inside a component you send, seo.links, seo.blocks, rows[].links'
     );
-    expect(update.description).toContain('"[uid]" a dynamic-zone entry of that component');
+    expect(write.description).toContain('"[uid]" a dynamic-zone entry of that component');
   });
 
   it('leaves excluded (shared) attributes out of the fields, but keeps the paths under them', () => {
@@ -447,15 +458,18 @@ describe('update_* / write_* descriptions for a write that creates', () => {
     });
   });
 
-  it('names the fields on update and write, whatever the D&P setting', () => {
+  it('names the fields on write, whatever the D&P setting, and not on a non-localized update', () => {
     const toolsFor = (model: ReturnType<typeof makeModel>, kind: 'collectionType' | 'singleType') =>
       deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [{ ...model, kind }]);
 
-    const dpUpdate = toolsFor(makeDpModel(attrs), 'collectionType').find((tool) =>
-      tool.name.startsWith('update_')
-    );
-    expect(dpUpdate?.description).toContain('saves a draft');
-    expect(dpUpdate?.description).toContain(': items, blocks.');
+    // A non-localized collection type never creates on update: the document already has its
+    // version. A note there would invite empty lists, which delete every stored item.
+    for (const make of [makeModel, makeDpModel]) {
+      const update = toolsFor(make(attrs), 'collectionType').find((tool) =>
+        tool.name.startsWith('update_')
+      );
+      expect(update?.description).toBe('Content-manager update for api::test.test.');
+    }
 
     const dpWrite = toolsFor(makeDpModel(attrs), 'singleType').find((tool) =>
       tool.name.startsWith('write_')
@@ -463,11 +477,11 @@ describe('update_* / write_* descriptions for a write that creates', () => {
     expect(dpWrite?.description).toContain('The first write of this single type saves a draft');
     expect(dpWrite?.description).toContain(': items, blocks.');
 
-    const update = toolsFor(makeModel(attrs), 'collectionType').find((tool) =>
-      tool.name.startsWith('update_')
+    const write = toolsFor(makeModel(attrs), 'singleType').find((tool) =>
+      tool.name.startsWith('write_')
     );
-    expect(update?.description).toContain('published immediately');
-    expect(update?.description).toContain(': title, seo, items, blocks.');
+    expect(write?.description).toContain('published immediately');
+    expect(write?.description).toContain(': title, seo, items, blocks.');
 
     // Create tools advertise required fields in the schema itself, so they get no note.
     const create = toolsFor(makeDpModel(attrs), 'collectionType').find((tool) =>
@@ -548,9 +562,17 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       expect(noDp).toContain(
         'a shared value you send is written to every locale; read the result back with get_*'
       );
-      expect(noDp).toContain('If a required field is still missing, the call fails and names it.');
+      expect(noDp).toContain(
+        'If the server still requires a missing field, the call fails with a validation error.'
+      );
 
       const dp = toolFor(makeDpModel(localizedAttrs), 'collectionType', 'update_');
+      // A D&P new locale is a draft, which skips required scalars, so the note must not promise
+      // that a missing field fails the call, or that the field is named.
+      expect(dp).toContain(
+        'If the server still requires a missing field, the call fails with a validation error.'
+      );
+      expect(dp).not.toContain('names it');
       expect(dp).toContain('A write that creates a new locale saves a draft');
       expect(dp).toContain('although this schema marks them optional: items.');
       expect(dp).not.toContain('shared,');

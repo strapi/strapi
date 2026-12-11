@@ -132,8 +132,8 @@ const requiredOnCreateSentence = (
  *
  * A new locale is not checked like a first write: the Document Service may first take the
  * shared (non-localized) fields from an existing locale (`copyNonLocalizedFields`), so the note
- * names only the localized ones (`requiredOnNewLocale`); a shared one still missing fails the
- * call by name. A first write has nothing to take them from (`requiredOnCreate`).
+ * names only the localized ones (`requiredOnNewLocale`); a shared one still missing can still fail
+ * the call. A first write has nothing to take them from (`requiredOnCreate`).
  *
  * `tools/list` is the only thing an agent sees, so the late check is stated here, with the
  * fields it applies to (`getRequiredOnCreateFields`).
@@ -159,13 +159,10 @@ const createViaUpdateNote = (params: {
         : '';
     }
 
-    return hasRequired(requiredOnCreate)
-      ? requiredOnCreateSentence(
-          draftAndPublish,
-          'a write that creates (a new locale, or the first write of a single type)',
-          requiredOnCreate
-        )
-      : '';
+    // Not localized: the document already exists and always has a version, so `update_*`
+    // never creates, and a note would only invite an agent to send empty lists that delete
+    // the stored items.
+    return '';
   }
 
   // A single type creates on its first write, and on a localized model for a new locale too.
@@ -210,9 +207,10 @@ const createViaUpdateNote = (params: {
 const LOCALIZED_NEW_LOCALE_NOTE =
   ' When this creates a locale that does not exist yet, shared (non-localized) fields may be' +
   ' taken from an existing locale of the same document, and a shared value you send is written' +
-  ' to every locale; read the result back with get_* to see what was stored. If a required' +
-  ' field is still missing, the call fails and names it. Component "id"s only apply to a' +
-  ' locale that already exists: send components without "id" when creating one.';
+  ' to every locale; read the result back with get_* to see what was stored. If the server' +
+  ' still requires a missing field, the call fails with a validation error. Component "id"s' +
+  ' only apply to a locale that already exists: send components without "id" when creating' +
+  ' one.';
 
 /**
  * Generates the `title` and `description` metadata for a derived MCP tool.

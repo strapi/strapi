@@ -43,7 +43,9 @@ describe('buildDataSchema | relations and media', () => {
       buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, { operation: 'update' })
     ) as { properties?: Record<string, { description?: string }> };
     // The scalar gets the update wording...
-    expect(nonDp.properties?.title?.description).toContain('omit it to keep the current value');
+    expect(nonDp.properties?.title?.description).toContain(
+      'when the entry already exists, omitting it keeps the current value'
+    );
     // ...while relation/media stay neutral about enforcement.
     for (const key of ['author', 'cover']) {
       const description = nonDp.properties?.[key]?.description ?? '';

@@ -88,14 +88,15 @@ const relaxesMin = (mode: InputSchemaMode): boolean => targetsDraft(mode) === tr
  *   when it is published.
  * - On a non-D&P model the gate is dropped only on a partial update. The entity validator
  *   applies `notNull()` there, so an omitted field keeps its current value and is not checked
- *   at all — promising save-time enforcement would be false. The one case where it is checked,
- *   an update that creates, is named in the `update_*` / `write_*` tool description
- *   (`describeTool`), not here.
+ *   at all — promising save-time enforcement would be false. That only holds when the entry
+ *   already exists, so the hint says so: an update that creates (a new locale, or a single
+ *   type's first write) has no current value, and its check is named in the `update_*` /
+ *   `write_*` tool description (`describeTool`).
  */
 const requiredHint = (mode: InputSchemaMode): string =>
   mode.draftAndPublish === true
     ? 'Marked required in the content-type schema — fill it in before publishing.'
-    : 'Marked required in the content-type schema — omit it to keep the current value.';
+    : 'Marked required in the content-type schema — when the entry already exists, omitting it keeps the current value.';
 
 /**
  * Appends the required hint to a schema's description without clobbering an existing one.
@@ -598,9 +599,10 @@ export function buildComponentInputSchema(
  * uid that does not resolve accepts any object carrying its `__component`, the pre-existing
  * behaviour for unknown components.
  *
- * Entries are built with `inDynamicZone`, so a to-many relation inside them also accepts a plain
- * array of entries. That is the shape `get_*` returns, and the entries used to be `z.any()`, so
- * a zone read with `get_*` could always be written back as is.
+ * Entries are built with `inDynamicZone`, so relations inside them also accept the shapes
+ * `get_*` returns and the server accepts: a to-many relation as a plain array of entries, and a
+ * relation to `admin::user` as the user object, linked by its `id`. The entries used to be
+ * `z.any()`, so a zone read with `get_*` must still be writable back as is.
  */
 const buildDynamicZoneItemSchema = (
   strapi: Core.Strapi,
@@ -809,10 +811,25 @@ export const attributeToInputSchema = (
         })
         .strict();
 
+      // `get_*` returns an `admin::user` relation unshaped (`shape-relations.ts`): the user
+      // object, with an `id` and no `documentId`. Inside a dynamic-zone entry, which used to be
+      // `z.any()`, that object must still be writable back, so it is accepted there with its
+      // other keys stripped. The Document Service keeps an entry given by `id` as is and links
+      // that row (`transform/relations/transform/data-ids.ts`).
+      const adminUserById =
+        mode.inDynamicZone === true && (relAttr as { target?: string }).target === 'admin::user'
+          ? z
+              .object({ id: z.number().int().positive() })
+              .describe('An admin user given by "id", as get_* returns it; other keys are ignored.')
+          : undefined;
+
       let s: z.ZodTypeAny;
 
       if (isToMany === true) {
-        const relEntry = z.union([relDocumentId, relLongHand]);
+        const relEntry =
+          adminUserById === undefined
+            ? z.union([relDocumentId, relLongHand])
+            : z.union([relDocumentId, relLongHand, adminUserById]);
 
         const relConnectPosition = z
           .object({
@@ -886,6 +903,7 @@ export const attributeToInputSchema = (
         s = z.union([
           relDocumentId,
           relLongHand,
+          ...(adminUserById === undefined ? [] : [adminUserById]),
           z.null().describe('Set to null to clear the relation.'),
         ]);
       }
