@@ -8,7 +8,7 @@ tags:
 
 ## Overview
 
-The Enterprise plugins live in a private repository. They use Strapi APIs, so a change in this repository can break them. The `e2e_enterprise_plugins` job in [`tests.yml`](https://github.com/strapi/strapi/blob/develop/.github/workflows/tests.yml) runs the [`enterprise-plugins`](https://github.com/strapi/strapi/blob/develop/tests/e2e/tests/enterprise-plugins) e2e domain twice: with the oldest version of each plugin that we support, and with the latest published version.
+The Enterprise plugins live in a private repository. They use Strapi APIs, so a change in this repository can break them. The `e2e_enterprise_plugins` job in [`tests.yml`](https://github.com/strapi/strapi/blob/develop/.github/workflows/tests.yml) runs the [`enterprise-plugins`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins) domain of the ui suite (`tests-next/ui`, see its [README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md)) twice: with the oldest version of each plugin that we support, and with the latest published version.
 
 ## When the job runs
 
@@ -30,25 +30,30 @@ The code of the Enterprise plugins is not public. Keep these rules when you chan
 
 You need a Strapi license that includes the features of the Enterprise plugins, such as `cms-byok-ai` for BYOK.
 
-1. Put the license in `tests/e2e/.env` as `STRAPI_LICENSE` (see [Setup](./00-setup.md#running-enterprise-ee-tests-locally)).
-2. Install the plugins once, in any directory. Use `latest`, or `oldest` for the oldest versions that we support:
+Strapi checks the license online in this job, unlike the other EE jobs of the ui suite, which set `STRAPI_DISABLE_LICENSE_PING=true`. Offline, a gold license gets the gold default features, and they lack `cms-byok-ai`. Don't set the variable when you run these tests locally.
+
+1. Install the plugins once, in any directory outside the repository. Use `latest`, or `oldest` for the oldest versions that we support:
 
    ```shell
    export STRAPI_LICENSE="<your license>"
    tests/scripts/install-enterprise-plugins.sh latest "$HOME/.strapi-e2e/enterprise-plugins"
    ```
 
-3. Run the domain. It runs only when you name it with `--domains`:
+2. Run the domain in the Enterprise Edition, from the repo root:
 
    ```shell
    export STRAPI_ENTERPRISE_PLUGINS_PATH="$HOME/.strapi-e2e/enterprise-plugins"
-   yarn test:e2e:ee --setup --domains enterprise-plugins
+   STRAPI_TEST_EDITION=ee yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/enterprise-plugins
    ```
 
-[`tests/app-template/config/plugins.js`](https://github.com/strapi/strapi/blob/develop/tests/app-template/config/plugins.js) loads them from `STRAPI_ENTERPRISE_PLUGINS_PATH`.
+When `STRAPI_ENTERPRISE_PLUGINS_PATH` is set, the global setup of the ui suite ([`setup/extra-plugins.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/setup/extra-plugins.ts)) enables in its app every Strapi plugin installed there, with its config from [`plugins-config.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins/plugins-config.ts), before the admin panel is built, so the bundle has their admin code. Installing another version in the same directory rebuilds the admin panel on the next run. Without it, the tests of the domain are skipped, and the app goes back to its own plugins on the next run. CE runs leave the domain out: its tests are tagged `@ee`.
+
+The CI job also sets `TESTS_REQUIRE_ENTERPRISE_PLUGINS=true`: the run then fails when `STRAPI_ENTERPRISE_PLUGINS_PATH` is unset, or when no test of the domain ran (all skipped, for example because the license lacks a feature).
+
+The BYOK tests start a mock provider on port 8900, so run them with one worker per machine, or `--workers=1` with `--repeat-each`.
 
 ## Add an Enterprise plugin
 
 1. Add its package to [`tests/scripts/install-enterprise-plugins.sh`](https://github.com/strapi/strapi/blob/develop/tests/scripts/install-enterprise-plugins.sh), with the oldest version that we support.
-2. Add its configuration to `tests/app-template/config/plugins.js`.
-3. Add its tests to the `enterprise-plugins` domain.
+2. Add its configuration to `tests-next/ui/tests/enterprise-plugins/plugins-config.ts`, under its Strapi plugin name.
+3. Add its tests to the `enterprise-plugins` domain of the ui suite, tagged `@ee`, with the skip of [`byok.ui-test.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins/byok.ui-test.ts) and the license features they need in `requires`.

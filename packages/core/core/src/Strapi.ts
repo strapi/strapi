@@ -35,6 +35,7 @@ import { createDocumentService } from './services/document-service';
 import { createLocalizationService } from './services/localization';
 import { createContentSourceMapsService } from './services/content-source-maps';
 import { warnAboutRoutesAddedAfterRouting } from './services/server/late-routes';
+import { markDatabaseModelsBuilt } from './registries/database-models';
 
 import { coreStoreModel } from './services/core-store';
 import { createConfigProvider } from './services/config';
@@ -52,7 +53,7 @@ const tsUtils = (): typeof import('@strapi/typescript-utils') => {
 };
 
 class Strapi extends Container implements Core.Strapi {
-  app?: Core.AppModule;
+  app: any;
 
   isLoaded: boolean = false;
 
@@ -484,6 +485,9 @@ class Strapi extends Container implements Core.Strapi {
       ...utils.transformContentTypesToModels(schemas, this.db.metadata.identifiers),
       ...this.get('models').get(),
     ];
+
+    // Models and content types registered or extended from now on do not reach the database
+    markDatabaseModelsBuilt(this);
 
     await this.db.init({ models });
 

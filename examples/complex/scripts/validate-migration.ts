@@ -10,9 +10,11 @@ monorepoRequire('tsx/cjs/api').register();
 
 const { createStrapi, compileStrapi } = require('@strapi/strapi');
 const { resolveContext } = monorepoRequire(
-  path.join(repoRoot, 'tests/migration/fixture/resolve-context')
+  path.join(repoRoot, 'tests-next/migration/fixture/resolve-context')
 );
-const { runChecks } = monorepoRequire(path.join(repoRoot, 'tests/migration/fixture/run-checks'));
+const { runChecks } = monorepoRequire(
+  path.join(repoRoot, 'tests-next/migration/fixture/run-checks')
+);
 
 async function run(): Promise<void> {
   const argv = process.argv.slice(2);

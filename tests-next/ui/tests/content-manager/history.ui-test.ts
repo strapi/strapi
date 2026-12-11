@@ -1,13 +1,23 @@
 import { BASE_SEED, CREDENTIALS, expect, test } from '../../fixtures';
-import { EditViewPage, HistoryPage, HomePage, ListViewPage, RelationField } from '../../pages';
+import {
+  ContentTypeBuilderPage,
+  EditViewPage,
+  HistoryPage,
+  HomePage,
+  ListViewPage,
+  RelationField,
+} from '../../pages';
 import { Navigation, Notifications } from '../../components';
+import { addFieldsToContentType } from '../content-type-builder/fields';
 
 import {
   ARTICLE_UID,
+  AUTHOR_UID,
   ContentManagerApi,
   HOMEPAGE_UID,
   openArticle,
   openHomepage,
+  renameTitleField,
 } from './history-steps';
 
 const ARTICLE_EDIT_URL =
@@ -16,17 +26,13 @@ const AUTHOR_EDIT_URL =
   /\/admin\/content-manager\/collection-types\/api::author.author\/(?!create)[^/?]+(\?.*)?$/;
 const ARTICLE_HISTORY_URL =
   /\/admin\/content-manager\/collection-types\/api::article.article\/[^/]+\/history(\?.*)?$/;
+const HOMEPAGE_EDIT_URL = /\/admin\/content-manager\/single-types\/api::homepage.homepage(\?.*)?$/;
 const HOMEPAGE_HISTORY_URL =
   /\/admin\/content-manager\/single-types\/api::homepage.homepage\/history(\?.*)?$/;
 
 // The selected version is in the URL once the page has loaded.
 const VERSION_ID = /[?&]id=\d+/;
 
-/*
- * Left in tests/e2e/tests/content-manager/history.spec.ts: the tests that save in the
- * Content-Type Builder (renaming a field, adding a relation to the single type), which restart
- * the server. The Content-Type Builder migration will move them.
- */
 test.describe('History', { tag: '@ee' }, () => {
   test.use({
     requires: { ee: ['cms-content-history'] },
@@ -234,6 +240,49 @@ test.describe('History', { tag: '@ee' }, () => {
       await expect(history.text('Will Kitman')).not.toBeVisible();
       await expect(history.missingRelationAlert).toBeVisible();
     });
+
+    // The tests below save in the Content-Type Builder: the app is restored before the next test.
+    test.describe(() => {
+      test.use({ changesSchema: true });
+
+      test('A user should be able to rename (delete + create) a field in the content-type builder and see the changes as "unknown fields" in concerned history versions', async ({
+        page,
+        storageStates,
+      }) => {
+        const entry = new EditViewPage(page);
+        const history = new HistoryPage(page);
+        // Create an initial entry to also create an initial version
+        const id = await new ContentManagerApi(page, storageStates.admin).createEntry(
+          ARTICLE_UID,
+          'en',
+          { title: 'Being from Kansas' }
+        );
+
+        await page.goto('/admin');
+        await renameTitleField(page, 'Article');
+
+        // Update the existing entry to create another version
+        await page.goto(
+          `/admin/content-manager/collection-types/${ARTICLE_UID}/${id}?plugins[i18n][locale]=en`
+        );
+        const renamedInput = entry.textField('titleRename');
+        await renamedInput.fill('Being from Kansas City');
+        await entry.save();
+        await expect(new Notifications(page).get('Saved document')).toBeVisible();
+
+        await history.open();
+        await expect(page).toHaveURL(ARTICLE_HISTORY_URL);
+        await expect(history.versions).toHaveCount(2);
+        await history.version(1).click();
+
+        // Assert the unknown field is present
+        await expect(history.text('Unknown fields')).toBeVisible();
+        await expect(entry.textField('title')).toBeVisible();
+        await expect(entry.textField('title')).toHaveValue('Being from Kansas');
+        // Assert the new field is present
+        await expect(history.text('titleRename')).toBeVisible();
+      });
+    });
   });
 
   test.describe('Single Type', () => {
@@ -343,6 +392,97 @@ test.describe('History', { tag: '@ee' }, () => {
       // Assert the current version is the most recent published version
       await expect(titleInput).toHaveValue('Welcome to AFC Richmond!');
       await expect(history.versionText(0, 'Modified')).toBeVisible();
+    });
+
+    // The tests below save in the Content-Type Builder: the app is restored before the next test.
+    test.describe(() => {
+      test.use({ changesSchema: true });
+
+      test('A user should see the relations and whether some are missing', async ({
+        page,
+        storageStates,
+      }) => {
+        const entry = new EditViewPage(page);
+        const history = new HistoryPage(page);
+        const navigation = new Navigation(page);
+
+        // Create relation in Content-Type Builder
+        await new HomePage(page).goto(CREDENTIALS.admin.firstname);
+        // A single type offers two kinds of relation: `has one` and `has many` (manyWay).
+        await addFieldsToContentType(page, 'Homepage', [
+          { type: 'relation', relation: { type: 'manyWay', target: { select: 'Author' } } },
+        ]);
+        await expect(new ContentTypeBuilderPage(page).field('authors')).toBeVisible();
+
+        // Create new author (Author isn't localized: the locale is ignored)
+        await new ContentManagerApi(page, storageStates.admin).createEntry(AUTHOR_UID, 'en', {
+          name: 'Will Kitman',
+        });
+
+        // Add author to homepage
+        await navigation.openContentManager('Homepage');
+        await expect(page).toHaveURL(HOMEPAGE_EDIT_URL);
+        await entry.waitFor('Homepage');
+        const authors = new RelationField(page, 'authors');
+        await authors.connect('Will Kitman');
+        await expect(authors.relation('Will Kitman')).toBeVisible();
+        await authors.connect('Coach Beard');
+        // Both relations are in the form before the save
+        await expect(authors.relation('Coach Beard')).toBeVisible();
+        await entry.saveAndWait();
+
+        // Delete one of the authors, leaving only Coach Beard
+        await entry.goToRelation('Will Kitman');
+        await expect(page).toHaveURL(AUTHOR_EDIT_URL);
+        await entry.deleteEntry();
+
+        // Go to the history page
+        await navigation.contentManagerLink('Homepage').click();
+        await expect(page).toHaveURL(HOMEPAGE_EDIT_URL);
+        await history.open();
+        await expect(page).toHaveURL(HOMEPAGE_HISTORY_URL);
+
+        // Assert that the unknown relation alert is displayed
+        await expect(history.relationLink('Coach Beard')).toBeVisible();
+        await expect(history.text('Will Kitman')).not.toBeVisible();
+        await expect(history.missingRelationAlert).toBeVisible();
+      });
+
+      test('A user should be able to rename (delete + create) a field in the content-type builder and see the changes as "unknown fields" in concerned history versions', async ({
+        page,
+        storageStates,
+      }) => {
+        const entry = new EditViewPage(page);
+        const history = new HistoryPage(page);
+        // Create an initial entry to also create an initial version
+        await new ContentManagerApi(page, storageStates.admin).saveSingleType(HOMEPAGE_UID, 'en', {
+          title: 'Welcome to AFC Richmond',
+        });
+
+        await page.goto('/admin');
+        await renameTitleField(page, 'Homepage');
+
+        // Update the existing entry to create another version
+        await page.goto(
+          `/admin/content-manager/single-types/${HOMEPAGE_UID}?plugins[i18n][locale]=en`
+        );
+        const renamedInput = entry.textField('titleRename');
+        await renamedInput.fill('Welcome to AFC Richmond!');
+        await entry.save();
+        await expect(new Notifications(page).get('Saved document')).toBeVisible();
+
+        await history.open();
+        await expect(page).toHaveURL(HOMEPAGE_HISTORY_URL);
+        await expect(history.versions).toHaveCount(2);
+        await history.version(1).click();
+
+        // Assert the unknown field is present
+        await expect(history.text('Unknown fields')).toBeVisible();
+        await expect(entry.textField('title')).toBeVisible();
+        await expect(entry.textField('title')).toHaveValue('Welcome to AFC Richmond');
+        // Assert the new field is present
+        await expect(history.text('titleRename')).toBeVisible();
+      });
     });
   });
 });

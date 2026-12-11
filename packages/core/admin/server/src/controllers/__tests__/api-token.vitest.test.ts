@@ -2,9 +2,7 @@ import { describe, test, expect, vi } from 'vitest';
 import { errors } from '@strapi/utils';
 import { omit } from 'lodash';
 
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import constants from '../../services/constants';
 import apiTokenController from '../api-token';
 
@@ -309,6 +307,7 @@ describe('API Token Controller', () => {
     };
 
     test('Deletes an API token successfully', async () => {
+      const getById = vi.fn().mockResolvedValue(token);
       const revoke = vi.fn().mockResolvedValue(token);
       const deleted = vi.fn();
       const ctx = createContext({ params: { id: token.id } }, { deleted });
@@ -317,6 +316,7 @@ describe('API Token Controller', () => {
         admin: {
           services: {
             'api-token-content-api': {
+              getById,
               revoke,
             },
           },
@@ -325,19 +325,22 @@ describe('API Token Controller', () => {
 
       await apiTokenController.revoke(ctx as any);
 
+      expect(getById).toHaveBeenCalledWith(token.id);
       expect(revoke).toHaveBeenCalledWith(token.id);
       expect(deleted).toHaveBeenCalledWith({ data: token });
     });
 
-    test('Does not return an error if the resource does not exists', async () => {
-      const revoke = vi.fn().mockResolvedValue(null);
-      const deleted = vi.fn();
-      const ctx = createContext({ params: { id: token.id } }, { deleted });
+    test('Returns 404 and does not revoke when the token does not exist', async () => {
+      const getById = vi.fn().mockResolvedValue(null);
+      const revoke = vi.fn();
+      const notFound = vi.fn();
+      const ctx = createContext({ params: { id: token.id } }, { notFound });
 
       global.strapi = {
         admin: {
           services: {
             'api-token-content-api': {
+              getById,
               revoke,
             },
           },
@@ -346,8 +349,34 @@ describe('API Token Controller', () => {
 
       await apiTokenController.revoke(ctx as any);
 
-      expect(revoke).toHaveBeenCalledWith(token.id);
-      expect(deleted).toHaveBeenCalledWith({ data: null });
+      expect(getById).toHaveBeenCalledWith(token.id);
+      expect(revoke).not.toHaveBeenCalled();
+      expect(notFound).toHaveBeenCalledWith('API Token not found');
+    });
+
+    test('Returns 404 and does not revoke an admin token', async () => {
+      // The content-api getById is kind-scoped, so an admin token id resolves to null.
+      const getById = vi.fn().mockResolvedValue(null);
+      const revoke = vi.fn();
+      const notFound = vi.fn();
+      const ctx = createContext({ params: { id: 42 } }, { notFound });
+
+      global.strapi = {
+        admin: {
+          services: {
+            'api-token-content-api': {
+              getById,
+              revoke,
+            },
+          },
+        },
+      } as any;
+
+      await apiTokenController.revoke(ctx as any);
+
+      expect(getById).toHaveBeenCalledWith(42);
+      expect(revoke).not.toHaveBeenCalled();
+      expect(notFound).toHaveBeenCalledWith('API Token not found');
     });
   });
 

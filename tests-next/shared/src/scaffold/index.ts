@@ -25,8 +25,12 @@ export interface ContentTypeDefinition {
   collectionName?: string;
   /** Default: false. */
   draftAndPublish?: boolean;
+  /** The other schema options, for example `{ noStageAttribute: true }`. */
+  options?: { draftAndPublish?: never } & Record<string, unknown>;
   /** For example `{ i18n: { localized: true } }`. */
   pluginOptions?: Record<string, unknown>;
+  /** For example `{ attributes: { title: { hidden: true } } }` hides a field in the Content Manager. */
+  config?: Record<string, unknown>;
   attributes: Attributes;
 }
 
@@ -68,7 +72,9 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
     kind = 'collectionType',
     collectionName = pluralName.replace(/-/g, '_'),
     draftAndPublish = false,
+    options,
     pluginOptions = {},
+    config,
     attributes,
   } = definition;
 
@@ -91,8 +97,9 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
     kind,
     collectionName,
     info: { singularName, pluralName, displayName, ...(description ? { description } : {}) },
-    options: { draftAndPublish },
+    options: { ...options, draftAndPublish },
     pluginOptions,
+    ...(config ? { config } : {}),
     attributes,
   });
 

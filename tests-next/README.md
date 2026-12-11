@@ -3,12 +3,13 @@
 The new test suites of the Test Infrastructure Overhaul. They replace `/tests` domain by domain,
 and the folder is renamed `/tests` at the cutover.
 
-| Workspace | Package                | Runner                                                                  |
-| --------- | ---------------------- | ----------------------------------------------------------------------- |
-| `shared/` | `@strapi/tests-shared` | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin |
-| `ui/`     | `@strapi/tests-e2e`    | Playwright, `*.ui-test.ts`                                              |
-| `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts` ([helpers](api/README.md))                      |
-| `cli/`    | `@strapi/tests-cli`    | Vitest, `*.cli-test.ts`                                                 |
+| Workspace    | Package                   | Runner                                                                                        |
+| ------------ | ------------------------- | --------------------------------------------------------------------------------------------- |
+| `shared/`    | `@strapi/tests-shared`    | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin                       |
+| `ui/`        | `@strapi/tests-e2e`       | Playwright, `*.ui-test.ts`                                                                    |
+| `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                            |
+| `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts`                                                                       |
+| `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `yarn test:migrations` ([README](migration/README.md)) |
 
 ## Run
 
@@ -48,8 +49,10 @@ on Chromium locally and on Chromium and WebKit in CI. See the [ui README](ui/REA
   file (`resetScope: 'file'`, default) or each test (`test.use({ resetScope: 'test' })`). The
   reset runs before the file's `beforeAll`, and never before its `afterAll`, which sees what the
   tests wrote. Each `--repeat-each` run of a file starts on the snapshot too: Playwright gives
-  each repeat its own worker, which boots its own server (about 5 s per extra repeat). The restore needs the snapshot's schema: specs that change the schema
-  (Content-Type Builder) aren't supported yet, and will come with the first such spec.
+  each repeat its own worker, which boots its own server (about 5 s per extra repeat). The restore
+  needs the snapshot's schema: tests that change it in the Content-Type Builder say so with
+  `test.use({ changesSchema: true })`, and the next reset also restores the app's files and
+  restarts its server (see [Tests that change the schema](./ui/README.md#tests-that-change-the-schema)).
   - **File scope** shares what a file's `beforeAll` wrote, not data between its tests: a test
     must pass alone (`--grep`, shard), and a failed test restarts the worker on a fresh snapshot.
     Write shared data in `beforeAll`, or use `test.describe.configure({ mode: 'serial' })` for
@@ -114,9 +117,11 @@ const server = await startServer(app, { port, database });
 await seed(server, { entries: [{ uid: 'api::article.article', data: { title: 'Live' } }] });
 ```
 
-A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, entries and
-API tokens (content API and admin). The test plugin runs it in that order, so `seedApp` and
-`seed` behave the same. Media and entries can have a `ref`, a name unique in the plan, and
+A seed plan (`SeedPlan`) is JSON: locales, admin roles and users, end users, media, review
+workflows (EE), entries and API tokens (content API and admin). The test plugin runs it in that
+order, so `seedApp` and `seed` behave the same. A review workflow the instance has, by name (the
+`Default` one an EE app creates), gets the plan's content types; another name creates one with
+its stages. Media and entries can have a `ref`, a name unique in the plan, and
 entry data points to them with `{ $ref: '<name>' }` (the file id, or the entry's documentId):
 
 ```ts
@@ -153,5 +158,6 @@ Set future flags with `scaffoldConfig(app, 'features', { future: { someFlag: tru
 
 `STRAPI_TEST_EDITION` is for these suites only: until the cutover, `/tests` still reads
 `STRAPI_E2E_EDITION` and `STRAPI_DISABLE_EE`, and its CI actions `RUN_EE`. CI runs the suites in
-CE only for now; EE runs in CI, with a license, come later. Run EE locally with
-`STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`.
+CE, and in EE where the license secret is available. Run EE locally with
+`STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`. The ui suite's EE jobs check the license offline (see
+[License](./ui/README.md#license) in the ui README).
