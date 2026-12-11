@@ -8,6 +8,7 @@ review_notes:
   - 2026-12-10, separate factors (non-destructive setting, user handle, authenticator details, registration beside any factor, last-factor removal) checked against the code. The e2e paths still name the old runner.
   - 2026-12-10, registration, removal and the settings exemption rewritten for the step-up token, and the passkey step-up ceremony added. Checked against the server code.
   - 2026-12-10, the admin panel's registration and removal dialogs updated for the step-up client. Checked against the code.
+  - 2026-12-11, Testing moved to the tests-next/ui spec and its relying party (localhost through `admin.absoluteUrl`). Checked against the spec and the code.
 ---
 
 A passkey is a WebAuthn credential registered as a second factor. The private key never leaves the
@@ -320,23 +321,14 @@ administrator clears them. Turning the organisation setting off keeps them.
 ## Testing
 
 Chromium's CDP virtual authenticator is what makes an e2e passkey journey possible, so
-`tests/e2e/tests/admin/mfa-passkeys.spec.ts` is **Chromium-only by design**; the firefox and webkit
-projects are explicit skips with a reason, not failures.
+`tests-next/ui/tests/admin/mfa-passkeys.ui-test.ts` is **Chromium-only by design**; on the webkit
+project its tests are explicit skips with a reason, not failures.
 
-The e2e app template configures a relying party that matches the test server, in
-`tests/app-template/config/admin.js`:
-
-```js
-mfa: {
-  webauthn: {
-    rpId: 'localhost',
-    origins: [`http://localhost:${env.int('PORT', 1337)}`],
-  },
-},
-```
-
-Without it the derived `rpId` would be an IP literal and every passkey surface would correctly
-hide itself, so the journeys would fail for a configuration reason rather than a code one.
+The ui app needs no relying-party config. Its servers listen on `127.0.0.1` in `develop`, and in
+`development` `admin.absoluteUrl` rewrites a loopback host to `localhost`, so the derived `rpId` is
+`localhost` and the expected origin `http://localhost:<port>`. The spec opens the panel there (its
+`baseURL`) and logs in from the form, since the role storage states belong to the `127.0.0.1`
+origin. Opened on `127.0.0.1`, every ceremony would fail the origin check.
 
 Note that the design system renders tables as a **grid**, so Playwright locators for passkey rows
 use `role="gridcell"`, not `cell`.
@@ -346,7 +338,7 @@ use `role="gridcell"`, not `cell`.
 | Unit (server) | `packages/core/admin/server/src/services/__tests__/mfa-passkeys-rp.vitest.test.ts` (relying-party resolution) and the passkey blocks of `__tests__/mfa.vitest.test.ts` |
 | Unit (admin)  | `pages/Profile/tests/Passkeys.test.tsx`, `utils/tests/webauthn.test.ts`, `pages/Settings/pages/Security/components/tests/PasskeysCard.test.tsx`                        |
 | API           | `tests-next/api/tests/core/admin/admin-mfa-passkeys.api-test.ts`, `admin-mfa-passkey-crypto.api-test.ts`                                                               |
-| E2E           | `tests/e2e/tests/admin/mfa-passkeys.spec.ts`                                                                                                                           |
+| E2E           | `tests-next/ui/tests/admin/mfa-passkeys.ui-test.ts`                                                                                                                    |
 
 ## Key files
 

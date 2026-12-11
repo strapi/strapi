@@ -357,4 +357,4 @@ applied, reading the settings and the SSO-locked roles once per page.
 - Actions: `packages/core/admin/server/src/config/admin-actions.ts`
 - Contracts: `packages/core/admin/shared/contracts/security-settings.ts`
 - Tests: `tests-next/api/tests/core/admin/admin-mfa-enforcement.api-test.ts`,
-  `tests/e2e/tests/admin/mfa-enforcement.spec.ts`
+  `tests-next/ui/tests/admin/mfa-enforcement.ui-test.ts`

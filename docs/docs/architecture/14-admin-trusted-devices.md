@@ -162,4 +162,4 @@ security of the flow depends on the sweep having run.
   `pages/Settings/pages/Security/components/TrustedDevicesCard.tsx`,
   `pages/Settings/pages/Users/components/TwoFactorPanel.tsx`
 - Tests: `tests-next/api/tests/core/admin/admin-mfa-trusted-devices.api-test.ts`,
-  `tests/e2e/tests/admin/mfa-trusted-devices.spec.ts`
+  `tests-next/ui/tests/admin/mfa-trusted-devices.ui-test.ts`

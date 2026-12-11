@@ -12,6 +12,7 @@ review_notes:
   - 2026-12-10, step-up re-authentication section added and the enrolment, disabling, removal, recovery-code, status and data model sections updated for the step-up token that replaced the inline password and code. Checked against the code.
   - 2026-12-10, the admin panel's step-up client (`useStepUp`, `StepUpFields`, `StepUpDialog`) described under step-up re-authentication. Checked against the code.
   - 2026-12-11, the admin API token refusal (`admin::isSessionAuthenticated`), the locked owner's tokens and the eviction after enrolment added. Checked against the code.
+  - 2026-12-11, Tests moved to the tests-next/ui specs on the `admin-mfa` app variant and the shared TOTP generator. Checked against the specs.
 ---
 
 Two-factor authentication (2FA) for the admin panel, built on TOTP (RFC 6238). This page covers the
@@ -780,15 +781,18 @@ Admin panel:
 | Unit (server)  | `packages/core/admin/server/src/services/__tests__/mfa.vitest.test.ts`, `mfa-step-up.vitest.test.ts`, `controllers/__tests__/mfa.vitest.test.ts`                                                                                               |
 | Unit (admin)   | `packages/core/admin/admin/src/**/tests/` beside each component                                                                                                                                                                                |
 | API            | `tests-next/api/tests/core/admin/admin-mfa-*.api-test.ts`: TOTP, step-up (`admin-mfa-reauth`), enforcement, trusted devices, passkeys (incl. real cryptography), throttling, concurrency, models, credential changes, flag off and flag switch |
-| E2E            | `tests/e2e/tests/admin/mfa{,-enforcement,-trusted-devices,-passkeys}.spec.ts` (legacy runner, not run in CI since the e2e suites moved to `tests-next/ui`)                                                                                     |
-| Shared helpers | `tests/utils/totp.ts` (independent TOTP generation, e2e), `tests/utils/mfa.ts` (e2e journeys), `tests-next/api/tests/core/admin/utils/{mfa,totp,software-authenticator}.ts` (API)                                                              |
+| E2E            | `tests-next/ui/tests/admin/mfa-{totp,enforcement,trusted-devices,passkeys}.ui-test.ts`, on the `admin-mfa` app variant                                                                                                                         |
+| Shared helpers | `tests-next/shared/src/totp.ts` (independent TOTP generation, both suites), `tests-next/ui/fixtures/mfa.ts` and the page objects of `tests-next/ui/pages` (ui), `tests-next/api/tests/core/admin/utils/{mfa,software-authenticator}.ts` (API)  |
 
-The e2e app is generated from `tests/app-template/`, whose config sets a WebAuthn relying party and
-leaves the future flag off unless `UNSTABLE_ADMIN_MFA` is set. The flag is baked into the admin
-bundle at build time, and the e2e runner builds the bundle once per run, so the opt-in is per run:
-`tests/scripts/run-tests.js` sets `UNSTABLE_ADMIN_MFA=true` unless the environment already sets it.
-The two-factor specs skip themselves when it is not `true`. Running the e2e suites without the
-relying-party config leaves passkeys hidden; see [Passkeys](./15-admin-passkeys.md).
+The ui specs run on the `admin-mfa` app variant of `tests-next/ui` (`setup/app-variants.ts`), whose
+config turns the future flag on. The flag is baked into the admin bundle at build time, so the
+variant has an admin build of its own, which the first worker that needs it builds. The specs drive
+through the panel what they are about and set up the rest over the admin API (`enrolTotp`,
+`expireMfaGrace`). A TOTP step is spent once per account, and the server also accepts the previous
+step, so an enrolment verified with the code of the previous step (`totpFor(secret, { stepsAgo: 1 })`)
+leaves the current step free: no spec waits for the next step, and recovery codes stand in where a
+spec needs more codes than that. The passkey spec opens the panel on `localhost`; see
+[Passkeys](./15-admin-passkeys.md).
 
 The API suites (`tests-next/api`) run one app per file, generated without that template, so the
 flag is off there. Every `admin-mfa-*` API suite turns it on in its app's config before boot
