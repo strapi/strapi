@@ -1,6 +1,10 @@
 import type { Data, UID } from '@strapi/types';
 
-type ReferenceStatus = 'published' | 'modified' | 'draft';
+import type {
+  FileReference,
+  GetFileReferences,
+  ReferenceStatus,
+} from '../../../../shared/contracts/files';
 
 /**
  * One entry row (a draft or published version of a document in one locale) that references
@@ -20,15 +24,6 @@ type ReferencingVersion = {
   requiredField: boolean;
   /** The attributes holding the asset, from the row: `cover`, `seo.image`, `sections`… */
   fields: { path: string; requiredField: boolean }[];
-};
-
-type ReferencingDocument = {
-  documentId: Data.DocumentID;
-  contentType: { uid: UID.ContentType; displayName: string };
-  title: string | null;
-  status: ReferenceStatus;
-  requiredField: boolean;
-  versions: { locale: string | null; status: ReferenceStatus }[];
 };
 
 type BuildReferencesPageOptions = {
@@ -90,7 +85,7 @@ const toDocument = (
   // The Content Manager shows the draft, so its title wins over the published one
   const titleRow = titleLocale.rows.find((row) => !row.isPublished) ?? titleLocale.rows[0];
 
-  const document: ReferencingDocument = {
+  const document: FileReference = {
     documentId,
     contentType: { uid: contentTypeUid, displayName: getDisplayName(contentTypeUid) },
     title: titleRow.title,
@@ -116,7 +111,7 @@ const toDocument = (
 const buildReferencesPage = (
   versions: ReferencingVersion[],
   options: BuildReferencesPageOptions
-) => {
+): Omit<GetFileReferences.Response, 'error'> => {
   const { canRead, status, search, page, pageSize } = options;
 
   const documents = [
@@ -171,10 +166,5 @@ const buildReferencesPage = (
   };
 };
 
-export type {
-  ReferenceStatus,
-  ReferencingVersion,
-  ReferencingDocument,
-  BuildReferencesPageOptions,
-};
+export type { ReferencingVersion, BuildReferencesPageOptions };
 export { buildReferencesPage };
