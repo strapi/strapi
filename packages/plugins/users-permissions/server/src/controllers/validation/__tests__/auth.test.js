@@ -2,6 +2,7 @@
 
 const errors = require('@strapi/utils');
 const auth = require('../../auth');
+const { validateForgotPasswordBody } = require('../auth');
 
 const mockStrapi = {
   contentAPI: {
@@ -369,6 +370,48 @@ describe('user-permissions auth', () => {
       }
 
       expect(ctx.send).toHaveBeenCalledTimes(0);
+    });
+  });
+
+  describe('forgotPassword', () => {
+    test('throws ValidationError when the request body is missing', async () => {
+      const ctx = {
+        state: {
+          auth: {},
+        },
+        request: {
+          body: undefined,
+        },
+        send: jest.fn(),
+      };
+
+      const authorization = auth({ strapi: global.strapi });
+
+      await expect(authorization.forgotPassword(ctx)).rejects.toThrow(errors.ValidationError);
+      expect(ctx.send).toHaveBeenCalledTimes(0);
+    });
+
+    test('throws ValidationError when email is missing', async () => {
+      const ctx = {
+        state: {
+          auth: {},
+        },
+        request: {
+          body: {},
+        },
+        send: jest.fn(),
+      };
+
+      const authorization = auth({ strapi: global.strapi });
+
+      await expect(authorization.forgotPassword(ctx)).rejects.toThrow('email is a required field');
+      expect(ctx.send).toHaveBeenCalledTimes(0);
+    });
+
+    test('accepts a valid email', async () => {
+      await expect(validateForgotPasswordBody({ email: 'user@example.com' })).resolves.toEqual({
+        email: 'user@example.com',
+      });
     });
   });
 
