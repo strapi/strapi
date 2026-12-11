@@ -60,6 +60,11 @@ export type InputSchemaMode = {
    * `applyAggregateRequired`).
    */
   replacement?: boolean;
+  /**
+   * Set inside a dynamic-zone entry, at any depth. There a to-many relation also accepts the
+   * array `get_*` returns (see the `relation` case of `attributeToInputSchema`).
+   */
+  inDynamicZone?: boolean;
 };
 
 /** Default mode for callers that don't specify one: a published (non-D&P) create — the strictest. */
@@ -298,9 +303,14 @@ const applyAggregateBounds = (
  * entity validator ever starts honouring `isDraft` for aggregates.
  *
  * The id-less branch of a component on a draft update (`mode.replacement`) is the exception:
- * it is built with the create projection, but the entity validator keeps update semantics for
- * it on a draft (`getComponentCreateOrUpdate` only switches non-draft writes to creation), so
- * its nested aggregates may be omitted too.
+ * it is built with the create projection, but when the update edits a version that already
+ * exists, the entity validator keeps update semantics for it on a draft
+ * (`getComponentCreateOrUpdate` only switches non-draft writes to creation), so its nested
+ * aggregates may be omitted too. That only holds for an existing version. When `update_*` or
+ * `write_*` creates one (a new locale, or a single type's first write), the whole payload is
+ * validated as a creation and those nested aggregates are required again. The schema cannot
+ * tell the two calls apart, so it stays lenient, and the tool description lists the nested
+ * paths (`getRequiredOnCreateFields`).
  *
  * Aggregates are also excluded from the draft nullability of `nullableForMode`, and use a bare
  * `.optional()`. Because `required: true` is hard-coded, `addRequiredValidation` keeps
@@ -582,6 +592,10 @@ export function buildComponentInputSchema(
  * to discriminate on, so rejecting every entry would be worse than accepting any. A component
  * uid that does not resolve accepts any object carrying its `__component`, the pre-existing
  * behaviour for unknown components.
+ *
+ * Entries are built with `inDynamicZone`, so a to-many relation inside them also accepts a plain
+ * array of entries. That is the shape `get_*` returns, and the entries used to be `z.any()`, so
+ * a zone read with `get_*` could always be written back as is.
  */
 const buildDynamicZoneItemSchema = (
   strapi: Core.Strapi,
@@ -593,11 +607,13 @@ const buildDynamicZoneItemSchema = (
     return z.any();
   }
 
+  const entryMode: InputSchemaMode = { ...mode, inDynamicZone: true };
+
   const branches = componentUids.map((uid) => {
     // `__component` selects which component the entry is, so it is required on every entry
     // regardless of mode — without it the server cannot resolve a model at all.
     const discriminator = { __component: z.literal(uid) };
-    const objects = buildComponentObjects(strapi, uid, new Set(visited), mode);
+    const objects = buildComponentObjects(strapi, uid, new Set(visited), entryMode);
 
     if (objects === null) {
       return z.object(discriminator).catchall(z.unknown());
@@ -607,7 +623,7 @@ const buildDynamicZoneItemSchema = (
 
     return objects.patch === undefined
       ? create
-      : joinComponentBranches(objects.patch.extend(discriminator).strict(), create, mode);
+      : joinComponentBranches(objects.patch.extend(discriminator).strict(), create, entryMode);
   });
 
   if (branches.length === 1) {
@@ -813,7 +829,7 @@ export const attributeToInputSchema = (
           })
           .strict();
 
-        s = z
+        const relationObject = z
           .object({
             connect: z
               .array(z.union([relDocumentId, relConnectEntry]))
@@ -844,6 +860,23 @@ export const attributeToInputSchema = (
               path: ['set'],
             }
           );
+
+        // Inside a dynamic-zone entry, also accept the array `get_*` returns
+        // (`shape-relations.ts`), which the Document Service stores as `{ set }`
+        // (`map-relation.ts`). Before the entries were typed they were `z.any()`, so writing a
+        // zone back as it was read worked, and must keep working. Elsewhere the relation stays
+        // a single object, as it always was.
+        s =
+          mode.inDynamicZone === true
+            ? z.union([
+                relationObject,
+                z
+                  .array(relEntry)
+                  .describe(
+                    'Replace all relations, like "set": each entry is a documentId string, or { documentId, locale?, status? }.'
+                  ),
+              ])
+            : relationObject;
       } else {
         s = z.union([
           relDocumentId,
@@ -892,43 +925,131 @@ const isAggregateAttribute = (attr: Schema.Attribute.AnyAttribute): boolean =>
   attr.type === 'dynamiczone' ||
   (attr.type === 'component' && (attr as { repeatable?: boolean }).repeatable === true);
 
+/** What the server requires on a create that the `update_*` / `write_*` schema marks optional. */
+export type RequiredOnCreate = {
+  /** Top-level attributes. */
+  fields: string[];
+  /**
+   * Draft & publish only: required repeatable components and dynamic zones nested in a
+   * component, as paths (`seo.links`, `items[].links`, `sections[shared.hero].links`). Each is
+   * required whenever the component holding it is sent.
+   */
+  nested: string[];
+};
+
+type ComponentRegistry = Record<
+  string,
+  { attributes: Record<string, Schema.Attribute.AnyAttribute> } | undefined
+>;
+
 /**
- * Lists the writable attributes the server requires when `update_*` or `write_*` creates a
- * document version, although their update schema marks them optional.
+ * Collects the required aggregates nested in the component `componentUid`, whose value sits at
+ * `prefix`. A cycle back to a component being walked stops the walk, as in
+ * `buildComponentObjects`.
+ */
+function collectNestedRequiredAggregates(
+  strapi: Core.Strapi,
+  componentUid: string,
+  prefix: string,
+  visited: Set<string>,
+  out: string[]
+): void {
+  const component = (strapi.components as unknown as ComponentRegistry)[componentUid];
+  if (component === undefined || visited.has(componentUid) === true) {
+    return;
+  }
+
+  visited.add(componentUid);
+  for (const [key, attr] of Object.entries(component.attributes)) {
+    const path = `${prefix}.${key}`;
+    if ((attr as { required?: boolean }).required === true && isAggregateAttribute(attr)) {
+      out.push(path);
+    }
+    collectInAttribute(strapi, attr, path, visited, out);
+  }
+  visited.delete(componentUid);
+}
+
+/** Walks into a component or dynamic-zone attribute whose value sits at `path`. */
+function collectInAttribute(
+  strapi: Core.Strapi,
+  attr: Schema.Attribute.AnyAttribute,
+  path: string,
+  visited: Set<string>,
+  out: string[]
+): void {
+  if (attr.type === 'component') {
+    const { component, repeatable } = attr as { component?: string; repeatable?: boolean };
+    if (component !== undefined) {
+      const at = repeatable === true ? `${path}[]` : path;
+      collectNestedRequiredAggregates(strapi, component, at, visited, out);
+    }
+  } else if (attr.type === 'dynamiczone') {
+    const { components = [] } = attr as { components?: string[] };
+    for (const uid of components) {
+      collectNestedRequiredAggregates(strapi, uid, `${path}[${uid}]`, visited, out);
+    }
+  }
+}
+
+/**
+ * Lists what the server requires when `update_*` or `write_*` creates a document version,
+ * although their update schema marks it optional.
  *
- * - Without draft & publish the create is published: every required attribute, except
- *   relations and media, whose enforcement depends on `api.documents.strictRelations`.
+ * - Without draft & publish the create is published: every required top-level attribute,
+ *   except relations and media, whose enforcement depends on `api.documents.strictRelations`.
+ *   Fields nested in components are not listed: an id-less component on update is already
+ *   validated as a creation by the schema (`buildComponentObjects`), as on create.
  * - With draft & publish the create is a draft, which skips required scalars and single
  *   components. Required repeatable components and dynamic zones are still required on every
- *   create (see `applyAggregateRequired`).
+ *   create (see `applyAggregateRequired`), at the top level and inside any component that is
+ *   sent. The update schema relaxes the nested ones (`mode.replacement`), because on an
+ *   existing version a draft keeps update semantics, so they are listed in `nested`.
  *
- * `describeTool` names them in the tool description, because the per-tool input schema cannot
- * know whether a call will update or create.
+ * `exclude` drops top-level attributes and everything under them. On a localized model, pass
+ * the shared (non-localized) attributes for a create of a new locale: the Document Service
+ * copies them from an existing locale before validating (`repository.ts` →
+ * `copyNonLocalizedFields`), so they are never missing.
+ *
+ * `describeTool` names the result in the tool description, because the per-tool input schema
+ * cannot know whether a call will update or create.
  */
 export const getRequiredOnCreateFields = (
+  strapi: Core.Strapi,
   schema: Struct.ContentTypeSchema | ContentManagerModelForMcp,
-  attributes: Struct.SchemaAttributes
-): string[] => {
+  attributes: Struct.SchemaAttributes,
+  options: { exclude?: readonly string[] } = {}
+): RequiredOnCreate => {
   const draftAndPublish =
     (schema as { options?: { draftAndPublish?: boolean } }).options?.draftAndPublish === true;
+  const exclude = new Set(options.exclude ?? []);
 
-  return Object.entries(attributes)
-    .filter(([key, attr]) => {
-      if ((attr as { required?: boolean }).required !== true) {
-        return false;
+  const fields: string[] = [];
+  const nested: string[] = [];
+
+  for (const [key, attr] of Object.entries(attributes)) {
+    if (
+      exclude.has(key) === true ||
+      contentTypes.isWritableAttribute(schema as Struct.ContentTypeSchema, key) !== true ||
+      contentTypes.isPrivateAttribute(schema as Struct.ContentTypeSchema, key) === true ||
+      attr.type === 'relation' ||
+      attr.type === 'media'
+    ) {
+      continue;
+    }
+
+    if ((attr as { required?: boolean }).required === true) {
+      if (draftAndPublish === false || isAggregateAttribute(attr) === true) {
+        fields.push(key);
       }
-      if (
-        contentTypes.isWritableAttribute(schema as Struct.ContentTypeSchema, key) !== true ||
-        contentTypes.isPrivateAttribute(schema as Struct.ContentTypeSchema, key) === true
-      ) {
-        return false;
-      }
-      if (attr.type === 'relation' || attr.type === 'media') {
-        return false;
-      }
-      return draftAndPublish ? isAggregateAttribute(attr) : true;
-    })
-    .map(([key]) => key);
+    }
+
+    if (draftAndPublish === true) {
+      collectInAttribute(strapi, attr, key, new Set(), nested);
+    }
+  }
+
+  return { fields, nested };
 };
 
 /**

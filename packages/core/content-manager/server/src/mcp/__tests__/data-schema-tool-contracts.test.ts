@@ -373,15 +373,72 @@ describe('update_* / write_* descriptions for a write that creates', () => {
   it('lists every required field on a non-D&P model, and only aggregates on a D&P one', () => {
     // A published create enforces every required field; relations and media depend on
     // `api.documents.strictRelations`, so they are left out.
-    expect(getRequiredOnCreateFields(makeModel(attrs), attrs)).toEqual([
-      'title',
-      'seo',
-      'items',
-      'blocks',
-    ]);
+    expect(getRequiredOnCreateFields(mockStrapi, makeModel(attrs), attrs)).toEqual({
+      fields: ['title', 'seo', 'items', 'blocks'],
+      nested: [],
+    });
     // A draft create skips required scalars and single components, but the entity validator
     // still requires repeatable components and dynamic zones on every create.
-    expect(getRequiredOnCreateFields(makeDpModel(attrs), attrs)).toEqual(['items', 'blocks']);
+    expect(getRequiredOnCreateFields(mockStrapi, makeDpModel(attrs), attrs)).toEqual({
+      fields: ['items', 'blocks'],
+      nested: [],
+    });
+  });
+
+  it('on a D&P model, lists the required aggregates nested in components, wherever they sit', () => {
+    // The update schema lets a draft replacement omit them (on an existing version the server
+    // keeps update semantics), but a create validates every component sent as a creation, and
+    // there they are required: `seo.links must be defined`.
+    const nestedAttrs = {
+      title: { type: 'string', required: true },
+      seo: { type: 'component', component: 'shared.withlists' },
+      rows: { type: 'component', component: 'shared.withlists', repeatable: true },
+      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.withlists'] },
+    } as TestAttrs;
+
+    expect(getRequiredOnCreateFields(mockStrapi, makeDpModel(nestedAttrs), nestedAttrs)).toEqual({
+      fields: [],
+      nested: [
+        'seo.links',
+        'seo.blocks',
+        'rows[].links',
+        'rows[].blocks',
+        'sections[shared.withlists].links',
+        'sections[shared.withlists].blocks',
+      ],
+    });
+
+    // Without D&P the id-less replacement already carries them in the schema.
+    expect(
+      getRequiredOnCreateFields(mockStrapi, makeModel(nestedAttrs), nestedAttrs).nested
+    ).toEqual([]);
+
+    const [update] = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+      makeDpModel(nestedAttrs),
+    ]).filter((tool) => tool.name.startsWith('update_'));
+    expect(update.description).toContain(
+      ': inside a component you send, seo.links, seo.blocks, rows[].links'
+    );
+    expect(update.description).toContain('"[uid]" a dynamic-zone entry of that component');
+  });
+
+  it('leaves out excluded (shared) attributes and what they hold', () => {
+    const localizedAttrs = {
+      name: { type: 'string', required: true },
+      code: { type: 'string', required: true },
+      seo: { type: 'component', component: 'shared.withlists' },
+    } as TestAttrs;
+
+    expect(
+      getRequiredOnCreateFields(mockStrapi, makeModel(localizedAttrs), localizedAttrs, {
+        exclude: ['code', 'seo'],
+      })
+    ).toEqual({ fields: ['name'], nested: [] });
+    expect(
+      getRequiredOnCreateFields(mockStrapi, makeDpModel(localizedAttrs), localizedAttrs, {
+        exclude: ['code', 'seo'],
+      })
+    ).toEqual({ fields: [], nested: [] });
   });
 
   it('names the fields on update and write, whatever the D&P setting', () => {
@@ -397,6 +454,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
     const dpWrite = toolsFor(makeDpModel(attrs), 'singleType').find((tool) =>
       tool.name.startsWith('write_')
     );
+    expect(dpWrite?.description).toContain('The first write of this single type saves a draft');
     expect(dpWrite?.description).toContain(': items, blocks.');
 
     const update = toolsFor(makeModel(attrs), 'collectionType').find((tool) =>
@@ -441,5 +499,68 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       localized: false,
     });
     expect(notLocalized).not.toContain('copied from an existing locale');
+  });
+
+  describe('on a localized model', () => {
+    // `code` and `shared` are non-localized: a new locale copies them from an existing one
+    // before the entity validator runs, so they are never missing on that create.
+    const localizedAttrs = {
+      name: { type: 'string', required: true },
+      code: { type: 'string', required: true },
+      items: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
+      shared: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
+    } as TestAttrs;
+
+    const toolFor = (
+      model: ReturnType<typeof makeModel>,
+      kind: 'collectionType' | 'singleType',
+      prefix: string
+    ) => {
+      const localizedModel = { ...model, kind };
+      const strapi = {
+        ...mockStrapi,
+        contentTypes: { [localizedModel.uid]: localizedModel },
+        localization: {
+          isLocalizedContentType: () => true,
+          getNonLocalizedAttributes: () => ['code', 'shared'],
+        },
+      } as unknown as typeof mockStrapi;
+      const tool = deriveDisplayedContentTypeMcpToolDefinitions(strapi, [localizedModel]).find(
+        (candidate) => candidate.name.startsWith(prefix)
+      );
+      expect(tool).toBeDefined();
+      return tool!.description;
+    };
+
+    it('update lists only the localized fields a new locale needs', () => {
+      const noDp = toolFor(makeModel(localizedAttrs), 'collectionType', 'update_');
+      expect(noDp).toContain(
+        'so a write that creates a new locale is published immediately: the server requires' +
+          ' these fields on that create, although this schema marks them optional: name, items.'
+      );
+      expect(noDp).not.toContain('code');
+      expect(noDp).toContain('so they need not be sent; a shared value that is sent replaces it');
+
+      const dp = toolFor(makeDpModel(localizedAttrs), 'collectionType', 'update_');
+      expect(dp).toContain('A write that creates a new locale saves a draft');
+      expect(dp).toContain('although this schema marks them optional: items.');
+      expect(dp).not.toContain('shared,');
+    });
+
+    it('write lists every field for the first write, and the localized ones for a new locale', () => {
+      const noDp = toolFor(makeModel(localizedAttrs), 'singleType', 'write_');
+      expect(noDp).toContain(
+        'so the first write of this single type is published immediately: the server requires' +
+          ' these fields on that create, although this schema marks them optional: name, code,' +
+          ' items, shared. A write that creates a new locale requires only: name, items.'
+      );
+
+      const onlyShared = {
+        code: { type: 'string', required: true },
+      } as TestAttrs;
+      expect(toolFor(makeModel(onlyShared), 'singleType', 'write_')).toContain(
+        'optional: code. A write that creates a new locale requires none of them.'
+      );
+    });
   });
 });

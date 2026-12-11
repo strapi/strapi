@@ -357,10 +357,84 @@ describe('buildDataSchema | components and dynamic zones', () => {
     expect(
       schema.safeParse({ sections: [{ __component: 'shared.notinzone', title: 'Hi' }] }).success
     ).toBe(false);
-    // Fields belonging to the *other* branch are rejected on this one (strict per branch).
+    // Fields belonging to the *other* branch are rejected on this one (strict per branch). The
+    // required `title` is supplied, so `url` is the only reason left to fail.
     expect(
-      schema.safeParse({ sections: [{ __component: 'shared.hero', url: '/foo' }] }).success
+      schema.safeParse({ sections: [{ __component: 'shared.hero', title: 'Hi', url: '/foo' }] })
+        .success
     ).toBe(false);
+  });
+
+  it('dynamic zone entries are strict on the update id branch too', () => {
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.hero', 'shared.seo'] },
+    } as TestAttrs;
+    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
+      operation: 'update',
+    });
+
+    // The patch branch accepts its own fields, all optional...
+    expect(
+      schema.safeParse({ sections: [{ __component: 'shared.hero', id: 7, subtitle: 'Sub' }] })
+        .success
+    ).toBe(true);
+    // ...but not a field of another component.
+    const strict = schema.safeParse({
+      sections: [{ __component: 'shared.hero', id: 7, url: '/foo' }],
+    });
+    expect(strict.success).toBe(false);
+    expect(strict.error!.issues[0].message).toContain('url');
+  });
+
+  it('a to-many relation in a dynamic-zone entry also accepts the array get_* returns', () => {
+    // `get_*` returns a to-many relation as `[{ documentId }]`, and the server stores that array
+    // as `{ set }`. The entries used to be `z.any()`, so a zone must still round-trip.
+    const components = {
+      'shared.related': {
+        attributes: {
+          label: { type: 'string' },
+          tags: { type: 'relation', relation: 'oneToMany', target: 'api::tag.tag' },
+          inner: { type: 'component', component: 'shared.relatedinner' },
+        },
+      },
+      'shared.relatedinner': {
+        attributes: {
+          tags: { type: 'relation', relation: 'oneToMany', target: 'api::tag.tag' },
+        },
+      },
+    };
+    const strapi = {
+      ...mockStrapi,
+      components: { ...mockStrapi.components, ...components },
+    } as unknown as typeof mockStrapi;
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.related'] },
+      single: { type: 'component', component: 'shared.related' },
+    } as TestAttrs;
+
+    for (const operation of ['create', 'update'] as const) {
+      const schema = buildDataSchema(strapi, makeDpModel(attrs), attrs, null, { operation });
+      const entry = {
+        __component: 'shared.related',
+        tags: [{ documentId: 'a' }, 'b'],
+        inner: { tags: [{ documentId: 'c', locale: 'en' }] },
+      };
+
+      expect(schema.safeParse({ sections: [entry] }).success).toBe(true);
+      // The object forms still work there.
+      expect(
+        schema.safeParse({
+          sections: [{ __component: 'shared.related', tags: { connect: ['a'] } }],
+        }).success
+      ).toBe(true);
+      // Array entries are still checked.
+      expect(
+        schema.safeParse({ sections: [{ __component: 'shared.related', tags: [{ id: 1 }] }] })
+          .success
+      ).toBe(false);
+      // Outside a dynamic zone the relation stays a single object, as on develop.
+      expect(schema.safeParse({ single: { tags: [{ documentId: 'a' }] } }).success).toBe(false);
+    }
   });
 
   it('a failed dynamic-zone entry names the allowed components or the failing field', () => {

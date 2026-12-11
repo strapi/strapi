@@ -10,6 +10,7 @@ import {
   resolvePermittedLocaleSchema,
   getPermittedFields,
   isContentTypeLocalized,
+  getSharedAttributeNames,
 } from './permissions';
 import {
   statusSchema,
@@ -48,6 +49,23 @@ export type { ContentManagerModelForMcp };
 export { slugifyUidForMcpToolName } from './utils';
 export { buildSortSchema, buildFiltersSchema, buildDataSchema } from './schemas';
 export { getComponentLeafPaths } from './permissions';
+
+/**
+ * What the server requires when `update_*` / `write_*` creates, for `describeTool`: on a create
+ * with nothing to copy from (`requiredOnCreate`), and on a localized model, on a create of a new
+ * locale, which copies the shared attributes from an existing locale (`requiredOnNewLocale`).
+ */
+const describeRequiredOnCreate = (strapi: Core.Strapi, model: ContentManagerModelForMcp) => {
+  const { attributes } = model;
+  const shared = getSharedAttributeNames(strapi, model.uid);
+
+  return {
+    requiredOnCreate: getRequiredOnCreateFields(strapi, model, attributes),
+    requiredOnNewLocale: isContentTypeLocalized(strapi, model.uid)
+      ? getRequiredOnCreateFields(strapi, model, attributes, { exclude: shared })
+      : undefined,
+  };
+};
 
 // ---------------------------------------------------------------------------
 // Collection-type tool-definition builder
@@ -269,7 +287,7 @@ const buildCollectionTools = (
         operation: 'update',
         draftAndPublish,
         localized,
-        requiredOnCreate: getRequiredOnCreateFields(model, attributes),
+        ...describeRequiredOnCreate(strapi, model),
       }),
       auth: { policies: [{ action: ACTIONS.update, subject: uid }] },
       resolveInputSchema: resolveUpdateInputSchema,
@@ -484,7 +502,7 @@ const buildSingleTypeTools = (
         operation: 'write',
         draftAndPublish,
         localized: isContentTypeLocalized(strapi, uid),
-        requiredOnCreate: getRequiredOnCreateFields(model, attributes),
+        ...describeRequiredOnCreate(strapi, model),
       }),
       auth: {
         policies: [

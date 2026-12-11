@@ -1153,6 +1153,7 @@ const makeLocalizedStrapi = (uid: string): Core.Strapi =>
         (model: { pluginOptions?: { i18n?: { localized?: boolean } } }) =>
           model.pluginOptions?.i18n?.localized === true
       ),
+      getNonLocalizedAttributes: jest.fn(() => []),
     },
   }) as unknown as Core.Strapi;
 
@@ -1172,6 +1173,7 @@ const makeNonLocalizedStrapi = (uid: string): Core.Strapi =>
         (model: { pluginOptions?: { i18n?: { localized?: boolean } } }) =>
           model.pluginOptions?.i18n?.localized === true
       ),
+      getNonLocalizedAttributes: jest.fn(() => []),
     },
   }) as unknown as Core.Strapi;
 

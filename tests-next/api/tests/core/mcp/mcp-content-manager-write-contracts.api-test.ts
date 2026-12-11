@@ -32,15 +32,19 @@ import {
  *
  * What this file pins, end to end through `POST /mcp`:
  *  - a D&P create accepts a draft that omits a required scalar and a required single
- *    component, and the row persists; an explicit `null` clears them;
+ *    component, and the row persists; an explicit `null` is accepted on create and clears
+ *    them on an update;
  *  - a non-D&P create keeps the hard gate, and an id-less component on a non-D&P update is
  *    validated as a create, with the failing field named in the error;
  *  - a component `{ id }` patch keeps the fields it omits, on a component and on a
  *    dynamic-zone entry, and a dynamic-zone entry of an unknown component names the allowed
  *    ones;
  *  - an update that creates a locale refuses component ids (they would blank the shared
- *    component on every locale), requires the D&P required aggregates, and copies the shared
- *    component from the existing locale;
+ *    component on every locale), requires the D&P required aggregates, at the top level and
+ *    inside a component it sends, and copies the shared component from the existing locale;
+ *  - on a localized model without D&P, that update copies a shared required field, so only the
+ *    localized ones are required, and only those are named;
+ *  - a dynamic zone read with `get_*`, to-many relations included, can be written back as is;
  *  - the first `write_*` of a D&P single type requires its required dynamic zone and refuses
  *    component ids;
  *  - the advertised `tools/list` descriptions name those late checks.
@@ -49,11 +53,13 @@ import {
 const DP_UID: UID.CollectionType = 'api::mcp-write-dp.mcp-write-dp';
 const NO_DP_UID: UID.CollectionType = 'api::mcp-write-nodp.mcp-write-nodp';
 const SINGLE_UID: UID.SingleType = 'api::mcp-write-single.mcp-write-single';
+const I18N_UID: UID.CollectionType = 'api::mcp-write-i18n.mcp-write-i18n';
 
 // `slugifyUidForMcpToolName` collapses `api::x.x` to a single `x`.
 const DP_SLUG = 'mcp-write-dp';
 const NO_DP_SLUG = 'mcp-write-nodp';
 const SINGLE_SLUG = 'mcp-write-single';
+const I18N_SLUG = 'mcp-write-i18n';
 
 const LOCALES = ['en', 'fr'];
 
@@ -71,10 +77,15 @@ const SEO_COMPONENT = 'mcpwrite.seo';
 /** Dynamic-zone components: `hero` has a required leaf, `cta` does not. */
 const HERO_COMPONENT = 'mcpwrite.hero';
 const CTA_COMPONENT = 'mcpwrite.cta';
+/** A component holding a required repeatable component, which every create requires. */
+const PROMO_COMPONENT = 'mcpwrite.promo';
+/** A dynamic-zone component with a to-many relation, which `get_*` returns as an array. */
+const RELATED_COMPONENT = 'mcpwrite.related';
 
-const DP_FIELDS = ['title', 'subtitle', 'seo', 'items', 'sections'];
+const DP_FIELDS = ['title', 'subtitle', 'seo', 'items', 'sections', 'promo'];
 const NO_DP_FIELDS = ['title', 'seo'];
 const SINGLE_FIELDS = ['headline', 'seo', 'blocks'];
+const I18N_FIELDS = ['name', 'code'];
 
 type SeoRow = { id: Data.ID; label: string | null; note: string | null };
 type SectionRow = { id: Data.ID; __component: string; title?: string | null; text?: string };
@@ -88,6 +99,7 @@ type DpDocument = {
   seo: SeoRow | null;
   items: Array<{ id: Data.ID; text: string | null }>;
   sections: SectionRow[];
+  promo: { id: Data.ID; label: string | null } | null;
 };
 
 /**
@@ -116,7 +128,7 @@ describe('MCP content-manager write contracts (api)', () => {
     documents<DpDocument | null>(ctx.server, DP_UID, 'findOne', {
       documentId,
       locale,
-      populate: ['seo', 'items', 'sections'],
+      populate: ['seo', 'items', 'sections', 'promo'],
     });
 
   const findTool = (
@@ -150,6 +162,24 @@ describe('MCP content-manager write contracts (api)', () => {
           uid: CTA_COMPONENT,
           attributes: { text: { type: 'string' } },
         });
+        scaffoldComponent(app, {
+          uid: PROMO_COMPONENT,
+          attributes: {
+            label: { type: 'string' },
+            links: {
+              type: 'component',
+              component: CTA_COMPONENT,
+              repeatable: true,
+              required: true,
+            },
+          },
+        });
+        scaffoldComponent(app, {
+          uid: RELATED_COMPONENT,
+          attributes: {
+            targets: { type: 'relation', relation: 'oneToMany', target: NO_DP_UID },
+          },
+        });
 
         // Draft & publish and localized: create resolves to a draft (required scalars and
         // single components relaxed), `seo` is shared across locales, and `items` is a
@@ -182,6 +212,12 @@ describe('MCP content-manager write contracts (api)', () => {
               components: [HERO_COMPONENT, CTA_COMPONENT],
               pluginOptions: localized,
             },
+            promo: {
+              type: 'component',
+              component: PROMO_COMPONENT,
+              repeatable: false,
+              pluginOptions: localized,
+            },
           },
         });
 
@@ -195,6 +231,20 @@ describe('MCP content-manager write contracts (api)', () => {
           attributes: {
             title: { type: 'string', required: true },
             seo: { type: 'component', component: SEO_COMPONENT, repeatable: false },
+          },
+        });
+
+        // Localized without draft & publish: a new locale is published, but its shared `code`
+        // is copied from an existing locale before the entity validator runs.
+        scaffoldContentType(app, {
+          singularName: 'mcp-write-i18n',
+          pluralName: 'mcp-write-i18ns',
+          displayName: 'mcp-write-i18n',
+          draftAndPublish: false,
+          pluginOptions: localized,
+          attributes: {
+            name: { type: 'string', required: true, pluginOptions: localized },
+            code: { type: 'string', required: true, pluginOptions: shared },
           },
         });
 
@@ -217,7 +267,7 @@ describe('MCP content-manager write contracts (api)', () => {
             },
             blocks: {
               type: 'dynamiczone',
-              components: [CTA_COMPONENT],
+              components: [CTA_COMPONENT, RELATED_COMPONENT],
               required: true,
               pluginOptions: localized,
             },
@@ -243,6 +293,7 @@ describe('MCP content-manager write contracts (api)', () => {
         fieldPermission(action, DP_UID, DP_FIELDS, LOCALES),
         fieldPermission(action, NO_DP_UID, NO_DP_FIELDS),
         fieldPermission(action, SINGLE_UID, SINGLE_FIELDS, LOCALES),
+        fieldPermission(action, I18N_UID, I18N_FIELDS, LOCALES),
       ]
     );
     const res = await rq.post('/admin/admin-tokens', {
@@ -259,6 +310,7 @@ describe('MCP content-manager write contracts (api)', () => {
     await queryDb(ctx.server, DP_UID, 'deleteMany', {});
     await queryDb(ctx.server, NO_DP_UID, 'deleteMany', {});
     await queryDb(ctx.server, SINGLE_UID, 'deleteMany', {});
+    await queryDb(ctx.server, I18N_UID, 'deleteMany', {});
   });
 
   const call = (name: string, args: Record<string, unknown>) =>
@@ -404,6 +456,41 @@ describe('MCP content-manager write contracts (api)', () => {
       });
     });
 
+    test('D&P update clears a draft-required scalar and component with an explicit null', async () => {
+      const english = await createEnglishDraft();
+      expect(english).toMatchObject({ title: 'English', seo: { label: 'shared-label' } });
+
+      // Omitting a key keeps the current value; only `null` clears it.
+      expectToolOk(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'en',
+          data: { title: null, seo: null },
+        })
+      );
+
+      const after = await findDp(english.documentId, 'en');
+      expect(after).toMatchObject({ title: null, seo: null });
+      // The keys that were not sent are kept.
+      expect(after?.items).toHaveLength(1);
+    });
+
+    test('a D&P draft replacement of a component may omit its nested required aggregate', async () => {
+      const english = await createEnglishDraft();
+
+      // On an existing draft the server keeps update semantics for an id-less component, so
+      // `promo.links` may be left out, as the schema allows.
+      expectToolOk(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'en',
+          data: { promo: { label: 'English promo' } },
+        })
+      );
+      const after = await findDp(english.documentId, 'en');
+      expect(after?.promo).toMatchObject({ label: 'English promo' });
+    });
+
     test('a dynamic-zone { id } patch keeps the fields it omits', async () => {
       const english = await createEnglishDraft();
       const [hero] = english.sections;
@@ -494,6 +581,127 @@ describe('MCP content-manager write contracts (api)', () => {
       expect(french).toMatchObject({ title: 'Français', items: [] });
       expect(french?.seo).toMatchObject({ label: 'shared-label', note: 'shared-note' });
     });
+
+    test('a required repeatable component inside a sent component is required, as the description says', async () => {
+      const english = await createEnglishDraft();
+
+      // The new locale is a create, so `promo` is validated as a creation: unlike on an
+      // existing draft, `promo.links` must be sent.
+      expectExecutionError(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { items: [], promo: { label: 'Promo FR' } },
+        }),
+        `update_${DP_SLUG}`,
+        'links must be defined'
+      );
+      await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
+
+      expectToolOk(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { items: [], promo: { label: 'Promo FR', links: [] } },
+        })
+      );
+      const french = await findDp(english.documentId, 'fr');
+      expect(french?.promo).toMatchObject({ label: 'Promo FR' });
+    });
+
+    test('without D&P, a shared required field is copied, so only the localized one is required', async () => {
+      const english = await documents<{ documentId: Data.DocumentID }>(
+        ctx.server,
+        I18N_UID,
+        'create',
+        { locale: 'en', data: { name: 'English', code: 'shared-code' } }
+      );
+
+      // The new locale is published, so its localized required `name` is checked...
+      expectExecutionError(
+        await call(`update_${I18N_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: {},
+        }),
+        `update_${I18N_SLUG}`,
+        'name must be defined'
+      );
+
+      // ...but the shared `code` need not be sent: it is copied from the English locale.
+      expectToolOk(
+        await call(`update_${I18N_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { name: 'Français' },
+        })
+      );
+      const french = await documents<{ name: string; code: string } | null>(
+        ctx.server,
+        I18N_UID,
+        'findOne',
+        { documentId: english.documentId, locale: 'fr' }
+      );
+      expect(french).toMatchObject({ name: 'Français', code: 'shared-code' });
+    });
+  });
+
+  describe('dynamic-zone round trip', () => {
+    test('a zone read with get_* is written back as is, to-many relations included', async () => {
+      const target = await documents<{ documentId: Data.DocumentID }>(
+        ctx.server,
+        NO_DP_UID,
+        'create',
+        { data: { title: 'target' } }
+      );
+      const other = await documents<{ documentId: Data.DocumentID }>(
+        ctx.server,
+        NO_DP_UID,
+        'create',
+        { data: { title: 'other' } }
+      );
+
+      // The array form, as `get_*` returns it: the server stores it as `{ set }`.
+      expectToolOk(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: {
+            blocks: [
+              { __component: RELATED_COMPONENT, targets: [{ documentId: target.documentId }] },
+            ],
+          },
+        })
+      );
+
+      const read = await call(`get_${SINGLE_SLUG}`, { locale: 'en' });
+      expectToolOk(read);
+      const blocks = (read.result?.structuredContent?.data as { blocks: unknown[] }).blocks;
+      expect(blocks).toEqual([
+        expect.objectContaining({
+          __component: RELATED_COMPONENT,
+          targets: [expect.objectContaining({ documentId: target.documentId })],
+        }),
+      ]);
+
+      // Written back unchanged, then with the relation replaced, as an agent editing it would.
+      expectToolOk(await call(`write_${SINGLE_SLUG}`, { locale: 'en', data: { blocks } }));
+      const [entry] = blocks as Array<Record<string, unknown>>;
+      expectToolOk(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: { blocks: [{ ...entry, targets: [{ documentId: other.documentId }] }] },
+        })
+      );
+
+      const stored = await documents<{
+        blocks: Array<{ targets: Array<{ documentId: Data.DocumentID }> }>;
+      }>(ctx.server, SINGLE_UID, 'findFirst', {
+        locale: 'en',
+        populate: { blocks: { on: { [RELATED_COMPONENT]: { populate: ['targets'] } } } },
+      });
+      expect(stored.blocks).toHaveLength(1);
+      expect(stored.blocks[0].targets.map((row) => row.documentId)).toEqual([other.documentId]);
+    });
   });
 
   describe('single-type write that creates', () => {
@@ -571,18 +779,28 @@ describe('MCP content-manager write contracts (api)', () => {
     test('update and write descriptions name the fields required when they create', async () => {
       const tools = await mcp.listTools(token.accessKey);
 
-      // D&P: only the required aggregates are checked on that draft create.
+      // D&P: only the required aggregates are checked on that draft create, including the
+      // ones inside a component it sends.
       const dpUpdate = findTool(tools, `update_${DP_SLUG}`).description;
-      expect(dpUpdate).toContain('saves a draft');
-      expect(dpUpdate).toContain(': items.');
+      expect(dpUpdate).toContain('A write that creates a new locale saves a draft');
+      expect(dpUpdate).toContain(': items; and inside a component you send, promo.links.');
 
       const singleWrite = findTool(tools, `write_${SINGLE_SLUG}`).description;
+      expect(singleWrite).toContain('The first write of this single type saves a draft');
       expect(singleWrite).toContain(': blocks.');
 
       // Non-D&P: every required field, because that create is published.
       const noDpUpdate = findTool(tools, `update_${NO_DP_SLUG}`).description;
       expect(noDpUpdate).toContain('published immediately');
       expect(noDpUpdate).toContain(': title.');
+
+      // Localized without D&P: a new locale copies the shared `code`, so only `name` is named.
+      const i18nUpdate = findTool(tools, `update_${I18N_SLUG}`).description;
+      expect(i18nUpdate).toContain(
+        'so a write that creates a new locale is published immediately: the server requires' +
+          ' these fields on that create, although this schema marks them optional: name.'
+      );
+      expect(i18nUpdate).toContain('so they need not be sent; a shared value that is sent');
     });
 
     test('localized update and write descriptions name the new-locale fill and component ids', async () => {
