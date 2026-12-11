@@ -19,6 +19,16 @@ export class HomePage {
     this.addWidgetDialog = page.getByRole('dialog', { name: 'Add Widget' });
   }
 
+  /**
+   * The banner of a user who must set up two-factor authentication (`unstableAdminMfa`) before
+   * a deadline: `Set up two-factor authentication before …, or your account will be locked.`
+   */
+  get mfaGraceBanner() {
+    return this.page.getByText(
+      /^Set up two-factor authentication before .+, or your account will be locked/
+    );
+  }
+
   /** The `Hello <first name>` title. */
   greeting(firstname: string) {
     return this.page.getByRole('heading', { name: `Hello ${firstname}`, level: 1 });
