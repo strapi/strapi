@@ -14,10 +14,12 @@ import {
   seedApp,
   startServer,
   type App,
+  type Server,
 } from '@strapi/tests-shared';
 
 import { port, request, SUPER_ADMIN, worker, type TestApp } from '../../../helpers';
 import { STOCK_UP_USER_SCHEMA, TEST_PASSWORD, UP_USER_UID, USER_UID } from './constants';
+import { scaffoldMigrationDb } from './migration-db';
 import {
   replaceScaffoldedConfig,
   scaffoldEndUsers,
@@ -41,6 +43,7 @@ const ORGANIZATION = 'api::organization.organization';
 
 const ORIGIN = 'https://app.example.test';
 const SEED_SCRIPT = 'users-permissions-project';
+const MIGRATION_SERVER_SCRIPT = 'migration-server';
 
 export type FixtureUser =
   'alice' | 'aliceDuplicate' | 'bob' | 'carol' | 'dave' | 'erinUpper' | 'erin' | 'frank';
@@ -181,6 +184,9 @@ export const scaffoldUsersPermissionsProject = (
   });
   scaffoldConfig(app, 'admin', { secrets: { encryptionKey: TEST_ENCRYPTION_KEY } });
   scaffoldServerScript(app, path.join(__dirname, 'server', `${SEED_SCRIPT}.js`));
+  // What the migration files read in the server: the database, the store, the plugin's services
+  scaffoldServerScript(app, path.join(__dirname, 'server', `${MIGRATION_SERVER_SCRIPT}.js`));
+  scaffoldMigrationDb(app);
 };
 
 export interface MigratedProjectOptions {
@@ -243,12 +249,15 @@ export const setupUsersPermissionsProject = async ({
   name,
   refresh = false,
   friends = false,
+  serverTimeout,
 }: {
   name: string;
   /** Users & Permissions' refresh mode, and alice's refresh token */
   refresh?: boolean;
   /** A relation from the user to the user, which adds a link table to the project and its profile */
   friends?: boolean;
+  /** How long a start of the server may take, in ms (the shared default is 120 s), for a project that is large */
+  serverTimeout?: number;
 }): Promise<UsersPermissionsProjectApp> => {
   const database = databaseFromEnv();
   const jwtSecret = randomBytes(32).toString('hex');
@@ -258,7 +267,17 @@ export const setupUsersPermissionsProject = async ({
   scaffoldUsersPermissionsProject(app, { jwtSecret, refresh, friends });
 
   const seeded = await seedApp(app, { adminUsers: [SUPER_ADMIN] }, { database });
-  const server = await startServer(app, { port, database });
+  const server = await startServer(app, { port, database, timeout: serverTimeout });
+  const project = await seedProject(server, { jwtSecret, refresh, friends });
+
+  return { app, server, database, seeded, project };
+};
+
+/** Seed the project through the plugin, in a server where Users & Permissions is on */
+const seedProject = async (
+  server: Server,
+  { jwtSecret, refresh, friends }: { jwtSecret: string; refresh: boolean; friends: boolean }
+): Promise<UsersPermissionsProject> => {
   const seed = await runInServer<
     Omit<UsersPermissionsProject, 'jwtSecret' | 'oldTokens' | 'options'>
   >(server, SEED_SCRIPT, 'seed', { password: TEST_PASSWORD, origin: ORIGIN });
@@ -281,15 +300,34 @@ export const setupUsersPermissionsProject = async ({
   }
 
   return {
-    app,
-    server,
-    database,
-    seeded,
-    project: {
-      ...seed,
-      jwtSecret,
-      oldTokens: { legacyJwt, refreshToken },
-      options: { refresh, friends },
-    },
+    ...seed,
+    jwtSecret,
+    oldTokens: { legacyJwt, refreshToken },
+    options: { refresh, friends },
   };
+};
+
+/**
+ * Seed the project again on the same app, for a test that needs a project nothing has touched
+ * and has changed this one: the database is emptied, the app goes back to Users & Permissions,
+ * and the seed runs anew. Cheaper than generating another app. `ctx.project` is replaced.
+ */
+export const reseedUsersPermissionsProject = async (
+  ctx: UsersPermissionsProjectApp
+): Promise<UsersPermissionsProject> => {
+  const { options } = ctx.project;
+  const jwtSecretAgain = randomBytes(32).toString('hex');
+
+  await ctx.server.restart({
+    async beforeStart() {
+      await resetDatabase(ctx.app, ctx.database);
+      scaffoldUsersPermissionsProject(ctx.app, { jwtSecret: jwtSecretAgain, ...options });
+      await seedApp(ctx.app, { adminUsers: [SUPER_ADMIN] }, { database: ctx.database });
+    },
+  });
+
+  // The secret is new with the project: tokens of the old one belong to a project that is gone
+  ctx.project = await seedProject(ctx.server, { jwtSecret: jwtSecretAgain, ...options });
+
+  return ctx.project;
 };

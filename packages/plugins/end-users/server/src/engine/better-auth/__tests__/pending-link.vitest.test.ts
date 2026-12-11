@@ -12,7 +12,7 @@ import { pendingLink } from '../plugins/pending-link';
 /**
  * The plugin on its own: the providers whose `getUserInfo` it wraps, the request's context it trusts
  * the provider in, and the account hooks that spend the link. Better Auth's own linking, and the
- * whole sign-in, are in `tests/api/plugins/end-users/migration/provider-link.test.api.ts`.
+ * whole sign-in, are in `tests-next/api/tests/plugins/end-users/migration/provider-link.api-test.ts`.
  */
 
 const USER = {

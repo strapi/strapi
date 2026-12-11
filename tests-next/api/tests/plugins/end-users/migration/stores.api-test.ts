@@ -2,89 +2,62 @@
  * The migration's stores and admin side: what Users & Permissions kept in its settings, emails and
  * providers, what the admin roles and the Content Manager held on it, and the finished record.
  */
-import { createAuthRequest, createRequest } from 'api-tests/request';
-import type { Core } from '@strapi/types';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { queryDb, runInServer, stopAllServers } from '@strapi/tests-shared';
 
+import { createAdminClient, createClient } from '../../../helpers';
 import {
-  claimMigration,
-  readRecord,
-  releaseMigration,
-  updateRecord,
-} from '../../../../../packages/plugins/end-users/server/src/migration/record';
-import { runPostSync } from '../../../../../packages/plugins/end-users/server/src/migration/post-sync';
-import { clearSentEmails, sentEmails } from '../utils/email-capture-provider';
+  callService,
+  migrate,
+  migrationRecord,
+  migrationReport,
+  storeGet,
+  type MigrationRecord,
+  type ReportItem,
+} from '../utils/migration-app';
+import { clearSentEmails, emailsAfter } from '../utils/setup-end-users-app';
 import {
-  inspectDatabase,
-  migratedInstance,
-  removeProjectTypes,
-  seedUsersPermissionsProject,
+  setupUsersPermissionsProject,
+  type UsersPermissionsProject,
+  type UsersPermissionsProjectApp,
 } from '../utils/users-permissions-project';
-import type { UsersPermissionsProject } from '../utils/users-permissions-project';
-import { resetDatabase } from '../utils/reset-database';
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const ORIGIN = 'https://app.example.test';
 const UP = 'plugin::users-permissions';
 const CM_READ = 'plugin::content-manager.explorer.read';
-
-interface ReportItem {
-  id: string;
-  kind: string;
-  severity: string;
-  refs?: string[];
-}
-
-/** A finished migration leaves tables that the next seed's start has to find gone */
-const resetAfterMigration = () =>
-  inspectDatabase(async (db) => {
-    await db.schema.dropTableIfExists('memos_author_lnk');
-
-    if (String(db.client.config.client) === 'pg') {
-      const { rows } = await db.raw(
-        "select tablename as name from pg_tables where schemaname = current_schema() and tablename like 'eu\\_stg\\_%'"
-      );
-
-      for (const { name } of rows) {
-        // eslint-disable-next-line no-await-in-loop
-        await db.raw('drop table if exists ?? cascade', [name]);
-      }
-    }
-  });
+const STORES = 'stores';
 
 describe('migration from users-permissions: stores, admin side and finish', () => {
+  let ctx: UsersPermissionsProjectApp;
   let project: UsersPermissionsProject;
-  let strapi: Core.Strapi;
 
-  const endUsers = () => strapi.plugin('end-users');
-  const settings = () => endUsers().service('settings') as { get(): Promise<Record<string, any>> };
-  const providers = () =>
-    endUsers().service('provider') as { get(id: string): Promise<Record<string, any>> };
-  const templates = () =>
-    strapi.plugin('email').service('templates') as {
-      get(key: string): Promise<{ isDefault: boolean; html: string }>;
-    };
-  const report = async () =>
-    (await strapi
-      .store({ type: 'plugin', name: 'end-users' })
-      .get({ key: 'migration-report' })) as { items: ReportItem[] };
+  const endUsers = (service: string, method: string, ...args: unknown[]) =>
+    callService<Record<string, any>>(ctx.server, { plugin: 'end-users', service }, method, ...args);
+  const settings = () => endUsers('settings', 'get');
+  const providers = (id: string) => endUsers('provider', 'get', id);
+  const templates = (key: string) =>
+    callService<{ isDefault: boolean; html: string }>(
+      ctx.server,
+      { plugin: 'email', service: 'templates' },
+      'get',
+      key
+    );
+  const report = () => migrationReport(ctx.server) as Promise<{ items: ReportItem[] }>;
   const reportItem = async (id: string) => (await report()).items.find((item) => item.id === id);
 
   beforeAll(async () => {
-    await resetAfterMigration();
-    project = await seedUsersPermissionsProject();
-    strapi = await migratedInstance(project);
+    ctx = await setupUsersPermissionsProject({ name: 'end-users-migration-stores' });
+    ({ project } = ctx);
+    await migrate(ctx, { scripts: [path.join(__dirname, 'server', `${STORES}.js`)] });
   });
 
-  afterAll(async () => {
-    await strapi?.destroy();
-    await resetAfterMigration();
-    removeProjectTypes();
-    await resetDatabase();
-  });
+  afterAll(stopAllServers);
 
   it('carries sign-up, verification, both redirects and the default role into the settings', async () => {
-    const { signUp, redirects } = await settings().get();
+    const { signUp, redirects } = await settings();
 
     expect(signUp.enabled).toBe(true);
     expect(signUp.requireEmailVerification).toBe(true);
@@ -94,68 +67,66 @@ describe('migration from users-permissions: stores, admin side and finish', () =
   });
 
   it('keeps company as a registration field and lists nickname', async () => {
-    expect((await settings().get()).signUp.registrationFields).toEqual(['company']);
+    expect((await settings()).signUp.registrationFields).toEqual(['company']);
     expect(await reportItem('registration-field-dropped:all')).toMatchObject({
       refs: ['nickname'],
     });
   });
 
   it('stores the translated reset template through the email plugin, so it sends as stored', async () => {
-    const stored = await templates().get('end-users.reset-password');
+    const stored = await templates('end-users.reset-password');
 
     expect(stored.isDefault).toBe(false);
     expect(stored.html).toBe('<p>Hi {{ user.name }}: {{ url }}</p>');
 
-    clearSentEmails();
+    await clearSentEmails(ctx.server);
 
-    const res = await createRequest({ strapi }).post('/api/auth/forgot-password', {
+    const res = await createClient(ctx.server).post('/api/auth/forgot-password', {
       body: { email: project.users.alice.email.toLowerCase() },
     });
 
     expect(res.status).toBe(200);
 
-    const deadline = Date.now() + 3000;
-
-    while (sentEmails().length === 0 && Date.now() < deadline) {
-      // eslint-disable-next-line no-await-in-loop
-      await new Promise((resolve) => {
-        setTimeout(resolve, 20);
-      });
-    }
-
-    const [email] = sentEmails();
+    const [email] = await emailsAfter(ctx.server, 1, 3000);
 
     expect(email.subject).toBe('Reset your password');
     expect(email.html).toMatch(/^<p>Hi Alice: https?:\/\/[^<]+<\/p>$/);
   });
 
   it('keeps the default verification template and lists SERVER_URL', async () => {
-    expect((await templates().get('end-users.verify-email')).isDefault).toBe(true);
+    expect((await templates('end-users.verify-email')).isDefault).toBe(true);
     expect(await reportItem('template-untranslated:end-users.verify-email')).toMatchObject({
       refs: ['SERVER_URL'],
     });
   });
 
   it('stores github with its secret encrypted and shows the connect callback', async () => {
-    const github = await providers().get('github');
+    const github = await providers('github');
 
     expect(github).toMatchObject({ clientId: 'gh-client', enabled: true, clientSecretSet: true });
     expect(github.redirectUri.endsWith('/api/connect/github/callback')).toBe(true);
 
-    const stored = (await strapi
-      .store({ type: 'plugin', name: 'end-users' })
-      .get({ key: 'providers' })) as Record<string, { clientSecret: string }>;
-    const encryption = strapi.service('admin::encryption') as { decrypt(value: string): string };
+    const stored = await storeGet<Record<string, { clientSecret: string }>>(
+      ctx.server,
+      'providers'
+    );
 
     expect(stored.github.clientSecret).not.toBe(project.githubSecret);
-    expect(encryption.decrypt(stored.github.clientSecret)).toBe(project.githubSecret);
+    expect(
+      await callService(
+        ctx.server,
+        { service: 'admin::encryption' },
+        'decrypt',
+        stored.github.clientSecret
+      )
+    ).toBe(project.githubSecret);
   });
 
   it('stores auth0 with tenant.auth0.com and twitter disabled, and lists instagram', async () => {
     // The provider service keeps a provider only with its credentials complete, a disabled one too:
     // these two come without, so they stay off and the report says what each needs
-    expect((await providers().get('auth0')).enabled).toBe(false);
-    expect((await providers().get('twitter')).enabled).toBe(false);
+    expect((await providers('auth0')).enabled).toBe(false);
+    expect((await providers('twitter')).enabled).toBe(false);
     const item = (await reportItem('provider-needs-input:auth0')) as {
       message: string;
       refs: string[];
@@ -173,15 +144,12 @@ describe('migration from users-permissions: stores, admin side and finish', () =
   });
 
   it('lets the Editor admin role keep its end-user permissions', async () => {
-    const rq = await createAuthRequest({
-      strapi,
-      userInfo: { email: project.adminEditor.email, password: project.adminEditor.password },
-    });
+    const rq = await createAdminClient(ctx.server, project.adminEditor);
 
     expect((await rq.get('/end-users/roles')).status).toBe(200);
     expect((await rq.get('/end-users/providers')).status).toBe(200);
 
-    const rows = (await strapi.db.query('admin::permission').findMany({
+    const rows = (await queryDb(ctx.server, 'admin::permission', 'findMany', {
       where: { action: { $startsWith: UP } },
       populate: ['role'],
     })) as Array<{ role?: unknown }>;
@@ -191,7 +159,7 @@ describe('migration from users-permissions: stores, admin side and finish', () =
   });
 
   it('gives the Editor role the moved fields on the profile', async () => {
-    const rows = (await strapi.db.query('admin::permission').findMany({
+    const rows = (await queryDb(ctx.server, 'admin::permission', 'findMany', {
       where: { action: CM_READ, subject: 'plugin::end-users.profile' },
       populate: ['role'],
     })) as Array<{ properties: { fields: string[] }; role: { code: string } }>;
@@ -199,22 +167,22 @@ describe('migration from users-permissions: stores, admin side and finish', () =
 
     expect(editor?.properties.fields).toContain('company');
 
-    const old = await strapi.db
-      .query('admin::permission')
-      .count({ where: { subject: `${UP}.user` } });
+    const old = await queryDb(ctx.server, 'admin::permission', 'count', {
+      where: { subject: `${UP}.user` },
+    });
 
     expect(old).toBe(0);
   });
 
   it('records the migration as completed with a cutover, and old tokens are accepted', async () => {
-    expect(await readRecord(strapi)).toMatchObject({
+    expect(await migrationRecord(ctx.server)).toMatchObject({
       status: 'completed',
       attempt: 1,
       cutoverAt: expect.any(String),
       claim: null,
     });
 
-    const res = await createRequest({ strapi }).get('/api/users/me', {
+    const res = await createClient(ctx.server).get('/api/users/me', {
       headers: { Authorization: `Bearer ${project.oldTokens.legacyJwt}` },
     });
 
@@ -249,52 +217,23 @@ describe('migration from users-permissions: stores, admin side and finish', () =
 
   it('a second start waits for the claim and finds the migration complete', async () => {
     // Only one of two starts gets the claim
-    await expect(claimMigration(strapi, 'start-a')).resolves.toBe(true);
-    await expect(claimMigration(strapi, 'start-b')).resolves.toBe(false);
-    await releaseMigration(strapi, 'start-a');
+    expect(await runInServer(ctx.server, STORES, 'claimTwice')).toEqual({
+      first: true,
+      second: false,
+    });
 
     // Another start holds it, and the migration is not finished as far as this one can tell
-    const finished = await readRecord(strapi);
-
-    await updateRecord(strapi, {
-      status: 'in-progress',
-      claim: { by: 'other-start', until: new Date(Date.now() + 60_000).toISOString() },
-    });
+    const finished = await runInServer<MigrationRecord>(ctx.server, STORES, 'startWaitingStart');
 
     // The start says so once it has been refused the claim and is waiting: that, not a pause, is
     // what shows it is held back
-    const announced = jest.spyOn(strapi.log, 'info');
-    let settled = false;
-    const second = runPostSync(strapi).then(() => {
-      settled = true;
+    expect(await runInServer(ctx.server, STORES, 'waitingStatus', { timeout: 10_000 })).toEqual({
+      announced: true,
+      settled: false,
     });
 
-    try {
-      const deadline = Date.now() + 10_000;
-
-      while (
-        !announced.mock.calls.some(([message]) => String(message).includes('waiting for it')) &&
-        Date.now() < deadline
-      ) {
-        // eslint-disable-next-line no-await-in-loop
-        await new Promise((resolve) => {
-          setTimeout(resolve, 25);
-        });
-      }
-
-      expect(
-        announced.mock.calls.some(([message]) => String(message).includes('waiting for it'))
-      ).toBe(true);
-      expect(settled).toBe(false);
-    } finally {
-      announced.mockRestore();
-    }
-
     // The other start finishes
-    await updateRecord(strapi, { status: 'completed', claim: null });
-    await second;
-
-    expect(await readRecord(strapi)).toMatchObject({
+    expect(await runInServer(ctx.server, STORES, 'finishOtherStart')).toMatchObject({
       status: 'completed',
       completedAt: finished?.completedAt,
       completedSteps: finished?.completedSteps,

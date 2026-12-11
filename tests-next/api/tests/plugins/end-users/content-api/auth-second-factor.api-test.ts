@@ -18,7 +18,7 @@ import {
 } from '../utils/content-api-auth';
 import { cookieOf } from '../utils/content-api-request';
 import { TEST_SECRET } from '../utils/setup-end-users-app';
-import { totpFromUri } from '../utils/totp';
+import { settledTotpFromUri, totpFromUri } from '../utils/totp';
 
 const SESSION_UID = 'plugin::end-users.session';
 const TWO_FACTOR_UID = 'plugin::end-users.two-factor';
@@ -49,8 +49,13 @@ describe('end-users: the plugin endpoints, over the whole stack', () => {
 
       // The previous period's code: a code is taken once, and the tests sign in with the current one
       expect(
-        (await post('/two-factor/verify-totp', { code: totpFromUri(uri, -1) }, user.cookie))
-          .statusCode
+        (
+          await post(
+            '/two-factor/verify-totp',
+            { code: await settledTotpFromUri(uri, -1) },
+            user.cookie
+          )
+        ).statusCode
       ).toBe(200);
 
       return { ...user, uri };
@@ -96,20 +101,10 @@ describe('end-users: the plugin endpoints, over the whole stack', () => {
 
     /**
      * The code of a period, worked out after the sign-ins that came before it (they hash a password,
-     * so a period could end during them), and out of the last two seconds of a period first, for the
-     * offsets that sit at the edge of what is accepted.
+     * so a period could end during them), and from a period with time left for the offset that sits
+     * at the edge of what is accepted (`settledTotpFromUri`).
      */
-    const settledCode = async (uri: string, periodOffset: number) => {
-      const left = 30_000 - (Date.now() % 30_000);
-
-      if (left < 2000) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, left + 50);
-        });
-      }
-
-      return totpFromUri(uri, periodOffset);
-    };
+    const settledCode = settledTotpFromUri;
 
     const verifyWith = async (email: string, uri: string, periodOffset: number) => {
       const challenge = await challengeOf(email);

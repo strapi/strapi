@@ -38,3 +38,26 @@ export const totpFromUri = (uri: string, periodOffset = 0): string => {
 
   return String(code).padStart(6, '0');
 };
+
+const PERIOD_MS = 30_000;
+/** What a server answering slowly still has to find the period unchanged: a loaded machine takes seconds */
+const SETTLED_MS = 8000;
+
+/**
+ * `totpFromUri`, for a code that has to reach the server while it is still accepted. The server
+ * accepts one period of drift either way, so the code of the period before this one is good only
+ * until this period ends: sent from its last seconds it arrives a period late and is refused, which
+ * is what a machine running many apps at once does to it. It waits for the next period first when
+ * less than eight seconds are left. Every other offset is good for the whole period or never.
+ */
+export const settledTotpFromUri = async (uri: string, periodOffset = 0): Promise<string> => {
+  const left = PERIOD_MS - (Date.now() % PERIOD_MS);
+
+  if (periodOffset === -1 && left < SETTLED_MS) {
+    await new Promise((resolve) => {
+      setTimeout(resolve, left + 50);
+    });
+  }
+
+  return totpFromUri(uri, periodOffset);
+};

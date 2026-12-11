@@ -3,11 +3,11 @@
  * its type names, its `login`, `register`, `forgotPassword`, `resetPassword`, `changePassword` and
  * `emailConfirmation` mutations and `me`, all of them going through the compat routes. The
  * rate-limit case needs rate limiting on and the refresh cookie case another config, so each runs
- * in an app of its own.
+ * in an app of its own, in `graphql-login-options.api-test.ts`.
  */
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { queryDb, scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import { queryDb, stopAllServers } from '@strapi/tests-shared';
 
 import { createClient, type Client, type TestApp } from '../../../helpers';
 import {
@@ -23,7 +23,6 @@ import {
   emptyTables,
   reloadEngine,
   resetRoles,
-  scaffoldEndUsersFixtures,
   seedUpUser as seedUpUserIn,
   setRolePermissions,
   setSettings,
@@ -35,6 +34,7 @@ import {
   unconditioned,
 } from '../utils/permissions';
 import { clearSentEmails, emailsAfter, setupEndUsersApp } from '../utils/setup-end-users-app';
+import { LOGIN, scaffoldGraphql } from '../utils/compat-graphql';
 
 const WRONG = 'not-the-password';
 const NEW_PASSWORD = ['N3w', 'Passw0rd!long'].join('-');
@@ -44,21 +44,8 @@ let rq: Client;
 
 const seedUpUser = (opts: SeedUpUserOptions) => seedUpUserIn(ctx.server, opts);
 
-/** The app's models need the GraphQL plugin, which the generated apps do not have */
-const scaffoldGraphql = (app: Parameters<typeof scaffoldDependency>[0]) => {
-  scaffoldDependency(app, '@strapi/plugin-graphql');
-  scaffoldEndUsersFixtures(app);
-};
-
 const gql = (query: string, variables: Record<string, unknown> = {}, headers = {}) =>
   rq.post('/graphql', { body: { query, variables }, headers });
-
-const LOGIN = `mutation ($identifier: String!, $password: String!) {
-  login(input: { identifier: $identifier, password: $password }) {
-    jwt
-    user { id documentId email username confirmed blocked company role { name } }
-  }
-}`;
 
 const signIn = (identifier: string, password: string = PASSWORD) =>
   gql(LOGIN, { identifier, password });
@@ -444,59 +431,5 @@ describe('end-users compat: GraphQL', () => {
     expect(res.body.data.usersPermissionsUsers).toEqual(
       expect.arrayContaining([{ documentId: expect.any(String), email: 'gql-frag@example.com' }])
     );
-  });
-});
-
-describe('end-users compat: GraphQL sign-in rate limit', () => {
-  beforeAll(async () => {
-    ctx = await setupEndUsersApp({
-      name: 'end-users-compat-graphql-rate-limit',
-      pluginConfig: { ...compatConfig(), rateLimit: { enabled: true, storage: 'database' } },
-      // The login selection reads it
-      profileAttributes: { company: { type: 'string' } },
-      scaffold: scaffoldGraphql,
-    });
-    rq = createClient(ctx.server);
-  });
-
-  afterAll(stopAllServers);
-
-  it('limits the sixth login attempt like REST', async () => {
-    await seedUpUser({ email: 'gql-rate@example.com' });
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      await signIn('gql-rate@example.com', WRONG);
-    }
-
-    const sixth = await signIn('gql-rate@example.com', WRONG);
-
-    expect(sixth.body.data).toBeNull();
-    expect(sixth.body.errors[0].message).toMatch(/too many requests/i);
-  });
-});
-
-describe('end-users compat: GraphQL login with the refresh cookie', () => {
-  beforeAll(async () => {
-    ctx = await setupEndUsersApp({
-      name: 'end-users-compat-graphql-refresh',
-      pluginConfig: { ...compatConfig({ refresh: { enabled: true, httpOnly: true } }) },
-      // The login selection reads it
-      profileAttributes: { company: { type: 'string' } },
-      scaffold: scaffoldGraphql,
-    });
-    rq = createClient(ctx.server);
-  });
-
-  afterAll(stopAllServers);
-
-  it('sets the refresh cookie, as /local does, when the refresh token is kept out of the body', async () => {
-    await seedUpUser({ email: 'gql-cookie@example.com' });
-
-    const res = await signIn('gql-cookie@example.com');
-    const cookies = res.headers.getSetCookie();
-
-    expect(res.body.errors).toBeUndefined();
-    expect(res.body.data.login.jwt).toEqual(expect.any(String));
-    expect(cookies.find((cookie) => cookie.startsWith('strapi_up_refresh='))).toMatch(/httponly/i);
   });
 });

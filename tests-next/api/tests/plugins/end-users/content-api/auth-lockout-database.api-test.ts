@@ -21,8 +21,11 @@ const data = dataOf(() => ctx.server);
 describe('end-users: the lockout holds with the rate limit kept in the database', () => {
   // Better Auth's database rate limiter deletes every row of its own table older than its longest
   // window, whenever a window rolls over. The lockout's counters are in a table of their own, so a
-  // lockout of 15 minutes is still in force after that has run.
-  const PAST_THE_LONGEST_WINDOW = 70_000;
+  // lockout of 15 minutes is still in force after that has run. The longest window is not the
+  // configured one: Better Auth's own rules for the password-reset and verification-email routes
+  // are 60 seconds whatever `rateLimit` says, and its pruning cutoff counts them, so no config value
+  // of the test app shortens the wait. It is the 60 seconds, and two for the clock.
+  const PAST_THE_LONGEST_WINDOW = 62_000;
 
   beforeAll(async () => {
     ctx = await setupEndUsersApp({

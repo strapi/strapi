@@ -25,7 +25,7 @@ import {
 } from '../utils/content-api-auth';
 import { cookieOf } from '../utils/content-api-request';
 import { clearSentEmails, emailsAfter } from '../utils/setup-end-users-app';
-import { totpFromUri } from '../utils/totp';
+import { settledTotpFromUri, totpFromUri } from '../utils/totp';
 
 const SESSION_UID = 'plugin::end-users.session';
 const VERIFICATION_UID = 'plugin::end-users.verification';
@@ -259,7 +259,7 @@ describe('end-users: the plugin endpoints, over the whole stack', () => {
       // Confirmed with the code of the period before, as an authenticator a little behind shows it:
       // a code is taken once, and the sign-in below uses the current one
       const verified = await rq.post('/api/auth/two-factor/verify-totp', {
-        body: { code: totpFromUri(enabled.body.totpURI, -1) },
+        body: { code: await settledTotpFromUri(enabled.body.totpURI, -1) },
         headers: { cookie, ...FROM_FRONT_END },
       });
 

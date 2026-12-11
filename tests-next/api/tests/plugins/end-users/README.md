@@ -81,102 +81,97 @@ Decisions:
 
 ## The suites
 
-Pilot, migrated: `admin/settings`, `migration/seed`, and `tests/core/email/template-table`.
-Batch 1, migrated: `admin/migration`, `admin/user-security`, `admin/conditions`,
-`content-api/banned-otp-reset`, `content-api/reset-race`, `graphql/permissions`, `compat/users`,
-`compat/legacy-tokens`, `graphql/email-templates` and `core/email/templates`.
-Batch 2, migrated: `acceptance/condition-matrix`, `admin/roles`, `content-api/policies`,
-`content-api/providers`, `compat/auth`, `compat/connect`, `compat/graphql` and `compat/sessions`.
-Their rows are gone from the table below.
+Every end-users suite of `tests/api` is here, with its test names and counts unchanged. The
+largest were split by top-level `describe`, because CI splits files, not tests, across workers
+and shards, so one long file is the long pole: `content-api/auth` into eight `auth-*` files,
+`content-api/permissions` into seven `permissions-*` files, `migration/migrate` into
+`migrate-start`, `migrate-resume`, `migrate-schema-sync` and four `migrate-stops-*`,
+`migration/check` into `check-report` and `check-data`, `content-api/providers` into
+`providers-admin` and `providers-linking`, and the two small `describe` blocks of
+`compat/graphql` into `graphql-login-options`. Keep a file under about 90 seconds alone.
 
 - `migration/seed`: the first test is moved as is. The second checked that the old harness put
   the shared app's files back; with one app per file there is nothing to put back, so it now
   checks the switch it is the harness for: the same app boots with end-users, without the Users &
   Permissions user, and the memo points at the end user.
 
-The rest, by what they need (instances = boots in the old file):
+Things that needed care:
 
-| Suite                       | Lines | Instances | Needs                                                                         | Class                |
-| --------------------------- | ----: | --------: | ----------------------------------------------------------------------------- | -------------------- |
-| `content-api/auth`          |  2639 |         5 | Emails (39), register, profile, `NODE_ENV` (see below)                        | per describe, split  |
-| `content-api/permissions`   |  3119 |         1 | Fixture types, `jest.fn`, `jest.spyOn(strapi.log.debug)`, 84 `strapi.*` calls | server script, split |
-| `migration/after-migration` |   551 |         1 | U&P project, fake OIDC, emails                                                | restart              |
-| `migration/check`           |   230 |         3 | U&P project, both plugins on (check mode)                                     | restart              |
-| `migration/self-relation`   |    86 |         2 | U&P project with `friends`                                                    | restart              |
-| `migration/stores`          |   303 |         1 | U&P project, `jest.spyOn(strapi.log.info)` (server script)                    | restart              |
-| `migration/provider-link`   |   559 |         4 | U&P project, fake OIDC, fetch mock, raw database reads                        | restart + db         |
-| `migration/migrate`         |   857 |        13 | U&P project, raw database reads (18), `forgetMigration`                       | restart + db         |
-| `migration/rollback`        |   411 |        10 | U&P project, raw database reads, migrate then roll back then U&P again        | restart + db         |
-| `migration/rehearsal`       |   195 |         2 | 2,000 users inserted with knex, timed; sized by `END_USERS_REHEARSAL_USERS`   | restart + db         |
-
-No suite is without an equivalent, but a few things need care:
-
-- **Helpers batch 2 added** (`utils/`): `compat.ts`, `cookies.ts`, `fake-oidc.ts`, `seedNotes` and
-  the `noteAttributes` option of `scaffoldFixtureTypes`, `setSettings`, `reloadEngine`,
-  `createSession`, a `banReason` option of `seedUpUser`, and `fixtures/provider-package/`. The route
-  and role stand-ins each suite needs are server scripts next to it (`*/server/*.js`).
-- **Helpers batch 1 added** (`utils/`): `permissions.ts` (rows, `ENGINE_UIDS`, the default
-  Authenticated grants, copied from the plugin), `end-users-fixtures.ts` with its server script
-  (`setRolePermissions`, `resetRoles`, `seedUpUser`, `visibleFields`, `createSignedInUser`,
-  `emptyTables`), `fixtures.ts` (`scaffoldFixtureTypes`: note, folder, article, tag, organization,
-  `shared.seo`), and `totp.ts`. Roles an admin test needs are made with `seed(server, plan)` after
-  boot.
 - **`NODE_ENV`.** The old instances ran under `NODE_ENV=test`; these servers run `development`.
-  Found in batch 1: Better Auth answers 403 to a sign-in or reset without an `Origin` header here,
-  so the requests that stand for a front end send `TEST_ORIGIN` (it was never sent before).
-  Better Auth skips its origin and CSRF checks under `test`, and `content-api/auth` asserts
-  `NODE_ENV === 'test'` to explain a check. Those tests have to be read again: the checks are now
-  on, which is closer to production, and the assertion about the environment goes. Batch 2 found
-  no other request that needed the header: the compatible routes (`/api/auth/local`, reset,
-  confirmation, connect) answered as before without it.
+  Better Auth answers 403 to an email or username sign-in without an `Origin` header here, so the
+  requests that stand for a front end send `TEST_ORIGIN`. Better Auth also skips its origin and
+  CSRF checks under `test`: the test that refuses a cookie session from an untrusted origin keeps
+  its intent through `serverNodeEnv`, which asserts the server is not running under `test`. The
+  migration file plan counts as development only with `NODE_ENV=development` and `autoReload` on,
+  so the `check` tests set both explicitly (`setEnvironment`).
 - **`strapi.reload` spies** (`admin/roles`, `admin/conditions`). A condition write asks the server
   to restart. Here it would restart for real, so a server script replaces `strapi.reload` in
-  `register` (`admin/server/conditions.js`, `admin/server/roles.js`): nothing restarts, and the
-  service goes on refusing writes as it does while the restart is awaited.
-- **A boot that must fail** (`content-api/policies`). `setupEndUsersApp` rejects with the server's
-  output when the app exits before it is ready, so the test awaits it with `rejects.toThrow(...)`;
-  the misconfigured route is chosen by an env var the server script reads.
-- **Raw database reads** (`inspectDatabase`, `forgetMigration`, the rehearsal's bulk insert).
-  These ran knex in the test process on the app's database, also while no instance was up. See
-  "Still to build".
+  `register` (`admin/server/conditions.js`, `admin/server/roles.js`).
+- **A boot that must fail** (`content-api/policies`, `migration/migrate`, `migration/check`).
+  `setupEndUsersApp` rejects with the server's output when the app exits before it is ready;
+  `migrateFails` and `checkModeFails` return only what that start printed.
+- **Database state with no server up** (after a refused start, a rollback, a patched record).
+  `migrationDb(target)` runs the operation as a server script action on `strapi.db.connection`
+  while the server is up, and in a small node process with its own knex connection
+  (`utils/server/migration-db-cli.js`) while it is down. `knex` resolves from the repository root;
+  nothing was added to this workspace's dependencies.
+- **Plugin internals** (`stores`, `provider-link`) are loaded by their server scripts from the
+  plugin's `dist/`, so the plugin has to be built.
 
-### Still to build
+Helpers, beyond the harness table above:
 
-- `inspectDatabase(ctx, fn)`: a knex connection from the test process to the app's database
-  (`databaseEnv(app, database)` gives the connection), for state read between restarts. It needs
-  `knex` in this workspace's `devDependencies` (the drivers already resolve from the repo root).
-  While the server runs, a server script action on `strapi.db.connection` is the alternative.
-- `forgetMigration`: that helper, or a server script action, deleting the two store keys, the
-  internal migration log rows and the `eu_stg_*` tables.
-- A `checkInstance` equivalent: Users & Permissions and end-users both on, migration `'check'`.
+- `permissions.ts`, `end-users-fixtures.ts` (with its server script), `fixtures.ts`, `totp.ts`,
+  `compat.ts`, `cookies.ts`, `fake-oidc.ts`, and `fixtures/provider-package/`.
+- `content-api-request.ts` (`createRq`, the old `rq` shape), `content-api-strapi.ts` (`dataOf`,
+  the old `strapi.documents` / `strapi.db.query` call shape), `content-api-auth.ts`
+  (`setupAuthApp`, `setupEndpointsApp`, `endpointKit`), `content-api-permissions.ts`
+  (`setupPermissionsApp`, `permissionsKit`, `grant`), with their server scripts in `utils/server/`.
+- `migration-app.ts` (`migrate`, `migrateFails`, `usersPermissionsAgain`, `checkMode`,
+  `checkModeFails`, `dbOf`, store, service and record calls), `migration-db.ts` (`migrationDb`),
+  and `users-permissions-project.ts` (`setupUsersPermissionsProject`,
+  `reseedUsersPermissionsProject`).
+
+`packages/plugins/end-users/scripts/adapter-races.ts`, a database rehearsal run by hand on Postgres
+and MySQL, still runs through the old runner and the helpers in `tests/api/plugins/end-users/utils/`,
+which stay for it.
 
 ## Runtimes
 
 Local, SQLite, one file at a time (the old suite runs files one after the other in one process):
 
-| Suite                          | `tests/api` | here |
-| ------------------------------ | ----------: | ---: |
-| `admin/settings`               |      11.4 s | 15 s |
-| `migration/seed`               |      20.4 s | 32 s |
-| `core/email/template-table`    |      10.2 s | 14 s |
-| `admin/migration`              |      14.6 s | 16 s |
-| `admin/user-security`          |      21.1 s | 24 s |
-| `admin/conditions`             |       5.1 s | 31 s |
-| `content-api/banned-otp-reset` |       6.7 s | 18 s |
-| `content-api/reset-race`       |      10.8 s | 21 s |
-| `graphql/permissions`          |       9.4 s | 21 s |
-| `compat/users`                 |      17.0 s | 33 s |
-| `compat/legacy-tokens`         |      10.4 s | 21 s |
-| `graphql/email-templates`      |      10.9 s | 15 s |
-| `core/email/templates`         |       4.4 s | 15 s |
-| `acceptance/condition-matrix`  |      25.0 s | 35 s |
-| `admin/roles`                  |      20.0 s | 22 s |
-| `content-api/policies`         |      15.0 s | 23 s |
-| `content-api/providers`        |      16.0 s | 65 s |
-| `compat/auth`                  |      33.0 s | 53 s |
-| `compat/connect`               |      16.0 s | 34 s |
-| `compat/graphql`               |      18.0 s | 57 s |
-| `compat/sessions`              |      19.0 s | 40 s |
+| Suite                               | `tests/api` |            here |
+| ----------------------------------- | ----------: | --------------: |
+| `admin/settings`                    |      11.4 s |            15 s |
+| `migration/seed`                    |      20.4 s |            32 s |
+| `core/email/template-table`         |      10.2 s |            14 s |
+| `admin/migration`                   |      14.6 s |            16 s |
+| `admin/user-security`               |      21.1 s |            24 s |
+| `admin/conditions`                  |       5.1 s |            31 s |
+| `content-api/banned-otp-reset`      |       6.7 s |            18 s |
+| `content-api/reset-race`            |      10.8 s |            21 s |
+| `graphql/permissions`               |       9.4 s |            21 s |
+| `compat/users`                      |      17.0 s |            33 s |
+| `compat/legacy-tokens`              |      10.4 s |            21 s |
+| `graphql/email-templates`           |      10.9 s |            15 s |
+| `core/email/templates`              |       4.4 s |            15 s |
+| `acceptance/condition-matrix`       |      25.0 s |            35 s |
+| `admin/roles`                       |      20.0 s |            22 s |
+| `content-api/policies`              |      15.0 s |            23 s |
+| `content-api/providers` (2 files)   |      16.0 s |    31–34 s each |
+| `compat/auth`                       |      33.0 s |            53 s |
+| `compat/connect`                    |      16.0 s |            34 s |
+| `compat/graphql` (2 files)          |      18.0 s |    22–33 s each |
+| `compat/sessions`                   |      19.0 s |            40 s |
+| `content-api/auth` (8 files)        |       134 s | up to 79 s each |
+| `content-api/permissions` (7 files) |      40.5 s |    34–52 s each |
+| `migration/after-migration`         |        27 s |            47 s |
+| `migration/check` (2 files)         |        24 s |    22–30 s each |
+| `migration/self-relation`           |        21 s |            39 s |
+| `migration/stores`                  |        22 s |            38 s |
+| `migration/provider-link`           |        26 s |            46 s |
+| `migration/migrate` (7 files)       |       173 s |    32–89 s each |
+| `migration/rollback`                |        55 s |            86 s |
+| `migration/rehearsal`               |        25 s |            43 s |
 
 Each file here generates its own app and boots in its own process, which costs a few seconds per
 file, and the seed file boots three times (seed, Users & Permissions, end-users). The files run in
@@ -186,7 +181,31 @@ time while another test run shared the machine.
 
 Batch 2 (rows above, from `condition-matrix` down) was measured the same way, the old files one
 after the other with `--no-generate-app` and the new ones one file at a time. The files that boot
-several apps cost the most: `providers` (four apps, run one after the other in one worker, about
-15 s each) and `graphql` (three). Split such a file across workers if it becomes the long pole of
-the folder. The whole `tests/plugins/end-users` folder with `tests/core/email` and
-`tests/plugins/graphql/email-templates.api-test.ts` (22 files, 257 tests) took 91 s in one run.
+several apps cost the most, and were split across workers once they were the long pole of the
+folder (`providers`, `graphql`, `check`, `migrate`; see "The suites"). The split rows give the
+range of the single-file runtimes of the new files. The whole `tests/plugins/end-users` folder
+with `tests/core/email` and `tests/plugins/graphql/email-templates.api-test.ts` (54 files, 494
+tests) takes 150–250 s in one run depending on what else the machine is doing, against 471 s for the 45 files before the split.
+
+`migration/migrate` boots about thirty times (each a real process of 10–14 s). It is seven files:
+`migrate-start` (the start control and the first boot), `migrate-resume` (earlier work left
+behind), `migrate-schema-sync`, and four `migrate-stops-*` (a start that fails on one kind of SQL
+statement, then finishes on the next start). What the stops files share is `utils/migrate-kit.ts`
+(`stopsPartWay`, `SEVERAL_BOOTS`, `storedRecord`). A file that boots an app takes the project the
+app was set up with: it seeds again only for a group that follows another.
+
+Things that depend on the machine and not on the code, learned from runs of the whole folder:
+
+- **A case that boots the app several times** (`migrate-stops-*`, `check-data`, the second `seed`
+  case) takes 35–60 s with the other files running, and the default timeout is 60 s. They pass
+  `SEVERAL_BOOTS` (180 s) as their own timeout. A timeout is not raised for a wait that is not a
+  boot.
+- **A one-time code of the previous period** is good until the end of the current 30-second
+  period. A machine running many apps answers seconds late, so a code worked out in the last
+  seconds of a period reached the server in the next one and was refused (`auth-second-factor`,
+  "takes a code from the period before this one once"). `settledTotpFromUri` (`utils/totp.ts`)
+  waits for a period with eight seconds left before it works that code out; use it for any code
+  of `-1`.
+- **`auth-lockout-database` waits 62 s**, which no config shortens: Better Auth's database rate
+  limiter deletes the rows older than the longest of its windows, and its own rules for the
+  password-reset and verification-email routes are 60 s whatever `rateLimit` says.

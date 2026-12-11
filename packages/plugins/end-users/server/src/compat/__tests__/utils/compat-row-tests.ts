@@ -6,7 +6,7 @@ import type { CompatRow } from '../../rows';
  * Paths are relative to the repository root.
  */
 
-const MIGRATION = 'tests/api/plugins/end-users/migration';
+const MIGRATION = 'tests-next/api/tests/plugins/end-users/migration';
 const NEXT_API = 'tests-next/api/tests/plugins/end-users/compat';
 const PLUGIN = 'packages/plugins/end-users/server/src';
 
@@ -15,11 +15,12 @@ const users = `${NEXT_API}/users.api-test.ts`;
 const sessions = `${NEXT_API}/sessions.api-test.ts`;
 const connect = `${NEXT_API}/connect.api-test.ts`;
 const graphql = `${NEXT_API}/graphql.api-test.ts`;
+const graphqlLogin = `${NEXT_API}/graphql-login-options.api-test.ts`;
 const legacy = `${NEXT_API}/legacy-tokens.api-test.ts`;
 
 /** The cases on a database migrated from Users & Permissions */
-const after = `${MIGRATION}/after-migration.test.api.ts`;
-const stores = `${MIGRATION}/stores.test.api.ts`;
+const after = `${MIGRATION}/after-migration.api-test.ts`;
+const stores = `${MIGRATION}/stores.api-test.ts`;
 
 const compatPlugin = `${PLUGIN}/engine/better-auth/__tests__/strapi-compat.vitest.test.ts`;
 const emailPlugin = `${PLUGIN}/engine/better-auth/__tests__/strapi-email.vitest.test.ts`;
@@ -393,7 +394,7 @@ export const COMPAT_ROW_TESTS: Record<CompatRow['row'], CompatRowTest[]> = {
       file: compatPlugin,
       title: 'declares a rate-limit rule for each compat path and none for the native ones',
     },
-    { file: graphql, title: 'limits the sixth login attempt like REST' },
+    { file: graphqlLogin, title: 'limits the sixth login attempt like REST' },
     { file: after, title: 'locks a migrated account after five wrong passwords' },
   ],
   27: [

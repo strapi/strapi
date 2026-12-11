@@ -93,7 +93,7 @@ export const CODE_FINDING_SEVERITY: Readonly<Record<CodeFindingRule, Severity>> 
 
 /**
  * Milliseconds the migrated start took per 1,000 users in the rehearsal
- * (`tests/api/plugins/end-users/migration/rehearsal.test.api.ts`), by database. `null` where it has
+ * (`tests-next/api/tests/plugins/end-users/migration/rehearsal.api-test.ts`), by database. `null` where it has
  * not been measured: the report then gives no estimate rather than a guess. The rates come from a
  * fast workstation, so what they give is a lower bound, and the admin words it as one.
  */

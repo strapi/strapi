@@ -6,36 +6,36 @@
  * with that provider spends, once, while the compatibility mode is on.
  *
  * Over the whole stack. Facebook is Better Auth's own provider, with the Graph API it calls answered
- * by the test (`withMockedFetch`); Keycloak is a generic OpenID Connect provider, against a fake
- * issuer. The sign-ins go through `/api/connect/:provider`, as a front end written for Users &
- * Permissions does.
+ * by the server (a script that replaces its `fetch`); Keycloak is a generic OpenID Connect provider,
+ * against a fake issuer. The sign-ins go through `/api/connect/:provider`, as a front end written
+ * for Users & Permissions does.
  */
-import { createAuthRequest, createRequest } from 'api-tests/request';
-import { createMockResponse, withMockedFetch } from '../utils/mock-fetch';
-import type { Core } from '@strapi/types';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { queryDb, runInServer, stopAllServers } from '@strapi/tests-shared';
 
 import {
-  pendingLinkIdentifier,
-  pendingLinkSecret,
-} from '../../../../../packages/plugins/end-users/server/src/utils/pending-link';
-import { startFakeOidc } from '../utils/fake-oidc';
-import type { FakeOidc, FakeOidcUser } from '../utils/fake-oidc';
-import { TEST_PASSWORD } from '../utils/permissions';
-import { resetDatabase } from '../utils/reset-database';
+  createAdminClient,
+  createClient,
+  SUPER_ADMIN,
+  type Client,
+  type Response,
+} from '../../../helpers';
+import { cookiesOf } from '../utils/cookies';
+import { seedUpUser } from '../utils/end-users-fixtures';
+import { startFakeOidc, type FakeOidc, type FakeOidcUser } from '../utils/fake-oidc';
+import { dbOf, migrate, migrateFails, migrationRecord } from '../utils/migration-app';
 import {
-  forgetMigration,
-  inspectDatabase,
-  migratedInstance,
-  removeProjectTypes,
-  seedUsersPermissionsProject,
+  setupUsersPermissionsProject,
+  type FixtureUser,
+  type UsersPermissionsProjectApp,
 } from '../utils/users-permissions-project';
-import type { FixtureUser, UsersPermissionsProject } from '../utils/users-permissions-project';
 
 const USER_UID = 'plugin::end-users.user';
 const ACCOUNT_UID = 'plugin::end-users.account';
 const SESSION_UID = 'plugin::end-users.session';
-const VERIFICATION_UID = 'plugin::end-users.verification';
 const PROVIDERS = '/end-users/providers';
+const SCRIPT = 'provider-link';
 // Built at run time: no secret-shaped literal in the source
 const CLIENT_SECRET = ['fake', 'client', 'secret', 'value'].join('-');
 const FACEBOOK_APP = 'facebook-app-id';
@@ -47,57 +47,25 @@ const PENDING = 'migrated-provider-link:%';
  */
 const FACEBOOK_USERS: FixtureUser[] = ['erin', 'frank', 'dave', 'bob'];
 
-type Res = Awaited<ReturnType<ReturnType<typeof createRequest>['get']>>;
-
-/** The cookies of a response, as a client sends them back */
-const cookiesOf = (res: Res) =>
-  ((res.headers['set-cookie'] ?? []) as unknown as string[])
-    .map((cookie) => cookie.split(';')[0])
-    .join('; ');
-
-const hasSession = (res: Res) => /strapi\.session_token=[^;]/.test(cookiesOf(res));
+const hasSession = (res: Response) => /strapi\.session_token=[^;]/.test(cookiesOf(res));
 
 /** What the connect callback sends the front end when the sign-in failed, or `null` */
-const errorOf = (res: Res): string | null => {
-  const url = new URL(res.headers.location as string);
+const errorOf = (res: Response): string | null => {
+  const url = new URL(res.headers.get('location') as string);
 
   return url.searchParams.get('error_description') ?? url.searchParams.get('error');
 };
 
-const json = (body: unknown) =>
-  createMockResponse({
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-/** The Graph API, as Facebook answers this app for the user whose profile is given */
-const graphApi = (profile: Record<string, unknown>) => (url: string) => {
-  if (url.startsWith('https://graph.facebook.com/v24.0/oauth/access_token')) {
-    return json({ access_token: 'facebook-access', token_type: 'bearer', expires_in: 3600 });
-  }
-
-  if (url.startsWith('https://graph.facebook.com/debug_token')) {
-    return json({ data: { is_valid: true, app_id: FACEBOOK_APP, user_id: profile.id } });
-  }
-
-  if (url.startsWith('https://graph.facebook.com/me')) {
-    return json({ ...profile, picture: { data: { url: 'https://example.com/picture.png' } } });
-  }
-
-  return undefined;
-};
-
 describe('migration from users-permissions: provider users are linked on their first sign-in', () => {
-  let project: UsersPermissionsProject;
-  let strapi: Core.Strapi | undefined;
+  let ctx: UsersPermissionsProjectApp;
   let oidc: FakeOidc;
-  let rq;
-  let rqAdmin;
+  let rq: Client;
+  let rqAdmin: Client;
 
-  const documentIdOf = (key: FixtureUser) => project.users[key].documentId;
+  const documentIdOf = (key: FixtureUser) => ctx.project.users[key].documentId;
 
   const count = (uid: string, where: Record<string, unknown>) =>
-    strapi!.db.query(uid as never).count({ where });
+    queryDb(ctx.server, uid as never, 'count', { where }) as Promise<number>;
 
   const accountsOf = (key: FixtureUser) => count(ACCOUNT_UID, { userId: documentIdOf(key) });
 
@@ -105,14 +73,36 @@ describe('migration from users-permissions: provider users are linked on their f
 
   /** The pending links the database holds, for one user or for all of them */
   const pendingLinks = (key?: FixtureUser) =>
-    inspectDatabase(async (db) => {
-      const query = db('eu_verifications').where('identifier', 'like', PENDING);
-      const row = await (key ? query.where('value', documentIdOf(key)) : query)
-        .count({ c: '*' })
-        .first();
-
-      return Number(row?.c);
+    dbOf(ctx).count('eu_verifications', {
+      whereLike: { identifier: PENDING },
+      ...(key ? { where: { value: documentIdOf(key) } } : {}),
     });
+
+  /** The Graph API answers for these profiles while `fn` runs, and goes back to the real one after */
+  const withGraphApi = async <T>(
+    action: 'setGraphApi' | 'setGraphApiForMany',
+    args: Record<string, unknown>,
+    fn: () => Promise<T>
+  ): Promise<T> => {
+    await runInServer(ctx.server, SCRIPT, action, { appId: FACEBOOK_APP, ...args });
+
+    try {
+      return await fn();
+    } finally {
+      await runInServer(ctx.server, SCRIPT, 'clearGraphApi');
+    }
+  };
+
+  /** The callback URL of a started sign-in, with the code Facebook would have sent back */
+  const callbackOf = (start: Response, code: string) => {
+    const authorize = new URL(start.headers.get('location') as string);
+    const back = new URL(authorize.searchParams.get('redirect_uri') as string);
+
+    back.searchParams.set('code', code);
+    back.searchParams.set('state', authorize.searchParams.get('state') as string);
+
+    return `${back.pathname}${back.search}`;
+  };
 
   /**
    * A browser signing in with Facebook through `/api/connect/facebook`, to the response of the
@@ -123,21 +113,9 @@ describe('migration from users-permissions: provider users are linked on their f
 
     expect(start.status).toBe(302);
 
-    const authorize = new URL(start.headers.location as string);
-    const back = new URL(authorize.searchParams.get('redirect_uri') as string);
-
-    back.searchParams.set('code', 'facebook-code');
-    back.searchParams.set('state', authorize.searchParams.get('state') as string);
-
-    let callback: Res | undefined;
-
-    await withMockedFetch(graphApi(profile), async () => {
-      callback = await rq.get(`${back.pathname}${back.search}`, {
-        headers: { cookie: cookiesOf(start) },
-      });
-    });
-
-    return callback as Res;
+    return withGraphApi('setGraphApi', { profile }, () =>
+      rq.get(callbackOf(start, 'facebook-code'), { headers: { cookie: cookiesOf(start) } })
+    );
   };
 
   /**
@@ -147,90 +125,27 @@ describe('migration from users-permissions: provider users are linked on their f
    */
   const signInsWithFacebook = async (profiles: Array<Record<string, unknown>>) => {
     const starts = await Promise.all(profiles.map(() => rq.get('/api/connect/facebook')));
-    const indexOf = (name: string, url: string, init?: RequestInit) => {
-      const text = [
-        url,
-        String(init?.body ?? ''),
-        JSON.stringify(Object.fromEntries(new Headers(init?.headers).entries())),
-      ].join(' ');
-      const found = new RegExp(`${name}-(\\d+)`).exec(text);
 
-      return found ? Number(found[1]) : -1;
-    };
-    let callbacks: Res[] = [];
-
-    await withMockedFetch(
-      (url, init) => {
-        const code = indexOf('facebook-code', url, init);
-        const token = indexOf('facebook-access', url, init);
-
-        if (url.startsWith('https://graph.facebook.com/v24.0/oauth/access_token') && code >= 0) {
-          return json({ access_token: `facebook-access-${code}`, token_type: 'bearer' });
-        }
-
-        if (token < 0) {
-          return undefined;
-        }
-
-        if (url.startsWith('https://graph.facebook.com/debug_token')) {
-          return json({
-            data: { is_valid: true, app_id: FACEBOOK_APP, user_id: profiles[token].id },
-          });
-        }
-
-        return url.startsWith('https://graph.facebook.com/me')
-          ? json({ ...profiles[token], picture: { data: { url: 'https://example.com/p.png' } } })
-          : undefined;
-      },
-      async () => {
-        callbacks = await Promise.all(
-          starts.map((start, index) => {
-            const authorize = new URL(start.headers.location as string);
-            const back = new URL(authorize.searchParams.get('redirect_uri') as string);
-
-            back.searchParams.set('code', `facebook-code-${index}`);
-            back.searchParams.set('state', authorize.searchParams.get('state') as string);
-
-            return rq.get(`${back.pathname}${back.search}`, {
-              headers: { cookie: cookiesOf(start) },
-            }) as Promise<Res>;
+    return withGraphApi('setGraphApiForMany', { profiles }, () =>
+      Promise.all(
+        starts.map((start, index) =>
+          rq.get(callbackOf(start, `facebook-code-${index}`), {
+            headers: { cookie: cookiesOf(start) },
           })
-        );
-      }
+        )
+      )
     );
-
-    return callbacks;
   };
 
   /** A user of the new engine with a pending link of Facebook for their address, as a migration leaves one */
-  const userWithLink = async (email: string) => {
-    const user = await strapi!.documents(USER_UID).create({
-      data: { email, name: 'Linked', emailVerified: true },
-    });
-
-    await strapi!.db.query(VERIFICATION_UID).create({
-      data: {
-        identifier: pendingLinkIdentifier('facebook', email, pendingLinkSecret(strapi!)),
-        value: user.documentId,
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      },
-    });
-
-    return user.documentId as string;
-  };
+  const userWithLink = (email: string) =>
+    runInServer<string>(ctx.server, SCRIPT, 'createUserWithLink', { email });
 
   const linksOf = (documentId: string) =>
-    inspectDatabase(async (db) =>
-      Number(
-        (
-          await db('eu_verifications')
-            .where('identifier', 'like', PENDING)
-            .where('value', documentId)
-            .count({ c: '*' })
-            .first()
-        )?.c
-      )
-    );
+    dbOf(ctx).count('eu_verifications', {
+      whereLike: { identifier: PENDING },
+      where: { value: documentId },
+    });
 
   /** The same through the fake issuer that stands in for Keycloak */
   const signInWithKeycloak = async (user: { sub: string; email: string; name: string }) => {
@@ -241,49 +156,48 @@ describe('migration from users-permissions: provider users are linked on their f
 
     expect(start.status).toBe(302);
 
-    const authorize = await fetch(start.headers.location as string, { redirect: 'manual' });
+    const authorize = await fetch(start.headers.get('location') as string, { redirect: 'manual' });
     const back = new URL(authorize.headers.get('location') as string);
 
-    return rq.get(`${back.pathname}${back.search}`, {
-      headers: { cookie: cookiesOf(start) },
-    }) as Res;
+    return rq.get(`${back.pathname}${back.search}`, { headers: { cookie: cookiesOf(start) } });
   };
 
-  const expectRefused = (callback: Res) => {
+  const expectRefused = (callback: Response) => {
     expect(callback.status).toBe(302);
     expect(errorOf(callback)).toBe('account_not_linked');
     expect(hasSession(callback)).toBe(false);
   };
 
-  const expectSignedIn = (callback: Res) => {
+  const expectSignedIn = (callback: Response) => {
     expect(callback.status).toBe(302);
     expect(errorOf(callback)).toBeNull();
     expect(hasSession(callback)).toBe(true);
   };
 
-  const stop = async () => {
-    await strapi?.destroy();
-    strapi = undefined;
-  };
-
   beforeAll(async () => {
-    await resetDatabase();
-    project = await seedUsersPermissionsProject();
-
-    await inspectDatabase(async (db) => {
-      await db('up_users')
-        .whereIn(
-          'id',
-          FACEBOOK_USERS.map((key) => project.users[key].id)
-        )
-        .update({ provider: 'facebook' });
-      await db('up_users').where('id', project.users.alice.id).update({ provider: 'keycloak' });
-    });
-
     oidc = await startFakeOidc();
-    strapi = await migratedInstance(project, { instance: { fakeOidc: oidc } });
-    rq = createRequest({ strapi });
-    rqAdmin = await createAuthRequest({ strapi });
+    ctx = await setupUsersPermissionsProject({ name: 'end-users-migration-provider-link' });
+
+    // Users & Permissions is the app that is running: the providers go into its table
+    await dbOf(ctx).update(
+      'up_users',
+      { whereIn: { id: FACEBOOK_USERS.map((key) => ctx.project.users[key].id) } },
+      { provider: 'facebook' }
+    );
+    await dbOf(ctx).update(
+      'up_users',
+      { where: { id: ctx.project.users.alice.id } },
+      { provider: 'keycloak' }
+    );
+
+    await migrate(ctx, {
+      scripts: [
+        path.join(__dirname, 'server', 'provider-link.js'),
+        path.join(__dirname, '..', 'utils', 'server', 'end-users-fixtures.js'),
+      ],
+    });
+    rq = createClient(ctx.server);
+    rqAdmin = await createAdminClient(ctx.server, SUPER_ADMIN);
 
     // The providers as an administrator sets them up after the move
     const facebook = await rqAdmin.put(`${PROVIDERS}/facebook`, {
@@ -306,10 +220,8 @@ describe('migration from users-permissions: provider users are linked on their f
   });
 
   afterAll(async () => {
-    await stop();
-    await forgetMigration();
-    removeProjectTypes();
-    await resetDatabase();
+    await stopAllServers();
+    await oidc?.stop();
   });
 
   it('records a pending link only for confirmed, unblocked users of a provider that never verifies an address', async () => {
@@ -318,14 +230,12 @@ describe('migration from users-permissions: provider users are linked on their f
 
     // Blocked, unconfirmed, a generic provider, and a provider that says what it verified
     for (const key of ['dave', 'bob', 'alice', 'carol'] as const) {
-      // eslint-disable-next-line no-await-in-loop
       expect({ key, links: await pendingLinks(key) }).toEqual({ key, links: 0 });
     }
 
     expect(await pendingLinks()).toBe(2);
 
     for (const key of [...FACEBOOK_USERS, 'alice' as const, 'carol' as const]) {
-      // eslint-disable-next-line no-await-in-loop
       expect(await accountsOf(key)).toBe(0);
     }
 
@@ -390,7 +300,7 @@ describe('migration from users-permissions: provider users are linked on their f
 
   it('refuses an address other than the one recorded', async () => {
     // Frank's address changed after the move; the link holds the one he had then
-    await strapi!.db.query(USER_UID).update({
+    await queryDb(ctx.server, USER_UID, 'update', {
       where: { documentId: documentIdOf('frank') },
       data: { email: 'frank.new@example.com' },
     });
@@ -404,16 +314,10 @@ describe('migration from users-permissions: provider users are linked on their f
 
   it('never spends a link through a generic OpenID Connect provider, or through another provider', async () => {
     // No migration records a link for a generic provider: this one is written by hand
-    await strapi!.db.query(VERIFICATION_UID).create({
-      data: {
-        identifier: pendingLinkIdentifier(
-          'keycloak',
-          'alice@example.com',
-          pendingLinkSecret(strapi!)
-        ),
-        value: documentIdOf('alice'),
-        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
-      },
+    await runInServer(ctx.server, SCRIPT, 'createPendingLink', {
+      provider: 'keycloak',
+      email: 'alice@example.com',
+      userDocumentId: documentIdOf('alice'),
     });
 
     expectRefused(
@@ -429,19 +333,7 @@ describe('migration from users-permissions: provider users are linked on their f
 
   it('refuses a user who has no pending link, as before', async () => {
     const email = 'not-migrated@example.com';
-    const user = await strapi!.documents(USER_UID).create({
-      data: { email, name: 'Not migrated', emailVerified: true },
-    });
-    const engine = strapi!.plugin('end-users').service('engine').get();
-
-    await strapi!.documents(ACCOUNT_UID).create({
-      data: {
-        userId: user.documentId,
-        providerId: 'credential',
-        accountId: user.documentId,
-        password: await engine.hashPassword(TEST_PASSWORD),
-      },
-    });
+    const user = await seedUpUser(ctx.server, { email });
 
     expectRefused(await signInWithFacebook({ id: 'fb-nm', name: 'NM', email }));
     expect(await count(ACCOUNT_UID, { userId: user.documentId })).toBe(1);
@@ -457,9 +349,8 @@ describe('migration from users-permissions: provider users are linked on their f
     );
 
     for (const key of ['dave', 'bob'] as const) {
-      // eslint-disable-next-line no-await-in-loop
       expect(await accountsOf(key)).toBe(0);
-      // eslint-disable-next-line no-await-in-loop
+
       expect(await sessionsOf(key)).toBe(0);
     }
   });
@@ -502,58 +393,47 @@ describe('migration from users-permissions: provider users are linked on their f
   });
 
   it('drops the pending links on a rollback, and takes a user linked through one back with that provider', async () => {
-    await stop();
-
-    await expect(migratedInstance(project, { migration: { rollback: true } })).rejects.toThrow(
+    expect(await migrateFails(ctx, { migration: { rollback: true } })).toMatch(
       /migration\.rollback/
     );
 
-    const after = await inspectDatabase(async (db) => ({
-      pending: Number(
-        (
-          await db('eu_verifications')
-            .where('identifier', 'like', PENDING)
-            .count({ c: '*' })
-            .first()
-        )?.c
-      ),
+    // The start that rolled back stopped itself: the database is read with no server on it
+    const db = dbOf(ctx);
+    const after = {
+      pending: await pendingLinks(),
       providers: Object.fromEntries(
         (
-          await db('up_users')
-            .whereIn(
-              'id',
-              (['erin', 'frank', 'alice'] as const).map((key) => project.users[key].id)
-            )
-            .select('id', 'provider')
+          await db.rows({
+            table: 'up_users',
+            whereIn: {
+              id: (['erin', 'frank', 'alice'] as const).map((key) => ctx.project.users[key].id),
+            },
+            select: ['id', 'provider'],
+          })
         ).map((row) => [row.id, row.provider])
       ),
-    }));
+    };
 
     expect(after.pending).toBe(0);
     // Linked through the pending link: the account is her first, so it names the provider. Frank
     // and alice were never linked and keep the provider they had
     expect(after.providers).toEqual({
-      [project.users.erin.id]: 'facebook',
-      [project.users.frank.id]: 'facebook',
-      [project.users.alice.id]: 'keycloak',
+      [ctx.project.users.erin.id]: 'facebook',
+      [ctx.project.users.frank.id]: 'facebook',
+      [ctx.project.users.alice.id]: 'keycloak',
     });
   });
 
   it('drops the pending links when compatibility mode is turned off and the cleanup runs', async () => {
     // A second migration records them again
-    strapi = await migratedInstance(project);
+    await migrate(ctx);
     expect(await pendingLinks()).toBeGreaterThan(0);
-    await stop();
 
-    strapi = await migratedInstance(project, {
-      instance: { pluginConfig: { compat: { usersPermissions: false } } },
-    });
+    await migrate(ctx, { pluginConfig: { compat: { usersPermissions: false } } });
 
-    const record = await inspectDatabase((db) =>
-      db('strapi_core_store_settings').where('key', 'plugin_end-users_migration').first('value')
-    );
+    const record = await migrationRecord(ctx.server);
 
-    expect(JSON.parse(record.value).cleanedUpAt).toEqual(expect.any(String));
+    expect(record.cleanedUpAt).toEqual(expect.any(String));
     expect(await pendingLinks()).toBe(0);
   });
 });
