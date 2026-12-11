@@ -30,6 +30,7 @@ import { useAPIErrorHandler } from '../../../../hooks/useAPIErrorHandler';
 import { useFetchClient } from '../../../../hooks/useFetchClient';
 import { deepEncodeQueryValues, useQueryParams } from '../../../../hooks/useQueryParams';
 import { useRBAC } from '../../../../hooks/useRBAC';
+import { useRoleTwoFactorRequirement } from '../../../../hooks/useRoleTwoFactorRequirement';
 import {
   useSettingsListFilters,
   useSettingsListHeaders,
@@ -56,7 +57,22 @@ const ListPage = () => {
     allowedActions: { canCreate, canDelete, canRead, canUpdate },
   } = useRBAC(permissions.settings?.roles);
 
-  const headers = useSettingsListHeaders('roles', TABLE_HEADERS);
+  const isTwoFactorRequiredFor = useRoleTwoFactorRequirement();
+  const coreHeaders = React.useMemo(
+    () =>
+      isTwoFactorRequiredFor
+        ? [
+            ...TABLE_HEADERS,
+            {
+              ...TWO_FACTOR_HEADER,
+              cellFormatter: (role: AdminRole) =>
+                isTwoFactorRequiredFor(role.id) ? <TwoFactorRequired /> : null,
+            },
+          ]
+        : TABLE_HEADERS,
+    [isTwoFactorRequiredFor]
+  );
+  const headers = useSettingsListHeaders('roles', coreHeaders);
   const { filters: filterOptions, toolbarFilters } = useSettingsListFilters(
     'roles',
     NO_CORE_FILTERS
@@ -316,6 +332,23 @@ const TABLE_HEADERS: InjectableSettingsListHeader<AdminRole>[] = [
   { name: 'description', label: { id: 'global.description', defaultMessage: 'Description' } },
   { name: 'usersCount', label: { id: 'global.users', defaultMessage: 'Users' } },
 ];
+
+/** Shown while two-factor authentication is on and the security settings are readable. */
+const TWO_FACTOR_HEADER: InjectableSettingsListHeader<AdminRole> = {
+  // Not a field of the role; the cell reads the security settings.
+  name: 'twoFactor' as keyof AdminRole,
+  label: { id: 'Settings.roles.list.header.mfa', defaultMessage: 'Two-factor' },
+};
+
+const TwoFactorRequired = () => {
+  const { formatMessage } = useIntl();
+
+  return (
+    <Typography textColor="neutral800">
+      {formatMessage({ id: 'Settings.roles.list.mfa.required', defaultMessage: 'Required' })}
+    </Typography>
+  );
+};
 
 /* -------------------------------------------------------------------------------------------------
  * Reducer

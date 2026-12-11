@@ -882,6 +882,13 @@ const authenticateAdminToken = async (
     return { authenticated: false, error: new UnauthorizedError('Token owner is deactivated') };
   }
 
+  // A token acts for its owner, so it must not outlast the owner's own way in: an account locked
+  // for missing its two-factor enrolment deadline cannot log in, and neither can its tokens. Always
+  // false while the two-factor feature is off.
+  if (await getService('mfa').isLocked(user.id)) {
+    return { authenticated: false, error: new UnauthorizedError('Token owner is locked') };
+  }
+
   await updateLastUsedAt(apiToken);
 
   const ability = await getService('permission').engine.generateTokenAbility(

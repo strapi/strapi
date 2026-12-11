@@ -16,7 +16,23 @@ const mockStrapi = {
     'plugin::upload.file': {},
     'plugin::upload.folder': {},
   },
+  get: jest.fn((name: string) => {
+    if (name !== 'models') {
+      throw new Error(`Unexpected container lookup: ${name}`);
+    }
+
+    return {
+      get: () => [
+        { uid: 'strapi::core-store' },
+        { uid: 'admin::mfa-factor' },
+        { uid: 'admin::mfa-recovery-code' },
+        { uid: 'plugin::example.internal' },
+      ],
+    };
+  }),
 } as unknown as Core.Strapi;
+
+const PROTECTED_ADMIN_UIDS = ['admin::user', 'admin::mfa-factor', 'admin::mfa-recovery-code'];
 
 describe('parseRestoreFromOptions', () => {
   test('full transfer deletes all entities before restore', () => {
@@ -119,5 +135,54 @@ describe('parseRestoreFromOptions', () => {
     );
 
     expect(restore.assets).toBe(false);
+  });
+
+  describe('protected admin models', () => {
+    test.each([
+      ['a full transfer', {}],
+      ['--only content', { only: ['content'] }],
+      ['--exclude config', { exclude: ['config'] }],
+      ['--only content,config', { only: ['content', 'config'] }],
+      ['--only config', { only: ['config'] }],
+      ['--exclude-content-types', { excludeContentTypes: ['api::category.category'] }],
+      ['--only-content-types', { onlyContentTypes: ['api::article.article'] }],
+    ] as Array<[string, Parameters<typeof parseRestoreFromOptions>[0]]>)(
+      'excludes admin content types and internal admin models for %s',
+      (_label, opts) => {
+        const restore = parseRestoreFromOptions(opts, mockStrapi);
+
+        expect(restore.entities?.exclude).toEqual(expect.arrayContaining(PROTECTED_ADMIN_UIDS));
+      }
+    );
+
+    test('never lists an admin uid in include, even when requested with --only-content-types', () => {
+      const restore = parseRestoreFromOptions(
+        { onlyContentTypes: ['api::article.article', 'admin::user'] },
+        mockStrapi
+      );
+
+      // `exclude` wins over `include` in the restore strategy
+      expect(restore.entities?.exclude).toEqual(expect.arrayContaining(['admin::user']));
+    });
+
+    test('does not add non-admin internal models to exclude', () => {
+      const restore = parseRestoreFromOptions({}, mockStrapi);
+
+      expect(restore.entities?.exclude).not.toContain('strapi::core-store');
+      expect(restore.entities?.exclude).not.toContain('plugin::example.internal');
+    });
+
+    test('lists each excluded uid once', () => {
+      const restore = parseRestoreFromOptions({ excludeContentTypes: ['admin::user'] }, mockStrapi);
+      const exclude = restore.entities?.exclude ?? [];
+
+      expect(exclude).toHaveLength(new Set(exclude).size);
+    });
+
+    test('scopes --exclude config deletion to user content types only', () => {
+      const restore = parseRestoreFromOptions({ exclude: ['config'] }, mockStrapi);
+
+      expect(restore.entities?.include?.some((uid) => uid.startsWith('admin::'))).toBe(false);
+    });
   });
 });

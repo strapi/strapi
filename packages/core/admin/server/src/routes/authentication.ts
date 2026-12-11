@@ -48,12 +48,6 @@ export default [
   },
   {
     method: 'POST',
-    path: '/reset-password',
-    handler: 'authentication.resetPassword',
-    config: { auth: false },
-  },
-  {
-    method: 'POST',
     path: '/logout',
     handler: 'authentication.logout',
     config: {

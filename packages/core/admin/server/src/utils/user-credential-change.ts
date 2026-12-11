@@ -1,0 +1,198 @@
+import type { Context } from 'koa';
+import type { Data } from '@strapi/types';
+import { has } from 'lodash';
+
+import type { AdminUser } from '../../../shared/contracts/shared';
+import { getSessionManager } from '../../../shared/utils/session-auth';
+import { hasSuperAdminRole } from '../domain/user';
+import { getCallingAdminToken } from '../services/permission/ceiling-requester';
+import { sendEmailChangedNotice } from './email-changed-notice';
+import { getService } from '.';
+
+interface CredentialChange {
+  /** The stored user, read when the request sends an email or a password. */
+  target: AdminUser | null;
+  isChangingEmail: boolean;
+  isChangingPassword: boolean;
+}
+
+/**
+ * Who may change a user's email or password through `PUT /users/:id`, and with what proof.
+ *
+ * - An admin API token acts for its owner but is not an interactive login: it cannot change the
+ *   credentials that sign anyone in.
+ * - Only a super admin may change a super admin's credentials.
+ * - The acting admin confirms with their own current password. An admin with no local password
+ *   (signed in through an identity provider) has none to give.
+ * - With two-factor authentication on, an acting admin who has a second factor also spends a
+ *   step-up for `users.credentials` naming the target, on their own account as on anyone else's,
+ *   as the profile asks for one. So does an admin with no local password, who steps up with a
+ *   recent login rather than acting on the session's authority alone.
+ * - On their own account, an admin follows the profile's rules: an account with no local password
+ *   cannot change its email, which its identity provider matches it by.
+ *
+ * Resolves to the change it found, and to `refuse`, a function that answers the request with the
+ * refusal, when the change may not go ahead. A missing or unusable step-up throws instead.
+ */
+export const checkUserCredentialChange = async (
+  ctx: Context,
+  id: Data.ID,
+  data: { email?: string; password?: string },
+  currentPassword: string | undefined
+): Promise<CredentialChange & { refuse: (() => unknown) | null }> => {
+  // Read only when the request sends a sign-in credential (the edit form always sends the email):
+  // the stored row tells a real email change from a resend and holds the target's roles.
+  const target =
+    has(data, 'email') || has(data, 'password')
+      ? ((await getService('user').findOne(id)) as AdminUser | null)
+      : null;
+
+  // Resending the stored address is not a change.
+  const isChangingEmail =
+    target !== null && data.email !== undefined && data.email !== target.email?.toLowerCase();
+  const isChangingPassword = target !== null && data.password !== undefined;
+
+  const change = { target, isChangingEmail, isChangingPassword };
+
+  if (target === null || (!isChangingEmail && !isChangingPassword)) {
+    return { ...change, refuse: null };
+  }
+
+  const actor = ctx.state.user as AdminUser;
+
+  if (getCallingAdminToken(ctx) !== null) {
+    return {
+      ...change,
+      refuse: () => ctx.forbidden("An API token cannot change a user's email or password"),
+    };
+  }
+
+  if (hasSuperAdminRole(target) && !hasSuperAdminRole(actor)) {
+    return {
+      ...change,
+      refuse: () =>
+        ctx.forbidden("Only a super admin can change a super admin's email or password"),
+    };
+  }
+
+  const isSelf = String(actor.id) === String(target.id);
+
+  if (isSelf && isChangingEmail && !actor.password) {
+    return {
+      ...change,
+      refuse: () =>
+        ctx.badRequest('ValidationError', {
+          email: ['Your email is managed by your identity provider'],
+        }),
+    };
+  }
+
+  if (!actor.password) {
+    await consumeStepUpIfRequired(ctx, actor, target);
+    return { ...change, refuse: null };
+  }
+
+  if (!currentPassword) {
+    return {
+      ...change,
+      refuse: () =>
+        ctx.badRequest('ValidationError', {
+          currentPassword: [
+            "Your current password is required to change a user's email or password",
+          ],
+        }),
+    };
+  }
+
+  const isValid = await getService('auth').validatePassword(currentPassword, actor.password);
+
+  if (!isValid) {
+    return {
+      ...change,
+      refuse: () =>
+        ctx.badRequest('ValidationError', {
+          currentPassword: ['Invalid credentials'],
+        }),
+    };
+  }
+
+  // After the password, so a wrong password burns no token
+  await consumeStepUpIfRequired(ctx, actor, target);
+
+  return { ...change, refuse: null };
+};
+
+/**
+ * Who may issue a new invitation link for a user who has not registered
+ * (`POST /users/:id/registration-token`). Whoever holds the link can register as that user, so it
+ * is a credential change on the target, under the same rules as `PUT /users/:id`, minus the
+ * acting admin's current password, which an email or password change asks for in its body:
+ *
+ * - An admin API token cannot issue one.
+ * - Only a super admin may issue one for a super admin.
+ * - With two-factor authentication on, an acting admin who has a second factor or no local
+ *   password spends a step-up for `users.credentials` naming the target. With it off, nothing
+ *   more is asked.
+ *
+ * `target` is the stored user, with its roles. Resolves to a function that answers the request
+ * with the refusal, or null when the link may be issued. A missing or unusable step-up throws.
+ */
+export const checkInvitationLinkRegeneration = async (
+  ctx: Context,
+  target: AdminUser
+): Promise<(() => unknown) | null> => {
+  if (getCallingAdminToken(ctx) !== null) {
+    return () => ctx.forbidden('An API token cannot issue an invitation link');
+  }
+
+  const actor = ctx.state.user as AdminUser;
+
+  if (hasSuperAdminRole(target) && !hasSuperAdminRole(actor)) {
+    return () => ctx.forbidden('Only a super admin can issue an invitation link for a super admin');
+  }
+
+  await consumeStepUpIfRequired(ctx, actor, target);
+
+  return null;
+};
+
+/**
+ * Spends the actor's step-up for `users.credentials` naming the target, when two-factor
+ * authentication is on and the actor has a second factor or no local password. With the feature
+ * off nothing changes: no step-up can be obtained then.
+ */
+const consumeStepUpIfRequired = async (
+  ctx: Context,
+  actor: AdminUser,
+  target: AdminUser
+): Promise<void> => {
+  const mfa = getService('mfa');
+  if (!mfa.isEnabled()) {
+    return;
+  }
+  if (actor.password && !(await mfa.isEnrolled(String(actor.id)))) {
+    return;
+  }
+  await mfa.consumeStepUp(ctx, 'users.credentials', { subjectId: target.id });
+};
+
+/**
+ * What follows a saved credential change: a new password signs the user out of every session, as
+ * on the profile, and the previous address is told about a new email.
+ */
+export const afterUserCredentialChange = async (
+  id: Data.ID,
+  { target, isChangingEmail, isChangingPassword }: CredentialChange,
+  newEmail: string | undefined
+): Promise<void> => {
+  if (isChangingPassword) {
+    const sessionManager = getSessionManager();
+    if (sessionManager && sessionManager.hasOrigin('admin')) {
+      await sessionManager('admin').invalidateRefreshToken(String(id));
+    }
+  }
+
+  if (isChangingEmail && target !== null && newEmail !== undefined) {
+    sendEmailChangedNotice(target, newEmail);
+  }
+};

@@ -29,7 +29,7 @@ jest.mock('../../hooks/useSessionKeepalive');
 const TOKEN_A = 'token-user-a';
 const TOKEN_B = 'token-user-b';
 const REPLACED_SESSION_NOTICE =
-  'You were signed in as another admin in a different tab. Unsaved changes were discarded.';
+  'You logged in as another admin in a different tab. Unsaved changes were discarded.';
 
 const USER_A = {
   id: 1,
@@ -1042,6 +1042,66 @@ describe('AuthProvider', () => {
     });
   });
 
+  describe('logout when the server cannot end the session', () => {
+    const LogoutProbe = () => {
+      const logout = useAuth('LogoutProbe', (state) => state.logout);
+      const token = useAuth('LogoutProbeToken', (state) => state.token);
+
+      return (
+        <>
+          <button type="button" onClick={() => void logout()}>
+            Log out
+          </button>
+          <span data-testid="token">{token ?? 'logged-out'}</span>
+        </>
+      );
+    };
+
+    it('still signs this browser out and says the server sign-out failed', async () => {
+      server.use(
+        http.post('*/admin/logout', () =>
+          HttpResponse.json(
+            {
+              data: null,
+              error: {
+                status: 500,
+                name: 'InternalServerError',
+                message: 'Failed to end the session on the server',
+              },
+            },
+            { status: 500 }
+          )
+        )
+      );
+
+      const { user } = render(<LogoutProbe />);
+
+      await user.click(screen.getByRole('button', { name: /log out/i }));
+
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
+      expect(
+        await screen.findByText(
+          'You are signed out of this browser, but the server could not end your session.'
+        )
+      ).toBeInTheDocument();
+    });
+
+    it('shows no warning when the server ends the session', async () => {
+      server.use(http.post('*/admin/logout', () => HttpResponse.json({ data: {} })));
+
+      const { user } = render(<LogoutProbe />);
+
+      await user.click(screen.getByRole('button', { name: /log out/i }));
+
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
+      expect(
+        screen.queryByText(
+          'You are signed out of this browser, but the server could not end your session.'
+        )
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe('voluntary logout with unsaved changes', () => {
     it('lets the user cancel and keep their edits', async () => {
       registerUnsavedChangesCheck('form', () => true);
@@ -1073,6 +1133,59 @@ describe('AuthProvider', () => {
 
       await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
       expect(screen.getByTestId('token')).toHaveTextContent(TOKEN);
+    });
+  });
+
+  /**
+   * `triggerSessionExpired` latches on a module global so one dead session produces one prompt,
+   * and only a fresh login re-arms it. On an instance that enforces 2FA the second factor *is*
+   * the login, so a latch re-armed solely by `login` stays stuck after the first expiry: the
+   * next one is swallowed, leaving the user on a panel where every request 401s in silence.
+   */
+  describe('session-expired latch', () => {
+    const SESSION = {
+      token: 'mfa-session-token',
+      user: { id: 1, email: 'test@testing.com', firstname: 'T', lastname: 'U', roles: [] },
+    };
+
+    const LoginMfaProbe = () => {
+      const loginMfa = useAuth('LoginMfaProbe', (state) => state.loginMfa);
+      const token = useAuth('LoginMfaProbeToken', (state) => state.token);
+
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              void loginMfa({ code: '123456', challengeToken: 'challenge', rememberMe: false })
+            }
+          >
+            Complete 2FA
+          </button>
+          <span data-testid="token">{token ?? 'logged-out'}</span>
+        </>
+      );
+    };
+
+    it('expires a session that a second-factor login started', async () => {
+      server.use(http.post('/admin/login/mfa', () => HttpResponse.json({ data: SESSION })));
+
+      const { user } = render(<LoginMfaProbe />);
+
+      act(() => {
+        triggerSessionExpired();
+      });
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
+
+      await user.click(screen.getByRole('button', { name: /complete 2fa/i }));
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent(SESSION.token));
+
+      // The second dead session must still log the user out. It does not if `loginMfa` left the
+      // latch set from the first one.
+      act(() => {
+        triggerSessionExpired();
+      });
+      await waitFor(() => expect(screen.getByTestId('token')).toHaveTextContent('logged-out'));
     });
   });
 });

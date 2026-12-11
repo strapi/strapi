@@ -8,6 +8,7 @@
     "test:ts": "run -T tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@simplewebauthn/server": "14.0.1",
     "@sinonjs/fake-timers": "10.0.2",
     "@strapi/content-releases": "workspace:*",
     "@strapi/data-transfer": "workspace:*",

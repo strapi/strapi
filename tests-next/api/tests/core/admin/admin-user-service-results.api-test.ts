@@ -41,6 +41,7 @@ const userRow = () => ({
   resetPasswordToken: null,
   resetPasswordTokenExpiresAt: null,
   registrationToken: null,
+  registrationTokenExpiresAt: null,
   isActive: true,
   blocked: false,
   preferedLanguage: null,

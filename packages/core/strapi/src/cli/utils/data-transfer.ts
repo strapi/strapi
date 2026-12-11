@@ -794,10 +794,17 @@ type RestoreConfig = NonNullable<
 // Based on exclude/only from options, create the restore object to match
 const parseRestoreFromOptions = (opts: TransferCliFilterOptions, strapi: Core.Strapi) => {
   const entitiesOptions: RestoreConfig['entities'] = {
+    // `exclude` wins over `include` in the restore strategy, so listing the protected admin
+    // content types and internal models here keeps every branch below from deleting them.
+    // Internal models are not in strapi.contentTypes and are never streamed, so without this
+    // a restore would clear them (for example admin MFA factors and recovery codes).
     exclude: [
-      ...Object.keys(strapi.contentTypes).filter(isIgnoredContentType),
-      ...strapiDataTransfer.getIgnoredOfficialTransferTypes(),
-      ...(opts.excludeContentTypes ?? []),
+      ...new Set([
+        ...Object.keys(strapi.contentTypes).filter(isIgnoredContentType),
+        ...strapiDataTransfer.getProtectedTransferUIDs(strapi),
+        ...strapiDataTransfer.getIgnoredOfficialTransferTypes(),
+        ...(opts.excludeContentTypes ?? []),
+      ]),
     ],
     include: undefined,
   };

@@ -11,7 +11,10 @@ export declare namespace GetMe {
   }
 
   export interface Response {
-    data: SanitizedAdminUser;
+    data: SanitizedAdminUser & {
+      /** False for an account that signs in only through its identity provider. */
+      hasLocalPassword: boolean;
+    };
     error?: errors.ApplicationError;
   }
 }
@@ -22,6 +25,8 @@ export declare namespace GetMe {
 export declare namespace UpdateMe {
   export interface BaseRequestBody {
     password?: string;
+    /** Required to change the email or the password. An account with two-factor authentication
+     * also sends a step-up token for `users.me.credentials` in the `X-Strapi-Reauth` header. */
     currentPassword?: string;
     email?: string;
     firstname?: string;
@@ -36,7 +41,7 @@ export declare namespace UpdateMe {
   }
 
   export interface Response {
-    data: SanitizedAdminUser;
+    data: SanitizedAdminUser & { hasLocalPassword: boolean };
     error?:
       | errors.ApplicationError
       | errors.ValidationError<'ValidationError', { currentPassword: ['Invalid credentials'] }>

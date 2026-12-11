@@ -4,7 +4,8 @@ import { Dialog } from '@strapi/design-system';
 import { useIntl, type MessageDescriptor } from 'react-intl';
 import { useLocation, useNavigate } from 'react-router-dom';
 
-import { Login } from '../../../shared/contracts/authentication';
+import { Login, type LoginMfa } from '../../../shared/contracts/authentication';
+import { type MfaWebauthnLogin } from '../../../shared/contracts/mfa';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { createContext } from '../components/Context';
 import { useTypedDispatch, useTypedSelector, useTypedStore } from '../core/store/hooks';
@@ -18,6 +19,8 @@ import {
   useGetMeQuery,
   useGetMyPermissionsQuery,
   useLazyCheckPermissionsQuery,
+  useLoginMfaMutation,
+  useLoginMfaWebauthnMutation,
   useLoginMutation,
   useLogoutMutation,
 } from '../services/auth';
@@ -63,9 +66,26 @@ type AdminUserId = string | number | undefined;
 const getAdminUserId = (user?: AdminUserRef): AdminUserId => user?.id ?? user?.email;
 
 interface AuthContextValue {
+  /**
+   * With the `unstableAdminMfa` future flag on, `data` can be an `MfaChallengeResponse` instead of
+   * a session (narrow on `'mfaRequired' in data`); that shape is experimental.
+   */
   login: (
     body: Login.Request['body'] & { rememberMe: boolean }
   ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMutation>[0]>>>;
+  /** Persists the session token exactly as `login` does. The trust `trustDevice` asks for arrives
+   * as an httpOnly cookie the panel never sees. */
+  loginMfa: (
+    body: Pick<LoginMfa.Request['body'], 'challengeToken' | 'code' | 'trustDevice'> & {
+      rememberMe: boolean;
+    }
+  ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMfaMutation>[0]>>>;
+  /** Satisfies the same challenge with a passkey assertion instead of a code. */
+  loginMfaWebauthn: (
+    body: Pick<MfaWebauthnLogin.Request['body'], 'challengeToken' | 'assertion' | 'trustDevice'> & {
+      rememberMe: boolean;
+    }
+  ) => Promise<Awaited<ReturnType<ReturnType<typeof useLoginMfaWebauthnMutation>[0]>>>;
   logout: () => Promise<void>;
   /**
    * @alpha
@@ -166,10 +186,21 @@ const LOGOUT_PROMPTS = {
   },
 } satisfies Record<LogoutReason, { title?: MessageDescriptor; body: MessageDescriptor }>;
 
+const SERVER_LOGOUT_FAILED = {
+  id: 'app.session.logout.server-failed',
+  defaultMessage: 'You are signed out of this browser, but the server could not end your session.',
+} satisfies MessageDescriptor;
+
+/** A 5xx from the server, as opposed to a refused request or a network failure. */
+const isServerError = (error: unknown): boolean => {
+  const status = (error as { status?: unknown } | undefined)?.status;
+  return typeof status === 'number' && status >= 500;
+};
+
 const REPLACED_SESSION_UNSAVED = {
   id: 'app.session.replaced.unsaved',
   defaultMessage:
-    'You were signed in as another admin in a different tab. Unsaved changes were discarded.',
+    'You logged in as another admin in a different tab. Unsaved changes were discarded.',
 } satisfies MessageDescriptor;
 
 const AuthProvider = ({
@@ -219,6 +250,8 @@ const AuthProvider = ({
   const navigate = useNavigate();
 
   const [loginMutation] = useLoginMutation();
+  const [loginMfaMutation] = useLoginMfaMutation();
+  const [loginMfaWebauthnMutation] = useLoginMfaWebauthnMutation();
   const [logoutMutation] = useLogoutMutation();
 
   const pendingLogoutRef = React.useRef<(() => void) | null>(null);
@@ -532,8 +565,10 @@ const AuthProvider = ({
       /**
        * There will always be a `data` key in the response
        * because if something fails, it will throw an error.
+       *
+       * An enrolled account gets the challenge shape instead: nothing to persist until `/login/mfa`.
        */
-      if ('data' in res) {
+      if ('data' in res && !('mfaRequired' in res.data)) {
         const { token } = res.data;
 
         resetSessionExpiredNotification();
@@ -548,6 +583,41 @@ const AuthProvider = ({
     [dispatch, loginMutation]
   );
 
+  const loginMfa = React.useCallback<AuthContextValue['loginMfa']>(
+    async ({ rememberMe, ...body }) => {
+      const res = await loginMfaMutation({ ...body, deviceId: getOrCreateDeviceId(), rememberMe });
+
+      if ('data' in res) {
+        // As in `login`: this is where an enrolled account's session actually starts, so the
+        // `sessionExpired` latch has to be re-armed here or the next expiry passes in silence.
+        resetSessionExpiredNotification();
+        establishAdminSession(dispatch, { token: res.data.token, persist: rememberMe });
+      }
+
+      return res;
+    },
+    [dispatch, loginMfaMutation]
+  );
+
+  const loginMfaWebauthn = React.useCallback<AuthContextValue['loginMfaWebauthn']>(
+    async ({ rememberMe, ...body }) => {
+      const res = await loginMfaWebauthnMutation({
+        ...body,
+        deviceId: getOrCreateDeviceId(),
+        rememberMe,
+      });
+
+      if ('data' in res) {
+        // See `loginMfa`.
+        resetSessionExpiredNotification();
+        establishAdminSession(dispatch, { token: res.data.token, persist: rememberMe });
+      }
+
+      return res;
+    },
+    [dispatch, loginMfaWebauthnMutation]
+  );
+
   /**
    * Explicit user logout. Confirm unsaved changes *before* `logoutMutation` so
    * Cancel leaves the server session and client token intact.
@@ -556,14 +626,22 @@ const AuthProvider = ({
     runLogoutWithGuard(() => {
       void (async () => {
         try {
-          await logoutMutation({ deviceId: getOrCreateDeviceId() });
+          const res = await logoutMutation({ deviceId: getOrCreateDeviceId() });
+          // This browser signs out either way. A server error means the session could not be
+          // ended on the server, so the admin is told rather than shown a clean sign-out.
+          if ('error' in res && isServerError(res.error)) {
+            toggleNotification({
+              type: 'warning',
+              message: formatMessage(SERVER_LOGOUT_FAILED),
+            });
+          }
         } catch {
           // The session may already be invalid.
         }
         performGlobalLogout();
       })();
     });
-  }, [logoutMutation, performGlobalLogout, runLogoutWithGuard]);
+  }, [formatMessage, logoutMutation, performGlobalLogout, runLogoutWithGuard, toggleNotification]);
 
   const refetchPermissions = React.useCallback(async () => {
     if (!isUninitialized) {
@@ -671,6 +749,8 @@ const AuthProvider = ({
         token={token}
         user={user}
         login={login}
+        loginMfa={loginMfa}
+        loginMfaWebauthn={loginMfaWebauthn}
         logout={logout}
         permissions={userPermissions}
         checkUserHasPermissions={checkUserHasPermissions ?? NOOP_CHECK_USER_HAS_PERMISSIONS}

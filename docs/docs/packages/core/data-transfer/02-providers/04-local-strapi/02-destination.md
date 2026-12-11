@@ -3,24 +3,22 @@ title: Destination
 description: 'Guide to using local Strapi instance as a data destination.'
 tags:
   - providers
-status: needs-review
-review_notes:
-  - Mentions the Entity Service; the providers use `strapi.db.query`.
 ---
 
 # Local Strapi Destination Provider
 
-This provider will insert data into an initialized `strapi` instance using its Entity Service and Query Engine.
+This provider inserts data into an initialized `strapi` instance through its Query Engine (`strapi.db.query`).
 
 ## Provider Options
 
-The accepted options are defined in `ILocalFileSourceProviderOptions`.
+The accepted options are defined in `ILocalStrapiDestinationProviderOptions` (`providers/local-destination/index.ts`).
 
 ```typescript
-  getStrapi(): Strapi.Strapi | Promise<Strapi.Strapi>; // return an initialized instance of Strapi
+  getStrapi(): Core.Strapi | Promise<Core.Strapi>; // return an initialized instance of Strapi
   autoDestroy?: boolean; // shut down the instance returned by getStrapi() at the end of the transfer
   restore?: restore.IRestoreOptions; // the options to use when strategy is 'restore'
   strategy: 'restore'; // conflict management strategy; only the restore strategy is available at this time
+  onTransferPhase?: (message: string) => void; // progress messages while the restore prepares
 ```
 
 `strategy` defines the conflict management strategy used. Currently, only `"restore"` is available as an option.
@@ -31,7 +29,7 @@ A conflict management strategy of "restore" deletes all existing Strapi data bef
 
 The following restore options are available:
 
-```typecript
+```typescript
 export interface IRestoreOptions {
   assets?: boolean; // delete media library files before transfer
   configuration?: {
@@ -41,11 +39,24 @@ export interface IRestoreOptions {
   entities?: {
     include?: string[]; // only delete these stage entities before transfer
     exclude?: string[]; // exclude these stage entities from deletion
-    filters?: ((contentType: ContentTypeSchema) => boolean)[]; // custom filters to exclude a content type from deletion
+    filters?: ((contentType: Struct.ContentTypeSchema) => boolean)[]; // custom filters to exclude a content type from deletion
     params?: { [uid: string]: unknown }; // params object passed to deleteMany before transfer for custom deletions
   };
 }
 ```
+
+#### Excluded models
+
+`deleteEntitiesRecords` (`strategies/restore/index.ts`) clears every content type in `strapi.contentTypes` and every internal model registered through `strapi.get('models')` (for example `strapi::core-store` or `admin::mfa-factor`), unless the options leave it out. Internal models run `deleteMany({})` directly. `include` narrows the set, and `exclude` always wins over `include`: a uid in both lists is kept.
+
+The provider adds no exclusion of its own, so a caller that passes no `entities` options clears every model. The callers in Strapi exclude the protected types themselves:
+
+- The CLI (`strapi import`, and `strapi transfer` into the local instance) builds the options with `parseRestoreFromOptions` (`packages/core/strapi/src/cli/utils/data-transfer.ts`). Its `exclude` lists the protected transfer uids from `getProtectedTransferUIDs` (`transfer-policy.ts`): every `admin::` content type and every `admin::` internal model. It also lists the official ignored types (content releases) and `--exclude-content-types`. Because `exclude` wins, the `include` lists built for `--only content`, `--exclude config` and `--only-content-types` can never clear them either.
+- A remote push into this instance goes through `normalizeRemoteRestoreOptions` (`transfer-policy.ts`), which adds the same uids to `exclude` and drops `admin::` uids from `include`.
+
+The `admin::` internal models are not in `strapi.contentTypes`, so no source streams them and the `admin::` entity filter never sees them. Without the exclusion, a restore would clear them and nothing would write them back: for example, every admin user's two-factor factors and recovery codes. See [Admin two-factor authentication](../../../../../architecture/12-admin-two-factor.md).
+
+The configuration stage is separate: with `configuration.coreStore`, the restore replaces every `strapi::core-store` row with the source's. That includes the admin `security-settings` entry (two-factor enforcement mode, grace days, trusted devices, passkeys), which is organisation policy and travels with the configuration on purpose. Skip the configuration stage (`--exclude config`) to keep the destination's settings.
 
 ### Rollbacks
 
