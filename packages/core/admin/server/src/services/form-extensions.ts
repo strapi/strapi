@@ -69,7 +69,8 @@ const READ_ONLY_FORMS: ExtensibleForm[] = ['role'];
  * `undo` (create only) removes the entity core just created when an `afterSave` fails, so the
  * request can be sent again: a kept entity would make it fail as a duplicate name or email.
  */
-type Save = <TEntity extends { id: Data.ID } | null>(
+// `null` or `undefined`: nothing was saved, and the steps after the save do not run
+type Save = <TEntity extends { id: Data.ID } | null | undefined>(
   saveEntity: () => Promise<TEntity>,
   undo?: (entity: NonNullable<TEntity>) => Promise<unknown>
 ) => Promise<TEntity>;

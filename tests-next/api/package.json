@@ -12,6 +12,7 @@
     "@strapi/content-releases": "workspace:*",
     "@strapi/data-transfer": "workspace:*",
     "@strapi/database": "workspace:*",
+    "@strapi/strapi": "workspace:*",
     "@strapi/tests-shared": "workspace:*",
     "@strapi/types": "workspace:*",
     "@strapi/utils": "workspace:*",
@@ -25,6 +26,7 @@
     "eslint-config-custom": "workspace:*",
     "jsonwebtoken": "9.0.3",
     "tsconfig": "workspace:*",
+    "typescript": "5.9.3",
     "vitest": "catalog:",
     "ws": "8.23.0"
   }

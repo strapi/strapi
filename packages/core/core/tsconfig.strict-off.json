@@ -1,0 +1,11 @@
+{
+  // Without `@strapi/types/strict`, as the declaration build compiles: the type tests that hold only
+  // with strict types off.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  // With the ambient declarations of the package
+  "include": ["src/__type-tests__/define-app.test.ts", "src/*.d.ts"],
+  "exclude": ["node_modules"]
+}

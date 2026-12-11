@@ -1,6 +1,10 @@
 import type { z } from 'zod/v4';
 import type { LiteralUnion } from '../utils/string';
-import type { MiddlewareHandler } from './middleware';
+import type { MiddlewareHandler, MiddlewareReference } from './middleware';
+import type { ControllerActionReference } from './controller';
+import type { PolicyReference } from './policy';
+import type { AuthenticationService } from '../modules/auth';
+import type { IsStrict } from './strictness';
 
 export type RouteInfo = {
   apiName?: string;
@@ -8,16 +12,65 @@ export type RouteInfo = {
   type?: string;
 };
 
+/**
+ * The namespaces of a route whose router does not name its own, e.g. a router typed `RouterInput`:
+ * a relative policy name is accepted when it is relative to any API or plugin.
+ */
+type AnyRouteNamespace = `api::${string}` | `plugin::${string}`;
+
+/**
+ * A route config. With strict types, its policy and middleware references are checked against
+ * their registries, as in {@link RouteConfigFor}: a middleware also takes the `{ name, config }` and
+ * `{ resolve, config }` forms the runtime accepts, and a relative policy name is accepted in any
+ * API or plugin namespace. Without strict types, develop's references: any policy name, and a
+ * middleware name or inline handler.
+ */
 export type RouteConfig = {
   prefix?: string;
-  middlewares?: Array<string | MiddlewareHandler>;
-  policies?: Array<string | { name: string; config: unknown }>;
+  middlewares?: IsStrict extends false ? Array<string | MiddlewareHandler> : MiddlewareReference[];
+  policies?: IsStrict extends false
+    ? Array<string | { name: string; config: unknown }>
+    : PolicyReference<AnyRouteNamespace>[];
   auth?: false | { scope?: string[]; strategies?: string[] };
 };
 
 export type HandlerReference = string;
 
 export type RouteInput = Omit<Route, 'info'> & { info?: Partial<RouteInfo> };
+
+/**
+ * A strategy a route passes as is in `auth.strategies`, instead of naming a registered one
+ * (`packages/core/core/src/services/auth/index.ts:71-92`).
+ */
+type RouteAuthStrategy = Parameters<AuthenticationService['register']>[1];
+
+/**
+ * Route config whose policy and middleware references are checked against their registries.
+ * See {@link PolicyReference} and {@link MiddlewareReference}. Unlike {@link RouteConfig},
+ * `auth.strategies` accepts strategy objects, as the runtime does.
+ */
+export type RouteConfigFor<TNamespace extends string = never> = Omit<
+  RouteConfig,
+  'policies' | 'middlewares' | 'auth'
+> & {
+  policies?: PolicyReference<TNamespace>[];
+  middlewares?: MiddlewareReference[];
+  auth?: false | { scope?: string[]; strategies?: Array<string | RouteAuthStrategy> };
+};
+
+/**
+ * A route whose string handlers must reference an action of `TControllers`, and whose policies and
+ * middleware names must be registered once any policy or middleware is. See
+ * {@link ControllerActionReference}, {@link PolicyReference} and {@link MiddlewareReference}.
+ */
+export type RouteInputFor<TControllers, TNamespace extends string = never> = Omit<
+  RouteInput,
+  'handler' | 'config'
+> & {
+  handler:
+    ControllerActionReference<TControllers, TNamespace> | MiddlewareHandler | MiddlewareHandler[];
+  config?: RouteConfigFor<TNamespace>;
+};
 
 export type HTTPMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'ALL' | 'OPTIONS' | 'HEAD';
 
