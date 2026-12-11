@@ -121,6 +121,28 @@ describe('homepageService', () => {
       expect(result).toEqual(stored);
       expect(mockStore.get).toHaveBeenCalledWith({ key: 'homepage-layout:7' });
     });
+
+    test('returns a stored layout saved without updatedAt, stamped with the current time', async () => {
+      const stored = {
+        version: 1,
+        widgets: [
+          { uid: 'w-1', width: 6 },
+          { uid: 'w-2', width: 12 },
+        ],
+      };
+      const mockStore = createMockAdminStore(stored);
+      const mockStrapi = {
+        store: () => mockStore,
+      } as unknown as Core.Strapi;
+
+      const service = homepageService({ strapi: mockStrapi });
+      const result = await service.getHomepageLayout(7);
+
+      expect(result?.version).toBe(1);
+      expect(result?.widgets).toEqual(stored.widgets);
+      expect(typeof result?.updatedAt).toBe('string');
+      expect(Number.isNaN(Date.parse(result?.updatedAt ?? ''))).toBe(false);
+    });
   });
 
   describe('updateHomepageLayout', () => {
@@ -185,6 +207,32 @@ describe('homepageService', () => {
       expect(updated.updatedAt).toBe(updatedAt);
 
       expect(mockStore.get).toHaveBeenCalledWith({ key: 'homepage-layout:9' });
+      expect(mockStore.set).toHaveBeenCalledWith({ key: 'homepage-layout:9', value: updated });
+    });
+
+    test('removes a widget from a stored layout saved without updatedAt', async () => {
+      const existing = {
+        version: 1,
+        widgets: [
+          { uid: 'x', width: 6 },
+          { uid: 'y', width: 12 },
+        ],
+      };
+      const mockStore = createMockAdminStore(existing);
+      const mockStrapi = {
+        store: () => mockStore,
+      } as unknown as Core.Strapi;
+
+      const service = homepageService({ strapi: mockStrapi });
+      const updated = await service.updateHomepageLayout(9, {
+        widgets: [{ uid: 'y', width: 12 }],
+      });
+
+      expect(updated.version).toBe(1);
+      expect(updated.widgets).toEqual([{ uid: 'y', width: 12 }]);
+      expect(typeof updated.updatedAt).toBe('string');
+      expect(Number.isNaN(Date.parse(updated.updatedAt))).toBe(false);
+
       expect(mockStore.set).toHaveBeenCalledWith({ key: 'homepage-layout:9', value: updated });
     });
   });
