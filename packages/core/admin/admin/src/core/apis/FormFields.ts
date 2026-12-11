@@ -27,6 +27,8 @@ interface FormFieldsProps {
   disabled: boolean;
   /** The edited entity, `undefined` when the form creates one */
   entityId?: Data.ID;
+  /** The entity a create starts from, such as the source release of "Create from skipped entries" */
+  copyOf?: Data.ID;
   /** The core fields the plugin replaces, which it now shows and sets */
   replacedFields: Partial<Record<ReplaceableField, ReplacedField>>;
 }

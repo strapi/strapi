@@ -7,7 +7,7 @@
 
 const { errors, z } = require('@strapi/utils');
 
-const calls = { validatedIds: [], afterSave: [] };
+const calls = { validatedIds: [], copyOfIds: [], afterSave: [] };
 
 module.exports = {
   actions: {
@@ -15,8 +15,9 @@ module.exports = {
       strapi.service('admin::form-extensions').unstable_addInputParams('release', {
         spaces: {
           schema: z.object({ space: z.string().min(1) }),
-          validate({ values, entityId }) {
+          validate({ values, entityId, copyOf }) {
             calls.validatedIds.push(entityId ?? null);
+            calls.copyOfIds.push(copyOf ?? null);
 
             if (values?.space === 'forbidden') {
               throw new errors.ValidationError('This space is not allowed');
@@ -39,6 +40,7 @@ module.exports = {
 
     reset() {
       calls.validatedIds = [];
+      calls.copyOfIds = [];
       calls.afterSave = [];
     },
   },

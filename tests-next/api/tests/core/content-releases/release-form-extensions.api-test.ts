@@ -9,6 +9,7 @@ import { createAdminClient, setupApp, SUPER_ADMIN, type Client, type TestApp } f
 /** What the steps of the spaces plugin saw in the server (`server/release-form-extensions.js`) */
 interface PluginCalls {
   validatedIds: Array<number | null>;
+  copyOfIds: Array<number | null>;
   afterSave: Array<{ entityId: number; values: { space: string } | null }>;
 }
 
@@ -128,6 +129,22 @@ describeIfFeature(
         const calls = await pluginCalls();
         expect(calls.validatedIds).toEqual([id]);
         expect(calls.afterSave).toEqual([{ entityId: id, values: { space: 'de' } }]);
+      });
+
+      test('gives the plugin the source release of a release created from skipped entries', async () => {
+        const source = await rq.post('/content-releases', { body: newRelease() });
+        const { id } = source.body.data;
+        await run('reset');
+
+        // The source has no skipped entries, so core refuses it once the plugin checked it
+        const res = await rq.post(`/content-releases/${id}/create-from-skipped-entries`, {
+          body: newRelease({ plugins: { spaces: { space: 'de' } } }),
+        });
+
+        expect(res.status).toBe(400);
+        const calls = await pluginCalls();
+        expect(calls.validatedIds).toEqual([null]);
+        expect(calls.copyOfIds).toEqual([id]);
       });
 
       test.each(['7e0', '2147483648', '999999'])(

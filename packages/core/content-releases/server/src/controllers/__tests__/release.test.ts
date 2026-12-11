@@ -194,8 +194,9 @@ describe('Release controller', () => {
 
       expect(prepare).toHaveBeenCalledWith(
         'release',
-        expect.objectContaining({ body: ctx.request.body })
+        expect.objectContaining({ body: ctx.request.body, copyOf: 4 })
       );
+      expect(prepare.mock.calls[0][1]).not.toHaveProperty('entityId');
       expect(mockCreateFromSkippedEntries).toHaveBeenCalledWith(
         4,
         { name: 'Retry', scheduledAt: null, timezone: null },

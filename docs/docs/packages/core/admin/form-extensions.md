@@ -25,7 +25,7 @@ Like `app.widgets.register`, a plugin adds fields in its admin `register`, with 
 app.formFields.unstable_register('role', [
   {
     pluginId: 'my-plugin',
-    Component: ({ value, onChange, disabled, entityId, error }) => (
+    Component: ({ value, onChange, disabled, entityId, copyOf, error }) => (
       <TeamsSelect value={value} onChange={onChange} disabled={disabled} />
     ),
   },
@@ -37,6 +37,7 @@ app.formFields.unstable_register('role', [
   - `value` and `onChange`: the plugin's value, sent as `plugins.<pluginId>`. It is `undefined` until the component changes it, also on edit: core answers never contain plugin values, so the component loads them from `entityId`. After a successful save on an edit form, the form sets it back to `undefined` and remounts the field, so the component loads its saved values again when it mounts. Role and token create open the edit page with fresh fields; the user invite keeps its fields, disabled, until the modal closes. Load them in the component, not through `onChange`, which would mark the form as changed. `onChange` stays the same function while the field is on screen, so an effect can list it in its dependencies.
   - `disabled`: true when the form cannot be edited, for example without the update permission. The release drawers only open for users who can save, so it is always false there: a plugin that locks its value, for example the scope of a release created inside a space, disables its own field.
   - `entityId`: the edited entity, `undefined` when the form creates one. On edit it is set from the field's first render, so the component can load its values when it mounts. When the edited entity cannot be loaded, the page shows an error and the field does not mount. On role duplicate it is `undefined` too: plugin values start empty.
+  - `copyOf`: the entity a create starts from, only when creating a release from skipped entries, where it is the source release id. `undefined` everywhere else.
   - `error`: the server error at `plugins.<pluginId>`, a string or an object of errors by path. Render it: on the role and token pages, a refused save shows its validation errors on the fields only, without a notification.
   - `replacedFields`: the core fields the plugin replaces, see below. It is empty for a plugin that replaces none.
 - `replaces` (optional, user forms only; registering it on another form throws): `['roles']` hides the core roles field. Only one plugin can replace a field: registering a second one throws. The component shows it instead, and sets it with `replacedFields.roles.onChange`. The admin then sends the roles as the component sets them, even none: the server checks the roles that `beforeSave` returns, and its error comes back as `replacedFields.roles.error`.
@@ -80,6 +81,7 @@ formExtensions.unstable_addInputParams('role', {
 - `ability` is what the request may do: the admin user's permissions or, with an admin token, the token's own permissions, which can be narrower than its owner's. Authorise with it (`ability.can(action)`), not with `user.roles`.
 - `user` is the admin user who sends the form. With an admin token, it is the token's owner. `user` and `ability` are always set: every route that runs the plugin steps requires an authenticated admin.
 - `entityId`: on update, the id of the entity core matched, a number, in every step; on create, it is missing in `validate` and `beforeSave`, and `afterSave` gets the saved id.
+- `copyOf`: the id of the entity a create starts from, as core matched it, in every step. Only creating a release from skipped entries sets it, to the source release id; it is missing everywhere else.
 
 ## What core does on a save
 
@@ -101,7 +103,7 @@ Plugin errors come first: a body with both plugin and core errors answers with t
 
 The steps run in the controllers of the CE and EE role, user and content API token routes, and of the release routes of `@strapi/content-releases`, below. Core answers never contain plugin values: on edit, a plugin loads its own values from the entity id.
 
-Form extensions are not an access-control hook: only the role, user and content API token create and update routes run them. Everything else skips the plugin steps. For example, and this list is not complete:
+Form extensions are not an access-control hook: only the role, user and content API token create and update routes, and the release create, create from skipped entries and update routes, run them. Everything else skips the plugin steps. For example, and this list is not complete:
 
 - users created or changed elsewhere: the first admin registration, accepting an invite, forgot and reset password, the `admin:create-user` CLI command, SSO auto-registration in EE, and EE seat enforcement, which deactivates users;
 - roles created at bootstrap;
@@ -117,7 +119,7 @@ A plugin that needs values for every user handles the users created elsewhere it
 The `release` form covers `POST /content-releases`, `POST /content-releases/:id/create-from-skipped-entries` and `PUT /content-releases/:id`, which need the Releases feature (EE).
 
 - On update, and for the source release when creating from skipped entries, the route id is checked as above: anything but plain digits, an id above 2147483647 or a missing release answers 404 before the plugin steps. Core's other checks on the release, such as refusing to change one that already ran, run after them, inside the save: `validate` and `beforeSave` can run for a request core then refuses, so they must not write.
-- On both creates, `entityId` is missing in `validate` and `beforeSave`, as on any create. Creating from skipped entries does not tell the plugin which release the entries come from.
+- On both creates, `entityId` is missing in `validate` and `beforeSave`, as on any create. Creating from skipped entries passes the source release id as `copyOf`, to the server steps and to the field, so a plugin can check or preselect a value from the release the entries come from.
 - When an `afterSave` fails on create, core deletes the new release with the release service, as `DELETE /content-releases/:id` would, with the entries carried over from skipped ones. Audit logs see a `release.create` and then a `release.delete`.
 - The drawers send `plugins` only once a plugin field changed. A refused save shows the API's error in a notification, and its field errors on the fields, as on the user invite.
 - `plugins` sent to any other release route answers as before.

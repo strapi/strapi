@@ -140,6 +140,7 @@ export const CreateReleaseFromSkippedDrawer = ({
       open={open}
       onClose={close}
       onSubmit={handleSubmit}
+      copyOf={release.id}
       title={formatMessage({
         id: 'content-releases.skipped-drawer.title',
         defaultMessage: 'Create new release from skipped entries',
