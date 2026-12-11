@@ -60,6 +60,11 @@ export type InputSchemaMode = {
    * `applyAggregateRequired`).
    */
   replacement?: boolean;
+  /**
+   * Set inside a dynamic-zone entry, at any depth. There a to-many relation also accepts the
+   * array `get_*` returns (see the `relation` case of `attributeToInputSchema`).
+   */
+  inDynamicZone?: boolean;
 };
 
 /** Default mode for callers that don't specify one: a published (non-D&P) create — the strictest. */
@@ -137,14 +142,12 @@ const withRelationalRequiredHint = (s: z.ZodTypeAny, mode: InputSchemaMode): z.Z
  * "include every item you keep" — it depends on document state, and a shorter array is
  * also the legitimate way to delete items. The description must carry the semantics.
  *
- * A repeatable component entry accepts `{ "id": N }` to keep a row as-is (see
- * `buildComponentInputSchema`), and so does a dynamic-zone entry that also names its
- * `__component`, so the wording points at that first and keeps "or its full contents" for
- * entries being created.
+ * Both repeatable components and dynamic-zone entries accept `{ "id": N }` to keep a row
+ * as-is (see `buildComponentInputSchema` and `buildDynamicZoneItemSchema`), so the wording
+ * points at that first and keeps "or its full contents" for entries being created.
  */
 const WHOLESALE_REPLACE_HINT =
-  'Replaces the entire list: include every item you want to keep — either its "id" (with its ' +
-  '"__component" in a dynamic zone) to ' +
+  'Replaces the entire list: include every item you want to keep — either its "id" to ' +
   'leave it untouched, or its full contents — because any existing item not included is ' +
   'permanently deleted. Omit this field entirely to leave the list unchanged.';
 
@@ -379,6 +382,40 @@ const componentIdSchema = z
   ])
   .describe('ID of an existing component row.');
 
+/**
+ * Whether a component object may carry an `id` that is then dropped: on `create_*`, inside a
+ * dynamic-zone entry, at any depth. Those entries used to be `z.any()`, so a zone copied from
+ * `get_*` (ids included) into `create_*` was accepted, and the Document Service drops the ids
+ * when it creates the rows (`createComponent` omits `id`). The id-less replacement branch of an
+ * update is excluded (`replacement`): there an `id` selects the patch branch instead. A create
+ * reached through `update_*` / `write_*` uses the update schema, where the handlers keep
+ * refusing ids (`assertNoComponentIdsOnCreate`).
+ */
+const acceptsIgnoredId = (mode: InputSchemaMode): boolean =>
+  mode.operation === 'create' && mode.inDynamicZone === true && mode.replacement !== true;
+
+const ignoredIdSchema = componentIdSchema
+  .optional()
+  .describe('Ignored: a create makes new component rows, so an "id" copied from get_* is dropped.');
+
+/** Drops the ignored `id` from a parsed component object (see `acceptsIgnoredId`). */
+const omitId = (value: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'id'));
+
+/**
+ * Wraps a create object so its ignored `id` is dropped, when the mode accepts one.
+ *
+ * The transform is piped into the same object without `id`, so both sides stay representable in
+ * JSON Schema: the advertised input schema is the object with the optional `id`, and the output
+ * side is the object without it. A bare `.transform()` has no JSON Schema output side.
+ */
+const stripIgnoredId = (schema: z.ZodObject<z.ZodRawShape>, mode: InputSchemaMode): z.ZodTypeAny =>
+  acceptsIgnoredId(mode)
+    ? schema
+        .transform((value) => omitId(value as Record<string, unknown>))
+        .pipe(schema.omit({ id: true }))
+    : schema;
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -391,7 +428,7 @@ const formatIssue = (issue: z.core.$ZodIssue): string =>
  * A plain `z.union` reports only `Invalid input` at the union's own path when no branch
  * matches, and the MCP SDK prints exactly that (`data.seo: Invalid input`), which gives an
  * agent nothing to fix. The branches here are told apart by the input itself (an `id` on a
- * component), so `pick` chooses the intended branch and
+ * component, `__component` on a dynamic-zone entry), so `pick` chooses the intended branch and
  * the error lists that branch's issues with their field paths, for example
  * `data.seo: component without "id" (created from scratch): label: Invalid input: expected
  * string, received undefined`.
@@ -512,7 +549,11 @@ const buildComponentObjects = (
 
   // On create there is no existing row to patch — a single create-semantics object.
   if (mode.operation !== 'update') {
-    const create = z.object(shapeFor(mode)).strict();
+    const shape = shapeFor(mode);
+    if (acceptsIgnoredId(mode)) {
+      shape.id = ignoredIdSchema;
+    }
+    const create = z.object(shape).strict();
     visited.delete(componentUid);
     return { create };
   }
@@ -572,9 +613,82 @@ export function buildComponentInputSchema(
   }
 
   return objects.patch === undefined
-    ? objects.create
+    ? stripIgnoredId(objects.create, mode)
     : joinComponentBranches(objects.patch, objects.create, mode);
 }
+
+/**
+ * Builds the item schema for a dynamic zone: a union over the components the zone allows,
+ * selected by `__component`.
+ *
+ * Dynamic-zone entries reach `updateOrCreateComponent` through the same dispatch as ordinary
+ * components, so they inherit the same split: an entry carrying `id` patches that row, while
+ * an id-less entry CREATEs a replacement and deletes the old row. Each allowed component gets
+ * the patch / replacement branches of `buildComponentObjects`, with `__component` fixed to its
+ * uid on every branch.
+ *
+ * The union is chosen by `__component` (`dispatchUnion`): an unknown or missing value fails with
+ * the list of allowed components, and an entry of a known component fails with that
+ * component's own field errors instead of a bare `Invalid input`. A `z.discriminatedUnion`
+ * cannot do this here, because on update each option is itself a patch / replacement union.
+ *
+ * A zone declaring no components keeps the previous permissive item schema — there is nothing
+ * to discriminate on, so rejecting every entry would be worse than accepting any. A component
+ * uid that does not resolve accepts any object carrying its `__component`, the pre-existing
+ * behaviour for unknown components.
+ *
+ * Entries are built with `inDynamicZone`, so relations inside them also accept the shapes
+ * `get_*` returns and the server accepts: a to-many relation as a plain array of entries, and a
+ * relation to `admin::user` as the user object, linked by its `id`. The entries used to be
+ * `z.any()`, so a zone read with `get_*` must still be writable back as is. On `create_*`, an
+ * entry and the components nested in it may also carry the `id` `get_*` returns: it is accepted
+ * and dropped (`acceptsIgnoredId`). On update an `id` patches that row, as before.
+ */
+const buildDynamicZoneItemSchema = (
+  strapi: Core.Strapi,
+  componentUids: string[],
+  visited: Set<string>,
+  mode: InputSchemaMode
+): z.ZodTypeAny => {
+  if (componentUids.length === 0) {
+    return z.any();
+  }
+
+  const entryMode: InputSchemaMode = { ...mode, inDynamicZone: true };
+
+  const branches = componentUids.map((uid) => {
+    // `__component` selects which component the entry is, so it is required on every entry
+    // regardless of mode — without it the server cannot resolve a model at all.
+    const discriminator = { __component: z.literal(uid) };
+    const objects = buildComponentObjects(strapi, uid, new Set(visited), entryMode);
+
+    if (objects === null) {
+      return z.object(discriminator).catchall(z.unknown());
+    }
+
+    const create = objects.create.extend(discriminator).strict();
+
+    return objects.patch === undefined
+      ? stripIgnoredId(create, entryMode)
+      : joinComponentBranches(objects.patch.extend(discriminator).strict(), create, entryMode);
+  });
+
+  if (branches.length === 1) {
+    return branches[0];
+  }
+
+  const allowed = componentUids.map((uid) => `"${uid}"`).join(', ');
+
+  return dispatchUnion(
+    branches,
+    (input) => {
+      const index = isPlainObject(input) ? componentUids.indexOf(input.__component as string) : -1;
+      return index === -1 ? undefined : index;
+    },
+    (index) => componentUids[index],
+    () => `__component: expected one of ${allowed}`
+  );
+};
 
 /**
  * Maps a single Strapi attribute to a Zod input schema, carrying constraints
@@ -692,9 +806,19 @@ export const attributeToInputSchema = (
         : applyRequired(s, componentAttr.required === true, mode);
     }
     case 'dynamiczone': {
-      const dzAttr = attr as unknown as { required?: boolean; min?: number; max?: number };
-      // Entries stay untyped, as on develop; the server validates each one.
-      let s = applyAggregateBounds(z.array(z.any()), dzAttr, mode);
+      const dzAttr = attr as unknown as {
+        required?: boolean;
+        min?: number;
+        max?: number;
+        components?: string[];
+      };
+      const itemSchema = buildDynamicZoneItemSchema(
+        strapi,
+        Array.isArray(dzAttr.components) === true ? (dzAttr.components as string[]) : [],
+        visited,
+        mode
+      );
+      let s = applyAggregateBounds(z.array(itemSchema), dzAttr, mode);
       s = withWholesaleReplaceHint(s, mode);
       return applyAggregateRequired(s, dzAttr.required === true, mode);
     }
@@ -727,10 +851,25 @@ export const attributeToInputSchema = (
         })
         .strict();
 
+      // `get_*` returns an `admin::user` relation unshaped (`shape-relations.ts`): the user
+      // object, with an `id` and no `documentId`. Inside a dynamic-zone entry, which used to be
+      // `z.any()`, that object must still be writable back, so it is accepted there with its
+      // other keys stripped. The Document Service keeps an entry given by `id` as is and links
+      // that row (`transform/relations/transform/data-ids.ts`).
+      const adminUserById =
+        mode.inDynamicZone === true && (relAttr as { target?: string }).target === 'admin::user'
+          ? z
+              .object({ id: z.number().int().positive() })
+              .describe('An admin user given by "id", as get_* returns it; other keys are ignored.')
+          : undefined;
+
       let s: z.ZodTypeAny;
 
       if (isToMany === true) {
-        const relEntry = z.union([relDocumentId, relLongHand]);
+        const relEntry =
+          adminUserById === undefined
+            ? z.union([relDocumentId, relLongHand])
+            : z.union([relDocumentId, relLongHand, adminUserById]);
 
         const relConnectPosition = z
           .object({
@@ -752,10 +891,14 @@ export const attributeToInputSchema = (
           })
           .strict();
 
-        s = z
+        const relationObject = z
           .object({
             connect: z
-              .array(z.union([relDocumentId, relConnectEntry]))
+              .array(
+                adminUserById === undefined
+                  ? z.union([relDocumentId, relConnectEntry])
+                  : z.union([relDocumentId, relConnectEntry, adminUserById])
+              )
               .optional()
               .describe(
                 'Add relations. Each entry: documentId string, or { documentId, locale?, status?, position? }.'
@@ -783,10 +926,28 @@ export const attributeToInputSchema = (
               path: ['set'],
             }
           );
+
+        // Inside a dynamic-zone entry, also accept the array `get_*` returns
+        // (`shape-relations.ts`), which the Document Service stores as `{ set }`
+        // (`map-relation.ts`). Before the entries were typed they were `z.any()`, so writing a
+        // zone back as it was read worked, and must keep working. Elsewhere the relation stays
+        // a single object, as it always was.
+        s =
+          mode.inDynamicZone === true
+            ? z.union([
+                relationObject,
+                z
+                  .array(relEntry)
+                  .describe(
+                    'Replace all relations, like "set": each entry is a documentId string, or { documentId, locale?, status? }.'
+                  ),
+              ])
+            : relationObject;
       } else {
         s = z.union([
           relDocumentId,
           relLongHand,
+          ...(adminUserById === undefined ? [] : [adminUserById]),
           z.null().describe('Set to null to clear the relation.'),
         ]);
       }
@@ -991,9 +1152,9 @@ export const getRequiredOnCreateFields = (
  *   server UPDATEs that row) or an id-less replacement (validated with the create projection,
  *   since the server CREATEs a fresh row). Without draft & publish the replacement must carry
  *   its required fields, as the entity validator also demands; on a draft it is lenient, as
- *   the server is. See `buildComponentInputSchema`. The union reports the failing branch's
- *   field errors (`dispatchUnion`). Dynamic-zone entries stay untyped (`z.any()`), as on
- *   develop: the entity validator checks them.
+ *   the server is. See `buildComponentInputSchema`. Dynamic-zone entries are a union over the
+ *   zone's allowed components, selected by `__component`, and inherit the same split. Both
+ *   unions report the failing branch's field errors (`dispatchUnion`).
  * - Required *aggregates* (repeatable components, dynamic zones) are the one exception to
  *   draft leniency: the entity validator requires their key on create regardless of
  *   `isDraft`, so relaxing it here would advertise a write the server rejects. See
