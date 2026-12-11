@@ -130,7 +130,7 @@ For a list of all available endpoints please refer to the [detailed backend desi
 
 ### Plugin information
 
-Other plugins can show their own components on the list and edit pages, with the injection zones of the `review-workflows` admin plugin, as in the Content Manager:
+Other plugins can show their own components on the list and edit pages, with the injection zones of the `review-workflows` admin plugin, as in the Content Manager. The zones were added for Spaces and are not in the public documentation yet: treat them as unstable, their names and props may change.
 
 ```ts
 bootstrap(app) {
@@ -149,6 +149,6 @@ bootstrap(app) {
 
 - A component returns `null` to show nothing. Components show in the order plugins added them.
 - `injectComponent` takes components without required props, as in the Content Manager: in TypeScript, type the props as optional.
-- The zones are for information: `values` is read-only (it is the form state, which immer freezes on each change), core passes no callback to change the workflow, and nothing a plugin shows blocks the save.
+- The zones are for information: treat `values` as read-only and never change it (it is the form state), core passes no callback to change the workflow, and nothing a plugin shows blocks the save.
 - `values.stageRequiredToPublish` is a string: the id of a saved stage, the `__temp_key__` of a new one, or `''` for "Any stage".
 - Each stage in `values.stages` has `fromPermissions` ("Roles that can change from this stage") and `toPermissions` ("Roles that can move content to this stage"), lists of permissions as edited, each with `role` (the role id) and `action`. A new stage has no `id` yet; the form keys stages by `__temp_key__`.

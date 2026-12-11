@@ -15,8 +15,8 @@ type InjectionZones = {
 
 /**
  * Places in the Review Workflows settings where other plugins can add their own components with
- * `app.getPlugin('review-workflows').injectComponent(container, block, { name, Component })`, as
- * in the Content Manager.
+ * `app.getPlugin('review-workflows')?.injectComponent(container, block, { name, Component })`, as
+ * in the Content Manager. The plugin is only registered when the Review Workflows feature is on.
  */
 const INJECTION_ZONES: InjectionZones = {
   listView: { informations: [] },
@@ -25,16 +25,13 @@ const INJECTION_ZONES: InjectionZones = {
 
 type InjectionZoneArea = 'listView.informations' | 'editView.informations';
 
-// The list page has no gap between its blocks, the edit page has one
+// The list page has no gap between its blocks, the edit page has one. `empty:hidden` keeps the
+// page as it was when every component returns null (a hidden element takes no flex gap).
 const AREA_CLASS_NAMES: Record<InjectionZoneArea, string> = {
-  'listView.informations': 'flex flex-col gap-4 mb-6',
-  'editView.informations': 'flex flex-col gap-4',
+  'listView.informations': 'flex flex-col gap-4 mb-6 empty:hidden',
+  'editView.informations': 'flex flex-col gap-4 empty:hidden',
 };
 
-/**
- * Renders the components plugins added to an area, each with the props given here. Renders nothing
- * when no plugin added one, so the page keeps its layout.
- */
 const InjectionZone = ({ area, ...props }: { area: InjectionZoneArea; [key: string]: unknown }) => {
   const getPlugin = useStrapiApp('ReviewWorkflowsInjectionZone', (state) => state.getPlugin);
   const [container, block] = area.split('.') as [keyof InjectionZones, 'informations'];

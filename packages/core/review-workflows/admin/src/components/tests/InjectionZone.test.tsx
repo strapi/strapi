@@ -32,10 +32,6 @@ jest.mock('@strapi/admin/strapi-admin', () => ({
   ),
 }));
 
-/**
- * Runs the Review Workflows admin `register` with the feature on or off, and keeps the plugin it
- * registers, if any.
- */
 const registerReviewWorkflows = (isEnabled: boolean) => {
   const registerPlugin = jest.fn(
     ({ id, injectionZones }: { id: string; injectionZones: Zones }) => {
@@ -126,6 +122,29 @@ describe('Review Workflows injection zones', () => {
 
     expect(screen.getByTestId('zone')).toBeEmptyDOMElement();
   });
+
+  it.each(['listView.informations', 'editView.informations'] as const)(
+    'hides the %s wrapper when every component returns null',
+    (area) => {
+      registerReviewWorkflows(true);
+      const [container] = area.split('.') as ['listView' | 'editView'];
+      reviewWorkflows()!.injectComponent(container, 'informations', {
+        name: 'nothing-to-say',
+        Component: () => null,
+      });
+
+      render(
+        <div data-testid="zone">
+          <InjectionZone area={area} />
+        </div>
+      );
+
+      // The wrapper stays, with no content: `empty:hidden` takes it out of the layout
+      const wrapper = screen.getByTestId('zone').firstElementChild;
+      expect(wrapper).toBeEmptyDOMElement();
+      expect(wrapper).toHaveClass('empty:hidden');
+    }
+  );
 
   it('renders nothing when the plugin is not registered', () => {
     render(
