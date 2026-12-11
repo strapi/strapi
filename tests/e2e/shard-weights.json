@@ -1,20 +1,6 @@
 {
-  "ce": {
-    "chromium": {
-      "content-manager/preview.spec.ts": 1
-    },
-    "webkit": {
-      "content-manager/preview.spec.ts": 1
-    }
-  },
   "ee": {
-    "chromium": {
-      "content-manager/preview.spec.ts": 14,
-      "content-releases/releases-page.spec.ts": 56
-    },
-    "webkit": {
-      "content-manager/preview.spec.ts": 21,
-      "content-releases/releases-page.spec.ts": 64
-    }
+    "chromium": {},
+    "webkit": {}
   }
 }

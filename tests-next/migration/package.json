@@ -1,0 +1,5 @@
+{
+  "name": "@strapi/tests-migration",
+  "private": true,
+  "description": "v4 → v5 migration suite: upgrades the examples/complex fixture from the latest Strapi v4 to the workspace and checks the data. Run from the repo root with `yarn test:migrations` (see README.md)."
+}

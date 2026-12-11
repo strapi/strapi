@@ -261,6 +261,7 @@ const {
 } = authService;
 
 export {
+  authService,
   useCheckPermissionsQuery,
   useLazyCheckPermissionsQuery,
   useGetMeQuery,

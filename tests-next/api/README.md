@@ -64,6 +64,21 @@ test('reads articles', async () => {
 The login rate limits are off (`userLogin`: 10 per minute and IP), as in the old suite; turn them
 on with `POST /api/tests/rate-limit` to test them.
 
+Where `request()` (`fetch`) differs from the old supertest agent:
+
+- It sends `Content-Type: application/json` only with a `body`. A body-less `PUT` or `POST` to a
+  controller that reads `ctx.request.body` needs `body: {}`, and a GraphQL `GET` needs the header
+  (Apollo's CSRF check answers 400).
+- `fetch` refuses a body on `GET`. An empty response (204) reads as `null`, not `{}`.
+- `res.headers` is a `Headers`: a missing header reads as `null`, so `toBeDefined()` can't fail.
+  Read cookies with `res.headers.getSetCookie()`; Koa writes their attributes in lowercase
+  (`path=`, `httponly`).
+- The body is read with `Response.text()`, which drops a UTF-8 byte order mark. To assert one,
+  `fetch` yourself and decode `arrayBuffer()` with `new TextDecoder('utf-8', { ignoreBOM: true })`.
+- Give each multipart file its type (`new File([buffer], name, { type })`): supertest guessed it
+  from the extension, and the upload refuses an SVG sent as `application/octet-stream`.
+- There is no `OPTIONS`: send preflights with `fetch`.
+
 From `@strapi/tests-shared`, for state no route exposes (setup, cleanup, internal content types):
 `await queryDb(server, uid, method, params)` runs `strapi.db.query(uid)[method](params)` in the
 server (`findOne`, `findMany`, `count`, `create`, `createMany`, `update`, `updateMany`, `delete`,
@@ -124,6 +139,18 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
   workspace's `devDependencies` (they resolve from the repo root).
 - Keep the assertions in the test. An action does what the old test did with `strapi` and
   returns what it saw, including the outcome of a call expected to throw.
+- `register` runs after the core plugins registered and before their bootstrap. That is where to
+  patch an upload provider, add a GraphQL extension
+  (`strapi.plugin('graphql').service('extension').use()`, before the plugin builds its schema),
+  change a content type attribute, add an SSO provider (then call
+  `strapi.service('admin::passport').init()` again), register a custom condition (it throws once
+  Strapi is loaded), or wrap `strapi.log.warn` to catch boot warnings.
+- Results go through JSON: `undefined` comes back as `null` and dates as strings. Return
+  `{ value }` when `null` and `undefined` must differ.
+- Actions run inside a content API request. To emit an event with no request context, as a cron
+  job would: `strapi.requestContext.run(undefined, () => strapi.eventHub.emit(name, payload))`.
+- A value the server reads from `process.env` on each request (`NODE_ENV` for webhook URLs) is
+  changed by an action, and restored by another.
 
 ### Scaffolders added for the API suite
 
@@ -160,6 +187,16 @@ expect(await runInServer(ctx.server, 'transactions', 'getKey')).toBe('…');
 | `strapi.eventHub.on()`, other events            | a server script action that subscribes (`strapi.eventHub.subscribe`) and another that returns what it saw (`tests/core/mcp/server/mcp-audit-logs.js`)                                          |
 | `describeOnCondition(edition === 'EE')`         | `describeEE()` / `describeIfFeature()` from `@strapi/tests-shared/vitest`                                                                                                                      |
 | `rq.asHTTPS()`                                  | `headers: { 'x-forwarded-proto': 'https' }`, with Koa's proxy trust on in the app's server config                                                                                              |
+| `strapi.config.get()`                           | `GET /api/tests/config?path=<path>`, which returns `{ value }`                                                                                                                                 |
+| `strapi.config.set()` in a test                 | a server script action, for values read on each request (upload security, REST query limits); `scaffoldConfig()` / `scaffoldPlugin()` for values read at boot                                  |
+| `jest.mock()` of an upload provider             | `register` of a server script that patches `strapi.plugin('upload').provider` (`tests/core/upload/content-api/server/upload-signing.js`)                                                       |
+| `withMockedFetch()` (`api-tests/mock-fetch`)    | a server script that replaces `globalThis.fetch` in the server (`tests/core/upload/admin/server/file-upload-and-url-import.js`)                                                                |
+| `jest.useFakeTimers({ advanceTimers: true })`   | `@sinonjs/fake-timers` with `shouldAdvanceTime: true` in a server script, uninstalled after each test (`tests/core/upload/admin/server/ai-metadata-jobs.js`)                                   |
+| a custom Jest timezone environment              | `setupApp({ env: { TZ } })`, and assert the server's zone, not the runner's                                                                                                                    |
+| `restart()` after a Content-Type Builder change | `vi.waitFor()` a new `bootId` from `GET /api/tests/boot` (the worker restarts), then new clients                                                                                               |
+| `targetAttribute` of the test builder           | both sides scaffolded (`inversedBy` / `mappedBy`); on a plugin content type, the other side goes in `src/extensions/<plugin>/strapi-server.js`                                                 |
+| `expect.toBeISODate()`, `expect.stringOrNull()` | `expect.toSatisfy(fn)`, `expect.toBeOneOf([expect.any(String), null])`                                                                                                                         |
+| `%p` in `test.each` names                       | `%j` (Vitest has no `%p`)                                                                                                                                                                      |
 
 What has no equivalent yet:
 
@@ -170,9 +207,9 @@ What has no equivalent yet:
 
 ## Migrating a domain
 
-The legacy suite (`tests/api`) moves here domain by domain (`core/database` first, then the EE
-pilot `core/review-workflows`). A domain lives in one suite at a time: a migration PR moves its
-tests and deletes the old files.
+The legacy suite (`tests/api`) moved here domain by domain (`core/database` first, then the EE
+pilot `core/review-workflows`), and has no tests left. A migration PR moved the tests of a domain
+and deleted the old files. What follows explains how the migrated tests relate to the old ones.
 
 - **Same place, new suffix**: `tests/api/<path>/<name>.test.api.(js|ts)` becomes
   `tests/<path>/<name>.api-test.ts`, in TypeScript (`core/database/db.test.api.js` →
@@ -190,7 +227,22 @@ tests and deletes the old files.
   - Its plugins (GraphQL, documentation, cloud) are not here: add them with
     `scaffoldDependency`.
   - The old content API agent ran with `STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE=true`; this app
-    doesn't.
+    doesn't. Queries in the v4 shape (`data { attributes }`) need
+    `setupApp({ env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' } })`. Leave it unset
+    otherwise: the plugin reads the raw string, so `'false'` turns v4 mode on too.
+  - The old `createAuthRequest` never logged in, and opened one more admin session. Seeded admin
+    users need a password, and session counts change. In EE, each `createAdminClient` login
+    writes an `admin.auth.success` audit row after the response: wait for it before counting
+    rows.
+  - The old `createStrapiInstance` set `server.proxy.koa: true` and short admin session
+    lifespans. This app runs on the product defaults: scaffold them when a test needs them.
+  - The old app was seeded after its first boot. A seed plan runs before it, so the boot's
+    permission cleanup sees seeded roles, and the default Editor and Author roles only get
+    permissions for the content types scaffolded before boot. Roles the old file created in the
+    middle of a file go through `seed(ctx.server, plan)` at the same point, to keep the counts.
+  - The old `addFixtures` wrote raw rows (own `documentId`, draft and published rows,
+    `publishedAt: null`). Replay them with `queryDb(server, uid, 'create')`: the seed plan goes
+    through the Document Service.
   - Content types named `test` (route `/api/tests`) collide with the test plugin: rename them,
     and the tables or assertions that follow from the name.
 - **Look for assertions that never ran**: an `expect` inside a `try` whose `catch` swallows
@@ -212,6 +264,21 @@ tests and deletes the old files.
   instead of importing the function from the package's source.
 - **Long files**: a local `rq({ url, method, body, qs })` adapter over the admin client keeps the
   old file's request calls as they were (`tests/plugins/content-releases/releases.api-test.ts`).
+- **Loops over a response**: `every()` or a `forEach` of `expect` passes on an empty list. Assert
+  the length first.
+- **GraphQL**: assert only fields the query selects (an unselected one reads `undefined`). A
+  nullable field is also `null` when the request is refused: assert `errors` is undefined next
+  to it.
+- **Side effects that land after the response** (`entry.*` on commit, `admin.auth.*`, forgot
+  password): wait for presence with `vi.waitFor()`. For absence, wait on a signal from a server
+  script (the count of finished emits), not a sleep, and check the test fails when the write
+  comes late (`tests/core/admin/ee/audit-logs/server/auth.js`).
+- **Races**: SQLite serializes queries, not requests, so a race test that passes on SQLite says
+  nothing about Postgres or MySQL.
+- **First boot**: `setupApp` boots once to seed. A test about what the first boot does builds
+  its app with `generateApp`, `resetDatabase`, the scaffolders and `startServer`.
+- **A seeded role with a custom condition**: if the condition isn't registered when the seed
+  runs, the role ends up unrestricted, silently. Keep a test that expects the 403.
 
 ### EE-only domains
 
@@ -240,8 +307,9 @@ EE domains:
 - **Cleanup for the next file goes**: `afterAll` blocks that deleted fixtures or restored the
   default workflow for the next file of the shared app have nothing to do with one app per file.
   So do the order dependencies between files.
-- **CI**: the api EE legs run on SQLite, Postgres and MySQL, like the legacy `[EE] API
-Integration` jobs, on pushes and local-branch PRs (the license secret).
+- **CI**: the api EE legs run on SQLite, Postgres and MySQL, on pushes and local-branch PRs (the
+  license secret). Each edition and database runs in 3 jobs: Vitest splits the test files across
+  them (`--shard`).
 
 Checklist for each migration PR:
 
@@ -249,9 +317,7 @@ Checklist for each migration PR:
    name), or why it was dropped. List the skipped tests and `test.todo` with what you did
    (kept, fixed, dropped).
 2. **Delete the legacy files** in the same PR, and the legacy helpers only they used. Update
-   the references to their paths (contributor docs, comments). The legacy runner finds its files
-   by pattern, so no list needs editing; check it still runs another area
-   (`yarn test:api --db=sqlite tests/api/core/email`).
+   the references to their paths (contributor docs, comments).
 3. **Runtime**: give the runtime of the migrated files next to the legacy baseline (one local
    run of `yarn test:api --db=sqlite tests/api/<domain>`).
 4. **Check that each migrated test can fail**: break what it checks (a fixture row, the scope it

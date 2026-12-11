@@ -3,12 +3,13 @@
 The new test suites of the Test Infrastructure Overhaul. They replace `/tests` domain by domain,
 and the folder is renamed `/tests` at the cutover.
 
-| Workspace | Package                | Runner                                                                  |
-| --------- | ---------------------- | ----------------------------------------------------------------------- |
-| `shared/` | `@strapi/tests-shared` | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin |
-| `ui/`     | `@strapi/tests-e2e`    | Playwright, `*.ui-test.ts`                                              |
-| `api/`    | `@strapi/tests-api`    | Vitest, `*.api-test.ts` ([helpers](api/README.md))                      |
-| `cli/`    | `@strapi/tests-cli`    | Vitest, `*.cli-test.ts`                                                 |
+| Workspace    | Package                   | Runner                                                                                        |
+| ------------ | ------------------------- | --------------------------------------------------------------------------------------------- |
+| `shared/`    | `@strapi/tests-shared`    | Foundation: app lifecycle, scaffolders, seeders, DB resets, test plugin                       |
+| `ui/`        | `@strapi/tests-e2e`       | Playwright, `*.ui-test.ts`                                                                    |
+| `api/`       | `@strapi/tests-api`       | Vitest, `*.api-test.ts` ([helpers](api/README.md))                                            |
+| `cli/`       | `@strapi/tests-cli`       | Vitest, `*.cli-test.ts`                                                                       |
+| `migration/` | `@strapi/tests-migration` | v4 → v5 upgrade of `examples/complex`, `yarn test:migrations` ([README](migration/README.md)) |
 
 ## Run
 
@@ -157,5 +158,6 @@ Set future flags with `scaffoldConfig(app, 'features', { future: { someFlag: tru
 
 `STRAPI_TEST_EDITION` is for these suites only: until the cutover, `/tests` still reads
 `STRAPI_E2E_EDITION` and `STRAPI_DISABLE_EE`, and its CI actions `RUN_EE`. CI runs the suites in
-CE only for now; EE runs in CI, with a license, come later. Run EE locally with
-`STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`.
+CE, and in EE where the license secret is available. Run EE locally with
+`STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`. The ui suite's EE jobs check the license offline (see
+[License](./ui/README.md#license) in the ui README).
