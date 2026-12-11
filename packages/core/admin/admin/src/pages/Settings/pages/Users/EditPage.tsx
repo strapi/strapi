@@ -60,12 +60,12 @@ const EDIT_VALIDATION_SCHEMA = yup.object().shape({
 const REPLACED_ROLES_SCHEMA = EDIT_VALIDATION_SCHEMA.shape({ roles: yup.array() });
 
 /** The refusals of a step-up token, which a new step-up in the dialog fixes. */
-const STEP_UP_REFUSALS: unknown[] = [
+const STEP_UP_REFUSALS = new Set<unknown>([
   MFA_ERROR_CODES.REAUTH_REQUIRED,
   MFA_ERROR_CODES.REAUTH_INVALID,
   MFA_ERROR_CODES.REAUTH_METHOD_NOT_ALLOWED,
   MFA_ERROR_CODES.REAUTH_STALE_LOGIN,
-];
+]);
 
 const fieldsToPick = ['email', 'firstname', 'lastname', 'username', 'isActive', 'roles'] as const;
 
@@ -200,7 +200,7 @@ const EditPage = () => {
     if ('error' in res && isBaseQueryError(res.error)) {
       // A refused or expired step-up is retried in the dialog with a new one
       const errorCode = (res.error.details as { code?: unknown } | undefined)?.code;
-      if (reauthToken && STEP_UP_REFUSALS.includes(errorCode)) {
+      if (reauthToken && STEP_UP_REFUSALS.has(errorCode)) {
         return { field: 'stepUp', message: toMfaMessage(res.error) };
       }
 
