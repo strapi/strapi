@@ -81,6 +81,29 @@ describe('assertRouteRequest', () => {
     expect(() => assertRouteRequest({ query: { value: schema } })).not.toThrow();
   });
 
+  test.each([
+    ['z.array()', z.array(z.coerce.number()), 'an array'],
+    ['z.object()', z.object({ id: z.string() }), 'an object'],
+    ['z.record()', z.record(z.string(), z.string()), 'an object'],
+    ['z.tuple()', z.tuple([z.string()]), 'an array'],
+    ['an optional z.array()', z.array(z.string()).optional(), 'an array'],
+    ['a z.array() in every union option', z.union([z.array(z.string()), z.object({})]), 'an array'],
+  ])(
+    'rejects %s in params, which are always strings, and accepts it in query',
+    (_, schema, kind) => {
+      expect(() => assertRouteRequest({ params: { id: schema } })).toThrow(
+        `request.params.id: params values are strings, so ${kind} schema never matches. Use a string schema, such as z.string() or z.coerce.number().`
+      );
+      expect(() => assertRouteRequest({ query: { id: schema } })).not.toThrow();
+    }
+  );
+
+  test('accepts a union in params when one option accepts a string', () => {
+    expect(() =>
+      assertRouteRequest({ params: { id: z.union([z.array(z.string()), z.string()]) } })
+    ).not.toThrow();
+  });
+
   test('checks form bodies like query values, and JSON bodies only for OpenAPI', () => {
     const body = z.object({ amount: z.number() });
 

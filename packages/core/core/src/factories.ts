@@ -230,9 +230,9 @@ type CreatedRoute<
  *
  * - `params` and `query` values arrive as strings. Coerce them in the schema: `z.coerce.number()`,
  *   `z.stringbool()` for booleans. Schemas that never accept a string, such as `z.number()`, and
- *   schemas that OpenAPI cannot document, such as `.transform()`, throw here. So do a `params` key
- *   that the path has no `:name` parameter for, and a `z.file()`: uploaded files are on
- *   `ctx.request.files`, not in the body.
+ *   schemas that OpenAPI cannot document, such as `.transform()`, throw here. So do an array or
+ *   object schema in `params`, a `params` key that the path has no `:name` parameter for, and a
+ *   `z.file()`: uploaded files are on `ctx.request.files`, not in the body.
  * - Unknown `params` and `query` keys are stripped from the parsed request.
  * - The body schema is the one of the request media type. Another media type answers 415. Write body
  *   keys as the media type alone, such as `application/json`, and only for a media type that the
@@ -254,13 +254,13 @@ type CreatedRoute<
  *   action builds itself. They still check the params that `addQueryParams` and `addInputParams`
  *   add. A controller action that never calls `parseInput` hands the helpers raw values: they
  *   then parse the declared keys, as on any route.
- * - Import `z` from `@strapi/utils`: Strapi parses and documents the schemas with the same zod. With
- *   pnpm, add `@strapi/utils` to the app's dependencies, at the version of `@strapi/strapi`.
+ * - Import `z` from `@strapi/strapi` or `@strapi/utils`: both are the zod that Strapi parses and
+ *   documents the schemas with. With pnpm, import it from `@strapi/strapi`, or add `@strapi/utils` to
+ *   the app's dependencies at the version of `@strapi/strapi`.
  *
  * @example
  * // src/api/order/routes/order.ts
- * import { factories } from '@strapi/strapi';
- * import { z } from '@strapi/utils';
+ * import { factories, z } from '@strapi/strapi'; // or: import { z } from '@strapi/utils';
  *
  * export const refundRoute = factories.createRoute({
  *   method: 'POST',

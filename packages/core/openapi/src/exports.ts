@@ -76,4 +76,6 @@ export const generate = (strapi: Core.Strapi, options?: GenerationOptions): Gene
   return generator.generate();
 };
 
+export { OPENAPI_SCHEMA_CONVERSION_OPTIONS } from './utils/zod';
+
 export type { GenerationOptions, GeneratorOutput };
