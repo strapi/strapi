@@ -20,11 +20,13 @@ import {
   DeleteOne,
   FindAll,
   FindOne,
+  RegenerateRegistrationToken,
   Update,
   type AdminUserMfaState,
 } from '../../../shared/contracts/user';
 import { AdminUser } from '../../../shared/contracts/shared';
 import type { MfaUserSummary } from '../services/mfa';
+import { isRegistrationPending } from '../services/user';
 
 const { ApplicationError } = errors;
 
@@ -175,9 +177,30 @@ export default {
       summaries: [summary],
       required: [required],
     } = await loadMfaState([user as AdminUser], mfaScope);
-    const data: FindOne.Response['data'] = withMfaState(sanitized, summary, mfaScope, required);
+    const data: FindOne.Response['data'] = {
+      ...withMfaState(sanitized, summary, mfaScope, required),
+      isRegistrationPending: isRegistrationPending(user as AdminUser),
+    };
 
     ctx.body = { data } satisfies FindOne.Response;
+  },
+
+  async regenerateRegistrationToken(ctx: Context) {
+    const id = parseRouteId((ctx.params as RegenerateRegistrationToken.Params).id);
+
+    if (id === null) {
+      return ctx.notFound('User does not exist');
+    }
+
+    const { registrationToken, registrationTokenExpiresAt } =
+      await getService('user').regenerateRegistrationToken(id);
+
+    ctx.body = {
+      data: {
+        registrationToken,
+        registrationTokenExpiresAt: registrationTokenExpiresAt.toISOString(),
+      },
+    } satisfies RegenerateRegistrationToken.Response;
   },
 
   async update(ctx: Context) {

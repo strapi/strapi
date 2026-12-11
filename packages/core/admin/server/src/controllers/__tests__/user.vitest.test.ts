@@ -3,6 +3,8 @@ import { errors } from '@strapi/utils';
 import createContext from 'unit-test-utils/create-context';
 import formExtensionsService from '../../services/form-extensions';
 import userController from '../user';
+import realUserService from '../../services/user';
+import usersRoutes from '../../routes/users';
 
 describe('User Controller', () => {
   describe('Create User', () => {
@@ -97,6 +99,89 @@ describe('User Controller', () => {
       expect(sanitizeUser).toHaveBeenCalled();
       expect(created).toHaveBeenCalled();
     });
+
+    test('returns the plaintext invitation token, and not its expiry', async () => {
+      const created = vi.fn();
+      const ctx = createContext({ body }, { created }) as any;
+
+      global.strapi = {
+        admin: {
+          services: {
+            user: {
+              exists: vi.fn(async () => false),
+              // What the service returns: the stored row with the plaintext put back, once
+              create: vi.fn(async () => ({
+                id: 9,
+                ...body,
+                registrationToken: 'plaintext-token',
+                registrationTokenExpiresAt: new Date(),
+                roles: [],
+              })),
+              sanitizeUser: realUserService.sanitizeUser,
+            },
+          },
+        },
+      } as any;
+
+      await userController.create(ctx);
+
+      const [{ data }] = created.mock.calls[0];
+      expect(data.registrationToken).toBe('plaintext-token');
+      expect(data).not.toHaveProperty('registrationTokenExpiresAt');
+    });
+  });
+
+  describe('Regenerate a registration token', () => {
+    test('returns the new plaintext token and its expiry', async () => {
+      const expiresAt = new Date('2026-12-18T10:00:00.000Z');
+      const regenerateRegistrationToken = vi.fn(async () => ({
+        registrationToken: 'fresh-token',
+        registrationTokenExpiresAt: expiresAt,
+      }));
+      const ctx = createContext({ params: { id: '4' } }) as any;
+
+      global.strapi = {
+        admin: { services: { user: { regenerateRegistrationToken } } },
+      } as any;
+
+      await userController.regenerateRegistrationToken(ctx);
+
+      expect(regenerateRegistrationToken).toHaveBeenCalledWith(4);
+      expect(ctx.body).toEqual({
+        data: {
+          registrationToken: 'fresh-token',
+          registrationTokenExpiresAt: expiresAt.toISOString(),
+        },
+      });
+    });
+
+    test('answers not found for an id that is not one', async () => {
+      const notFound = vi.fn();
+      const regenerateRegistrationToken = vi.fn();
+      const ctx = createContext({ params: { id: 'abc' } }, { notFound }) as any;
+
+      global.strapi = {
+        admin: { services: { user: { regenerateRegistrationToken } } },
+      } as any;
+
+      await userController.regenerateRegistrationToken(ctx);
+
+      expect(notFound).toHaveBeenCalledWith('User does not exist');
+      expect(regenerateRegistrationToken).not.toHaveBeenCalled();
+    });
+
+    test('the route requires an authenticated admin who may update users', () => {
+      const route = usersRoutes.find(
+        (candidate: { method: string; path: string }) =>
+          candidate.method === 'POST' && candidate.path === '/users/:id/registration-token'
+      );
+
+      expect(route?.handler).toBe('user.regenerateRegistrationToken');
+      expect(route?.config?.policies).toEqual([
+        'admin::isAuthenticatedAdmin',
+        { name: 'admin::hasPermissions', config: { actions: ['admin::users.update'] } },
+      ]);
+    });
   });
 
   describe('Find a user by its ID', () => {
@@ -129,7 +214,40 @@ describe('User Controller', () => {
 
       expect(findOne).toHaveBeenCalledWith(user.id);
       expect(sanitizeUser).toHaveBeenCalledWith(user);
-      expect(ctx.body).toStrictEqual({ data: user });
+      expect(ctx.body).toStrictEqual({ data: { ...user, isRegistrationPending: false } });
+    });
+
+    test('says when the user has not completed their invitation, never with the token', async () => {
+      const pending = {
+        id: 4,
+        email: 'invited@email.com',
+        isActive: false,
+        registrationToken: 'stored-hash',
+        registrationTokenExpiresAt: new Date(),
+        roles: [],
+      };
+      const ctx = createContext(
+        { params: { id: pending.id } },
+        { state: { userAbility: { can: () => false } } }
+      ) as any;
+
+      global.strapi = {
+        admin: {
+          services: {
+            user: {
+              findOne: vi.fn(async () => pending),
+              sanitizeUser: realUserService.sanitizeUser,
+            },
+            mfa: { isEnabled: () => false },
+          },
+        },
+      } as any;
+
+      await userController.findOne(ctx);
+
+      expect(ctx.body.data.isRegistrationPending).toBe(true);
+      expect(ctx.body.data).not.toHaveProperty('registrationToken');
+      expect(ctx.body.data).not.toHaveProperty('registrationTokenExpiresAt');
     });
 
     test('User not found', async () => {
@@ -195,6 +313,7 @@ describe('User Controller', () => {
           mfaLockedAt: null,
           mfaRequired: true,
           mfaFactors: { totp: false, passkeys: 0 },
+          isRegistrationPending: false,
         },
       });
     });
@@ -228,7 +347,9 @@ describe('User Controller', () => {
 
       expect(findOne).toHaveBeenCalledWith(1);
       // The lock is a login state shown in the user status; the two-factor state stays hidden.
-      expect(ctx.body).toEqual({ data: { id: 1, email: 'a@b.c', mfaLockedAt: lockedAt } });
+      expect(ctx.body).toEqual({
+        data: { id: 1, email: 'a@b.c', mfaLockedAt: lockedAt, isRegistrationPending: false },
+      });
       expect(requiredForUsers).not.toHaveBeenCalled();
     });
 
@@ -252,7 +373,7 @@ describe('User Controller', () => {
 
       await userController.findOne(ctx);
 
-      expect(ctx.body).toEqual({ data: { id: 1, email: 'a@b.c' } });
+      expect(ctx.body).toEqual({ data: { id: 1, email: 'a@b.c', isRegistrationPending: false } });
       expect(summariseUsers).not.toHaveBeenCalled();
     });
   });
@@ -316,6 +437,44 @@ describe('User Controller', () => {
       expect(findPage).toHaveBeenCalled();
       expect(sanitizeUser).toHaveBeenCalledTimes(2);
       expect(ctx.body).toStrictEqual({ data: { results: users, pagination } });
+    });
+
+    test('never returns an invitation token or its expiry', async () => {
+      const invited = {
+        id: 3,
+        email: 'invited@email.com',
+        isActive: false,
+        registrationToken: 'stored-hash',
+        registrationTokenExpiresAt: new Date(),
+        roles: [],
+      };
+      const state = { userAbility: { can: vi.fn(), cannot: vi.fn(() => false) } };
+      const ctx = createContext({}) as any;
+      ctx.state = state;
+
+      global.strapi = {
+        admin: {
+          services: {
+            user: {
+              findPage: vi.fn(() => ({ results: [invited], pagination: {} })),
+              sanitizeUser: realUserService.sanitizeUser,
+            },
+            mfa: { isEnabled: () => false },
+            permission: {
+              createPermissionsManager: () => ({
+                sanitizeQuery: (query: any) => query,
+                validateQuery() {},
+              }),
+            },
+          },
+        },
+      } as any;
+
+      await userController.find(ctx);
+
+      const [result] = ctx.body.data.results;
+      expect(result).not.toHaveProperty('registrationToken');
+      expect(result).not.toHaveProperty('registrationTokenExpiresAt');
     });
 
     test('Search all users', async () => {

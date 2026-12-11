@@ -69,6 +69,7 @@ export const actionTypes = {
   'admin-user.update': 'Update user',
   'admin-user.delete': 'Delete user',
   'admin-user.invite.accept': 'Accept invitation',
+  'admin-user.invite.regenerate': 'Regenerate invitation link',
   'admin-user.password-reset.create': 'Request password reset',
   'admin-user.password-reset.confirm': 'Reset password',
   'admin-user.password.update': 'Update password',

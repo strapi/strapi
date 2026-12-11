@@ -90,8 +90,35 @@ export declare namespace FindOne {
   }
 
   export interface Response {
-    data: SanitizedAdminUser & AdminUserMfaState;
+    data: SanitizedAdminUser &
+      AdminUserMfaState & {
+        /** The user has not completed their invitation yet: a new link can be issued for them. */
+        isRegistrationPending?: boolean;
+      };
     error?: errors.ApplicationError;
+  }
+}
+
+/**
+ * /users/:id/registration-token - Issue a new invitation link for a user who has not registered
+ */
+export declare namespace RegenerateRegistrationToken {
+  export interface Request {
+    body: {};
+    query: {};
+  }
+
+  export interface Params {
+    id: Data.ID;
+  }
+
+  export interface Response {
+    data: {
+      /** The plaintext token, returned this once: only its hash is stored. */
+      registrationToken: string;
+      registrationTokenExpiresAt: string;
+    };
+    error?: errors.ApplicationError | errors.NotFoundError;
   }
 }
 /**

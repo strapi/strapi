@@ -256,6 +256,7 @@
   "Settings.permissions.auditLogs.admin-user.create": "Create user",
   "Settings.permissions.auditLogs.admin-user.delete": "Delete user",
   "Settings.permissions.auditLogs.admin-user.invite.accept": "Accept invitation",
+  "Settings.permissions.auditLogs.admin-user.invite.regenerate": "Regenerate invitation link",
   "Settings.permissions.auditLogs.admin-user.password-reset.confirm": "Reset password",
   "Settings.permissions.auditLogs.admin-user.password-reset.create": "Request password reset",
   "Settings.permissions.auditLogs.admin-user.password.update": "Update password",
