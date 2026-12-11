@@ -1,18 +1,21 @@
 import * as React from 'react';
 
-import { ConfirmDialog, useRBAC } from '@strapi/admin/strapi-admin';
+import { useRBAC } from '@strapi/admin/strapi-admin';
 import {
   Badge,
   Box,
   Button,
   Dialog,
   Flex,
-  LinkButton,
+  IconButton,
   Loader,
+  Menu,
+  Tooltip,
   Typography,
 } from '@strapi/design-system';
+import { More } from '@strapi/icons';
 import { useIntl } from 'react-intl';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 
 import { PERMISSIONS } from '../../constants';
 import {
@@ -28,10 +31,12 @@ import {
   useUnlinkUserAccountMutation,
   useUnlockUserMutation,
 } from '../../services/userSecurity';
+import { formatDateTime } from '../../utils/formatDateTime';
 import { getTranslation } from '../../utils/getTranslation';
 import { EffectivePermissionsModal } from '../EffectivePermissions/EffectivePermissionsModal';
 
 import { BanModal } from './BanModal';
+import { ConfirmQuestion } from './ConfirmQuestion';
 import { SessionsModal } from './SessionsModal';
 import { isForbidden, useSecurityActions } from './useSecurityActions';
 
@@ -46,41 +51,134 @@ const CAN_UPDATE = [{ action: 'plugin::content-manager.explorer.update', subject
 interface SecurityPanelProps {
   model: string;
   documentId?: string;
-  document?: { documentId?: string; emailVerified?: boolean };
+  document?: { documentId?: string; emailVerified?: boolean; email?: string };
 }
 
 interface RowProps {
   label: string;
   children: React.ReactNode;
-  actions?: React.ReactNode;
 }
 
-/** One line of the panel: what it is, what it holds and the buttons that change it */
-const Row = ({ label, children, actions }: RowProps) => (
-  <Flex direction="column" alignItems="stretch" gap={1}>
-    <Typography variant="sigma" textColor="neutral600">
-      {label}
-    </Typography>
-    <Flex direction="column" alignItems="flex-start" gap={1}>
+/** One line of the panel: what it is on the left, what it holds and its action on the right */
+const Row = ({ label, children }: RowProps) => (
+  <Flex
+    alignItems="baseline"
+    gap={3}
+    paddingTop={2}
+    paddingBottom={2}
+    borderColor="neutral150"
+    style={{ borderTopWidth: 1, borderTopStyle: 'solid' }}
+  >
+    <Box width="7.2rem" shrink={0}>
+      <Typography tag="span" variant="pi" textColor="neutral600">
+        {label}
+      </Typography>
+    </Box>
+    <Flex direction="column" alignItems="stretch" gap={1} flex="1" minWidth={0}>
       {children}
     </Flex>
-    {actions && (
-      <Flex gap={2} wrap="wrap" paddingTop={1}>
-        {actions}
-      </Flex>
-    )}
   </Flex>
 );
+
+/** A value and the one action that changes it, on the same line */
+const ValueLine = ({
+  children,
+  action,
+}: {
+  children: React.ReactNode;
+  action?: React.ReactNode;
+}) => (
+  <Flex justifyContent="space-between" alignItems="center" gap={2}>
+    {children}
+    {action}
+  </Flex>
+);
+
+/** An action of a row: text only, as the design's rows have them */
+const RowAction = ({
+  danger,
+  ...props
+}: React.ComponentProps<typeof Button> & { danger?: boolean }) => (
+  <Button variant="ghost" size="S" {...props}>
+    {danger ? (
+      <Typography textColor="danger600" fontWeight="semiBold" variant="omega">
+        {props.children}
+      </Typography>
+    ) : (
+      props.children
+    )}
+  </Button>
+);
+
+/** The ban's reason in three lines, and the rest behind Show more */
+const BanReason = ({ reason }: { reason: string }) => {
+  const { formatMessage } = useIntl();
+  const [expanded, setExpanded] = React.useState(false);
+  const [overflowing, setOverflowing] = React.useState(false);
+  const text = React.useRef<HTMLSpanElement>(null);
+
+  React.useLayoutEffect(() => {
+    const element = text.current;
+
+    if (!expanded && element) {
+      setOverflowing(element.scrollHeight > element.clientHeight + 1);
+    }
+  }, [reason, expanded]);
+
+  return (
+    <Flex direction="column" alignItems="flex-start" gap={1}>
+      <Typography
+        ref={text}
+        variant="pi"
+        textColor="neutral600"
+        style={
+          expanded
+            ? undefined
+            : {
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }
+        }
+      >
+        {formatMessage(
+          {
+            id: getTranslation('security-panel.status.reason'),
+            defaultMessage: 'Reason: {reason}',
+          },
+          { reason }
+        )}
+      </Typography>
+      {(overflowing || expanded) && (
+        <RowAction onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
+          {expanded
+            ? formatMessage({
+                id: getTranslation('security-panel.status.show-less'),
+                defaultMessage: 'Show less',
+              })
+            : formatMessage({
+                id: getTranslation('security-panel.status.show-more'),
+                defaultMessage: 'Show more',
+              })}
+        </RowAction>
+      )}
+    </Flex>
+  );
+};
 
 const SecurityContent = ({
   documentId,
   emailVerified,
+  email,
 }: {
   documentId: string;
   /** The saved email is verified: there is nothing to resend */
   emailVerified: boolean;
+  email?: string;
 }) => {
-  const { formatMessage, formatDate } = useIntl();
+  const { formatMessage, locale } = useIntl();
+  const navigate = useNavigate();
   // The Content Manager's update on end users is not enough: the panel's changes need the plugin's
   // own action too
   const {
@@ -149,7 +247,7 @@ const SecurityContent = ({
   const banInForce =
     status.banned &&
     (status.banExpires === null || new Date(status.banExpires).getTime() > Date.now());
-  const when = (value: string) => formatDate(value, { dateStyle: 'medium', timeStyle: 'short' });
+  const when = (value: string) => formatDateTime(value, { locale });
 
   const accountLabel = (providerId: string) =>
     providerId === 'credential'
@@ -159,440 +257,648 @@ const SecurityContent = ({
         })
       : providerId;
 
-  const sessionsLabel = formatMessage(
-    {
-      id: getTranslation('security-panel.sessions.count'),
-      defaultMessage: '{count, plural, =0 {No sessions} one {# session} other {# sessions}}',
-    },
-    { count: sessions.length }
+  // Passkeys are one line of the list, however many there are, and never the last way in
+  const methodCount = accounts.length + (security.passkeys > 0 ? 1 : 0);
+
+  const unlink = (account: UserSecurity['accounts'][number]) => {
+    const method = accountLabel(account.providerId);
+    const password = account.providerId === 'credential';
+
+    confirm(
+      {
+        title: password
+          ? formatMessage({
+              id: getTranslation('security-panel.methods.unlink-password-title'),
+              defaultMessage: 'Unlink email and password?',
+            })
+          : formatMessage(
+              {
+                id: getTranslation('security-panel.methods.unlink-title'),
+                defaultMessage: 'Unlink {method}?',
+              },
+              { method }
+            ),
+        message: password
+          ? formatMessage({
+              id: getTranslation('security-panel.methods.unlink-password-question'),
+              defaultMessage: 'This user will no longer be able to sign in with a password.',
+            })
+          : formatMessage(
+              {
+                id: getTranslation('security-panel.methods.unlink-question'),
+                defaultMessage: 'This user will no longer be able to sign in with {method}.',
+              },
+              { method }
+            ),
+        action: formatMessage({
+          id: getTranslation('security-panel.methods.unlink'),
+          defaultMessage: 'Unlink',
+        }),
+        danger: true,
+      },
+      () =>
+        perform(
+          unlinkAccount({ documentId, accountId: account.id }),
+          formatMessage({
+            id: getTranslation('security-panel.methods.unlinked'),
+            defaultMessage: 'Sign-in method unlinked.',
+          })
+        )
+    );
+  };
+
+  const askPasswordReset = () =>
+    confirm(
+      {
+        title: formatMessage({
+          id: getTranslation('security-panel.emails.reset-title'),
+          defaultMessage: 'Send a password reset email?',
+        }),
+        message: email
+          ? formatMessage(
+              {
+                id: getTranslation('security-panel.emails.reset-question'),
+                defaultMessage: 'A password reset link will be sent to {email}.',
+              },
+              { email }
+            )
+          : formatMessage({
+              id: getTranslation('security-panel.emails.reset-question-no-email'),
+              defaultMessage: "A password reset link will be sent to this user's email address.",
+            }),
+        action: formatMessage({
+          id: getTranslation('security-panel.emails.send'),
+          defaultMessage: 'Send email',
+        }),
+      },
+      () =>
+        sendEmail(
+          'reset',
+          () => sendPasswordReset(documentId),
+          formatMessage({
+            id: getTranslation('security-panel.emails.reset-sent'),
+            defaultMessage: 'Password reset email sent.',
+          }),
+          formatMessage({
+            id: getTranslation('security-panel.emails.reset-failed'),
+            defaultMessage:
+              'The password reset email could not be sent. Check the email provider settings and try again.',
+          })
+        )
+    );
+
+  const askUnban = () =>
+    confirm(
+      {
+        title: formatMessage({
+          id: getTranslation('security-panel.status.unban-title'),
+          defaultMessage: 'Unban this user?',
+        }),
+        message: formatMessage({
+          id: getTranslation('security-panel.status.unban-question'),
+          defaultMessage: 'The user will be able to sign in again straight away.',
+        }),
+        action: formatMessage({
+          id: getTranslation('security-panel.status.unban-confirm'),
+          defaultMessage: 'Unban user',
+        }),
+      },
+      () =>
+        perform(
+          unban(documentId),
+          formatMessage({
+            id: getTranslation('security-panel.status.unbanned'),
+            defaultMessage: 'User unbanned.',
+          })
+        )
+    );
+
+  const askResetTwoFactor = () =>
+    confirm(
+      {
+        title: formatMessage({
+          id: getTranslation('security-panel.two-factor.reset-title'),
+          defaultMessage: 'Reset two-factor?',
+        }),
+        message: formatMessage({
+          id: getTranslation('security-panel.two-factor.reset-question'),
+          defaultMessage:
+            'This user will be able to sign in without a second step until they set up two-factor again.',
+        }),
+        action: formatMessage({
+          id: getTranslation('security-panel.two-factor.reset'),
+          defaultMessage: 'Reset',
+        }),
+        danger: true,
+      },
+      () =>
+        perform(
+          resetTwoFactor(documentId),
+          formatMessage({
+            id: getTranslation('security-panel.two-factor.reset-done'),
+            defaultMessage: 'Two-factor reset.',
+          })
+        )
+    );
+
+  const askSignOut = (sessionId: string) =>
+    confirm(
+      {
+        title: formatMessage({
+          id: getTranslation('security-panel.sessions.sign-out-title'),
+          defaultMessage: 'Sign out this session?',
+        }),
+        message: formatMessage({
+          id: getTranslation('security-panel.sessions.sign-out-question'),
+          defaultMessage: 'The user will be signed out on this device.',
+        }),
+        action: formatMessage({
+          id: getTranslation('security-panel.sessions.sign-out'),
+          defaultMessage: 'Sign out',
+        }),
+        danger: true,
+      },
+      () =>
+        perform(
+          revokeSession({ documentId, sessionId }),
+          formatMessage({
+            id: getTranslation('security-panel.sessions.signed-out'),
+            defaultMessage: 'Session signed out.',
+          })
+        )
+    );
+
+  const askSignOutAll = () =>
+    confirm(
+      {
+        title: formatMessage({
+          id: getTranslation('security-panel.sessions.sign-out-all-title'),
+          defaultMessage: 'Sign out all sessions?',
+        }),
+        message: formatMessage(
+          {
+            id: getTranslation('security-panel.sessions.sign-out-all-question'),
+            defaultMessage: 'The user will be signed out on all {count} devices.',
+          },
+          { count: sessions.length }
+        ),
+        action: formatMessage({
+          id: getTranslation('security-panel.sessions.sign-out-all'),
+          defaultMessage: 'Sign out all',
+        }),
+        danger: true,
+      },
+      async () => {
+        // Nothing is left to show: the Sessions dialog closes with the confirmation
+        if (
+          await perform(
+            revokeSessions(documentId),
+            formatMessage({
+              id: getTranslation('security-panel.sessions.signed-out-all'),
+              defaultMessage: 'Signed out everywhere.',
+            })
+          )
+        ) {
+          setSessionsOpen(false);
+        }
+      }
+    );
+
+  const profileItem = (
+    <Menu.Item
+      disabled={!profileId}
+      onSelect={() => navigate(`/content-manager/collection-types/${PROFILE_UID}/${profileId}`)}
+    >
+      {formatMessage({
+        id: getTranslation('security-panel.profile.open'),
+        defaultMessage: 'Open profile',
+      })}
+    </Menu.Item>
   );
 
+  const resetLabel = formatMessage({
+    id: getTranslation('security-panel.menu.reset'),
+    defaultMessage: 'Send password reset email',
+  });
+
   return (
-    <Flex direction="column" alignItems="stretch" gap={4}>
-      {!canAct && (
+    <Flex direction="column" alignItems="stretch" gap={2}>
+      <Flex justifyContent="space-between" alignItems="center" gap={2}>
         <Typography variant="pi" textColor="neutral600">
-          {forbidden
-            ? formatMessage({
-                id: getTranslation('security-panel.read-only-fields'),
-                defaultMessage:
-                  'Your role is limited to some fields of end users, so these cannot be changed from here.',
-              })
-            : canUpdate && !canManage
+          {!canAct &&
+            (forbidden
               ? formatMessage({
-                  id: getTranslation('security-panel.read-only-manage'),
+                  id: getTranslation('security-panel.read-only-fields'),
                   defaultMessage:
-                    'Changing these needs the permission to manage the Security panel of end users.',
+                    'Your role is limited to some fields of end users, so these cannot be changed from here.',
                 })
-              : formatMessage({
-                  id: getTranslation('security-panel.read-only'),
-                  defaultMessage: 'You can look at these, but not change them.',
-                })}
-        </Typography>
-      )}
-
-      <Row
-        label={formatMessage({
-          id: getTranslation('security-panel.methods'),
-          defaultMessage: 'Sign-in methods',
-        })}
-      >
-        {accounts.length === 0 && security.passkeys === 0 && (
-          <Typography>
-            {formatMessage({
-              id: getTranslation('security-panel.methods.none'),
-              defaultMessage: 'None',
-            })}
-          </Typography>
-        )}
-        {accounts.map((account) => (
-          <Flex
-            key={account.id}
-            justifyContent="space-between"
-            alignItems="center"
-            gap={2}
-            width="100%"
-          >
-            <Typography>{accountLabel(account.providerId)}</Typography>
-            {canAct && accounts.length > 1 && (
-              <Button
-                variant="danger-light"
-                size="S"
-                onClick={() =>
-                  confirm(
-                    formatMessage(
-                      {
-                        id: getTranslation('security-panel.methods.unlink-question'),
-                        defaultMessage:
-                          'Unlink {method} from this user? They can no longer sign in with it.',
-                      },
-                      { method: accountLabel(account.providerId) }
-                    ),
-                    () =>
-                      perform(
-                        unlinkAccount({ documentId, accountId: account.id }),
-                        formatMessage({
-                          id: getTranslation('security-panel.methods.unlinked'),
-                          defaultMessage: 'Sign-in method unlinked.',
-                        })
-                      )
-                  )
-                }
-              >
-                {formatMessage({
-                  id: getTranslation('security-panel.methods.unlink'),
-                  defaultMessage: 'Unlink',
-                })}
-              </Button>
-            )}
-          </Flex>
-        ))}
-        {security.passkeys > 0 && (
-          <Typography>
-            {formatMessage(
-              {
-                id: getTranslation('security-panel.methods.passkeys'),
-                defaultMessage: '{count, plural, one {# passkey} other {# passkeys}}',
-              },
-              { count: security.passkeys }
-            )}
-          </Typography>
-        )}
-      </Row>
-
-      <Row
-        label={formatMessage({
-          id: getTranslation('security-panel.two-factor'),
-          defaultMessage: 'Two-factor',
-        })}
-        actions={
-          canAct &&
-          security.twoFactor && (
-            <Button
-              variant="danger-light"
-              size="S"
-              onClick={() =>
-                confirm(
-                  formatMessage({
-                    id: getTranslation('security-panel.two-factor.reset-question'),
+              : canUpdate && !canManage
+                ? formatMessage({
+                    id: getTranslation('security-panel.read-only-manage'),
                     defaultMessage:
-                      'Reset two-factor for this user? They can sign in without a second step until they set it up again.',
-                  }),
-                  () =>
-                    perform(
-                      resetTwoFactor(documentId),
-                      formatMessage({
-                        id: getTranslation('security-panel.two-factor.reset-done'),
-                        defaultMessage: 'Two-factor reset.',
-                      })
-                    )
-                )
-              }
-            >
-              {formatMessage({
-                id: getTranslation('security-panel.two-factor.reset'),
-                defaultMessage: 'Reset',
-              })}
-            </Button>
-          )
-        }
-      >
-        <Typography>
-          {security.twoFactor
-            ? formatMessage({
-                id: getTranslation('security-panel.two-factor.on'),
-                defaultMessage: 'On',
-              })
-            : formatMessage({
-                id: getTranslation('security-panel.two-factor.off'),
-                defaultMessage: 'Off',
-              })}
-        </Typography>
-      </Row>
-
-      <Row
-        label={formatMessage({
-          id: getTranslation('security-panel.sessions'),
-          defaultMessage: 'Sessions',
-        })}
-        actions={
-          <>
-            <Button variant="tertiary" size="S" onClick={() => setSessionsOpen(true)}>
-              {formatMessage({
-                id: getTranslation('security-panel.sessions.view'),
-                defaultMessage: 'View',
-              })}
-            </Button>
-            {canAct && sessions.length > 0 && (
-              <Button
-                variant="danger-light"
-                size="S"
-                onClick={() =>
-                  confirm(
-                    formatMessage({
-                      id: getTranslation('security-panel.sessions.sign-out-all-question'),
-                      defaultMessage: 'Sign this user out everywhere?',
-                    }),
-                    () =>
-                      perform(
-                        revokeSessions(documentId),
-                        formatMessage({
-                          id: getTranslation('security-panel.sessions.signed-out-all'),
-                          defaultMessage: 'Signed out everywhere.',
-                        })
-                      )
-                  )
-                }
-              >
-                {formatMessage({
-                  id: getTranslation('security-panel.sessions.sign-out-all'),
-                  defaultMessage: 'Sign out all',
-                })}
-              </Button>
-            )}
-          </>
-        }
-      >
-        <Typography>{sessionsLabel}</Typography>
-      </Row>
-
-      <Row
-        label={formatMessage({
-          id: getTranslation('security-panel.status'),
-          defaultMessage: 'Status',
-        })}
-        actions={
-          canAct && (
-            <>
-              {status.banned ? (
-                <Button
-                  variant="tertiary"
-                  size="S"
-                  onClick={() =>
-                    perform(
-                      unban(documentId),
-                      formatMessage({
-                        id: getTranslation('security-panel.status.unbanned'),
-                        defaultMessage: 'User unbanned.',
-                      })
-                    )
-                  }
-                >
-                  {formatMessage({
-                    id: getTranslation('security-panel.status.unban'),
-                    defaultMessage: 'Unban',
-                  })}
-                </Button>
-              ) : (
-                <Button variant="danger-light" size="S" onClick={() => setBanOpen(true)}>
-                  {formatMessage({
-                    id: getTranslation('security-panel.status.ban'),
-                    defaultMessage: 'Ban',
-                  })}
-                </Button>
-              )}
-              {locked && (
-                <Button
-                  variant="tertiary"
-                  size="S"
-                  onClick={() =>
-                    perform(
-                      unlock(documentId),
-                      formatMessage({
-                        id: getTranslation('security-panel.status.unlocked'),
-                        defaultMessage: 'User unlocked.',
-                      })
-                    )
-                  }
-                >
-                  {formatMessage({
-                    id: getTranslation('security-panel.status.unlock'),
-                    defaultMessage: 'Unlock',
-                  })}
-                </Button>
-              )}
-            </>
-          )
-        }
-      >
-        {status.banned ? (
-          <>
-            <Badge>
-              {formatMessage({
-                id: getTranslation('security-panel.status.banned'),
-                defaultMessage: 'Banned',
-              })}
-            </Badge>
-            {status.banReason && <Typography variant="pi">{status.banReason}</Typography>}
-            <Typography variant="pi" textColor="neutral600">
-              {status.banExpires
-                ? formatMessage(
-                    {
-                      id: getTranslation('security-panel.status.until'),
-                      defaultMessage: 'Until {date}',
-                    },
-                    { date: when(status.banExpires) }
-                  )
+                      'Changing these needs the permission to manage the Security panel of end users.',
+                  })
                 : formatMessage({
-                    id: getTranslation('security-panel.status.no-end'),
-                    defaultMessage: 'Until an administrator lifts it',
-                  })}
-            </Typography>
-          </>
-        ) : locked && status.lockedUntil ? (
-          <>
-            <Badge>
-              {formatMessage({
-                id: getTranslation('security-panel.status.locked'),
-                defaultMessage: 'Locked',
-              })}
-            </Badge>
-            <Typography variant="pi" textColor="neutral600">
-              {formatMessage(
-                {
-                  id: getTranslation('security-panel.status.until'),
-                  defaultMessage: 'Until {date}',
-                },
-                { date: when(status.lockedUntil) }
-              )}
-            </Typography>
-          </>
-        ) : (
-          <Badge>
-            {formatMessage({
-              id: getTranslation('security-panel.status.active'),
-              defaultMessage: 'Active',
+                    id: getTranslation('security-panel.read-only'),
+                    defaultMessage: 'You can look at these, but not change them.',
+                  }))}
+        </Typography>
+        <Menu.Root>
+          <Menu.Trigger
+            tag={IconButton}
+            variant="ghost"
+            label={formatMessage({
+              id: getTranslation('security-panel.menu'),
+              defaultMessage: 'More actions for this user',
             })}
-          </Badge>
-        )}
-      </Row>
+            icon={<More />}
+          />
+          <Menu.Content>
+            {canAct &&
+              (banInForce ? (
+                <Tooltip
+                  description={formatMessage({
+                    id: getTranslation('security-panel.emails.reset-banned'),
+                    defaultMessage: 'Unban this user to send a password reset email.',
+                  })}
+                >
+                  <Box>
+                    <Menu.Item disabled>{resetLabel}</Menu.Item>
+                  </Box>
+                </Tooltip>
+              ) : (
+                <Menu.Item onSelect={askPasswordReset} disabled={sending !== null}>
+                  {resetLabel}
+                </Menu.Item>
+              ))}
+            <Menu.Item onSelect={() => setPermissionsOpen(true)}>
+              {formatMessage({
+                id: getTranslation('security-panel.permissions.effective'),
+                defaultMessage: 'See what this user can access',
+              })}
+            </Menu.Item>
+            {profileItem}
+            {canAct && locked && !banInForce && (
+              <>
+                <Menu.Separator />
+                <Menu.Item variant="danger" onSelect={() => setBanOpen(true)}>
+                  {formatMessage({
+                    id: getTranslation('security-panel.menu.ban'),
+                    defaultMessage: 'Ban user',
+                  })}
+                </Menu.Item>
+              </>
+            )}
+          </Menu.Content>
+        </Menu.Root>
+      </Flex>
 
-      {canAct && (
+      <Box>
         <Row
           label={formatMessage({
-            id: getTranslation('security-panel.emails'),
-            defaultMessage: 'Emails',
+            id: getTranslation('security-panel.status'),
+            defaultMessage: 'Status',
           })}
         >
-          <Flex gap={2} wrap="wrap">
-            <Button
-              variant="tertiary"
-              size="S"
-              loading={sending === 'reset'}
-              disabled={sending !== null || banInForce}
-              onClick={() =>
-                sendEmail(
-                  'reset',
-                  () => sendPasswordReset(documentId),
-                  formatMessage({
-                    id: getTranslation('security-panel.emails.reset-sent'),
-                    defaultMessage: 'Password reset email sent.',
-                  })
-                )
-              }
-            >
-              {formatMessage({
-                id: getTranslation('security-panel.emails.reset'),
-                defaultMessage: 'Send password reset',
-              })}
-            </Button>
-            {banInForce && (
+          <ValueLine
+            action={
+              canAct && (
+                <>
+                  {banInForce ? (
+                    <RowAction onClick={askUnban}>
+                      {formatMessage({
+                        id: getTranslation('security-panel.status.unban'),
+                        defaultMessage: 'Unban',
+                      })}
+                    </RowAction>
+                  ) : locked ? (
+                    <RowAction
+                      onClick={() =>
+                        perform(
+                          unlock(documentId),
+                          formatMessage({
+                            id: getTranslation('security-panel.status.unlocked'),
+                            defaultMessage: 'User unlocked.',
+                          }),
+                          formatMessage({
+                            id: getTranslation('security-panel.status.unlock-failed'),
+                            defaultMessage: 'The user could not be unlocked. Try again.',
+                          })
+                        )
+                      }
+                    >
+                      {formatMessage({
+                        id: getTranslation('security-panel.status.unlock'),
+                        defaultMessage: 'Unlock',
+                      })}
+                    </RowAction>
+                  ) : (
+                    <RowAction danger onClick={() => setBanOpen(true)}>
+                      {formatMessage({
+                        id: getTranslation('security-panel.status.ban'),
+                        defaultMessage: 'Ban',
+                      })}
+                    </RowAction>
+                  )}
+                </>
+              )
+            }
+          >
+            {banInForce ? (
+              <Badge backgroundColor="danger100" textColor="danger700">
+                {formatMessage({
+                  id: getTranslation('security-panel.status.banned'),
+                  defaultMessage: 'Banned',
+                })}
+              </Badge>
+            ) : locked ? (
+              <Badge backgroundColor="warning100" textColor="warning700">
+                {formatMessage({
+                  id: getTranslation('security-panel.status.locked'),
+                  defaultMessage: 'Locked',
+                })}
+              </Badge>
+            ) : (
+              <Badge backgroundColor="success100" textColor="success700">
+                {formatMessage({
+                  id: getTranslation('security-panel.status.active'),
+                  defaultMessage: 'Active',
+                })}
+              </Badge>
+            )}
+          </ValueLine>
+          {banInForce && (
+            <>
+              <Typography variant="pi" textColor="neutral600">
+                {status.banExpires
+                  ? formatMessage(
+                      {
+                        id: getTranslation('security-panel.status.until'),
+                        defaultMessage: 'Until {date}',
+                      },
+                      { date: when(status.banExpires) }
+                    )
+                  : formatMessage({
+                      id: getTranslation('security-panel.status.no-end'),
+                      defaultMessage: 'Indefinitely',
+                    })}
+              </Typography>
+              {status.banReason && <BanReason reason={status.banReason} />}
+            </>
+          )}
+          {!banInForce && locked && status.lockedUntil && (
+            <>
+              <Typography variant="pi" textColor="neutral600">
+                {formatMessage(
+                  {
+                    id: getTranslation('security-panel.status.until'),
+                    defaultMessage: 'Until {date}',
+                  },
+                  { date: when(status.lockedUntil) }
+                )}
+              </Typography>
               <Typography variant="pi" textColor="neutral600">
                 {formatMessage({
-                  id: getTranslation('security-panel.emails.reset-banned'),
-                  defaultMessage: 'This user is banned. Unban them to send a password reset.',
+                  id: getTranslation('security-panel.status.locked-reason'),
+                  defaultMessage: 'Too many failed sign-in attempts.',
                 })}
               </Typography>
-            )}
-            {!emailVerified && (
-              <Button
-                variant="tertiary"
-                size="S"
-                loading={sending === 'verification'}
-                disabled={sending !== null}
-                onClick={() =>
-                  sendEmail(
-                    'verification',
-                    () => sendVerification(documentId),
-                    formatMessage({
-                      id: getTranslation('security-panel.emails.verification-sent'),
-                      defaultMessage: 'Verification email sent.',
-                    })
-                  )
-                }
-              >
-                {formatMessage({
-                  id: getTranslation('security-panel.emails.verification'),
-                  defaultMessage: 'Resend verification',
-                })}
-              </Button>
-            )}
-          </Flex>
+            </>
+          )}
         </Row>
-      )}
 
-      <Row
-        label={formatMessage({
-          id: getTranslation('security-panel.profile'),
-          defaultMessage: 'Profile',
-        })}
-      >
-        {profileId ? (
-          <LinkButton
-            tag={Link}
-            variant="tertiary"
-            size="S"
-            to={`/content-manager/collection-types/${PROFILE_UID}/${profileId}`}
-          >
-            {formatMessage({
-              id: getTranslation('security-panel.profile.open'),
-              defaultMessage: 'Open profile',
-            })}
-          </LinkButton>
-        ) : (
-          <Button variant="tertiary" size="S" disabled>
-            {formatMessage({
-              id: getTranslation('security-panel.profile.open'),
-              defaultMessage: 'Open profile',
-            })}
-          </Button>
-        )}
-      </Row>
-
-      <Row
-        label={formatMessage({
-          id: getTranslation('security-panel.permissions'),
-          defaultMessage: 'Permissions',
-        })}
-      >
-        <Button variant="tertiary" size="S" onClick={() => setPermissionsOpen(true)}>
-          {formatMessage({
-            id: getTranslation('security-panel.permissions.effective'),
-            defaultMessage: 'Effective permissions',
+        <Row
+          label={formatMessage({
+            id: getTranslation('security-panel.methods'),
+            defaultMessage: 'Sign-in',
           })}
-        </Button>
-      </Row>
+        >
+          {methodCount === 0 ? (
+            <Typography>
+              {formatMessage({
+                id: getTranslation('security-panel.methods.none'),
+                defaultMessage: 'None',
+              })}
+            </Typography>
+          ) : (
+            <Flex direction="column" alignItems="stretch" gap={2}>
+              <Typography textColor="neutral600">
+                {formatMessage(
+                  {
+                    id: getTranslation('security-panel.methods.count'),
+                    defaultMessage:
+                      '{count, plural, one {# sign-in method} other {# sign-in methods}}',
+                  },
+                  { count: methodCount }
+                )}
+              </Typography>
+              <Box
+                tag="ul"
+                aria-label={formatMessage({
+                  id: getTranslation('security-panel.methods.list'),
+                  defaultMessage: 'Sign-in methods',
+                })}
+                tabIndex={0}
+                maxHeight="20.4rem"
+                overflow="auto"
+                borderColor="neutral150"
+                borderStyle="solid"
+                borderWidth="1px"
+                hasRadius
+                style={{ listStyle: 'none' }}
+              >
+                {accounts.map((account) => {
+                  const method = accountLabel(account.providerId);
+
+                  return (
+                    <Flex
+                      key={account.id}
+                      tag="li"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      gap={2}
+                      minHeight="3.6rem"
+                      paddingLeft={3}
+                      paddingRight={3}
+                    >
+                      <Typography ellipsis title={method} minWidth={0}>
+                        {method}
+                      </Typography>
+                      {canAct && accounts.length > 1 && (
+                        <RowAction
+                          aria-label={formatMessage(
+                            {
+                              id: getTranslation('security-panel.methods.unlink-label'),
+                              defaultMessage: 'Unlink {method}',
+                            },
+                            { method }
+                          )}
+                          onClick={() => unlink(account)}
+                        >
+                          {formatMessage({
+                            id: getTranslation('security-panel.methods.unlink'),
+                            defaultMessage: 'Unlink',
+                          })}
+                        </RowAction>
+                      )}
+                    </Flex>
+                  );
+                })}
+                {security.passkeys > 0 && (
+                  <Flex tag="li" alignItems="center" minHeight="3.6rem" paddingLeft={3}>
+                    <Typography>
+                      {formatMessage(
+                        {
+                          id: getTranslation('security-panel.methods.passkeys'),
+                          defaultMessage: '{count, plural, one {# passkey} other {# passkeys}}',
+                        },
+                        { count: security.passkeys }
+                      )}
+                    </Typography>
+                  </Flex>
+                )}
+              </Box>
+            </Flex>
+          )}
+        </Row>
+
+        <Row
+          label={formatMessage({
+            id: getTranslation('security-panel.two-factor'),
+            defaultMessage: 'Two-factor',
+          })}
+        >
+          <ValueLine
+            action={
+              canAct &&
+              security.twoFactor && (
+                <RowAction
+                  aria-label={formatMessage({
+                    id: getTranslation('security-panel.two-factor.reset-label'),
+                    defaultMessage: 'Reset two-factor',
+                  })}
+                  onClick={askResetTwoFactor}
+                >
+                  {formatMessage({
+                    id: getTranslation('security-panel.two-factor.reset'),
+                    defaultMessage: 'Reset',
+                  })}
+                </RowAction>
+              )
+            }
+          >
+            <Typography>
+              {security.twoFactor
+                ? formatMessage({
+                    id: getTranslation('security-panel.two-factor.on'),
+                    defaultMessage: 'On',
+                  })
+                : formatMessage({
+                    id: getTranslation('security-panel.two-factor.off'),
+                    defaultMessage: 'Off',
+                  })}
+            </Typography>
+          </ValueLine>
+        </Row>
+
+        <Row
+          label={formatMessage({
+            id: getTranslation('security-panel.email'),
+            defaultMessage: 'Email',
+          })}
+        >
+          <ValueLine
+            action={
+              canAct &&
+              !emailVerified && (
+                <RowAction
+                  aria-label={formatMessage({
+                    id: getTranslation('security-panel.emails.verification-label'),
+                    defaultMessage: 'Resend verification email',
+                  })}
+                  loading={sending === 'verification'}
+                  disabled={sending !== null}
+                  onClick={() =>
+                    sendEmail(
+                      'verification',
+                      () => sendVerification(documentId),
+                      formatMessage({
+                        id: getTranslation('security-panel.emails.verification-sent'),
+                        defaultMessage: 'Verification email sent.',
+                      }),
+                      formatMessage({
+                        id: getTranslation('security-panel.emails.verification-failed'),
+                        defaultMessage:
+                          'The verification email could not be sent. Check the email provider settings and try again.',
+                      })
+                    )
+                  }
+                >
+                  {formatMessage({
+                    id: getTranslation('security-panel.emails.verification'),
+                    defaultMessage: 'Resend',
+                  })}
+                </RowAction>
+              )
+            }
+          >
+            <Typography textColor={emailVerified ? undefined : 'warning600'}>
+              {emailVerified
+                ? formatMessage({
+                    id: getTranslation('security-panel.email.verified'),
+                    defaultMessage: 'Verified',
+                  })
+                : formatMessage({
+                    id: getTranslation('security-panel.email.not-verified'),
+                    defaultMessage: 'Not verified',
+                  })}
+            </Typography>
+          </ValueLine>
+        </Row>
+
+        <Row
+          label={formatMessage({
+            id: getTranslation('security-panel.sessions'),
+            defaultMessage: 'Sessions',
+          })}
+        >
+          <ValueLine
+            action={
+              sessions.length > 0 && (
+                <RowAction onClick={() => setSessionsOpen(true)}>
+                  {canAct
+                    ? formatMessage({
+                        id: getTranslation('security-panel.sessions.manage'),
+                        defaultMessage: 'Manage',
+                      })
+                    : formatMessage({
+                        id: getTranslation('security-panel.sessions.view'),
+                        defaultMessage: 'View',
+                      })}
+                </RowAction>
+              )
+            }
+          >
+            <Typography>
+              {formatMessage(
+                {
+                  id: getTranslation('security-panel.sessions.count'),
+                  defaultMessage: '{count, plural, =0 {No sessions} other {# active}}',
+                },
+                { count: sessions.length }
+              )}
+            </Typography>
+          </ValueLine>
+        </Row>
+      </Box>
 
       <SessionsModal
         open={sessionsOpen}
         onClose={() => setSessionsOpen(false)}
         sessions={sessions}
         canSignOut={canAct}
-        onSignOut={(session) =>
-          confirm(
-            formatMessage({
-              id: getTranslation('security-panel.sessions.sign-out-question'),
-              defaultMessage: 'Sign this session out?',
-            }),
-            () =>
-              perform(
-                revokeSession({ documentId, sessionId: session.id }),
-                formatMessage({
-                  id: getTranslation('security-panel.sessions.signed-out'),
-                  defaultMessage: 'Session signed out.',
-                })
-              )
-          )
-        }
+        onSignOut={(session) => askSignOut(session.id)}
+        onSignOutAll={askSignOutAll}
       />
       <BanModal
         open={banOpen}
@@ -618,15 +924,7 @@ const SecurityContent = ({
         onOpenChange={(open) => !open && setConfirmation(null)}
       >
         {confirmation && (
-          <ConfirmDialog
-            onConfirm={async () => {
-              await confirmation.run();
-            }}
-          >
-            <Box>
-              <Typography>{confirmation.message}</Typography>
-            </Box>
-          </ConfirmDialog>
+          <ConfirmQuestion confirmation={confirmation} onClose={() => setConfirmation(null)} />
         )}
       </Dialog.Root>
     </Flex>
@@ -650,7 +948,11 @@ const SecurityPanel = ({ model, documentId, document }: SecurityPanelProps) => {
       defaultMessage: 'Security',
     }),
     content: (
-      <SecurityContent documentId={documentId} emailVerified={document.emailVerified === true} />
+      <SecurityContent
+        documentId={documentId}
+        emailVerified={document.emailVerified === true}
+        email={document.email}
+      />
     ),
   };
 };

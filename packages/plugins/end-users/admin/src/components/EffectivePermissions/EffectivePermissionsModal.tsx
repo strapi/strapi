@@ -1,8 +1,9 @@
 import * as React from 'react';
 
 import {
+  Accordion,
   Alert,
-  Box,
+  Badge,
   Button,
   Flex,
   Loader,
@@ -12,6 +13,7 @@ import {
   Td,
   Th,
   Thead,
+  Tooltip,
   Tr,
   Typography,
 } from '@strapi/design-system';
@@ -92,15 +94,47 @@ const ConditionLine = ({ name, conditions, builderLayout }: ConditionLineProps) 
 
   return (
     <Flex direction="column" alignItems="flex-start" gap={1}>
-      <Typography variant="omega" fontWeight="bold">
-        {condition.displayName}
-      </Typography>
+      <Typography variant="omega">{condition.displayName}</Typography>
       {sentences.map((sentence) => (
         <Typography key={sentence} variant="pi" textColor="neutral600">
           {sentence}
         </Typography>
       ))}
     </Flex>
+  );
+};
+
+/** How many fields a row names before the rest hide behind `+N more` */
+const FIELDS_SHOWN = 3;
+
+/** The first fields of a row, and a tooltip with all of them when there are more */
+const FieldList = ({ fields }: { fields: string[] }) => {
+  const { formatMessage } = useIntl();
+
+  if (fields.length <= FIELDS_SHOWN) {
+    return <Typography>{fields.join(', ')}</Typography>;
+  }
+
+  return (
+    <Typography>
+      {fields.slice(0, FIELDS_SHOWN).join(', ')}{' '}
+      <Tooltip description={fields.join(', ')}>
+        <Typography
+          tag="span"
+          textColor="neutral600"
+          tabIndex={0}
+          style={{ textDecoration: 'underline dotted', textUnderlineOffset: 3 }}
+        >
+          {formatMessage(
+            {
+              id: getTranslation('effective-permissions.more-fields'),
+              defaultMessage: '+{count} more',
+            },
+            { count: fields.length - FIELDS_SHOWN }
+          )}
+        </Typography>
+      </Tooltip>
+    </Typography>
   );
 };
 
@@ -143,7 +177,7 @@ const Content = ({ documentId }: { documentId: string }) => {
       >
         {formatMessage({
           id: getTranslation('effective-permissions.error'),
-          defaultMessage: "This user's permissions could not be read.",
+          defaultMessage: "This user's permissions could not be loaded. Close and try again.",
         })}
       </Alert>
     );
@@ -164,154 +198,181 @@ const Content = ({ documentId }: { documentId: string }) => {
 
   return (
     <Flex direction="column" alignItems="stretch" gap={6}>
-      <Typography textColor="neutral600">
-        {data.roles.length === 0
-          ? formatMessage({
-              id: getTranslation('effective-permissions.no-roles'),
-              defaultMessage: 'This user holds no role.',
-            })
-          : formatMessage(
-              {
-                id: getTranslation('effective-permissions.roles'),
-                defaultMessage:
-                  '{count, plural, one {Role} other {Roles}}: {roles}. Several roles add up: a user holds what any of their roles grants.',
-              },
-              { count: data.roles.length, roles: data.roles.map(({ name }) => name).join(', ') }
-            )}
-      </Typography>
+      {data.roles.length === 0 ? (
+        <Typography textColor="neutral600">
+          {formatMessage({
+            id: getTranslation('effective-permissions.no-roles'),
+            defaultMessage: 'This user has no role and cannot access any content.',
+          })}
+        </Typography>
+      ) : (
+        <Flex gap={2} wrap="wrap" alignItems="center">
+          <Typography variant="pi" fontWeight="semiBold" textColor="neutral600">
+            {formatMessage({
+              id: getTranslation('effective-permissions.roles'),
+              defaultMessage: 'Roles',
+            })}
+          </Typography>
+          {data.roles.map(({ documentId: roleId, name }) => (
+            <Badge key={roleId} textTransform="none">
+              {name}
+            </Badge>
+          ))}
+        </Flex>
+      )}
       {subjects.length === 0 && data.roles.length > 0 && (
         <Typography textColor="neutral600">
           {formatMessage({
             id: getTranslation('effective-permissions.none'),
-            defaultMessage: 'No role of this user grants anything on a content type.',
+            defaultMessage: "None of this user's roles gives access to any content.",
           })}
         </Typography>
       )}
-      {subjects.map(([uid, actions]) => {
-        const label = labels.get(uid) ?? uid;
+      <Accordion.Root defaultValue={subjects[0]?.[0]} collapsible>
+        {subjects.map(([uid, actions]) => {
+          const label = labels.get(uid) ?? uid;
 
-        return (
-          <Box key={uid} tag="section" aria-label={label}>
-            <Typography tag="h3" variant="delta" paddingBottom={2}>
-              {label}
-            </Typography>
-            {/* Fixed columns, so Fields, From role and Conditions start at the same place in every content type */}
-            <Table
-              colCount={5}
-              rowCount={Object.keys(actions).length + 1}
-              style={{ tableLayout: 'fixed' }}
-            >
-              <Thead>
-                <Tr>
-                  {[
-                    {
-                      id: getTranslation('effective-permissions.action'),
-                      defaultMessage: 'Action',
-                      width: '14%',
-                    },
-                    {
-                      id: getTranslation('effective-permissions.fields'),
-                      defaultMessage: 'Fields',
-                      width: '24%',
-                    },
-                    {
-                      id: getTranslation('effective-permissions.from'),
-                      defaultMessage: 'From role',
-                      width: '18%',
-                    },
-                    {
-                      id: getTranslation('effective-permissions.conditions'),
-                      defaultMessage: 'Conditions',
-                      width: '30%',
-                    },
-                    {
-                      id: getTranslation('effective-permissions.depth'),
-                      defaultMessage: 'Populate depth',
-                      width: '14%',
-                    },
-                  ].map(({ width, ...header }) => (
-                    <Th key={header.id} style={{ width }}>
-                      <Typography variant="sigma" textColor="neutral600">
-                        {formatMessage(header)}
-                      </Typography>
-                    </Th>
-                  ))}
-                </Tr>
-              </Thead>
-              <Tbody>
-                {Object.entries(actions)
-                  .sort(([a], [b]) => byActionOrder(a, b))
-                  .map(([action, held]) => {
-                    const from = rolesGranting(uid, action);
-                    const message = ACTION_MESSAGES[action as DataAction];
-
-                    return (
-                      <Tr key={action}>
-                        <Td>
-                          <Typography fontWeight="bold">
-                            {message ? formatMessage(message) : action}
+          return (
+            <Accordion.Item key={uid} value={uid}>
+              <Accordion.Header>
+                <Accordion.Trigger>{label}</Accordion.Trigger>
+              </Accordion.Header>
+              <Accordion.Content>
+                {/* Fixed columns, so Fields, From role and Conditions start at the same place in every content type */}
+                <Table
+                  colCount={5}
+                  rowCount={Object.keys(actions).length + 1}
+                  style={{ tableLayout: 'fixed' }}
+                >
+                  <Thead>
+                    <Tr>
+                      {[
+                        {
+                          id: getTranslation('effective-permissions.action'),
+                          defaultMessage: 'Action',
+                          width: '15.6%',
+                        },
+                        {
+                          id: getTranslation('effective-permissions.fields'),
+                          defaultMessage: 'Fields',
+                          width: '24.4%',
+                        },
+                        {
+                          id: getTranslation('effective-permissions.from'),
+                          defaultMessage: 'From role',
+                          width: '17.3%',
+                        },
+                        {
+                          id: getTranslation('effective-permissions.conditions'),
+                          defaultMessage: 'Conditions',
+                          width: '23.1%',
+                        },
+                        {
+                          id: getTranslation('effective-permissions.depth'),
+                          defaultMessage: 'Populate depth',
+                          width: '19.5%',
+                        },
+                      ].map(({ width, ...header }) => (
+                        <Th key={header.id} style={{ width }}>
+                          <Typography variant="sigma" textColor="neutral600">
+                            {formatMessage(header)}
                           </Typography>
-                        </Td>
-                        <Td>
-                          <Typography>
-                            {!FIELD_ACTIONS.includes(action as DataAction)
-                              ? // Fields don't apply to Delete or Publish: "every field" would mean nothing
-                                '—'
-                              : held.fields === null
-                                ? formatMessage({
+                        </Th>
+                      ))}
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {Object.entries(actions)
+                      .sort(([a], [b]) => byActionOrder(a, b))
+                      .map(([action, held]) => {
+                        const from = rolesGranting(uid, action);
+                        const message = ACTION_MESSAGES[action as DataAction];
+
+                        return (
+                          <Tr key={action}>
+                            <Td>
+                              <Typography fontWeight="bold">
+                                {message ? formatMessage(message) : action}
+                              </Typography>
+                            </Td>
+                            <Td>
+                              {!FIELD_ACTIONS.includes(action as DataAction) ? (
+                                // Fields don't apply to Delete or Publish: "every field" would mean nothing
+                                <Typography textColor="neutral600">—</Typography>
+                              ) : held.fields === null ? (
+                                <Typography>
+                                  {formatMessage({
                                     id: getTranslation('effective-permissions.every-field'),
                                     defaultMessage: 'Every field',
-                                  })
-                                : held.fields.length === 0
-                                  ? formatMessage({
-                                      id: getTranslation('effective-permissions.no-field'),
-                                      defaultMessage: 'No field',
-                                    })
-                                  : held.fields.join(', ')}
-                          </Typography>
-                        </Td>
-                        <Td>
-                          <Typography>{from.length > 0 ? from.join(', ') : '-'}</Typography>
-                        </Td>
-                        <Td>
-                          {held.conditions.length === 0 ? (
-                            <Typography textColor="neutral600">
-                              {formatMessage({
-                                id: getTranslation('effective-permissions.unconditional'),
-                                defaultMessage: 'Always',
-                              })}
-                            </Typography>
-                          ) : (
-                            <Flex direction="column" alignItems="flex-start" gap={2}>
-                              {held.conditions.map((name) => (
-                                <ConditionLine
-                                  key={name}
-                                  name={name}
-                                  conditions={conditions}
-                                  builderLayout={builderLayout}
-                                />
-                              ))}
-                            </Flex>
-                          )}
-                        </Td>
-                        <Td>
-                          <Typography>
-                            {held.populateDepth === null
-                              ? formatMessage({
-                                  id: getTranslation('effective-permissions.unlimited'),
-                                  defaultMessage: 'Unlimited',
-                                })
-                              : held.populateDepth}
-                          </Typography>
-                        </Td>
-                      </Tr>
-                    );
-                  })}
-              </Tbody>
-            </Table>
-          </Box>
-        );
-      })}
+                                  })}
+                                </Typography>
+                              ) : held.fields.length === 0 ? (
+                                <Typography>
+                                  {formatMessage({
+                                    id: getTranslation('effective-permissions.no-field'),
+                                    defaultMessage: 'No field',
+                                  })}
+                                </Typography>
+                              ) : (
+                                <FieldList fields={held.fields} />
+                              )}
+                            </Td>
+                            <Td>
+                              <Typography>{from.length > 0 ? from.join(', ') : '-'}</Typography>
+                            </Td>
+                            <Td>
+                              {held.conditions.length === 0 ? (
+                                <Typography textColor="neutral600">
+                                  {formatMessage({
+                                    id: getTranslation('effective-permissions.unconditional'),
+                                    defaultMessage: 'Always',
+                                  })}
+                                </Typography>
+                              ) : (
+                                <Flex direction="column" alignItems="flex-start" gap={2}>
+                                  {held.conditions.map((name) => (
+                                    <ConditionLine
+                                      key={name}
+                                      name={name}
+                                      conditions={conditions}
+                                      builderLayout={builderLayout}
+                                    />
+                                  ))}
+                                </Flex>
+                              )}
+                            </Td>
+                            <Td>
+                              {!FIELD_ACTIONS.includes(action as DataAction) ? (
+                                // Neither Delete nor Publish reads related content
+                                <Typography textColor="neutral600">—</Typography>
+                              ) : (
+                                <Typography>
+                                  {held.populateDepth === null
+                                    ? formatMessage({
+                                        id: getTranslation('effective-permissions.unlimited'),
+                                        defaultMessage: 'Unlimited',
+                                      })
+                                    : formatMessage(
+                                        {
+                                          id: getTranslation('effective-permissions.levels'),
+                                          defaultMessage:
+                                            '{count, plural, one {# level} other {# levels}}',
+                                        },
+                                        { count: held.populateDepth }
+                                      )}
+                                </Typography>
+                              )}
+                            </Td>
+                          </Tr>
+                        );
+                      })}
+                  </Tbody>
+                </Table>
+              </Accordion.Content>
+            </Accordion.Item>
+          );
+        })}
+      </Accordion.Root>
     </Flex>
   );
 };
@@ -349,7 +410,7 @@ const EffectivePermissionsModal = ({
           <Modal.Title>
             {formatMessage({
               id: getTranslation('effective-permissions.title'),
-              defaultMessage: 'Effective permissions',
+              defaultMessage: 'What this user can access',
             })}
           </Modal.Title>
         </Modal.Header>

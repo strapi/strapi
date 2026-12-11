@@ -1,4 +1,5 @@
 import {
+  Box,
   Button,
   Flex,
   Modal,
@@ -9,9 +10,12 @@ import {
   Thead,
   Tr,
   Typography,
+  VisuallyHidden,
 } from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 
+import { describeUserAgent } from '../../utils/describeUserAgent';
+import { formatDateTime } from '../../utils/formatDateTime';
 import { getTranslation } from '../../utils/getTranslation';
 
 import type { UserSecuritySession } from '../../../../shared/contracts/user-security';
@@ -24,13 +28,35 @@ interface SessionsModalProps {
   canSignOut: boolean;
   /** Asks to sign one session out: the panel confirms it */
   onSignOut: (session: UserSecuritySession) => void;
+  /** Asks to sign every session out: the panel confirms it */
+  onSignOutAll: () => void;
 }
 
-/** The sessions a user is signed in on, each of which can be signed out */
-const SessionsModal = ({ open, onClose, sessions, canSignOut, onSignOut }: SessionsModalProps) => {
-  const { formatMessage, formatDate } = useIntl();
+const HEAD_STYLE = { position: 'sticky', top: 0, zIndex: 1 } as const;
 
-  const when = (value: string) => formatDate(value, { dateStyle: 'medium', timeStyle: 'short' });
+/** The sessions a user is signed in on, newest first, each of which can be signed out */
+const SessionsModal = ({
+  open,
+  onClose,
+  sessions,
+  canSignOut,
+  onSignOut,
+  onSignOutAll,
+}: SessionsModalProps) => {
+  const { formatMessage, locale } = useIntl();
+
+  const when = (value: string) => formatDateTime(value, { locale });
+  const newestFirst = [...sessions].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  const heading = (id: string, defaultMessage: string, paddingLeft?: string) => (
+    <Th style={{ ...HEAD_STYLE, ...(paddingLeft && { paddingLeft }) }}>
+      <Typography variant="sigma" tag="span" textColor="neutral600">
+        {formatMessage({ id: getTranslation(id), defaultMessage })}
+      </Typography>
+    </Th>
+  );
 
   return (
     <Modal.Root open={open} onOpenChange={(isOpen: boolean) => !isOpen && onClose()}>
@@ -52,83 +78,104 @@ const SessionsModal = ({ open, onClose, sessions, canSignOut, onSignOut }: Sessi
               })}
             </Typography>
           ) : (
-            <Table colCount={4} rowCount={sessions.length + 1}>
-              <Thead>
-                <Tr>
-                  <Th>
-                    <Typography variant="sigma" tag="span" textColor="neutral600">
-                      {formatMessage({
-                        id: getTranslation('security-panel.sessions.started'),
-                        defaultMessage: 'Signed in',
-                      })}
-                    </Typography>
-                  </Th>
-                  <Th>
-                    <Typography variant="sigma" tag="span" textColor="neutral600">
-                      {formatMessage({
-                        id: getTranslation('security-panel.sessions.expires'),
-                        defaultMessage: 'Expires',
-                      })}
-                    </Typography>
-                  </Th>
-                  <Th>
-                    <Typography variant="sigma" tag="span" textColor="neutral600">
-                      {formatMessage({
-                        id: getTranslation('security-panel.sessions.device'),
-                        defaultMessage: 'Device',
-                      })}
-                    </Typography>
-                  </Th>
-                  <Th>
-                    <Typography variant="sigma" tag="span" textColor="neutral600">
-                      {formatMessage({
-                        id: getTranslation('security-panel.sessions.actions'),
-                        defaultMessage: 'Actions',
-                      })}
-                    </Typography>
-                  </Th>
-                </Tr>
-              </Thead>
-              <Tbody>
-                {sessions.map((session) => (
-                  <Tr key={session.id}>
-                    <Td>
-                      <Typography>{when(session.createdAt)}</Typography>
-                    </Td>
-                    <Td>
-                      <Typography>{when(session.expiresAt)}</Typography>
-                    </Td>
-                    <Td maxWidth="24rem">
-                      <Flex direction="column" alignItems="flex-start" gap={1}>
-                        <Typography>{session.ipAddress ?? '-'}</Typography>
-                        {session.userAgent && (
-                          // The whole string is the title: it is long, and must not widen the modal
-                          <Typography
-                            variant="pi"
-                            textColor="neutral600"
-                            ellipsis
-                            title={session.userAgent}
-                            maxWidth="100%"
-                          >
-                            {session.userAgent}
-                          </Typography>
-                        )}
-                      </Flex>
-                    </Td>
-                    <Td>
-                      {canSignOut && (
-                        <Button variant="danger-light" size="S" onClick={() => onSignOut(session)}>
+            <Flex direction="column" alignItems="stretch" gap={3}>
+              <Typography textColor="neutral600">
+                {formatMessage(
+                  {
+                    id: getTranslation('security-panel.sessions.summary'),
+                    defaultMessage:
+                      'This user has {count, plural, one {# active session} other {# active sessions}}.',
+                  },
+                  { count: sessions.length }
+                )}
+              </Typography>
+              {/* The list scrolls in its own box, so the header and the footer stay in view */}
+              <Box
+                tabIndex={0}
+                aria-label={formatMessage({
+                  id: getTranslation('security-panel.sessions.list'),
+                  defaultMessage: 'Sessions list',
+                })}
+                maxHeight="42rem"
+                overflow="auto"
+                borderColor="neutral150"
+                borderStyle="solid"
+                borderWidth="1px"
+                hasRadius
+              >
+                <Table colCount={4} rowCount={newestFirst.length + 1}>
+                  <Thead>
+                    <Tr>
+                      {heading('security-panel.sessions.device', 'Device')}
+                      {heading('security-panel.sessions.started', 'Signed in')}
+                      {heading('security-panel.sessions.expires', 'Expires')}
+                      <Th style={HEAD_STYLE}>
+                        <VisuallyHidden>
                           {formatMessage({
-                            id: getTranslation('security-panel.sessions.sign-out'),
-                            defaultMessage: 'Sign out',
+                            id: getTranslation('security-panel.sessions.actions'),
+                            defaultMessage: 'Actions',
                           })}
-                        </Button>
-                      )}
-                    </Td>
-                  </Tr>
-                ))}
-              </Tbody>
-            </Table>
+                        </VisuallyHidden>
+                      </Th>
+                    </Tr>
+                  </Thead>
+                  <Tbody>
+                    {newestFirst.map((session) => {
+                      const device = describeUserAgent(session.userAgent);
+
+                      return (
+                        <Tr key={session.id}>
+                          <Td maxWidth="24rem">
+                            <Flex direction="column" alignItems="flex-start" gap={1}>
+                              {/* The whole string is the title: it is long, and must not widen the modal */}
+                              <Typography
+                                fontWeight="bold"
+                                ellipsis
+                                title={session.userAgent ?? undefined}
+                                maxWidth="100%"
+                              >
+                                {device ?? '-'}
+                              </Typography>
+                              {session.ipAddress && (
+                                <Typography variant="pi" textColor="neutral600">
+                                  {session.ipAddress}
+                                </Typography>
+                              )}
+                            </Flex>
+                          </Td>
+                          <Td>
+                            <Typography textColor="neutral600" style={{ whiteSpace: 'nowrap' }}>
+                              {when(session.createdAt)}
+                            </Typography>
+                          </Td>
+                          <Td>
+                            <Typography textColor="neutral600" style={{ whiteSpace: 'nowrap' }}>
+                              {when(session.expiresAt)}
+                            </Typography>
+                          </Td>
+                          <Td>
+                            {canSignOut && (
+                              <Flex justifyContent="flex-end">
+                                <Button
+                                  variant="tertiary"
+                                  size="S"
+                                  onClick={() => onSignOut(session)}
+                                >
+                                  {formatMessage({
+                                    id: getTranslation('security-panel.sessions.sign-out'),
+                                    defaultMessage: 'Sign out',
+                                  })}
+                                </Button>
+                              </Flex>
+                            )}
+                          </Td>
+                        </Tr>
+                      );
+                    })}
+                  </Tbody>
+                </Table>
+              </Box>
+            </Flex>
           )}
         </Modal.Body>
         <Modal.Footer>
@@ -137,6 +184,14 @@ const SessionsModal = ({ open, onClose, sessions, canSignOut, onSignOut }: Sessi
               {formatMessage({ id: 'global.close', defaultMessage: 'Close' })}
             </Button>
           </Modal.Close>
+          {canSignOut && sessions.length > 0 && (
+            <Button variant="danger" onClick={onSignOutAll}>
+              {formatMessage({
+                id: getTranslation('security-panel.sessions.sign-out-all'),
+                defaultMessage: 'Sign out all',
+              })}
+            </Button>
+          )}
         </Modal.Footer>
       </Modal.Content>
     </Modal.Root>

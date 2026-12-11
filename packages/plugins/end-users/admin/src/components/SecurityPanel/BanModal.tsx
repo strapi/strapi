@@ -1,16 +1,27 @@
 import * as React from 'react';
 
-import { Form, UnsavedChangesModal } from '@strapi/admin/strapi-admin';
-import { Button, Flex, Modal } from '@strapi/design-system';
+import { Form, UnsavedChangesModal, useField } from '@strapi/admin/strapi-admin';
+import {
+  Button,
+  DateTimePicker,
+  Field,
+  Flex,
+  Modal,
+  Textarea,
+  Typography,
+} from '@strapi/design-system';
 import { useIntl } from 'react-intl';
 
 import { getTranslation } from '../../utils/getTranslation';
-import { SelectField, TextField } from '../FormFields';
+import { SelectField } from '../FormFields';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** How long a ban lasts, in days: `never` is no end */
-const DURATIONS = ['never', '1', '7', '30'] as const;
+/** The longest reason the server keeps */
+const MAX_REASON_LENGTH = 500;
+
+/** How long a ban lasts: `never` has no end, a number is days, `custom` is a date the admin picks */
+const DURATIONS = ['never', '1', '7', '30', 'custom'] as const;
 
 type Duration = (typeof DURATIONS)[number];
 
@@ -24,18 +35,60 @@ interface BanModalProps {
 interface BanValues {
   reason: string;
   duration: Duration;
+  /** The picked end of a custom ban, as a date-time */
+  endsAt: string;
 }
 
-const INITIAL_VALUES: BanValues = { reason: '', duration: 'never' };
+const INITIAL_VALUES: BanValues = { reason: '', duration: 'never', endsAt: '' };
 
-/** Asks why a user is banned and for how long. The Ban button is the confirmation. */
-const BanModal = ({ open, onClose, onBan }: BanModalProps) => {
+const EndsAtField = ({ label }: { label: string }) => {
+  const field = useField<string>('endsAt');
+
+  return (
+    <Field.Root name="endsAt" error={field.error}>
+      <Field.Label>{label}</Field.Label>
+      <DateTimePicker
+        aria-label={label}
+        value={field.value ? new Date(field.value) : undefined}
+        minDate={new Date()}
+        onChange={(date?: Date) => field.onChange('endsAt', date ? date.toISOString() : '')}
+        onClear={() => field.onChange('endsAt', '')}
+      />
+      <Field.Error />
+    </Field.Root>
+  );
+};
+
+const ReasonField = ({ label, hint, placeholder }: Record<string, string>) => {
+  const field = useField<string>('reason');
+
+  return (
+    <Field.Root name="reason" error={field.error} hint={hint}>
+      <Field.Label>{label}</Field.Label>
+      <Textarea
+        rows={2}
+        maxLength={MAX_REASON_LENGTH}
+        placeholder={placeholder}
+        value={field.value ?? ''}
+        onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) =>
+          field.onChange('reason', event.target.value)
+        }
+      />
+      <Field.Hint />
+      <Field.Error />
+    </Field.Root>
+  );
+};
+
+/** The duration's select, and under `Custom` the date and time the ban ends on */
+const DurationFields = () => {
   const { formatMessage } = useIntl();
+  const duration = useField<Duration>('duration');
 
   const labels: Record<Duration, string> = {
     never: formatMessage({
       id: getTranslation('security-panel.ban.never'),
-      defaultMessage: 'Until lifted',
+      defaultMessage: 'Indefinitely',
     }),
     '1': formatMessage({
       id: getTranslation('security-panel.ban.one-day'),
@@ -49,16 +102,66 @@ const BanModal = ({ open, onClose, onBan }: BanModalProps) => {
       id: getTranslation('security-panel.ban.thirty-days'),
       defaultMessage: '30 days',
     }),
+    custom: formatMessage({
+      id: getTranslation('security-panel.ban.custom'),
+      defaultMessage: 'Custom',
+    }),
   };
 
-  const handleBan = async ({ reason, duration }: BanValues) => {
+  return (
+    <>
+      <SelectField
+        name="duration"
+        label={formatMessage({
+          id: getTranslation('security-panel.ban.duration'),
+          defaultMessage: 'Ban duration',
+        })}
+        options={DURATIONS.map((value) => ({ value, label: labels[value] }))}
+      />
+      {duration.value === 'custom' && (
+        <EndsAtField
+          label={formatMessage({
+            id: getTranslation('security-panel.ban.ends-on'),
+            defaultMessage: 'Ban ends on',
+          })}
+        />
+      )}
+    </>
+  );
+};
+
+/** Asks why a user is banned and for how long. The Ban user button is the confirmation. */
+const BanModal = ({ open, onClose, onBan }: BanModalProps) => {
+  const { formatMessage } = useIntl();
+
+  const handleBan = async (
+    { reason, duration, endsAt }: BanValues,
+    helpers: { setErrors: (errors: Record<string, string>) => void }
+  ) => {
     const trimmed = reason.trim();
+    let expiresAt: string | undefined;
+
+    if (duration === 'custom') {
+      // The picker keeps the date it was given; the end must still be ahead when asking
+      if (!endsAt || new Date(endsAt).getTime() <= Date.now()) {
+        helpers.setErrors({
+          endsAt: formatMessage({
+            id: getTranslation('security-panel.ban.ends-on-past'),
+            defaultMessage: 'Choose a date and time in the future.',
+          }),
+        });
+
+        return;
+      }
+
+      expiresAt = new Date(endsAt).toISOString();
+    } else if (duration !== 'never') {
+      expiresAt = new Date(Date.now() + Number(duration) * DAY_MS).toISOString();
+    }
 
     const banned = await onBan({
       ...(trimmed !== '' && { reason: trimmed }),
-      ...(duration !== 'never' && {
-        expiresAt: new Date(Date.now() + Number(duration) * DAY_MS).toISOString(),
-      }),
+      ...(expiresAt && { expiresAt }),
     });
 
     if (banned) {
@@ -73,7 +176,7 @@ const BanModal = ({ open, onClose, onBan }: BanModalProps) => {
           <Modal.Title>
             {formatMessage({
               id: getTranslation('security-panel.ban.title'),
-              defaultMessage: 'Ban this user',
+              defaultMessage: 'Ban user',
             })}
           </Modal.Title>
         </Modal.Header>
@@ -82,24 +185,27 @@ const BanModal = ({ open, onClose, onBan }: BanModalProps) => {
             <>
               <Modal.Body>
                 <Flex direction="column" alignItems="stretch" gap={4}>
-                  <TextField
-                    name="reason"
+                  <Typography textColor="neutral600">
+                    {formatMessage({
+                      id: getTranslation('security-panel.ban.intro'),
+                      defaultMessage:
+                        'The user will be signed out of all their sessions and will not be able to sign in until the ban ends.',
+                    })}
+                  </Typography>
+                  <DurationFields />
+                  <ReasonField
                     label={formatMessage({
                       id: getTranslation('security-panel.ban.reason'),
-                      defaultMessage: 'Reason',
+                      defaultMessage: 'Reason (optional)',
+                    })}
+                    placeholder={formatMessage({
+                      id: getTranslation('security-panel.ban.reason-placeholder'),
+                      defaultMessage: 'Why is this user banned?',
                     })}
                     hint={formatMessage({
                       id: getTranslation('security-panel.ban.reason-hint'),
-                      defaultMessage: 'Only administrators see the reason.',
+                      defaultMessage: 'The reason will only be visible in the Strapi admin panel.',
                     })}
-                  />
-                  <SelectField
-                    name="duration"
-                    label={formatMessage({
-                      id: getTranslation('security-panel.ban.duration'),
-                      defaultMessage: 'Ban lasts',
-                    })}
-                    options={DURATIONS.map((value) => ({ value, label: labels[value] }))}
                   />
                 </Flex>
               </Modal.Body>
@@ -115,7 +221,7 @@ const BanModal = ({ open, onClose, onBan }: BanModalProps) => {
                 <Button variant="danger" type="submit" loading={isSubmitting}>
                   {formatMessage({
                     id: getTranslation('security-panel.ban.confirm'),
-                    defaultMessage: 'Ban',
+                    defaultMessage: 'Ban user',
                   })}
                 </Button>
               </Modal.Footer>

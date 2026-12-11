@@ -81,7 +81,7 @@ const EFFECTIVE: EffectivePermissions = {
   subjects: {
     [ARTICLE]: {
       find: {
-        fields: ['title', 'body'],
+        fields: ['title', 'body', 'slug', 'cover', 'author'],
         conditions: [PRO_ONLY.name, IS_OWNER.name],
         populateDepth: 2,
       },
@@ -116,35 +116,85 @@ const renderModal = (props: Partial<React.ComponentProps<typeof EffectivePermiss
   render(<EffectivePermissionsModal documentId="u1" open onClose={jest.fn()} {...props} />);
 
 describe('EffectivePermissionsModal', () => {
-  it('groups permissions by type and names the role each comes from', async () => {
+  it('groups permissions by type, the first one open, and names the role each comes from', async () => {
     serve();
-    renderModal();
+    const { user } = renderModal();
 
     const article = await screen.findByRole('region', { name: 'Article' });
-    const category = screen.getByRole('region', { name: 'Category' });
+
+    // The roles, as chips
+    expect(screen.getByText('Roles')).toBeVisible();
+    expect(screen.getAllByText('Premium member')[0]).toBeVisible();
+
+    // The other type waits behind its heading
+    expect(screen.queryByRole('region', { name: 'Category' })).not.toBeInTheDocument();
 
     // One row per action the user holds on the type, with the role it comes from (read per role,
     // so it appears once the roles are loaded)
     const find = within(article).getByRole('row', { name: /Find/ });
 
-    expect(within(find).getByText('title, body')).toBeVisible();
-    expect(within(find).getByText('2')).toBeVisible();
+    expect(within(find).getByText('title, body, slug')).toBeVisible();
+    expect(within(find).getByText('+2 more')).toBeVisible();
+    expect(within(find).getByText('2 levels')).toBeVisible();
     expect(await within(find).findByText('Premium member')).toBeVisible();
     expect(within(article).queryByText('Category reader')).not.toBeInTheDocument();
 
     const readDrafts = within(article).getByRole('row', { name: /Read drafts/ });
 
-    expect(within(readDrafts).getByText('Unlimited')).toBeVisible();
+    // Neither fields nor a depth apply to it
+    expect(within(readDrafts).getAllByText('—')).toHaveLength(2);
     // Fields apply to Update, and mean nothing for an action that has none
     expect(
       within(within(article).getByRole('row', { name: /Update/ })).getByText('Every field')
     ).toBeVisible();
     expect(within(readDrafts).queryByText('Every field')).not.toBeInTheDocument();
-    expect(within(readDrafts).getByText('—')).toBeVisible();
 
     // The other role grants the other type
+    await user.click(screen.getByRole('button', { name: 'Category' }));
+
+    const category = await screen.findByRole('region', { name: 'Category' });
+
     expect(await within(category).findByText('Category reader')).toBeVisible();
     expect(within(category).queryByText('Premium member')).not.toBeInTheDocument();
+  });
+
+  it('says so for a user with no role, and for roles that grant nothing', async () => {
+    serve({ roles: [], routes: [], subjects: {} });
+
+    const none = renderModal();
+
+    expect(
+      await screen.findByText('This user has no role and cannot access any content.')
+    ).toBeVisible();
+    none.unmount();
+
+    serve({
+      roles: [{ documentId: 'n1', name: 'Newsletter', type: 'custom' }],
+      routes: [],
+      subjects: {},
+    });
+    renderModal();
+
+    expect(await screen.findByText('Newsletter')).toBeVisible();
+    expect(
+      screen.getByText("None of this user's roles gives access to any content.")
+    ).toBeVisible();
+  });
+
+  it('says so when the permissions could not be loaded', async () => {
+    server.use(
+      http.get('/end-users/users/u1/effective-permissions', () =>
+        HttpResponse.json(
+          { error: { status: 500, name: 'Error', message: 'boom' } },
+          { status: 500 }
+        )
+      )
+    );
+    renderModal();
+
+    expect(
+      await screen.findByText("This user's permissions could not be loaded. Close and try again.")
+    ).toBeVisible();
   });
 
   it('quotes a builder condition through summarize', async () => {
