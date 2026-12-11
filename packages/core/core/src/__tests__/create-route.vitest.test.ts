@@ -896,3 +896,97 @@ describe('route listing, serialization and OpenAPI', () => {
     }
   });
 });
+
+describe('the content API helpers on a created route', () => {
+  const model = {
+    uid: 'api::order.order',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    info: { singularName: 'order', pluralName: 'orders', displayName: 'Order' },
+    options: {},
+    attributes: { title: { type: 'string' }, urgent: { type: 'boolean' } },
+  };
+
+  const contentAPI = createContentAPI({
+    getModel: () => model,
+    sanitizers: { get: () => [] },
+    validators: { get: () => [] },
+  } as unknown as Core.Strapi);
+
+  // `urgent` does not accept its own output: a second parse fails on the boolean.
+  const urgentRoute = createRoute({
+    method: 'POST',
+    path: '/urgent-orders',
+    handler: 'api::order.order.urgent',
+    request: {
+      body: { 'application/json': z.object({ title: z.string(), urgent: z.stringbool() }) },
+    },
+  });
+
+  const controller = {
+    // A request that sends `x-parse: no` stands for an action that never calls `parseInput`.
+    async urgent(ctx: any) {
+      const body =
+        ctx.get('x-parse') === 'no' ? ctx.request.body : (await urgentRoute.parseInput(ctx)).body;
+
+      return {
+        sanitized: await contentAPI.sanitize.input(body, model as any, { route: ctx.state.route }),
+      };
+    },
+  };
+
+  // With a function handler, the wrapper parses before the handler runs.
+  const urgentFunctionRoute = createRoute({
+    method: 'POST',
+    path: '/urgent-function-orders',
+    request: urgentRoute.request,
+    async handler(ctx) {
+      return {
+        sanitized: await contentAPI.sanitize.input(ctx.input.body, model as any, {
+          route: ctx.state.route,
+        }),
+      };
+    },
+  });
+
+  let app: http.Server;
+
+  beforeAll(async () => {
+    app = await listen(
+      createApp([urgentRoute, urgentFunctionRoute], { 'api::order.order': controller })
+    );
+  });
+
+  afterAll(() => {
+    app.close();
+  });
+
+  const post = (body: object, headers: Record<string, string> = {}) =>
+    request(app).post('/urgent-orders').set('Authorization', 'Bearer ok').set(headers).send(body);
+
+  test('do not parse the declared keys again after the route parsed the request', async () => {
+    const res = await post({ title: 't', urgent: 'true' }).expect(200);
+
+    expect(res.body.sanitized).toEqual({ title: 't', urgent: true });
+  });
+
+  test('do not parse the declared keys again in a function handler', async () => {
+    const res = await request(app)
+      .post('/urgent-function-orders')
+      .set('Authorization', 'Bearer ok')
+      .send({ title: 't', urgent: 'true' })
+      .expect(200);
+
+    expect(res.body.sanitized).toEqual({ title: 't', urgent: true });
+  });
+
+  test('parse the declared keys of a request that the route did not parse', async () => {
+    // After the request above: the mark is on the route of one request, not on the route.
+    const valid = await post({ title: 't', urgent: 'true' }, { 'x-parse': 'no' }).expect(200);
+    const invalid = await post({ title: 't', urgent: 'maybe' }, { 'x-parse': 'no' }).expect(200);
+
+    expect(valid.body.sanitized).toEqual({ title: 't', urgent: true });
+    expect(invalid.body.sanitized).toEqual({ title: 't' });
+    expect(Object.getOwnPropertySymbols(urgentRoute)).toEqual([]);
+  });
+});
