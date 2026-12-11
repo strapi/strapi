@@ -65,3 +65,7 @@ const nameIsEmpty = ((values as AssetFormState).name ?? '').trim() === '';
 This gate is the only check on the name. The admin route `PUT /upload/files/:id` validates `name` as a nullable string, and the upload service saves any value that is not `null` or `undefined`, an empty string included.
 
 `DetailField` shows a warning icon next to an empty field, with a tooltip from the `asset-details.field.empty` translation. The icon checks the value without trimming it, so a name made of spaces disables the save button but shows no icon.
+
+## Plugin fields in the folder dialog
+
+`FolderFormDialog` does not use `Form`: it keeps the name in `useState`. Plugins add fields to it through the `upload-folder` form of [admin form extensions](../../admin/form-extensions.md#media-library-folders). The dialog keeps their values by plugin id, sends them as `plugins` only once a plugin set one, and renders them with `unstable_PluginFormFields`.
