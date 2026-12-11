@@ -13,6 +13,8 @@ import {
   type UsersPermissionsSettings,
 } from '../config-plugins';
 
+// The moment the cut-off for the old tokens is counted from
+
 const read = (file: string) =>
   fs.readFileSync(path.join(__dirname, 'fixtures', 'config-plugins', file), 'utf8');
 
@@ -79,7 +81,7 @@ describe('config/plugins', () => {
         secret: 'env:END_USERS_SECRET',
         compat: {
           usersPermissions: true,
-          legacyJwt: { secret: 'env:JWT_SECRET', until: null, algorithm: 'HS512' },
+          legacyJwt: { secret: 'env:JWT_SECRET', algorithm: 'HS512' },
           refresh: {
             enabled: true,
             httpOnly: true,
@@ -87,13 +89,36 @@ describe('config/plugins', () => {
           },
         },
         rateLimit: { window: 120, max: 5 },
-        session: { expiresIn: 2592000, updateAge: 604800 },
+        // The idle lifespan is the idle timeout, the max lifespan is the cap; updateAge keeps its default
+        session: { expiresIn: 604800, maxSessionLifespan: 2592000 },
         migration: { fromUsersPermissions: true, registrationFields: ['nickname'] },
       },
     });
     expect(after).toContain("secret: env('END_USERS_SECRET')");
     expect(findings.map(({ rule }) => rule)).toEqual(['secret-to-set', 'validate-password']);
     expect(findings[1].line).toBe(16);
+  });
+
+  it('writes no cut-off for the old tokens: it is counted from the cutover when the data moves', async () => {
+    const { block } = await plan('arrow.ts.txt', 'config/plugins.ts');
+
+    // Neither a date, which would start counting the day the file is rewritten, nor null, which
+    // would refuse every old token at once
+    expect(block).not.toContain('until');
+    expect(block).toContain('legacyJwt');
+  });
+
+  it('maps the idle lifespan to the idle timeout and the max lifespan to the cap, and leaves updateAge', async () => {
+    const { block } = await endUsersConfigBlock(
+      settings(),
+      "export default () => ({ 'users-permissions': { config: { jwtManagement: 'refresh', sessions: { idleRefreshTokenLifespan: '14d', maxRefreshTokenLifespan: '30d' } } } });",
+      { path: 'config/plugins.ts' }
+    );
+
+    expect(block).toContain("expiresIn: '14d'");
+    expect(block).toContain("maxSessionLifespan: '30d'");
+    // How often a renewal is written has nothing to do with an idle timeout
+    expect(block).not.toContain('updateAge');
   });
 
   it('maps jwtManagement refresh, the session cookie and ratelimit', async () => {

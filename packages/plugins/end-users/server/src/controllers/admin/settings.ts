@@ -2,6 +2,8 @@ import type Koa from 'koa';
 import type { Core } from '@strapi/types';
 
 import type { SettingsResponse } from '../../../../shared/contracts/settings';
+import { readCompatConfig } from '../../compat/config';
+import { legacyTokenCutoff } from '../../compat/legacy-jwt';
 import { PLUGIN_ID } from '../../constants';
 import type { AuthEngine } from '../../engine/types';
 import type compatService from '../../services/compat';
@@ -22,6 +24,13 @@ const settingsController = ({ strapi }: { strapi: Core.Strapi }) => {
   const respond = async (data: SettingsResponse['data']): Promise<SettingsResponse> => {
     const engine = strapi.plugin(PLUGIN_ID).service('engine').get() as AuthEngine;
     const config = settings().configSummary();
+
+    // The config says a date only when the project set one; otherwise the window ends 30 days after
+    // the migration's recorded cutover, which is read here
+    if (config.compat.usersPermissions) {
+      config.compat.legacyJwtUntil =
+        (await legacyTokenCutoff(strapi, readCompatConfig(strapi)))?.toISOString() ?? null;
+    }
 
     // Only while the mode is on: with it off there is nothing to count
     if (config.compat.usersPermissions) {

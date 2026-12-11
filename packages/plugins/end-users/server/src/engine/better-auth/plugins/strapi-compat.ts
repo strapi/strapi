@@ -63,9 +63,19 @@ const respond = (
   }
 
   if (result.status >= 400) {
+    // A refusal that comes with cookies (a failed logout still clears the refresh cookie) carries
+    // them on the error
+    const cookies = result.cookies ?? [];
+    const headers = new Headers();
+
+    for (const cookie of cookies) {
+      headers.append('set-cookie', cookie);
+    }
+
     throw new APIError(
       result.status as ConstructorParameters<typeof APIError>[0],
-      result.body as never
+      result.body as never,
+      cookies.length > 0 ? headers : undefined
     );
   }
 

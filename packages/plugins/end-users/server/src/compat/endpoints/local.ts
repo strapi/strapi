@@ -7,10 +7,9 @@ import type settingsService from '../../services/settings';
 import type { CompatConfig } from '../config';
 import { normalizeUsername } from '../../utils/normalize-username';
 import { missingFieldBody, refusalResult, upError } from '../errors';
-import { loginBody, signedInUser } from '../login-response';
+import { loginResult, signedInUser } from '../login-response';
 import { withPendingDevice } from '../pending-device';
-import { wantsRefreshCookie, writeRefreshCookie } from '../refresh-cookie';
-import { ok } from './result';
+import { wantsRefreshCookie } from '../refresh-cookie';
 import { BEARER_HEADER, PROVIDER_DISABLED, TWO_FACTOR_REQUIRED, plain } from './shared';
 import type { CompatResult } from '../types';
 
@@ -80,10 +79,7 @@ const answerOf = async (
 
   const cookie = cfg.refresh.enabled && wantsRefreshCookie(cfg, headers);
 
-  return ok(
-    loginBody(cfg, { token, user, cookie }),
-    cookie ? [writeRefreshCookie(cfg, token)] : undefined
-  );
+  return loginResult(strapi, cfg, { token, user, cookie });
 };
 
 /**

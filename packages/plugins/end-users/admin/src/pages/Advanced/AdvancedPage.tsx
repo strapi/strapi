@@ -97,8 +97,13 @@ const ConfigSection = ({ config }: { config: SettingsResponse['meta']['config'] 
         {row('settings.config.cookies.domain', 'Cookie domain', config.cookies.domain ?? none)}
         {row(
           'settings.config.session.expires-in',
-          'Session lasts',
+          'Session idle timeout',
           duration(config.session.expiresIn)
+        )}
+        {row(
+          'settings.config.session.max-lifespan',
+          'Session lasts at most',
+          duration(config.session.maxSessionLifespan)
         )}
         {row(
           'settings.config.session.update-age',

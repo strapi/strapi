@@ -45,7 +45,14 @@ export interface ConfigSummary {
   secret: { set: boolean; tooShort: boolean };
   trustedOrigins: string[];
   cookies: { crossSite: boolean; domain: string | null };
-  session: { expiresIn: string; updateAge: string; cookieCache: string | false };
+  session: {
+    /** How long a session stays open without use */
+    expiresIn: string;
+    updateAge: string;
+    /** The longest a session lasts from its first sign-in, however often it is used or rotated */
+    maxSessionLifespan: string;
+    cookieCache: string | false;
+  };
   /** `window` (seconds) and `max` are Better Auth's defaults, 10 and 100, when not configured */
   rateLimit: { enabled: boolean; window: number; max: number; storage: 'database' | 'memory' };
   compat: {

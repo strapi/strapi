@@ -163,9 +163,11 @@ describe('SignInPage', () => {
     serveSettings();
     renderPage();
 
-    expect(await screen.findByText('7 days')).toBeInTheDocument();
+    expect(await screen.findByText('14 days')).toBeInTheDocument();
+    expect(screen.getByText('30 days')).toBeInTheDocument();
+    expect(screen.getByText('Session lasts at most')).toBeInTheDocument();
     expect(screen.getByText('Session cookie cache')).toBeInTheDocument();
     expect(screen.getByText('Off')).toBeInTheDocument();
-    expect(screen.getByText('Session lasts')).toBeInTheDocument();
+    expect(screen.getByText('Session idle timeout')).toBeInTheDocument();
   });
 });

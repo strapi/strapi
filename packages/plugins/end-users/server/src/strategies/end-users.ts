@@ -117,6 +117,10 @@ const toHeaders = (ctx: Context) => {
  * - a user holding a role that requires two-factor authentication, without it enabled, or whose
  *   session did not pass a second factor (a provider, a link or an emailed code signed it in, or
  *   it is an old Users & Permissions token, which has no session): 403 `TWO_FACTOR_REQUIRED`
+ * - a user who turned two-factor on, holding an old Users & Permissions token (which never passed
+ *   one), whatever their roles: 403 `TWO_FACTOR_REQUIRED`. Their other sign-ins ask for the second
+ *   factor when they are made (password, magic link, emailed or texted code); a provider and a
+ *   passkey sign-in do not, because the provider or the passkey is the second factor
  * - a request made with the session cookie from an origin that is not trusted (a write, or a read
  *   that sends `Origin`): 403 `ORIGIN_NOT_TRUSTED`
  *
@@ -262,7 +266,7 @@ const createEndUsersStrategy = (strapi: Core.Strapi, compat = false) => {
   const identify = async (
     ctx: Context
   ): Promise<
-    | { userId: string; cookies: string[]; secondFactor: boolean }
+    | { userId: string; cookies: string[]; secondFactor: boolean; legacy?: true }
     | { refusal: Authentication }
     | null
   > => {
@@ -301,7 +305,7 @@ const createEndUsersStrategy = (strapi: Core.Strapi, compat = false) => {
 
     // Credentials that are not good are a 401, never the Public role
     return userId
-      ? { userId, cookies: [], secondFactor: false }
+      ? { userId, cookies: [], secondFactor: false, legacy: true }
       : { refusal: { authenticated: false, error: invalidCredentials() } };
   };
 
@@ -332,9 +336,9 @@ const createEndUsersStrategy = (strapi: Core.Strapi, compat = false) => {
 
     // A role can require a second factor. Until the user has enabled one, the Content API refuses
     // them; the auth endpoints, where they enable it, never reach this strategy. Enabled is not
-    // enough: Better Auth asks for the second factor after a password sign-in only, so a session
-    // made any other way (a provider, a magic link, an emailed code, an old token) has to be
-    // refused until the user signs in again with it.
+    // enough: a session made without one (a provider, a passkey that did not verify the user, an
+    // old token) has to be refused until the user signs in again with it. A password, a link and
+    // an emailed or texted code are asked for it at the sign-in itself.
     if (held.some((role) => role.requireTwoFactor)) {
       if (user.twoFactorEnabled !== true) {
         throw new errors.PolicyError('Two-factor authentication is required for your role.', {
@@ -375,6 +379,15 @@ const createEndUsersStrategy = (strapi: Core.Strapi, compat = false) => {
     // A session, or a legacy token, whose user is gone is not a credential
     if (!user) {
       return { authenticated: false, error: invalidCredentials() };
+    }
+
+    // An old token is a password-era credential: it never passed a second factor. A user who has
+    // turned one on since signs in again, with it, instead of riding on the old token.
+    if (identity.legacy && user.twoFactorEnabled === true) {
+      throw new errors.PolicyError(
+        'Sign in again with your second factor: this token did not use it, and your account has one.',
+        { code: 'TWO_FACTOR_REQUIRED' }
+      );
     }
 
     const held = await assertUsable(user, identity.secondFactor);

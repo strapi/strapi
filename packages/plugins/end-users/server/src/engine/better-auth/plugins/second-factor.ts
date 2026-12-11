@@ -171,7 +171,7 @@ const FLAGS_OFFSET = 32;
  * asks for no more than that (it never requires user verification), so the flag is read here.
  * Anything that does not parse as authenticator data is not verified.
  */
-const userVerified = (ctx: HookContext): boolean => {
+export const userVerified = (ctx: HookContext): boolean => {
   const { body } = ctx as { body?: unknown };
   const outer = isPlain(body) ? body.response : undefined;
   const inner = isPlain(outer) ? outer.response : undefined;

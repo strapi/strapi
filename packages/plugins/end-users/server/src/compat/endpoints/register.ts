@@ -15,7 +15,7 @@ import {
   refusalResult,
   upError,
 } from '../errors';
-import { loginBody, signedInUser } from '../login-response';
+import { loginResult, signedInUser } from '../login-response';
 import { withPendingUsername } from '../pending-username';
 import { toUpRole } from '../shapes';
 import { ok } from './result';
@@ -138,7 +138,7 @@ export const register = async (
       throw new Error('The sign-up did not give a session token.');
     }
 
-    return ok(loginBody(cfg, { token, user: withRole, cookie: false }));
+    return await loginResult(strapi, cfg, { token, user: withRole, cookie: false });
   } catch (error) {
     const refused = refusalResult(error);
 

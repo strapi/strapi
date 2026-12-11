@@ -46,6 +46,30 @@ module.exports = {
     },
 
     /**
+     * Makes the engine fail to end a session, as a database that is down would, and puts it back.
+     * The engine object is the one the compat routes read from the plugin's `engine` service.
+     */
+    failRevocations({ strapi }, { fail }) {
+      const engine = strapi.plugin('end-users').service('engine').get();
+
+      if (fail) {
+        engine.revokeSessionOriginal = engine.revokeSessionOriginal ?? engine.revokeSession;
+        engine.revokeSession = async () => {
+          throw new Error('revocation failed in the test');
+        };
+      } else if (engine.revokeSessionOriginal) {
+        engine.revokeSession = engine.revokeSessionOriginal;
+      }
+    },
+
+    /** Turns two-factor on or off for a user, as enrolling or disabling it would leave the row */
+    async setTwoFactor({ strapi }, { documentId, enabled }) {
+      await strapi.db
+        .query('plugin::end-users.user')
+        .update({ where: { documentId }, data: { twoFactorEnabled: enabled } });
+    },
+
+    /**
      * A refresh session of Users & Permissions' refresh mode: the refresh token it handed out, the
      * access token minted from it, and the session's id. It lives on the `users-permissions` origin
      * of the session manager, which the app defines while the compatibility mode is on. The tokens

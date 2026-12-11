@@ -101,14 +101,49 @@ export const readLegacyCutover = async (strapi: Core.Strapi): Promise<Date | nul
   }
 };
 
+/** How long a token Users & Permissions signed is accepted after the migration, in days */
+export const LEGACY_JWT_GRACE_DAYS = 30;
+
+/**
+ * When the old tokens stop being accepted. A date the project set itself wins, and `null` set by
+ * the project means none are accepted. With nothing set, the window is `LEGACY_JWT_GRACE_DAYS` after
+ * the cutover the migration recorded, which is counted when it is asked and not when the config
+ * file was rewritten: the code that does the migration is often written weeks before it is deployed,
+ * and each environment cuts over on its own day. `null` also when there is no cutover, as then
+ * there is nothing to bridge. Each token still has to pass its own expiry.
+ */
+export const legacyTokenCutoff = async (
+  strapi: Core.Strapi,
+  cfg: CompatConfig
+): Promise<Date | null> => {
+  const { until } = cfg.legacyJwt;
+
+  if (until !== undefined) {
+    return until;
+  }
+
+  const cutover = await readLegacyCutover(strapi);
+
+  return cutover ? new Date(cutover.getTime() + LEGACY_JWT_GRACE_DAYS * 24 * 60 * 60 * 1000) : null;
+};
+
 /** `iat` and the cut-over are both in seconds; a token with no `iat` is refused */
 const issuedBefore = (iat: unknown, cutoverSec: number): boolean =>
   typeof iat === 'number' && iat <= cutoverSec;
 
+/**
+ * A token has to pass its own expiry as well as the cut-off. The signature check refuses an expired
+ * token, but one signed with no `exp` at all would pass it and then be good until the cut-off, so a
+ * missing `exp` is refused here too.
+ */
+const notExpired = (exp: unknown, nowSec: number): boolean =>
+  typeof exp === 'number' && exp > nowSec;
+
 const verifyAccessToken = async (
   strapi: Core.Strapi,
   token: string,
-  cutoverSec: number
+  cutoverSec: number,
+  nowSec: number
 ): Promise<LegacyHit | null> => {
   if (!strapi.sessionManager.hasOrigin(LEGACY_ORIGIN)) {
     return null;
@@ -117,6 +152,10 @@ const verifyAccessToken = async (
   const result = strapi.sessionManager(LEGACY_ORIGIN).validateAccessToken(token);
 
   if (!result.isValid || result.payload.type !== 'access') {
+    return null;
+  }
+
+  if (!notExpired((result.payload as { exp?: unknown }).exp, nowSec)) {
     return null;
   }
 
@@ -158,7 +197,11 @@ const verifyIdToken = (
       clockTimestamp: Math.floor(now.getTime() / 1000),
     });
 
-    if (typeof payload === 'string' || !issuedBefore(payload.iat, cutoverSec)) {
+    if (
+      typeof payload === 'string' ||
+      !issuedBefore(payload.iat, cutoverSec) ||
+      !notExpired(payload.exp, Math.floor(now.getTime() / 1000))
+    ) {
       return null;
     }
 
@@ -172,9 +215,9 @@ const verifyIdToken = (
 };
 
 /**
- * Checks a Bearer value against the tokens Users & Permissions issued. Only until
- * `legacyJwt.until`, and only when a completed migration is recorded and the token was issued no
- * later than its cut-over; otherwise nothing matches. `null` means it is not one.
+ * Checks a Bearer value against the tokens Users & Permissions issued. Only until the cut-off
+ * (`legacyTokenCutoff`), and only when a completed migration is recorded and the token was issued
+ * no later than its cut-over; otherwise nothing matches. `null` means it is not one.
  */
 export const verifyLegacyBearer = async (
   strapi: Core.Strapi,
@@ -182,7 +225,7 @@ export const verifyLegacyBearer = async (
   cfg: CompatConfig,
   now: Date = new Date()
 ): Promise<LegacyHit | null> => {
-  const { until } = cfg.legacyJwt;
+  const until = await legacyTokenCutoff(strapi, cfg);
 
   if (!until || until.getTime() <= now.getTime()) {
     return null;
@@ -195,9 +238,10 @@ export const verifyLegacyBearer = async (
   }
 
   const cutoverSec = Math.floor(cutover.getTime() / 1000);
+  const nowSec = Math.floor(now.getTime() / 1000);
 
   return (
-    (await verifyAccessToken(strapi, token, cutoverSec)) ??
+    (await verifyAccessToken(strapi, token, cutoverSec, nowSec)) ??
     verifyIdToken(token, cfg, now, cutoverSec)
   );
 };

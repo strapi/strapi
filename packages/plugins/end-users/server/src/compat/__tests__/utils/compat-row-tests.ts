@@ -291,7 +291,11 @@ export const COMPAT_ROW_TESTS: Record<CompatRow['row'], CompatRowTest[]> = {
       title:
         'confirms an old ?confirmation= link once and redirects, and answers 400 the second time',
     },
-    { file: after, title: 'confirms a confirmation link sent before the migration, once' },
+    {
+      file: after,
+      title:
+        'confirms a confirmation link sent before the migration, once, from a token the migration keeps hashed',
+    },
   ],
   17: [
     {

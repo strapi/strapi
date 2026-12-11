@@ -29,6 +29,8 @@ import { passwordPolicy } from '../plugins/password-policy';
 import { revokeOnPasswordChange } from '../plugins/revoke-on-password-change';
 import { legacyRevoke } from '../plugins/legacy-revoke';
 import { strapiCompat } from '../plugins/strapi-compat';
+import { sessionLifetime } from '../plugins/session-lifetime';
+import { makeRefreshToken } from '../../../compat/refresh-credential';
 
 vi.mock('../../../compat/login-response', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../compat/login-response')>()),
@@ -76,11 +78,19 @@ describe('strapi-compat', () => {
     }));
     findUser = vi.fn(async () => null as { email: string } | null);
     strapi = {
+      config: { get: (key: string) => (key === 'plugin::end-users.secret' ? SECRET : undefined) },
       db: { query: () => ({ findOne: findUser }) },
       plugin: () => ({
         service: (name: string) =>
           name === 'engine'
-            ? { get: () => ({ callNative }) as unknown as AuthEngine }
+            ? {
+                get: () =>
+                  ({
+                    callNative,
+                    // The session the token names, from which the refresh token is made
+                    getSession: async () => ({ id: 's1', userId: 'doc7' }),
+                  }) as unknown as AuthEngine,
+              }
             : { get: async () => ({ methods }) },
       }),
     } as unknown as Core.Strapi;
@@ -227,7 +237,12 @@ describe('strapi-compat', () => {
     it('answers { jwt, refreshToken, user } and no cookie by default', async () => {
       const result = await signInWith(new Headers());
 
-      expect(result.body).toMatchObject({ jwt: 'signed.token', refreshToken: 'signed.token' });
+      expect(result.body).toMatchObject({
+        jwt: 'signed.token',
+        refreshToken: expect.stringMatching(/^r1\.doc7\.s1\./),
+      });
+      // Never the Bearer token: a script that has one cannot refresh with it
+      expect((result.body as { refreshToken: string }).refreshToken).not.toBe('signed.token');
       expect(result.cookies).toBeUndefined();
     });
 
@@ -240,8 +255,10 @@ describe('strapi-compat', () => {
 
       for (const result of [asked, configured]) {
         expect(result.body).not.toHaveProperty('refreshToken');
+        expect(result.body).toMatchObject({ jwt: 'signed.token' });
+        expect(JSON.stringify(result.body)).not.toContain('r1.doc7');
         expect(result.cookies).toEqual([
-          expect.stringMatching(/^strapi_up_refresh=signed\.token;/),
+          expect.stringMatching(/^strapi_up_refresh=r1\.doc7\.s1\.[\w-]+;.*HttpOnly/),
         ]);
       }
     });
@@ -1119,7 +1136,7 @@ describe('strapi-compat refresh routes, through the engine', () => {
     const cfg = { ...base, refresh: { ...base.refresh, enabled } };
     let engine: AuthEngine;
     const strapi = {
-      config: { get: () => undefined },
+      config: { get: (key: string) => (key === 'plugin::end-users.secret' ? SECRET : undefined) },
       log: { error: vi.fn() },
       sessionManager: Object.assign(() => ({}), { hasOrigin: () => false }),
       plugin: () => ({ service: () => ({ get: () => engine }) }),
@@ -1133,7 +1150,11 @@ describe('strapi-compat refresh routes, through the engine', () => {
       database: memoryAdapter(db),
       emailAndPassword: { enabled: true },
       // As the engine installs it: only a signed token is a Bearer credential
-      plugins: [strapiCompat(strapi, cfg), bearer({ requireSignature: true })],
+      plugins: [
+        strapiCompat(strapi, cfg),
+        sessionLifetime(strapi),
+        bearer({ requireSignature: true }),
+      ],
     });
 
     const toSession = (row: any) => ({
@@ -1145,6 +1166,8 @@ describe('strapi-compat refresh routes, through the engine', () => {
       userAgent: row.userAgent ?? null,
       deviceId: row.deviceId ?? null,
       impersonatedBy: row.impersonatedBy ?? null,
+      passedSecondFactor: false,
+      chainStartedAt: new Date(row.chainStartedAt ?? row.createdAt),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     });
@@ -1250,54 +1273,86 @@ describe('strapi-compat refresh routes, through the engine', () => {
       return answered.headers.get('set-auth-token') as string;
     };
 
-    return { db, call, signIn, auth, engine, cfg, strapi };
+    /** The refresh token a client holds for the session the Bearer token names */
+    const refreshOf = async (token: string) => {
+      const session = await engine.getSession(new Headers({ authorization: `Bearer ${token}` }));
+
+      return makeRefreshToken(strapi, String(session!.userId), String(session!.id));
+    };
+
+    return { db, call, signIn, auth, engine, cfg, strapi, refreshOf };
   };
 
   const bodyOf = async (response: Response) => (await response.json()) as Record<string, any>;
 
   it('rotates on refresh and refuses a replayed token with 401', async () => {
-    const { call, signIn } = build();
+    const { call, signIn, refreshOf } = build();
     const first = await signIn('ann@example.com', 'device-a');
+    const refreshToken = await refreshOf(first);
 
-    const rotated = await call('POST', '/refresh', { body: { refreshToken: first } });
+    const rotated = await call('POST', '/refresh', { body: { refreshToken } });
     const answer = await bodyOf(rotated);
 
     expect(rotated.status).toBe(200);
     expect(answer.jwt).toEqual(expect.any(String));
-    expect(answer.refreshToken).toBe(answer.jwt);
+    // The refresh token is a credential of its own, never the Bearer token the body also holds
+    expect(answer.refreshToken).toEqual(expect.any(String));
+    expect(answer.refreshToken).not.toBe(answer.jwt);
+    expect(answer.refreshToken).not.toBe(refreshToken);
     expect(answer.jwt).not.toBe(first);
 
-    const replay = await call('POST', '/refresh', { body: { refreshToken: first } });
+    const replay = await call('POST', '/refresh', { body: { refreshToken } });
 
     expect(replay.status).toBe(401);
     expect(await bodyOf(replay)).toMatchObject({ error: { message: 'Invalid refresh token' } });
     // The new token is a session token: it signs the caller in
     expect((await call('GET', '/sessions', { token: answer.jwt })).status).toBe(200);
+    // ...and the new refresh token carries the chain on
+    expect(
+      (await call('POST', '/refresh', { body: { refreshToken: answer.refreshToken } })).status
+    ).toBe(200);
+  });
+
+  it('refuses the Bearer token as a refresh token, and the refresh token as a Bearer token', async () => {
+    const { call, signIn, refreshOf, db } = build();
+    const first = await signIn('ann@example.com', 'device-a');
+    const refreshToken = await refreshOf(first);
+    const [row] = db.session;
+
+    // A script that holds only what the body gave it cannot refresh with it
+    expect((await call('POST', '/refresh', { body: { refreshToken: first } })).status).toBe(401);
+    expect((await call('POST', '/refresh', { body: { refreshToken: row.token } })).status).toBe(
+      401
+    );
+    expect(db.session).toEqual([row]);
+
+    expect((await call('GET', '/sessions', { token: refreshToken })).status).toBe(401);
+    // A refresh token with its mac altered is no refresh token
+    const forged = `${refreshToken.slice(0, -2)}xx`;
+
+    expect((await call('POST', '/refresh', { body: { refreshToken: forged } })).status).toBe(401);
+    expect(db.session).toEqual([row]);
   });
 
   it('answers a refresh with the signed token, and the raw one the database holds is no Bearer token', async () => {
-    const { call, signIn, db } = build();
+    const { call, signIn, refreshOf, db } = build();
     const first = await signIn('ann@example.com', 'device-a');
-    const answer = await bodyOf(await call('POST', '/refresh', { body: { refreshToken: first } }));
+    const answer = await bodyOf(
+      await call('POST', '/refresh', { body: { refreshToken: await refreshOf(first) } })
+    );
     const [row] = db.session;
 
     expect(decodeURIComponent(answer.jwt).startsWith(`${row.token}.`)).toBe(true);
     expect((await call('GET', '/sessions', { token: answer.jwt })).status).toBe(200);
     expect((await call('GET', '/sessions', { token: row.token })).status).toBe(401);
-
-    // Nor is it a refresh token: the session it names is not rotated
-    const raw = await call('POST', '/refresh', { body: { refreshToken: row.token } });
-
-    expect(raw.status).toBe(401);
-    expect(db.session).toEqual([row]);
   });
 
   it('lets one of five refreshes with the same token win, and leaves one session', async () => {
-    const { call, signIn, db } = build();
-    const first = await signIn('ann@example.com', 'device-a');
+    const { call, signIn, refreshOf, db } = build();
+    const refreshToken = await refreshOf(await signIn('ann@example.com', 'device-a'));
 
     const answers = await Promise.all(
-      Array.from({ length: 5 }, () => call('POST', '/refresh', { body: { refreshToken: first } }))
+      Array.from({ length: 5 }, () => call('POST', '/refresh', { body: { refreshToken } }))
     );
 
     expect(answers.map((answer) => answer.status).sort()).toEqual([200, 401, 401, 401, 401]);
@@ -1306,42 +1361,33 @@ describe('strapi-compat refresh routes, through the engine', () => {
   });
 
   it('does not rotate the session of an impersonation', async () => {
-    const { call, signIn, db, engine } = build();
-    const first = await signIn('ann@example.com', 'device-a');
-    const lookup = engine.getSession.bind(engine);
+    const { call, signIn, refreshOf, db, engine } = build();
+    const refreshToken = await refreshOf(await signIn('ann@example.com', 'device-a'));
+    const list = engine.listSessions.bind(engine);
 
     // The test engine has no admin plugin, so its sessions carry no marker of their own
-    engine.getSession = async (headers) => {
-      const found = await lookup(headers);
+    engine.listSessions = async (userId) =>
+      (await list(userId)).map((found) => ({ ...found, impersonatedBy: 'admin-1' }));
 
-      return found && { ...found, impersonatedBy: 'admin-1' };
-    };
-
-    expect((await call('POST', '/refresh', { body: { refreshToken: first } })).status).toBe(401);
+    expect((await call('POST', '/refresh', { body: { refreshToken } })).status).toBe(401);
     expect(db.session).toHaveLength(1);
   });
 
   it('keeps a second factor the old session passed across a rotation, and gives none it lacked', async () => {
     for (const passedSecondFactor of [true, false]) {
-      const { call, signIn, engine } = build();
-      const first = await signIn('ann@example.com', 'device-a');
-      const lookup = engine.getSession.bind(engine);
+      const { call, signIn, refreshOf, engine } = build();
+      const refreshToken = await refreshOf(await signIn('ann@example.com', 'device-a'));
       const claim = engine.claimSession.bind(engine);
       const create = vi.spyOn(engine, 'createSession');
 
       // The test engine has no second-factor plugin: the sessions it finds say what they say
-      engine.getSession = async (headers) => {
-        const found = await lookup(headers);
-
-        return found && { ...found, passedSecondFactor };
-      };
       engine.claimSession = async (userId, sessionId) => {
         const found = await claim(userId, sessionId);
 
         return found && { ...found, passedSecondFactor };
       };
 
-      const rotated = await call('POST', '/refresh', { body: { refreshToken: first } });
+      const rotated = await call('POST', '/refresh', { body: { refreshToken } });
 
       expect(rotated.status).toBe(200);
       expect(create).toHaveBeenCalledWith(
@@ -1352,9 +1398,9 @@ describe('strapi-compat refresh routes, through the engine', () => {
   });
 
   it('keeps the device across a rotation and answers 400 when there is no token', async () => {
-    const { call, signIn, db } = build();
-    const first = await signIn('ann@example.com', 'device-a');
-    const answer = await bodyOf(await call('POST', '/refresh', { body: { refreshToken: first } }));
+    const { call, signIn, refreshOf, db } = build();
+    const refreshToken = await refreshOf(await signIn('ann@example.com', 'device-a'));
+    const answer = await bodyOf(await call('POST', '/refresh', { body: { refreshToken } }));
 
     expect(db.session).toHaveLength(1);
     expect(db.session[0]).toMatchObject({ deviceId: 'device-a' });
@@ -1367,28 +1413,97 @@ describe('strapi-compat refresh routes, through the engine', () => {
     expect((await call('POST', '/refresh', { body: { refreshToken: 'nope' } })).status).toBe(401);
   });
 
-  it('answers { jwt } and the cookie when the request asks for one', async () => {
-    const { call, signIn } = build();
-    const first = await signIn('ann@example.com', 'device-a');
+  it('answers { jwt } and the cookie when the request asks for one, and never the refresh token in the body', async () => {
+    const { call, signIn, refreshOf } = build();
+    const refreshToken = await refreshOf(await signIn('ann@example.com', 'device-a'));
     const response = await call('POST', '/refresh', {
-      body: { refreshToken: first },
+      body: { refreshToken },
       headers: { 'x-strapi-refresh-cookie': 'httpOnly' },
     });
     const answer = await bodyOf(response);
+    const cookie = response.headers.getSetCookie().join('\n');
+    const stored = decodeURIComponent(/^strapi_up_refresh=([^;]*)/.exec(cookie)![1]);
 
-    expect(answer).not.toHaveProperty('refreshToken');
-    expect(response.headers.getSetCookie().join('\n')).toMatch(/^strapi_up_refresh=.*HttpOnly/);
+    expect(Object.keys(answer)).toEqual(['jwt']);
+    expect(cookie).toMatch(/^strapi_up_refresh=.*HttpOnly/);
+    // The cookie holds the refresh token; the body holds nothing that works as one
+    expect(stored).toMatch(/^r1\./);
+    expect(JSON.stringify(answer)).not.toContain(stored);
+    expect(stored).not.toBe(answer.jwt);
+    expect((await call('POST', '/refresh', { body: { refreshToken: answer.jwt } })).status).toBe(
+      401
+    );
   });
 
   it('refreshes from the cookie, which wins over the body', async () => {
-    const { call, signIn } = build();
-    const token = await signIn('ann@example.com', 'device-a');
+    const { call, signIn, refreshOf } = build();
+    const refreshToken = await refreshOf(await signIn('ann@example.com', 'device-a'));
     const response = await call('POST', '/refresh', {
       body: { refreshToken: 'not-a-token' },
-      headers: { cookie: `strapi_up_refresh=${encodeURIComponent(token)}` },
+      headers: { cookie: `strapi_up_refresh=${encodeURIComponent(refreshToken)}` },
     });
 
     expect(response.status).toBe(200);
+  });
+
+  describe('the absolute lifetime of a session chain', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+
+    it('carries the first sign-in through every rotation and cuts the new expiry at it', async () => {
+      const { call, signIn, refreshOf, db } = build();
+      const started = new Date(Date.now() - 29 * DAY);
+
+      const first = await signIn('ann@example.com', 'device-a');
+      // A chain that began 29 days ago
+      db.session[0].chainStartedAt = started;
+
+      const answer = await bodyOf(
+        await call('POST', '/refresh', { body: { refreshToken: await refreshOf(first) } })
+      );
+
+      expect(db.session).toHaveLength(1);
+      expect(new Date(db.session[0].chainStartedAt).getTime()).toBe(started.getTime());
+      // The rotated session may not outlive the chain, whatever the idle timeout would give it
+      expect(new Date(db.session[0].expiresAt).getTime()).toBeLessThanOrEqual(
+        started.getTime() + 30 * DAY
+      );
+
+      // ...and so on for the next rotation
+      const again = await call('POST', '/refresh', { body: { refreshToken: answer.refreshToken } });
+
+      expect(again.status).toBe(200);
+      expect(new Date(db.session[0].chainStartedAt).getTime()).toBe(started.getTime());
+    });
+
+    it('refuses a refresh once the chain is 30 days old, and ends the session', async () => {
+      const { call, signIn, refreshOf, db } = build();
+
+      const refreshToken = await refreshOf(await signIn('ann@example.com', 'device-a'));
+
+      db.session[0].chainStartedAt = new Date(Date.now() - 31 * DAY);
+      // Still within the idle timeout: only the absolute limit refuses it
+      db.session[0].expiresAt = new Date(Date.now() + 5 * DAY);
+
+      const refused = await call('POST', '/refresh', { body: { refreshToken } });
+
+      expect(refused.status).toBe(401);
+      expect(await bodyOf(refused)).toMatchObject({ error: { message: 'Invalid refresh token' } });
+      expect(db.session).toHaveLength(0);
+    });
+
+    it('starts a chain at a new sign-in and gives it the idle timeout, never past the limit', async () => {
+      const { signIn, db } = build();
+      const before = Date.now();
+
+      await signIn('ann@example.com', 'device-a');
+
+      expect(new Date(db.session[0].chainStartedAt).getTime()).toBeGreaterThanOrEqual(
+        before - 1000
+      );
+      expect(new Date(db.session[0].expiresAt).getTime()).toBeLessThanOrEqual(
+        new Date(db.session[0].chainStartedAt).getTime() + 30 * DAY
+      );
+    });
   });
 
   it('logout by scope all, by deviceId and by current session revokes the right ones', async () => {
@@ -1442,6 +1557,29 @@ describe('strapi-compat refresh routes, through the engine', () => {
     });
 
     expect(cleared.headers.getSetCookie().join('')).toMatch(/^strapi_up_refresh=;/);
+  });
+
+  it('answers 500, and still clears the cookie, when the session could not be revoked', async () => {
+    const { call, signIn, engine, strapi } = build();
+    const token = await signIn('ann@example.com', 'phone');
+
+    engine.revokeSession = async () => {
+      throw new Error('the database is down');
+    };
+
+    const failed = await call('POST', '/logout', {
+      token,
+      body: {},
+      headers: { 'x-strapi-refresh-cookie': 'httpOnly' },
+    });
+
+    expect(failed.status).toBe(500);
+    const body = await bodyOf(failed);
+
+    expect(body).toMatchObject({ error: { status: 500 } });
+    expect(JSON.stringify(body)).not.toContain('the database is down');
+    expect(failed.headers.getSetCookie().join('')).toMatch(/^strapi_up_refresh=;/);
+    expect(strapi.log.error).toHaveBeenCalledWith('Logout failed', expect.any(Error));
   });
 
   it('lists sessions with current set for the caller and deviceName from the user agent', async () => {
@@ -1542,6 +1680,7 @@ describe('strapi-compat refresh, with an old refresh token', () => {
       until?: boolean;
       createdAt?: Date;
       claimed?: number;
+      twoFactor?: boolean;
     } = {}
   ) => {
     const base = readCompatConfig(configStrapi(true));
@@ -1575,6 +1714,7 @@ describe('strapi-compat refresh, with an old refresh token', () => {
       revokeSession: vi.fn(),
     };
     const strapi = {
+      config: { get: (key: string) => (key === 'plugin::end-users.secret' ? SECRET : undefined) },
       sessionManager: Object.assign(() => manager, { hasOrigin: () => true }),
       store: () => ({
         get: async () =>
@@ -1582,7 +1722,15 @@ describe('strapi-compat refresh, with an old refresh token', () => {
             ? overrides.cutover
             : { status: 'completed', cutoverAt: new Date().toISOString() },
       }),
-      db: { query: () => ({ findOne: async () => ({ documentId: 'doc7' }), deleteMany }) },
+      db: {
+        query: () => ({
+          findOne: async () => ({
+            documentId: 'doc7',
+            twoFactorEnabled: overrides.twoFactor === true,
+          }),
+          deleteMany,
+        }),
+      },
       plugin: () => ({
         service: (name: string) =>
           name === 'compat' ? { recordLegacyHit } : { get: () => engine },
@@ -1604,8 +1752,10 @@ describe('strapi-compat refresh, with an old refresh token', () => {
 
     expect(result).toMatchObject({
       status: 200,
-      body: { jwt: 'new-token', refreshToken: 'new-token' },
+      body: { jwt: 'new-token', refreshToken: expect.stringMatching(/^r1\.doc7\.s2\./) },
     });
+    // The refresh token is a value of its own, never the Bearer token
+    expect((result.body as { refreshToken: string }).refreshToken).not.toBe('new-token');
     expect(ctx.engine.createSession).toHaveBeenCalledWith(
       'doc7',
       expect.objectContaining({ deviceId: 'old-device' })
@@ -1644,6 +1794,14 @@ describe('strapi-compat refresh, with an old refresh token', () => {
 
     expect((await run(late)).status).toBe(401);
     expect(late.engine.createSession).not.toHaveBeenCalled();
+  });
+
+  it('refuses to exchange for a user who has turned two-factor on, and makes no session', async () => {
+    const ctx = setup({ twoFactor: true });
+
+    expect((await run(ctx)).status).toBe(401);
+    expect(ctx.deleteMany).not.toHaveBeenCalled();
+    expect(ctx.engine.createSession).not.toHaveBeenCalled();
   });
 
   it('makes no new session when another request claimed the old one first', async () => {

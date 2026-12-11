@@ -219,10 +219,9 @@ export const scaffoldMigratedProject = (
     pluginConfig: {
       compat: {
         usersPermissions: true,
-        legacyJwt: {
-          secret: project.jwtSecret,
-          until: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        },
+        // No date: the old tokens are accepted for 30 days after the cutover the migration records,
+        // as in a project the file migration rewrote
+        legacyJwt: { secret: project.jwtSecret },
         refresh: { enabled: project.options.refresh },
       },
       trustedOrigins: [ORIGIN],

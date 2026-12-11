@@ -478,10 +478,18 @@ const SignInForm = ({
                   <ReadOnlyRow
                     label={formatMessage({
                       id: getTranslation('settings.sessions.expires-in'),
-                      defaultMessage: 'Session lasts',
+                      defaultMessage: 'Session idle timeout',
                     })}
                   >
                     {formatDuration(meta.config.session.expiresIn, formatMessage)}
+                  </ReadOnlyRow>
+                  <ReadOnlyRow
+                    label={formatMessage({
+                      id: getTranslation('settings.sessions.max-lifespan'),
+                      defaultMessage: 'Session lasts at most',
+                    })}
+                  >
+                    {formatDuration(meta.config.session.maxSessionLifespan, formatMessage)}
                   </ReadOnlyRow>
                   <ReadOnlyRow
                     label={formatMessage({

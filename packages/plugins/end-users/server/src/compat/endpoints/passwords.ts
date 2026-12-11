@@ -10,7 +10,7 @@ import {
   refusalResult,
   upError,
 } from '../errors';
-import { loginBody, signedInUser } from '../login-response';
+import { loginResult, signedInUser } from '../login-response';
 import { ok } from './result';
 import {
   BEARER_HEADER,
@@ -127,7 +127,7 @@ const signInWith = async (
     throw new Error('The sign-in did not give a session token.');
   }
 
-  return ok(loginBody(cfg, { token, user: signedIn, cookie: false }));
+  return loginResult(strapi, cfg, { token, user: signedIn, cookie: false });
 };
 
 interface ResetInput extends PasswordInput {
@@ -242,7 +242,7 @@ export const changePassword = async (
       throw new Error('The password change did not give a session token.');
     }
 
-    return ok(loginBody(cfg, { token, user, cookie: false }));
+    return await loginResult(strapi, cfg, { token, user, cookie: false });
   } catch (error) {
     const refused = refusalResult(error);
 

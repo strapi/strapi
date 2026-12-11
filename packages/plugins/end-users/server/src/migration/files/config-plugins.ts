@@ -617,7 +617,10 @@ export const endUsersConfigBlock = async (
     }
   }
 
-  if (!environment) set('compat.legacyJwt.until', 'null');
+  // No cut-off is written: the old tokens are accepted for 30 days after the cutover the migration
+  // records when the data is moved, which is not the day this file is rewritten (that is usually a
+  // developer's machine, weeks before the code is deployed, and each environment cuts over on its
+  // own day).
 
   const algorithm = get('jwt.algorithm');
 
@@ -677,16 +680,30 @@ export const endUsersConfigBlock = async (
   if (store && typeof store.value === 'string') set('rateLimit.storage', store.text);
 
   /* session */
-  const expiry = refreshing
+  const maxLifespan = refreshing
     ? (get('sessions.maxSessionLifespan') ?? get('sessions.maxRefreshTokenLifespan'))
     : get('jwt.expiresIn');
-  const renewal = refreshing
+  const idleLifespan = refreshing
     ? (get('sessions.idleSessionLifespan') ?? get('sessions.idleRefreshTokenLifespan'))
     : undefined;
 
-  if (expiry && expiry.text !== '') set('session.expiresIn', expiry.text);
+  if (refreshing) {
+    // In Users & Permissions the idle lifespan is an idle timeout (a refresh token unused for that
+    // long dies) and the max lifespan is how long a chain of refreshes can last in all. Here the
+    // session's `expiresIn` is the idle timeout too (renewed on use), and `maxSessionLifespan` is
+    // the cap that renewing never resets. `updateAge` is only how often a renewal is written, so
+    // it is left at its default.
+    if (idleLifespan && idleLifespan.text !== '') set('session.expiresIn', idleLifespan.text);
 
-  if (renewal && renewal.text !== '') set('session.updateAge', renewal.text);
+    if (maxLifespan && maxLifespan.text !== '') {
+      set('session.maxSessionLifespan', maxLifespan.text);
+    }
+  } else if (maxLifespan && maxLifespan.text !== '') {
+    // The lifetime of a single token is how long a session could last in all, so it is both the idle
+    // timeout and the absolute limit here: the limit is what rotating cannot reset
+    set('session.expiresIn', maxLifespan.text);
+    set('session.maxSessionLifespan', maxLifespan.text);
+  }
 
   /* migration */
   if (!environment) {

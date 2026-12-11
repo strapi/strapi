@@ -7,7 +7,8 @@ export type UpErrorName =
   | 'ForbiddenError'
   | 'UnauthorizedError'
   | 'NotFoundError'
-  | 'RateLimitError';
+  | 'RateLimitError'
+  | 'InternalServerError';
 
 const STATUS: Record<UpErrorName, number> = {
   ApplicationError: 400,
@@ -17,6 +18,7 @@ const STATUS: Record<UpErrorName, number> = {
   UnauthorizedError: 401,
   NotFoundError: 404,
   RateLimitError: 429,
+  InternalServerError: 500,
 };
 
 /** The envelope Strapi (and so users-permissions) answers an error with. */

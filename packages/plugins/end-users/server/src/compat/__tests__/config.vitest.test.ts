@@ -20,7 +20,7 @@ describe('readCompatConfig', () => {
 
     expect(readCompatConfig(strapiWith())).toEqual({
       usersPermissions: false,
-      legacyJwt: { secret: null, until: null, algorithm: 'HS256' },
+      legacyJwt: { secret: null, until: undefined, algorithm: 'HS256' },
       refresh: {
         enabled: false,
         httpOnly: false,
@@ -48,6 +48,11 @@ describe('readCompatConfig', () => {
     const { until } = readCompatConfig(strapiWith({ 'legacyJwt.until': '2027-06-30' })).legacyJwt;
 
     expect(until?.toISOString()).toBe('2027-06-30T23:59:59.999Z');
+  });
+
+  it('tells a date that is not set (30 days after the cutover) from null (accept none)', () => {
+    expect(readCompatConfig(strapiWith()).legacyJwt.until).toBeUndefined();
+    expect(readCompatConfig(strapiWith({ 'legacyJwt.until': null })).legacyJwt.until).toBeNull();
   });
 
   it('reads a full timestamp as given', () => {

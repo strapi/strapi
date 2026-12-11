@@ -54,6 +54,19 @@ export const installGraphqlExtension = ({ strapi }: { strapi: Core.Strapi }) => 
     return resolve(parent, args, context, info);
   };
 
+  // The file queries are the shadow CRUD's own resolvers: the refusal wraps them
+  const refuseExistingFiles = async (
+    resolve: Resolve,
+    parent: unknown,
+    args: FolderListArgs,
+    context: unknown,
+    info: unknown
+  ) => {
+    refuseFileById(strapi, (context as GraphQLContext | undefined)?.state?.auth);
+
+    return resolve(parent, args, context, info);
+  };
+
   const pendingNamePaths = new WeakMap<
     object,
     { paths: Set<string>; namePaths: Promise<Record<string, string>> }
@@ -181,9 +194,18 @@ export const installGraphqlExtension = ({ strapi }: { strapi: Core.Strapi }) => 
       types: [fileInfoInputType, ...(exposesNamePath ? [folderNamePath] : []), mutations],
       resolversConfig: {
         // Use custom scopes for the upload file CRUD operations
-        'Query.uploadFiles': { auth: { scope: 'plugin::upload.content-api.find' } },
-        'Query.uploadFiles_connection': { auth: { scope: 'plugin::upload.content-api.find' } },
-        'Query.uploadFile': { auth: { scope: 'plugin::upload.content-api.findOne' } },
+        'Query.uploadFiles': {
+          auth: { scope: 'plugin::upload.content-api.find' },
+          middlewares: [refuseExistingFiles],
+        },
+        'Query.uploadFiles_connection': {
+          auth: { scope: 'plugin::upload.content-api.find' },
+          middlewares: [refuseExistingFiles],
+        },
+        'Query.uploadFile': {
+          auth: { scope: 'plugin::upload.content-api.findOne' },
+          middlewares: [refuseExistingFiles],
+        },
         'Query.uploadFolders': {
           auth: { scope: 'plugin::upload.folder.find' },
           middlewares: [rejectFileRelations],

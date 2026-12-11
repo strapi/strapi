@@ -439,6 +439,18 @@ describe('validateConfig', () => {
       ).not.toThrow();
     });
 
+    it('takes the absolute lifetime as a duration and refuses anything else', () => {
+      expect(() =>
+        validateConfig({ session: { expiresIn: '14d', maxSessionLifespan: '30d' } }, {})
+      ).not.toThrow();
+      expect(() => validateConfig({ session: { maxSessionLifespan: 'a month' } }, {})).toThrow(
+        /session\.maxSessionLifespan/
+      );
+      expect(() => validateConfig({ session: { maxSessionLifespan: 0 } }, {})).toThrow(
+        /session\.maxSessionLifespan/
+      );
+    });
+
     it('lets the cookie cache be switched off', () => {
       expect(() => validateConfig({ session: { cookieCache: false } }, {})).not.toThrow();
     });
@@ -498,14 +510,28 @@ describe('validateConfig', () => {
     describe('compat', () => {
       const compat = (value: Record<string, unknown>) => ({ compat: value });
 
-      it('needs a secret for the legacy tokens once a cut-off is set', () => {
+      it('needs a secret for the legacy tokens once a cut-off is set, outside development', () => {
+        const production = { NODE_ENV: 'production' };
+        const withSecret = (value: Record<string, unknown>) => ({
+          secret: ['a', 'b'].join('').repeat(20),
+          ...compat(value),
+        });
+
         expect(() =>
-          validateConfig(compat({ legacyJwt: { until: '2027-06-30', secret: '' } }), {})
+          validateConfig(withSecret({ legacyJwt: { until: '2027-06-30', secret: '' } }), production)
         ).toThrow(/compat\.legacyJwt\.secret/);
-        expect(() => validateConfig(compat({ legacyJwt: { until: '2027-06-30' } }), {})).toThrow(
-          /compat\.legacyJwt\.secret/
-        );
-        expect(() => validateConfig(compat({ legacyJwt: { secret: '' } }), {})).not.toThrow();
+        expect(() =>
+          validateConfig(withSecret({ legacyJwt: { until: '2027-06-30' } }), production)
+        ).toThrow(/compat\.legacyJwt\.secret/);
+        expect(() =>
+          validateConfig(withSecret({ legacyJwt: { secret: '' } }), production)
+        ).not.toThrow();
+      });
+
+      it('lets a development start have a cut-off and no legacy secret: old tokens are then not accepted', () => {
+        expect(() =>
+          validateConfig(compat({ legacyJwt: { until: '2027-06-30' } }), {})
+        ).not.toThrow();
       });
 
       describe('the legacy secret outside development', () => {
@@ -536,6 +562,21 @@ describe('validateConfig', () => {
           expect(() => validateConfig(legacy(SECRET_PARTS.join('-')), production)).not.toThrow();
         });
 
+        it('checks the secret too when no date is set, because the window is then 30 days after the cutover', () => {
+          const unset = (secret: string) => ({
+            secret: SECRET,
+            compat: { usersPermissions: true, legacyJwt: { secret } },
+          });
+
+          expect(() => validateConfig(unset('tobemodified'), production)).toThrow(
+            /published placeholder/
+          );
+          expect(() => validateConfig(unset('x'.repeat(23)), production)).toThrow(
+            /23 characters long/
+          );
+          expect(() => validateConfig(unset('x'.repeat(24)), production)).not.toThrow();
+        });
+
         it('leaves it alone when no old token is accepted, or in development', () => {
           const weak = 'tobemodified';
 
@@ -546,12 +587,19 @@ describe('validateConfig', () => {
               production
             )
           ).not.toThrow();
-          // No cut-off: the old tokens are not accepted
+          // A cut-off of null: the old tokens are not accepted
           expect(() =>
             validateConfig(
-              { secret: SECRET, compat: { usersPermissions: true, legacyJwt: { secret: weak } } },
+              {
+                secret: SECRET,
+                compat: { usersPermissions: true, legacyJwt: { until: null, secret: weak } },
+              },
               production
             )
+          ).not.toThrow();
+          // Nothing set and no secret: there is nothing to sign an old token with
+          expect(() =>
+            validateConfig({ secret: SECRET, compat: { usersPermissions: true } }, production)
           ).not.toThrow();
           expect(() => validateConfig(legacy(weak), { NODE_ENV: 'development' })).not.toThrow();
         });
@@ -646,9 +694,15 @@ describe('the default configuration', () => {
 
     expect(result.trustedOrigins).toEqual([]);
     expect(result.cookies).toEqual({ crossSite: false });
-    expect(result.session).toEqual({ expiresIn: '7d', updateAge: '1d', cookieCache: false });
+    expect(result.session).toEqual({
+      expiresIn: '14d',
+      updateAge: '1d',
+      maxSessionLifespan: '30d',
+      cookieCache: false,
+    });
     expect(result.compat.usersPermissions).toBe(false);
-    expect(result.compat.legacyJwt.until).toBeNull();
+    // Not set: 30 days after the cutover the migration records
+    expect(result.compat.legacyJwt.until).toBeUndefined();
     expect(result.compat.legacyJwt.algorithm).toBe('HS256');
     expect(result.compat.refresh.enabled).toBe(false);
     expect(result.compat.refresh.cookie.name).toBe('strapi_up_refresh');

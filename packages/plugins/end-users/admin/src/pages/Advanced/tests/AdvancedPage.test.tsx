@@ -57,9 +57,12 @@ describe('AdvancedPage', () => {
     expect(screen.getByText(/shorter than 32 characters/)).toBeInTheDocument();
     expect(screen.getByText('https://app.example.com')).toBeInTheDocument();
     expect(screen.getByText('end-users.welcome')).toBeInTheDocument();
-    // Words a person reads: the config's `database` and `7d`
+    // Words a person reads: the config's `database`, `14d` and `30d`
     expect(screen.getByText('Database')).toBeInTheDocument();
-    expect(screen.getByText('7 days')).toBeInTheDocument();
+    expect(screen.getByText('14 days')).toBeInTheDocument();
+    expect(screen.getByText('Session idle timeout')).toBeInTheDocument();
+    expect(screen.getByText('30 days')).toBeInTheDocument();
+    expect(screen.getByText('Session lasts at most')).toBeInTheDocument();
     expect(screen.getByText('1 day')).toBeInTheDocument();
     expect(screen.getByText('Session cookie cache')).toBeInTheDocument();
   });

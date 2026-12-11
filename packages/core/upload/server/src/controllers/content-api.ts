@@ -50,7 +50,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
   /**
    * Whether the caller's permissions carry data rules (an end-users caller with a role). Everything
    * below that narrows a write is for these callers only: API tokens, Users & Permissions and the
-   * admin keep what they have today.
+   * admin keep what they have today. The routes that act on an existing file are refused for the
+   * signed-in ones among them (see `refuseFileById`).
    */
   const hasDataRules = (ctx: Context) =>
     strapi.contentAPI.permissions.checker.isActive(ctx.state.auth);
@@ -162,6 +163,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
   return {
     async find(ctx: Context) {
+      refuseFileById(ctx);
+
       await validateQuery(ctx.query, ctx);
       const sanitizedQuery = await sanitizeQuery(ctx.query, ctx);
 
@@ -173,6 +176,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     },
 
     async findPage(ctx: Context) {
+      refuseFileById(ctx);
+
       await validateQuery(ctx.query, ctx);
       const sanitizedQuery = await sanitizeQuery(ctx.query, ctx);
 
@@ -184,6 +189,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     },
 
     async findOne(ctx: Context) {
+      refuseFileById(ctx);
+
       await validateQuery(ctx.query, ctx);
       const sanitizedQuery = await sanitizeQuery(ctx.query, ctx);
 

@@ -22,7 +22,7 @@ import {
   TEST_PASSWORD as PASSWORD,
   USER_UID,
 } from '../utils/constants';
-import { compatConfig } from '../utils/compat';
+import { compatConfig, hashedConfirmationToken, recordCompletedMigration } from '../utils/compat';
 import {
   createSignedInUser,
   emptyTables,
@@ -86,6 +86,8 @@ describe('end-users compat: sign-in', () => {
         scaffoldEndUsersFixtures(app);
         // The two routes pinned to the old strategy name, and the `entry.create` listener
         scaffoldServerScript(app, path.join(__dirname, 'server/auth.js'));
+        // The migration record an old confirmation link is judged by
+        scaffoldServerScript(app, path.join(__dirname, 'server/legacy-tokens.js'));
       },
     });
     rq = createClient(ctx.server);
@@ -773,16 +775,18 @@ describe('end-users compat: sign-in', () => {
       });
 
       it('confirms an old ?confirmation= link once and redirects, and answers 400 the second time', async () => {
-        // The token users-permissions would have mailed: 40 hex characters, carried in its column
+        // The token users-permissions would have mailed: 40 hex characters. The migration keeps
+        // it in its column as the SHA-256, and the link works for seven days after the migration
         const token = randomBytes(20).toString('hex');
         const seeded = await seedUpUser({
           email: 'old-link@example.com',
           confirmed: false,
         });
 
+        await recordCompletedMigration(ctx.server, new Date(Date.now() - 24 * 60 * 60 * 1000));
         await queryDb(ctx.server, USER_UID, 'update', {
           where: { documentId: seeded.documentId },
-          data: { confirmationToken: token },
+          data: { confirmationToken: hashedConfirmationToken(token) },
         });
 
         const first = await rq.get(`/api/auth/email-confirmation?confirmation=${token}`);
@@ -803,6 +807,41 @@ describe('end-users compat: sign-in', () => {
           name: 'ApplicationError',
           message: 'Invalid token',
         });
+      });
+
+      it('refuses an old ?confirmation= link after the seven days, and one whose token is stored in the clear', async () => {
+        const late = randomBytes(20).toString('hex');
+        const plain = randomBytes(20).toString('hex');
+        const first = await seedUpUser({ email: 'old-link-late@example.com', confirmed: false });
+        const second = await seedUpUser({ email: 'old-link-plain@example.com', confirmed: false });
+
+        await queryDb(ctx.server, USER_UID, 'update', {
+          where: { documentId: first.documentId },
+          data: { confirmationToken: hashedConfirmationToken(late) },
+        });
+        await queryDb(ctx.server, USER_UID, 'update', {
+          where: { documentId: second.documentId },
+          data: { confirmationToken: plain },
+        });
+
+        // Eight days after the migration: the link has run out
+        await recordCompletedMigration(ctx.server, new Date(Date.now() - 8 * 24 * 60 * 60 * 1000));
+
+        const expired = await rq.get(`/api/auth/email-confirmation?confirmation=${late}`);
+
+        expect(expired.status).toBe(400);
+
+        // Within the seven days: the hash is what matches, so a token left in the clear never does
+        await recordCompletedMigration(ctx.server, new Date(Date.now() - 24 * 60 * 60 * 1000));
+
+        const unhashed = await rq.get(`/api/auth/email-confirmation?confirmation=${plain}`);
+
+        expect(unhashed.status).toBe(400);
+        expect(
+          await queryDb(ctx.server, USER_UID, 'findOne', {
+            where: { documentId: first.documentId },
+          })
+        ).toMatchObject({ emailVerified: false });
       });
 
       it('send-email-confirmation answers { email, sent: true } for an unknown address too', async () => {

@@ -63,6 +63,13 @@ import { strapiCompat } from './plugins/strapi-compat';
 import { bannedReset, withoutBannedRecipients } from './plugins/banned-reset';
 import { totpReplay } from './plugins/totp-replay';
 import { secondFactor } from './plugins/second-factor';
+import { secondFactorChallenge } from './plugins/second-factor-challenge';
+import { sessionLifetime } from './plugins/session-lifetime';
+import {
+  EMAIL_VERIFICATION_LIFETIME,
+  singleUseVerification,
+} from './plugins/single-use-verification';
+import { maxSessionLifespanMs, pastAbsoluteLimit } from '../../config/session-lifetime';
 import { revokeOnPasswordChange } from './plugins/revoke-on-password-change';
 import { legacyRevoke } from './plugins/legacy-revoke';
 import { resolvePreset } from './presets';
@@ -98,7 +105,8 @@ const providerSessionMark = (provider: string, sessionId: string) =>
 /**
  * Better Auth plugins installed for every project, in this order.
  *
- * `twoFactor` comes before `bearer`: both have an after-hook on sign-in, and they run in plugin
+ * `twoFactor` and `secondFactorChallenge` (the same challenge for a magic link and the emailed and
+ * texted codes) come before `bearer`: all three have an after-hook on sign-in, and they run in plugin
  * order. `twoFactor` deletes the session it just created when the user still has to give a second
  * factor; `bearer` copies the session cookie into a `set-auth-token` header. With `bearer` first, a
  * two-factor user's password sign-in is answered with a token for a session that no longer exists.
@@ -115,6 +123,7 @@ const providerSessionMark = (provider: string, sessionId: string) =>
 const betterAuthPlugins = (strapi: Core.Strapi): BetterAuthPlugin[] => [
   username(),
   twoFactor(twoFactorOptions(strapi)),
+  secondFactorChallenge(),
   bearer({ requireSignature: true }),
   admin(),
 ];
@@ -156,6 +165,8 @@ const strapiPlugins = (strapi: Core.Strapi): BetterAuthPlugin[] => [
   lastSignIn(strapi),
   providerProfile(strapi),
   secondFactor(strapi),
+  sessionLifetime(strapi),
+  singleUseVerification(strapi),
 ];
 
 /* ---------------------------------------------------------------------------------------------
@@ -482,7 +493,7 @@ export const buildAuthOptions = (
       ...senders.emailAndPassword,
     },
     // Every email goes through the email plugin's templates; a sender the project sets wins
-    emailVerification: senders.emailVerification,
+    emailVerification: { expiresIn: EMAIL_VERIFICATION_LIFETIME, ...senders.emailVerification },
     // A change of address is approved from the current address first, then proven from the new one
     // (`emailVerification.sendVerificationEmail`)
     user: {
@@ -642,11 +653,12 @@ type StoredAccount = Awaited<ReturnType<Context['internalAdapter']['findAccounts
 const toDate = (value: Date | string | number) => (value instanceof Date ? value : new Date(value));
 
 const toEngineSession = (session: StoredSession): EngineSession => {
-  const { impersonatedBy, ipAddress, userAgent, deviceId, twoFactorVerified } =
+  const { impersonatedBy, ipAddress, userAgent, deviceId, twoFactorVerified, chainStartedAt } =
     session as StoredSession & {
       impersonatedBy?: string | null;
       deviceId?: string | null;
       twoFactorVerified?: boolean | null;
+      chainStartedAt?: Date | string | number | null;
     };
 
   return {
@@ -659,6 +671,8 @@ const toEngineSession = (session: StoredSession): EngineSession => {
     deviceId: deviceId ?? null,
     impersonatedBy: impersonatedBy ?? null,
     passedSecondFactor: twoFactorVerified === true,
+    // A session made before the field existed began its chain when it was made
+    chainStartedAt: toDate(chainStartedAt ?? session.createdAt),
     createdAt: toDate(session.createdAt),
     updatedAt: toDate(session.updatedAt),
   };
@@ -1027,12 +1041,27 @@ export const createEngine = (
       };
     }
 
+    // A session past the absolute lifetime is over, however recently it was used. Renewals are cut
+    // at that moment, so this only catches a session made before the limit existed.
+    const stored = toEngineSession(found.session as StoredSession);
+
+    if (pastAbsoluteLimit(stored.chainStartedAt, maxSessionLifespanMs(strapi))) {
+      await ctx.internalAdapter.deleteSession(stored.token);
+
+      return {
+        session: null,
+        credentials: true,
+        source,
+        setCookies: source === 'cookie' ? cookies.filter(isClearingCookie) : [],
+      };
+    }
+
     // Only a session that was extended comes with its token cookie. The cookie cache (when the
     // project turned it on) is also set on every read, and is not worth a header per request.
     const extended = cookies.some((cookie) => cookie.startsWith(`${cookieName}=`));
 
     return {
-      session: toEngineSession(found.session as StoredSession),
+      session: stored,
       credentials: true,
       // A session with no Bearer header came from the cookie, whatever the cookie test above made
       // of it: when in doubt, the source that gets the origin check
@@ -1157,11 +1186,12 @@ export const createEngine = (
         await clearBan(ctx, userId);
       }
 
-      const request: Record<string, string> = {};
+      const request: Record<string, string | Date> = {};
 
       if (meta.ipAddress != null) request.ipAddress = meta.ipAddress;
       if (meta.userAgent != null) request.userAgent = meta.userAgent;
       if (meta.deviceId) request.deviceId = meta.deviceId;
+      if (meta.chainStartedAt) request.chainStartedAt = meta.chainStartedAt;
 
       // A session that replaces one that passed a second factor keeps that. Better Auth gives a new
       // session the field's default over what is passed, unless asked for the passed values to win.

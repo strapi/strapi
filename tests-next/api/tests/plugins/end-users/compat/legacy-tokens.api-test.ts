@@ -7,7 +7,7 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import path from 'node:path';
 import jwt from 'jsonwebtoken';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
 import {
@@ -44,7 +44,8 @@ let rqAdmin: Client;
 const recordMigration = (record: Record<string, unknown> | null) =>
   runInServer(ctx.server, 'legacy-tokens', 'recordMigration', { record });
 
-const setCutoff = (until: string) =>
+/** `undefined` leaves the date unset, which is 30 days after the recorded cutover */
+const setCutoff = (until: string | undefined) =>
   runInServer<{ original: string }>(ctx.server, 'legacy-tokens', 'setCutoff', { until });
 
 const completedAt = (cutover: Date) => ({ status: 'completed', cutoverAt: cutover.toISOString() });
@@ -115,6 +116,48 @@ describe('end-users compat: legacy tokens', () => {
     expect((await call(token)).status).toBe(200);
   });
 
+  describe('with no date set, the window is counted from the recorded cutover', () => {
+    let original: string;
+
+    /** A token issued a day before the cutover, good for another hour */
+    const issuedBefore = (userId: number | string, cutover: Date) =>
+      jwt.sign(
+        {
+          id: userId,
+          iat: Math.floor((cutover.getTime() - DAY_MS) / 1000),
+          exp: Math.floor((Date.now() + 60 * 60 * 1000) / 1000),
+        },
+        LEGACY_SECRET,
+        { algorithm: 'HS256' }
+      );
+
+    beforeEach(async () => {
+      ({ original } = await setCutoff(undefined));
+    });
+
+    afterEach(async () => {
+      await setCutoff(original);
+    });
+
+    it('accepts a token on the 10th day after the cutover', async () => {
+      const user = await seedUpUser(ctx.server, { email: 'legacy-window-in@example.com' });
+      const cutover = new Date(Date.now() - 10 * DAY_MS);
+
+      await recordMigration(completedAt(cutover));
+
+      expect((await call(issuedBefore(user.id, cutover))).status).toBe(200);
+    });
+
+    it('refuses the same token on the 31st day, though the config was written long before', async () => {
+      const user = await seedUpUser(ctx.server, { email: 'legacy-window-out@example.com' });
+      const cutover = new Date(Date.now() - 31 * DAY_MS);
+
+      await recordMigration(completedAt(cutover));
+
+      expect((await call(issuedBefore(user.id, cutover))).status).toBe(401);
+    });
+  });
+
   it('answers 401 when no completed migration is recorded', async () => {
     const user = await seedUpUser(ctx.server, { email: 'legacy-none@example.com' });
     const token = signLegacyJwt(LEGACY_SECRET, { id: user.id });
@@ -135,6 +178,39 @@ describe('end-users compat: legacy tokens', () => {
     expect((await call(token)).status).toBe(401);
   });
 
+  it('answers 401 for a token with no expiry of its own, however far off the cut-off is', async () => {
+    const user = await seedUpUser(ctx.server, { email: 'legacy-noexp@example.com' });
+    const token = jwt.sign({ id: user.id }, LEGACY_SECRET, { algorithm: 'HS256' });
+
+    expect((await call(token)).status).toBe(401);
+  });
+
+  it('answers 401 for a token that has expired, before the cut-off that is still ahead', async () => {
+    const user = await seedUpUser(ctx.server, { email: 'legacy-expiry@example.com' });
+    const live = signLegacyJwt(LEGACY_SECRET, { id: user.id }, { expiresIn: '1h' });
+    const gone = signLegacyJwt(LEGACY_SECRET, { id: user.id }, { expiresIn: -1 });
+
+    expect((await call(live)).status).toBe(200);
+    expect((await call(gone)).status).toBe(401);
+  });
+
+  it('refuses a token of a user who has turned two-factor on, with TWO_FACTOR_REQUIRED, whatever the cut-off', async () => {
+    const user = await seedUpUser(ctx.server, { email: 'legacy-2fa@example.com' });
+    const token = signLegacyJwt(LEGACY_SECRET, { id: user.id });
+
+    expect((await call(token)).status).toBe(200);
+
+    await runInServer(ctx.server, 'legacy-tokens', 'setTwoFactor', {
+      documentId: user.documentId,
+      enabled: true,
+    });
+
+    const res = await call(token);
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.details).toMatchObject({ code: 'TWO_FACTOR_REQUIRED' });
+  });
+
   it('answers 401 for an unsigned token', async () => {
     const user = await seedUpUser(ctx.server, { email: 'legacy-none-alg@example.com' });
     const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -146,7 +222,11 @@ describe('end-users compat: legacy tokens', () => {
     expect((await call(unsigned)).status).toBe(401);
     // The same claims signed with the secret are accepted, so it is the missing signature
     expect(
-      (await call(jwt.sign({ id: user.id }, LEGACY_SECRET, { algorithm: 'HS256' }))).status
+      (
+        await call(
+          jwt.sign({ id: user.id }, LEGACY_SECRET, { algorithm: 'HS256', expiresIn: '1h' })
+        )
+      ).status
     ).toBe(200);
   });
 

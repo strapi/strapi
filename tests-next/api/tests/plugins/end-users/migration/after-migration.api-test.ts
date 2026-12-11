@@ -5,6 +5,7 @@
  * front end would. The ones that change a user use a user of their own, so most cases do not depend on
  * the order they run in. Some do: rows 3 and 11 share a memo count, so they stay in the order written.
  */
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -342,8 +343,17 @@ describe('end-users compat: every must-keep behavior on a migrated database', ()
     expect((await signIn('erin', NEW_PASSWORD)).status).toBe(200);
   });
 
-  it('confirms a confirmation link sent before the migration, once', async () => {
+  it('confirms a confirmation link sent before the migration, once, from a token the migration keeps hashed', async () => {
     const link = `/api/auth/email-confirmation?confirmation=${project.confirmationToken}`;
+    const pending = (await queryDb(ctx.server, USER_UID, 'findOne', {
+      where: { email: 'bob@example.com' },
+    })) as { confirmationToken: string };
+
+    // The column holds the SHA-256 of the token the link carries, never the token
+    expect(pending.confirmationToken).toBe(
+      createHash('sha256').update(project.confirmationToken).digest('hex')
+    );
+
     const first = await rq.get(link);
 
     expect(first.status).toBe(302);

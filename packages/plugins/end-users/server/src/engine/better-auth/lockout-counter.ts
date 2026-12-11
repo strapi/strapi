@@ -60,6 +60,15 @@ export const lockoutKey = (normalizedIdentifier: string): string =>
 export const enrollmentKey = (userId: string): string =>
   `lockout:totp-enroll:${createHash('sha256').update(userId).digest('hex')}`;
 
+/**
+ * The claim on a verification link while its first use is being carried out, for the link's own
+ * token. It is kept in this table because a count that the database applies gives exactly one of
+ * two parallel requests the number 1. It is a claim and not a record: a use that fails gives it
+ * back, and the record that outlasts the request is the used-link mark in the verification table.
+ */
+export const linkClaimKey = (token: string): string =>
+  `lockout:link-claim:${createHash('sha256').update(token).digest('hex')}`;
+
 interface Names {
   table: string;
   key: string;

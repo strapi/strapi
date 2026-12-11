@@ -270,6 +270,7 @@ describe('buildAuthOptions', () => {
     expect(ids).toEqual([
       'username',
       'two-factor',
+      'second-factor-challenge',
       'bearer',
       'admin',
       'strapi-normalize',
@@ -284,7 +285,16 @@ describe('buildAuthOptions', () => {
       'last-sign-in',
       'provider-profile',
       'second-factor',
+      'session-lifetime',
+      'single-use-verification',
     ]);
+  });
+
+  it('lets a link that confirms an address live 24 hours, which the sender of the project does not change', () => {
+    const options = buildAuthOptions(fakeStrapi());
+
+    expect(options.emailVerification?.expiresIn).toBe(24 * 60 * 60);
+    expect(options.emailVerification?.sendVerificationEmail).toEqual(expect.any(Function));
   });
 
   it('installs pending-link only with the compatibility mode on, after the generic OAuth plugin, whose providers it wraps', () => {
@@ -348,6 +358,7 @@ describe('buildAuthOptions', () => {
     expect(ids).toEqual([
       'username',
       'two-factor',
+      'second-factor-challenge',
       'bearer',
       'admin',
       'strapi-normalize',
@@ -362,6 +373,8 @@ describe('buildAuthOptions', () => {
       'last-sign-in',
       'provider-profile',
       'second-factor',
+      'session-lifetime',
+      'single-use-verification',
       'project-plugin',
     ]);
   });

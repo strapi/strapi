@@ -20,6 +20,7 @@ import {
 } from '../utils/content-api-auth';
 import { cookieOf, createRq, until } from '../utils/content-api-request';
 import { dataOf } from '../utils/content-api-strapi';
+import { settledTotpFromUri } from '../utils/totp';
 import { reloadEngine, setSettings } from '../utils/end-users-fixtures';
 import {
   clearSentEmails,
@@ -275,6 +276,87 @@ describe('end-users: the emails the engine sends', () => {
     ).not.toBeNull();
   });
 
+  describe('the proof link of a change of address, for a user with two-factor on', () => {
+    /** A verified user whose authenticator is confirmed, with the session that confirming made */
+    const enrolled = async () => {
+      const { email, cookie } = await verifiedSignedUp();
+      const enabled = await rq.post('/api/auth/two-factor/enable', {
+        body: { password: PASSWORD },
+        headers: { ...FROM_FRONT_END, Cookie: cookie },
+      });
+
+      expect(enabled.statusCode).toBe(200);
+
+      const confirmed = await rq.post('/api/auth/two-factor/verify-totp', {
+        body: { code: await settledTotpFromUri(enabled.body.totpURI as string, -1) },
+        headers: { ...FROM_FRONT_END, Cookie: cookie },
+      });
+
+      expect(confirmed.statusCode).toBe(200);
+
+      return { email, cookie: cookieOf(confirmed, 'strapi.session_token') ?? cookie };
+    };
+
+    /** Asks for the change and opens the approval from the mailbox: the proof link, as a path */
+    const proofLink = async (email: string, cookie: string, newEmail: string) => {
+      await clearSentEmails(ctx.server);
+      await rq.post('/api/auth/change-email', {
+        body: { newEmail },
+        headers: { ...FROM_FRONT_END, Cookie: cookie },
+      });
+
+      const approval = await until(async () => (await mails()).find((sent) => sent.to === email), {
+        what: 'the approval sent to the current address',
+      });
+
+      await clearSentEmails(ctx.server);
+      expect((await rq.get(linkOf(approval as { text: string }))).statusCode).toBe(302);
+
+      const proof = await until(async () => (await mails()).find((sent) => sent.to === newEmail), {
+        what: 'the proof sent to the new address',
+      });
+
+      return linkOf(proof as { text: string });
+    };
+
+    it('asks for the second factor and makes no session when it is opened with none', async () => {
+      const { email, cookie } = await enrolled();
+      const link = await proofLink(email, cookie, 'two-factor-moved@example.com');
+
+      const proven = await rq.get(link);
+
+      expect(proven.statusCode).toBe(302);
+      // The browser is sent on to where it was going, with the flag a front end can act on
+      const location = new URL(proven.headers.location, 'http://localhost');
+
+      expect(location.pathname).toBe('/verified');
+      expect(location.searchParams.get('twoFactorRedirect')).toBe('true');
+      expect(cookieOf(proven, 'strapi.two_factor')).toContain('strapi.two_factor=');
+      // Nothing that has not passed the second factor is left to sign in with
+      const made = cookieOf(proven, 'strapi.session_token');
+
+      expect(made === undefined || made.endsWith('=')).toBe(true);
+      expect(proven.headers['set-auth-token']).toBeUndefined();
+      // The address did change: the mailbox proved it
+      expect(
+        await data.db.query(USER_UID).count({ where: { email: 'two-factor-moved@example.com' } })
+      ).toBe(1);
+    });
+
+    it('leaves the session of the user who opens it themselves as it is', async () => {
+      const { email, cookie } = await enrolled();
+      const link = await proofLink(email, cookie, 'two-factor-self@example.com');
+
+      const proven = await rq.get(link, { headers: { Cookie: cookie } });
+
+      expect(proven.statusCode).toBe(302);
+      expect(
+        new URL(proven.headers.location, 'http://localhost').searchParams.has('twoFactorRedirect')
+      ).toBe(false);
+      expect((await rq.get('/api/auth/get-session', { headers: { cookie } })).body).not.toBeNull();
+    });
+  });
+
   it('tells the old address, naming the masked new one, once a verified change completes', async () => {
     const { email, cookie } = await verifiedSignedUp();
 
@@ -359,7 +441,7 @@ describe('end-users: the emails the engine sends', () => {
       ).toBe(200);
     });
 
-    it('lets a verification link be fetched twice: the token is signed, not spent', async () => {
+    it('lets a verification link be fetched twice when the second fetch changes nothing: a scanner may open it first', async () => {
       await setSettings(ctx.server, { signUp: { requireEmailVerification: true } });
       await reloadEngine(ctx.server);
 
@@ -382,6 +464,38 @@ describe('end-users: the emails the engine sends', () => {
       expect([first.statusCode, second.statusCode]).toEqual([302, 302]);
       expect([first.headers.location, second.headers.location]).toEqual(['/verified', '/verified']);
       expect(await data.db.query(USER_UID).count({ where: { email, emailVerified: true } })).toBe(
+        1
+      );
+    });
+
+    it('refuses a verification link a second time once it would change something, and the link of a change of address', async () => {
+      await setSettings(ctx.server, { signUp: { requireEmailVerification: true } });
+      await reloadEngine(ctx.server);
+
+      const email = 'replayed-verify@example.com';
+
+      await clearSentEmails(ctx.server);
+      expect(
+        (
+          await rq.post('/api/auth/sign-up/email', {
+            body: { email, password: PASSWORD, name: 'Test' },
+            headers: FROM_FRONT_END,
+          })
+        ).statusCode
+      ).toBe(200);
+
+      const link = linkOf(await until(async () => (await mails())[0], { what: 'the email' }));
+
+      expect((await rq.get(link)).statusCode).toBe(302);
+
+      // The address is unconfirmed again (an administrator edited the user): the old link is spent
+      await data.db.query(USER_UID).update({ where: { email }, data: { emailVerified: false } });
+
+      const replay = await rq.get(link);
+
+      expect(replay.statusCode).toBe(401);
+      expect(replay.body).toMatchObject({ code: 'INVALID_TOKEN' });
+      expect(await data.db.query(USER_UID).count({ where: { email, emailVerified: false } })).toBe(
         1
       );
     });

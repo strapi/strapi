@@ -2,13 +2,19 @@ import { errors, getDeviceName, sanitizeSessionEntry, sortSessionsForDisplay } f
 import type { Core } from '@strapi/types';
 
 import { PLUGIN_ID, USER_UID } from '../../constants';
-import type { AuthEngine, EngineSession } from '../../engine/types';
+import type { AuthEngine, EngineSession, IssuedSession } from '../../engine/types';
+import { maxSessionLifespanMs, pastAbsoluteLimit } from '../../config/session-lifetime';
 import type compatService from '../../services/compat';
 import type { CompatConfig } from '../config';
 import { upError } from '../errors';
-import { readLegacyCutover } from '../legacy-jwt';
+import { legacyTokenCutoff, readLegacyCutover } from '../legacy-jwt';
 import { revokeLegacySessions } from '../legacy-sessions';
 import { LEGACY_ORIGIN } from '../origin';
+import {
+  looksLikeRefreshToken,
+  makeRefreshToken,
+  readRefreshTokenParts,
+} from '../refresh-credential';
 import {
   clearRefreshCookie,
   hasRefreshCookie,
@@ -40,9 +46,6 @@ const INVALID_REFRESH_TOKEN: CompatResult = {
   body: upError('UnauthorizedError', 'Invalid refresh token'),
 };
 
-/** A token as the engine reads one from a request: the Bearer header alone, no cookies. */
-const asBearer = (token: string): Headers => new Headers({ authorization: `Bearer ${token}` });
-
 const nonEmpty = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
 
@@ -57,17 +60,35 @@ const callerOf = (engine: AuthEngine, headers: Headers | undefined) =>
   engine.getSession(new Headers(headers));
 
 /**
- * Signs `session` out and gives its user a new one on the same device: the rotation. The session
- * is claimed first, with one conditional delete that succeeds for one request only, and the new
- * session is made only after that. The token it replaces stops working at once, so a replay, or a
- * request that lost the race, is a refusal. A session of an impersonation is never rotated.
+ * Signs the session a refresh token names out and gives its user a new one on the same device: the
+ * rotation. The session is claimed first, with one conditional delete that succeeds for one request
+ * only, and the new session is made only after that. The token it replaces stops working at once, so
+ * a replay, or a request that lost the race, is a refusal. A session of an impersonation is never
+ * rotated.
+ *
+ * The new session carries on the chain of the old one: it keeps the moment the first sign-in
+ * happened, so its absolute lifetime (`session.maxSessionLifespan`) runs from there and rotating
+ * never starts it again. A chain that has reached it ends here.
  */
 const rotate = async (
+  strapi: Core.Strapi,
   engine: AuthEngine,
-  session: EngineSession,
+  named: { userId: string; sessionId: string },
   headers: Headers | undefined
-): Promise<string | null> => {
-  if (session.impersonatedBy) {
+): Promise<IssuedSession | null> => {
+  // Only a session that is still open: the list leaves out one that has expired
+  const session = (await engine.listSessions(named.userId)).find(
+    ({ id }) => String(id) === named.sessionId
+  );
+
+  if (!session || session.impersonatedBy) {
+    return null;
+  }
+
+  if (pastAbsoluteLimit(session.chainStartedAt, maxSessionLifespanMs(strapi))) {
+    // Over for good: the session is taken away so it does not linger until it expires
+    await engine.claimSession(session.userId, session.id);
+
     return null;
   }
 
@@ -77,20 +98,19 @@ const rotate = async (
     return null;
   }
 
-  const next = await engine.createSession(claimed.userId, {
+  return engine.createSession(claimed.userId, {
     ipAddress: claimed.ipAddress,
     userAgent: headers?.get('user-agent') ?? claimed.userAgent,
     ...(claimed.deviceId ? { deviceId: claimed.deviceId } : {}),
     // The rotation is the same sign-in, so it keeps a second factor the old session passed
     passedSecondFactor: claimed.passedSecondFactor,
+    chainStartedAt: claimed.chainStartedAt,
   });
-
-  return next.token;
 };
 
 /**
  * An old refresh token, from the `users-permissions` origin, exchanged for a session that keeps the
- * old one's device. Accepted on the terms of an old access token: before `legacyJwt.until`, once a
+ * old one's device. Accepted on the terms of an old access token: before the legacy token cut-off, once a
  * completed migration is recorded, and only when it was issued no later than the cutover (the
  * session's own creation time). The old session is claimed first, with one conditional delete that
  * succeeds for one request only, and the new session is made after that, so the token cannot be
@@ -102,8 +122,8 @@ const exchangeLegacy = async (
   engine: AuthEngine,
   token: string,
   headers: Headers | undefined
-): Promise<string | null> => {
-  const { until } = cfg.legacyJwt;
+): Promise<IssuedSession | null> => {
+  const until = await legacyTokenCutoff(strapi, cfg);
 
   if (!until || until.getTime() <= Date.now() || !strapi.sessionManager.hasOrigin(LEGACY_ORIGIN)) {
     return null;
@@ -132,13 +152,16 @@ const exchangeLegacy = async (
     return null;
   }
 
-  const user = (await strapi.db
-    .query(USER_UID)
-    .findOne({ where: { id: Number(validation.userId) }, select: ['documentId'] })) as {
+  const user = (await strapi.db.query(USER_UID).findOne({
+    where: { id: Number(validation.userId) },
+    select: ['documentId', 'twoFactorEnabled'],
+  })) as {
     documentId?: string;
+    twoFactorEnabled?: boolean | null;
   } | null;
 
-  if (!user?.documentId) {
+  // The new session would carry no second factor, so a user who has one signs in again with it
+  if (!user?.documentId || user.twoFactorEnabled === true) {
     return null;
   }
 
@@ -167,13 +190,14 @@ const exchangeLegacy = async (
     'access'
   );
 
-  return next.token;
+  return next;
 };
 
 /**
  * `POST /api/auth/refresh`: the refresh token from the cookie, or from the body's `refreshToken`
- * when there is no cookie. A session token is rotated, an old refresh token exchanged. The answer
- * is `{ jwt, refreshToken }`, both the new token, or `{ jwt }` and the cookie.
+ * when there is no cookie. The refresh token of a session is rotated, an old Users & Permissions
+ * refresh token exchanged. The answer is `{ jwt, refreshToken }`, or `{ jwt }` and the cookie: the
+ * refresh token is never in both, and never the same value as `jwt`.
  */
 export const refresh = async (
   strapi: Core.Strapi,
@@ -193,18 +217,29 @@ export const refresh = async (
   const engine = engineOf(strapi);
 
   try {
-    const session = await engine.getSession(asBearer(token));
-    const next = session
-      ? await rotate(engine, session, headers)
-      : await exchangeLegacy(strapi, cfg, engine, token, headers);
+    let next: IssuedSession | null;
+
+    if (looksLikeRefreshToken(token)) {
+      const named = readRefreshTokenParts(strapi, token);
+
+      next = named ? await rotate(strapi, engine, named, headers) : null;
+    } else {
+      // Not one of ours: an old Users & Permissions refresh token, or nothing. A session token is
+      // not a refresh token, so a script that holds only the Bearer token cannot refresh with it.
+      next = await exchangeLegacy(strapi, cfg, engine, token, headers);
+    }
 
     if (next === null) {
       return INVALID_REFRESH_TOKEN;
     }
 
+    const refreshToken = makeRefreshToken(strapi, String(next.userId), String(next.id));
+
+    // In cookie mode the refresh token is only in the cookie: the body holds the Bearer token, which
+    // is not a refresh token, so a script that reads the body cannot refresh
     return wantsRefreshCookie(cfg, headers)
-      ? ok({ jwt: next }, [writeRefreshCookie(cfg, next)])
-      : ok({ jwt: next, refreshToken: next });
+      ? ok({ jwt: next.token }, [writeRefreshCookie(cfg, refreshToken)])
+      : ok({ jwt: next.token, refreshToken });
   } catch (error) {
     const refused = refusedSession(error);
 
@@ -216,24 +251,37 @@ export const refresh = async (
   }
 };
 
-/** The session a plain logout ends: the one the refresh token names, the caller's own otherwise. */
-const sessionToEnd = async (
+/**
+ * The sessions a plain logout ends: the caller's own, and the one the refresh token names when it
+ * is another live session of the same user. The caller asked to sign out, so the session the
+ * request was made with does not stay open because the refresh token pointed elsewhere.
+ */
+const sessionsToEnd = async (
+  strapi: Core.Strapi,
   engine: AuthEngine,
   cfg: CompatConfig,
   caller: EngineSession,
   { body, headers }: RequestInput
-): Promise<string> => {
+): Promise<string[]> => {
+  const own = String(caller.id);
   const token = readRefreshToken(cfg, headers, body);
-  const named = token ? await engine.getSession(asBearer(token)) : null;
+  const named = token ? readRefreshTokenParts(strapi, token) : null;
 
-  return named?.userId === caller.userId ? named.id : caller.id;
+  if (named?.userId !== String(caller.userId) || named.sessionId === own) {
+    return [own];
+  }
+
+  const held = await engine.listSessions(caller.userId);
+
+  return held.some(({ id }) => String(id) === named.sessionId) ? [own, named.sessionId] : [own];
 };
 
 /**
  * `POST /api/auth/logout`: `{ scope: 'all' }` signs every session of the caller out,
- * `{ deviceId }` the sessions of one device, anything else the current session, or the one the
- * refresh token names. A failure while revoking is logged and the answer is `{ ok: true }` anyway.
- * The refresh cookie is cleared when the request carries it or would have been given one.
+ * `{ deviceId }` the sessions of one device, anything else the current session and the one the
+ * refresh token names, when that is another session of the caller's. The refresh cookie is cleared when the request carries it or would have been
+ * given one, whatever happens next. A failure while revoking is logged and answered with a 500, not
+ * with success: the client would otherwise believe a session that is still open is closed.
  */
 export const logout = async (
   strapi: Core.Strapi,
@@ -254,6 +302,8 @@ export const logout = async (
   const { scope, deviceId } = plain(input.body);
   const device = nonEmpty(deviceId);
 
+  let revoked = true;
+
   try {
     if (scope === 'all') {
       // The engine signs out the old Users & Permissions sessions with the rest
@@ -262,16 +312,28 @@ export const logout = async (
       await engine.revokeDevice(caller.userId, device);
       await revokeLegacySessions(strapi, caller.userId, device);
     } else {
-      await engine.revokeSession(caller.userId, await sessionToEnd(engine, cfg, caller, input));
+      for (const sessionId of await sessionsToEnd(strapi, engine, cfg, caller, input)) {
+        await engine.revokeSession(caller.userId, sessionId);
+      }
     }
   } catch (error) {
+    // The cookie is cleared below all the same, but the answer must not say the session is over
     strapi.log.error('Logout failed', error);
+    revoked = false;
   }
 
   const clear =
     wantsRefreshCookie(cfg, input.headers) || hasRefreshCookie(cfg, input.headers)
       ? [clearRefreshCookie(cfg)]
       : [];
+
+  if (!revoked) {
+    return {
+      status: 500,
+      body: upError('InternalServerError', 'Could not sign out. Try again.'),
+      ...(clear.length > 0 ? { cookies: clear } : {}),
+    };
+  }
 
   return ok({ ok: true }, clear);
 };

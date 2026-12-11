@@ -6,7 +6,7 @@
 export const UP_CONFIG_MAP: Record<string, { target: string | null; note: string }> = {
   jwtSecret: {
     target: 'compat.legacyJwt.secret',
-    note: 'Only needed while tokens signed with it are still in use; they are accepted until compat.legacyJwt.until.',
+    note: 'Only needed while tokens signed with it are still in use; they are accepted for 30 days after the migration, unless compat.legacyJwt.until sets another date.',
   },
   jwt: {
     target: 'session.expiresIn',
@@ -18,23 +18,23 @@ export const UP_CONFIG_MAP: Record<string, { target: string | null; note: string
   },
   'sessions.accessTokenLifespan': {
     target: null,
-    note: 'There is no separate access token: the session token lasts as long as the session (session.expiresIn).',
+    note: 'There is no separate access token: the session token, which is the Bearer token, lasts as long as the session. The refresh token is a different value that works only to refresh.',
   },
   'sessions.maxRefreshTokenLifespan': {
-    target: 'session.expiresIn',
-    note: 'The session lifetime bounds how long a refresh can go on.',
+    target: 'session.maxSessionLifespan',
+    note: 'The longest a session lasts from its first sign-in. Refreshing never resets it, as in Users & Permissions (30 days by default).',
   },
   'sessions.idleRefreshTokenLifespan': {
-    target: 'session.updateAge',
-    note: 'A session is renewed when it is used after this long.',
+    target: 'session.expiresIn',
+    note: 'The idle timeout: a session that goes unused this long ends, and every use renews it (14 days by default). How often a renewal is written, session.updateAge, is not related and keeps its default.',
   },
   'sessions.maxSessionLifespan': {
-    target: 'session.expiresIn',
-    note: 'The longest a session lasts, however often it is used.',
+    target: 'session.maxSessionLifespan',
+    note: 'The longest a session lasts from its first sign-in, however often it is used.',
   },
   'sessions.idleSessionLifespan': {
-    target: 'session.updateAge',
-    note: 'A session is renewed when it is used after this long.',
+    target: 'session.expiresIn',
+    note: 'The idle timeout: a session that goes unused this long ends, and every use renews it. How often a renewal is written, session.updateAge, is not related and keeps its default.',
   },
   'sessions.httpOnly': {
     target: 'compat.refresh.httpOnly',

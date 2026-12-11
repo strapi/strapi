@@ -3,9 +3,8 @@ import type { Core } from '@strapi/types';
 import type { CompatConfig } from '../config';
 import { isProviderEnabled } from '../connect';
 import { upError } from '../errors';
-import { loginBody, signedInUser } from '../login-response';
-import { wantsRefreshCookie, writeRefreshCookie } from '../refresh-cookie';
-import { ok } from './result';
+import { loginResult, signedInUser } from '../login-response';
+import { wantsRefreshCookie } from '../refresh-cookie';
 import { engineOf } from './shared';
 import type { CompatResult } from '../types';
 
@@ -74,10 +73,7 @@ export const callback = async (
   const cookie = cfg.refresh.enabled && wantsRefreshCookie(cfg, headers);
 
   return {
-    ...ok(
-      loginBody(cfg, { token, user, cookie }),
-      cookie ? [writeRefreshCookie(cfg, token)] : undefined
-    ),
+    ...(await loginResult(strapi, cfg, { token, user, cookie })),
     headers: { 'cache-control': 'no-store' },
   };
 };

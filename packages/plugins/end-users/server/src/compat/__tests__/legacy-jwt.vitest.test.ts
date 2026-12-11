@@ -7,7 +7,9 @@ import { USER_UID } from '../../constants';
 import type { CompatConfig } from '../config';
 import {
   CUTOVER_TTL_MS,
+  LEGACY_JWT_GRACE_DAYS,
   clearLegacyCutoverCache,
+  legacyTokenCutoff,
   readLegacyCutover,
   resolveLegacyUserId,
   verifyLegacyBearer,
@@ -50,14 +52,25 @@ const sign = (
 
 const strapiWith = ({
   origin = true,
-  access = null as null | { userId: string; sessionId: string; type: string; iat?: number },
+  access = null as null | {
+    userId: string;
+    sessionId: string;
+    type: string;
+    iat?: number;
+    exp?: number | null;
+  },
   active = true,
   user = { documentId: 'user-doc' } as unknown,
   record = completed() as unknown,
 } = {}) => {
   const isSessionActive = vi.fn(async () => active);
+  // A token the origin accepts has an `exp` unless the case says otherwise (`exp: null`)
+  const payload = access && {
+    ...access,
+    exp: access.exp === undefined ? sec(NOW) + 3600 : access.exp,
+  };
   const validateAccessToken = vi.fn(() =>
-    access ? { isValid: true, payload: access } : { isValid: false, payload: null }
+    payload ? { isValid: true, payload } : { isValid: false, payload: null }
   );
   const sessionManager = Object.assign(
     vi.fn(() => ({ validateAccessToken, isSessionActive })),
@@ -138,6 +151,66 @@ describe('verifyLegacyBearer', () => {
       await verifyLegacyBearer(strapi, token, config(), new Date(UNTIL.getTime() + 1))
     ).toBeNull();
     expect(await verifyLegacyBearer(strapi, token, config({ until: null }), NOW)).toBeNull();
+  });
+
+  describe('with no date set, the window is counted from the recorded cutover', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    // Issued long before the cutover, and good for a year
+    const token = () => sign({ id: 7 }, { expiresAt: new Date('2027-06-01T00:00:00.000Z') });
+    const unset = () => config({ until: undefined });
+
+    it('lasts 30 days from the cutover, not from when the config was written', async () => {
+      const { strapi } = strapiWith();
+      const edge = CUTOVER.getTime() + LEGACY_JWT_GRACE_DAYS * DAY;
+
+      expect(LEGACY_JWT_GRACE_DAYS).toBe(30);
+      expect((await legacyTokenCutoff(strapi, unset()))?.getTime()).toBe(edge);
+
+      // The config was rewritten more than 30 days before the deploy: the cutover is what counts
+      expect(
+        await verifyLegacyBearer(strapi, token(), unset(), new Date(edge - 1000))
+      ).not.toBeNull();
+      expect(await verifyLegacyBearer(strapi, token(), unset(), new Date(edge + 1000))).toBeNull();
+    });
+
+    it('accepts a token on the 31st day after the config was written when the cutover was later', async () => {
+      const { strapi } = strapiWith({ record: completed(new Date('2026-07-15T00:00:00.000Z')) });
+      const thirtyOneDaysAfterTheRewrite = new Date(NOW.getTime() + 31 * DAY);
+
+      expect(
+        await verifyLegacyBearer(strapi, token(), unset(), thirtyOneDaysAfterTheRewrite)
+      ).not.toBeNull();
+    });
+
+    it('still asks every token for its own expiry', async () => {
+      const { strapi } = strapiWith();
+      const short = sign({ id: 7 }, { expiresAt: new Date('2026-07-10T00:00:00.000Z') });
+
+      expect(
+        await verifyLegacyBearer(strapi, short, unset(), new Date('2026-07-09T00:00:00.000Z'))
+      ).not.toBeNull();
+      expect(
+        await verifyLegacyBearer(strapi, short, unset(), new Date('2026-07-20T00:00:00.000Z'))
+      ).toBeNull();
+    });
+
+    it('lets a date the project set win, and null accept none', async () => {
+      const { strapi } = strapiWith();
+      const early = new Date('2026-07-05T00:00:00.000Z');
+      const when = new Date('2026-07-20T00:00:00.000Z');
+
+      expect(await legacyTokenCutoff(strapi, config({ until: early }))).toEqual(early);
+      expect(await verifyLegacyBearer(strapi, token(), config({ until: early }), when)).toBeNull();
+      expect(await legacyTokenCutoff(strapi, config({ until: null }))).toBeNull();
+      expect(await verifyLegacyBearer(strapi, token(), config({ until: null }), when)).toBeNull();
+    });
+
+    it('accepts nothing before a migration has recorded its cutover', async () => {
+      const { strapi } = strapiWith({ record: null });
+
+      expect(await legacyTokenCutoff(strapi, unset())).toBeNull();
+      expect(await verifyLegacyBearer(strapi, token(), unset(), NOW)).toBeNull();
+    });
   });
 
   it('refuses a token with another algorithm than the configured one, and any token without a secret', async () => {
@@ -259,6 +332,35 @@ describe('verifyLegacyBearer', () => {
 
       expect(await verifyLegacyBearer(access.strapi, 'any', config(), NOW)).toBeNull();
     });
+  });
+
+  it('refuses a token that has no exp of its own, of either kind', async () => {
+    const idToken = jwt.sign({ id: 7, iat: sec(NOW) }, SECRET, { algorithm: 'HS256' });
+    const { strapi } = strapiWith();
+
+    expect(await verifyLegacyBearer(strapi, idToken, config(), NOW)).toBeNull();
+
+    const noExp = strapiWith({
+      access: { userId: '7', sessionId: 's', type: 'access', iat: sec(NOW), exp: null },
+    });
+
+    expect(await verifyLegacyBearer(noExp.strapi, 'any', config(), NOW)).toBeNull();
+    expect(noExp.isSessionActive).not.toHaveBeenCalled();
+  });
+
+  it('refuses a refresh-mode access token whose exp has passed, before the cut-off', async () => {
+    const expired = strapiWith({
+      access: {
+        userId: '7',
+        sessionId: 's',
+        type: 'access',
+        iat: sec(NOW) - 7200,
+        exp: sec(NOW) - 60,
+      },
+    });
+
+    expect(await verifyLegacyBearer(expired.strapi, 'any', config(), NOW)).toBeNull();
+    expect(expired.isSessionActive).not.toHaveBeenCalled();
   });
 
   it('refuses an unsigned token, whatever it claims', async () => {

@@ -5,10 +5,11 @@ import { callback } from '../endpoints/callback';
 import { readCompatConfig } from '../config';
 
 vi.mock('../login-response', () => ({
-  loginBody: (_cfg: unknown, { token, user }: { token: string; user: unknown }) => ({
-    jwt: token,
-    user,
-  }),
+  loginResult: async (
+    _strapi: unknown,
+    _cfg: unknown,
+    { token, user }: { token: string; user: unknown }
+  ) => ({ status: 200, body: { jwt: token, user } }),
   signedInUser: async () => ({ id: 1, email: 'ann@example.com' }),
 }));
 

@@ -81,6 +81,11 @@ export interface RequestMeta {
   deviceId?: string;
   /** The session passed a second factor, which the new session keeps (a rotation). */
   passedSecondFactor?: boolean;
+  /**
+   * When the sign-in this session continues began, which a rotation hands on so that the session's
+   * absolute lifetime is counted from the first sign-in. A session made with none begins a chain now.
+   */
+  chainStartedAt?: Date;
 }
 
 export interface EngineSession {
@@ -105,6 +110,11 @@ export interface EngineSession {
    * token is not.
    */
   passedSecondFactor: boolean;
+  /**
+   * When the sign-in this session began with happened: its own creation, or the creation of the
+   * first session of the chain it was rotated from. `maxSessionLifespan` is counted from here.
+   */
+  chainStartedAt: Date;
   createdAt: Date;
   updatedAt: Date;
 }

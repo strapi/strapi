@@ -19,7 +19,16 @@ export const DEFAULT_REFRESH_COOKIE_NAME = 'strapi_up_refresh';
  */
 export interface CompatConfig {
   usersPermissions: boolean;
-  legacyJwt: { secret: string | null; until: Date | null; algorithm: LegacyJwtAlgorithm };
+  /**
+   * `until` is when the old tokens stop being accepted: a date the project set, `null` when it set
+   * `null` (none are accepted), and `undefined` when it set nothing, which means 30 days after the
+   * migration's recorded cutover (see `legacyTokenCutoff`).
+   */
+  legacyJwt: {
+    secret: string | null;
+    until: Date | null | undefined;
+    algorithm: LegacyJwtAlgorithm;
+  };
   refresh: {
     enabled: boolean;
     httpOnly: boolean;
@@ -72,6 +81,7 @@ export const readCompatConfig = (strapi: Core.Strapi): CompatConfig => {
   const read = (key: string) => strapi.config.get<unknown>(`${CONFIG}.${key}`);
 
   const algorithm = read('legacyJwt.algorithm');
+  const until = read('legacyJwt.until');
   const sameSite = read('refresh.cookie.sameSite');
   const secure = read('refresh.cookie.secure');
   const maxAge = read('refresh.cookie.maxAge');
@@ -81,7 +91,7 @@ export const readCompatConfig = (strapi: Core.Strapi): CompatConfig => {
     usersPermissions: read('usersPermissions') === true,
     legacyJwt: {
       secret: nonEmptyString(read('legacyJwt.secret')),
-      until: parseUntil(read('legacyJwt.until')),
+      until: until === undefined ? undefined : parseUntil(until),
       algorithm: isOneOf(LEGACY_JWT_ALGORITHMS, algorithm) ? algorithm : 'HS256',
     },
     refresh: {

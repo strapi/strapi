@@ -457,8 +457,9 @@ const settingsService = ({ strapi }: { strapi: Core.Strapi }) => {
           domain: typeof domain === 'string' && domain !== '' ? domain : null,
         },
         session: {
-          expiresIn: duration(config('session.expiresIn'), '7d'),
+          expiresIn: duration(config('session.expiresIn'), '14d'),
           updateAge: duration(config('session.updateAge'), '1d'),
+          maxSessionLifespan: duration(config('session.maxSessionLifespan'), '30d'),
           cookieCache:
             cookieCache === undefined || cookieCache === false || cookieCache === null
               ? false
@@ -472,6 +473,8 @@ const settingsService = ({ strapi }: { strapi: Core.Strapi }) => {
         },
         compat: {
           usersPermissions: compat.usersPermissions,
+          // A date the project set. With none set, the window is counted from the cutover, which
+          // the controller reads from the store and fills in.
           legacyJwtUntil: compat.legacyJwt.until ? compat.legacyJwt.until.toISOString() : null,
           refresh: {
             enabled: compat.refresh.enabled,

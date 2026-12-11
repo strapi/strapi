@@ -525,6 +525,7 @@ describe('settings service', () => {
           'cookies.domain': '.example.com',
           'session.expiresIn': '7d',
           'session.updateAge': 86400,
+          'session.maxSessionLifespan': '45d',
           'session.cookieCache': '5m',
           'rateLimit.enabled': true,
           'compat.usersPermissions': true,
@@ -537,7 +538,12 @@ describe('settings service', () => {
         secret: { set: true, tooShort: false },
         trustedOrigins: ['https://app.example.com'],
         cookies: { crossSite: true, domain: '.example.com' },
-        session: { expiresIn: '7d', updateAge: '86400', cookieCache: '5m' },
+        session: {
+          expiresIn: '7d',
+          updateAge: '86400',
+          maxSessionLifespan: '45d',
+          cookieCache: '5m',
+        },
         rateLimit: { enabled: true, window: 10, max: 100, storage: 'memory' },
         compat: {
           usersPermissions: true,

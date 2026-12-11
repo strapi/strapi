@@ -220,7 +220,10 @@ const validateCompat = (compat: Plain, environment: string) => {
     invalid('compat.legacyJwt.until', 'a date such as "2027-06-30", or null', until);
   }
 
-  if (until !== undefined && until !== null && !legacyJwt.secret) {
+  // The migration reads the secret from JWT_SECRET. Outside development a cut-off date set without
+  // that secret is a mistake that would only show as old tokens failing; in development a project
+  // often has none, and the old tokens are then simply not accepted.
+  if (until !== undefined && until !== null && !legacyJwt.secret && environment !== 'development') {
     throw new Error(
       'Invalid end-users configuration: `compat.legacyJwt.until` is set, so `compat.legacyJwt.secret` ' +
         'must be a non-empty string (the secret the old tokens were signed with, the JWT_SECRET ' +
@@ -228,15 +231,17 @@ const validateCompat = (compat: Plain, environment: string) => {
     );
   }
 
-  // With the compatibility mode on and a cut-off set, anyone who knows this secret can sign an old
-  // token for any user id until that date. It is refused for the same placeholders as `secret`, and
-  // for a length below what Strapi generates (`MIN_LEGACY_SECRET_LENGTH`)
+  // With the compatibility mode on and the window not closed (`until` is a date, or not set, which
+  // is 30 days after the cutover), anyone who knows this secret can sign an old token for any user
+  // id. It is refused for the same placeholders as `secret`, and for a length below what Strapi
+  // generates (`MIN_LEGACY_SECRET_LENGTH`). With `until` not set and no secret there is nothing to
+  // sign with, so nothing is checked.
   const secret = legacyJwt.secret as string;
   const acceptsLegacyTokens =
     environment !== 'development' &&
     compat.usersPermissions === true &&
-    until !== undefined &&
-    until !== null;
+    until !== null &&
+    (until !== undefined || (typeof secret === 'string' && secret !== ''));
 
   if (acceptsLegacyTokens && isPublicSecret(secret)) {
     throw new Error(
@@ -507,6 +512,7 @@ export const validateConfig = (
 
   optionalDuration(session, 'expiresIn', 'session.expiresIn');
   optionalDuration(session, 'updateAge', 'session.updateAge');
+  optionalDuration(session, 'maxSessionLifespan', 'session.maxSessionLifespan');
   optionalDuration(session, 'cookieCache', 'session.cookieCache', true);
 
   const rateLimit = group(values, 'rateLimit');

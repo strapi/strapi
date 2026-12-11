@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { Core } from '@strapi/types';
 
 import { readCompatConfig } from '../compat/config';
+import { hashConfirmationToken, isLegacyConfirmationToken } from '../compat/legacy-confirmation';
 import {
   ACCOUNT_UID,
   PLUGIN_ID,
@@ -192,6 +193,40 @@ const usersStep = async (strapi: Core.Strapi, _record: MigrationRecord, owner: s
       .update({
         [nameColumn]: db.connection.raw(`COALESCE(${sources.map(() => '??').join(', ')})`, sources),
       });
+  }
+
+  // A confirmation link users-permissions mailed carries a token it kept in the clear. It is kept
+  // hashed from here on, and only a token that is still the 40 hex characters it made is hashed, so
+  // a step that runs again leaves the hashed ones alone.
+  if (await hasColumn(strapi, USERS_TABLE, 'confirmation_token')) {
+    let last = 0;
+
+    for (;;) {
+      await keepHold(strapi, owner);
+
+      const page: Row[] = await conn()
+        .whereNotNull('confirmation_token')
+        .where('id', '>', last)
+        .orderBy('id')
+        .select('id', 'confirmation_token')
+        .limit(PAGE);
+
+      if (page.length === 0) {
+        break;
+      }
+
+      for (const row of page) {
+        const token = row.confirmation_token;
+
+        if (typeof token === 'string' && isLegacyConfirmationToken(token)) {
+          await conn()
+            .where({ id: row.id as number })
+            .update({ confirmation_token: hashConfirmationToken(token) });
+        }
+      }
+
+      last = Number(page[page.length - 1].id);
+    }
   }
 
   // Every other column the engine added, with the default its model gives a new user

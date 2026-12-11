@@ -8,7 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+import { queryDb, runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
 import { createClient, type Client, type Response, type TestApp } from '../../../helpers';
 import { bearer, PROFILE_UID, TEST_ORIGIN } from '../utils/constants';
@@ -26,6 +26,7 @@ import { ENGINE_UIDS } from '../utils/permissions';
 import { clearSentEmails, emailsAfter, setupEndUsersApp } from '../utils/setup-end-users-app';
 
 const LEGACY_ROUTE = '/api/end-users-test/legacy';
+const SESSION_UID = 'plugin::end-users.session';
 const COOKIE = 'strapi_up_refresh';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHROME =
@@ -98,9 +99,11 @@ describe('end-users compat: refresh, logout and sessions', () => {
     expect(plain.status).toBe(200);
     expect(plain.body).toMatchObject({
       jwt: expect.any(String),
-      refreshToken: plain.body.jwt,
+      refreshToken: expect.stringMatching(/^r1\./),
       user: { email: user.email },
     });
+    // The refresh token is its own value, never the Bearer token that comes with it
+    expect(plain.body.refreshToken).not.toBe(plain.body.jwt);
     expect(cookiesOf(plain).join(';')).not.toContain(COOKIE);
 
     const asked = await signIn(
@@ -163,6 +166,39 @@ describe('end-users compat: refresh, logout and sessions', () => {
     ).toHaveLength(1);
   });
 
+  it('in httpOnly mode the refresh token is only in the cookie, and the body holds nothing that refreshes', async () => {
+    const user = await seedUpUser({ email: 'ora@example.com' });
+    const asked = await signIn(
+      user.email,
+      user.password,
+      {},
+      { 'x-strapi-refresh-cookie': 'httpOnly' }
+    );
+    const cookie = cookieHeaderOf(asked);
+    const stored = decodeURIComponent(cookie.split('=').slice(1).join('=').split(';')[0]);
+
+    expect(Object.keys(asked.body).sort()).toEqual(['jwt', 'user']);
+    expect(JSON.stringify(asked.body)).not.toContain(stored);
+
+    // A script on the page holds the body: its token is no refresh token...
+    const withBody = await refresh({ refreshToken: asked.body.jwt });
+
+    expect(withBody.status).toBe(401);
+
+    // ...and the cookie's value is no Bearer token
+    expect((await rq.get('/api/users/me', { headers: bearer(stored) })).status).toBe(401);
+
+    const rotated = await refresh(
+      {},
+      { cookie, origin: TEST_ORIGIN, 'x-strapi-refresh-cookie': 'httpOnly' }
+    );
+
+    expect(rotated.status).toBe(200);
+    expect(Object.keys(rotated.body)).toEqual(['jwt']);
+    expect(JSON.stringify(rotated.body)).not.toContain(stored);
+    expect(cookiesOf(rotated).join(';')).toMatch(new RegExp(`${COOKIE}=r1\\.`));
+  });
+
   it('refresh works from the cookie', async () => {
     const user = await seedUpUser({ email: 'cy@example.com' });
     const asked = await signIn(
@@ -182,6 +218,101 @@ describe('end-users compat: refresh, logout and sessions', () => {
     expect(res.body.jwt).toEqual(expect.any(String));
     expect(res.body).not.toHaveProperty('refreshToken');
     expect(cookiesOf(res).join(';')).toContain(`${COOKIE}=`);
+  });
+
+  describe('the absolute lifetime of a session', () => {
+    /** Makes the chain of every session of the user start `days` days ago */
+    const backdate = (days: number) =>
+      queryDb(ctx.server, SESSION_UID, 'updateMany', {
+        where: {},
+        data: { chainStartedAt: new Date(Date.now() - days * DAY_MS).toISOString() },
+      });
+
+    it('refuses a refresh once the first sign-in is 30 days old, even for a session that is in use', async () => {
+      const user = await seedUpUser({ email: 'abe@example.com' });
+      const { body } = await signIn(user.email, user.password);
+
+      await backdate(31);
+
+      const late = await refresh({ refreshToken: body.refreshToken });
+
+      expect(late.status).toBe(401);
+      expect(late.body.error.message).toBe('Invalid refresh token');
+      // The session is over, not left to run out
+      expect((await rq.get('/api/users/me', { headers: bearer(body.jwt) })).status).toBe(401);
+    });
+
+    it('carries the first sign-in through a rotation, so the rotated session still ends with the chain', async () => {
+      const user = await seedUpUser({ email: 'bo@example.com' });
+      const { body } = await signIn(user.email, user.password);
+
+      await backdate(29);
+
+      const rotated = await refresh({ refreshToken: body.refreshToken });
+
+      expect(rotated.status).toBe(200);
+
+      const [session] = await queryDb<Array<{ chainStartedAt: string; expiresAt: string }>>(
+        ctx.server,
+        SESSION_UID,
+        'findMany',
+        { where: {} }
+      );
+      const started = new Date(session.chainStartedAt).getTime();
+
+      expect(Math.round((Date.now() - started) / DAY_MS)).toBe(29);
+      // Not the 14 days a new session would get: the chain's end, a day away
+      expect(new Date(session.expiresAt).getTime()).toBeLessThanOrEqual(started + 30 * DAY_MS);
+
+      // The next refresh, after the chain is over, is refused
+      await backdate(31);
+
+      expect((await refresh({ refreshToken: rotated.body.refreshToken })).status).toBe(401);
+    });
+
+    it('ends a session that is used, with the Bearer token alone, after the chain is over', async () => {
+      const user = await seedUpUser({ email: 'cat@example.com' });
+      const { body } = await signIn(user.email, user.password);
+
+      expect((await rq.get('/api/users/me', { headers: bearer(body.jwt) })).status).toBe(200);
+
+      await backdate(31);
+
+      expect((await rq.get('/api/users/me', { headers: bearer(body.jwt) })).status).toBe(401);
+    });
+  });
+
+  it('answers 500 and still clears the cookie when the session could not be ended, then works again', async () => {
+    const user = await seedUpUser({ email: 'dov@example.com' });
+    const asked = await signIn(
+      user.email,
+      user.password,
+      {},
+      { 'x-strapi-refresh-cookie': 'httpOnly' }
+    );
+
+    await runInServer(ctx.server, 'legacy-tokens', 'failRevocations', { fail: true });
+
+    try {
+      const out = await rq.post('/api/auth/logout', {
+        body: {},
+        headers: { ...bearer(asked.body.jwt), 'x-strapi-refresh-cookie': 'httpOnly' },
+      });
+
+      expect(out.status).toBe(500);
+      expect(out.body.error.status).toBe(500);
+      expect(JSON.stringify(out.body)).not.toContain('revocation failed in the test');
+      expect(cookiesOf(out).join(';')).toMatch(new RegExp(`${COOKIE}=;`));
+      // The session was not ended: the client was told so
+      expect((await rq.get('/api/users/me', { headers: bearer(asked.body.jwt) })).status).toBe(200);
+    } finally {
+      await runInServer(ctx.server, 'legacy-tokens', 'failRevocations', { fail: false });
+    }
+
+    const out = await rq.post('/api/auth/logout', { body: {}, headers: bearer(asked.body.jwt) });
+
+    expect(out.status).toBe(200);
+    expect((await rq.get('/api/users/me', { headers: bearer(asked.body.jwt) })).status).toBe(401);
   });
 
   it('logout with scope all signs every session out', async () => {
@@ -215,6 +346,25 @@ describe('end-users compat: refresh, logout and sessions', () => {
     expect(out.status).toBe(200);
     expect((await rq.get('/api/users/me', { headers: bearer(laptop.body.jwt) })).status).toBe(401);
     expect((await rq.get('/api/users/me', { headers: bearer(phone.body.jwt) })).status).toBe(200);
+  });
+
+  it('a logout that names another session of the caller ends that one and the caller own', async () => {
+    const user = await seedUpUser({ email: 'ida@example.com' });
+    const phone = await signIn(user.email, user.password, { deviceId: 'phone' });
+    const laptop = await signIn(user.email, user.password, { deviceId: 'laptop' });
+    const tablet = await signIn(user.email, user.password, { deviceId: 'tablet' });
+
+    const out = await rq.post('/api/auth/logout', {
+      body: { refreshToken: laptop.body.refreshToken },
+      headers: bearer(phone.body.jwt),
+    });
+
+    expect(out.status).toBe(200);
+    // The session the request was made with does not stay open, and neither does the named one
+    expect((await rq.get('/api/users/me', { headers: bearer(phone.body.jwt) })).status).toBe(401);
+    expect((await rq.get('/api/users/me', { headers: bearer(laptop.body.jwt) })).status).toBe(401);
+    // A third one is left alone
+    expect((await rq.get('/api/users/me', { headers: bearer(tablet.body.jwt) })).status).toBe(200);
   });
 
   it("lists, revokes by DELETE, and answers Session not found for another user's session", async () => {

@@ -702,7 +702,9 @@ describe('Content API Controller - find / findPage', () => {
       permissions.checker.isActive.mockReturnValue(true);
       assertEntry = permissions.assertEntry.mockResolvedValue(undefined);
       can = jest.fn().mockReturnValue(true);
-      mockContext.state = { auth: { ability: { can } } } as any;
+      mockContext.state = {
+        auth: { credentials: { documentId: 'user-1' }, ability: { can } },
+      } as any;
 
       (globalThis.strapi as any).getModel = jest.fn((uid: string) =>
         uid === NOTE ? noteModel : { uid: 'plugin::upload.file' }
@@ -833,6 +835,56 @@ describe('Content API Controller - find / findPage', () => {
       expect(mockUploadService.updateFileInfo).not.toHaveBeenCalled();
       expect(mockUploadService.replace).not.toHaveBeenCalled();
     });
+    it('refuses the lists and findOne, and reads nothing', async () => {
+      const controller = buildController();
+
+      await expect(controller.find(mockContext)).rejects.toMatchObject({ name: 'ForbiddenError' });
+      await expect(controller.findPage(mockContext)).rejects.toMatchObject({
+        name: 'ForbiddenError',
+      });
+
+      mockContext.params = { id: '7' };
+
+      await expect(controller.findOne(mockContext)).rejects.toMatchObject({
+        name: 'ForbiddenError',
+      });
+
+      expect(mockUploadService.findMany).not.toHaveBeenCalled();
+      expect(mockUploadService.findAndCountPage).not.toHaveBeenCalled();
+      expect(mockUploadService.findOne).not.toHaveBeenCalled();
+    });
+
+    describe('a request with no credentials (the Public role)', () => {
+      beforeEach(() => {
+        mockContext.state = { auth: { credentials: null, ability: { can } } } as any;
+      });
+
+      it('is left to what the Public role is granted: the lists and findOne are not refused', async () => {
+        const controller = buildController();
+
+        mockUploadService.findMany.mockResolvedValue([]);
+        mockUploadService.findAndCountPage.mockResolvedValue({ results: [], pagination: {} });
+        mockUploadService.findOne.mockResolvedValue({ id: 7 });
+
+        await expect(controller.find(mockContext)).resolves.not.toThrow();
+        await expect(controller.findPage(mockContext)).resolves.not.toThrow();
+
+        mockContext.params = { id: '7' };
+
+        await expect(controller.findOne(mockContext)).resolves.not.toThrow();
+      });
+
+      it('does not refuse deleting a file by id either', async () => {
+        mockContext.params = { id: '7' };
+        mockUploadService.findOne.mockResolvedValue({ id: 7 });
+        mockUploadService.remove.mockResolvedValue({ id: 7 });
+
+        await buildController().destroy(mockContext);
+
+        expect(mockUploadService.remove).toHaveBeenCalled();
+      });
+    });
+
     it('refuses deleting a file by id, by numeric id or documentId, and removes nothing', async () => {
       mockContext.params = { id: '7' };
 

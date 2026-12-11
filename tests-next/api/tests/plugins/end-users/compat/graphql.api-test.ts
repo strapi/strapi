@@ -6,8 +6,9 @@
  * in an app of its own, in `graphql-login-options.api-test.ts`.
  */
 import { randomBytes } from 'node:crypto';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { queryDb, stopAllServers } from '@strapi/tests-shared';
+import { queryDb, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
 import { createClient, type Client, type TestApp } from '../../../helpers';
 import {
@@ -17,7 +18,7 @@ import {
   TEST_PASSWORD as PASSWORD,
   USER_UID,
 } from '../utils/constants';
-import { compatConfig } from '../utils/compat';
+import { compatConfig, hashedConfirmationToken, recordCompletedMigration } from '../utils/compat';
 import {
   createSession,
   emptyTables,
@@ -59,7 +60,11 @@ describe('end-users compat: GraphQL', () => {
       name: 'end-users-compat-graphql',
       pluginConfig: { ...compatConfig(), trustedOrigins: [TEST_ORIGIN] },
       profileAttributes: { company: { type: 'string' } },
-      scaffold: scaffoldGraphql,
+      scaffold(app) {
+        scaffoldGraphql(app);
+        // The migration record an old confirmation link is judged by
+        scaffoldServerScript(app, path.join(__dirname, 'server/legacy-tokens.js'));
+      },
     });
     rq = createClient(ctx.server);
     await setSettings(ctx.server, {
@@ -210,9 +215,10 @@ describe('end-users compat: GraphQL', () => {
     const token = randomBytes(20).toString('hex');
     const seeded = await seedUpUser({ email: 'gql-old@example.com', confirmed: false });
 
+    await recordCompletedMigration(ctx.server, new Date(Date.now() - 24 * 60 * 60 * 1000));
     await queryDb(ctx.server, USER_UID, 'update', {
       where: { documentId: seeded.documentId },
-      data: { confirmationToken: token },
+      data: { confirmationToken: hashedConfirmationToken(token) },
     });
 
     const confirm = `mutation ($token: String!) {

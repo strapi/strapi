@@ -27,6 +27,7 @@ const SESSION = {
   token: 'secret-token',
   deviceId: null,
   passedSecondFactor: false,
+  chainStartedAt: new Date(),
   expiresAt: new Date(Date.now() + 60_000),
   createdAt: new Date(),
   updatedAt: new Date(),
@@ -704,12 +705,12 @@ describe('the end-users strategy', () => {
 
         expect(codeOf(outcome)).toEqual({ code: 'TWO_FACTOR_REQUIRED' });
 
-        // ...and is let in for a role that does not
+        // ...and is let in for a role that does not, when the user has no second factor of their own
         const open = setup({
           lookup: { session: null, credentials: true, source: 'bearer', setCookies: [] },
           compat: true,
           held: HELD,
-          user: storedUser({ twoFactorEnabled: true }),
+          user: storedUser({ twoFactorEnabled: false }),
         });
 
         expect(
@@ -1270,6 +1271,20 @@ describe('the end-users strategy', () => {
 
       expect(await strategy.authenticate(bearer())).toMatchObject({ authenticated: false });
       expect(recordLegacyHit).not.toHaveBeenCalled();
+    });
+
+    it('refuses an old token for a user who turned two-factor on, whatever their roles', async () => {
+      vi.mocked(verifyLegacyBearer).mockResolvedValue({ kind: 'legacy', userId: '7', issuedAt: 1 });
+      vi.mocked(resolveLegacyUserId).mockResolvedValue('user-1');
+      const { strategy } = setup({
+        lookup: unknownBearer(),
+        compat: true,
+        user: storedUser({ twoFactorEnabled: true }),
+      });
+
+      expect(codeOf(await outcomeOf(strategy.authenticate(bearer())))).toEqual({
+        code: 'TWO_FACTOR_REQUIRED',
+      });
     });
 
     it('refuses a banned user holding a valid legacy token with USER_BANNED', async () => {

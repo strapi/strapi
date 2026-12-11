@@ -32,7 +32,7 @@ export const SETTINGS: SettingsResponse = {
       secret: { set: true, tooShort: true },
       trustedOrigins: ['https://app.example.com'],
       cookies: { crossSite: false, domain: null },
-      session: { expiresIn: '7d', updateAge: '1d', cookieCache: false },
+      session: { expiresIn: '14d', maxSessionLifespan: '30d', updateAge: '1d', cookieCache: false },
       rateLimit: { enabled: true, window: 10, max: 100, storage: 'database' },
       compat: { usersPermissions: false, legacyJwtUntil: null },
       migration: {

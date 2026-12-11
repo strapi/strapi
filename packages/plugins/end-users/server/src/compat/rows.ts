@@ -47,7 +47,9 @@ export const COMPAT_ROWS: ReadonlyArray<CompatRow> = [
     note:
       'Old Users & Permissions tokens work only after the migration records that it completed, and only if the token ' +
       'was issued no later than the cutover. Before that, and for anything issued after, they get a 401 and the user ' +
-      'signs in again. Tokens signed with another secret, expired, or unsigned are refused in every case. The ' +
+      'signs in again. They are accepted for 30 days after the recorded cutover, or until the date the project sets in ' +
+      "compat.legacyJwt.until, and in every case only until the token's own expiry. Tokens signed with another " +
+      'secret, expired, or unsigned are refused. The ' +
       'Advanced page counts the old tokens that are still being used, so the project can pick a day to switch the ' +
       'bridge off.',
   },
@@ -85,7 +87,8 @@ export const COMPAT_ROWS: ReadonlyArray<CompatRow> = [
       'confirmed, blocked, documentId and custom attributes. Each user keeps the integer id, because old tokens and ' +
       'old front ends refer to it. A ?confirmation= link sent before the cutover works through the reader of the ' +
       'carried confirmation token (a 40-character hex value is looked up in that column instead of being verified as a ' +
-      'signed token). Reset tokens that were pending at the cutover are not ' +
+      'signed token). The migration keeps those tokens hashed (SHA-256), and such a link works for seven days after the ' +
+      'cutover and once; a new link lasts 24 hours and also works once. Reset tokens that were pending at the cutover are not ' +
       'carried over, so a reset in flight is lost and the user asks again.',
   },
   {
@@ -201,18 +204,23 @@ export const COMPAT_ROWS: ReadonlyArray<CompatRow> = [
     note:
       'The refresh routes answer 404 unless compat.refresh.enabled is true; the codemod sets it from jwtManagement. ' +
       'Each refresh creates a new session and ends the old one, so a request in flight with the old token gets a ' +
-      '401 and the front end retries after refreshing.',
+      '401 and the front end retries after refreshing. The refresh token is a value of its own, never the session ' +
+      'token in the body, so with httpOnly on the body holds nothing that can refresh. Refreshing never resets the ' +
+      'longest a session lasts (session.maxSessionLifespan, 30 days from the first sign-in). A logout that could not ' +
+      'end the session answers 500 and clears the cookie all the same.',
   },
   {
     row: 25,
     class: 'shim',
     note:
       'UP_CONFIG_MAP lists each old config key and where it goes. jwtSecret, jwt.* and the refresh settings become ' +
-      'compat.legacyJwt and compat.refresh. jwtManagement becomes compat.refresh.enabled. The session lifespans, ' +
-      'jwt.expiresIn, ratelimit, callback.validate and validationRules.validatePassword are not honored: sessions ' +
-      'follow the new session settings, rate limits follow the new rate limits, callback.validate is replaced by ' +
-      'trusted origins and password rules live on the Sign-in page. The per-email rate limit bucket is gone; the ' +
-      'account lockout replaces it for sign-in.',
+      'compat.legacyJwt and compat.refresh. jwtManagement becomes compat.refresh.enabled. The longest a ' +
+      'session lasts (sessions.maxRefreshTokenLifespan, maxSessionLifespan) becomes session.maxSessionLifespan, and the idle ' +
+      'lifespan (sessions.idleRefreshTokenLifespan, idleSessionLifespan) becomes session.expiresIn, the idle timeout. ' +
+      'With refresh off, jwt.expiresIn sets both. The access token lifespan, ratelimit, callback.validate and ' +
+      'validationRules.validatePassword are not honored: sessions follow the new session settings, rate limits follow ' +
+      'the new rate limits, callback.validate is replaced by trusted origins and password rules live on the Sign-in ' +
+      'page. The per-email rate limit bucket is gone; the account lockout replaces it for sign-in.',
   },
   {
     row: 26,
