@@ -1,6 +1,6 @@
 import _ from 'lodash';
 import { routesOf } from '@strapi/utils';
-import type { Core } from '@strapi/types';
+import type { Core, UID } from '@strapi/types';
 
 import type { Api, ApiInfo, RouteInfo } from '../../../types';
 
@@ -32,9 +32,9 @@ const loopContentTypeNames = (api: Api, callback: (info: ApiInfo) => any) => {
   let result = {};
   for (const contentTypeName of api.ctNames) {
     // Get the attributes found on the api's contentType
-    const uid = `${api.getter}::${api.name}.${contentTypeName}`;
+    const uid = `${api.getter}::${api.name}.${contentTypeName}` as UID.ContentType;
 
-    const { attributes, info: contentTypeInfo, kind } = strapi.contentType(uid as any);
+    const { attributes, info: contentTypeInfo, kind } = strapi.contentType(uid);
 
     // Get the router of the current api
     const router = getRouter(api, contentTypeName);

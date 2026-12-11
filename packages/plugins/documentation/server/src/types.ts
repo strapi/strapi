@@ -1,4 +1,4 @@
-import type { Core, Struct } from '@strapi/types';
+import type { Core, Struct, UID } from '@strapi/types';
 import type { OpenAPIV3 } from 'openapi-types';
 
 export interface Config {
@@ -25,7 +25,7 @@ export type RouteInfo = {
 };
 
 export interface ApiInfo {
-  uid: string;
+  uid: UID.ContentType;
   routeInfo: RouteInfo;
   attributes: Struct.SchemaAttributes;
   uniqueName: string;

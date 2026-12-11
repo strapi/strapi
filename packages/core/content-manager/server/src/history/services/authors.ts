@@ -1,4 +1,4 @@
-import type { Data } from '@strapi/types';
+import type { Data, UID } from '@strapi/types';
 
 import type { HistoryVersionAuthorType } from '../../../../shared/contracts/history-versions';
 
@@ -14,7 +14,7 @@ export interface HistoryAuthorInput {
 export interface HistoryAuthorProvider {
   strategy: string;
   type: HistoryVersionAuthorType;
-  model: string;
+  model: UID.ContentType;
   getRecordId: (input: HistoryAuthorInput) => Data.ID | null | undefined;
   findNames: (documentIds: string[]) => Promise<Record<string, string>>;
 }
