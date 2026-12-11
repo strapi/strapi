@@ -12,6 +12,7 @@ import type extensions from '../services/extensions';
 import type { createAIMetadataService } from '../services/ai-metadata';
 import type { createAIMetadataJobsService } from '../services/ai-metadata-jobs';
 import type { createAIMetadataProviderService } from '../services/ai-metadata-provider';
+import type { createAssetReferencesService } from '../services/asset-references';
 
 type Services = {
   upload: ReturnType<typeof upload>;
@@ -26,6 +27,7 @@ type Services = {
   aiMetadata: ReturnType<typeof createAIMetadataService>;
   aiMetadataJobs: ReturnType<typeof createAIMetadataJobsService>;
   aiMetadataProvider: ReturnType<typeof createAIMetadataProviderService>;
+  assetReferences: ReturnType<typeof createAssetReferencesService>;
 };
 
 export const getService = <TName extends keyof Services>(
