@@ -42,6 +42,7 @@ import { openLinkInNewTab } from '../../../../../utils/newTab';
 import { isObject, setIn } from '../../../../../utils/objects';
 import { createYupSchema } from '../../../../../utils/validation';
 import { DocumentActionButton } from '../../../components/DocumentActions';
+import { handleInvisibleAttributes } from '../../../utils/data';
 import { DocumentStatus } from '../../DocumentStatus';
 import { FormLayout, type FormLayoutProps } from '../../FormLayout';
 import { ComponentProvider } from '../ComponentContext';
@@ -55,6 +56,37 @@ export function getCollectionType(url: string) {
   const match = url.match(regex);
   return match ? match[1] : undefined;
 }
+
+interface CreateRelationModalValidatorArgs {
+  schema: ReturnType<UseDocument>['schema'];
+  components: ReturnType<UseDocument>['components'];
+  status: NonNullable<ReturnType<UseDocument>['document']>['status'] | undefined;
+  initialValues: Record<string, unknown> | undefined;
+}
+
+/**
+ * Builds the validator for the relation modal form. It mirrors the edit view:
+ * fields hidden by their visibility conditions are removed before validation,
+ * because the yup schema doesn't know about conditions and would otherwise
+ * reject a hidden required field on publish.
+ */
+export const createRelationModalValidator =
+  ({ schema, components, status, initialValues }: CreateRelationModalValidatorArgs) =>
+  (values: Record<string, unknown>, options: Record<string, string>) => {
+    const { data: cleanedValues, removedAttributes } = handleInvisibleAttributes(values, {
+      schema,
+      initialValues,
+      components,
+    });
+
+    const yupSchema = createYupSchema(schema?.attributes, components, {
+      status,
+      removedAttributes,
+      ...options,
+    });
+
+    return yupSchema.validate(cleanedValues, { abortEarly: false });
+  };
 
 const StyledModalContent = styled(Modal.Content)`
   width: 90%;
@@ -716,18 +748,12 @@ const RelationModal = ({ children }: { children: React.ReactNode }) => {
             <FormContext
               method={isCreating ? 'POST' : 'PUT'}
               initialValues={initialValues}
-              validate={(values: Record<string, unknown>, options: Record<string, string>) => {
-                const yupSchema = createYupSchema(
-                  currentDocument.schema?.attributes,
-                  currentDocument.components,
-                  {
-                    status: currentDocument.document?.status,
-                    ...options,
-                  }
-                );
-
-                return yupSchema.validate(values, { abortEarly: false });
-              }}
+              validate={createRelationModalValidator({
+                schema: currentDocument.schema,
+                components: currentDocument.components,
+                status: currentDocument.document?.status,
+                initialValues,
+              })}
             >
               <RelationModalBody />
             </FormContext>
