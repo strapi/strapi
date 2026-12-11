@@ -438,7 +438,8 @@ const SecurityContent = ({
         message: formatMessage(
           {
             id: getTranslation('security-panel.sessions.sign-out-all-question'),
-            defaultMessage: 'The user will be signed out on all {count} devices.',
+            defaultMessage:
+              '{count, plural, one {The user will be signed out on their only device.} other {The user will be signed out on all # devices.}}',
           },
           { count: sessions.length }
         ),

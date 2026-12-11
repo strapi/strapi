@@ -367,7 +367,7 @@
   "security-panel.two-factor.off": "Off",
   "security-panel.sessions": "Sessions",
   "security-panel.sessions.view": "View",
-  "security-panel.sessions.sign-out-all-question": "The user will be signed out on all {count} devices.",
+  "security-panel.sessions.sign-out-all-question": "{count, plural, one {The user will be signed out on their only device.} other {The user will be signed out on all # devices.}}",
   "security-panel.sessions.signed-out-all": "Signed out everywhere.",
   "security-panel.sessions.sign-out-all": "Sign out all",
   "security-panel.status": "Status",
