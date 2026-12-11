@@ -90,7 +90,7 @@ describe('admin two-factor feature registration', () => {
   });
 
   describe('with the future flag on', () => {
-    test('register adds the models, the admin::isMfaEnabled policy and the admin::mfa-rate-limit middleware', () => {
+    test('register adds the models, the admin::isMfaEnabled and admin::isSessionAuthenticated policies and the admin::mfa-rate-limit middleware', () => {
       const { strapi, policiesAdd, middlewaresAdd, modelsAdd } = setup({ flagOn: true });
 
       mfaFeature.register({ strapi });
@@ -102,6 +102,7 @@ describe('admin two-factor feature registration', () => {
 
       expect(policiesAdd).toHaveBeenCalledWith('admin::', {
         isMfaEnabled: expect.objectContaining({ name: 'admin::isMfaEnabled' }),
+        isSessionAuthenticated: expect.objectContaining({ name: 'admin::isSessionAuthenticated' }),
       });
       expect(middlewaresAdd).toHaveBeenCalledWith('admin::', {
         'mfa-rate-limit': expect.any(Function),

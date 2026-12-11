@@ -18,7 +18,6 @@ import {
 import { hasSuperAdminRole } from '../domain/user';
 import { MFA_ERROR_CODES } from '../../../shared/utils/mfa-error-codes';
 import { PASSKEYS_DISABLED, PASSKEY_NEEDS_ENROLMENT } from '../services/mfa-passkeys';
-import { getCallingAdminToken } from '../services/permission/ceiling-requester';
 
 import type { AdminUser } from '../../../shared/contracts/shared';
 import type {
@@ -42,7 +41,9 @@ import type {
   StepUpAction,
 } from '../../../shared/contracts/mfa';
 
-/** Every route carries `admin::isMfaEnabled`, which 404s before any handler runs. */
+/** Every route carries `admin::isMfaEnabled`, which 404s before any handler runs, and
+ * `admin::isSessionAuthenticated`, which refuses an admin API token: a step-up proves an
+ * interactive login, and a token is not one. */
 const mfaService = () => getService('mfa');
 
 const { ForbiddenError, ValidationError } = errors;
@@ -178,13 +179,6 @@ const authorizeActionOnUser = async (
   await spendStepUp(ctx, mfa, action, { subjectId: target.id });
 };
 
-/** A step-up proves an interactive login: an admin API token cannot obtain one. */
-const assertInteractiveSession = (ctx: Context): void => {
-  if (getCallingAdminToken(ctx) !== null) {
-    throw new ForbiddenError('An API token cannot confirm a sensitive action');
-  }
-};
-
 /** `ctx.state.session` names the session row; the step-up binds to its login family. */
 const currentFamilyId = async (ctx: Context, mfa: MfaService): Promise<string> => {
   const family = await mfa.sessionFamily(currentSessionIdOf(ctx));
@@ -244,7 +238,6 @@ export default {
   async reauthOptions(ctx: Context) {
     const mfa = mfaService();
 
-    assertInteractiveSession(ctx);
     await validateEmptyBody(ctx.request.body ?? {});
     const familyId = await currentFamilyId(ctx, mfa);
 
@@ -260,7 +253,6 @@ export default {
   async reauth(ctx: Context) {
     const mfa = mfaService();
 
-    assertInteractiveSession(ctx);
     await validateReauthInput(ctx.request.body ?? {});
     const body = ctx.request.body as Reauth.Request['body'];
 

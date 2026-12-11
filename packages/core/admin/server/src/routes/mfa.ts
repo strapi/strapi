@@ -1,11 +1,19 @@
 import { accountRateLimitKey } from '../middlewares/mfa-rate-limit';
 
+/**
+ * Every route here refuses an admin API token (`admin::isSessionAuthenticated`): the factors and
+ * the step-up belong to interactive logins.
+ */
 const authenticated = (method: string, path: string, handler: string) => ({
   method,
   path,
   handler,
   config: {
-    policies: ['admin::isMfaEnabled', 'admin::isAuthenticatedAdmin'],
+    policies: [
+      'admin::isMfaEnabled',
+      'admin::isAuthenticatedAdmin',
+      'admin::isSessionAuthenticated',
+    ],
   },
 });
 
@@ -25,7 +33,11 @@ const credentialGuarded = (method: string, path: string, handler: string) => ({
   path,
   handler,
   config: {
-    policies: ['admin::isMfaEnabled', 'admin::isAuthenticatedAdmin'],
+    policies: [
+      'admin::isMfaEnabled',
+      'admin::isAuthenticatedAdmin',
+      'admin::isSessionAuthenticated',
+    ],
     middlewares: [{ name: 'admin::rateLimit', config: { keyGenerator: accountRateLimitKey } }],
   },
 });
@@ -38,6 +50,7 @@ const withPermission = (method: string, path: string, handler: string, action: s
     policies: [
       'admin::isMfaEnabled',
       'admin::isAuthenticatedAdmin',
+      'admin::isSessionAuthenticated',
       { name: 'admin::hasPermissions', config: { actions: [action] } },
     ],
   },

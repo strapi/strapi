@@ -9,6 +9,7 @@ export default [
       policies: [
         'admin::isMfaEnabled',
         'admin::isAuthenticatedAdmin',
+        'admin::isSessionAuthenticated',
         { name: 'admin::hasPermissions', config: { actions: ['admin::security-settings.read'] } },
       ],
     },
@@ -21,6 +22,7 @@ export default [
       policies: [
         'admin::isMfaEnabled',
         'admin::isAuthenticatedAdmin',
+        'admin::isSessionAuthenticated',
         { name: 'admin::hasPermissions', config: { actions: ['admin::security-settings.read'] } },
       ],
     },
@@ -33,6 +35,7 @@ export default [
       policies: [
         'admin::isMfaEnabled',
         'admin::isAuthenticatedAdmin',
+        'admin::isSessionAuthenticated',
         { name: 'admin::hasPermissions', config: { actions: ['admin::security-settings.read'] } },
       ],
     },
@@ -45,6 +48,7 @@ export default [
       policies: [
         'admin::isMfaEnabled',
         'admin::isAuthenticatedAdmin',
+        'admin::isSessionAuthenticated',
         { name: 'admin::hasPermissions', config: { actions: ['admin::security-settings.update'] } },
       ],
       // The body may carry a password and a code.

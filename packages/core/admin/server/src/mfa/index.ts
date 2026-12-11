@@ -3,6 +3,7 @@ import type { Core } from '@strapi/types';
 import { getService } from '../utils';
 import adminActions from '../config/admin-actions';
 import isMfaEnabled from '../policies/isMfaEnabled';
+import isSessionAuthenticated from '../policies/isSessionAuthenticated';
 import mfaRateLimit from '../middlewares/mfa-rate-limit';
 import { MFA_ACTION_UIDS } from '../services/permission/dormant-actions';
 import { persistTablesWithPrefix } from '../../../ee/server/src/services/persist-tables';
@@ -44,7 +45,7 @@ export default {
 
     // Before the database loads its schema, like the Content Manager's history model
     MFA_MODELS.forEach((model) => strapi.get('models').add(model));
-    strapi.get('policies').add('admin::', { isMfaEnabled });
+    strapi.get('policies').add('admin::', { isMfaEnabled, isSessionAuthenticated });
     strapi.get('middlewares').add('admin::', { 'mfa-rate-limit': mfaRateLimit });
   },
 

@@ -1795,9 +1795,8 @@ describe('mfa controller', () => {
     });
   });
   describe('step-up', () => {
-    const adminTokenState = {
-      auth: { strategy: { name: 'admin-token' }, credentials: { id: 1 } },
-    };
+    // An admin API token never reaches these handlers: the routes carry
+    // `admin::isSessionAuthenticated` (see `policies/__tests__/isSessionAuthenticated`).
 
     test('reauth validates the body, then issues the token through the service', async () => {
       const issueStepUp = vi.fn(() => Promise.resolve({ reauthToken: 'tok', expiresIn: 90 }));
@@ -1825,31 +1824,6 @@ describe('mfa controller', () => {
 
       await expect(mfaController.reauth(ctx)).rejects.toMatchObject({ name: 'ValidationError' });
       expect(issueStepUp).not.toHaveBeenCalled();
-    });
-
-    test('an admin API token can neither obtain a step-up nor start a passkey step-up', async () => {
-      const issueStepUp = vi.fn();
-      const reauthenticationOptions = vi.fn();
-      setStrapi({
-        admin: {
-          services: { mfa: { isEnabled: () => true, issueStepUp, reauthenticationOptions } },
-        },
-      });
-
-      const { ctx } = buildCtx(
-        { action: 'mfa.disable', method: 'recent-login' },
-        {},
-        adminTokenState
-      );
-      await expect(mfaController.reauth(ctx)).rejects.toMatchObject({ name: 'ForbiddenError' });
-
-      const { ctx: optionsCtx } = buildCtx({}, {}, adminTokenState);
-      await expect(mfaController.reauthOptions(optionsCtx)).rejects.toMatchObject({
-        name: 'ForbiddenError',
-      });
-
-      expect(issueStepUp).not.toHaveBeenCalled();
-      expect(reauthenticationOptions).not.toHaveBeenCalled();
     });
 
     test('reauth options bind the ceremony to the caller and their login family', async () => {

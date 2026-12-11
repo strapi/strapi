@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import routes from '../mfa';
+import securitySettingsRoutes from '../security-settings';
 import adminRouters from '../index';
 import { accountRateLimitKey } from '../../middlewares/mfa-rate-limit';
 
@@ -24,6 +25,7 @@ describe('mfa routes (passkeys)', () => {
     expect(route(method, path).config.policies).toEqual([
       'admin::isMfaEnabled',
       'admin::isAuthenticatedAdmin',
+      'admin::isSessionAuthenticated',
     ]);
   });
 
@@ -31,6 +33,7 @@ describe('mfa routes (passkeys)', () => {
     expect(route('GET', '/mfa/users/:id/passkeys').config.policies).toEqual([
       'admin::isMfaEnabled',
       'admin::isAuthenticatedAdmin',
+      'admin::isSessionAuthenticated',
       { name: 'admin::hasPermissions', config: { actions: ['admin::users.read'] } },
     ]);
   });
@@ -39,6 +42,7 @@ describe('mfa routes (passkeys)', () => {
     expect(route('POST', '/mfa/users/:id/passkeys/remove').config.policies).toEqual([
       'admin::isMfaEnabled',
       'admin::isAuthenticatedAdmin',
+      'admin::isSessionAuthenticated',
       { name: 'admin::hasPermissions', config: { actions: ['admin::users.update'] } },
     ]);
   });
@@ -54,6 +58,7 @@ describe('mfa routes (administrator actions on another user)', () => {
     expect(route(method, path).config.policies).toEqual([
       'admin::isMfaEnabled',
       'admin::isAuthenticatedAdmin',
+      'admin::isSessionAuthenticated',
       { name: 'admin::hasPermissions', config: { actions: ['admin::users.update'] } },
     ]);
   });
@@ -71,6 +76,37 @@ describe('every mfa route is gated by the feature flag', () => {
       expect(route(method, path).config.policies[0]).toBe('admin::isMfaEnabled');
     }
   );
+});
+
+/**
+ * An admin API token acts for its owner but is not an interactive login. Neither the factors, the
+ * step-up nor the security settings are its to read or change, so every one of these routes carries
+ * the refusal, right after authentication.
+ */
+describe('every mfa and security settings route refuses an admin API token', () => {
+  const all = [
+    ...(routes as unknown as RouteEntry[]),
+    ...(securitySettingsRoutes as unknown as RouteEntry[]),
+  ];
+
+  test.each(all.map((r) => [r.method, r.path] as const))(
+    '%s %s carries admin::isSessionAuthenticated after admin::isAuthenticatedAdmin',
+    (method, path) => {
+      const { policies } = all.find((r) => r.method === method && r.path === path)!.config;
+      expect(policies.slice(0, 3)).toEqual([
+        'admin::isMfaEnabled',
+        'admin::isAuthenticatedAdmin',
+        'admin::isSessionAuthenticated',
+      ]);
+    }
+  );
+
+  test('covers the step-up routes', () => {
+    expect(route('POST', '/mfa/reauth').config.policies).toContain('admin::isSessionAuthenticated');
+    expect(route('POST', '/mfa/reauth/options').config.policies).toContain(
+      'admin::isSessionAuthenticated'
+    );
+  });
 });
 
 /**
