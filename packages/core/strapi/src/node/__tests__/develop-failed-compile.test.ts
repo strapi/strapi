@@ -45,7 +45,11 @@ jest.mock('../vite/watch', () => ({
 }));
 
 const createStrapiInstance = () => {
-  const reload = Object.assign(jest.fn(), { isWatching: true, isReloading: false });
+  const reload = Object.assign(jest.fn(), {
+    isWatching: true,
+    isReloading: false,
+    onResumeWatching: jest.fn(),
+  });
   const instance = {
     load: jest.fn(),
     start: jest.fn(),

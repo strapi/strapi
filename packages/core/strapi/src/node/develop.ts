@@ -1,4 +1,7 @@
 import cluster from 'node:cluster';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 
 import type chokidarType from 'chokidar';
 import type { createStrapi as CreateStrapi } from '@strapi/core';
@@ -396,6 +399,41 @@ const develop = async ({
   }
 };
 
+/** The content hash of a file, or `null` when the file does not exist. */
+const hashFile = async (file: string): Promise<string | null> => {
+  try {
+    return createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex');
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+};
+
+/** The content hash of every file the watcher knows, by absolute path. */
+const hashWatchedFiles = async (watcher: chokidarType.FSWatcher) => {
+  const watched = watcher.getWatched();
+  const hashes = new Map<string, string | null>();
+
+  for (const [dir, names] of Object.entries(watched)) {
+    for (const name of names) {
+      const file = path.join(dir, name);
+      const hash = Object.hasOwn(watched, file)
+        ? undefined
+        : await hashFile(file).catch(() => undefined);
+
+      if (hash !== undefined) {
+        hashes.set(file, hash);
+      }
+    }
+  }
+
+  return hashes;
+};
+
 function startWatcher(
   strapiInstance: Awaited<ReturnType<typeof CreateStrapi>>,
   cwd: string,
@@ -403,10 +441,31 @@ function startWatcher(
   logger: Logger,
   stopApp: () => Promise<void>
 ) {
-  const restart = async () => {
+  let hashesAtResume: Promise<Map<string, string | null>> | undefined;
+
+  const isUnchangedSinceResume = async (file: string) => {
+    if (hashesAtResume === undefined) {
+      return false;
+    }
+
+    const hashes = await hashesAtResume;
+    const hash = await hashFile(file).catch(() => undefined);
+
+    return hash === (hashes.get(file) ?? null);
+  };
+
+  const restart = async (file: string) => {
     // The primary is gone, there is nothing left to restart this worker.
     if (process.connected === false) {
       process.exit(0);
+      return;
+    }
+
+    if (!strapiInstance.reload.isWatching || strapiInstance.reload.isReloading) {
+      return;
+    }
+
+    if (await isUnchangedSinceResume(file)) {
       return;
     }
 
@@ -453,18 +512,22 @@ function startWatcher(
         ...strapiInstance.config.get('admin.watchIgnoreFiles', []),
       ],
     })
-    .on('add', (path) => {
-      strapiInstance.log.info(`File created: ${path}`);
-      restart();
+    .on('add', (file) => {
+      strapiInstance.log.info(`File created: ${file}`);
+      return restart(file);
     })
-    .on('change', (path) => {
-      strapiInstance.log.info(`File changed: ${path}`);
-      restart();
+    .on('change', (file) => {
+      strapiInstance.log.info(`File changed: ${file}`);
+      return restart(file);
     })
-    .on('unlink', (path) => {
-      strapiInstance.log.info(`File deleted: ${path}`);
-      restart();
+    .on('unlink', (file) => {
+      strapiInstance.log.info(`File deleted: ${file}`);
+      return restart(file);
     });
+
+  strapiInstance.reload.onResumeWatching(() => {
+    hashesAtResume = hashWatchedFiles(watcher);
+  });
 
   process.on('message', async (message) => {
     switch (message) {

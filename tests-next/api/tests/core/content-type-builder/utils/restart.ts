@@ -58,14 +58,34 @@ export const waitForRestart = async (
   return asRq(await createAdminClient(server, SUPER_ADMIN));
 };
 
+/**
+ * Checks that the server keeps the boot `previousBootId` for `duration` ms. A restart after a file
+ * change starts within a few hundred ms: the watcher sees the change at once, and the test apps
+ * have no TypeScript to compile.
+ */
+export const expectNoRestart = async (
+  server: Server,
+  previousBootId: string | undefined,
+  duration = 2_000
+) => {
+  expect(previousBootId).toEqual(expect.any(String));
+  const end = Date.now() + duration;
+
+  while (Date.now() < end) {
+    expect(await bootId(server), 'the server restarted').toBe(previousBootId);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+  }
+};
+
 /** An admin `rq` for the super admin, the old `createAuthRequest`. */
 export const createAdminRq = async (server: Server): Promise<Rq> =>
   asRq(await createAdminClient(server, SUPER_ADMIN));
 
 /**
- * Only the Content-Type Builder restarts the server. A rejected write rolls its files back after
- * watching resumes, so the file watcher could restart the server in the middle of the next
- * requests.
+ * Only the Content-Type Builder restarts the server. A test that changes these files itself
+ * would restart it in the middle of the next requests.
  */
 export const ignoreSchemaFileChanges = (app: App) =>
   scaffoldConfig(app, 'admin', {

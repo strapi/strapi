@@ -58,7 +58,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
 
         ctx.body = {};
       } catch (error) {
-        // The server will not restart, so hand file changes back to the watcher
+        // The server does not restart for a refused save: only later file changes restart it
         if (internals.isUpdating === true) {
           strapi.reload.resumeWatching();
         }
