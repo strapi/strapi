@@ -20,7 +20,7 @@ A **new** test file in `tests-next/`: while `tests/` exists, first check that it
 - Set up data with the scaffolders and seeders only: no old `.tar` / export datasets, no transfer to import data, no `createTestBuilder`.
 - Drive Strapi from outside: HTTP, or the CLI as a child process. No `global.strapi` and no in-process Strapi in a test.
 - A test that needs only a future flag gets no `@ee` tag.
-- The ui app can't get a future flag yet: a ui spec that needs one stops there, tell the user.
+- A ui spec that needs a future flag runs on an app variant that sets it (`test.use({ appVariant })`, variants in `tests-next/ui/setup/app-variants.ts`, e.g. `admin-mfa`); see `tests-next/ui/README.md`.
 - Never raise a timeout to fix a failure. Read the error, the server logs (`server.logs()`) or the Playwright trace.
 - When a test needs a hook into Strapi, add a test plugin route (`/api/tests/*`, loopback only, in `tests-next/shared/test-plugin/`), not a public endpoint or an `auth: false` route in the app.
 
