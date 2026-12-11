@@ -14,7 +14,6 @@ import {
   Layouts,
 } from '@strapi/admin/strapi-admin';
 import {
-  Alert,
   Box,
   Button,
   Flex,
@@ -316,6 +315,7 @@ const ReleaseDetailsLayout = ({
     Boolean(release?.releasedAt) &&
     (release?.status === 'partial' || release?.status === 'failed') &&
     release?.failureReason !== 'failed_before_upgrade' &&
+    !isReadOnly &&
     canCreate &&
     canCreateAction;
   const { data: skippedData } = useGetReleaseActionsQuery(getSkippedEntriesQuery(releaseId!), {
@@ -852,12 +852,6 @@ const ReadOnlyActionLock = ({ reason }: { reason?: string }) => {
   );
 };
 
-const ReadOnlyAlert = styled(Alert)`
-  button {
-    display: none;
-  }
-`;
-
 /** The reason a plugin made the release read-only, then what plugins show about the release */
 const ReleaseInformations = ({
   release,
@@ -866,7 +860,6 @@ const ReleaseInformations = ({
   release: ReleaseDataResponse;
   marginBottom?: 4;
 }) => {
-  const { formatMessage } = useIntl();
   const getPlugin = useStrapiApp('ReleaseInformations', (state) => state.getPlugin);
   const hasInformations =
     (getPlugin(PLUGIN_ID)?.getInjectedComponents('releaseDetailsView', 'informations') ?? [])
@@ -880,12 +873,10 @@ const ReleaseInformations = ({
   return (
     <Flex direction="column" alignItems="stretch" gap={4} marginBottom={marginBottom}>
       {readOnlyReason && (
-        <ReadOnlyAlert
-          variant="default"
-          closeLabel={formatMessage({ id: 'app.utils.close-label', defaultMessage: 'Close' })}
-        >
-          {readOnlyReason}
-        </ReadOnlyAlert>
+        <div className="flex items-start gap-2 rounded-md border border-border bg-muted p-4">
+          <Lock fill="neutral600" width="1.6rem" height="1.6rem" aria-hidden />
+          <p>{readOnlyReason}</p>
+        </div>
       )}
       <InjectionZone area="releaseDetailsView.informations" release={release} />
     </Flex>
@@ -934,10 +925,12 @@ const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
     }
   );
 
-  const { options: injectedGroupByOptions }: InjectReleaseGroupByOptionsArgs = runHookWaterfall(
-    HOOKS.INJECT_RELEASE_GROUP_BY_OPTIONS,
-    { options: [] }
-  );
+  // A handler that returns nothing leaves no options rather than breaking the page
+  const injectedGroupByOptions = (
+    runHookWaterfall(HOOKS.INJECT_RELEASE_GROUP_BY_OPTIONS, {
+      options: [],
+    }) as InjectReleaseGroupByOptionsArgs | undefined
+  )?.options;
   // A plugin option without a plugin id or a label can't be sent or shown: leave it out
   const pluginGroupByOptions = Array.isArray(injectedGroupByOptions)
     ? injectedGroupByOptions
@@ -962,7 +955,8 @@ const ReleaseDetailsBody = ({ releaseId }: ReleaseDetailsBodyProps) => {
   const activeTab = tabs.find(({ value }) => value === query?.filter)?.value ?? 'all';
   const actionsQuery: GetReleaseActionsQueryParams = {
     ...query,
-    groupBy: selectedGroupBy,
+    // Without `groupBy` in the URL, none is sent, so the server keeps its order
+    groupBy: query?.groupBy ? selectedGroupBy : undefined,
     filter: activeTab === 'all' ? undefined : activeTab,
   };
 

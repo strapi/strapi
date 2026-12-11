@@ -753,7 +753,6 @@ describe('Form extensions service', () => {
 
     test('takes reasons for releases too', async () => {
       const formExtensions = createService();
-      const context = { user: { id: 1 }, ability: {} };
 
       formExtensions.unstable_addReadOnlyReasons('release', {
         spaces: ({ entityId }) => (entityId === 1 ? 'Managed from the Control center' : null),

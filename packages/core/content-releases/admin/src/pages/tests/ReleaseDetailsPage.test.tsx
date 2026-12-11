@@ -365,6 +365,23 @@ describe('Create release from skipped entries', () => {
     ).not.toBeInTheDocument();
   });
 
+  it("doesn't offer it for a release a plugin made read-only", async () => {
+    const skippedRequest = mockRelease(
+      {
+        data: { ...partialRelease.data, readOnly: true, readOnlyReason: 'Managed elsewhere' },
+      } as unknown as typeof partialRelease,
+      [skippedAction(1, { id: 1, documentId: 'doc-1' })]
+    );
+
+    renderPage();
+
+    await screen.findByText('Managed elsewhere');
+    expect(skippedRequest).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole('button', { name: 'Create release from skipped entries' })
+    ).not.toBeInTheDocument();
+  });
+
   describe('Delete after a run', () => {
     it.each([
       ['failed', { ...partialRelease.data, status: 'failed', failureReason: null }],

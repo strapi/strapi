@@ -258,6 +258,26 @@ describe('Plugin group by', () => {
     expect(screen.getByRole('combobox', { name: 'Group by' })).toHaveTextContent('Spaces');
   });
 
+  it('sends no group by without one in the URL', async () => {
+    const groupByRequest = mockRelease(plannedRelease);
+
+    renderPage({ runHookWaterfall: withSpacesOption });
+
+    await waitFor(() => expect(groupByRequest).toHaveBeenCalled());
+    expect(groupByRequest).toHaveBeenLastCalledWith(null);
+  });
+
+  it('still renders when a handler returns nothing', async () => {
+    mockRelease(plannedRelease);
+
+    renderPage({
+      runHookWaterfall: (name, initialValue) =>
+        name === HOOKS.INJECT_RELEASE_GROUP_BY_OPTIONS ? undefined : initialValue,
+    });
+
+    expect(await screen.findByRole('combobox', { name: 'Group by' })).toBeInTheDocument();
+  });
+
   it('falls back to content types when the plugin is gone', async () => {
     const groupByRequest = mockRelease(plannedRelease);
 

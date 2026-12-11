@@ -14,10 +14,11 @@ const releases = [
 ];
 
 const Select = () => {
-  const { groups, help } = useReleaseSelectGroups(releases);
+  const { groups, help, count } = useReleaseSelectGroups(releases);
 
   return (
     <Field.Root hint={help}>
+      <span>{count} releases offered</span>
       <Field.Label>Select a release</Field.Label>
       <SingleSelect onChange={() => {}}>
         <ReleaseSelectOptions groups={groups} />
@@ -81,6 +82,23 @@ describe('ReleaseSelectOptions', () => {
     // A group without releases shows no label
     expect(screen.queryByText('Empty')).not.toBeInTheDocument();
     expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+
+  it('counts only the releases the groups offer', async () => {
+    renderSelect((name, args) =>
+      name === HOOKS.GROUP_RELEASES_IN_SELECT ? { ...(args as object), groups: [] } : args
+    );
+
+    expect(screen.getByText('0 releases offered')).toBeInTheDocument();
+  });
+
+  it("keeps core's list when a handler returns nothing", async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    renderSelect((name, args) => (name === HOOKS.GROUP_RELEASES_IN_SELECT ? undefined : args));
+
+    expect(screen.getByText('2 releases offered')).toBeInTheDocument();
+    warn.mockRestore();
   });
 
   it("keeps core's list when a plugin returns something else", async () => {

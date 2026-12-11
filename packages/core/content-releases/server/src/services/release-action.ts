@@ -656,7 +656,8 @@ const createReleaseActionService = ({ strapi }: { strapi: Core.Strapi }) => {
       });
 
       if (groupNames) {
-        const groups: Record<string, typeof formattedData> = {};
+        // No prototype: a group named `constructor` or `__proto__` is a group like any other
+        const groups: Record<string, typeof formattedData> = Object.create(null);
 
         formattedData.forEach((action, index) => {
           (groups[groupNames[index]] ??= []).push(action);

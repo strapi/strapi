@@ -632,6 +632,45 @@ describe('Release Action service', () => {
       expect(groupedData['Project-wide'].map(({ id }) => id)).toEqual([2]);
     });
 
+    it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+      'keeps a group named %s',
+      async (name) => {
+        const strapiMock = {
+          ...baseStrapiMock,
+          plugin: jest.fn().mockReturnValue({
+            service: jest.fn().mockReturnValue({
+              findConfiguration: jest.fn().mockReturnValue({ settings: { mainField: 'name' } }),
+            }),
+          }),
+          localization: {
+            getLocales: jest.fn().mockResolvedValue([]),
+            isLocalizedContentType: jest.fn().mockReturnValue(false),
+          },
+        };
+        const actions = [1, 2].map((id) => ({
+          id,
+          contentType: 'api::contentTypeA.contentTypeA',
+          entryDocumentId: `${id}`,
+          entry: { name: `entry ${id}` },
+        }));
+
+        // @ts-expect-error Ignore missing properties
+        const releaseActionService = createReleaseActionService({ strapi: strapiMock });
+
+        const groupedData = await releaseActionService.groupActions(
+          // @ts-expect-error ignore missing properties
+          actions,
+          undefined,
+          [name, name]
+        );
+
+        expect(Object.keys(groupedData)).toEqual([name]);
+        expect(groupedData[name].map(({ id }) => id)).toEqual([1, 2]);
+        // The route answers JSON: the group must survive it
+        expect(Object.keys(JSON.parse(JSON.stringify(groupedData)))).toEqual([name]);
+      }
+    );
+
     it('shows no locale on an action of a content type that is not localized', async () => {
       const strapiMock = {
         ...baseStrapiMock,

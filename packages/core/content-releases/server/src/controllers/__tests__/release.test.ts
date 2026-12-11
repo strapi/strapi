@@ -382,6 +382,22 @@ describe('Release controller', () => {
       }
     );
 
+    it('refuses to create a release from the skipped entries of a read-only release', async () => {
+      const { prepare, assertNotReadOnly } = mockFormExtensions({ readOnlyReason: MANAGED });
+      mockCreateFromSkippedEntries.mockClear();
+      const ctx = {
+        state: { user: { id: 1 }, userAbility: {} },
+        params: { id: '4' },
+        request: { body: { name: 'Retry' } },
+      };
+
+      // @ts-expect-error partial context
+      await expect(releaseController.createFromSkippedEntries(ctx)).rejects.toThrow(MANAGED);
+      expect(assertNotReadOnly).toHaveBeenCalledWith('release', [{ id: 4 }], expect.anything());
+      expect(prepare).not.toHaveBeenCalled();
+      expect(mockCreateFromSkippedEntries).not.toHaveBeenCalled();
+    });
+
     it.each(['delete', 'publish'] as const)(
       'answers 404 on %s for a missing release, before the read-only check',
       async (method) => {

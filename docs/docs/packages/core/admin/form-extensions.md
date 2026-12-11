@@ -153,10 +153,10 @@ formExtensions.unstable_addReadOnlyReasons('release', {
 
 - The function gets the release's `entityId` and follows the rules of read-only roles above: a trimmed string reason, `null` or `undefined`, the first plugin wins, and anything else answers 500.
 - `GET /content-releases` (each release of the page) and `GET /content-releases/:id` add `readOnly: true` and `readOnlyReason` to the releases that have a reason.
-- Core refuses `PUT /content-releases/:id`, `DELETE /content-releases/:id` and `POST /content-releases/:id/publish` for a read-only release with a 400 whose message is the reason. The route id is checked first, so a bad id or a missing release answers 404 as before, and on update the plugin steps never run for a read-only release.
-- Adding, removing and changing the entries of a read-only release still works, and so does creating a release from its skipped entries: a plugin that wants to limit those flags the entries (see the [release details page](../content-releases/02-frontend/02-release-details-page.md#plugin-extensions)) and refuses the changes itself.
+- Core refuses `PUT /content-releases/:id`, `DELETE /content-releases/:id`, `POST /content-releases/:id/publish` and `POST /content-releases/:id/create-from-skipped-entries` for a read-only release with a 400 whose message is the reason. The route id is checked first, so a bad id or a missing release answers 404 as before, and on update and create from skipped entries the plugin steps never run for a read-only release. Creating from skipped entries is refused because the release service carries the entries over without the action routes a plugin guards.
+- Adding, removing and changing the entries of a read-only release still works: a plugin that wants to limit those flags the entries (see the [release details page](../content-releases/02-frontend/02-release-details-page.md#plugin-extensions)) and refuses the changes itself.
 - A scheduled release still publishes on its date: the scheduler asks no plugin.
-- The admin hides "Edit", "Delete" and "Publish" on the release details page, and shows the reason above the entries. The releases list and the "Add to release" select show read-only releases as any other.
+- The admin hides "Edit", "Delete", "Publish" and "Create release from skipped entries" on the release details page, and shows the reason above the entries. The releases list and the "Add to release" select show read-only releases as any other.
 
 ## Related
 

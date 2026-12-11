@@ -63,7 +63,7 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
   // Get all the releases not published
   const response = useGetReleasesQuery();
   const releases = response.data?.data;
-  const { groups, help } = useReleaseSelectGroups(releases);
+  const { groups, help, count } = useReleaseSelectGroups(releases);
   const [createManyReleaseActions, { isLoading }] = useCreateManyReleaseActionsMutation();
   const documentIds = documents.map((doc) => doc.documentId);
 
@@ -166,7 +166,7 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
             {({ values, setFieldValue }) => (
               <Form>
                 <FormikUnsavedChangesRegistrar />
-                {releases?.length === 0 ? (
+                {releases && count === 0 ? (
                   <NoReleases />
                 ) : (
                   <Modal.Body>

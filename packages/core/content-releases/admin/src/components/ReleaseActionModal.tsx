@@ -116,9 +116,9 @@ const AddActionToReleaseModal = ({
   });
 
   const releases = response.data?.data;
-  const { groups, help } = useReleaseSelectGroups(releases);
+  const { groups, help, count } = useReleaseSelectGroups(releases);
 
-  if (releases?.length === 0) {
+  if (releases && count === 0) {
     return <NoReleases />;
   }
 

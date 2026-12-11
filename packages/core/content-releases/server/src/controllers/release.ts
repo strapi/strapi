@@ -346,8 +346,15 @@ const releaseController = {
 
   async createFromSkippedEntries(ctx: Koa.Context) {
     const user: UserInfo = ctx.state.user;
-    // Plugins only run when the source release exists
+    // Plugins only run when the source release exists. A read-only source is refused: the
+    // service carries its entries over without the action routes a plugin guards
     const sourceId = await findRouteRelease(ctx.params.id);
+
+    await getFormExtensions().internal_assertNotReadOnly(
+      'release',
+      [{ id: sourceId }],
+      readOnlyContext(ctx)
+    );
 
     const { data: releaseArgs, save } = await getFormExtensions().internal_prepare('release', {
       body: ctx.request.body as CreateReleaseFromSkippedEntries.Request['body'],
