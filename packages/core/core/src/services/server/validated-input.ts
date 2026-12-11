@@ -1,6 +1,9 @@
 import createError from 'http-errors';
+import { OPENAPI_SCHEMA_CONVERSION_OPTIONS } from '@strapi/openapi';
 import type { Core } from '@strapi/types';
 import { validateZodSchemaAsync, z } from '@strapi/utils';
+
+import { isZodType } from '../../utils/zod';
 
 type RequestContext = {
   params?: Record<string, string>;
@@ -29,17 +32,11 @@ const PARSED_MEDIA_TYPES = [
 const isParsedMediaType = (mediaType: string) =>
   PARSED_MEDIA_TYPES.includes(mediaType) || mediaType.startsWith('text/');
 
-const isZodSchema = (value: unknown): value is z.ZodType =>
-  typeof value === 'object' && value !== null && '_zod' in value;
-
 // A plain object: not `null`, an array, a primitive or a class instance such as a zod schema.
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' &&
   value !== null &&
   [Object.prototype, null].includes(Object.getPrototypeOf(value));
-
-// Mirrors `OPENAPI_SCHEMA_CONVERSION_OPTIONS` in @strapi/openapi, which converts request schemas.
-const OPENAPI_CONVERSION = { target: 'draft-2020-12', io: 'output' } as const;
 
 type SchemaDef = {
   type: string;
@@ -51,6 +48,16 @@ type SchemaDef = {
   shape?: Record<string, z.ZodType>;
   options?: z.ZodType[];
   values?: unknown[];
+};
+
+// The container schemas that never match a path parameter, which @koa/router always sets as a string.
+const PARAMS_CONTAINER_KINDS: Record<string, string> = {
+  array: 'an array',
+  tuple: 'an array',
+  object: 'an object',
+  record: 'an object',
+  map: 'a map',
+  set: 'a set',
 };
 
 const WRAPPER_TYPES = new Set([
@@ -65,7 +72,8 @@ const WRAPPER_TYPES = new Set([
 
 /**
  * Returns why a schema can never parse the string values of a request correctly, or `undefined`.
- * Walks wrappers, pipes, arrays, objects and unions (a union passes when one option passes).
+ * Walks wrappers, pipes, arrays, objects and unions (a union passes when one option passes). In
+ * `params`, an array, object, record, tuple, map or set schema fails: a path parameter is a string.
  *
  * `ancestors` holds the schemas on the path from the root: a schema that is already on it is a cycle,
  * such as a recursive schema written with getters, and the walk stops there. A schema reached again
@@ -98,6 +106,12 @@ const findStringIssueIn = (
 
   if (WRAPPER_TYPES.has(def.type) && def.innerType !== undefined) {
     return findStringIssue(def.innerType, part, ancestors);
+  }
+
+  const containerKind = part === 'params' ? PARAMS_CONTAINER_KINDS[def.type] : undefined;
+
+  if (containerKind !== undefined) {
+    return `params values are strings, so ${containerKind} schema never matches. Use a string schema, such as z.string() or z.coerce.number().`;
   }
 
   switch (def.type) {
@@ -190,7 +204,7 @@ const toMediaType = (key: string) => {
  * Throws when the `request` of a route cannot be parsed or documented as declared:
  *
  * - a `params`, `query` or form body schema that can never accept the strings a request carries,
- *   such as `z.number()` or `z.coerce.boolean()`;
+ *   such as `z.number()` or `z.coerce.boolean()`, or an array or object schema in `params`;
  * - a part that is not a record of zod 4 schemas, such as a `z.object()` in place of `params`, or a
  *   zod 3 schema;
  * - a body media type that cannot match a request exactly, such as `application/*`, or that is not
@@ -217,7 +231,7 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
     }
 
     try {
-      z.toJSONSchema(schema, OPENAPI_CONVERSION);
+      z.toJSONSchema(schema, OPENAPI_SCHEMA_CONVERSION_OPTIONS);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new TypeError(`${location}: the schema cannot be documented in OpenAPI (${reason}).`);
@@ -232,7 +246,7 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
     }
 
     for (const [key, schema] of Object.entries(request[part] ?? {})) {
-      if (isZodSchema(schema) === false) {
+      if (isZodType(schema) === false) {
         throw new TypeError(`request.${part}.${key} must be a zod 4 schema.`);
       }
 
@@ -261,7 +275,7 @@ export const assertRouteRequest = (request: Core.RouteRequest) => {
       );
     }
 
-    if (isZodSchema(schema) === false) {
+    if (isZodType(schema) === false) {
       throw new TypeError(`request.body["${key}"] must be a zod 4 schema.`);
     }
 
