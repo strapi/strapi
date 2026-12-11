@@ -254,7 +254,7 @@ strapi
 
 - `getGroupName` gets each action of the page with its entry populated but not sanitized, and returns the name of its group, a string. The name shows to the user as is, so it must not come from fields the user may not read. Anything else, or an error, answers 500.
 - `entry` is `null` for an entry deleted after it was added to the release: `getGroupName` must handle it.
-- The groups follow the order of the actions, except names that look like integers ("2025"), which JavaScript objects list first. Any other name works, `constructor` and `__proto__` included.
+- The groups follow the order of the actions, except names that look like integers ("2025"), which JavaScript objects list first. Any other name works, `constructor` and `toString` included, except `__proto__`: the server keeps that group, but the admin drops it when it refetches the actions.
 - `sort` is optional and goes through the permission sanitizer, as core's group by does. Without a sort that matches the groups, a group can be split across pages.
 - A `groupBy` that no plugin added answers 400, as before. A plugin adds one group by; adding a second, or an option without `getGroupName`, throws and adds nothing.
 - The admin part is the `unstable_inject-group-by-options` hook (see the [release details page](./02-frontend/02-release-details-page.md#plugin-extensions)).
