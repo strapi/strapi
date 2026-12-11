@@ -42,7 +42,7 @@ The entity manager writes relations into join tables and keeps their order. Poly
 
 ### Transactions
 
-`db.transaction(callback)` runs the callback in a Knex transaction. It stores the transaction in an async context (`transactionCtx`), so queries inside the callback use it without an explicit argument. Nested calls reuse the outer transaction. Read [Transactions](./02-transactions.md).
+`db.transaction(callback)` runs the callback in a Knex transaction. It stores the transaction in an async context (`transactionCtx`), so queries that go through `execute()` (`strapi.db.query`, the Document Service) use it inside the callback without an explicit argument. A knex query, and the main query of `stream()`, do not: read [Using knex queries](./02-transactions.md#using-knex-queries). Nested calls reuse the outer transaction. Read [Transactions](./02-transactions.md).
 
 ### Migrations
 

@@ -35,6 +35,7 @@ const models = [
       name: { type: 'string' },
       locale: { type: 'string' },
       publishedAt: { type: 'string' },
+      documentId: { type: 'string' },
       views: { type: 'integer' },
       likes: { type: 'integer' },
       viewCount: { type: 'integer' },
@@ -92,6 +93,8 @@ const setupTables = async (connection: knex.Knex) => {
     t.string('name');
     t.string('locale');
     t.string('published_at');
+    t.string('document_id');
+    t.string('updated_at');
     t.integer('views').defaultTo(10);
     t.integer('likes').defaultTo(10);
     t.integer('view_count').defaultTo(10);
@@ -545,6 +548,122 @@ describe('relation subquery and deep sort paths', () => {
     await connection.destroy();
   });
 
+  it('query builder keeps a scalar orderBy when an unbounded write also sorts on a relation', async () => {
+    const { connection, em } = await compileSql('mysql2', 'mysql');
+
+    const sql = em
+      .createQueryBuilder(TEST_UID)
+      .where({ views: { $gte: 1 } })
+      .orderBy({ views: 'desc', related: { title: 'asc' } })
+      .increment('views', 1)
+      .getKnexQuery()
+      .toString();
+
+    expect(sql).toMatch(/order by `views` desc/i);
+    expect(sql).not.toMatch(/join/i);
+    expect(sql).not.toMatch(/select/i);
+
+    await connection.destroy();
+  });
+
+  it('query builder adds no relation-sort joins to an unpaginated scalar-filtered write', async () => {
+    const { db, connection } = makeDb();
+    await setupTables(connection);
+    const em = createEntityManager(db);
+
+    const qb = em
+      .createQueryBuilder(TEST_UID)
+      .init({ where: { name: 'Hugo LLORIS' }, orderBy: { related: { title: 'asc' } } })
+      .increment('views', 1);
+
+    const sql = qb.getKnexQuery().toString();
+    expect(sql).not.toMatch(/join/i);
+    expect(sql).not.toMatch(/order by/i);
+    expect(sql).not.toMatch(/select/i);
+
+    await qb.execute();
+    expect(await connection('tests').orderBy('id').pluck('views')).toEqual([11, 10, 10]);
+
+    await connection.destroy();
+  });
+
+  it.each([
+    ['offset: 0', { offset: 0 }],
+    ['limit: 0', { limit: 0 }],
+    ['limit: -1 with offset: 0', { limit: -1, offset: 0 }],
+  ])('query builder treats %s as an unpaginated write', async (_label, page) => {
+    const { db, connection } = makeDb();
+    await setupTables(connection);
+    const em = createEntityManager(db);
+
+    const qb = em
+      .createQueryBuilder(TEST_UID)
+      .init({
+        where: { name: 'Hugo LLORIS' },
+        orderBy: { related: { title: 'asc' } },
+        ...page,
+      })
+      .increment('views', 1);
+
+    const sql = qb.getKnexQuery().toString();
+    expect(sql).not.toMatch(/join/i);
+    expect(sql).not.toMatch(/order by/i);
+    expect(sql).not.toMatch(/select/i);
+
+    await qb.execute();
+    expect(await connection('tests').orderBy('id').pluck('views')).toEqual([11, 10, 10]);
+
+    await connection.destroy();
+  });
+
+  it('query builder adds no relation-sort joins when orderBy and a relation filter both apply', async () => {
+    const { db, connection } = makeDb();
+    await setupTables(connection);
+    const em = createEntityManager(db);
+
+    const withSort = em
+      .createQueryBuilder(TEST_UID)
+      .init({ where: { related: 1 }, orderBy: { related: { title: 'asc' } } })
+      .increment('views', 1);
+    const withoutSort = em
+      .createQueryBuilder(TEST_UID)
+      .init({ where: { related: 1 } })
+      .increment('views', 1);
+
+    expect(withSort.getKnexQuery().toString()).toBe(withoutSort.getKnexQuery().toString());
+
+    await withSort.execute();
+    expect(await connection('tests').orderBy('id').pluck('views')).toEqual([11, 10, 11]);
+
+    await connection.destroy();
+  });
+
+  it.each([
+    ['increment', (qb: QueryBuilder) => qb.increment('views', 1)],
+    ['update', (qb: QueryBuilder) => qb.update({ name: 'UPDATED' })],
+    ['delete', (qb: QueryBuilder) => qb.delete()],
+  ])(
+    'query builder drops a relation sort and the limit for limit: -1 on %s',
+    async (_label, apply) => {
+      const { db, connection } = makeDb();
+      await setupTables(connection);
+      const em = createEntityManager(db);
+
+      const qb = em.createQueryBuilder(TEST_UID).init({
+        where: { related: { title: 'Category A' } },
+        orderBy: { related: { title: 'asc' } },
+        limit: -1,
+      });
+
+      const sql = apply(qb).getKnexQuery().toString();
+      expect(sql.match(/left join/gi)).toHaveLength(2);
+      expect(sql).not.toMatch(/order by/i);
+      expect(sql).not.toMatch(/limit/i);
+
+      await connection.destroy();
+    }
+  );
+
   it.each([
     ['increment', (qb: QueryBuilder) => qb.increment('views', 1), 'views', [10, 10, 11]],
     [
@@ -573,6 +692,262 @@ describe('relation subquery and deep sort paths', () => {
       await connection.destroy();
     }
   );
+
+  it('query builder lists the qualified ORDER BY columns in the DISTINCT select (pg SQL)', async () => {
+    // Postgres and MySQL reject an ORDER BY on a column missing from a DISTINCT select list, and
+    // a bare `id` is ambiguous next to the joined tables. Only the SQL is generated here.
+    const { connection, em } = await compileSql('pg', 'postgres');
+
+    const sql = em
+      .createQueryBuilder(TEST_UID)
+      .init({ where: { related: { title: 'Category A' } }, orderBy: { name: 'desc', id: 'asc' } })
+      .first()
+      .increment('views', 1)
+      .getKnexQuery()
+      .toString();
+
+    expect(sql).toMatch(/select distinct "t0"\."id", "t0"\."name" from/i);
+    expect(sql).toMatch(/order by "t0"\."name" desc, "t0"\."id" asc limit 1/i);
+
+    await connection.destroy();
+  });
+
+  it.each([
+    ['first()', (qb: any) => qb.first(), [10, 11, 10]],
+    ['limit 1', (qb: any) => qb.limit(1), [10, 11, 10]],
+    ['offset 1', (qb: any) => qb.offset(1), [11, 10, 11]],
+  ])(
+    'query builder %s with a relation orderBy writes only the rows it picks',
+    async (_label, page, expected) => {
+      const { db, connection } = makeDb();
+      await setupTables(connection);
+      const em = createEntityManager(db);
+
+      // Every row matches; related.title desc puts row 2 (Category B) first, then rows 1 and 3.
+      const qb = em.createQueryBuilder(TEST_UID).init({
+        where: { related: { title: { $startsWith: 'Category' } } },
+        orderBy: { related: { title: 'desc' } },
+      });
+      await page(qb).increment('views', 1).execute();
+
+      expect(await connection('tests').orderBy('id').pluck('views')).toEqual(expected);
+
+      await connection.destroy();
+    }
+  );
+
+  it.each([
+    ['pg', 'postgres'],
+    ['mysql2', 'mysql'],
+  ] as const)(
+    'query builder leaves limit: -1 out of a relation-filtered write (%s SQL)',
+    async (client, dialectClient) => {
+      const { connection, em } = await compileSql(client, dialectClient);
+
+      const sql = em
+        .createQueryBuilder(TEST_UID)
+        .init({
+          where: { related: { title: 'Category A' } },
+          orderBy: { name: 'asc' },
+          limit: -1,
+        })
+        .increment('views', 1)
+        .getKnexQuery()
+        .toString();
+
+      expect(sql).not.toMatch(/limit/i);
+      expect(sql).not.toMatch(/order by/i);
+
+      await connection.destroy();
+    }
+  );
+
+  it('query builder leaves limit: -1 out of a write without a relation filter (mysql SQL)', async () => {
+    const { connection, em } = await compileSql('mysql2', 'mysql');
+
+    const sql = em
+      .createQueryBuilder(TEST_UID)
+      .init({ where: { views: { $gte: 1 } }, orderBy: { views: 'desc' }, limit: -1 })
+      .increment('views', 1)
+      .getKnexQuery()
+      .toString();
+
+    expect(sql).not.toMatch(/limit/i);
+    expect(sql).toMatch(/order by `views` desc/i);
+
+    await connection.destroy();
+  });
+
+  it.each([
+    [
+      'status and a relation',
+      { status: 'asc', related: { title: 'asc' } },
+      { related: { title: 'Category A' } },
+    ],
+    ['status', { status: 'asc' }, { related: { title: 'Category A' } }],
+    ['status without a relation filter', { status: 'asc' }, { views: { $gte: 1 } }],
+  ])(
+    'query builder drops a status sort on an unbounded write: %s (mysql SQL)',
+    async (_label, orderBy, where) => {
+      const { connection, em } = await compileSql('mysql2', 'mysql');
+
+      const sql = em
+        .createQueryBuilder(TEST_UID)
+        .init({ where, orderBy })
+        .increment('views', 1)
+        .getKnexQuery()
+        .toString();
+
+      // A direct UPDATE has no t0 alias for the status expression to read
+      expect(sql).not.toMatch(/order by/i);
+      expect(sql).not.toMatch(/`t0`\.`document_id`/i);
+
+      await connection.destroy();
+    }
+  );
+
+  it.each([
+    ['pg', 'postgres'],
+    ['mysql2', 'mysql'],
+  ] as const)(
+    'query builder names each status sort once in a bounded write (%s SQL)',
+    async (client, dialectClient) => {
+      const { connection, em } = await compileSql(client, dialectClient);
+
+      const sql = em
+        .createQueryBuilder(TEST_UID)
+        .init({
+          where: { related: { title: 'Category A' } },
+          orderBy: [{ status: 'asc' }, { status: 'desc' }],
+        })
+        .first()
+        .increment('views', 1)
+        .getKnexQuery()
+        .toString();
+
+      const name = (index: number) =>
+        client === 'pg' ? `"__strapi_status_order_${index}"` : `\`__strapi_status_order_${index}\``;
+
+      // Each status expression is selected under its own name, and ORDER BY reads those names:
+      // MariaDB rejects two columns with the same name in a derived table, and MySQL does not
+      // match an unnamed CASE in ORDER BY with the one in the select list.
+      expect(sql).toContain(`as ${name(0)}`);
+      expect(sql).toContain(`as ${name(1)}`);
+      expect(sql).toMatch(
+        new RegExp(`order by ${name(0)} asc, ${name(1)} desc, [\`"]t0[\`"]\\.[\`"]id[\`"] asc`)
+      );
+
+      await connection.destroy();
+    }
+  );
+
+  it.each([
+    ['status once', { status: 'asc' }, [11, 10, 10]],
+    ['status twice', [{ status: 'asc' }, { status: 'desc' }], [11, 10, 10]],
+    [
+      'status and a relation sort',
+      [{ status: 'desc' }, { related: { title: 'asc' } }],
+      [11, 10, 10],
+    ],
+  ])('query builder first() sorted by %s writes one row', async (_label, orderBy, views) => {
+    const { db, connection } = makeDb();
+    await setupTables(connection);
+    const em = createEntityManager(db);
+
+    await em
+      .createQueryBuilder(TEST_UID)
+      .init({ where: { related: { title: 'Category A' } }, orderBy })
+      .first()
+      .increment('views', 1)
+      .execute();
+
+    // Every row ties on the status here, so the id tie-breaker picks the lowest id of rows 1 and 3
+    expect(await connection('tests').orderBy('id').pluck('views')).toEqual(views);
+
+    await connection.destroy();
+  });
+
+  it.each([
+    ['pg', 'postgres'],
+    ['mysql2', 'mysql'],
+  ] as const)(
+    'query builder breaks ties of a bounded write by id, as a select does (%s SQL)',
+    async (client, dialectClient) => {
+      const { connection, em } = await compileSql(client, dialectClient);
+
+      const params = { where: { related: { title: 'Category A' } }, orderBy: { views: 'desc' } };
+      const q = (name: string) => (client === 'pg' ? `"${name}"` : `\`${name}\``);
+      const tieBreak = new RegExp(
+        `order by ${q('t0')}\\.${q('views')} desc, ${q('t0')}\\.${q('id')} asc`,
+        'i'
+      );
+
+      const sql = (apply: (qb: QueryBuilder) => QueryBuilder) =>
+        apply(em.createQueryBuilder(TEST_UID).init(params)).getKnexQuery().toString();
+
+      expect(sql((qb) => qb.first().increment('views', 1))).toMatch(tieBreak);
+      expect(sql((qb) => qb.limit(1).increment('views', 1))).toMatch(tieBreak);
+      expect(sql((qb) => qb.offset(1).increment('views', 1))).toMatch(tieBreak);
+      expect(sql((qb) => qb.limit(1).delete())).toMatch(tieBreak);
+
+      await connection.destroy();
+    }
+  );
+
+  it('query builder writes the row an id tie-breaker picks when rows tie', async () => {
+    const { db, connection } = makeDb();
+    await setupTables(connection);
+    const em = createEntityManager(db);
+
+    // Rows 1 and 3 match and tie on views: the lowest id is written first. Row 1 then leads the sort,
+    // and the second write skips it.
+    await em
+      .createQueryBuilder(TEST_UID)
+      .init({ where: { related: { title: 'Category A' } }, orderBy: { views: 'desc' } })
+      .first()
+      .increment('views', 1)
+      .execute();
+
+    await em
+      .createQueryBuilder(TEST_UID)
+      .init({
+        where: { related: { title: 'Category A' } },
+        orderBy: { views: 'desc' },
+        limit: 1,
+        offset: 1,
+      })
+      .increment('likes', 1)
+      .execute();
+
+    expect(await connection('tests').orderBy('id').select('views', 'likes')).toEqual([
+      { views: 11, likes: 10 },
+      { views: 10, likes: 10 },
+      { views: 10, likes: 11 },
+    ]);
+
+    await connection.destroy();
+  });
+
+  it('query builder first() sorted by a relation and then by id writes the right row', async () => {
+    const { db, connection } = makeDb();
+    await setupTables(connection);
+    const em = createEntityManager(db);
+
+    // Rows 1 and 3 are in Category A, row 2 in Category B. A bare `id` is ambiguous next to the joins.
+    await em
+      .createQueryBuilder(TEST_UID)
+      .init({
+        where: { related: { title: { $in: ['Category A', 'Category B'] } } },
+        orderBy: [{ related: { title: 'asc' } }, { id: 'desc' }],
+      })
+      .first()
+      .increment('views', 1)
+      .execute();
+
+    expect(await connection('tests').orderBy('id').pluck('views')).toEqual([10, 10, 11]);
+
+    await connection.destroy();
+  });
 
   it('clone() does not share state arrays with the original', async () => {
     const { db, connection } = makeDb();
@@ -682,39 +1057,43 @@ describe('relation subquery and deep sort paths', () => {
 
   it('deep sort select uses the explicit transaction', async () => {
     const { db, connection } = makeDb();
-    await setupTables(connection);
-    const em = createEntityManager(db);
 
-    const trx = await connection.transaction();
+    // Destroy the pool also when an assertion fails, or a single-file jest run never exits
     try {
-      await trx('tests').where({ id: 1 }).update({ name: 'IN TRANSACTION' });
+      await setupTables(connection);
+      const em = createEntityManager(db);
 
-      const deepSort = em
-        .createQueryBuilder(TEST_UID)
-        .select(['id', 'name'])
-        .orderBy({ related: { title: 'asc' } })
-        .transacting(trx);
+      const trx = await connection.transaction();
+      try {
+        await trx('tests').where({ id: 1 }).update({ name: 'IN TRANSACTION' });
 
-      // The outer builder must be the transaction client. Checking this first avoids execute()
-      // waiting on SQLite's single connection when the transaction was not copied over.
-      expect(deepSort.getKnexQuery().client).toBe(trx.client);
+        const deepSort = em
+          .createQueryBuilder(TEST_UID)
+          .select(['id', 'name'])
+          .orderBy({ related: { title: 'asc' } })
+          .transacting(trx);
 
-      const rows = await deepSort.execute<{ name: string }[]>();
+        // The outer builder must be the transaction client. Checking this first avoids execute()
+        // waiting on SQLite's single connection when the transaction was not copied over.
+        expect(deepSort.getKnexQuery().client).toBe(trx.client);
 
-      expect(rows.map((row) => row.name)).toEqual([
-        'IN TRANSACTION',
-        'Lucas HERNANDEZ',
-        'Samuel UMTITI',
-      ]);
+        const rows = await deepSort.execute<{ name: string }[]>();
+
+        expect(rows.map((row) => row.name)).toEqual([
+          'IN TRANSACTION',
+          'Lucas HERNANDEZ',
+          'Samuel UMTITI',
+        ]);
+      } finally {
+        await trx.rollback();
+      }
+
+      expect(await connection('tests').where({ id: 1 }).first('name')).toEqual({
+        name: 'Hugo LLORIS',
+      });
     } finally {
-      await trx.rollback();
+      await connection.destroy();
     }
-
-    expect(await connection('tests').where({ id: 1 }).first('name')).toEqual({
-      name: 'Hugo LLORIS',
-    });
-
-    await connection.destroy();
   });
 
   it('deep sort stream uses the explicit transaction', async () => {
