@@ -48,4 +48,18 @@ describe('buildEnumTypeDefinition', () => {
       'a_a',
     ]);
   });
+
+  it.each([
+    [['true', 'TRUE'], '"true", "TRUE"', 'TRUE'],
+    [['FALSE', 'draft', 'false'], '"FALSE", "false"', 'FALSE'],
+    [['null', 'NULL'], '"null", "NULL"', 'NULL'],
+  ])('rejects %j because two values get the same name', (values, listed, name) => {
+    expect(() => buildEnum(values)).toThrow(
+      `The values ${listed} of the enum "StatusEnum" have the same name in GraphQL: ${name}.`
+    );
+  });
+
+  it('does not reject a collision that a reserved word does not cause', () => {
+    expect(namesOf(buildEnum(['a b', 'a_b', 'draft']))).toEqual(['a_b', 'draft']);
+  });
 });
