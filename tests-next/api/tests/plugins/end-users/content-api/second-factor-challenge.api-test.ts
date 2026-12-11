@@ -76,7 +76,7 @@ describe('end-users: the second factor at sign-ins other than the password', () 
       'links'
     );
 
-    return links.filter((link) => link.email === email).at(-1)!.token;
+    return links.findLast((link) => link.email === email)!.token;
   };
 
   it('answers a magic link of a user with two-factor on with the challenge, and makes no session', async () => {
@@ -173,7 +173,7 @@ describe('end-users: the second factor at sign-ins other than the password', () 
       SCRIPT,
       'codes'
     );
-    const { otp } = codes.filter((sent) => sent.email === email && sent.type === 'sign-in').at(-1)!;
+    const { otp } = codes.findLast((sent) => sent.email === email && sent.type === 'sign-in')!;
     const answered = await post('/sign-in/email-otp', { email, otp });
 
     expect(answered.body).toMatchObject({ twoFactorRedirect: true });
