@@ -276,6 +276,20 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     }) as Promise<MfaUserStateRow | null>;
 
   /**
+   * Whether the account is locked out for missing its enrolment deadline. The stored lock, as an
+   * administrator sees it: password login refuses it, and so does an admin API token the account
+   * owns. False without a query while the feature is off (flag or kill switch), when login does not
+   * enforce the lock either.
+   */
+  const isLocked = async (userId: Data.ID): Promise<boolean> => {
+    if (!isEnabled()) {
+      return false;
+    }
+    const state = await findState(String(userId));
+    return Boolean(state?.lockedAt);
+  };
+
+  /**
    * The user's state row, created on first use. Two first uses can race: the loser's insert hits
    * the unique `user_id` and it reads the winner's row. Never called inside a transaction, where
    * that failed insert would abort the transaction on Postgres.
@@ -2360,6 +2374,7 @@ const createMfaService = ({ strapi, encryption, auth }: MfaServiceDeps) => {
     requiredForUsers,
     exemptRoleIds,
     enforce,
+    isLocked,
     clearGraceIfStale,
     syncFeatureState,
     unlock,

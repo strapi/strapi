@@ -4757,6 +4757,33 @@ describe('mfa service: enforce', () => {
     });
   });
 
+  // What an admin API token's authentication asks about its owner
+  describe('isLocked', () => {
+    test('is true for a locked account and false once it is unlocked', async () => {
+      const { service } = setup({ user: { mfaGraceUntil: new Date(0), mfaLockedAt: new Date() } });
+
+      await expect(service.isLocked(1)).resolves.toBe(true);
+      await service.unlock('1', { byUserId: '9' });
+      await expect(service.isLocked(1)).resolves.toBe(false);
+    });
+
+    test('is false for an account in its grace period', async () => {
+      const { service } = setup({ user: { mfaGraceUntil: new Date(Date.now() + 60_000) } });
+
+      await expect(service.isLocked(1)).resolves.toBe(false);
+    });
+
+    test('is false without a query while the future flag is off', async () => {
+      const { strapi, stateMocks } = buildStrapi({
+        features: { future: { isEnabled: vi.fn(() => false) } },
+      });
+      const service = createMfaService(defaultDeps(strapi));
+
+      await expect(service.isLocked(1)).resolves.toBe(false);
+      expect(stateMocks.findOne).not.toHaveBeenCalled();
+    });
+  });
+
   // `disable` records a notice, so it must not delete the notice rows. Deleting the *user* is
   // the one caller that wants them gone: left behind they outlive the account, keyed to a
   // `userId` that no longer resolves and carrying the device names parsed from that person's
