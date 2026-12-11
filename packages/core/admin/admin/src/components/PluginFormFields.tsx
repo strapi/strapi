@@ -22,9 +22,9 @@ interface PluginFormFieldsProps {
 interface FieldsProps extends PluginFormFieldsProps {
   values: PluginValues | undefined;
   errors: unknown;
-  // Sets one plugin's path only, so plugins changing their values in the same render keep both
-  setValue: (path: string, value: unknown) => void;
+  setValue: (pluginId: string, value: unknown) => void;
   replacedFields: FormFieldsProps['replacedFields'];
+  parentFolderId?: FormFieldsProps['parentFolderId'];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -52,6 +52,7 @@ const Fields = ({
   errors,
   setValue,
   replacedFields,
+  parentFolderId,
 }: FieldsProps) => {
   const formFields = useStrapiApp('PluginFormFields', (state) => state.formFields);
 
@@ -63,7 +64,7 @@ const Fields = ({
       let onChange = onChanges.get(pluginId);
 
       if (!onChange) {
-        onChange = (value: unknown) => setValue(`plugins.${pluginId}`, value);
+        onChange = (value: unknown) => setValue(pluginId, value);
         onChanges.set(pluginId, onChange);
       }
 
@@ -109,6 +110,7 @@ const Fields = ({
             entityId={entityId}
             copyOf={copyOf}
             replacedFields={replacedFieldsOf(replaces)}
+            parentFolderId={parentFolderId}
           />
         </Grid.Item>
       ))}
@@ -128,13 +130,17 @@ const PluginFormFields = (props: PluginFormFieldsProps) => {
   const errors = useForm('PluginFormFields', (state) => state.errors) as Record<string, unknown>;
   const onChange = useForm('PluginFormFields', (state) => state.onChange);
   const setRoles = React.useCallback((value: unknown) => onChange('roles', value), [onChange]);
+  const setValue = React.useCallback(
+    (pluginId: string, value: unknown) => onChange(`plugins.${pluginId}`, value),
+    [onChange]
+  );
 
   return (
     <Fields
       {...props}
       values={values.plugins}
       errors={errors.plugins}
-      setValue={onChange}
+      setValue={setValue}
       replacedFields={{
         roles: { value: values.roles, error: firstMessage(errors.roles), onChange: setRoles },
       }}
@@ -145,16 +151,55 @@ const PluginFormFields = (props: PluginFormFieldsProps) => {
 /** {@link PluginFormFields} in a Formik form */
 const FormikPluginFormFields = (props: PluginFormFieldsProps) => {
   const { values, errors, setFieldValue } = useFormikContext<{ plugins?: PluginValues }>();
+  const setValue = React.useCallback(
+    (pluginId: string, value: unknown) => setFieldValue(`plugins.${pluginId}`, value),
+    [setFieldValue]
+  );
 
   return (
     <Fields
       {...props}
       values={values.plugins}
       errors={errors.plugins}
-      setValue={setFieldValue}
+      setValue={setValue}
       replacedFields={{}}
     />
   );
 };
 
-export { PluginFormFields, FormikPluginFormFields };
+interface ControlledPluginFormFieldsProps {
+  form: FormFieldsForm;
+  values: PluginValues | undefined;
+  errors?: Record<string, unknown>;
+  /** Called with one plugin's new value. Keep the other plugins' values */
+  onChange: (pluginId: string, value: unknown) => void;
+  disabled?: boolean;
+  entityId?: Data.ID;
+  /** For the `upload-folder` form */
+  parentFolderId?: Data.ID | null;
+}
+
+const ControlledPluginFormFields = ({
+  values,
+  errors,
+  onChange,
+  ...props
+}: ControlledPluginFormFieldsProps) => {
+  const hasFields = useStrapiApp(
+    'ControlledPluginFormFields',
+    (state) => state.formFields.get(props.form).length > 0
+  );
+
+  if (!hasFields) {
+    return null;
+  }
+
+  return (
+    <Grid.Root gap={4}>
+      <Fields {...props} values={values} errors={errors} setValue={onChange} replacedFields={{}} />
+    </Grid.Root>
+  );
+};
+
+export { PluginFormFields, FormikPluginFormFields, ControlledPluginFormFields };
+export type { ControlledPluginFormFieldsProps };

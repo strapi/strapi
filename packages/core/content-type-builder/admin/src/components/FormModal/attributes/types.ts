@@ -4,7 +4,7 @@ import * as yup from 'yup';
 
 import { getRelationType } from '../../../utils/getRelationType';
 import { getTrad } from '../../../utils/getTrad';
-import { toRegressedEnumValue } from '../../../utils/toRegressedEnumValue';
+import { toGraphQLEnumName, toRegressedEnumValue } from '../../../utils/toRegressedEnumValue';
 
 import {
   alreadyUsedAttributeNames,
@@ -176,7 +176,7 @@ export const attributeTypes = {
             }
             const duplicates = uniq(
               values
-                .map(toRegressedEnumValue)
+                .map(toGraphQLEnumName)
                 .filter((value, index, values) => values.indexOf(value) !== index)
             );
 
