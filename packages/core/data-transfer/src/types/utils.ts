@@ -108,6 +108,13 @@ export type IDestinationProviderTransferResults = {};
 export type TransactionCallback = (trx?: Knex.Transaction) => Promise<void>;
 export type Transaction = {
   attach<T = undefined>(callback: TransactionCallback): Promise<T | undefined>;
+  /** Stops accepting work. Does not wait for the commit: use `commit()` for that. */
   end(): boolean;
+  /**
+   * Stops accepting work and settles once the database transaction commits. Rejects if the
+   * commit fails, so callers must await it or handle the rejection. After a rollback it resolves
+   * without committing.
+   */
+  commit(): Promise<void>;
   rollback(): Promise<boolean>;
 };
