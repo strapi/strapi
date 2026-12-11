@@ -422,23 +422,29 @@ describe('update_* / write_* descriptions for a write that creates', () => {
     expect(update.description).toContain('"[uid]" a dynamic-zone entry of that component');
   });
 
-  it('leaves out excluded (shared) attributes and what they hold', () => {
+  it('leaves excluded (shared) attributes out of the fields, but keeps the paths under them', () => {
+    // A new locale fills a shared key from the existing locale, but a shared list that is sent
+    // non-empty is kept as sent, and its entries are validated as a creation: their nested
+    // required lists are still needed.
     const localizedAttrs = {
       name: { type: 'string', required: true },
       code: { type: 'string', required: true },
       seo: { type: 'component', component: 'shared.withlists' },
+      rows: { type: 'component', component: 'shared.withlists', repeatable: true, required: true },
     } as TestAttrs;
+    const exclude = ['code', 'seo', 'rows'];
 
     expect(
-      getRequiredOnCreateFields(mockStrapi, makeModel(localizedAttrs), localizedAttrs, {
-        exclude: ['code', 'seo'],
-      })
+      getRequiredOnCreateFields(mockStrapi, makeModel(localizedAttrs), localizedAttrs, { exclude })
     ).toEqual({ fields: ['name'], nested: [] });
     expect(
       getRequiredOnCreateFields(mockStrapi, makeDpModel(localizedAttrs), localizedAttrs, {
-        exclude: ['code', 'seo'],
+        exclude,
       })
-    ).toEqual({ fields: [], nested: [] });
+    ).toEqual({
+      fields: [],
+      nested: ['seo.links', 'seo.blocks', 'rows[].links', 'rows[].blocks'],
+    });
   });
 
   it('names the fields on update and write, whatever the D&P setting', () => {
@@ -487,7 +493,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
         draftAndPublish: true,
         localized: true,
       });
-      expect(description).toContain('copied from an existing locale');
+      expect(description).toContain('filled from an existing locale of the same document');
       expect(description).toContain('send components without "id" when creating one');
     }
 
@@ -498,7 +504,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       draftAndPublish: true,
       localized: false,
     });
-    expect(notLocalized).not.toContain('copied from an existing locale');
+    expect(notLocalized).not.toContain('filled from an existing locale of the same document');
   });
 
   describe('on a localized model', () => {
@@ -539,7 +545,8 @@ describe('update_* / write_* descriptions for a write that creates', () => {
           ' these fields on that create, although this schema marks them optional: name, items.'
       );
       expect(noDp).not.toContain('code');
-      expect(noDp).toContain('so they need not be sent; a shared value that is sent replaces it');
+      expect(noDp).toContain('a shared value you do send is written to every locale');
+      expect(noDp).toContain('If a required field is still missing, the call fails and names it.');
 
       const dp = toolFor(makeDpModel(localizedAttrs), 'collectionType', 'update_');
       expect(dp).toContain('A write that creates a new locale saves a draft');
@@ -552,14 +559,52 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       expect(noDp).toContain(
         'so the first write of this single type is published immediately: the server requires' +
           ' these fields on that create, although this schema marks them optional: name, code,' +
-          ' items, shared. A write that creates a new locale requires only: name, items.'
+          ' items, shared. A write that creates a new locale fills shared fields from an' +
+          ' existing locale, and otherwise needs: name, items.'
       );
 
       const onlyShared = {
         code: { type: 'string', required: true },
       } as TestAttrs;
       expect(toolFor(makeModel(onlyShared), 'singleType', 'write_')).toContain(
-        'optional: code. A write that creates a new locale requires none of them.'
+        'optional: code. A write that creates a new locale fills shared fields from an existing' +
+          ' locale instead.'
+      );
+    });
+
+    it('keeps the nested paths under a shared list for a new locale (D&P)', () => {
+      const attrs = {
+        rows: {
+          type: 'component',
+          component: 'shared.withlists',
+          repeatable: true,
+          required: true,
+        },
+      } as TestAttrs;
+      const strapi = {
+        ...mockStrapi,
+        localization: {
+          isLocalizedContentType: () => true,
+          getNonLocalizedAttributes: () => ['rows'],
+        },
+      };
+
+      const write = (() => {
+        const model = { ...makeDpModel(attrs), kind: 'singleType' as const };
+        const localizedStrapi = {
+          ...strapi,
+          contentTypes: { [model.uid]: model },
+        } as unknown as typeof mockStrapi;
+        return deriveDisplayedContentTypeMcpToolDefinitions(localizedStrapi, [model]).find((tool) =>
+          tool.name.startsWith('write_')
+        )!.description;
+      })();
+
+      // `rows` itself is filled from the existing locale, so it is not named for a new locale,
+      // but a `rows` entry that is sent still needs its required nested lists.
+      expect(write).toContain(
+        'A write that creates a new locale fills shared fields from an existing locale, and' +
+          ' otherwise needs: inside a component you send, rows[].links, rows[].blocks'
       );
     });
   });

@@ -427,13 +427,22 @@ const dispatchUnion = (
  * the replacement is validated as a creation (`getComponentCreateOrUpdate`), so it must carry
  * the required fields. On a draft it is not, so any subset parses — but the old row is still
  * deleted and replaced, so omitted fields end up empty rather than kept.
+ *
+ * Both say "empty" with one exception: when the call creates a locale, the i18n fill gives the
+ * fields left out of a shared (non-localized) component the existing locale's values
+ * (`fillNonLocalizedAttributes`). The union cannot tell whether its component is shared, so the
+ * exception is stated as a qualifier.
  */
+const SHARED_ON_NEW_LOCALE =
+  ' (In a shared component on a call that creates a locale, omitted fields take the existing' +
+  " locale's values instead.)";
+
 const componentUnionDescription = (mode: InputSchemaMode): string => {
   const replace = targetsDraft(mode)
     ? 'Omit "id" to replace it with a new component built only from the fields you send: ' +
-      'anything omitted is left empty, not kept.'
+      `anything omitted is left empty, not kept.${SHARED_ON_NEW_LOCALE}`
     : 'Omit "id" to replace it: the replacement is created from scratch, so it must include ' +
-      'the required fields, and anything omitted is left empty.';
+      `the required fields, and anything omitted is left empty.${SHARED_ON_NEW_LOCALE}`;
 
   return (
     'Include "id" to update an existing component in place — other fields are optional and ' +
@@ -1006,10 +1015,12 @@ function collectInAttribute(
  *   sent. The update schema relaxes the nested ones (`mode.replacement`), because on an
  *   existing version a draft keeps update semantics, so they are listed in `nested`.
  *
- * `exclude` drops top-level attributes and everything under them. On a localized model, pass
- * the shared (non-localized) attributes for a create of a new locale: the Document Service
- * copies them from an existing locale before validating (`repository.ts` →
- * `copyNonLocalizedFields`), so they are never missing.
+ * `exclude` drops top-level attributes from `fields` only. On a localized model, pass the shared
+ * (non-localized) attributes for a create of a new locale: the Document Service fills them from
+ * an existing locale before validating (`repository.ts` → `copyNonLocalizedFields`), so the key
+ * itself is never missing. What sits under them stays in `nested`: an agent may still send a
+ * shared component or list, the fill keeps a non-empty list as sent, and its entries are then
+ * validated as a creation. Those paths are conditional anyway ("inside a component you send").
  *
  * `describeTool` names the result in the tool description, because the per-tool input schema
  * cannot know whether a call will update or create.
@@ -1029,7 +1040,6 @@ export const getRequiredOnCreateFields = (
 
   for (const [key, attr] of Object.entries(attributes)) {
     if (
-      exclude.has(key) === true ||
       contentTypes.isWritableAttribute(schema as Struct.ContentTypeSchema, key) !== true ||
       contentTypes.isPrivateAttribute(schema as Struct.ContentTypeSchema, key) === true ||
       attr.type === 'relation' ||
@@ -1038,7 +1048,7 @@ export const getRequiredOnCreateFields = (
       continue;
     }
 
-    if ((attr as { required?: boolean }).required === true) {
+    if ((attr as { required?: boolean }).required === true && exclude.has(key) !== true) {
       if (draftAndPublish === false || isAggregateAttribute(attr) === true) {
         fields.push(key);
       }

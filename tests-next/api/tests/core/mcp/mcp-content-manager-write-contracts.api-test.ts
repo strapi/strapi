@@ -82,7 +82,7 @@ const PROMO_COMPONENT = 'mcpwrite.promo';
 /** A dynamic-zone component with a to-many relation, which `get_*` returns as an array. */
 const RELATED_COMPONENT = 'mcpwrite.related';
 
-const DP_FIELDS = ['title', 'subtitle', 'seo', 'items', 'sections', 'promo'];
+const DP_FIELDS = ['title', 'subtitle', 'seo', 'items', 'sections', 'promo', 'sharedRows'];
 const NO_DP_FIELDS = ['title', 'seo'];
 const SINGLE_FIELDS = ['headline', 'seo', 'blocks'];
 const I18N_FIELDS = ['name', 'code'];
@@ -218,6 +218,14 @@ describe('MCP content-manager write contracts (api)', () => {
               repeatable: false,
               pluginOptions: localized,
             },
+            // Shared list whose entries hold a required list: a new locale fills the key from
+            // an existing locale, but entries sent non-empty are kept and checked as a creation.
+            sharedRows: {
+              type: 'component',
+              component: PROMO_COMPONENT,
+              repeatable: true,
+              pluginOptions: shared,
+            },
           },
         });
 
@@ -235,7 +243,7 @@ describe('MCP content-manager write contracts (api)', () => {
         });
 
         // Localized without draft & publish: a new locale is published, but its shared `code`
-        // is copied from an existing locale before the entity validator runs.
+        // is filled from an existing locale before the entity validator runs.
         scaffoldContentType(app, {
           singularName: 'mcp-write-i18n',
           pluralName: 'mcp-write-i18ns',
@@ -609,6 +617,38 @@ describe('MCP content-manager write contracts (api)', () => {
       expect(french?.promo).toMatchObject({ label: 'Promo FR' });
     });
 
+    test('a required list nested under a shared list is still required, as the description says', async () => {
+      const english = await createEnglishDraft();
+
+      // `sharedRows` is shared, so the fill would supply the key, but a non-empty list that is
+      // sent is kept as sent, and each entry is validated as a creation.
+      expectExecutionError(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { items: [], sharedRows: [{ label: 'Row FR' }] },
+        }),
+        `update_${DP_SLUG}`,
+        'links must be defined'
+      );
+      await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
+
+      expectToolOk(
+        await call(`update_${DP_SLUG}`, {
+          documentId: english.documentId,
+          locale: 'fr',
+          data: { items: [], sharedRows: [{ label: 'Row FR', links: [] }] },
+        })
+      );
+      const french = await documents<{ sharedRows: Array<{ label: string }> } | null>(
+        ctx.server,
+        DP_UID,
+        'findOne',
+        { documentId: english.documentId, locale: 'fr', populate: ['sharedRows'] }
+      );
+      expect(french?.sharedRows).toEqual([expect.objectContaining({ label: 'Row FR' })]);
+    });
+
     test('without D&P, a shared required field is copied, so only the localized one is required', async () => {
       const english = await documents<{ documentId: Data.DocumentID }>(
         ctx.server,
@@ -628,7 +668,7 @@ describe('MCP content-manager write contracts (api)', () => {
         'name must be defined'
       );
 
-      // ...but the shared `code` need not be sent: it is copied from the English locale.
+      // ...but the shared `code` need not be sent: it is filled from the English locale.
       expectToolOk(
         await call(`update_${I18N_SLUG}`, {
           documentId: english.documentId,
@@ -783,7 +823,9 @@ describe('MCP content-manager write contracts (api)', () => {
       // ones inside a component it sends.
       const dpUpdate = findTool(tools, `update_${DP_SLUG}`).description;
       expect(dpUpdate).toContain('A write that creates a new locale saves a draft');
-      expect(dpUpdate).toContain(': items; and inside a component you send, promo.links.');
+      expect(dpUpdate).toContain(
+        ': items; and inside a component you send, promo.links, sharedRows[].links ('
+      );
 
       const singleWrite = findTool(tools, `write_${SINGLE_SLUG}`).description;
       expect(singleWrite).toContain('The first write of this single type saves a draft');
@@ -800,7 +842,7 @@ describe('MCP content-manager write contracts (api)', () => {
         'so a write that creates a new locale is published immediately: the server requires' +
           ' these fields on that create, although this schema marks them optional: name.'
       );
-      expect(i18nUpdate).toContain('so they need not be sent; a shared value that is sent');
+      expect(i18nUpdate).toContain('a shared value you do send is written to every locale');
     });
 
     test('localized update and write descriptions name the new-locale fill and component ids', async () => {
@@ -812,13 +854,13 @@ describe('MCP content-manager write contracts (api)', () => {
       // Manager lose the clear the same way, so `tools/list` is where an agent can learn it.
       for (const name of [`update_${DP_SLUG}`, `write_${SINGLE_SLUG}`]) {
         const { description } = findTool(tools, name);
-        expect(description).toContain('copied from an existing locale');
+        expect(description).toContain('filled from an existing locale of the same document');
         expect(description).toContain('send components without "id" when creating one');
       }
 
       // A non-localized model has no new-locale branch.
       expect(findTool(tools, `update_${NO_DP_SLUG}`).description).not.toContain(
-        'copied from an existing locale'
+        'filled from an existing locale of the same document'
       );
     });
   });

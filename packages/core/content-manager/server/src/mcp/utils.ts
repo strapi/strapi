@@ -184,9 +184,12 @@ const createViaUpdateNote = (params: {
     return firstWrite;
   }
 
+  // Loose on purpose: what a new locale still needs depends on the existing locale it is filled
+  // from, so this names the localized fields and the conditional nested paths, nothing more.
   const newLocale = hasRequired(requiredOnNewLocale)
-    ? ` A write that creates a new locale requires only: ${listRequired(requiredOnNewLocale)}.`
-    : ' A write that creates a new locale requires none of them.';
+    ? ' A write that creates a new locale fills shared fields from an existing locale, and' +
+      ` otherwise needs: ${listRequired(requiredOnNewLocale)}.`
+    : ' A write that creates a new locale fills shared fields from an existing locale instead.';
 
   return `${firstWrite}${newLocale}`;
 };
@@ -195,12 +198,15 @@ const createViaUpdateNote = (params: {
  * Note appended to `update`/`write` on a localized model.
  *
  * When `update_*` or `write_*` creates a locale that does not exist yet, the Document Service
- * copies the document's non-localized (shared) attributes from an existing locale
+ * fills the document's non-localized (shared) attributes from an existing locale
  * (`document-service/repository.ts` → `copyNonLocalizedFields` →
- * `fillNonLocalizedAttributes`), so they need not be sent. One that is sent is kept, and the
- * i18n sync then writes it to every other locale. The fill tests `isNil`, so it does not
- * distinguish an omitted key from an explicit `null`: a shared field this schema advertises as
- * nullable is refilled from the other locale rather than cleared.
+ * `fillNonLocalizedAttributes`) before validating. The fill takes the existing value for a
+ * shared field that is omitted or `null` (it tests `isNil`, so a clear sent there does not land),
+ * for an empty list on a shared repeatable component or dynamic zone, and, recursively, for the
+ * keys left out of a shared single component that is sent. A non-empty shared value that is
+ * sent is kept, and the i18n sync then writes the result to every other locale. Since the
+ * result depends on the other locale, the note stays loose: it says what is filled, and that a
+ * field still missing fails the call by name.
  *
  * This is Document Service behaviour, not an MCP one — REST and the admin Content Manager
  * enter at the same seam and lose the clear identically, and the same `null` on an
@@ -211,12 +217,14 @@ const createViaUpdateNote = (params: {
  * them on a create (`assertNoComponentIdsOnCreate`).
  */
 const LOCALIZED_NEW_LOCALE_NOTE =
-  ' When this creates a locale that does not exist yet, non-localized (shared) fields are' +
-  ' copied from an existing locale of the same document, so they need not be sent; a shared' +
-  ' value that is sent replaces it in every locale. The copy happens even over an explicit' +
-  ' null, so a shared field cannot be cleared in the same call that creates the locale.' +
-  ' Clearing one on a locale that already exists works normally. Component "id"s also only' +
-  ' apply to a locale that already exists: send components without "id" when creating one.';
+  ' When this creates a locale that does not exist yet, shared (non-localized) fields are' +
+  ' filled from an existing locale of the same document: fields left out, null values, keys' +
+  ' left out of a shared component, and empty lists on shared repeatable components or dynamic' +
+  " zones all take the existing locale's value, and a shared value you do send is written to" +
+  ' every locale. So a shared field cannot be cleared in the same call that creates the locale;' +
+  ' clearing one on a locale that already exists works normally. If a required field is still' +
+  ' missing, the call fails and names it. Component "id"s only apply to a locale that already' +
+  ' exists: send components without "id" when creating one.';
 
 /**
  * Generates the `title` and `description` metadata for a derived MCP tool.

@@ -159,9 +159,13 @@ describe('buildDataSchema | components and dynamic zones', () => {
     // what happens to them instead.
     expect(describe(makeDpModel)).not.toContain('must include the required fields');
     expect(describe(makeDpModel)).toContain('anything omitted is left empty, not kept');
-    // Both say that an `id` does not apply when the call creates the locale.
+    // Both say that an `id` does not apply when the call creates the locale, and that "empty"
+    // does not hold for a shared component there: the i18n fill gives it the existing values.
     for (const make of [makeModel, makeDpModel]) {
       expect(describe(make)).toContain('only applies to a locale that already exists');
+      expect(describe(make)).toContain(
+        "In a shared component on a call that creates a locale, omitted fields take the existing locale's values instead."
+      );
     }
   });
 
