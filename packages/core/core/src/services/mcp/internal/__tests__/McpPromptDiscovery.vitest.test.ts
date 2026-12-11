@@ -1,10 +1,13 @@
 import { describe, test, expect, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
-import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { completable, InMemoryTransport } from '@modelcontextprotocol/server';
 import type { Core, Modules } from '@strapi/types';
 import { z } from '@strapi/utils';
 import { McpCapabilityDefinitionRegistry } from '../McpCapabilityDefinitionRegistry';
 import { createMcpServerWithRegistries } from '../McpServerFactory';
+
+const ARGS_SCHEMA_HINT =
+  'Prompt arguments arrive as strings: declare argsSchema as z.object() with z.string() fields (z.iso.date() for a date, not z.date() or z.coerce.date()).';
 
 const AUTH: Modules.MCP.McpCapabilityAuth = { policies: [{ action: 'test.read' }] };
 
@@ -106,7 +109,7 @@ describe('MCP prompt discovery', () => {
 
         expect(strapi.log.error).toHaveBeenCalledTimes(1);
         expect(strapi.log.error).toHaveBeenCalledWith(
-          `[MCP] Failed to register prompt "unconvertible" with MCP server: argsSchema cannot be converted to JSON Schema: ${reason}`
+          `[MCP] Failed to register prompt "unconvertible" with MCP server: argsSchema cannot be converted to JSON Schema: ${reason}. ${ARGS_SCHEMA_HINT}`
         );
         expect(registries.prompts.status('unconvertible')).toBe('disabled');
         expect(registries.prompts.status('healthy-before')).toBe('enabled');
@@ -117,7 +120,7 @@ describe('MCP prompt discovery', () => {
         ).resolves.toMatchObject({ messages: [{ role: 'user' }] });
         await expect(
           client.getPrompt({ name: 'unconvertible', arguments: { due: '2026-09-17' } })
-        ).rejects.toThrow();
+        ).rejects.toThrow(/Prompt unconvertible not found/);
       } finally {
         await close();
       }
@@ -132,17 +135,20 @@ describe('MCP prompt discovery', () => {
     definePrompt(prompts, 'not-an-object', z.string());
     definePrompt(prompts, 'healthy', z.object({ topic: z.string() }));
 
-    const { client, close } = await connectClient(strapi, prompts);
+    const { client, registries, close } = await connectClient(strapi, prompts);
 
     try {
       const { prompts: advertisedPrompts } = await client.listPrompts();
 
       expect(advertisedPrompts.map((prompt) => prompt.name)).toEqual(['healthy']);
+      expect(strapi.log.error).toHaveBeenCalledTimes(1);
       expect(strapi.log.error).toHaveBeenCalledWith(
         expect.stringContaining(
           '[MCP] Failed to register prompt "not-an-object" with MCP server: argsSchema cannot be converted to JSON Schema: '
         )
       );
+      expect(registries.prompts.status('not-an-object')).toBe('disabled');
+      expect(registries.prompts.status('healthy')).toBe('enabled');
     } finally {
       await close();
     }
@@ -167,7 +173,7 @@ describe('MCP prompt discovery', () => {
       ]);
       expect(strapi.log.error).toHaveBeenCalledTimes(1);
       expect(strapi.log.error).toHaveBeenCalledWith(
-        '[MCP] Failed to register prompt "raw-unconvertible" with MCP server: argsSchema cannot be converted to JSON Schema: Date cannot be represented in JSON Schema'
+        `[MCP] Failed to register prompt "raw-unconvertible" with MCP server: argsSchema cannot be converted to JSON Schema: Date cannot be represented in JSON Schema. ${ARGS_SCHEMA_HINT}`
       );
     } finally {
       await close();
@@ -215,6 +221,114 @@ describe('MCP prompt discovery', () => {
 
       expect(advertisedPrompts.map((prompt) => prompt.name)).toEqual(['input-convertible']);
       expect(strapi.log.error).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  });
+  test.each([
+    [
+      'an unconvertible schema',
+      () => z.object({ due: z.date() }),
+      'argsSchema cannot be converted to JSON Schema: Date cannot be represented in JSON Schema',
+    ],
+    // Not schemas at all: registerPrompt throws for them, so the probe rejects them up front.
+    [
+      'a plain object',
+      () => ({ due: 'date' }),
+      'argsSchema must be a Standard Schema or a raw Zod shape',
+    ],
+    [
+      'zod 3 fields',
+      () => ({ due: { _def: { typeName: 'ZodString' } } }),
+      'argsSchema fields must be Zod v4 schemas, but a field is a Zod v3 schema: import z from `@strapi/utils` or `zod/v4`',
+    ],
+    [
+      'zod 4 and zod 3 fields mixed',
+      () => ({ topic: z.string(), due: { _def: { typeName: 'ZodString' } } }),
+      'argsSchema fields must be Zod v4 schemas, but a field is a Zod v3 schema: import z from `@strapi/utils` or `zod/v4`',
+    ],
+    ['null', () => null, 'argsSchema must be a Standard Schema or a raw Zod shape'],
+  ])(
+    'a prompt with %s as argsSchema is logged once, not on every request',
+    async (_label, argsSchema, reason) => {
+      const strapi = createStrapi();
+      const prompts = new McpCapabilityDefinitionRegistry<
+        'prompt',
+        Modules.MCP.McpPromptDefinition
+      >('prompt');
+      definePrompt(prompts, 'rejected', argsSchema() as unknown as z.ZodTypeAny);
+      definePrompt(prompts, 'healthy', z.object({ topic: z.string() }));
+
+      // A new MCP server, and so a new registration, is built for every request.
+      for (let request = 0; request < 3; request += 1) {
+        const { client, registries, close } = await connectClient(strapi, prompts);
+
+        try {
+          const { prompts: advertisedPrompts } = await client.listPrompts();
+
+          expect(advertisedPrompts.map((prompt) => prompt.name)).toEqual(['healthy']);
+          expect(registries.prompts.status('rejected')).toBe('disabled');
+          await expect(client.getPrompt({ name: 'rejected', arguments: {} })).rejects.toThrow(
+            /Prompt rejected not found/
+          );
+        } finally {
+          await close();
+        }
+      }
+
+      expect(strapi.log.error).toHaveBeenCalledTimes(1);
+      expect(strapi.log.error).toHaveBeenCalledWith(
+        `[MCP] Failed to register prompt "rejected" with MCP server: ${reason}. ${ARGS_SCHEMA_HINT}`
+      );
+    }
+  );
+
+  test('a rejected prompt does not advertise completions', async () => {
+    const strapi = createStrapi();
+    const prompts = new McpCapabilityDefinitionRegistry<'prompt', Modules.MCP.McpPromptDefinition>(
+      'prompt'
+    );
+    definePrompt(
+      prompts,
+      'unconvertible-completable',
+      z.object({
+        topic: completable(z.string(), () => ['strapi']),
+        due: z.date(),
+      })
+    );
+    definePrompt(prompts, 'healthy', z.object({ topic: z.string() }));
+
+    const { client, close } = await connectClient(strapi, prompts);
+
+    try {
+      expect(client.getServerCapabilities()?.completions).toBeUndefined();
+      await expect(client.listPrompts()).resolves.toMatchObject({ prompts: [{ name: 'healthy' }] });
+    } finally {
+      await close();
+    }
+  });
+
+  test('a completable prompt that converts still advertises completions', async () => {
+    const strapi = createStrapi();
+    const prompts = new McpCapabilityDefinitionRegistry<'prompt', Modules.MCP.McpPromptDefinition>(
+      'prompt'
+    );
+    definePrompt(
+      prompts,
+      'completable',
+      z.object({ topic: completable(z.string(), () => ['strapi']) })
+    );
+
+    const { client, close } = await connectClient(strapi, prompts);
+
+    try {
+      expect(client.getServerCapabilities()?.completions).toEqual({});
+      await expect(
+        client.complete({
+          ref: { type: 'ref/prompt', name: 'completable' },
+          argument: { name: 'topic', value: 'str' },
+        })
+      ).resolves.toMatchObject({ completion: { values: ['strapi'] } });
     } finally {
       await close();
     }
