@@ -25,6 +25,7 @@ const builder = vi.hoisted(() => ({
   editContentType: vi.fn(),
   createComponent: vi.fn(),
   editComponent: vi.fn(),
+  assertRelationPairs: vi.fn(),
   writeFiles: vi.fn(),
   renameComponentRows: vi.fn(),
   rollback: vi.fn(),

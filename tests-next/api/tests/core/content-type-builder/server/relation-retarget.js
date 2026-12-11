@@ -21,12 +21,6 @@ module.exports = {
       return strapi.db.connection.schema.hasTable(name);
     },
 
-    /** Drops the reload requests of this worker to the `strapi develop` process. */
-    holdReloads() {
-      const send = process.send.bind(process);
-      process.send = (message, ...args) => (message === 'reload' ? true : send(message, ...args));
-    },
-
     /** The service of `strapi rename:field`. */
     async renameAttribute({ strapi }, { uid, oldName, newName }) {
       strapi.reload.isWatching = false;
