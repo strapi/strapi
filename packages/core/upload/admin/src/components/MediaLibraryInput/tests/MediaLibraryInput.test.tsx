@@ -725,6 +725,120 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(await screen.findByText(/You can't upload this type of file/)).toBeInTheDocument();
     });
 
+    describe('with an .ogg file, which browsers report as audio/ogg whatever it holds', () => {
+      const ogg = (name: string) => new File(['x'], name, { type: 'audio/ogg' });
+
+      const settleAs = async (name: string, mime: string) => {
+        await act(async () => {
+          request(name).resolve({ ...asset(nextId(), name), mime, ext: '.ogg' });
+        });
+      };
+
+      it('uploads it to a videos field and attaches it once stored as a video', async () => {
+        renderInput({ attribute: { allowedTypes: ['videos'] } });
+
+        dropFiles([ogg('clip.ogg')]);
+
+        await waitFor(() => expect(requests).toHaveLength(1));
+        await settleAs('clip.ogg', 'video/ogg');
+
+        expect(screen.getByRole('button', { name: 'Remove clip.ogg' })).toBeInTheDocument();
+      });
+
+      it('leaves it off a videos field when stored as audio, and says so', async () => {
+        renderInput({ attribute: { allowedTypes: ['videos'] } });
+
+        dropFiles([ogg('song.ogg')]);
+
+        await waitFor(() => expect(requests).toHaveLength(1));
+        await settleAs('song.ogg', 'audio/ogg');
+
+        expect(
+          await screen.findByText(
+            'song.ogg was added to the Media Library, but this field only accepts videos.'
+          )
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Remove song.ogg' })).not.toBeInTheDocument();
+      });
+
+      it('still refuses it on an images field, and uploads nothing', async () => {
+        renderInput({ attribute: { multiple: true, allowedTypes: ['images'] } });
+
+        dropFiles([ogg('clip.ogg')]);
+
+        expect(await screen.findByText(/You can't upload this type of file/)).toBeInTheDocument();
+        expect(mockUploadFileViaXHR).not.toHaveBeenCalled();
+      });
+
+      it('names every file of the drop it leaves off in a single warning', async () => {
+        renderInput({ attribute: { multiple: true, allowedTypes: ['videos'] } });
+
+        dropFiles([ogg('one.ogg'), ogg('two.ogg')]);
+
+        await waitFor(() => expect(requests).toHaveLength(1));
+        await settleAs('one.ogg', 'audio/ogg');
+        await waitFor(() => expect(requests).toHaveLength(2));
+        await settleAs('two.ogg', 'audio/ogg');
+
+        expect(
+          await screen.findByText(
+            'one.ogg, two.ogg were added to the Media Library, but this field only accepts videos.'
+          )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/^one\.ogg was added/)).not.toBeInTheDocument();
+      });
+    });
+
+    it('uploads an .ogv to an audios field and attaches it once stored as audio', async () => {
+      renderInput({ attribute: { allowedTypes: ['audios'] } });
+
+      dropFiles([new File(['x'], 'song.ogv', { type: 'video/ogg' })]);
+
+      await waitFor(() => expect(requests).toHaveLength(1));
+      await act(async () => {
+        request('song.ogv').resolve({ ...asset(nextId(), 'song.ogv'), mime: 'audio/ogg' });
+      });
+
+      expect(screen.getByRole('button', { name: 'Remove song.ogv' })).toBeInTheDocument();
+    });
+
+    describe('with a file the browser gives no mime', () => {
+      const typeless = (name: string) => new File(['x'], name, { type: '' });
+
+      const settleAs = async (name: string, mime: string) => {
+        await act(async () => {
+          request(name).resolve({ ...asset(nextId(), name), mime });
+        });
+      };
+
+      it('uploads it to a videos field and attaches it once stored as a video', async () => {
+        renderInput({ attribute: { allowedTypes: ['videos'] } });
+
+        dropFiles([typeless('clip')]);
+
+        await waitFor(() => expect(requests).toHaveLength(1));
+        await settleAs('clip', 'video/mp4');
+
+        expect(screen.getByRole('button', { name: 'Remove clip' })).toBeInTheDocument();
+      });
+
+      it('leaves it off a videos field when stored as something else, and says so', async () => {
+        renderInput({ attribute: { allowedTypes: ['videos'] } });
+
+        dropFiles([typeless('notes')]);
+
+        await waitFor(() => expect(requests).toHaveLength(1));
+        await settleAs('notes', 'application/pdf');
+
+        expect(
+          await screen.findByText(
+            'notes was added to the Media Library, but this field only accepts videos.'
+          )
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Remove notes' })).not.toBeInTheDocument();
+      });
+    });
+
     it('removes an asset from its menu', async () => {
       const { user } = renderInput(multiple, {
         cover: [asset(1, 'one.png'), asset(2, 'two.png')],
