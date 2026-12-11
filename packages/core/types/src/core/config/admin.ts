@@ -96,6 +96,13 @@ export interface Auth {
   };
   /** @experimental See {@link Mfa}. */
   mfa?: Mfa;
+  registrationToken?: {
+    /**
+     * Lifetime of an admin invitation (registration) link. Accepts a number of seconds or a
+     * shorthand string such as `'48h'` / `'7d'`. Defaults to `'7d'`.
+     */
+    expiresIn?: string | number;
+  };
 }
 
 export interface TransferToken {
