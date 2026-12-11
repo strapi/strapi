@@ -73,3 +73,18 @@ export const totpFor = (secret: string, { stepsAgo = 0 }: { stepsAgo?: number } 
     secret: base32Decode(secret),
     timestamp: Math.floor(Date.now() / 1000) - stepsAgo * 30,
   });
+
+/**
+ * Resolves once at least `seconds` are left in the current 30-second step, waiting for the next
+ * step when fewer are. The code of the previous step (`totpFor(secret, { stepsAgo: 1 })`) is refused
+ * once the step ends, so a test waits for this before it generates one and sends it: at most
+ * `seconds`, and only when the step is about to end.
+ */
+export const timeLeftInStep = async (seconds: number) => {
+  const left = 30 - ((Date.now() / 1000) % 30);
+  if (left < seconds) {
+    await new Promise((resolve) => {
+      setTimeout(resolve, left * 1000 + 50);
+    });
+  }
+};

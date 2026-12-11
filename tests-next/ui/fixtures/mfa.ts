@@ -1,4 +1,10 @@
-import { queryDb, totpFor, type SeedResult, type Server } from '@strapi/tests-shared';
+import {
+  queryDb,
+  timeLeftInStep,
+  totpFor,
+  type SeedResult,
+  type Server,
+} from '@strapi/tests-shared';
 
 /**
  * Two-factor authentication helpers of the `tests/admin/mfa-*` specs, which run on the `admin-mfa`
@@ -59,6 +65,7 @@ export const enrolTotp = async (
     headers: { [REAUTH_HEADER]: stepUp.data.reauthToken },
   });
   const { secret } = enrol.data;
+  await timeLeftInStep(5);
   const verify = await adminApi<{ data: { recoveryCodes: string[] } }>(
     server,
     token,

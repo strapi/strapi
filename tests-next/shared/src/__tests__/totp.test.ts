@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import { base32Decode, generateTotp, totpFor } from '../totp';
+import { base32Decode, generateTotp, timeLeftInStep, totpFor } from '../totp';
 
 describe('test-side TOTP', () => {
   afterEach(() => {
@@ -30,5 +30,27 @@ describe('test-side TOTP', () => {
     expect(totpFor(secret)).toBe('081804');
     vi.setSystemTime((1111111109 + 30) * 1000);
     expect(totpFor(secret, { stepsAgo: 1 })).toBe('081804');
+  });
+
+  test('timeLeftInStep waits for the next step only when the current one is about to end', async () => {
+    vi.useFakeTimers({ now: (30 * 1000 + 10) * 1000 });
+    let done = false;
+    const early = timeLeftInStep(5).then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toBe(true);
+    await early;
+
+    vi.setSystemTime((30 * 1000 + 27) * 1000);
+    done = false;
+    const late = timeLeftInStep(5).then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(done).toBe(true);
+    await late;
   });
 });

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { totpFor } from '@strapi/tests-shared';
+import { timeLeftInStep, totpFor } from '@strapi/tests-shared';
 
 import { Notifications, StepUp, type StepUpProof } from '../components';
 
@@ -185,6 +185,10 @@ export class ProfileTwoFactor {
     const key = dialog.getByTestId('mfa-manual-key');
     await expect(key).toBeVisible();
     const secret = ((await key.textContent()) ?? '').replace(/\s+/g, '');
+    if (stepsAgo > 0) {
+      // Room for the form and the request: the previous step's code is refused once the step ends.
+      await timeLeftInStep(8);
+    }
     await dialog
       .getByRole('textbox', { name: 'Authentication code' })
       .fill(totpFor(secret, { stepsAgo }));
