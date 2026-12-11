@@ -2,6 +2,8 @@ import path from 'node:path';
 
 import type { Data, UID } from '@strapi/types';
 import {
+  base32Decode,
+  generateTotp,
   queryDb,
   runInServer,
   scaffoldConfig,
@@ -20,7 +22,6 @@ import {
   type Response,
   type SetupAppOptions,
 } from '../../../helpers';
-import { base32Decode, generateTotp } from './totp';
 
 /**
  * Helpers of the two-factor API suites (`admin-mfa-*.api-test.ts`). The suites were written for

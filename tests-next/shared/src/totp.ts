@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 
 /**
- * A test-side TOTP code generator for the two-factor API and e2e suites. The server's own
+ * A test-side TOTP code generator for the two-factor API and ui suites. The server's own
  * implementation is internal to `@strapi/admin`, and an independent one here is also a check on it:
  * a code the server accepts was produced without reusing its code.
  */
@@ -59,3 +59,17 @@ export const generateTotp = ({
 
   return String(binary % 10 ** digits).padStart(digits, '0');
 };
+
+/**
+ * The code of a base32 enrolment secret for the current 30-second step, or for a step before it.
+ *
+ * The admin server accepts the step before the current one (`window.back: 1`) and spends steps
+ * one way: each accepted code moves a per-account watermark, and a step at or below it is refused.
+ * A test that enrols with the code of the previous step (`stepsAgo: 1`) can use the current step
+ * right after, with no wait for the next one.
+ */
+export const totpFor = (secret: string, { stepsAgo = 0 }: { stepsAgo?: number } = {}) =>
+  generateTotp({
+    secret: base32Decode(secret),
+    timestamp: Math.floor(Date.now() / 1000) - stepsAgo * 30,
+  });
