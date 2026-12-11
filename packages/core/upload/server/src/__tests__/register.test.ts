@@ -16,6 +16,7 @@ import sharp from 'sharp';
 import { errors } from '@strapi/utils';
 import { register } from '../register';
 import createProviderService from '../services/provider';
+import { getProviderName, isProviderFile } from '../utils/provider-name';
 /* eslint-enable import/first */
 
 const exampleMiddlewaresConfig = [
@@ -38,6 +39,7 @@ const exampleMiddlewaresConfig = [
 let mockProviderInstance: Record<string, unknown> | undefined;
 
 jest.mock('@strapi/provider-upload-local', () => ({
+  name: 'local',
   init() {
     global.strapi.config.set('middlewares', exampleMiddlewaresConfig);
 
@@ -298,6 +300,36 @@ describe('Upload plugin register', () => {
       const provider = strapi.plugin('upload').provider;
       expect(provider.uploadStream).toBeUndefined();
       expect(provider.upload).toEqual(expect.any(Function));
+
+      emitWarning.mockRestore();
+    });
+  });
+
+  describe('provider name', () => {
+    test('a configured name in another case resolves the package, and files store the module name', async () => {
+      // Resolved as `@strapi/provider-upload-local`: register lowercases the configured name.
+      global.strapi = mockStrapi({ provider: 'Local' }, {});
+
+      await register({ strapi });
+
+      expect(strapi.plugin('upload').provider.name).toBe('local');
+      expect(getProviderName(strapi)).toBe('local');
+
+      // Files uploaded before store the configured string, new ones the module name: both match.
+      expect(isProviderFile(strapi, { provider: 'Local' })).toBe(true);
+      expect(isProviderFile(strapi, { provider: 'local' })).toBe(true);
+      expect(isProviderFile(strapi, { provider: 'aws-s3' })).toBe(false);
+    });
+
+    test('a module without a name keeps the configured name', async () => {
+      // This module has no `uploadStream`, which register warns about.
+      const emitWarning = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+      global.strapi = mockStrapi({ provider: 'upload-only-with-undefined-stream' }, {});
+
+      await register({ strapi });
+
+      expect(getProviderName(strapi)).toBe('upload-only-with-undefined-stream');
+      expect(isProviderFile(strapi, { provider: 'upload-only-with-undefined-stream' })).toBe(true);
 
       emitWarning.mockRestore();
     });

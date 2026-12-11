@@ -18,6 +18,7 @@ import type { Core, Data, UID } from '@strapi/types';
 import { FILE_MODEL_UID, FOLDER_MODEL_UID, ALLOWED_WEBHOOK_EVENTS } from '../constants';
 import { getService } from '../utils';
 import { findAndCountRestPage } from '../utils/rest-pagination';
+import { getProviderName, isProviderFile } from '../utils/provider-name';
 import { AUDITED_EVENTS, getUploadSettingsChanges, toAuditedFile } from '../audit-logs';
 
 import type { Config, File, InputFile, UploadableFile, FileInfo } from '../types';
@@ -491,10 +492,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     }
 
     // Delete any formats that existed on the old file but are not present on the new one
-    if (
-      oldFile.formats &&
-      oldFile.provider === strapi.config.get<Config>('plugin::upload').provider
-    ) {
+    if (oldFile.formats && isProviderFile(strapi, oldFile)) {
       for (const oldKey of Object.keys(oldFile.formats)) {
         if (!newFormatKeys.has(oldKey)) {
           const oldFormat = oldFile.formats[oldKey] as File;
@@ -513,7 +511,6 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
   async function uploadFileAndPersist(fileData: UploadableFile, opts?: CommonOptions) {
     const { user } = opts ?? {};
 
-    const config = strapi.config.get<Config>('plugin::upload');
     const { isImage } = getService('image-manipulation');
 
     await getService('provider').checkFileSize(fileData);
@@ -524,7 +521,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       await getService('provider').upload(fileData);
     }
 
-    _.set(fileData, 'provider', config.provider);
+    _.set(fileData, 'provider', getProviderName(strapi));
 
     // Persist file(s)
     return add(fileData, { user });
@@ -566,8 +563,6 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
     opts?: CommonOptions
   ) {
     const { user } = opts ?? {};
-
-    const config = strapi.config.get<Config>('plugin::upload');
 
     const { isImage } = getService('image-manipulation');
 
@@ -612,7 +607,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
       // like a fresh upload of the same file.
       _.assign(fileData, { width: null, height: null, formats: null });
 
-      if (dbFile.provider === config.provider) {
+      if (isProviderFile(strapi, dbFile)) {
         if (await isImage(fileData)) {
           await replaceImage(fileData, dbFile);
         } else {
@@ -635,7 +630,7 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
         await getService('provider').upload(fileData);
       }
 
-      _.set(fileData, 'provider', config.provider);
+      _.set(fileData, 'provider', getProviderName(strapi));
     } finally {
       // delete temporary folder
       await fse.remove(tmpWorkingDirectory);
@@ -814,10 +809,8 @@ export default ({ strapi }: { strapi: Core.Strapi }) => {
   }
 
   async function remove(file: File) {
-    const config = strapi.config.get<Config>('plugin::upload');
-
     // execute delete function of the provider
-    if (file.provider === config.provider) {
+    if (isProviderFile(strapi, file)) {
       await strapi.plugin('upload').provider.delete(file);
 
       if (file.formats) {

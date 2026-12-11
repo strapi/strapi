@@ -11,8 +11,9 @@ import { async, errors, file as fileUtils } from '@strapi/utils';
 
 import { FOLDER_MODEL_UID, FILE_MODEL_UID } from '../constants';
 import { getService } from '../utils';
+import { isProviderFile } from '../utils/provider-name';
 
-import { Config, type File } from '../types';
+import type { File } from '../types';
 import type { UploadTooLargeDetails } from '../../../shared/contracts/files';
 
 const { ApplicationError, ValidationError } = errors;
@@ -295,12 +296,11 @@ const deleteByIds = async (ids: number[] = []) => {
 
 const signFileUrls = async (file: File) => {
   const { provider } = strapi.plugins.upload;
-  const { provider: providerConfig } = strapi.config.get<Config>('plugin::upload');
   const isPrivate = await provider.isPrivate();
   file.isUrlSigned = false;
 
   // Check file provider and if provider is private
-  if (file.provider !== providerConfig || !isPrivate) {
+  if (!isProviderFile(strapi, file) || !isPrivate) {
     return file;
   }
 

@@ -7,7 +7,8 @@
  * function, contract or not, in an async function whose second argument defaults to the method's
  * `actionOptions` entry, and ignores the other members, so `strapi.plugin('upload').provider` is
  * not the object `init` returns. `replace` and `replaceStream` take that entry as their third
- * argument instead. Arguments after the options are forwarded as is.
+ * argument instead. Arguments after the options are forwarded as is. The plugin also sets the
+ * module's `name` on it.
  *
  * The members use method syntax, so their parameters are checked bivariantly: a provider can
  * declare its own, narrower file and options types, as the published providers do.
@@ -129,7 +130,7 @@ export type Provider = UploadMethods & {
 
 /**
  * An upload provider module, such as `@strapi/provider-upload-local`, as the upload plugin loads it.
- * Members besides `init` are allowed, such as a `name`; the plugin reads only `init`.
+ * It exports its `name`, and may carry other members.
  *
  * The plugin `require`s the module and reads `init` from it, with no `.default` interop, so the
  * module must be the CommonJS export itself. Check it with `satisfies`, which needs this package
@@ -139,6 +140,7 @@ export type Provider = UploadMethods & {
  * import type { Providers } from '@strapi/types';
  *
  * export = {
+ *   name: 'cdn',
  *   init(options: { baseUrl: string }) {
  *     return {
  *       async uploadStream(file) { file.url = `${options.baseUrl}/${file.hash}${file.ext}`; },
@@ -154,6 +156,8 @@ export type Provider = UploadMethods & {
  * @template TProvider - The provider `init` returns, with its members outside the contract.
  */
 export type Factory<TOptions = Record<string, unknown>, TProvider extends Provider = Provider> = {
+  /** The provider name, such as `local`. */
+  name: string;
   init(options: TOptions): TProvider;
   [member: string]: unknown;
 };

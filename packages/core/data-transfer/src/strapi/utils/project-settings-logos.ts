@@ -6,6 +6,8 @@ import { lookup as lookupMimeType } from 'mime-types';
 import * as webStream from 'stream/web';
 import type { Core } from '@strapi/types';
 
+import { getUploadProviderName, isUploadProviderFile } from './upload-provider-name';
+
 export const PROJECT_SETTINGS_CORE_STORE_KEY = 'core_admin_project-settings';
 
 export const PROJECT_SETTINGS_LOGO_FIELDS = ['menuLogo', 'authLogo'] as const;
@@ -88,7 +90,7 @@ const getRemoteLogoUrl = async (strapi: Core.Strapi, logo: ProjectSettingsLogo) 
   const providerName = getConfiguredUploadProvider(strapi);
 
   if (
-    logo.provider === providerName &&
+    isUploadProviderFile(strapi, logo.provider, providerName) &&
     typeof provider?.isPrivate === 'function' &&
     typeof provider?.getSignedUrl === 'function' &&
     (await provider.isPrivate())
@@ -218,7 +220,7 @@ const uploadLogoFromTransferBuffer = async (strapi: Core.Strapi, logo: ProjectSe
   }
 
   const { __transferBuffer: transferBuffer, ...logoWithoutBuffer } = logo;
-  const provider = getConfiguredUploadProvider(strapi);
+  const provider = getUploadProviderName(strapi, getConfiguredUploadProvider(strapi));
   const mime = getLogoMimeType(logoWithoutBuffer);
 
   const content = Buffer.from(transferBuffer, 'base64');
