@@ -61,7 +61,9 @@ A provider can return `true` from `isPrivate()` and implement `getSignedUrl(file
 
 An asset is used when at least one row of the join table of the file `related` relation (`files_related_mph` by default) references it. This covers media fields of content types, and media fields inside components and dynamic zones, because each component has its own row. Drafts, published versions and every locale count, and the permissions of the viewer are ignored. `getUsedFileIdsSubquery` in `server/src/services/file.ts` holds this definition. With the `unstableMediaLibraryAssetUsage` [future flag](../../../architecture/10-future-flags.md), the admin files list accepts an `isUsed` filter that uses it.
 
-A component row that outlives its entry keeps its media references, so its assets still count as used. The Document Service cleans them up when it deletes an entry, but `strapi.db.query(uid).deleteMany` does not ([#25852](https://github.com/strapi/strapi/pull/25852)), and existing databases can already hold such rows. Whether usage should ignore them must be decided before the future flag is removed.
+The same flag enables `GET /upload/files/:id/references`, which lists the documents that use an asset, one item per document, with a status per locale. Unlike the `isUsed` filter, it resolves component rows to the entry that owns them and applies the Content Manager read permissions of the viewer; documents the viewer cannot read are only counted (`meta.counts.hidden`).
+
+A component row that outlives its entry keeps its media references, so the `isUsed` filter still counts its assets as used, while the references endpoint ignores it, because no entry owns it. The Document Service cleans these rows up when it deletes an entry, but `strapi.db.query(uid).deleteMany` does not ([#25852](https://github.com/strapi/strapi/pull/25852)), and existing databases can already hold such rows. Whether usage should ignore them must be decided before the future flag is removed.
 
 ### Admin part
 
