@@ -5,7 +5,7 @@ import { generate } from '@strapi/openapi';
 import type { Core } from '@strapi/types';
 import { sanitizeRouteForSerialization, z } from '@strapi/utils';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { createRoute } from '../factories';
 import { body } from '../middlewares/body';
@@ -106,12 +106,55 @@ const contentAPI = createContentAPI({} as Core.Strapi);
 contentAPI.addInputParams({ clientMutationId: { schema: z.string().max(100).optional() } });
 contentAPI.applyExtraParamsToRoutes([showRoute, statusRoute, cancelRoute] as Core.Route[]);
 
+// A route whose controller action never calls `parseInput`. Its policy allows requests that send
+// `x-allow: yes`.
+const shipRoute = createRoute({
+  method: 'POST',
+  path: '/orders/:id/ship',
+  handler: 'api::order.order.ship',
+  request: {
+    params: { id: z.coerce.number().int() },
+    body: { 'application/json': z.object({ carrier: z.string() }) },
+  },
+  config: {
+    policies: [(policyContext: any) => policyContext.request.get('x-allow') === 'yes'],
+  },
+});
+
+const ship = vi.fn((ctx: any) => ({
+  raw: { params: ctx.params, body: ctx.request.body },
+}));
+
+// Runs once per parse of a request to the counted routes.
+const countParse = vi.fn(async () => true);
+const countedRequest = { params: { id: z.coerce.number().int().refine(countParse) } };
+
+const countedActionRoute = createRoute({
+  method: 'GET',
+  path: '/counted/:id',
+  handler: 'api::order.order.counted',
+  request: countedRequest,
+});
+
+const countedFunctionRoute = createRoute({
+  method: 'GET',
+  path: '/counted-function/:id',
+  request: countedRequest,
+  handler: echo,
+});
+
 const orderController = {
   async pay(ctx: any) {
     return { input: await payRoute.parseInput(ctx) };
   },
   async status(ctx: any) {
     return { input: await statusRoute.parseInput(ctx) };
+  },
+  ship,
+  async counted(ctx: any) {
+    const input = await countedActionRoute.parseInput(ctx);
+
+    return { input, same: input === (await countedActionRoute.parseInput(ctx)) };
   },
 };
 
@@ -277,6 +320,9 @@ describe('factories.createRoute', () => {
             handler: echo,
           },
           payRoute,
+          shipRoute,
+          countedActionRoute,
+          countedFunctionRoute,
           searchRoute,
           showRoute,
           statusRoute,
@@ -369,6 +415,80 @@ describe('factories.createRoute', () => {
       .expect(400);
 
     expect(invalid.body.error.details.errors[0].path).toEqual(['body', 'amount']);
+  });
+
+  describe('with a controller action that never calls route.parseInput', () => {
+    beforeEach(() => {
+      ship.mockClear();
+    });
+
+    const send = (id: string, body: object, headers: Record<string, string>) =>
+      request(app).post(`/orders/${id}/ship`).set(headers).send(body);
+
+    test('answers 401 or 403 before it parses', async () => {
+      await send('abc', { carrier: 5 }, {}).expect(401);
+      await send('abc', { carrier: 5 }, { Authorization: 'Bearer ok' }).expect(403);
+
+      expect(ship).not.toHaveBeenCalled();
+    });
+
+    test('answers 400 after the policies, and never runs the action', async () => {
+      const res = await send(
+        'abc',
+        { carrier: 5 },
+        { Authorization: 'Bearer ok', 'x-allow': 'yes' }
+      ).expect(400);
+
+      expect(res.body.error.name).toBe('ValidationError');
+      expect(
+        res.body.error.details.errors.map(({ path }: { path: string[] }) => path.join('.'))
+      ).toEqual(['params.id', 'body.carrier']);
+      expect(ship).not.toHaveBeenCalled();
+    });
+
+    test('runs the action with the raw values of a valid request', async () => {
+      const res = await send(
+        '7',
+        { carrier: 'ups' },
+        { Authorization: 'Bearer ok', 'x-allow': 'yes' }
+      ).expect(200);
+
+      expect(res.body).toEqual({ raw: { params: { id: '7' }, body: { carrier: 'ups' } } });
+      expect(ship).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('parses a request once', () => {
+    beforeEach(() => {
+      countParse.mockClear();
+    });
+
+    test('for a controller action that calls route.parseInput twice', async () => {
+      const res = await request(app)
+        .get('/counted/7')
+        .set('Authorization', 'Bearer ok')
+        .expect(200);
+
+      expect(res.body).toEqual({ input: { params: { id: 7 } }, same: true });
+      expect(countParse).toHaveBeenCalledTimes(1);
+    });
+
+    test('for a function handler', async () => {
+      const res = await request(app)
+        .get('/counted-function/7')
+        .set('Authorization', 'Bearer ok')
+        .expect(200);
+
+      expect(res.body.input).toEqual({ params: { id: 7 } });
+      expect(countParse).toHaveBeenCalledTimes(1);
+    });
+
+    test('per request, not per route', async () => {
+      await request(app).get('/counted/7').set('Authorization', 'Bearer ok').expect(200);
+      await request(app).get('/counted/8').set('Authorization', 'Bearer ok').expect(200);
+
+      expect(countParse).toHaveBeenCalledTimes(2);
+    });
   });
 
   test('parses only the schemas the route declares, not the params registration adds', async () => {
@@ -923,6 +1043,8 @@ describe('the content API helpers on a created route', () => {
     },
   });
 
+  const PARSED_REQUEST = Symbol.for('strapi.route.parsedRequest');
+
   const controller = {
     // A request that sends `x-parse: no` stands for an action that never calls `parseInput`.
     async urgent(ctx: any) {
@@ -930,6 +1052,7 @@ describe('the content API helpers on a created route', () => {
         ctx.get('x-parse') === 'no' ? ctx.request.body : (await urgentRoute.parseInput(ctx)).body;
 
       return {
+        recorded: PARSED_REQUEST in ctx.state.route,
         sanitized: await contentAPI.sanitize.input(body, model as any, { route: ctx.state.route }),
       };
     },
@@ -967,7 +1090,7 @@ describe('the content API helpers on a created route', () => {
   test('do not parse the declared keys again after the route parsed the request', async () => {
     const res = await post({ title: 't', urgent: 'true' }).expect(200);
 
-    expect(res.body.sanitized).toEqual({ title: 't', urgent: true });
+    expect(res.body).toEqual({ recorded: true, sanitized: { title: 't', urgent: true } });
   });
 
   test('do not parse the declared keys again in a function handler', async () => {
@@ -980,13 +1103,18 @@ describe('the content API helpers on a created route', () => {
     expect(res.body.sanitized).toEqual({ title: 't', urgent: true });
   });
 
-  test('parse the declared keys of a request that the route did not parse', async () => {
-    // After the request above: the mark is on the route of one request, not on the route.
-    const valid = await post({ title: 't', urgent: 'true' }, { 'x-parse': 'no' }).expect(200);
-    const invalid = await post({ title: 't', urgent: 'maybe' }, { 'x-parse': 'no' }).expect(200);
+  test('parse the declared keys of a request whose action never read the parsed request', async () => {
+    // After the requests above: the mark is on the route of one request, not on the route.
+    const res = await post({ title: 't', urgent: 'true' }, { 'x-parse': 'no' }).expect(200);
 
-    expect(valid.body.sanitized).toEqual({ title: 't', urgent: true });
-    expect(invalid.body.sanitized).toEqual({ title: 't' });
-    expect(Object.getOwnPropertySymbols(urgentRoute)).toEqual([]);
+    // The action hands the raw values: the helpers parse them, as on any route.
+    expect(res.body).toEqual({ recorded: false, sanitized: { title: 't', urgent: true } });
+    expect(Object.getOwnPropertySymbols(urgentRoute)).not.toContain(PARSED_REQUEST);
+  });
+
+  test('never hand an invalid declared value to an action that does not read the parsed request', async () => {
+    const res = await post({ title: 't', urgent: 'maybe' }, { 'x-parse': 'no' }).expect(400);
+
+    expect(res.body.error.details.errors[0].path).toEqual(['body', 'urgent']);
   });
 });

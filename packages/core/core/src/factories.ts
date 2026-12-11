@@ -10,6 +10,7 @@ import {
   assertParamsInPath,
   assertRouteRequest,
   createValidatedInputParser,
+  setRouteParser,
 } from './services/server/validated-input';
 
 const symbols = {
@@ -195,8 +196,10 @@ type CreatedRoute<
   config?: TConfig;
   handler: THandler;
   /**
-   * Parses the request with the `request` schemas the route declares and resolves to the values,
-   * typed from the schemas' output. Rejects with a `ValidationError` (400) when the request does not
+   * Resolves to the request values, typed from the output of the `request` schemas the route
+   * declares. The route chain already parsed the request before the handler ran: `parseInput` returns
+   * that result and does not parse a second time. Called outside the route chain, for a request it
+   * did not parse, it parses and rejects with a `ValidationError` (400) when the request does not
    * match. Not enumerable: route listings, serialization and copies of the route do not carry it.
    *
    * Once it resolved, the content API sanitize and validate helpers accept the keys the route
@@ -211,11 +214,16 @@ type CreatedRoute<
  * Creates a route whose request is parsed with the route's `request` schemas, typed from the
  * schemas' output. The same schemas document the route in OpenAPI.
  *
+ * The route chain parses every request to the route right before the handler, whatever the handler
+ * kind: declaring `request` enforces it. A request that does not match never reaches the handler.
+ * The parse runs once per request.
+ *
  * - With a function handler, the handler receives the parsed request on `ctx.input`. Strapi generates
  *   no permission scope for a function handler: unless the route sets `config.auth.scope` or a
  *   policy, any logged-in users-permissions user and any full-access API token pass.
  * - With a controller action (`'api::order.order.pay'`), the route keeps the permission scope that
- *   Strapi generates from the handler name, and the action parses with `await route.parseInput(ctx)`.
+ *   Strapi generates from the handler name, and the action reads the parsed request, typed, with
+ *   `await route.parseInput(ctx)`. It returns the result of the parse the route chain ran.
  *
  * Opt-in and additive: `ctx.params`, `ctx.query` and `ctx.request.body` keep their raw values, and
  * routes not created with this helper are not parsed.
@@ -232,8 +240,9 @@ type CreatedRoute<
  *   bodies of POST, PUT and PATCH requests only, unless its `parsedMethods` config adds others: on
  *   another method, a body the request sends reaches the schema as `{}`.
  * - A request that does not match answers 400 with a `ValidationError`, after authentication,
- *   policies and route middlewares ran. Its `details.errors` lists the first 100 issues. Bound arrays
- *   with `.max()`: zod checks the length before it parses the items. Asynchronous refinements run.
+ *   policies and route middlewares ran, and before the handler runs. Its `details.errors` lists the
+ *   first 100 issues. Bound arrays with `.max()`: zod checks the length before it parses the items.
+ *   Asynchronous refinements run.
  * - The parse uses the schemas the route declares. The params that `addQueryParams` and
  *   `addInputParams` add at registration are documented, but they are not parsed and not in the
  *   parsed request: read them from `ctx.query` and `ctx.request.body`.
@@ -243,8 +252,8 @@ type CreatedRoute<
  *   root body keys and leave their values as they are: they do not parse them a second time. This
  *   holds for the request, not for one value: the helpers also skip these keys in an object that the
  *   action builds itself. They still check the params that `addQueryParams` and `addInputParams`
- *   add. A request that a controller action does not parse with `parseInput` is not parsed: the
- *   helpers then check the declared keys, as on any route.
+ *   add. A controller action that never calls `parseInput` hands the helpers raw values: they
+ *   then parse the declared keys, as on any route.
  * - Import `z` from `@strapi/utils`: Strapi parses and documents the schemas with the same zod. With
  *   pnpm, add `@strapi/utils` to the app's dependencies, at the version of `@strapi/strapi`.
  *
@@ -339,10 +348,29 @@ function createRoute(
 
   // Built from the declared `request`. Registration replaces `createdRoute.request` to add the params
   // of `addQueryParams` and `addInputParams`: they are documented, not parsed.
-  const parse = async (ctx: RouteContext) => {
-    const input = await parser(ctx);
+  // One parse per request: the route chain parses before the handler, and the function handler
+  // wrapper and `parseInput` read the same result. A failed parse stays failed.
+  const parsedRequests = new WeakMap<RouteContext, Promise<Record<string, unknown>>>();
 
-    // The content API sanitizers and validators do not parse the declared keys a second time.
+  const parse = (ctx: RouteContext) => {
+    const cached = parsedRequests.get(ctx);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const input = parser(ctx);
+    parsedRequests.set(ctx, input);
+
+    return input;
+  };
+
+  // Hands the parsed request to the handler. Only then the content API sanitizers and validators
+  // skip the declared keys: an action that never reads the parsed request hands them raw values,
+  // which they still parse.
+  const parseInput = async (ctx: RouteContext) => {
+    const input = await parse(ctx);
+
     if (ctx.state?.route !== undefined) {
       markRequestAsParsed(ctx.state.route, request);
     }
@@ -350,11 +378,12 @@ function createRoute(
     return input;
   };
 
-  Object.defineProperty(createdRoute, 'parseInput', { value: parse, enumerable: false });
+  Object.defineProperty(createdRoute, 'parseInput', { value: parseInput, enumerable: false });
+  setRouteParser(createdRoute, parse);
 
   if (typeof handler === 'function') {
     const validatedHandler: Core.MiddlewareHandler = async (ctx, next) => {
-      ctx.input = await parse(ctx);
+      ctx.input = await parseInput(ctx);
 
       return (handler as Core.MiddlewareHandler)(ctx, next);
     };

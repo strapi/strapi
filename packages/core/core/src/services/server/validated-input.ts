@@ -10,7 +10,33 @@ type RequestContext = {
 
 type InputPart = 'params' | 'query' | 'body';
 
+type RouteContext = Parameters<Core.MiddlewareHandler>[0];
+
 type Parser = (ctx: RequestContext) => Promise<Record<string, unknown>>;
+
+// `Symbol.for`: an app can load more than one copy of @strapi/core.
+const ROUTE_PARSER = Symbol.for('strapi.route.parseInput');
+
+type RouteWithParser = { [ROUTE_PARSER]?: Core.MiddlewareHandler };
+
+/**
+ * Gives a route created with `factories.createRoute` the parse that the route chain runs right
+ * before the handler. Enumerable: a copy of the route, such as `{ ...route }`, keeps it. A symbol
+ * key: route listings and JSON serialization do not carry it.
+ */
+export const setRouteParser = (route: object, parse: (ctx: RouteContext) => Promise<unknown>) => {
+  const parseMiddleware: Core.MiddlewareHandler = async (ctx, next) => {
+    await parse(ctx);
+
+    return next();
+  };
+
+  Object.defineProperty(route, ROUTE_PARSER, { value: parseMiddleware, enumerable: true });
+};
+
+/** The parse middleware of a route created with `factories.createRoute`, or `undefined`. */
+export const getRouteParser = (route: object): Core.MiddlewareHandler | undefined =>
+  (route as RouteWithParser)[ROUTE_PARSER];
 
 // Request bodies whose values arrive as strings, like params and query values.
 const FORM_MEDIA_TYPES = new Set(['multipart/form-data', 'application/x-www-form-urlencoded']);
