@@ -42,8 +42,8 @@ export class WorkflowPage {
   async addStage(name: string, color: string) {
     await this.page.getByRole('button', { name: 'Add stage' }).click();
     await this.stage('').getByLabel('Stage name*').fill(name);
-    await this.stage(name).getByLabel('Color').click();
-    await this.page.getByRole('option', { name: color, exact: true }).click();
+    // The color is a group of swatches, one radio per color, named after it
+    await this.stage(name).getByRole('radio', { name: color, exact: true }).check();
   }
 
   /** Picks the stage an entry must reach before it can be published. */
