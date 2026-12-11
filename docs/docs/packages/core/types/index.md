@@ -30,7 +30,7 @@ The package README marks it as internal. Application developers import the same 
 - `Internal`: the low-level `Namespace`, `UID` and `Registry` types. They do not depend on an application.
 - `Public`: the public registries that applications augment.
 - `Providers`: the contracts that provider packages implement. `Providers.Upload` holds the upload provider contract (see [Providers](../upload/01-backend/00-providers.md)).
-- `Plugin`: the `LoadedPlugin` shape, the `IsEnabled` helper and the `Config` types for the `strapi-server` and `strapi-admin` entry points.
+- `Plugin`: the `LoadedPlugin` shape, the `Extension` function type of `src/extensions/<plugin>/strapi-server` with its `ExtensionPlugin` argument, the `ContentApiRoutesFactory` content API router (see [Typing the server override](../../../architecture/04-extension-points.md#typing-the-server-override)), the `IsEnabled` helper and the `Config` types for the `strapi-server` and `strapi-admin` entry points.
 - `Utils`: type helpers, such as `Get`, `If` and the `Object`, `String` and `Guard` groups.
 
 ### Schema
