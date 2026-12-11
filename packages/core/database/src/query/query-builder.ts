@@ -134,6 +134,16 @@ export interface QueryBuilder {
 const isScopedType = (type: State['type']): type is QueryScopeContext['type'] =>
   ['select', 'count', 'update', 'delete'].includes(type);
 
+// Counters are only allowed on numeric attributes. A name that is not an attribute
+// (a raw column name) is passed through to the database.
+const COUNTER_ATTRIBUTE_TYPES = new Set([
+  'integer',
+  'biginteger',
+  'float',
+  'decimal',
+  'increments',
+]);
+
 const createQueryBuilder = (
   uid: string,
   db: Database,
@@ -207,6 +217,84 @@ const createQueryBuilder = (
     state.aliasCounter += 1;
 
     return alias;
+  };
+
+  // Knex keeps one counter per column and drops counters on columns that are also in the
+  // update data, so sum the amounts per column. The update value wins over a counter on the
+  // same column, as in Knex (which logs a warning).
+  const collectCounters = () => {
+    const counters = new Map<string, number>();
+    const addCounter = (column: unknown, amount: unknown, sign: 1 | -1) => {
+      // Knex accepts { column: amount } objects (it walks them with for...in), so expand
+      // them one counter per key.
+      if (typeof column === 'object' && column !== null && !Array.isArray(column)) {
+        const entries: Array<[string, unknown]> = [];
+
+        // eslint-disable-next-line guard-for-in
+        for (const key in column) {
+          entries.push([key, (column as Record<string, unknown>)[key]]);
+        }
+
+        if (entries.length === 0) {
+          throw new DatabaseError('Counter column object must specify at least one column');
+        }
+
+        entries.forEach(([key, entryAmount]) => addCounter(key, entryAmount, sign));
+        return;
+      }
+
+      if (typeof column !== 'string' || column.length === 0) {
+        throw new DatabaseError(
+          'Counter column name must be a non-empty string or an object of column amounts'
+        );
+      }
+
+      // JS callers can pass a numeric string or a BigInt; coerce before summing so a string
+      // is not concatenated.
+      let value = NaN;
+      if (typeof amount === 'number') {
+        value = amount;
+      } else if (typeof amount === 'bigint') {
+        value = Number(amount);
+      } else if (typeof amount === 'string' && amount.trim() !== '') {
+        value = Number(amount);
+      }
+
+      if (!Number.isFinite(value)) {
+        throw new DatabaseError(
+          `Cannot increment or decrement the column "${column}" by a non-numeric amount`
+        );
+      }
+
+      const attribute = Object.prototype.hasOwnProperty.call(meta.attributes, column)
+        ? meta.attributes[column]
+        : undefined;
+      if (attribute && !COUNTER_ATTRIBUTE_TYPES.has(attribute.type)) {
+        throw new DatabaseError(
+          `Cannot increment or decrement the attribute "${column}" of type "${attribute.type}"`
+        );
+      }
+
+      const columnName = helpers.toColumnName(meta, column);
+      counters.set(columnName, (counters.get(columnName) ?? 0) + sign * value);
+    };
+
+    state.increments.forEach((incr) => addCounter(incr.column, incr.amount, 1));
+    state.decrements.forEach((decr) => addCounter(decr.column, decr.amount, -1));
+
+    return counters;
+  };
+
+  const applyCounters = (qb: Knex.QueryBuilder) => {
+    collectCounters().forEach((amount, column) => qb.increment(column, amount));
+  };
+
+  const applyUpdate = (qb: Knex.QueryBuilder) => {
+    if (state.data) {
+      qb.update(state.data);
+    }
+
+    applyCounters(qb);
   };
 
   return {
@@ -520,12 +608,7 @@ const createQueryBuilder = (
         return qb.delete();
       }
 
-      if (state.data) {
-        qb.update(state.data);
-      }
-
-      state.increments.forEach((incr) => qb.increment(incr.column, incr.amount));
-      state.decrements.forEach((decr) => qb.decrement(decr.column, decr.amount));
+      applyUpdate(qb);
 
       return qb;
     },
@@ -743,9 +826,7 @@ const createQueryBuilder = (
           break;
         }
         case 'update': {
-          if (state.data) {
-            qb.update(state.data);
-          }
+          applyUpdate(qb);
           break;
         }
         case 'delete': {
@@ -762,20 +843,18 @@ const createQueryBuilder = (
         }
       }
 
+      // A counter set before init(), select() or count() is not dropped: the query type changed
+      // after it, and Knex turns the query into an update when it gets a counter.
+      if (state.type !== 'update') {
+        applyCounters(qb);
+      }
+
       if (state.transaction) {
         qb.transacting(state.transaction);
       }
 
       if (state.forUpdate) {
         qb.forUpdate();
-      }
-
-      if (!_.isEmpty(state.increments)) {
-        state.increments.forEach((incr) => qb.increment(incr.column, incr.amount));
-      }
-
-      if (!_.isEmpty(state.decrements)) {
-        state.decrements.forEach((decr) => qb.decrement(decr.column, decr.amount));
       }
 
       if (state.onConflict) {

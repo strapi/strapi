@@ -56,6 +56,7 @@ describe('relation-filtered query builder writes', () => {
             title: { type: 'string' },
             views: { type: 'integer' },
             likes: { type: 'integer' },
+            viewCount: { type: 'integer' },
             category: { type: 'relation', relation: 'manyToOne', target: CATEGORY_UID },
           },
         });
@@ -86,7 +87,7 @@ describe('relation-filtered query builder writes', () => {
       ['b1', b.id],
     ]) {
       await queryDb(ctx.server, ARTICLE_UID, 'create', {
-        data: { title, views: 10, likes: 10, category },
+        data: { title, views: 10, likes: 10, viewCount: 0, category },
       });
     }
   });
@@ -106,6 +107,37 @@ describe('relation-filtered query builder writes', () => {
       { title: 'a2', views: 12, likes: 7 },
       { title: 'b1', views: 10, likes: 10 },
     ]);
+  });
+
+  test('sums counters on the same column', async () => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: { where: inCategoryA },
+      chain: [
+        ['increment', 'views', 2],
+        ['decrement', 'views', 1],
+      ],
+    });
+
+    expect((await readArticles()).map((row) => row.views)).toEqual([11, 11, 10]);
+  });
+
+  test('maps attribute names to column names for counters', async () => {
+    await run('write', {
+      uid: ARTICLE_UID,
+      init: { where: inCategoryA },
+      chain: [
+        ['increment', 'viewCount', 4],
+        ['decrement', 'viewCount', 1],
+      ],
+    });
+
+    const rows = await queryDb<Row[]>(ctx.server, ARTICLE_UID, 'findMany', {
+      select: ['title', 'viewCount'],
+      orderBy: { title: 'asc' },
+    });
+
+    expect(rows.map((row) => row.viewCount)).toEqual([3, 3, 0]);
   });
 
   test('increment with forUpdate() and an unbounded orderBy runs', async () => {

@@ -37,6 +37,7 @@ const models = [
       publishedAt: { type: 'string' },
       views: { type: 'integer' },
       likes: { type: 'integer' },
+      viewCount: { type: 'integer' },
       related: {
         type: 'relation',
         relation: 'manyToOne',
@@ -93,6 +94,7 @@ const setupTables = async (connection: knex.Knex) => {
     t.string('published_at');
     t.integer('views').defaultTo(10);
     t.integer('likes').defaultTo(10);
+    t.integer('view_count').defaultTo(10);
   });
   await connection.schema.createTable('tests_related_lnk', (t) => {
     t.increments('id');
@@ -228,35 +230,196 @@ describe('relation subquery path (delete / update writes)', () => {
     await connection.destroy();
   });
 
+  describe.each([
+    ['nested relation where', { related: { title: 'Category A' } }, [0, 2]],
+    ['scalar where (no subquery)', { name: 'Samuel UMTITI' }, [1]],
+  ])('query builder counters: %s', (_whereLabel, where, hit) => {
+    type Rows = Array<{ views: number; likes: number; view_count: number }>;
+
+    // The tests table starts with 10 in every counter column. Only the rows the where matches change.
+    const column = (change: (value: number) => number = (value) => value) =>
+      [0, 1, 2].map((index) => (hit.includes(index) ? change(10) : 10));
+    const shifted = (delta = 0) => column((value) => value + delta);
+
+    const write = async (build: (create: () => QueryBuilder) => QueryBuilder) => {
+      const { db, connection } = makeDb();
+      await setupTables(connection);
+      const em = createEntityManager(db);
+
+      let error: unknown;
+      try {
+        await build(() => em.createQueryBuilder(TEST_UID).init({ where })).execute();
+      } catch (e) {
+        error = e;
+      }
+
+      const rows: Rows = await connection('tests')
+        .orderBy('id')
+        .select('views', 'likes', 'view_count');
+      await connection.destroy();
+
+      return { error, rows };
+    };
+
+    const unchanged = { views: shifted(), likes: shifted(), view_count: shifted() };
+    const columnsOf = (rows: Rows) => ({
+      views: rows.map((r) => r.views),
+      likes: rows.map((r) => r.likes),
+      view_count: rows.map((r) => r.view_count),
+    });
+
+    it.each([
+      ['increment', (qb: QueryBuilder) => qb.increment('views', 2), { views: 2 }],
+      ['decrement', (qb: QueryBuilder) => qb.decrement('views', 3), { views: -3 }],
+      [
+        'increment + decrement on different columns',
+        (qb: QueryBuilder) => qb.increment('views', 1).decrement('likes', 2),
+        { views: 1, likes: -2 },
+      ],
+      [
+        'increment + decrement on the same column',
+        (qb: QueryBuilder) => qb.increment('views', 2).decrement('views', 1),
+        { views: 1 },
+      ],
+      [
+        'two increments on the same column',
+        (qb: QueryBuilder) => qb.increment('views', 2).increment('views', 3),
+        { views: 5 },
+      ],
+      [
+        'an attribute name and a column name for the same column',
+        (qb: QueryBuilder) => qb.increment('viewCount', 4).decrement('view_count', 1),
+        { view_count: 3 },
+      ],
+      [
+        'numeric string increment',
+        (qb: QueryBuilder) => qb.increment('views', '2' as unknown as number),
+        { views: 2 },
+      ],
+      [
+        'numeric string decrement',
+        (qb: QueryBuilder) => qb.decrement('views', '3' as unknown as number),
+        { views: -3 },
+      ],
+      [
+        'negative numeric string',
+        (qb: QueryBuilder) => qb.increment('views', '-2' as unknown as number),
+        { views: -2 },
+      ],
+      [
+        'two numeric string increments on the same column',
+        (qb: QueryBuilder) =>
+          qb
+            .increment('views', '2' as unknown as number)
+            .increment('views', '3' as unknown as number),
+        { views: 5 },
+      ],
+      [
+        'a BigInt amount',
+        (qb: QueryBuilder) => qb.increment('views', BigInt(2) as unknown as number),
+        { views: 2 },
+      ],
+      [
+        'a decrement object',
+        (qb: QueryBuilder) => qb.decrement({ views: 2, viewCount: 3 } as unknown as string),
+        { views: -2, view_count: -3 },
+      ],
+      [
+        'increment and decrement objects',
+        (qb: QueryBuilder) =>
+          qb
+            .increment({ views: 5, viewCount: 1 } as unknown as string)
+            .decrement({ views: 2 } as unknown as string),
+        { views: 3, view_count: 1 },
+      ],
+      [
+        'an update that lists the counter column as undefined (the update wins, as in Knex)',
+        (qb: QueryBuilder) =>
+          qb.update({ name: 'renamed', views: undefined }).increment('views', 2),
+        {},
+      ],
+      [
+        'a column object with a prototype',
+        (qb: QueryBuilder) => qb.increment(Object.create({ views: 4 }) as unknown as string),
+        { views: 4 },
+      ],
+    ])('applies %s', async (_label, apply, deltas: Record<string, number>) => {
+      const { error, rows } = await write((create) => apply(create()));
+
+      expect(error).toBeUndefined();
+      expect(columnsOf(rows)).toEqual({
+        views: shifted(deltas.views),
+        likes: shifted(deltas.likes),
+        view_count: shifted(deltas.view_count),
+      });
+    });
+
+    it.each([
+      ['views', 'views', { views: 1 }],
+      ['viewCount', 'view_count', { view_count: 1 }],
+    ])(
+      'keeps the update value when the counter targets the same column (%s)',
+      async (attribute, columnName, expected) => {
+        const { error, rows } = await write((create) =>
+          create()
+            .update({ [attribute]: 1 })
+            .increment(attribute, 2)
+        );
+
+        expect(error).toBeUndefined();
+        expect(columnsOf(rows)).toEqual({
+          ...unchanged,
+          [columnName]: column(() => expected[columnName as keyof typeof expected]),
+        });
+      }
+    );
+
+    it.each([['abc'], [''], ['   '], [NaN], [Infinity], [null], [true]])(
+      'rejects a non-numeric counter amount: %p',
+      async (amount) => {
+        const { error, rows } = await write((create) =>
+          create().increment('views', amount as unknown as number)
+        );
+
+        expect((error as Error).message).toMatch('non-numeric amount');
+        expect(columnsOf(rows)).toEqual(unchanged);
+      }
+    );
+
+    it.each([[null], [123], [''], [['views']], [{}]])(
+      'rejects an invalid counter column: %p',
+      async (invalidColumn) => {
+        const { error, rows } = await write((create) =>
+          create().decrement(invalidColumn as unknown as string, 2)
+        );
+
+        expect((error as Error).message).toMatch(/Counter column/);
+        expect(columnsOf(rows)).toEqual(unchanged);
+      }
+    );
+
+    it('rejects a counter on a non-numeric attribute', async () => {
+      const { error, rows } = await write((create) => create().increment('publishedAt', 1));
+
+      expect((error as Error).message).toMatch(
+        'Cannot increment or decrement the attribute "publishedAt" of type "string"'
+      );
+      expect(columnsOf(rows)).toEqual(unchanged);
+    });
+  });
+
   it.each([
-    [
-      'increment',
-      (qb: QueryBuilder) => qb.increment('views', 2),
-      { views: [12, 10, 12], likes: [10, 10, 10] },
-    ],
-    [
-      'decrement',
-      (qb: QueryBuilder) => qb.decrement('views', 3),
-      { views: [7, 10, 7], likes: [10, 10, 10] },
-    ],
-    [
-      'increment + decrement on different columns',
-      (qb: QueryBuilder) => qb.increment('views', 1).decrement('likes', 2),
-      { views: [11, 10, 11], likes: [8, 10, 8] },
-    ],
-  ])('query builder %s: nested relation where', async (_label, apply, expected) => {
+    ['init', (qb: QueryBuilder) => qb.init({ where: { name: 'Samuel UMTITI' } })],
+    ['select', (qb: QueryBuilder) => qb.where({ name: 'Samuel UMTITI' }).select('id')],
+    ['count', (qb: QueryBuilder) => qb.where({ name: 'Samuel UMTITI' }).count()],
+  ])('query builder applies a counter set before %s()', async (_label, afterCounter) => {
     const { db, connection } = makeDb();
     await setupTables(connection);
     const em = createEntityManager(db);
 
-    const qb = em
-      .createQueryBuilder(TEST_UID)
-      .init({ where: { related: { title: 'Category A' } } });
-    await apply(qb).execute();
+    await afterCounter(em.createQueryBuilder(TEST_UID).increment('views', 2)).execute();
 
-    const rows = await connection('tests').orderBy('id').select('views', 'likes');
-    expect(rows.map((r) => r.views)).toEqual(expected.views);
-    expect(rows.map((r) => r.likes)).toEqual(expected.likes);
+    expect(await connection('tests').orderBy('id').pluck('views')).toEqual([10, 12, 10]);
 
     await connection.destroy();
   });
@@ -464,28 +627,6 @@ describe('relation subquery path (delete / update writes)', () => {
       { name: 'UPDATED', views: 11 },
       { name: 'Samuel UMTITI', views: 10 },
       { name: 'UPDATED', views: 11 },
-    ]);
-
-    await connection.destroy();
-  });
-
-  it('query builder increment + decrement: scalar where (no subquery)', async () => {
-    const { db, connection } = makeDb();
-    await setupTables(connection);
-    const em = createEntityManager(db);
-
-    await em
-      .createQueryBuilder(TEST_UID)
-      .init({ where: { name: 'Samuel UMTITI' } })
-      .increment('views', 4)
-      .decrement('likes', 1)
-      .execute();
-
-    const rows = await connection('tests').orderBy('id').select('views', 'likes');
-    expect(rows).toEqual([
-      { views: 10, likes: 10 },
-      { views: 14, likes: 9 },
-      { views: 10, likes: 10 },
     ]);
 
     await connection.destroy();
