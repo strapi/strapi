@@ -212,6 +212,8 @@ Handles requests to interact with the Release content type
 packages/core/content-releases/server/src/controllers/release.ts
 ```
 
+The create, create from skipped entries and update routes run the admin form extensions of the `release` form: plugins send their own values under `plugins.<pluginId>`, which the controller takes out of the body before it validates it. See [Admin form extensions](../admin/form-extensions.md#releases).
+
 ### Release Action
 
 Handles requests to interact with the Release Action content type

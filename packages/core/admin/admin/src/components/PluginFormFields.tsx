@@ -16,6 +16,7 @@ interface PluginFormFieldsProps {
   form: FormFieldsForm;
   disabled?: boolean;
   entityId?: Data.ID;
+  copyOf?: Data.ID;
 }
 
 interface FieldsProps extends PluginFormFieldsProps {
@@ -46,6 +47,7 @@ const Fields = ({
   form,
   disabled = false,
   entityId,
+  copyOf,
   values,
   errors,
   setValue,
@@ -106,6 +108,7 @@ const Fields = ({
             onChange={onChangeOf(pluginId)}
             disabled={disabled}
             entityId={entityId}
+            copyOf={copyOf}
             replacedFields={replacedFieldsOf(replaces)}
             parentFolderId={parentFolderId}
           />

@@ -711,6 +711,8 @@ const ReleasesPage = () => {
         type: 'danger',
         message: formatAPIError(response.error),
       });
+
+      return response.error;
     } else {
       // Otherwise, the response returns an object with 'error', handle a generic error
       toggleNotification({

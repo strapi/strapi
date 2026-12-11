@@ -5,7 +5,7 @@ import invariant from 'invariant';
 import type { Data } from '@strapi/types';
 
 /** The admin forms whose body can carry plugin values, under `plugins.<pluginId>` */
-const FORMS = ['role', 'user', 'content-api-token', 'upload-folder'] as const;
+const FORMS = ['role', 'user', 'content-api-token', 'upload-folder', 'release'] as const;
 
 type FormFieldsForm = (typeof FORMS)[number];
 
@@ -27,6 +27,8 @@ interface FormFieldsProps {
   disabled: boolean;
   /** The edited entity, `undefined` when the form creates one */
   entityId?: Data.ID;
+  /** The entity a create starts from, such as the source release of "Create from skipped entries" */
+  copyOf?: Data.ID;
   /** The core fields the plugin replaces, which it now shows and sets */
   replacedFields: Partial<Record<ReplaceableField, ReplacedField>>;
   /** `upload-folder` only: the parent folder, `null` for Home */
@@ -49,6 +51,7 @@ class FormFields {
     user: [],
     'content-api-token': [],
     'upload-folder': [],
+    release: [],
   };
 
   private checkFormFields = (form: FormFieldsForm, formFields: FormFieldsArgs[]): void => {

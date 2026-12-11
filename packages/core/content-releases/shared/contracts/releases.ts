@@ -146,6 +146,8 @@ export declare namespace CreateRelease {
       scheduledAt: Date | null;
       timezone: string | null;
       releaseCondition?: ReleaseCondition;
+      /** Values of the fields plugins add to the release form, by plugin id */
+      plugins?: Record<string, unknown> | null;
     };
   }
 
@@ -197,6 +199,8 @@ export declare namespace UpdateRelease {
       scheduledAt?: Date | null;
       timezone?: string | null;
       releaseCondition?: ReleaseCondition;
+      /** Values of the fields plugins add to the release form, by plugin id */
+      plugins?: Record<string, unknown> | null;
     };
   }
 
