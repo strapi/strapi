@@ -10,6 +10,7 @@ import {
   traverseQuerySort,
   traverseQueryPopulate,
   traverseQueryFields,
+  isOperatorMapSchema,
 } from '../traverse';
 
 import {
@@ -64,12 +65,12 @@ const defaultSanitizeFilters = curry((ctx: Context, filters: unknown) => {
 
   return pipeAsync(
     // Remove keys that are not attributes or valid operators
-    traverseQueryFilters(({ key, attribute }, { remove }) => {
+    traverseQueryFilters(({ key, attribute, schema }, { remove }) => {
       const isAttribute = !!attribute;
 
       // ID is not an attribute per se, so we need to make
       // an extra check to ensure we're not checking it
-      if ([ID_ATTRIBUTE, DOC_ID_ATTRIBUTE].includes(key)) {
+      if ([ID_ATTRIBUTE, DOC_ID_ATTRIBUTE].includes(key) && !isOperatorMapSchema(schema)) {
         return;
       }
 
