@@ -116,9 +116,18 @@ describe('Upload - asset references', () => {
       fileIds: names.map((name) => files[name]),
     });
 
+  // Ids and timestamps change on each run, and the fields have a test of their own
+  const withoutVolatileKeys = ({
+    id: _id,
+    documentId: _documentId,
+    updatedAt: _updatedAt,
+    fields: _fields,
+    ...version
+  }: Version) => version;
+
   const findVersions = async (...names: string[]) =>
     (await findReferencingVersions(...names))
-      .map(({ id, documentId, updatedAt, fields, ...version }) => version)
+      .map(withoutVolatileKeys)
       .sort(
         (a, b) =>
           String(a.title).localeCompare(String(b.title)) ||
