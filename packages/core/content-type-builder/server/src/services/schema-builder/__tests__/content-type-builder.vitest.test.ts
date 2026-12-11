@@ -764,31 +764,109 @@ describe('content-type-builder editContentType with retargeted relations', () =>
         expectValidPair(builder, [bookUid, 'shelf'], [shelfUid, 'books']);
       });
 
-      it('keeps the stored side of a relation that is new in the save', () => {
+      it('rejects a new inverse side whose owner does not point back to it', () => {
         // Book.shelf is a one-way relation; the save of Shelf adds its other side
         const { contentTypes } = (global as any).strapi;
-        const oneWay = { type: 'relation', relation: kind, target: shelfUid };
-        contentTypes[bookUid].__schema__.attributes.shelf = oneWay;
+        contentTypes[bookUid].__schema__.attributes.shelf = {
+          type: 'relation',
+          relation: kind,
+          target: shelfUid,
+        };
         delete contentTypes[shelfUid].__schema__.attributes.books;
+
+        expect(() =>
+          editAll(
+            {
+              [shelfUid]: {
+                name: { type: 'string' },
+                books: {
+                  type: 'relation',
+                  relation: inverseOf[kind],
+                  target: bookUid,
+                  mappedBy: 'shelf',
+                },
+              },
+            },
+            [shelfUid]
+          )
+        ).toThrow(
+          `Relation books of ${shelfUid} cannot have shelf of ${bookUid} as its other side: shelf is not a ${kind} relation to ${shelfUid} with inversedBy books`
+        );
+      });
+
+      it('keeps a new inverse side whose owner already points back to it', () => {
+        // Book.rack names Shelf.volumes, which the save of Shelf adds
+        const { contentTypes } = (global as any).strapi;
+        const rack = { type: 'relation', relation: kind, target: shelfUid, inversedBy: 'volumes' };
+        contentTypes[bookUid].__schema__.attributes.rack = rack;
 
         const builder = editAll(
           {
             [shelfUid]: {
               name: { type: 'string' },
-              books: {
+              books: relation(inverseOf[kind], bookUid, 'shelf'),
+              volumes: {
                 type: 'relation',
                 relation: inverseOf[kind],
                 target: bookUid,
-                mappedBy: 'shelf',
+                mappedBy: 'rack',
               },
             },
           },
           [shelfUid]
         );
 
-        expect(attributesOf(builder, shelfUid).books).toMatchObject({ mappedBy: 'shelf' });
-        expect(attributesOf(builder, shelfUid).books).not.toHaveProperty('inversedBy');
-        expect(attributesOf(builder, bookUid).shelf).toEqual(oneWay);
+        expect(attributesOf(builder, bookUid).rack).toEqual(rack);
+        expectValidPair(builder, [bookUid, 'rack'], [shelfUid, 'volumes'], 'first');
+      });
+
+      it('keeps a new self relation whose two sides point back to each other', () => {
+        const builder = editAll(
+          {
+            [bookUid]: {
+              title: { type: 'string' },
+              shelf: relation(kind, shelfUid, 'books'),
+              parent: { type: 'relation', relation: kind, target: bookUid, inversedBy: 'children' },
+              children: {
+                type: 'relation',
+                relation: inverseOf[kind],
+                target: bookUid,
+                mappedBy: 'parent',
+              },
+            },
+          },
+          [bookUid]
+        );
+
+        expectValidPair(builder, [bookUid, 'parent'], [bookUid, 'children'], 'first');
+      });
+
+      it('rejects a new self relation whose two sides do not have matching kinds', () => {
+        expect(() =>
+          editAll(
+            {
+              [bookUid]: {
+                title: { type: 'string' },
+                shelf: relation(kind, shelfUid, 'books'),
+                parent: {
+                  type: 'relation',
+                  relation: kind,
+                  target: bookUid,
+                  inversedBy: 'children',
+                },
+                children: {
+                  type: 'relation',
+                  relation: otherKind,
+                  target: bookUid,
+                  mappedBy: 'parent',
+                },
+              },
+            },
+            [bookUid]
+          )
+        ).toThrow(
+          `children is not a ${inverseOf[kind]} relation to ${bookUid} with mappedBy parent`
+        );
       });
 
       it('makes a one-way relation the owner when the save gives it inversedBy', () => {
@@ -815,24 +893,36 @@ describe('content-type-builder editContentType with retargeted relations', () =>
         expectValidPair(builder, [bookUid, 'shelf'], [shelfUid, 'books']);
       });
 
-      it('removes the old counterpart when a new relation in the stored format names it', () => {
-        // Book drops shelf and adds rack, in the stored format, with the other side of shelf
-        const builder = createBuilder();
-        builder.editContentType({
-          uid: bookUid,
-          kind: 'collectionType',
-          displayName: bookUid,
-          draftAndPublish: false,
-          attributes: {
-            title: { type: 'string' },
-            rack: { type: 'relation', relation: kind, target: shelfUid, inversedBy: 'books' },
-          },
-        });
-        builder.assertRelationPairs();
+      it('rejects a new owner whose other side the save removes', () => {
+        // Book drops shelf and adds rack, with the other side of shelf
+        expect(() =>
+          editAll(
+            {
+              [bookUid]: {
+                title: { type: 'string' },
+                rack: { type: 'relation', relation: kind, target: shelfUid, inversedBy: 'books' },
+              },
+            },
+            [bookUid]
+          )
+        ).toThrow(
+          `Relation rack of ${bookUid} cannot have books of ${shelfUid} as its other side: ${shelfUid} has no attribute books after the save`
+        );
+      });
 
-        // A later save of Shelf cannot rebuild a second owner from a stale Shelf.books
-        expect(attributesOf(builder, shelfUid)).not.toHaveProperty('books');
-        expect(attributesOf(builder, bookUid).rack).toMatchObject({ inversedBy: 'books' });
+      it('rejects a new owner whose other side points back to another owner', () => {
+        expect(() =>
+          editAll(
+            {
+              [bookUid]: {
+                title: { type: 'string' },
+                shelf: relation(kind, shelfUid, 'books'),
+                rack: { type: 'relation', relation: kind, target: shelfUid, inversedBy: 'books' },
+              },
+            },
+            [bookUid]
+          )
+        ).toThrow(`books is not a ${inverseOf[kind]} relation to ${bookUid} with mappedBy rack`);
       });
 
       it('keeps the pair when the owner is saved unchanged', () => {
@@ -2009,6 +2099,75 @@ describe('content-type-builder editContentType with retargeted relations', () =>
 
         expect(attributesOf(builder, otherUid)).not.toHaveProperty(otherKey);
       }
+    );
+  });
+});
+
+describe('content-type-builder relations of components', () => {
+  const shelfUid = 'api::shelf.shelf';
+  const rackUid = 'parts.rack';
+
+  beforeEach(() => {
+    (global as any).strapi = {
+      dirs: { app: { api: '/app/src/api', components: '/app/src/components' } },
+      components: {
+        [rackUid]: {
+          uid: rackUid,
+          category: 'parts',
+          modelName: 'rack',
+          __filename__: 'rack.json',
+          __schema__: {
+            collectionName: 'components_parts_racks',
+            info: { displayName: 'rack' },
+            attributes: { label: { type: 'string' } },
+          },
+        },
+      },
+      contentTypes: {
+        [shelfUid]: {
+          uid: shelfUid,
+          apiName: 'shelf',
+          modelName: 'shelf',
+          info: { singularName: 'shelf', pluralName: 'shelfs', displayName: 'shelf' },
+          __schema__: {
+            kind: 'collectionType',
+            collectionName: 'shelfs',
+            info: { singularName: 'shelf', pluralName: 'shelfs', displayName: 'shelf' },
+            options: {},
+            attributes: { name: { type: 'string' } },
+          },
+        },
+      },
+    };
+  });
+
+  const editRack = (shelf: Record<string, unknown>) => {
+    const builder = createBuilder();
+    builder.editComponent({
+      uid: rackUid,
+      category: 'parts',
+      displayName: 'rack',
+      attributes: { label: { type: 'string' }, shelf },
+    });
+    builder.assertRelationPairs();
+    return builder;
+  };
+
+  it('keeps a one-way relation', () => {
+    const shelf = { type: 'relation', relation: 'oneToOne', target: shelfUid };
+
+    expect(editRack(shelf).components.get(rackUid)?.schema.attributes.shelf).toEqual(shelf);
+  });
+
+  // The save writes the side that it gets or builds from targetAttribute, never the other side
+  it.each([
+    ['inversedBy', { inversedBy: 'racks' }],
+    ['targetAttribute', { targetAttribute: 'racks' }],
+  ])('rejects a relation sent with %s', (_label, side) => {
+    expect(() =>
+      editRack({ type: 'relation', relation: 'oneToOne', target: shelfUid, ...side })
+    ).toThrow(
+      `Relation shelf of ${rackUid} cannot have racks of ${shelfUid} as its other side: ${shelfUid} has no attribute racks after the save`
     );
   });
 });
