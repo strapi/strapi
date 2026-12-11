@@ -10,17 +10,33 @@ type ValidatedBody<TBody> = TBody extends HTTPMediaRecord
   ? { [TMediaType in keyof TBody]: z.output<TBody[TMediaType]> }[keyof TBody]
   : never;
 
+// Whether the parser leaves a declared part out of the parsed request: a part set to `undefined`, or
+// a body with no media type.
+type IsOmittedPart<TPart, TValue> = [TValue] extends [undefined]
+  ? true
+  : TPart extends 'body'
+    ? [keyof TValue] extends [never]
+      ? true
+      : false
+    : false;
+
 /**
  * The request values a route handler receives on `ctx.input` after `factories.createRoute` parsed
  * them with the route's `request` schemas: the zod output of each declared part.
  *
  * A part the route does not declare is not a key: `ctx.input.query` is a type error on a route
- * without `request.query`. A body declared for several media types is the union of their outputs.
+ * without `request.query`. Neither is a part set to `undefined` or a body with no media type, which
+ * the parser leaves out. A body declared for several media types is the union of their outputs.
  */
 export type ValidatedRouteInput<TRequest extends RouteRequest> = {
-  [TPart in keyof TRequest & ('params' | 'query' | 'body')]-?: TPart extends 'body'
-    ? ValidatedBody<TRequest[TPart]>
-    : ValidatedShape<TRequest[TPart]>;
+  [
+    TPart in keyof TRequest & ('params' | 'query' | 'body') as IsOmittedPart<
+      TPart,
+      TRequest[TPart]
+    > extends true
+      ? never
+      : TPart
+  ]-?: TPart extends 'body' ? ValidatedBody<TRequest[TPart]> : ValidatedShape<TRequest[TPart]>;
 };
 
 /**

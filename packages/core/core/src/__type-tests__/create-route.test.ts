@@ -76,6 +76,24 @@ export const pingRoute = createRoute({
   },
 });
 
+// A part set to `undefined`, or a body with no media type, is not in the parsed request: the
+// runtime omits it.
+export const emptyPartsRoute = createRoute({
+  method: 'GET',
+  path: '/orders/:id',
+  request: { params: { id: z.coerce.number() }, query: undefined, body: {} },
+  handler(ctx) {
+    true satisfies Assert<IsEqual<typeof ctx.input, { params: { id: number } }>>;
+  },
+});
+
+true satisfies Assert<
+  IsEqual<
+    Core.ValidatedRouteInput<{ query: undefined; body: Record<never, never> }>,
+    Record<never, never>
+  >
+>;
+
 // Without `config`, the route's `config` is the route config type, as on any route.
 true satisfies Assert<IsEqual<(typeof pingRoute)['config'], Core.RouteConfig | undefined>>;
 

@@ -296,17 +296,16 @@ function createRoute<
   const TConfig extends Core.RouteConfig = Core.RouteConfig,
   const THandler extends Core.HandlerReference = Core.HandlerReference,
 >(route: CreateRouteConfig<TRequest, TConfig, THandler>): CreatedRoute<TRequest, TConfig, THandler>;
+// The implementation takes any handler function and returns `unknown`: the overloads type the
+// handler's `ctx` and `parseInput` from the route's own `request`, which one signature for every
+// request cannot express. Callers only see the overloads.
 function createRoute(
   route: CreateRouteConfig<
     Core.RouteRequest,
     Core.RouteConfig,
-    Core.HandlerReference | Core.ValidatedRouteHandler<Core.RouteRequest>
+    Core.HandlerReference | ((...args: never[]) => unknown)
   >
-): CreatedRoute<
-  Core.RouteRequest,
-  Core.RouteConfig,
-  Core.HandlerReference | Core.MiddlewareHandler
-> {
+): unknown {
   const { handler } = route;
   const request = route.request ?? {};
   const label = `createRoute ${route.method} ${route.path}`;
@@ -345,7 +344,7 @@ function createRoute(
     const validatedHandler: Core.MiddlewareHandler = async (ctx, next) => {
       ctx.input = await parse(ctx);
 
-      return handler(ctx as Core.ValidatedRouteContext<Core.RouteRequest>, next);
+      return (handler as Core.MiddlewareHandler)(ctx, next);
     };
 
     Object.assign(createdRoute, { handler: validatedHandler });
