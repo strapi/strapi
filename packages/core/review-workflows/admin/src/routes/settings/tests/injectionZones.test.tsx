@@ -7,10 +7,6 @@ import { INJECTION_ZONES } from '../../../components/InjectionZone';
 import { EditPage } from '../id';
 import { ReviewWorkflowsListView } from '../index';
 
-/**
- * The Review Workflows plugin as the admin registers it, reading the zones as `Plugin` in
- * `@strapi/admin` does.
- */
 const mockReviewWorkflowsPlugin = {
   getInjectedComponents: (container: 'listView' | 'editView', block: 'informations') =>
     INJECTION_ZONES[container][block],
