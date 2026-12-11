@@ -46,9 +46,12 @@ const getRegistrationTokenTTL = (): number => {
     'admin.auth.registrationToken.expiresIn',
     DEFAULT_REGISTRATION_TOKEN_EXPIRES_IN
   );
+  const parsed = expiresInToSeconds(configured);
+  // A zero or negative lifetime would make every new link expire at once: use the default.
   const seconds =
-    expiresInToSeconds(configured) ??
-    (expiresInToSeconds(DEFAULT_REGISTRATION_TOKEN_EXPIRES_IN) as number);
+    parsed !== undefined && parsed > 0
+      ? parsed
+      : (expiresInToSeconds(DEFAULT_REGISTRATION_TOKEN_EXPIRES_IN) as number);
   return seconds * 1000;
 };
 

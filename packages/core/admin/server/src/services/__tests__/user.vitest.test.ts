@@ -272,6 +272,33 @@ describe('User', () => {
       expect(expiresAt.getTime()).toBeGreaterThanOrEqual(before + 2 * DAY_MS);
       expect(expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 2 * DAY_MS);
     });
+    test('Falls back to the default lifetime when the configured one is zero', async () => {
+      const dbCreate = vi.fn(({ data }) => Promise.resolve(data));
+
+      global.strapi = {
+        ...global.strapi,
+        eventHub: { emit: vi.fn() },
+        admin: {
+          services: {
+            token: { createToken: () => 'token' },
+            role: { count },
+            metrics: { sendDidInviteUser },
+          },
+        },
+        config: {
+          get: (key: string, fallback?: unknown) =>
+            key === 'admin.auth.registrationToken.expiresIn' ? 0 : fallback,
+        },
+        db: { query: () => ({ create: dbCreate, count }) },
+      } as any;
+
+      const before = Date.now();
+      await create({ email: 'kaidoe@email.com' });
+
+      const expiresAt: Date = dbCreate.mock.calls[0][0].data.registrationTokenExpiresAt;
+      expect(expiresAt.getTime()).toBeGreaterThanOrEqual(before + 7 * DAY_MS);
+      expect(expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 7 * DAY_MS);
+    });
   });
 
   describe('createFirstAdmin', () => {
