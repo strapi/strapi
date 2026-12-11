@@ -29,16 +29,26 @@ const MainNavWrapper = styled(Flex)`
   }
 
   &[data-tinted] {
+    --main-nav-line: color-mix(
+      in srgb,
+      var(--main-nav-tint) 30%,
+      ${({ theme }) => theme.colors.neutral150}
+    );
     background: color-mix(
       in srgb,
       var(--main-nav-tint) 12%,
       ${({ theme }) => theme.colors.neutral0}
     );
-    border-color: color-mix(
-      in srgb,
-      var(--main-nav-tint) 30%,
-      ${({ theme }) => theme.colors.neutral150}
-    );
+    border-color: var(--main-nav-line);
+
+    /* The lines inside it, under the logo and above the profile menu, take the border colour */
+    [data-main-nav-line] {
+      border-color: var(--main-nav-line);
+    }
+
+    [data-main-nav-line][role='separator'] {
+      background-color: var(--main-nav-line);
+    }
 
     a {
       background: transparent;

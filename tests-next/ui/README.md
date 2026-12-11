@@ -310,66 +310,16 @@ test('Super Admin can create a new role', { tag: ['@critical'] }, async ({ page 
 
 ## Migrating a domain
 
-The legacy suite (`tests/e2e`) moves here domain by domain (`settings` first), a large domain in
-slices.
-
-- **Where a new test goes**: where its domain lives at that moment, `tests/e2e` until the domain
-  is migrated, `tests-next/ui` after. While a migration PR for a domain is open, new tests for
-  that domain are agreed with its author and migrated in the same PR. The legacy folder is not
-  frozen as a whole.
-- **A domain in slices**: a large domain (`content-manager`) moves a few files per PR. Its
-  remaining legacy specs keep running in `tests/e2e`, and the domain stays in `DOMAIN_WEIGHTS`
-  until its last file moves. The folder layout is the same on both sides, so each slice deletes
-  its own legacy files and `tests/e2e/shard-weights.json` entries.
-- **Moved, not rewritten**: a migrated test keeps its name, tags, intent and assertions. Only
-  what this suite does differently changes: setup (`role` instead of UI logins, `seedPlan` /
-  `seed` instead of DTS imports and `sharedSetup`), selectors (into Page Objects) and forbidden
-  waits. Each test is independent: it seeds what it needs and never relies on another test.
-
-- **Same place, new suffix**: `tests/e2e/tests/<domain>/<path>/<name>.spec.ts` becomes
-  `tests/<domain>/<path>/<name>.ui-test.ts` (`rbac/scenarios/create-new-role.scenario.ui-test.ts`).
-- **Check the data the test relies on, not only its steps.** The legacy DTS packets (`with-admin`)
-  are not the app's defaults: there, the built-in Author role can publish articles; in this app it
-  can't. When a test relies on such a difference, seed the state it needs (a role with its own
-  `permissions`, a user, entries) instead of changing a built-in role or user the other files log
-  in with. Walk the flow in the browser first, as the role and the data the test will have.
-- **The app is a plain create-strapi-app** (Users & Permissions, plus the plugins of
-  `@strapi/strapi`): no Documentation plugin, unlike the legacy test app. A step that needs a
-  plugin the app doesn't have is dropped and listed in the inventory with that reason.
-- **Editions**: a legacy test that runs in both editions and must keep running in EE runs gets
-  `@smoke` (EE runs replay `@ee` and `@smoke` only). `describeOnCondition(edition === 'EE')`
-  becomes `@ee` plus `test.use({ requires: { ee: [...] } })` with the license features it shows.
-- **Logins as another user**: a second context as a built-in role uses
-  `browser.newContext({ storageState: storageStates.author })`; a seeded user logs in with
-  `logIn` (see [Roles](#roles)). A logout and a login form in the middle of a legacy test become
-  that second context, unless the login itself is what the test checks.
-- **Names the test creates**: each `--repeat-each` run of a file starts on the snapshot, so a
-  fixed name the file creates once is fine. A user, role or end user the file creates more than
-  once needs `unique(label)` (legacy tests used `Date.now()` because nothing reset end users).
-
-Checklist for each migration PR:
-
-1. **Inventory**: list every legacy test of the migrated files, and say where each one went
-   (file and test name) or why it was dropped.
-2. **Delete the legacy files** in the same PR, with their entries in
-   `tests/e2e/shard-weights.json` and any legacy helper only they used. When the whole domain
-   goes, also remove it from `DOMAIN_WEIGHTS` in `tests/scripts/run-tests.js` and from examples
-   that name it. The legacy runner lists its domains from the folders of `tests/e2e/tests`, so
-   no list needs editing; check it still starts (`yarn test:e2e --domains admin -- --list`).
-3. **Runtime**: give the runtime of the migrated tests next to the legacy baseline (a local run
-   of the legacy specs, or their `tests/e2e/shard-weights.json` CI weights). Run the legacy
-   suite with its own `HOME` (`HOME=$PWD/.e2e-home`, keeping `PLAYWRIGHT_BROWSERS_PATH`):
-   its setup runs `yalc push`, which updates the legacy test apps of every other checkout on the
-   machine.
-4. **Check that each migrated test can fail**: break the step it checks (skip the save, the
-   permission change) and see it fail on the assertion it exists for.
+Every domain of the legacy E2E suite (`tests/e2e`) moved here, and the legacy suite, its runner
+(`yarn test:e2e`) and its CI jobs are removed. Every new E2E test goes in this suite: see
+[Writing a test](#writing-a-test).
 
 ## The schema and the base seed
 
 [`setup/schema.ts`](./setup/schema.ts) holds the content types and components of the ui app,
 written by global setup before any server starts, so the database snapshot and the default
-Editor and Author roles include them. They are those of the legacy test app
-(`tests/app-template`) that the CE domains use (search, admin, i18n, content-manager,
+Editor and Author roles include them. They are those of the app template of the removed legacy
+E2E suite that the CE domains used (search, admin, i18n, content-manager,
 media-library), with the same names, attributes and options (i18n localization, draft and
 publish), in [`setup/schema/content-types.ts`](./setup/schema/content-types.ts) and
 [`setup/schema/components.ts`](./setup/schema/components.ts):

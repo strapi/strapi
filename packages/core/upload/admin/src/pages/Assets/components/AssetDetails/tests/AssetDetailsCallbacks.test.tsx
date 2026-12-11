@@ -139,6 +139,8 @@ describe('AssetDetails change callbacks', () => {
 
     await screen.findByText('Copy created.');
     expect(onAssetChange).not.toHaveBeenCalled();
+    const formData = jest.mocked(uploadFileViaXHR).mock.calls[0][2];
+    expect(JSON.parse(String(formData.get('fileInfo')))).toMatchObject({ copyOf: 1 });
   });
 
   it('stays silent when the update fails', async () => {
