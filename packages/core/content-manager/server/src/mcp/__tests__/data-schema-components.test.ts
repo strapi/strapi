@@ -408,6 +408,49 @@ describe('buildDataSchema | components and dynamic zones', () => {
     expect(strict.error!.issues[0].message).toContain('url');
   });
 
+  it('create: dynamic-zone entries and their nested components accept and drop an id', () => {
+    // A zone copied from `get_*` into `create_*` carries row ids. The entries used to be
+    // `z.any()`, and the server drops ids when it creates components, so they are accepted and
+    // stripped from the parsed output.
+    const attrs = {
+      sections: { type: 'dynamiczone', components: ['shared.nested', 'shared.hero'] },
+      single: { type: 'component', component: 'shared.nested' },
+    } as TestAttrs;
+
+    for (const make of [makeModel, makeDpModel]) {
+      const schema = buildDataSchema(mockStrapi, make(attrs), attrs);
+      const parsed = schema.safeParse({
+        sections: [
+          { __component: 'shared.nested', id: 7, label: 'L', inner: { id: 8, title: 'T' } },
+          { __component: 'shared.hero', id: '9', title: 'Hero' },
+        ],
+      });
+      expect(parsed.success).toBe(true);
+      expect((parsed.data as { sections: unknown[] }).sections).toEqual([
+        { __component: 'shared.nested', label: 'L', inner: { title: 'T' } },
+        { __component: 'shared.hero', title: 'Hero' },
+      ]);
+
+      // The id must still look like a row id, and the entries stay strict otherwise.
+      expect(
+        schema.safeParse({ sections: [{ __component: 'shared.hero', id: 'x', title: 'Hi' }] })
+          .success
+      ).toBe(false);
+      expect(
+        schema.safeParse({
+          sections: [{ __component: 'shared.hero', id: 1, title: 'Hi', url: '/' }],
+        }).success
+      ).toBe(false);
+      // Outside a dynamic zone a create still refuses a component id, as on develop.
+      expect(schema.safeParse({ single: { id: 1, label: 'L' } }).success).toBe(false);
+
+      // The advertised input schema shows the optional id, and both sides convert.
+      const input = JSON.stringify(z.toJSONSchema(schema, { io: 'input' }));
+      expect(input).toContain('an \\"id\\" copied from get_* is dropped');
+      expect(() => z.toJSONSchema(schema, { io: 'output' })).not.toThrow();
+    }
+  });
+
   it('an admin::user relation in a dynamic-zone entry accepts the user object get_* returns', () => {
     // `get_*` leaves admin::user relations unshaped: the user object, with an `id` and no
     // `documentId`. The server links an entry given by `id`, so the schema keeps only the `id`.
@@ -446,6 +489,19 @@ describe('buildDataSchema | components and dynamic zones', () => {
       const [entry] = (parsed.data as { sections: Array<Record<string, unknown>> }).sections;
       expect(entry.reviewer).toEqual({ id: 3 });
       expect(entry.reviewers).toEqual([{ id: 3 }]);
+
+      // connect and disconnect take the user by id too, since get_* shows nothing else.
+      const delta = schema.safeParse({
+        sections: [
+          {
+            __component: 'shared.owned',
+            reviewers: { connect: [user], disconnect: [{ id: 4 }] },
+          },
+        ],
+      });
+      expect(delta.success).toBe(true);
+      const [deltaEntry] = (delta.data as { sections: Array<Record<string, unknown>> }).sections;
+      expect(deltaEntry.reviewers).toEqual({ connect: [{ id: 3 }], disconnect: [{ id: 4 }] });
 
       // An entry still needs a usable id.
       expect(

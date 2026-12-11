@@ -751,37 +751,90 @@ describe('MCP content-manager write contracts (api)', () => {
       });
       expect(admin).not.toBeNull();
 
+      const storedReviewers = async () => {
+        const stored = await documents<{
+          blocks: Array<{ id: Data.ID; reviewers: Array<{ id: Data.ID }> }>;
+        }>(ctx.server, SINGLE_UID, 'findFirst', {
+          locale: 'en',
+          populate: { blocks: { on: { [RELATED_COMPONENT]: { populate: ['reviewers'] } } } },
+        });
+        expect(stored.blocks).toHaveLength(1);
+        return { entryId: stored.blocks[0].id, ids: stored.blocks[0].reviewers.map((r) => r.id) };
+      };
+
+      // An entry without reviewers, then one added with `connect`, by id: `get_*` shows admin
+      // users only by their numeric id.
+      expectToolOk(
+        await call(`write_${SINGLE_SLUG}`, {
+          locale: 'en',
+          data: { blocks: [{ __component: RELATED_COMPONENT, reviewers: [] }] },
+        })
+      );
+      const empty = await storedReviewers();
+      expect(empty.ids).toEqual([]);
+
       expectToolOk(
         await call(`write_${SINGLE_SLUG}`, {
           locale: 'en',
           data: {
-            blocks: [{ __component: RELATED_COMPONENT, reviewers: [{ id: admin!.id }] }],
+            blocks: [
+              {
+                __component: RELATED_COMPONENT,
+                id: empty.entryId,
+                reviewers: { connect: [{ id: admin!.id }] },
+              },
+            ],
           },
         })
       );
+      await expect(storedReviewers()).resolves.toMatchObject({ ids: [admin!.id] });
 
       const read = await call(`get_${SINGLE_SLUG}`, { locale: 'en' });
       expectToolOk(read);
       const blocks = (read.result?.structuredContent?.data as { blocks: unknown[] }).blocks;
-      // The user object, unshaped: an `id` and profile keys, no documentId.
+      // The user object, unshaped: an `id`, no documentId.
       expect(blocks).toEqual([
         expect.objectContaining({
           __component: RELATED_COMPONENT,
-          reviewers: [expect.objectContaining({ id: admin!.id, email: SUPER_ADMIN.email })],
+          reviewers: [expect.objectContaining({ id: admin!.id })],
         }),
       ]);
 
       // Written back unchanged: the schema keeps the `id`, and the server links that user.
       expectToolOk(await call(`write_${SINGLE_SLUG}`, { locale: 'en', data: { blocks } }));
+      await expect(storedReviewers()).resolves.toMatchObject({ ids: [admin!.id] });
+    });
 
-      const stored = await documents<{
-        blocks: Array<{ reviewers: Array<{ id: Data.ID }> }>;
-      }>(ctx.server, SINGLE_UID, 'findFirst', {
-        locale: 'en',
-        populate: { blocks: { on: { [RELATED_COMPONENT]: { populate: ['reviewers'] } } } },
+    test('a zone read with get_* is copied into create_*, its row ids dropped', async () => {
+      const english = await createEnglishDraft();
+
+      const read = await call(`get_${DP_SLUG}`, { documentId: english.documentId, locale: 'en' });
+      expectToolOk(read);
+      const { sections } = read.result?.structuredContent?.data as {
+        sections: Array<Record<string, unknown>>;
+      };
+      // `get_*` returns the entries with their row ids.
+      expect(sections).toEqual([expect.objectContaining({ id: english.sections[0].id })]);
+
+      expectToolOk(await call(`create_${DP_SLUG}`, { data: { items: [], sections } }));
+
+      const rows = await documents<Array<{ documentId: Data.DocumentID; sections: SectionRow[] }>>(
+        ctx.server,
+        DP_UID,
+        'findMany',
+        { filters: { documentId: { $ne: english.documentId } }, populate: ['sections'] }
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].sections).toHaveLength(1);
+      expect(rows[0].sections[0]).toMatchObject({
+        __component: HERO_COMPONENT,
+        title: 'Hero',
+        subtitle: 'sub',
       });
-      expect(stored.blocks).toHaveLength(1);
-      expect(stored.blocks[0].reviewers.map((row) => row.id)).toEqual([admin!.id]);
+      // A new row, not the copied one: the source entry keeps its own.
+      expect(rows[0].sections[0].id).not.toBe(english.sections[0].id);
+      const source = await findDp(english.documentId, 'en');
+      expect(source?.sections[0]).toMatchObject({ id: english.sections[0].id, title: 'Hero' });
     });
   });
 

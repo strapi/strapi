@@ -382,6 +382,40 @@ const componentIdSchema = z
   ])
   .describe('ID of an existing component row.');
 
+/**
+ * Whether a component object may carry an `id` that is then dropped: on `create_*`, inside a
+ * dynamic-zone entry, at any depth. Those entries used to be `z.any()`, so a zone copied from
+ * `get_*` (ids included) into `create_*` was accepted, and the Document Service drops the ids
+ * when it creates the rows (`createComponent` omits `id`). The id-less replacement branch of an
+ * update is excluded (`replacement`): there an `id` selects the patch branch instead. A create
+ * reached through `update_*` / `write_*` uses the update schema, where the handlers keep
+ * refusing ids (`assertNoComponentIdsOnCreate`).
+ */
+const acceptsIgnoredId = (mode: InputSchemaMode): boolean =>
+  mode.operation === 'create' && mode.inDynamicZone === true && mode.replacement !== true;
+
+const ignoredIdSchema = componentIdSchema
+  .optional()
+  .describe('Ignored: a create makes new component rows, so an "id" copied from get_* is dropped.');
+
+/** Drops the ignored `id` from a parsed component object (see `acceptsIgnoredId`). */
+const omitId = (value: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'id'));
+
+/**
+ * Wraps a create object so its ignored `id` is dropped, when the mode accepts one.
+ *
+ * The transform is piped into the same object without `id`, so both sides stay representable in
+ * JSON Schema: the advertised input schema is the object with the optional `id`, and the output
+ * side is the object without it. A bare `.transform()` has no JSON Schema output side.
+ */
+const stripIgnoredId = (schema: z.ZodObject<z.ZodRawShape>, mode: InputSchemaMode): z.ZodTypeAny =>
+  acceptsIgnoredId(mode)
+    ? schema
+        .transform((value) => omitId(value as Record<string, unknown>))
+        .pipe(schema.omit({ id: true }))
+    : schema;
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -515,7 +549,11 @@ const buildComponentObjects = (
 
   // On create there is no existing row to patch — a single create-semantics object.
   if (mode.operation !== 'update') {
-    const create = z.object(shapeFor(mode)).strict();
+    const shape = shapeFor(mode);
+    if (acceptsIgnoredId(mode)) {
+      shape.id = ignoredIdSchema;
+    }
+    const create = z.object(shape).strict();
     visited.delete(componentUid);
     return { create };
   }
@@ -575,7 +613,7 @@ export function buildComponentInputSchema(
   }
 
   return objects.patch === undefined
-    ? objects.create
+    ? stripIgnoredId(objects.create, mode)
     : joinComponentBranches(objects.patch, objects.create, mode);
 }
 
@@ -602,7 +640,9 @@ export function buildComponentInputSchema(
  * Entries are built with `inDynamicZone`, so relations inside them also accept the shapes
  * `get_*` returns and the server accepts: a to-many relation as a plain array of entries, and a
  * relation to `admin::user` as the user object, linked by its `id`. The entries used to be
- * `z.any()`, so a zone read with `get_*` must still be writable back as is.
+ * `z.any()`, so a zone read with `get_*` must still be writable back as is. On `create_*`, an
+ * entry and the components nested in it may also carry the `id` `get_*` returns: it is accepted
+ * and dropped (`acceptsIgnoredId`). On update an `id` patches that row, as before.
  */
 const buildDynamicZoneItemSchema = (
   strapi: Core.Strapi,
@@ -629,7 +669,7 @@ const buildDynamicZoneItemSchema = (
     const create = objects.create.extend(discriminator).strict();
 
     return objects.patch === undefined
-      ? create
+      ? stripIgnoredId(create, entryMode)
       : joinComponentBranches(objects.patch.extend(discriminator).strict(), create, entryMode);
   });
 
@@ -854,7 +894,11 @@ export const attributeToInputSchema = (
         const relationObject = z
           .object({
             connect: z
-              .array(z.union([relDocumentId, relConnectEntry]))
+              .array(
+                adminUserById === undefined
+                  ? z.union([relDocumentId, relConnectEntry])
+                  : z.union([relDocumentId, relConnectEntry, adminUserById])
+              )
               .optional()
               .describe(
                 'Add relations. Each entry: documentId string, or { documentId, locale?, status?, position? }.'
