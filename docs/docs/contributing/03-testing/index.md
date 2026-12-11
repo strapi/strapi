@@ -44,7 +44,7 @@ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
 
-The legacy suite in `tests/api/` has no tests left. Its runner (`yarn test:api`) goes with the rest of `tests/` at the cutover.
+The legacy suite in `tests/api/` has no tests left. Its runner (`yarn test:api`) goes with the rest of `tests/` at the cutover. Until then, CI fails a pull request that adds a test to `tests/api/`, `tests/e2e/tests/`, `tests/cli/` or `tests/migration/` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
 
 ## CLI tests
 

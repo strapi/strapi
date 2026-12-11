@@ -17,7 +17,7 @@ Old names can differ from the domain (`media-library` and `upload`): match by wh
 ## Where a new test goes
 
 - `tests/` has no ui or api tests left: every new test goes in `tests-next/`, with the `test-suites` skill, in its domain's folder (a new folder for a new domain).
-- An open PR that still adds a test under `tests/e2e/tests/` or `tests/api/`: the test moves to `tests-next/` in that PR. Find such PRs by the paths they change (`[]` means none; keep `--limit` above the number of open PRs):
+- An open PR that still adds a test under `tests/e2e/tests/` or `tests/api/`: the test moves to `tests-next/` in that PR (CI fails it until then: `scripts/check-legacy-test-paths.mjs`). Find such PRs by the paths they change (`[]` means none; keep `--limit` above the number of open PRs):
 
 ```bash
 gh pr list --repo strapi/strapi --state open --limit 1000 --json number,title,files \

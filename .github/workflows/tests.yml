@@ -708,6 +708,20 @@ jobs:
       - name: Check package versions
         run: yarn version:check
 
+  # A test added to a legacy folder of /tests would never run. Goes away with /tests.
+  legacy_test_paths:
+    name: No tests in legacy test folders
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the PR merge commit and its parents: HEAD^1 is the base branch
+          persist-credentials: false
+      - name: Check for tests added to legacy test folders
+        run: node scripts/check-legacy-test-paths.mjs HEAD^1 HEAD
+
   test_result:
     if: ${{ always() }}
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
@@ -720,6 +734,7 @@ jobs:
       [
         conditions,
         check-package-versions,
+        legacy_test_paths,
         pretty,
         lint,
         lint_oxlint,
