@@ -4,8 +4,11 @@ import type { Core } from '@strapi/types';
 import { FILE_MODEL_UID, FOLDER_MODEL_UID } from './constants';
 import { resolveFileId } from './services/upload';
 import { assertNoFileRelations } from './utils/folder-query';
+import { refuseFileById } from './utils/refuse-file-by-id';
 
 const { NotFoundError } = errors;
+
+type GraphQLContext = { state?: { auth?: unknown } };
 
 const FILE_INFO_INPUT_TYPE_NAME = 'FileInfoInput';
 
@@ -47,6 +50,19 @@ export const installGraphqlExtension = ({ strapi }: { strapi: Core.Strapi }) => 
     info: unknown
   ) => {
     await assertNoFileRelations(strapi, args);
+
+    return resolve(parent, args, context, info);
+  };
+
+  // The file queries are the shadow CRUD's own resolvers: the refusal wraps them
+  const refuseExistingFiles = async (
+    resolve: Resolve,
+    parent: unknown,
+    args: FolderListArgs,
+    context: unknown,
+    info: unknown
+  ) => {
+    refuseFileById(strapi, (context as GraphQLContext | undefined)?.state?.auth);
 
     return resolve(parent, args, context, info);
   };
@@ -127,7 +143,13 @@ export const installGraphqlExtension = ({ strapi }: { strapi: Core.Strapi }) => 
           },
 
           // GraphQL `ID` arrives as a string: a numeric id or a documentId
-          async resolve(parent: unknown, args: { id: string; info: any }) {
+          async resolve(
+            parent: unknown,
+            args: { id: string; info: any },
+            context?: GraphQLContext
+          ) {
+            refuseFileById(strapi, context?.state?.auth);
+
             const { id, info } = args;
 
             const fileId = await resolveFileId(strapi, id);
@@ -150,7 +172,9 @@ export const installGraphqlExtension = ({ strapi }: { strapi: Core.Strapi }) => 
             id: nonNull('ID'),
           },
 
-          async resolve(parent: unknown, args: { id: string }) {
+          async resolve(parent: unknown, args: { id: string }, context?: GraphQLContext) {
+            refuseFileById(strapi, context?.state?.auth);
+
             const { id } = args;
 
             const fileId = await resolveFileId(strapi, id);
@@ -170,9 +194,18 @@ export const installGraphqlExtension = ({ strapi }: { strapi: Core.Strapi }) => 
       types: [fileInfoInputType, ...(exposesNamePath ? [folderNamePath] : []), mutations],
       resolversConfig: {
         // Use custom scopes for the upload file CRUD operations
-        'Query.uploadFiles': { auth: { scope: 'plugin::upload.content-api.find' } },
-        'Query.uploadFiles_connection': { auth: { scope: 'plugin::upload.content-api.find' } },
-        'Query.uploadFile': { auth: { scope: 'plugin::upload.content-api.findOne' } },
+        'Query.uploadFiles': {
+          auth: { scope: 'plugin::upload.content-api.find' },
+          middlewares: [refuseExistingFiles],
+        },
+        'Query.uploadFiles_connection': {
+          auth: { scope: 'plugin::upload.content-api.find' },
+          middlewares: [refuseExistingFiles],
+        },
+        'Query.uploadFile': {
+          auth: { scope: 'plugin::upload.content-api.findOne' },
+          middlewares: [refuseExistingFiles],
+        },
         'Query.uploadFolders': {
           auth: { scope: 'plugin::upload.folder.find' },
           middlewares: [rejectFileRelations],
