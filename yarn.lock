@@ -29388,7 +29388,6 @@ __metadata:
     "@commitlint/config-conventional": "npm:19.1.0"
     "@commitlint/prompt-cli": "npm:19.2.0"
     "@nx/js": "npm:24.0.6"
-    "@piwitests/reporter": "npm:0.45.0"
     "@playwright/test": "npm:1.64.1"
     "@rollup/plugin-commonjs": "npm:28.0.9"
     "@rollup/plugin-dynamic-import-vars": "npm:2.1.5"

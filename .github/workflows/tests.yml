@@ -30,7 +30,6 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
-      e2e: ${{ steps.filter.outputs.e2e }}
       test_helpers: ${{ steps.filter.outputs.test_helpers }}
       migrations: ${{ steps.filter.outputs.migrations }}
       tests_next: ${{ steps.filter.outputs.tests_next }}
@@ -233,8 +232,7 @@ jobs:
 
   unit_back_vitest:
     # frontend: admin source has *.vitest.test.ts files too (e.g. admin/src/utils/__tests__).
-    # test_helpers: the vitest projects include the unit tests of the e2e helpers (tests/utils) and
-    # of tests-next/shared.
+    # test_helpers: the vitest projects include the unit tests of tests-next/shared.
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.test_helpers == 'true'
     name: 'unit_back_vitest (node: ${{ matrix.node }})'
     needs: [conditions, build]
@@ -311,7 +309,7 @@ jobs:
   #   use. Traces are recorded without snapshots, so they hold no network responses. The app of
   #   the ui suite loads the plugins from there and never copies them.
   e2e_enterprise_plugins:
-    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true' || needs.conditions.outputs.tests_next == 'true')
+    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true')
     continue-on-error: ${{ !startsWith(github.head_ref, 'releases/') && !startsWith(github.base_ref, 'releases/') }}
     timeout-minutes: 30
     needs: [conditions, build]

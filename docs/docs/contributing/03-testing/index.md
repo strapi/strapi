@@ -60,22 +60,16 @@ TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 
 ## E2E tests
 
-The E2E tests use Playwright. The specs live in `tests/e2e/tests/`, in one folder per domain, such as `admin`, `content-manager` and `i18n`.
+The E2E tests use Playwright. They are the ui suite: the specs live in `tests-next/ui/tests/`, in one folder per domain, such as `admin`, `content-manager` and `i18n`, and end in `.ui-test.ts`. Run `yarn build` first.
 
 ```bash
-yarn playwright install                          # one-time browser install
-yarn test:e2e --setup --concurrency=1            # run all domains one after the other
-yarn test:e2e --domains content-manager admin    # run some domains
-yarn test:e2e --concurrency=3                    # run three domains in parallel
+yarn playwright install chromium webkit                                   # once per Playwright version
+yarn nx run @strapi/tests-e2e:test                                        # all tests, Chromium
+yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/app        # one folder
+STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # EE: @ee and @smoke tests
 ```
 
-If you change the app template or hit setup problems, run `yarn test:e2e:clean` to remove the generated test apps before the next run.
-
-Read these pages before you write or change an E2E test:
-
-- [E2E setup](./e2e/00-setup.md): Playwright install, Enterprise Edition runs, runner options and environment variables.
-- [E2E app template](./e2e/01-app-template.md): how the shared app template feeds the generated test apps.
-- [E2E data transfer](./e2e/02-data-transfer.md): the data transfer workflows that the tests rely on.
+Read the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md) before you write or change an E2E test. [Enterprise plugins](./e2e/03-enterprise-plugins.md) describes the job that runs the tests of the private Enterprise plugins.
 
 ## Before you open a pull request
 
@@ -85,4 +79,4 @@ Run at least:
 yarn test:unit && yarn test:front && yarn test:ts && yarn lint && yarn prettier:check
 ```
 
-CI also runs the E2E tests on every pull request. They are slow. Use `--domains` to run only some domains locally.
+CI also runs the E2E tests on every pull request that changes packages, tests or CI files. They are slow. Pass a folder or a file to run only some tests locally.
