@@ -156,11 +156,10 @@ const getFileFromUrl = (url: string): File => {
  * Ask the provider to sign `file` and return the signed URL if the provider
  * owns it, otherwise `null`. Memoised in `cache` by the bare URL.
  *
- * Ownership is decided by whether the provider changed the URL: `signFileUrls`
- * flags every file of the configured provider as signed, but the provider
- * itself returns URLs it does not own untouched (an S3 URL from another
- * bucket, an external site, a local `/uploads` path), so a changed URL is the
- * only reliable signal. `file.url` must already be the bare URL so the
+ * Ownership is decided by whether the provider changed the URL: the provider
+ * returns URLs it does not own untouched (an S3 URL from another bucket, an
+ * external site, a local `/uploads` path), so a changed URL is the only
+ * reliable signal. `file.url` must already be the bare URL so the
  * comparison is meaningful.
  */
 const signFileIfOwned = (file: File, cache: SignCache): Promise<string | null> => {

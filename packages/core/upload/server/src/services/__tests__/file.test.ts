@@ -127,6 +127,94 @@ describe('file', () => {
       expect(provider.isPrivate).toHaveBeenCalledTimes(1);
       expect(provider.getSignedUrl).not.toHaveBeenCalled();
     });
+
+    // The admin skips its `?updatedAt=` cache-buster for signed URLs, so a URL wrongly
+    // flagged as signed keeps showing the stale image after a crop or replace.
+    test('Do not flag the URL as signed when the private provider returns it unchanged', async () => {
+      provider.isPrivate.mockResolvedValue(true);
+      provider.getSignedUrl.mockImplementation(async (f: any) => ({ url: f.url }));
+
+      const result = await fileService.signFileUrls({
+        provider: 'private-provider',
+        url: 'https://cdn.example.com/image.jpg',
+        formats: { thumbnail: { url: 'https://cdn.example.com/thumbnail_image.jpg' } },
+      } as any);
+
+      expect(result).toHaveProperty('url', 'https://cdn.example.com/image.jpg');
+      expect(result).toHaveProperty('isUrlSigned', false);
+      expect(result.formats?.thumbnail).toHaveProperty('isUrlSigned', false);
+    });
+
+    // Services and controllers both sign, and S3 presigns the same URL within a second.
+    test('Keep the URL flagged as signed when signing it a second time', async () => {
+      provider.isPrivate.mockResolvedValue(true);
+      provider.getSignedUrl.mockImplementation(async (f: any) => ({
+        url: `${f.url.split('?')[0]}?signature`,
+      }));
+
+      const once = await fileService.signFileUrls({
+        provider: 'private-provider',
+        url: 'https://bucket.s3.amazonaws.com/image.jpg',
+        formats: { thumbnail: { url: 'https://bucket.s3.amazonaws.com/thumbnail_image.jpg' } },
+      } as any);
+      const twice = await fileService.signFileUrls(once);
+
+      expect(twice).toHaveProperty('url', 'https://bucket.s3.amazonaws.com/image.jpg?signature');
+      expect(twice).toHaveProperty('isUrlSigned', true);
+      expect(twice.formats?.thumbnail).toHaveProperty(
+        'url',
+        'https://bucket.s3.amazonaws.com/thumbnail_image.jpg?signature'
+      );
+      expect(twice.formats?.thumbnail).toHaveProperty('isUrlSigned', true);
+      expect(provider.getSignedUrl).toHaveBeenCalledTimes(4);
+    });
+
+    test('Keep an earlier signed flag when the private provider returns the URL unchanged', async () => {
+      provider.isPrivate.mockResolvedValue(true);
+      provider.getSignedUrl.mockImplementation(async (f: any) => ({ url: f.url }));
+
+      const result = await fileService.signFileUrls({
+        provider: 'private-provider',
+        url: 'https://cdn.example.com/image.jpg',
+        isUrlSigned: true,
+      } as any);
+
+      expect(result).toHaveProperty('isUrlSigned', true);
+    });
+
+    test.each([
+      ['the provider is not private', 'private-provider', false],
+      ['the file belongs to another provider', 'other-provider', true],
+    ])('Reset an earlier signed flag when %s', async (_, fileProvider, isPrivate) => {
+      provider.isPrivate.mockResolvedValue(isPrivate);
+
+      const result = await fileService.signFileUrls({
+        provider: fileProvider,
+        url: 'https://example.com/image.jpg',
+        isUrlSigned: true,
+      } as any);
+
+      expect(result).toHaveProperty('isUrlSigned', false);
+      expect(provider.getSignedUrl).not.toHaveBeenCalled();
+    });
+
+    test('Leave the input file untouched when signing', async () => {
+      provider.isPrivate.mockResolvedValue(true);
+      provider.getSignedUrl.mockResolvedValue({ url: 'signed_file-url' });
+      const input = {
+        provider: 'private-provider',
+        url: 'file-url',
+        formats: { thumbnail: { url: 'thumbnail_file-url' } },
+      } as any;
+
+      await fileService.signFileUrls(input);
+
+      expect(input).toEqual({
+        provider: 'private-provider',
+        url: 'file-url',
+        formats: { thumbnail: { url: 'thumbnail_file-url' } },
+      });
+    });
   });
 
   describe('fetchUrlToInputFile', () => {

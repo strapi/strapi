@@ -297,17 +297,21 @@ const signFileUrls = async (file: File) => {
   const { provider } = strapi.plugins.upload;
   const { provider: providerConfig } = strapi.config.get<Config>('plugin::upload');
   const isPrivate = await provider.isPrivate();
-  file.isUrlSigned = false;
 
   // Check file provider and if provider is private
   if (file.provider !== providerConfig || !isPrivate) {
+    file.isUrlSigned = false;
     return file;
   }
 
   const signUrl = async (file: File) => {
     const signedUrl = await provider.getSignedUrl(file);
+    // A provider can return the URL unchanged (e.g. S3 with a CDN `baseUrl`). Flagging it as
+    // signed would make the admin skip its cache-buster and show a stale image after a crop.
+    // A file can be signed twice in a request (service, then controller), and re-signing can
+    // return the identical URL (S3 within the same second), so an earlier `true` is kept.
+    file.isUrlSigned = file.isUrlSigned === true || signedUrl.url !== file.url;
     file.url = signedUrl.url;
-    file.isUrlSigned = true;
   };
 
   const signedFile = cloneDeep(file);
