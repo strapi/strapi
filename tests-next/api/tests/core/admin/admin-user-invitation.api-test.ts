@@ -141,7 +141,7 @@ describe('Admin user invitations', () => {
     expect(one.body.data).not.toHaveProperty('registrationToken');
     expect(one.body.data).not.toHaveProperty('registrationTokenExpiresAt');
 
-    const list = await rq.get('/admin/users', { qs: { pageSize: 100 } });
+    const list = await rq.get('/admin/users', { query: { pageSize: 100 } });
     const listed = list.body.data.results.find((user: { id: Data.ID }) => user.id === invited.id);
     expect(listed).toBeDefined();
     expect(listed).not.toHaveProperty('registrationToken');
