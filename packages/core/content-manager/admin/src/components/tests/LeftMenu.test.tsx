@@ -1,6 +1,7 @@
 import { ConfigureStoreOptions } from '@reduxjs/toolkit';
 import { defaultTestStoreConfig, render, screen, server } from '@strapi/admin/strapi-admin/test';
 import { http, HttpResponse } from 'msw';
+import { IntlProvider } from 'react-intl';
 
 import { reducer } from '../../modules/reducers';
 import { LeftMenu } from '../LeftMenu';
@@ -166,6 +167,39 @@ describe('LeftMenu', () => {
     expect(await screen.findByText('Blog / Taxonomy')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Category/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Article' })).not.toBeInTheDocument();
+  });
+
+  it('translates folder names with the admin translations', async () => {
+    mockInit(true);
+    const { user } = render(
+      <IntlProvider
+        locale="fr"
+        defaultLocale="en"
+        textComponent="span"
+        messages={{ Blog: 'Journal', Taxonomy: 'Taxonomie' }}
+        // Only the folder names are translated here, the other labels use their default message.
+        onError={() => {}}
+      >
+        <LeftMenu />
+      </IntlProvider>,
+      {
+        initialEntries: ['/content-manager'],
+        providerOptions: {
+          storeConfig: createStoreConfig(),
+          permissions: grantedPermissions,
+        },
+      }
+    );
+
+    expect(await screen.findByText('Journal')).toBeInTheDocument();
+    expect(screen.getByText('Taxonomie')).toBeInTheDocument();
+    expect(screen.queryByText('Blog')).not.toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText('Search'), 'taxonomie');
+
+    expect(await screen.findAllByText('Journal / Taxonomie')).toHaveLength(2);
+    expect(screen.getByRole('link', { name: /Category/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Tag/ })).toBeInTheDocument();
   });
 
   it('forwards the active i18n locale to the links', async () => {
