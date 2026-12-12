@@ -355,6 +355,135 @@ describe('mime-validation', () => {
       expect(result.detectedMime).toBe('image/svg+xml');
     });
 
+    describe('.ogg file declared as audio/ogg by the browser', () => {
+      const oggFile = {
+        name: 'clip.ogg',
+        path: '/tmp/clip.ogg',
+        size: 1000,
+        type: 'audio/ogg',
+      };
+
+      it('stores video/ogg when the content is Theora video and only video/ogg is allowed', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'video/ogg', ext: 'ogv' });
+
+        const result = await validateFile(oggFile, { allowedTypes: ['video/ogg'] }, mockStrapi);
+
+        expect(result.isValid).toBe(true);
+        expect(result.detectedMime).toBe('video/ogg');
+      });
+
+      it('stores video/ogg when the content is Theora video and there is no allow list', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'video/ogg', ext: 'ogv' });
+
+        const result = await validateFile(oggFile, {}, mockStrapi);
+
+        expect(result.isValid).toBe(true);
+        expect(result.detectedMime).toBe('video/ogg');
+      });
+
+      it('rejects Theora video when only audio is allowed', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'video/ogg', ext: 'ogv' });
+
+        const result = await validateFile(oggFile, { allowedTypes: ['audio/*'] }, mockStrapi);
+
+        expect(result.isValid).toBe(false);
+        expect(result.error?.code).toBe('MIME_TYPE_NOT_ALLOWED');
+      });
+
+      it('rejects Theora video when video is denied', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'video/ogg', ext: 'ogv' });
+
+        const result = await validateFile(oggFile, { deniedTypes: ['video/*'] }, mockStrapi);
+
+        expect(result.isValid).toBe(false);
+        expect(result.error?.code).toBe('MIME_TYPE_NOT_ALLOWED');
+      });
+
+      it('still stores audio/ogg when the content is Vorbis audio', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'audio/ogg', ext: 'ogg' });
+
+        const result = await validateFile(oggFile, { allowedTypes: ['audio/*'] }, mockStrapi);
+
+        expect(result.isValid).toBe(true);
+        expect(result.detectedMime).toBe('audio/ogg');
+      });
+
+      // The extension's type is checked against the deny list before detection runs, so a
+      // Theora .ogg cannot get past a denied audio/* by being video.
+      it('rejects Theora video when audio is denied, because the .ogg extension maps to audio', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'video/ogg', ext: 'ogv' });
+
+        const result = await validateFile(oggFile, { deniedTypes: ['audio/*'] }, mockStrapi);
+
+        expect(result.isValid).toBe(false);
+        expect(result.error?.code).toBe('MIME_TYPE_NOT_ALLOWED');
+      });
+    });
+
+    describe('Ogg containers with other extensions or declared types', () => {
+      it('stores video/ogg for a Theora .ogg the browser declares as video/ogg', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'video/ogg', ext: 'ogv' });
+
+        const result = await validateFile(
+          { name: 'clip.ogg', path: '/tmp/clip.ogg', size: 1000, type: 'video/ogg' },
+          { allowedTypes: ['video/*'] },
+          mockStrapi
+        );
+
+        expect(result.isValid).toBe(true);
+        expect(result.detectedMime).toBe('video/ogg');
+      });
+
+      it('stores audio/ogg for a Vorbis-only .ogv, which the browser declares as video/ogg', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'audio/ogg', ext: 'ogg' });
+
+        const result = await validateFile(
+          { name: 'song.ogv', path: '/tmp/song.ogv', size: 1000, type: 'video/ogg' },
+          { allowedTypes: ['audio/*'] },
+          mockStrapi
+        );
+
+        expect(result.isValid).toBe(true);
+        expect(result.detectedMime).toBe('audio/ogg');
+      });
+
+      it('stores video/ogg for a Theora .ogx, which maps to application/ogg', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'video/ogg', ext: 'ogv' });
+
+        const result = await validateFile(
+          { name: 'clip.ogx', path: '/tmp/clip.ogx', size: 1000, type: 'application/ogg' },
+          {},
+          mockStrapi
+        );
+
+        expect(result.isValid).toBe(true);
+        expect(result.detectedMime).toBe('video/ogg');
+      });
+
+      it('keeps the extension type when detection finds a generic Ogg stream', async () => {
+        mockFileRead(Buffer.from('OggS'));
+        mockFileTypeFromBuffer.mockResolvedValue({ mime: 'application/ogg', ext: 'ogx' });
+
+        const result = await validateFile(
+          { name: 'clip.ogg', path: '/tmp/clip.ogg', size: 1000, type: 'audio/ogg' },
+          {},
+          mockStrapi
+        );
+
+        expect(result.isValid).toBe(true);
+        expect(result.detectedMime).toBe('audio/ogg');
+      });
+    });
+
     it('should reject all files when allowedTypes is explicit empty array', async () => {
       mockFileRead(Buffer.from('fake image'));
       mockFileTypeFromBuffer.mockResolvedValue({ mime: 'image/jpeg', ext: 'jpg' });

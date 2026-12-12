@@ -45,8 +45,43 @@ export const isMediaTypeAllowed = (
   return singularTypes.has(kind);
 };
 
-/** The subset of `files` this field accepts, in the order they were given. */
+/**
+ * Browser mimes that do not tell the media kind, with the kinds the server may
+ * store instead. Browsers guess `File.type` from the extension, and an Ogg
+ * container holds audio or video alike: Chrome reports every `.ogg` as
+ * `audio/ogg` and every `.ogv` as `video/ogg`. The server reads the codec and
+ * stores what the file really holds.
+ */
+const AMBIGUOUS_MIMES: Record<string, string[]> = {
+  'audio/ogg': ['video/ogg'],
+  'video/ogg': ['audio/ogg'],
+  'application/ogg': ['audio/ogg', 'video/ogg'],
+};
+
+/**
+ * Whether a file the browser picked may be sent for a field with `allowedTypes`.
+ *
+ * Lenient where the browser's mime cannot be trusted: an ambiguous mime passes
+ * when any kind the server may store is allowed, and a file with no mime passes
+ * everywhere, since only the server can tell what it is. A caller that lets
+ * such files through must check the stored mime with `isMediaTypeAllowed`
+ * before using the uploaded file.
+ */
+const mayUploadFile = (
+  allowedTypes: AllowedMediaType[] | null | undefined,
+  file: globalThis.File
+): boolean => {
+  if (!file.type) {
+    return true;
+  }
+
+  return [file.type, ...(AMBIGUOUS_MIMES[file.type] ?? [])].some((mime) =>
+    isMediaTypeAllowed(allowedTypes, mime)
+  );
+};
+
+/** The subset of `files` that may be sent for this field, in the order they were given. */
 export const filterAllowedFiles = (
   allowedTypes: AllowedMediaType[] | null | undefined,
   files: globalThis.File[]
-): globalThis.File[] => files.filter((file) => isMediaTypeAllowed(allowedTypes, file.type));
+): globalThis.File[] => files.filter((file) => mayUploadFile(allowedTypes, file));

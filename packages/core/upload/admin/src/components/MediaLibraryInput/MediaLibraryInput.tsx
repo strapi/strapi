@@ -17,6 +17,7 @@ import {
   isMediaTypeAllowed,
   type AllowedMediaType,
 } from '../../utils/allowedMediaTypes';
+import { batchUntilSettled } from '../../utils/batchUntilSettled';
 import { prefixFileUrlWithBackendUrl } from '../../utils/files';
 import { getTranslationKey } from '../../utils/translations';
 import { typeFromMime } from '../../utils/typeFromMime';
@@ -238,6 +239,25 @@ export const MediaLibraryInput = ({
     });
   };
 
+  const notifyNotAttached = (files: File[]) => {
+    toggleNotification({
+      type: 'warning',
+      timeout: 4000,
+      message: formatMessage(
+        {
+          id: getTranslationKey('content-manager.input.notification.not-attached'),
+          defaultMessage:
+            '{fileNames} {count, plural, one {was} other {were}} added to the Media Library, but this field only accepts {fileTypes}.',
+        },
+        {
+          fileNames: files.map((file) => file.name).join(', '),
+          count: files.length,
+          fileTypes: (allowedTypes ?? []).join(', '),
+        }
+      ),
+    });
+  };
+
   /**
    * True when the batch is more than a single-value field can take. Counted on
    * what was handed in rather than on what survives filtering: uploading one of
@@ -317,14 +337,24 @@ export const MediaLibraryInput = ({
       )
     );
 
+    // `filterAllowedFiles` lets through files whose browser mime is ambiguous or
+    // missing, so the mime the server stored decides what the field takes.
+    const notAttached = batchUntilSettled(notifyNotAttached);
+
     uploadFiles({
       formData,
       totalFiles: allowedFiles.length,
       concurrency,
       generateAiMetadata: Boolean(isAiMetadataEnabled),
-      onFileUploaded: attachUploadedFile,
+      onFileUploaded: (file) => {
+        if (isMediaTypeAllowed(allowedTypes, file.mime)) {
+          attachUploadedFile(file);
+        } else {
+          notAttached.add(file);
+        }
+      },
       owner: name,
-    });
+    }).then(notAttached.settle);
   };
 
   const handleRetry = (upload: FieldUpload) => retry(upload, (file) => startUpload([file]));
@@ -356,22 +386,7 @@ export const MediaLibraryInput = ({
       const notAttachedFiles = uploadedFiles.filter((file) => !allowedFiles.includes(file));
 
       if (notAttachedFiles.length > 0) {
-        toggleNotification({
-          type: 'warning',
-          timeout: 4000,
-          message: formatMessage(
-            {
-              id: getTranslationKey('content-manager.input.notification.not-attached'),
-              defaultMessage:
-                '{fileNames} {count, plural, one {was} other {were}} added to the Media Library, but this field only accepts {fileTypes}.',
-            },
-            {
-              fileNames: notAttachedFiles.map((file) => file.name).join(', '),
-              count: notAttachedFiles.length,
-              fileTypes: (allowedTypes ?? []).join(', '),
-            }
-          ),
-        });
+        notifyNotAttached(notAttachedFiles);
       }
 
       allowedFiles.forEach(attachUploadedFile);
