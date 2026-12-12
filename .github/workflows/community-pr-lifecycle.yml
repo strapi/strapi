@@ -1,14 +1,24 @@
 # SECURITY (read before editing):
-# Both jobs checkout the BASE branch only — PR head code is never executed.
+# Every job checks out the BASE branch only — PR head code is never executed.
 # run: steps only use env vars — no ${{ }} interpolation of user-controlled data.
+# The `find` job runs on `workflow_run` after pr-event.yml records the event. Read the PR number
+# only from .github/actions/read-pr-event, never directly from the `workflow_run` payload or its
+# run name. pr-event.yml misses some events: GitHub does not run it for a PR with a merge
+# conflict, and a run for a fork PR waits until a maintainer approves it. So the `find` job also
+# runs hourly and lists the "waiting on author" events of the last 2 days that were not handled.
+# The `notify` job runs one at a time per PR and checks the PR again first, so a delayed run and
+# the catch-up never both post the comment.
 
 name: Community PR Lifecycle
 
 on:
-  pull_request_target:
-    types: [labeled]
+  workflow_run:
+    workflows: ['PR event']
+    types: [completed]
   schedule:
-    - cron: '0 10 * * *' # Daily at 10am UTC
+    # The `if` of the jobs compares with these strings: keep them in sync.
+    - cron: '0 10 * * *' # Daily at 10am UTC: stale and close
+    - cron: '10 * * * *' # Hourly: "waiting on author" catch-up
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,55 +34,134 @@ permissions: {}
 
 jobs:
   # ──────────────────────────────────────────────────────────────────────────
-  # Job 1: "waiting on author" label added → sync Linear + comment on PR
+  # Job 1: find the PRs that got "waiting on author": from the event, or hourly
   # ──────────────────────────────────────────────────────────────────────────
-  waiting-on-author:
-    name: Sync "waiting on author" to Linear
+  find:
+    name: Find "waiting on author" PRs
     runs-on: ubuntu-latest
-    if: |
-      github.event_name == 'pull_request_target' &&
-      github.event.label.name == 'waiting on author'
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '10 * * * *')
+      || (github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && startsWith(github.event.workflow_run.display_title, 'labeled/waiting on author ('))
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.event.outputs.ok == 'true' && format('[{0}]', steps.event.outputs.pr-number) || steps.missed.outputs.prs || '[]' }}
+
+    steps:
+      - name: Checkout base branch
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the PR event
+        if: github.event_name == 'workflow_run'
+        id: event
+        uses: ./.github/actions/read-pr-event
+        with:
+          actions: labeled
+          label: waiting on author
+          # The templated comment of notifyWaitingOnAuthor in .github/scripts/community-pr-lifecycle.ts.
+          handled-marker: We have left some feedback that we'd love for you to address.
+
+      - name: Install and build scripts
+        if: github.event_name == 'schedule'
+        run: cd .github/scripts && npm install && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
+
+      - name: Find missed "waiting on author" events
+        if: github.event_name == 'schedule'
+        id: missed
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { findMissedWaitingOnAuthor } = require('./.github/scripts/dist/community-pr-lifecycle.cjs')
+            core.setOutput('prs', JSON.stringify(await findMissedWaitingOnAuthor({ github, context, core })))
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Job 2: sync Linear + comment on each PR, one at a time per PR
+  # ──────────────────────────────────────────────────────────────────────────
+  notify:
+    name: Sync "waiting on author" to Linear
+    needs: find
+    if: needs.find.outputs.prs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: write
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        pr: ${{ fromJSON(needs.find.outputs.prs) }}
+    # A delayed `workflow_run` run and the catch-up can pick the same PR. The second one waits, then
+    # sees the comment of the first in the next step.
+    concurrency:
+      group: community-pr-lifecycle-notify-${{ matrix.pr }}
+      cancel-in-progress: false
 
     steps:
-      - name: Verify run context
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" != "pull_request_target" ]; then
-            echo "::error::Expected pull_request_target, got $EVENT_NAME"
-            exit 1
-          fi
-          echo "Running from base branch; PR head code is never executed."
-
       - name: Checkout base branch
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the PR still needs the comment
+        id: pending
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ matrix.pr }}
+        with:
+          script: |
+            const { pendingLabel } = await import(`${process.env.GITHUB_WORKSPACE}/.github/actions/read-pr-event/check.mjs`);
+            core.setOutput('ok', 'false');
+            const pr = await pendingLabel(
+              { github, context, core },
+              {
+                prNumber: Number(process.env.PR_NUMBER),
+                label: 'waiting on author',
+                marker: "We have left some feedback that we'd love for you to address.",
+              }
+            );
+            if (!pr) return;
+            core.setOutput('ok', 'true');
+            core.setOutput('author-login', pr.user.login);
+            core.setOutput('labels', JSON.stringify(pr.labels.map((label) => label.name)));
 
       - name: Load Linear config
+        if: steps.pending.outputs.ok == 'true'
         run: grep -v '^#' .github/scripts/.env | grep -v '^$' >> "$GITHUB_ENV"
 
       - name: Install and build scripts
+        if: steps.pending.outputs.ok == 'true'
         run: cd .github/scripts && npm install && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
 
       - name: Sync to Linear and comment
+        if: steps.pending.outputs.ok == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
           LINEAR_CMS_TEAM_ID: ${{ secrets.LINEAR_CMS_TEAM_ID }}
+          PR_NUMBER: ${{ matrix.pr }}
+          PR_AUTHOR: ${{ steps.pending.outputs.author-login }}
+          PR_LABELS: ${{ steps.pending.outputs.labels }}
         with:
           script: |
             const { syncWaitingOnAuthor } = require('./.github/scripts/dist/community-pr-lifecycle.cjs')
             await syncWaitingOnAuthor({ github, context, core })
 
   # ──────────────────────────────────────────────────────────────────────────
-  # Job 2: daily cron — advance waiting → stale → closed
+  # Job 3: daily cron — advance waiting → stale → closed
   # ──────────────────────────────────────────────────────────────────────────
   lifecycle-check:
     name: Advance stale / close lifecycle
     runs-on: ubuntu-latest
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 10 * * *') || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
       pull-requests: write

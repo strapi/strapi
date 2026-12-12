@@ -113,31 +113,24 @@ async function getLabelAddedAt(
   return lastTimestamp;
 }
 
-/**
- * Triggered when "waiting on author" label is added to a PR.
- * Syncs the Linear ticket to "Waiting on Author" and posts a comment.
- */
-export async function syncWaitingOnAuthor({ github, context, core }: ScriptArgs): Promise<void> {
-  const pr = context.payload.pull_request as {
-    number: number;
-    labels: Array<{ name: string }>;
-    user: { login: string };
-  };
-  const prNumber = pr.number;
-  const labels = pr.labels.map((l) => l.name);
-  const login = pr.user.login;
-  const { owner, repo } = context.repo;
+// Identifies the templated comment that notifyWaitingOnAuthor posts.
+export const WAITING_ON_AUTHOR_COMMENT =
+  "We have left some feedback that we'd love for you to address.";
 
+/**
+ * Syncs the Linear ticket of a community PR to "Waiting on Author" and posts the templated comment.
+ */
+async function notifyWaitingOnAuthor(
+  { github, context, core }: ScriptArgs,
+  prNumber: number,
+  login: string
+): Promise<void> {
+  const { owner, repo } = context.repo;
   const apiKey = process.env.LINEAR_API_KEY;
   const teamId = process.env.LINEAR_CMS_TEAM_ID;
   const waitingStateId = process.env.LINEAR_CMS_STATUS_WAITING_ON_AUTHOR;
   const waitingDays = process.env.WAITING_ON_AUTHOR_DAYS;
   const staleDays = process.env.STALE_DAYS;
-
-  if (!labels.includes('community')) {
-    core.info('Not a community PR — skipping');
-    return;
-  }
 
   if (!apiKey || !teamId || !waitingStateId) {
     core.warning('Missing Linear config — skipping Linear sync');
@@ -163,7 +156,7 @@ export async function syncWaitingOnAuthor({ github, context, core }: ScriptArgs)
     body:
       `> This is a templated message\n\n` +
       `Hello @${login},\n\n` +
-      `Thank you for your contribution! We have left some feedback that we'd love for you to address.\n\n` +
+      `Thank you for your contribution! ${WAITING_ON_AUTHOR_COMMENT}\n\n` +
       `Just so you're aware of the timeline:\n` +
       `- If there is no new activity within **${waitingDays} days**, this PR will be marked as **stale**\n` +
       `- Stale PRs are automatically closed after **${staleDays} more days**\n\n` +
@@ -171,24 +164,239 @@ export async function syncWaitingOnAuthor({ github, context, core }: ScriptArgs)
   });
 }
 
+// The catch-up handles "waiting on author" events of this age only: older events were handled
+// before it, and newer ones are left to the `workflow_run` path.
+export const CATCH_UP_WINDOW_MS = 2 * 86_400_000;
+export const CATCH_UP_GRACE_MS = 30 * 60_000;
+
 /**
- * Runs on a daily schedule. Advances the lifecycle of community PRs:
+ * Tells whether the "waiting on author" event of a PR was missed: GitHub did not run pr-event.yml
+ * for it (the PR has a merge conflict, or it comes from a fork and nobody approved the run), and
+ * the bot posted no templated comment since the label.
+ */
+export async function missedWaitingOnAuthor(
+  github: Octokit,
+  owner: string,
+  repo: string,
+  prNumber: number,
+  labeledAt: number,
+  now: number
+): Promise<boolean> {
+  if (labeledAt < now - CATCH_UP_WINDOW_MS || labeledAt > now - CATCH_UP_GRACE_MS) return false;
+
+  const comments = await github.paginate(github.rest.issues.listComments, {
+    owner,
+    repo,
+    issue_number: prNumber,
+    since: new Date(labeledAt).toISOString(),
+    per_page: 100,
+  });
+  return !comments.some(
+    (comment) =>
+      comment.user?.login === 'github-actions[bot]' &&
+      comment.body?.includes(WAITING_ON_AUTHOR_COMMENT)
+  );
+}
+
+/**
+ * Runs hourly. Lists the open community PRs whose "waiting on author" event was missed, because
+ * GitHub did not run pr-event.yml for it. The `notify` job of community-pr-lifecycle.yml then
+ * handles each of them, one at a time per PR.
+ */
+export async function findMissedWaitingOnAuthor(
+  { github, context, core }: ScriptArgs,
+  now = Date.now()
+): Promise<number[]> {
+  const { owner, repo } = context.repo;
+  const prs = (await github.paginate(github.rest.pulls.list, {
+    owner,
+    repo,
+    state: 'open',
+    per_page: 100,
+  })) as PR[];
+
+  const missed: number[] = [];
+  for (const pr of prs) {
+    const labelNames = pr.labels.map((label) => label.name);
+    if (!labelNames.includes('community') || !labelNames.includes('waiting on author')) continue;
+    // One PR at a time, to stay under the GitHub rate limit.
+    const labeledAt = await getLabelAddedAt(github, owner, repo, pr.number, 'waiting on author'); // NOSONAR: sequential on purpose
+    if (!labeledAt) continue;
+    if (!(await missedWaitingOnAuthor(github, owner, repo, pr.number, labeledAt, now))) continue;
+    core.info(`PR #${pr.number}: its "waiting on author" event was missed`);
+    missed.push(pr.number);
+  }
+  return missed;
+}
+
+/**
+ * Syncs the Linear ticket to "Waiting on Author" and posts a comment, after the
+ * "waiting on author" label was added to a PR.
+ *
+ * Reads the PR from PR_NUMBER, PR_AUTHOR and PR_LABELS (a JSON array of names), which
+ * .github/actions/read-pr-event checks against the PR.
+ */
+export async function syncWaitingOnAuthor(args: ScriptArgs): Promise<void> {
+  const prNumber = Number(process.env.PR_NUMBER);
+  const login = process.env.PR_AUTHOR ?? '';
+  const labels = JSON.parse(process.env.PR_LABELS ?? '[]') as string[];
+
+  if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !login) {
+    throw new Error('PR_NUMBER and PR_AUTHOR must be set');
+  }
+
+  if (!labels.includes('community')) {
+    args.core.info('Not a community PR — skipping');
+    return;
+  }
+
+  await notifyWaitingOnAuthor(args, prNumber, login);
+}
+
+interface LifecycleOptions {
+  waitingOnAuthorDays: number;
+  staleDays: number;
+  isDryRun: boolean;
+  now: number;
+  linear: { apiKey?: string; teamId?: string; canceledStateId?: string };
+}
+
+type LifecycleOutcome = 'closed' | 'promoted' | null;
+
+const DAY_MS = 86_400_000;
+
+/** Closes a PR that has been stale long enough, and cancels its Linear ticket. */
+async function closeStalePR(
+  args: ScriptArgs,
+  pr: PR,
+  options: LifecycleOptions
+): Promise<LifecycleOutcome> {
+  const { github, context, core } = args;
+  const { owner, repo } = context.repo;
+  const { staleDays, isDryRun, now, linear } = options;
+
+  const labeledAt = await getLabelAddedAt(github, owner, repo, pr.number, 'stale');
+  if (!labeledAt) return null;
+  const daysStale = (now - labeledAt) / DAY_MS;
+  core.info(`PR #${pr.number}: stale for ${Math.floor(daysStale)}d (threshold: ${staleDays}d)`);
+  if (daysStale < staleDays) return null;
+  if (isDryRun) return 'closed';
+
+  await github.rest.issues.createComment({
+    owner,
+    repo,
+    issue_number: pr.number,
+    body:
+      `> This is a templated message\n\n` +
+      `Hello @${pr.user.login},\n\n` +
+      `This PR has been stale for **${staleDays}+ days** with no new activity, so we are closing it to keep the backlog manageable.\n\n` +
+      `If you'd like to continue working on it, please reopen the PR — we'd love to get it merged! 💜`,
+  });
+  await github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: 'closed' });
+
+  const { apiKey, teamId, canceledStateId } = linear;
+  if (apiKey && teamId && canceledStateId) {
+    const issue = await findLinearTicket(apiKey, teamId, pr.number);
+    if (issue) {
+      await updateLinearState(apiKey, issue.id, canceledStateId);
+      core.info(`PR #${pr.number}: Linear → "Canceled"`);
+    }
+  }
+  return 'closed';
+}
+
+/** Moves a PR that has been waiting on its author long enough to "stale". */
+async function markStale(args: ScriptArgs, pr: PR, options: LifecycleOptions): Promise<void> {
+  const { github, context } = args;
+  const { owner, repo } = context.repo;
+  const { waitingOnAuthorDays, staleDays } = options;
+
+  try {
+    await github.rest.issues.removeLabel({
+      owner,
+      repo,
+      issue_number: pr.number,
+      name: 'waiting on author',
+    });
+  } catch {
+    // Label may have been removed concurrently — not fatal
+  }
+  await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: ['stale'] });
+  await github.rest.issues.createComment({
+    owner,
+    repo,
+    issue_number: pr.number,
+    body:
+      `> This is a templated message\n\n` +
+      `Hello @${pr.user.login},\n\n` +
+      `We haven't heard back from you in **${waitingOnAuthorDays}+ days**, so this PR has been marked as **stale**.\n\n` +
+      `If you're still interested in getting this merged, please address the review feedback and push new commits. ` +
+      `It will be automatically closed in **${staleDays} days** if there is no further activity.\n\n` +
+      `Thank you for your contribution! 💜`,
+  });
+}
+
+/** Moves a PR that is waiting on its author to "stale" when it waited long enough. */
+async function processWaitingOnAuthor(
+  args: ScriptArgs,
+  pr: PR,
+  options: LifecycleOptions
+): Promise<LifecycleOutcome> {
+  const { github, context, core } = args;
+  const { owner, repo } = context.repo;
+  const { waitingOnAuthorDays, isDryRun, now } = options;
+
+  const labeledAt = await getLabelAddedAt(github, owner, repo, pr.number, 'waiting on author');
+  if (!labeledAt) return null;
+  const daysWaiting = (now - labeledAt) / DAY_MS;
+  core.info(
+    `PR #${pr.number}: waiting on author for ${Math.floor(daysWaiting)}d (threshold: ${waitingOnAuthorDays}d)`
+  );
+
+  if (daysWaiting < waitingOnAuthorDays) return null;
+  if (!isDryRun) await markStale(args, pr, options);
+  return 'promoted';
+}
+
+/** Advances the lifecycle of one community PR. */
+async function processPR(
+  args: ScriptArgs,
+  pr: PR,
+  options: LifecycleOptions
+): Promise<LifecycleOutcome> {
+  const labelNames = pr.labels.map((l) => l.name);
+  if (labelNames.includes('stale')) {
+    // A stale PR that is not closed yet stays as it is.
+    return closeStalePR(args, pr, options);
+  }
+  if (labelNames.includes('waiting on author')) {
+    return processWaitingOnAuthor(args, pr, options);
+  }
+  return null;
+}
+
+/**
+ * Runs daily. Advances the lifecycle of community PRs:
  *   "waiting on author" (≥ WAITING_ON_AUTHOR_DAYS) → stale
  *   "stale"            (≥ STALE_DAYS)              → closed + Linear canceled
+ * A PR that fails does not stop the others: the run fails at the end and names it.
  */
-export async function processLifecycle({ github, context, core }: ScriptArgs): Promise<void> {
-  const waitingOnAuthorDays = parseInt(process.env.WAITING_ON_AUTHOR_DAYS ?? '14', 10);
-  const staleDays = parseInt(process.env.STALE_DAYS ?? '30', 10);
-  const isDryRun = process.env.DRY_RUN === 'true';
-  const apiKey = process.env.LINEAR_API_KEY;
-  const teamId = process.env.LINEAR_CMS_TEAM_ID;
-  const canceledStateId = process.env.LINEAR_CMS_STATUS_CANCELED;
+export async function processLifecycle(args: ScriptArgs): Promise<void> {
+  const { github, context, core } = args;
+  const options: LifecycleOptions = {
+    waitingOnAuthorDays: parseInt(process.env.WAITING_ON_AUTHOR_DAYS ?? '14', 10),
+    staleDays: parseInt(process.env.STALE_DAYS ?? '30', 10),
+    isDryRun: process.env.DRY_RUN === 'true',
+    now: Date.now(),
+    linear: {
+      apiKey: process.env.LINEAR_API_KEY,
+      teamId: process.env.LINEAR_CMS_TEAM_ID,
+      canceledStateId: process.env.LINEAR_CMS_STATUS_CANCELED,
+    },
+  };
   const { owner, repo } = context.repo;
 
-  const DAY_MS = 86_400_000;
-  const now = Date.now();
-
-  if (isDryRun) core.info('[DRY RUN] No changes will be made');
+  if (options.isDryRun) core.info('[DRY RUN] No changes will be made');
 
   const allPRs = await github.paginate(github.rest.pulls.list, {
     owner,
@@ -202,94 +410,23 @@ export async function processLifecycle({ github, context, core }: ScriptArgs): P
   );
   core.info(`Found ${communityPRs.length} open community PRs`);
 
-  let promoted = 0;
-  let closed = 0;
-
+  const counts = { closed: 0, promoted: 0 };
+  const failed: number[] = [];
+  // One PR at a time, to stay under the GitHub and Linear rate limits.
   for (const pr of communityPRs) {
-    const labelNames = pr.labels.map((l) => l.name);
-
-    // ── stale long enough → close ─────────────────────────────────────────
-    if (labelNames.includes('stale')) {
-      const labeledAt = await getLabelAddedAt(github, owner, repo, pr.number, 'stale');
-      if (!labeledAt) continue;
-      const daysStale = (now - labeledAt) / DAY_MS;
-      core.info(`PR #${pr.number}: stale for ${Math.floor(daysStale)}d (threshold: ${staleDays}d)`);
-
-      if (daysStale >= staleDays) {
-        if (!isDryRun) {
-          await github.rest.issues.createComment({
-            owner,
-            repo,
-            issue_number: pr.number,
-            body:
-              `> This is a templated message\n\n` +
-              `Hello @${pr.user.login},\n\n` +
-              `This PR has been stale for **${staleDays}+ days** with no new activity, so we are closing it to keep the backlog manageable.\n\n` +
-              `If you'd like to continue working on it, please reopen the PR — we'd love to get it merged! 💜`,
-          });
-          await github.rest.pulls.update({
-            owner,
-            repo,
-            pull_number: pr.number,
-            state: 'closed',
-          });
-          if (apiKey && teamId && canceledStateId) {
-            const issue = await findLinearTicket(apiKey, teamId, pr.number);
-            if (issue) {
-              await updateLinearState(apiKey, issue.id, canceledStateId);
-              core.info(`PR #${pr.number}: Linear → "Canceled"`);
-            }
-          }
-        }
-        closed++;
-        continue;
-      }
-    }
-
-    // ── waiting on author long enough → stale ─────────────────────────────
-    if (labelNames.includes('waiting on author') && !labelNames.includes('stale')) {
-      const labeledAt = await getLabelAddedAt(github, owner, repo, pr.number, 'waiting on author');
-      if (!labeledAt) continue;
-      const daysWaiting = (now - labeledAt) / DAY_MS;
-      core.info(
-        `PR #${pr.number}: waiting on author for ${Math.floor(daysWaiting)}d (threshold: ${waitingOnAuthorDays}d)`
-      );
-
-      if (daysWaiting >= waitingOnAuthorDays) {
-        if (!isDryRun) {
-          try {
-            await github.rest.issues.removeLabel({
-              owner,
-              repo,
-              issue_number: pr.number,
-              name: 'waiting on author',
-            });
-          } catch {
-            // Label may have been removed concurrently — not fatal
-          }
-          await github.rest.issues.addLabels({
-            owner,
-            repo,
-            issue_number: pr.number,
-            labels: ['stale'],
-          });
-          await github.rest.issues.createComment({
-            owner,
-            repo,
-            issue_number: pr.number,
-            body:
-              `> This is a templated message\n\n` +
-              `Hello @${pr.user.login},\n\n` +
-              `We haven't heard back from you in **${waitingOnAuthorDays}+ days**, so this PR has been marked as **stale**.\n\n` +
-              `If you're still interested in getting this merged, please address the review feedback and push new commits. ` +
-              `It will be automatically closed in **${staleDays} days** if there is no further activity.\n\n` +
-              `Thank you for your contribution! 💜`,
-          });
-        }
-        promoted++;
-      }
+    try {
+      const outcome = await processPR(args, pr, options); // NOSONAR: sequential on purpose
+      if (outcome) counts[outcome]++;
+    } catch (error) {
+      failed.push(pr.number);
+      core.error(`PR #${pr.number}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
-  core.info(`Done: ${promoted} promoted to stale, ${closed} closed${isDryRun ? ' (dry run)' : ''}`);
+  core.info(
+    `Done: ${counts.promoted} promoted to stale, ${counts.closed} closed${options.isDryRun ? ' (dry run)' : ''}`
+  );
+  if (failed.length > 0) {
+    core.setFailed(`The lifecycle failed for ${failed.map((n) => `PR #${n}`).join(', ')}`);
+  }
 }

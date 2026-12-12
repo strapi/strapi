@@ -1,6 +1,9 @@
 # SECURITY (read before editing):
 # Do NOT add actions/checkout of the PR head or it could expose repo secrets.
 # This workflow only mutates labels via the GitHub API.
+# It runs on `workflow_run` after pr-event.yml records the event. Read the PR number only from
+# .github/actions/read-pr-event, never directly from the `workflow_run` payload or its
+# run name.
 
 name: Invalidate qa-done on new commits
 
@@ -8,8 +11,9 @@ name: Invalidate qa-done on new commits
 # applies to HEAD. `qa-skipped` is left alone — that is an explicit skip, not a
 # SHA-bound QA result.
 on:
-  pull_request_target:
-    types: [synchronize]
+  workflow_run:
+    workflows: ['PR event']
+    types: [completed]
 
 permissions: {}
 
@@ -18,17 +22,36 @@ env:
 
 jobs:
   remove-qa-done:
-    if: contains(github.event.pull_request.labels.*.name, 'qa-done')
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && startsWith(github.event.workflow_run.display_title, 'synchronize/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: write
     steps:
+      - name: Checkout base branch
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+
+      - name: Read the PR event
+        id: event
+        uses: ./.github/actions/read-pr-event
+        with:
+          actions: synchronize
+
       - name: Remove qa-done label
+        if: steps.event.outputs.ok == 'true' && contains(fromJSON(steps.event.outputs.labels), 'qa-done')
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PR_NUMBER: ${{ steps.event.outputs.pr-number }}
         with:
           script: |
-            const issue_number = context.payload.pull_request.number;
+            const issue_number = Number(process.env.PR_NUMBER);
             try {
               await github.rest.issues.removeLabel({
                 owner: context.repo.owner,
