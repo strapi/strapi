@@ -100,7 +100,10 @@ export const EditView = () => {
 
   React.useEffect(() => {
     if (data) {
-      setApiToken(data);
+      setApiToken((prev) => ({
+        ...data,
+        accessKey: data.accessKey || (prev?.id === data.id ? prev?.accessKey : undefined),
+      }));
     }
   }, [data]);
 
