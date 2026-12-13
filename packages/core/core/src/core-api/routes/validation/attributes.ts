@@ -13,6 +13,7 @@ import {
   maybeReadonly,
   maybeWithDefault,
   maybeWithMinMax,
+  maybeWithMinMaxLength,
   augmentSchema,
 } from '@strapi/utils';
 import { z } from 'zod/v4';
@@ -161,7 +162,7 @@ export const dynamicZoneToSchema = (attribute: Schema.Attribute.DynamicZone): z.
   const baseSchema = z.array(z.any());
 
   const schema = augmentSchema(baseSchema, [
-    maybeWithMinMax(min, max),
+    maybeWithMinMaxLength(min, max),
     maybeRequired(required),
     maybeReadonly(writable),
   ]);
@@ -180,7 +181,7 @@ export const emailToSchema = (attribute: Schema.Attribute.Email): z.Schema => {
   const baseSchema = z.email();
 
   const schema = augmentSchema(baseSchema, [
-    maybeWithMinMax(minLength, maxLength),
+    maybeWithMinMaxLength(minLength, maxLength),
     maybeRequired(required),
     maybeWithDefault(defaultValue),
     maybeReadonly(writable),
@@ -346,7 +347,7 @@ export const stringToSchema = (
   const { writable, required, default: defaultValue, minLength, maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
-    maybeWithMinMax(minLength, maxLength),
+    maybeWithMinMaxLength(minLength, maxLength),
     maybeRequired(required),
     maybeWithDefault(defaultValue),
     maybeReadonly(writable),
@@ -400,7 +401,7 @@ export const uidToSchema = (attribute: Schema.Attribute.UID): z.Schema => {
   const { writable, required, default: defaultValue, minLength, maxLength } = attribute;
 
   const schema = augmentSchema(z.string(), [
-    maybeWithMinMax(minLength, maxLength),
+    maybeWithMinMaxLength(minLength, maxLength),
     maybeRequired(required),
     maybeWithDefault(defaultValue),
     maybeReadonly(writable),
