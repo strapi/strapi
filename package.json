@@ -103,7 +103,7 @@
     "ajv@~8.13.0": "8.20.0",
     "ajv@~8.18.0": "8.20.0",
     "@types/koa": "2.15.2",
-    "@babel/core": "7.29.7",
+    "@babel/core": "7.29.13",
     "@babel/runtime": "7.29.7",
     "@babel/runtime-corejs3": "7.29.7",
     "uuid@^8.3.2": "11.1.1",
@@ -119,8 +119,8 @@
     }
   },
   "devDependencies": {
-    "@babel/core": "7.29.7",
-    "@babel/eslint-parser": "7.29.9",
+    "@babel/core": "7.29.13",
+    "@babel/eslint-parser": "7.29.13",
     "@babel/preset-react": "7.29.7",
     "@commitlint/cli": "19.2.0",
     "@commitlint/config-conventional": "19.1.0",
