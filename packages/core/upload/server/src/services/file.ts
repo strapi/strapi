@@ -297,17 +297,21 @@ const signFileUrls = async (file: File) => {
   const { provider } = strapi.plugins.upload;
   const { provider: providerConfig } = strapi.config.get<Config>('plugin::upload');
   const isPrivate = await provider.isPrivate();
-  file.isUrlSigned = false;
 
   // Check file provider and if provider is private
   if (file.provider !== providerConfig || !isPrivate) {
+    file.isUrlSigned = false;
     return file;
   }
 
   const signUrl = async (file: File) => {
     const signedUrl = await provider.getSignedUrl(file);
+    // A provider can return the URL unchanged (e.g. S3 with a CDN `baseUrl`). Flagging it as
+    // signed would make the admin skip its cache-buster and show a stale image after a crop.
+    // A file can be signed twice in a request (service, then controller), and re-signing can
+    // return the identical URL (S3 within the same second), so an earlier `true` is kept.
+    file.isUrlSigned = file.isUrlSigned === true || signedUrl.url !== file.url;
     file.url = signedUrl.url;
-    file.isUrlSigned = true;
   };
 
   const signedFile = cloneDeep(file);
@@ -321,5 +325,33 @@ const signFileUrls = async (file: File) => {
   return signedFile;
 };
 
+/**
+ * Ids of the files referenced by at least one entry or component, whatever its status or
+ * locale. It is a knex subquery, to be used as an `$in` / `$notIn` filter value, so the usage
+ * is resolved by the database without loading the relations.
+ *
+ * A component row left behind by a deleted entry still counts as a usage, because its
+ * references stay in the join table.
+ */
+const getUsedFileIdsSubquery = () => {
+  const { related } = strapi.db.metadata.get(FILE_MODEL_UID).attributes;
+
+  if (!('joinTable' in related) || !related.joinTable) {
+    throw new ApplicationError('The related attribute of the file model has no join table');
+  }
+
+  const { joinTable } = related;
+  const fileIdColumn = joinTable.joinColumn.name;
+
+  // `NOT IN` matches nothing when the subquery returns a NULL, so they are excluded.
+  return strapi.db.getConnection(joinTable.name).select(fileIdColumn).whereNotNull(fileIdColumn);
+};
+
 export type { UrlFetchedFile, FetchUrlResult, UrlFetchProgress };
-export default { getFolderPath, deleteByIds, signFileUrls, fetchUrlToInputFile };
+export default {
+  getFolderPath,
+  deleteByIds,
+  signFileUrls,
+  fetchUrlToInputFile,
+  getUsedFileIdsSubquery,
+};

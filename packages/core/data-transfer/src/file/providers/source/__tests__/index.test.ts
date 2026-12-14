@@ -516,6 +516,349 @@ describe('File source provider', () => {
     });
   });
 
+  describe('reading a backup archive', () => {
+    const archiveMetadata = {
+      createdAt: new Date().toISOString(),
+      strapi: { version: '1.0.0' },
+    };
+    const sidecar = (hash: string, ext: string, size: number) => ({
+      id: 1,
+      name: `${hash}${ext}`,
+      hash,
+      ext,
+      mime: 'application/octet-stream',
+      size,
+      url: `/uploads/${hash}${ext}`,
+    });
+
+    // Large enough to arrive in many chunks, so the asset body crosses tar input boundaries.
+    const bigAsset = Buffer.alloc(3 * 1024 * 1024 + 123);
+    for (let i = 0; i < bigAsset.length; i += 1) {
+      bigAsset[i] = (i * 31) % 251;
+    }
+    const smallAsset = Buffer.from('small asset content');
+
+    const backupEntries = [
+      { name: 'metadata.json', content: JSON.stringify(archiveMetadata) },
+      { name: 'schemas/schemas_00001.jsonl', content: '{"uid":"api::a.a"}\n' },
+      { name: 'entities/entities_00001.jsonl', content: '{"id":1}\n{"id":2}\n' },
+      { name: 'links/links_00001.jsonl', content: '{"left":1}\n' },
+      { name: 'configuration/configuration_00001.jsonl', content: '{"key":"k"}\n' },
+      { name: 'assets/uploads/big.bin', content: bigAsset },
+      {
+        name: 'assets/metadata/big.bin.json',
+        content: JSON.stringify(sidecar('big', '.bin', bigAsset.length)),
+      },
+      { name: 'assets/uploads/small.txt', content: smallAsset },
+      {
+        name: 'assets/metadata/small.txt.json',
+        content: JSON.stringify(sidecar('small', '.txt', smallAsset.length)),
+      },
+    ];
+
+    const readStream = async (stream: NodeJS.ReadableStream) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.from(chunk as Buffer));
+      }
+      return Buffer.concat(chunks);
+    };
+
+    const collect = async (stream: NodeJS.ReadableStream) => {
+      const items: unknown[] = [];
+      for await (const item of stream) {
+        items.push(item);
+      }
+      return items;
+    };
+
+    test.each([
+      ['a .tar file', false],
+      ['a .tar.gz file', true],
+    ])('reads every stage and the asset bytes from %s', async (_label, compressed) => {
+      const tarPath = await createTar(backupEntries);
+      if (compressed) {
+        await fs.writeFile(tarPath, gzipSync(await fs.readFile(tarPath)));
+      }
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: compressed },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        await expect(provider.getMetadata()).resolves.toMatchObject({
+          strapi: { version: '1.0.0' },
+        });
+        await expect(collect(provider.createSchemasReadStream())).resolves.toEqual([
+          { uid: 'api::a.a' },
+        ]);
+        await expect(collect(provider.createEntitiesReadStream())).resolves.toEqual([
+          { id: 1 },
+          { id: 2 },
+        ]);
+        await expect(collect(provider.createLinksReadStream())).resolves.toEqual([{ left: 1 }]);
+        await expect(collect(provider.createConfigurationReadStream())).resolves.toEqual([
+          { key: 'k' },
+        ]);
+
+        await provider.validateStage('assets');
+
+        const assets: Array<{ filename: string; size: number; content: Buffer; hash: string }> = [];
+        for await (const asset of provider.createAssetsReadStream()) {
+          assets.push({
+            filename: asset.filename,
+            size: asset.stats.size,
+            hash: asset.metadata.hash,
+            content: await readStream(asset.stream),
+          });
+        }
+
+        expect(assets.map(({ filename }) => filename)).toEqual(['big.bin', 'small.txt']);
+        expect(assets[0].size).toBe(bigAsset.length);
+        expect(assets[0].hash).toBe('big');
+        expect(assets[0].content.equals(bigAsset)).toBe(true);
+        expect(assets[1].size).toBe(smallAsset.length);
+        expect(assets[1].content.equals(smallAsset)).toBe(true);
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('reads asset metadata from the archive when validateStage did not run', async () => {
+      const tarPath = await createTar(backupEntries);
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        const metadata: string[] = [];
+        for await (const asset of provider.createAssetsReadStream()) {
+          metadata.push(asset.metadata.hash);
+          asset.stream.resume();
+        }
+        expect(metadata).toEqual(['big', 'small']);
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('fails the assets stream when an upload has no sidecar and validateStage did not run', async () => {
+      const tarPath = await createTar([
+        { name: 'metadata.json', content: JSON.stringify(archiveMetadata) },
+        { name: 'assets/uploads/photo.jpg', content: 'jpeg-bytes' },
+      ]);
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        await expect(collect(provider.createAssetsReadStream())).rejects.toThrow(
+          'Failed to read metadata for photo.jpg'
+        );
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('moves to the next asset when the consumer destroys an asset stream unread', async () => {
+      const tarPath = await createTar(backupEntries);
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        await provider.validateStage('assets');
+
+        const contents: Array<Buffer | null> = [];
+        for await (const asset of provider.createAssetsReadStream()) {
+          if (asset.filename === 'big.bin') {
+            asset.stream.destroy();
+            contents.push(null);
+          } else {
+            contents.push(await readStream(asset.stream));
+          }
+        }
+
+        expect(contents).toHaveLength(2);
+        expect(contents[1]?.equals(smallAsset)).toBe(true);
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('does not hang when the assets stream is destroyed while an asset is unread', async () => {
+      const tarPath = await createTar(backupEntries);
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        await provider.validateStage('assets');
+
+        const stream = provider.createAssetsReadStream();
+        const [asset] = await new Promise<any[]>((resolve) => {
+          stream.once('data', (data) => resolve([data]));
+        });
+        stream.destroy();
+
+        // The pending asset body is released, so its stream closes instead of waiting forever.
+        await new Promise<void>((resolve) => {
+          if (asset.stream.destroyed) {
+            resolve();
+          } else {
+            asset.stream.once('close', () => resolve());
+          }
+        });
+        expect(asset.stream.destroyed).toBe(true);
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('ignores entries in assets/uploads that are not regular files', async () => {
+      const tarPath = path.join(os.tmpdir(), `strapi-dt-assets-${Date.now()}-${Math.random()}.tar`);
+      const pack = tarStream.pack();
+      pack.entry({ name: 'metadata.json' }, JSON.stringify(archiveMetadata));
+      pack.entry({ name: 'assets/uploads/', type: 'directory' });
+      pack.entry({
+        name: 'assets/uploads/link.txt',
+        type: 'symlink',
+        linkname: '../../etc/passwd',
+      });
+      pack.entry({ name: 'assets/uploads/small.txt' }, smallAsset);
+      pack.entry(
+        { name: 'assets/metadata/small.txt.json' },
+        JSON.stringify(sidecar('small', '.txt', smallAsset.length))
+      );
+      pack.finalize();
+      await pipeline(pack, fs.createWriteStream(tarPath));
+
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        await provider.validateStage('assets');
+        const filenames: string[] = [];
+        for await (const asset of provider.createAssetsReadStream()) {
+          filenames.push(asset.filename);
+          asset.stream.resume();
+        }
+        expect(filenames).toEqual(['small.txt']);
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('closes the backup file once metadata.json is read', async () => {
+      const tarPath = await createTar(backupEntries);
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+      const createReadStream = jest.spyOn(fs, 'createReadStream');
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        const [fileStream] = createReadStream.mock.results.map(({ value }) => value);
+        await new Promise<void>((resolve) => {
+          if (fileStream.closed) {
+            resolve();
+          } else {
+            fileStream.once('close', () => resolve());
+          }
+        });
+        // metadata.json is the first entry: the 3 MiB asset after it is not read
+        expect(fileStream.bytesRead).toBeLessThan(bigAsset.length);
+      } finally {
+        createReadStream.mockRestore();
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('bootstrap rejects an archive without metadata.json', async () => {
+      const tarPath = await createTar([
+        { name: 'entities/entities_00001.jsonl', content: '{"id":1}\n' },
+      ]);
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await expect(provider.bootstrap({ report: jest.fn() } as never)).rejects.toThrow(
+          `File '${tarPath}' is not a valid Strapi data file.`
+        );
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+
+    test('bootstrap rejects a file that is not an archive', async () => {
+      const filePath = path.join(os.tmpdir(), `strapi-dt-not-tar-${Date.now()}.tar`);
+      await fs.writeFile(filePath, 'x'.repeat(4096));
+      const provider = createLocalFileSourceProvider({
+        file: { path: filePath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await expect(provider.bootstrap({ report: jest.fn() } as never)).rejects.toThrow(
+          'is not a valid Strapi data file'
+        );
+      } finally {
+        await fs.remove(filePath);
+      }
+    });
+
+    test('fails the entities stream when the archive is truncated', async () => {
+      const tarPath = await createTar([
+        { name: 'metadata.json', content: JSON.stringify(archiveMetadata) },
+        {
+          name: 'entities/entities_00001.jsonl',
+          content: `${Array.from({ length: 2000 }, (_, id) => JSON.stringify({ id })).join('\n')}\n`,
+        },
+      ]);
+      const full = await fs.readFile(tarPath);
+      // Cut the archive in the middle of the body of the JSONL entry
+      await fs.writeFile(tarPath, full.subarray(0, 512 * 3 + 4096));
+      const provider = createLocalFileSourceProvider({
+        file: { path: tarPath },
+        compression: { enabled: false },
+        encryption: { enabled: false },
+      });
+
+      try {
+        await provider.bootstrap({ report: jest.fn() } as never);
+        await expect(collect(provider.createEntitiesReadStream())).rejects.toThrow(
+          /Error parsing backup files from backup file entities\/entities_00001\.jsonl/
+        );
+      } finally {
+        await fs.remove(tarPath);
+      }
+    });
+  });
+
   describe('Backpressure', () => {
     test('entities read stream pauses under backpressure when reading from tar', async () => {
       const tmpDir = os.tmpdir();

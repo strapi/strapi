@@ -27,7 +27,7 @@ import { useApiErrorMessage } from '../../../../hooks/useApiErrorMessage';
 import { useMediaLibraryPermissions } from '../../../../hooks/useMediaLibraryPermissions';
 import { useBulkMoveMutation, useGetFolderStructureQuery } from '../../../../services/folders';
 import { buildBulkMovePayload } from '../../../../utils/buildBulkMovePayload';
-import { canDropItemOnFolder } from '../../../../utils/canDropItemOnFolder';
+import { canDropItemOnFolder, getDropRefusal } from '../../../../utils/canDropItemOnFolder';
 import { formatMoveSuccessMessage } from '../../../../utils/formatMoveSuccessMessage';
 import { getFolderLabel } from '../../../../utils/getFolderLabel';
 import { emptyItemLocations, type ItemLocations } from '../../../../utils/itemLocations';
@@ -43,8 +43,8 @@ import { DragOverlayChip } from './DragOverlayChip';
 import type { DragItemData } from '../../../../types/dnd';
 
 /* -------------------------------------------------------------------------------------------------
- * Context — shared with UploadDropZoneProvider for bidirectional drag guard.
- * See UploadDropZoneContext.tsx TODO linking both providers.
+ * Context — also read by the upload drop zone (`useAssetsDndOptional`), which
+ * hides its overlay while an internal drag is active.
  * -----------------------------------------------------------------------------------------------*/
 
 interface AssetsDndContextValue {
@@ -154,7 +154,7 @@ export const AssetsDndProvider = ({
 
   // Moving is a mutation (bulk-move → `assets.update`); without the permission
   // pointer drag must never activate. Keyboard moves go through BulkMoveDialog,
-  // which is itself gated.
+  // which checks no permission itself: its callers must gate it.
   //
   // The gate has to keep BOTH the `useSensor`/`useSensors` calls AND the sensor
   // array's length constant across renders: `canUpdate` starts false and flips
@@ -234,13 +234,22 @@ export const AssetsDndProvider = ({
 
       const { destinationFolderId: targetFolderId } = destination;
 
-      if (
-        !canDropItemOnFolder({
-          items,
-          targetFolderId,
-          folderStructure,
-        })
-      ) {
+      const refusal = getDropRefusal({ items, targetFolderId, folderStructure });
+
+      if (refusal?.kind === 'read-only') {
+        toggleNotification({
+          type: 'warning',
+          message:
+            refusal.reason ??
+            formatMessage({
+              id: getTranslationKey('dnd.read-only-target'),
+              defaultMessage: 'This folder is read-only: nothing can be moved into it.',
+            }),
+        });
+      }
+
+      // A move that makes no sense (where the items already are) stays silent
+      if (refusal) {
         return;
       }
 

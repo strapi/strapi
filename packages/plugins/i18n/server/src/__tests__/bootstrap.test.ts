@@ -32,7 +32,13 @@ const services: Record<string, unknown> = {
   'content-types': {
     isLocalizedContentType: () => true,
     getNestedPopulateOfNonLocalizedAttributes: () => ['shared'],
-    copyNonLocalizedAttributes: (_schema: unknown, data: unknown) => data ?? {},
+    copyNonLocalizedAttributes(_schema: unknown, data: unknown) {
+      if (!data || typeof data !== 'object') {
+        return {};
+      }
+      const { locale: _locale, ...rest } = data as Record<string, unknown>;
+      return rest;
+    },
   },
   localizations: { syncNonLocalizedAttributes },
   'ai-translations': {
@@ -96,6 +102,7 @@ describe('i18n bootstrap document middleware', () => {
       },
       populate: ['shared'],
     });
+    expect(findOne).toHaveBeenCalledTimes(2);
     expect(syncNonLocalizedAttributes).toHaveBeenCalled();
   });
 
@@ -119,6 +126,339 @@ describe('i18n bootstrap document middleware', () => {
       },
       populate: ['shared'],
     });
+  });
+
+  it('syncs only the non-localized fields that changed', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const updated = { rating: 6, blocks: [] };
+    findOne.mockResolvedValueOnce({ rating: 5, blocks: [] }).mockResolvedValueOnce(updated);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(updated, schema, ['rating']);
+  });
+
+  it('does not sync when no non-localized field changed', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce({ rating: 5, blocks: [] })
+      .mockResolvedValueOnce({ rating: 5, blocks: [] });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).not.toHaveBeenCalled();
+  });
+
+  it('syncs every non-localized field when there is no original row', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const created = { rating: 5, blocks: [] };
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(created);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(created, schema, ['rating', 'blocks']);
+  });
+
+  it('compares the default locale sibling when the locale being written does not exist yet', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ shared: 'same' })
+      .mockResolvedValueOnce({ shared: 'same' });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenNthCalledWith(1, {
+      where: {
+        documentId: 'doc-1',
+        locale: 'fr',
+        publishedAt: { $null: true },
+      },
+      populate: ['shared'],
+    });
+    expect(findOne).toHaveBeenNthCalledWith(2, {
+      where: {
+        documentId: 'doc-1',
+        locale: 'en',
+        publishedAt: { $null: true },
+      },
+      populate: ['shared'],
+    });
+    expect(findOne).toHaveBeenCalledTimes(3);
+    expect(syncNonLocalizedAttributes).not.toHaveBeenCalled();
+  });
+
+  it('compares any other locale when the default locale has no row either', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ shared: 'same' })
+      .mockResolvedValueOnce({ shared: 'same' });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenNthCalledWith(3, {
+      where: {
+        documentId: 'doc-1',
+        locale: { $ne: 'fr' },
+        publishedAt: { $null: true },
+      },
+      populate: ['shared'],
+    });
+    expect(syncNonLocalizedAttributes).not.toHaveBeenCalled();
+  });
+
+  it('compares a sibling when a write without a locale creates the default locale row', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ shared: 'same' })
+      .mockResolvedValueOnce({ shared: 'same' });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenNthCalledWith(2, {
+      where: {
+        documentId: 'doc-1',
+        locale: { $ne: 'en' },
+        publishedAt: { $null: true },
+      },
+      populate: ['shared'],
+    });
+    expect(syncNonLocalizedAttributes).not.toHaveBeenCalled();
+  });
+
+  it('does not look up a sibling for a wildcard locale', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ shared: 'new' });
+
+    await middleware(
+      {
+        action: 'publish',
+        contentType: schema,
+        params: { locale: '*', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenCalledTimes(2);
+    expect(findOne).toHaveBeenNthCalledWith(1, {
+      where: { documentId: 'doc-1', locale: 'en', publishedAt: { $ne: null } },
+      populate: ['shared'],
+    });
+    expect(findOne).toHaveBeenNthCalledWith(2, { where: { id: 9 }, populate: ['shared'] });
+    expect(syncNonLocalizedAttributes).toHaveBeenCalled();
+  });
+
+  it('syncs when the locale has no row and no other locale exists', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ shared: 'new' });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenCalledTimes(4);
+    expect(syncNonLocalizedAttributes).toHaveBeenCalled();
+  });
+
+  it('syncs when a first publish differs from the published sibling', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ shared: 'live' })
+      .mockResolvedValueOnce({ shared: 'changed' });
+
+    await middleware(
+      {
+        action: 'publish',
+        contentType: schema,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(findOne).toHaveBeenNthCalledWith(2, {
+      where: {
+        documentId: 'doc-1',
+        locale: 'en',
+        publishedAt: { $ne: null },
+      },
+      populate: ['shared'],
+    });
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith({ shared: 'changed' }, schema, [
+      'shared',
+    ]);
+  });
+
+  it('does not sync when a new locale keeps the same locale-matched relation in a shared component', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const compoSchema = {
+      attributes: {
+        tag: { type: 'relation', relation: 'oneToOne', target: 'api::tag.tag' },
+      },
+    };
+    const articleWithCompo = {
+      uid: 'api::article.article',
+      options: { draftAndPublish: true },
+      attributes: {
+        shared: { type: 'component', component: 'default.compo', repeatable: false },
+      },
+    };
+
+    (global.strapi as any).getModel = jest.fn((uid: string) =>
+      uid === 'default.compo' ? compoSchema : undefined
+    );
+
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        locale: 'en',
+        shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+      })
+      .mockResolvedValueOnce({
+        locale: 'fr',
+        shared: { tag: { id: 2, documentId: 'tag-1', locale: 'fr' } },
+      });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: articleWithCompo,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).not.toHaveBeenCalled();
+  });
+
+  it('syncs when a new locale changes a relation target document or locale in a shared component', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const compoSchema = {
+      attributes: {
+        tag: { type: 'relation', relation: 'oneToOne', target: 'api::tag.tag' },
+      },
+    };
+    const articleWithCompo = {
+      uid: 'api::article.article',
+      options: { draftAndPublish: true },
+      attributes: {
+        shared: { type: 'component', component: 'default.compo', repeatable: false },
+      },
+    };
+
+    (global.strapi as any).getModel = jest.fn((uid: string) =>
+      uid === 'default.compo' ? compoSchema : undefined
+    );
+
+    const changedDoc = {
+      locale: 'fr',
+      shared: { tag: { id: 3, documentId: 'tag-2', locale: 'fr' } },
+    };
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        locale: 'en',
+        shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+      })
+      .mockResolvedValueOnce(changedDoc);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: articleWithCompo,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(changedDoc, articleWithCompo, [
+      'shared',
+    ]);
+
+    syncNonLocalizedAttributes.mockClear();
+
+    const mismatchedLocale = {
+      locale: 'fr',
+      shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+    };
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        locale: 'en',
+        shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+      })
+      .mockResolvedValueOnce(mismatchedLocale);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: articleWithCompo,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(mismatchedLocale, articleWithCompo, [
+      'shared',
+    ]);
   });
 
   it('skips the original lookup when the document id is missing', async () => {
