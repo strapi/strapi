@@ -129,6 +129,57 @@ export const routeShapes: Plugin.ExtensionPlugin['routes'][] = [
   },
 ];
 
+// A generic wrapper can pass an option as `undefined` explicitly: the member keeps its default
+// instead of becoming `undefined`. A value that may be `undefined` keeps the value.
+true satisfies Assert<
+  IsEqual<
+    Plugin.ExtensionPlugin<{ controllers: undefined; routes: undefined }>['controllers'],
+    Plugin.ExtensionPlugin['controllers']
+  >
+>;
+true satisfies Assert<
+  IsEqual<
+    Plugin.ExtensionPlugin<{ controllers: undefined; routes: undefined }>['routes'],
+    Plugin.ExtensionPlugin['routes']
+  >
+>;
+true satisfies Assert<
+  IsEqual<
+    Plugin.ExtensionPlugin<{
+      controllers: UsersPermissionsOptions['controllers'] | undefined;
+      routes: UsersPermissionsOptions['routes'] | undefined;
+    }>,
+    Plugin.ExtensionPlugin<UsersPermissionsOptions>
+  >
+>;
+// A wrapper that forwards its own optional options: `user` keeps the controllers option, and the
+// route push compiles with the routes option.
+type WrapperOptions = Partial<UsersPermissionsOptions>;
+export const wrapExtension = (
+  options: WrapperOptions
+): Plugin.Extension<{
+  controllers: WrapperOptions['controllers'];
+  routes: WrapperOptions['routes'];
+}> => {
+  return (plugin) => {
+    plugin.routes['content-api'].routes.push({ method: 'GET', path: '/', handler: 'user.me' });
+    plugin.controllers.user.me = async () => {};
+    return options.routes === undefined ? plugin : plugin;
+  };
+};
+
+// A wrapper that passes `undefined` explicitly keeps the defaults.
+export const undefinedOptionsExtension: Plugin.Extension<{
+  controllers: undefined;
+  routes: undefined;
+}> = (plugin) => {
+  // @ts-expect-error the default controllers: the controller may be a factory.
+  plugin.controllers.user.me = async () => {};
+  // @ts-expect-error the default routes: a router may have no `.routes`.
+  plugin.routes['content-api'].routes.push({ method: 'GET', path: '/', handler: 'user.me' });
+  return plugin;
+};
+
 // A typo in a route field still fails.
 export const typoExtension: Plugin.Extension<UsersPermissionsOptions> = (plugin) => {
   plugin.routes['content-api'].routes.push({

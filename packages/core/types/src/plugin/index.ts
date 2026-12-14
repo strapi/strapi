@@ -103,6 +103,15 @@ type ExtensionOptions = {
 };
 
 /**
+ * The value of an `ExtensionOptions` member without `undefined`, or its default when nothing else
+ * is left. A generic wrapper can pass `{ controllers: undefined }` or `{ routes: undefined }`
+ * explicitly: the member then keeps its default instead of becoming `undefined`.
+ */
+type ExtensionOption<TValue, TDefault> = [Exclude<TValue, undefined>] extends [never]
+  ? TDefault
+  : Exclude<TValue, undefined>;
+
+/**
  * A content type schema as the plugin declares it: Strapi sets `uid`, `modelType` and `modelName`,
  * and defaults `kind` to `collectionType`, when it registers the content type, after the
  * extension.
@@ -141,9 +150,11 @@ export type ExtensionPlugin<TOptions extends ExtensionOptions = ExtensionOptions
 > & {
   config: Record<string, unknown>;
   controllers: TOptions extends { controllers: infer TControllers }
-    ? TControllers
+    ? ExtensionOption<TControllers, Record<string, Factory<Controller>>>
     : Record<string, Factory<Controller>>;
-  routes: TOptions extends { routes: infer TRoutes } ? TRoutes : ExtensionRoutes;
+  routes: TOptions extends { routes: infer TRoutes }
+    ? ExtensionOption<TRoutes, ExtensionRoutes>
+    : ExtensionRoutes;
   contentTypes: Record<string, { schema: ExtensionContentTypeSchema }>;
 };
 
