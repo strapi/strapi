@@ -55,7 +55,7 @@ The `image-manipulation` service uses `sharp`. It checks that a file is a valid 
 
 ### Private providers and signed URLs
 
-A provider can return `true` from `isPrivate()` and implement `getSignedUrl(file)`. In that case, `signFileUrlsOnDocumentService` adds a document service middleware. The middleware signs the file URLs in the results and removes signatures from the data that callers write.
+A provider can return `true` from `isPrivate()` and implement `getSignedUrl(file)`. In that case, `signFileUrlsOnDocumentService` adds a document service middleware. The middleware signs the file URLs in the results and removes signatures from the data that callers write. `signFileUrls` in `server/src/services/file.ts` sets `isUrlSigned` on the file and on each format. It is `true` when `getSignedUrl` returns a different URL, or when the value passed in was already `true`, and `false` otherwise. Files are often signed twice in one request (by the upload service, then by the controller), and the S3 presigner returns the identical URL within the same second, so keeping an earlier `true` stops the second pass from clearing it. Blocks images are stored JSON and can carry a stale flag saved from an earlier response, so the middleware drops their flags, and those of their formats, before signing them. The S3 provider with a `baseUrl` returns the URL unchanged, so those files are not flagged, and the admin still adds its cache-busting parameter to them.
 
 ### Asset usage
 
