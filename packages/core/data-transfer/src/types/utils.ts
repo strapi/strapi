@@ -115,6 +115,6 @@ export type Transaction = {
    * commit fails, so callers must await it or handle the rejection. After a rollback it resolves
    * without committing.
    */
-  commit(): Promise<void>;
+  commit?(): Promise<void>;
   rollback(): Promise<boolean>;
 };

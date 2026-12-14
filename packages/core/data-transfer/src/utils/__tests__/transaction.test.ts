@@ -97,6 +97,58 @@ describe('createTransaction', () => {
     await expect(transaction.rollback()).resolves.toBe(false);
   });
 
+  test('rollback after commit before the database transaction starts resolves instead of hanging', async () => {
+    let startTransaction: () => void = () => {};
+    const transactionStarted = new Promise<void>((resolve) => {
+      startTransaction = resolve;
+    });
+    const strapi = {
+      db: {
+        async transaction(
+          handler: (params: { trx: object; rollback: () => Promise<void> }) => Promise<void>
+        ) {
+          await transactionStarted;
+          await handler({ trx: {}, rollback: jest.fn().mockResolvedValue(undefined) });
+        },
+      },
+    };
+
+    const transaction = createTransaction(strapi as any);
+    const committing = transaction.commit();
+    const rollingBack = transaction.rollback();
+
+    startTransaction();
+    await committing;
+
+    const settled = await Promise.race([
+      rollingBack.then((result) => ({ done: true, result })),
+      nextTurn().then(() => ({ done: false, result: null })),
+    ]);
+
+    expect(settled).toEqual({ done: true, result: false });
+  });
+
+  test('commit does not swallow a settled rejection after a failed rollback', async () => {
+    const strapi = {
+      db: {
+        async transaction(
+          handler: (params: { trx: object; rollback: () => Promise<void> }) => Promise<void>
+        ) {
+          await handler({
+            trx: {},
+            rollback: jest.fn().mockRejectedValue(new Error('rollback failed')),
+          });
+          throw new Error('commit after failed rollback');
+        },
+      },
+    };
+
+    const transaction = createTransaction(strapi as any);
+    await transaction.attach(async () => undefined);
+    await expect(transaction.rollback()).resolves.toBe(false);
+    await expect(transaction.commit()).rejects.toThrow('commit after failed rollback');
+  });
+
   test('commit after a rollback resolves without committing', async () => {
     const rollback = jest.fn().mockResolvedValue(undefined);
     const commit = jest.fn();
