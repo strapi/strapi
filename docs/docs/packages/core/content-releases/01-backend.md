@@ -244,7 +244,7 @@ A plugin adds a way to group the entries of a release, sent as `groupBy=plugin::
 strapi
   .plugin('content-releases')
   .service('release-action')
-  .unstable_addGroupBy({
+  ?.unstable_addGroupBy({
     'my-plugin': {
       sort: 'myField',
       getGroupName: async (action) => (await getSpaceOf(action)).name,
@@ -252,6 +252,7 @@ strapi
   });
 ```
 
+- The service exists only when the Releases feature is on. In CE, or with a licence without Releases, `service('release-action')` is undefined, hence the `?.`: without it the plugin's `register` or `bootstrap` throws and Strapi does not start.
 - `getGroupName` gets each action of the page with its entry populated but not sanitized, and returns the name of its group, a string. The name shows to the user as is, so it must not come from fields the user may not read. Anything else, or an error, answers 500.
 - `entry` is `null` for an entry deleted after it was added to the release: `getGroupName` must handle it.
 - The groups follow the order of the actions, except names that look like integers ("2025"), which JavaScript objects list first. Any other name works, `constructor` and `toString` included, except `__proto__`: the server keeps that group, but the admin drops it when it refetches the actions.
