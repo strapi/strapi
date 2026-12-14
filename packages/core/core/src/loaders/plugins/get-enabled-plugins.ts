@@ -67,6 +67,14 @@ const getInternalPluginsPaths = (appRequire: NodeRequire) => {
   }
 };
 
+const tryResolve = (appRequire: NodeRequire, request: string) => {
+  try {
+    return appRequire.resolve(request);
+  } catch {
+    return undefined;
+  }
+};
+
 const toDetailedDeclaration = (
   strapi: Core.Strapi,
   appRequire: NodeRequire,
@@ -89,9 +97,18 @@ const toDetailedDeclaration = (
        */
       pathToPlugin = join(declaration.resolve, '..');
     } else {
-      try {
-        pathToPlugin = dirname(appRequire.resolve(declaration.resolve));
-      } catch {
+      /**
+       * A relative `resolve` is the plugin folder itself, relative to the app root. It must not go
+       * through module resolution: that would land on the folder of the plugin's `main` file
+       * (e.g. `dist/server`) instead of the plugin folder.
+       */
+      const resolvedModule = declaration.resolve.startsWith('.')
+        ? undefined
+        : tryResolve(appRequire, declaration.resolve);
+
+      if (resolvedModule) {
+        pathToPlugin = dirname(resolvedModule);
+      } else {
         pathToPlugin = resolve(strapi.dirs.app.root, declaration.resolve);
 
         if (!existsSync(pathToPlugin) || !statSync(pathToPlugin).isDirectory()) {
