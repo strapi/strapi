@@ -3268,6 +3268,8 @@ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
 
+The legacy `tests/` folder is deleted. CI fails a pull request that still adds a test to `tests/api/`, `tests/e2e/tests/`, `tests/cli/` or `tests/migration/` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
+
 ### CLI tests
 
 The CLI tests live in `tests-next/cli/`. They use Vitest and run the CLI in a child process. Each test file generates its own empty app, adds content types with the scaffolders and data with the seeders of `@strapi/tests-shared`. See the [tests-next README](https://github.com/strapi/strapi/blob/develop/tests-next/README.md).
