@@ -11016,6 +11016,10 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+    typescript: ^5.0.0 || ^6.0.0
+  peerDependenciesMeta:
+    typescript:
+      optional: true
   bin:
     strapi: ./bin/strapi.js
   languageName: unknown
@@ -11159,6 +11163,11 @@ __metadata:
     prettier: "npm:3.9.10"
     tsconfig: "npm:5.66.0"
     typescript: "npm:5.9.3"
+  peerDependencies:
+    typescript: ^5.0.0 || ^6.0.0
+  peerDependenciesMeta:
+    typescript:
+      optional: true
   languageName: unknown
   linkType: soft
 

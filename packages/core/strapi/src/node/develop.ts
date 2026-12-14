@@ -30,6 +30,17 @@ const core = lazy<typeof import('@strapi/core')>('@strapi/core');
 const buildCtx = lazy<typeof import('./create-build-context')>('./create-build-context');
 const staticFs = lazy<typeof import('./staticFiles')>('./staticFiles');
 
+// `typescript` is an optional peer dependency: JavaScript projects do not install it, but type
+// generation needs it, so generation is skipped when it cannot be resolved.
+const isTypeScriptAvailable = (): boolean => {
+  try {
+    require.resolve('typescript');
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 interface DevelopOptions extends CLIContext {
   /**
    * Which bundler to use for building.
@@ -285,7 +296,10 @@ const develop = async ({
 
       // For TS projects, type generation is a requirement for the develop command so that the server can restart
       // For JS projects, we respect the experimental autogenerate setting
-      if (tsconfig?.config || strapi.config.get('typescript.autogenerate') !== false) {
+      const shouldGenerateTypes =
+        Boolean(tsconfig?.config) || strapi.config.get('typescript.autogenerate') !== false;
+
+      if (shouldGenerateTypes && isTypeScriptAvailable()) {
         timer.start('generatingTS');
         generatingTsSpinner.start();
 
@@ -320,6 +334,10 @@ const develop = async ({
           generatingTsSpinner.fail();
           logger.error(err instanceof Error ? err.message : String(err));
         }
+      } else if (shouldGenerateTypes) {
+        logger.debug(
+          'Skipping type generation because TypeScript is not installed. Add the "typescript" package to generate types in JavaScript projects.'
+        );
       }
 
       if (tsconfig?.config) {

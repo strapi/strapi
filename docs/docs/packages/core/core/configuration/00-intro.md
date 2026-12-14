@@ -60,7 +60,7 @@ Feature flags for enabling and configuring future features that would be breakin
 
 #### typescript
 
-Controls TypeScript tooling during development (for example `autogenerate` to emit types for JavaScript projects).
+Controls TypeScript tooling during development (for example `autogenerate` to emit types for JavaScript projects). Type generation requires `typescript` to be installed in the application.
 
 #### plugins
 
