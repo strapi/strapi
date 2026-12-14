@@ -8,7 +8,7 @@ import { Blocker as BaseBlocker, useForm } from '@strapi/admin/strapi-admin';
 const Blocker = () => {
   const resetForm = useForm('Blocker', (state) => state.resetForm);
 
-  // We reset the form to the published version to avoid errors like – https://strapi-inc.atlassian.net/browse/CONTENT-2284
+  // We reset the form to the published version to avoid errors from the discarded changes
   return <BaseBlocker onProceed={resetForm} />;
 };
 

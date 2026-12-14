@@ -84,7 +84,7 @@
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.8",
+    "@testing-library/user-event": "14.6.10",
     "@types/jest": "29.5.2",
     "@types/koa": "2.15.2",
     "@types/node": "22.20.0",

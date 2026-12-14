@@ -5,7 +5,8 @@ import { adminResponse } from '../responses';
 
 /**
  * The Review Workflows panel of the Content Manager edit view (EE): the entry's assignee and
- * review stage. It shows on the entries of a content type a workflow is assigned to.
+ * review stage. It shows on the entries of a content type a workflow is assigned to. The preview
+ * header shows the same assignee and stage controls, so this works on the preview page too.
  */
 export class ReviewWorkflowsPanel {
   /** The title of the panel. */

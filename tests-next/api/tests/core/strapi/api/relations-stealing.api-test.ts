@@ -72,6 +72,7 @@ const create = async (pluralName: string, data: Record<string, unknown>) => {
   const { body, status } = await rq({
     method: 'POST',
     url: `/${pluralName}`,
+    qs: { status: 'draft' },
     body: { data },
   });
   expect(status).toBe(201);
@@ -86,6 +87,7 @@ const update = async (
   const { body, status } = await rq({
     method: 'PUT',
     url: `/${pluralName}/${documentId}`,
+    qs: { status: 'draft' },
     body: { data },
   });
   expect(status).toBe(200);
@@ -272,6 +274,14 @@ describe('Relations stealing', () => {
         authorX.documentId
       );
 
+      // published versions keep the previous link until they are published
+      expect((await get('articles', articleA.documentId, 'published')).author?.documentId).toBe(
+        authorX.documentId
+      );
+      expect((await get('authors', authorX.documentId, 'published')).article?.documentId).toBe(
+        articleA.documentId
+      );
+
       // publish the new owner and the previous owner
       await publish('articles', articleB.documentId);
       await publish('articles', articleA.documentId);
@@ -381,6 +391,17 @@ describe('Relations stealing', () => {
       expect(docIds((await get('authors', author1.documentId, 'draft')).articles)).toEqual([
         a2.documentId,
       ]);
+
+      // published versions keep the previous links until they are published
+      expect(docIds((await get('authors', author1.documentId, 'published')).articles)).toEqual(
+        [a1.documentId, a2.documentId].sort()
+      );
+      expect(docIds((await get('authors', author2.documentId, 'published')).articles)).toEqual([
+        a3.documentId,
+      ]);
+      expect((await get('articles', a1.documentId, 'published')).writer?.documentId).toBe(
+        author1.documentId
+      );
 
       await publish('authors', author1.documentId);
       await publish('authors', author2.documentId);
