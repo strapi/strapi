@@ -122,7 +122,7 @@ class DatabaseSessionProvider implements SessionProvider {
     // Claim the parent by primary key before creating the child in one transaction.
     // session_id has no database index, so on MySQL a claim by session_id would scan
     // and lock every session row until the transaction commits.
-    return await this.db.transaction(async () => {
+    return this.db.transaction(async () => {
       const result = await this.db.query(this.contentType).updateMany({
         where: { id: parentId, status: 'active' },
         data: { status: 'rotated', childId: child.sessionId },
