@@ -7,9 +7,9 @@ import { ID, LongHandDocument, LongHandEntity } from '../utils/types';
 import { IdMap } from '../../id-map';
 import { getRelationTargetLocale } from '../utils/i18n';
 import { getEntryIdTargetStatus, getRelationTargetStatus } from '../utils/dp';
-import { isNumeric, mapRelation, traverseEntityRelations } from '../utils/map-relation';
+import { mapRelation, toEntryId, traverseEntityRelations } from '../utils/map-relation';
 import { normalizeXToOneRelationValue } from '../utils/xto-one';
-import { getRelationTargetUid } from '../utils/target-uid';
+import { getPositionTargetUid, getRelationTargetUid } from '../utils/target-uid';
 
 const { isPolymorphic } = relations;
 
@@ -97,22 +97,29 @@ const getEntryIds = curry(
       sourceStatus: source.status,
     });
 
-    if (status === null || !isNumeric(id)) {
+    const entryId = toEntryId(id);
+
+    if (status === null || entryId === null) {
       return null;
     }
 
     // An unknown id is left for the entity validator to report
-    const entry = idMap.getEntry({ uid: targetUid, id });
+    const entry = idMap.getEntry({ uid: targetUid, id: entryId });
     if (!entry) {
       return null;
     }
 
-    return getDocumentIds(idMap, source, {
-      uid: targetUid,
-      documentId: entry.documentId,
-      locale: entry.locale,
-      statuses: [status],
-    });
+    const ids = getDocumentIds(
+      idMap,
+      { ...source, allowMissingId: true },
+      { uid: targetUid, documentId: entry.documentId, locale: entry.locale, statuses: [status] }
+    );
+
+    if (!ids.length && !source.allowMissingId) {
+      throw new errors.ValidationError(`Entry with id "${entryId}" not found`);
+    }
+
+    return ids;
   }
 );
 
@@ -143,7 +150,8 @@ const mapRelationEntryIds = (
     relation.position ? { ...relation, id, position } : { ...relation, id }
   );
 
-  if (keepGivenEntry && !ids.some((id) => String(id) === String(relation.id))) {
+  const givenId = toEntryId(relation.id) ?? relation.id;
+  if (keepGivenEntry && !ids.some((id) => String(id) === String(givenId))) {
     return [...relations, relation];
   }
 
@@ -181,10 +189,7 @@ const transformDataIdsVisitor = (idMap: IdMap, data: Record<string, any>, source
             return relation;
           }
 
-          const positionTargetUid: UID.Schema =
-            isPolymorphicRelation && relation.position?.__type
-              ? relation.position.__type
-              : targetUid;
+          const positionTargetUid = getPositionTargetUid(attribute, targetUid, relation.position);
 
           const isDisconnect = operation === 'disconnect';
 
@@ -205,11 +210,7 @@ const transformDataIdsVisitor = (idMap: IdMap, data: Record<string, any>, source
         // Handle positional arguments
         const position = { ...relation.position };
 
-        // The positional relation target uid can be different for polymorphic relations
-        let positionTargetUid: UID.Schema = targetUid;
-        if (isPolymorphicRelation && position?.__type) {
-          positionTargetUid = position.__type;
-        }
+        const positionTargetUid = getPositionTargetUid(attribute, targetUid, relation.position);
 
         if (position.before) {
           const beforeRelation = { ...relation, ...position, documentId: position.before };

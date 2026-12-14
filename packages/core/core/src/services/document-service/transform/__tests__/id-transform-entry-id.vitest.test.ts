@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { Core, UID } from '@strapi/types';
+import type { Core, Internal, Schema, UID } from '@strapi/types';
 
-import { CATEGORY_UID, PRODUCT_UID, SHOP_UID, models } from './utils';
+import { CATEGORY_UID, PRODUCT_UID, SHOP_UID, models as baseModels } from './utils';
 import { transformParamsDocumentId } from '../id-transform';
 import { transformData } from '../data';
 
@@ -11,6 +11,31 @@ interface Row {
   locale: string;
   publishedAt: Date | null;
 }
+
+const REMARK_UID = 'api::remark.remark' as Internal.UID.ContentType;
+const NOTE_UID = 'api::note.note' as Internal.UID.ContentType;
+
+const createModel = (uid: Internal.UID.ContentType, attributes: Record<string, unknown>) =>
+  ({
+    uid,
+    modelType: 'contentType',
+    kind: 'collectionType',
+    modelName: uid,
+    globalId: uid,
+    info: { displayName: uid, singularName: uid, pluralName: `${uid}s` },
+    options: { draftAndPublish: true },
+    attributes,
+  }) as unknown as Schema.ContentType;
+
+const models: Record<string, Schema.ContentType> = {
+  ...baseModels,
+  [REMARK_UID]: createModel(REMARK_UID, {
+    subjects: { type: 'relation', relation: 'morphToMany' },
+  }),
+  [NOTE_UID]: createModel(NOTE_UID, {
+    remarks: { type: 'relation', relation: 'morphMany', target: REMARK_UID, morphBy: 'subjects' },
+  }),
+};
 
 const published = new Date();
 
@@ -28,6 +53,10 @@ const rows: Record<string, Row[]> = {
   [PRODUCT_UID]: [
     { id: 11, documentId: 'product-1', locale: 'en', publishedAt: null },
     { id: 12, documentId: 'product-1', locale: 'en', publishedAt: published },
+  ],
+  [REMARK_UID]: [
+    { id: 21, documentId: 'remark-1', locale: 'en', publishedAt: null },
+    { id: 22, documentId: 'remark-1', locale: 'en', publishedAt: published },
   ],
 };
 
@@ -195,7 +224,89 @@ describe('Transform relational data | Entries given by id', () => {
           locale: 'en',
           status: 'draft',
         })
-      ).rejects.toThrow('Document with id "category-4", locale "en" not found');
+      ).rejects.toThrow(/^Entry with id "8" not found$/);
+    });
+
+    it('maps an id with leading zeros', async () => {
+      const { data } = await transformParamsDocumentId(PRODUCT_UID, {
+        data: { categories: { connect: ['02'], disconnect: ['06'] } },
+        locale: 'en',
+        status: 'draft',
+      });
+
+      expect(data).toEqual({
+        categories: { connect: [{ id: 1 }], disconnect: [{ id: 5 }, { id: '06' }] },
+      });
+    });
+
+    it.each([[1.5], [-2], [0], ['2147483648'], [Number.MAX_SAFE_INTEGER + 2]])(
+      'keeps %j without looking it up',
+      async (id) => {
+        const { data } = await transformParamsDocumentId(PRODUCT_UID, {
+          data: { categories: [id] },
+          locale: 'en',
+          status: 'draft',
+        });
+
+        expect(data).toEqual({ categories: { set: [{ id }] } });
+        expect(findMany).not.toHaveBeenCalled();
+      }
+    );
+
+    it('does not query the documents of entries already in the right status', async () => {
+      await transformParamsDocumentId(PRODUCT_UID, {
+        data: { categories: [1, 5] },
+        locale: 'en',
+        status: 'draft',
+      });
+
+      expect(findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps an entry of a target without draft and publish', async () => {
+      const { data } = await transformParamsDocumentId(PRODUCT_UID, {
+        data: { shops: [31], shop: { id: 32 } },
+        locale: 'en',
+        status: 'draft',
+      });
+
+      expect(data).toEqual({ shops: { set: [{ id: 31 }] }, shop: { set: [{ id: 32 }] } });
+      expect(findMany).not.toHaveBeenCalled();
+    });
+
+    it('maps a morphToMany entry given by id and __type', async () => {
+      const { data } = await transformParamsDocumentId(REMARK_UID, {
+        data: { subjects: [{ id: 2, __type: CATEGORY_UID }] },
+        locale: 'en',
+        status: 'draft',
+      });
+
+      expect(data).toEqual({ subjects: { set: [{ id: 1, __type: CATEGORY_UID }] } });
+    });
+
+    it('rejects a position __type that is not the target of an inverse morph', async () => {
+      await expect(
+        transformParamsDocumentId(NOTE_UID, {
+          data: {
+            remarks: { connect: [{ id: 22, position: { before: 2, __type: CATEGORY_UID } }] },
+          },
+          locale: 'en',
+          status: 'draft',
+        })
+      ).rejects.toThrow(`Invalid __type ${CATEGORY_UID}, expected ${REMARK_UID}`);
+      expect(entryLookups(CATEGORY_UID)).toHaveLength(0);
+    });
+
+    it('maps the position of an inverse morph to its target', async () => {
+      const { data } = await transformParamsDocumentId(NOTE_UID, {
+        data: { remarks: { connect: [{ id: 22, position: { before: 22 } }] } },
+        locale: 'en',
+        status: 'draft',
+      });
+
+      expect(data).toEqual({
+        remarks: { connect: [{ id: 21, position: { before: 21 } }] },
+      });
     });
 
     it('loads the entries of a target in one query', async () => {

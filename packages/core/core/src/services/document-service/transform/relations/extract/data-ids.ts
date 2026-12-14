@@ -1,16 +1,13 @@
 import { curry } from 'lodash';
 
 import type { UID } from '@strapi/types';
-import { relations } from '@strapi/utils';
 import { IdMap } from '../../id-map';
 import { getRelationTargetLocale } from '../utils/i18n';
 import { getEntryIdTargetStatus, getRelationTargetStatus } from '../utils/dp';
-import { isNumeric, mapRelation, traverseEntityRelations } from '../utils/map-relation';
+import { mapRelation, toEntryId, traverseEntityRelations } from '../utils/map-relation';
 import { normalizeXToOneRelationValue } from '../utils/xto-one';
 import { LongHandDocument, LongHandEntity } from '../utils/types';
-import { getRelationTargetUid } from '../utils/target-uid';
-
-const { isPolymorphic } = relations;
+import { getPositionTargetUid, getRelationTargetUid } from '../utils/target-uid';
 
 interface Options {
   uid: UID.Schema;
@@ -57,11 +54,13 @@ const addRelationEntryId = curry(
       sourceStatus: source.status,
     });
 
-    if (status === null || !isNumeric(id)) {
+    const entryId = toEntryId(id);
+
+    if (status === null || entryId === null) {
       return;
     }
 
-    idMap.addEntry({ uid: targetUid, id, status });
+    idMap.addEntry({ uid: targetUid, id: entryId, status });
   }
 );
 
@@ -75,7 +74,6 @@ const extractDataIds = (idMap: IdMap, data: Record<string, any>, source: Options
       if (!attribute) {
         return;
       }
-      const isPolymorphicRelation = isPolymorphic(attribute);
       const addDocId = addRelationDocId(idMap, source);
       const addEntryId = addRelationEntryId(idMap, source);
 
@@ -102,11 +100,7 @@ const extractDataIds = (idMap: IdMap, data: Record<string, any>, source: Options
         // Handle positional arguments
         const position = relation.position;
 
-        // The positional relation target uid can be different for polymorphic relations
-        let positionTargetUid = targetUid;
-        if (isPolymorphicRelation && position?.__type) {
-          positionTargetUid = position.__type;
-        }
+        const positionTargetUid = getPositionTargetUid(attribute, targetUid, position);
 
         for (const adjacent of [position?.before, position?.after]) {
           if (!adjacent) {

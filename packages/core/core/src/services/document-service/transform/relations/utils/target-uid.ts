@@ -34,4 +34,23 @@ const getRelationTargetUid = (
   return attribute.target;
 };
 
-export { getRelationTargetUid };
+/**
+ * The content type the `before` / `after` entries of a relation position point to.
+ */
+const getPositionTargetUid = (
+  attribute: Attribute,
+  targetUid: UID.Schema,
+  position: { __type?: UID.Schema } | undefined
+): UID.Schema => {
+  if (isMorphToRelationalAttribute(attribute)) {
+    return position?.__type ?? targetUid;
+  }
+
+  if (isPolymorphic(attribute)) {
+    return getInverseMorphTargetUid(attribute.target, position ?? {});
+  }
+
+  return targetUid;
+};
+
+export { getRelationTargetUid, getPositionTargetUid };

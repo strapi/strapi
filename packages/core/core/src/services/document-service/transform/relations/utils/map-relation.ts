@@ -20,6 +20,19 @@ const isNumeric = (value: any): value is number => {
   return false; // Arrays (e.g. [1, 'docId']), objects, etc.
 };
 
+// Largest value of a 32-bit signed integer id column (PostgreSQL `serial`)
+const MAX_ENTRY_ID = 2147483647;
+
+/**
+ * The entry id a relation is given by, `null` when no id column can hold it.
+ */
+const toEntryId = (value: unknown): number | null => {
+  if (!isNumeric(value)) return null;
+
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 && id <= MAX_ENTRY_ID ? id : null;
+};
+
 const toArray = (value: any) => {
   // Keep value as it is if it's a nullish value
   if (value == null) return value;
@@ -172,6 +185,7 @@ const traverseEntityRelationsCurried = curry(traverseEntityRelations);
 
 export {
   isNumeric,
+  toEntryId,
   mapRelationCurried as mapRelation,
   traverseEntityRelationsCurried as traverseEntityRelations,
 };

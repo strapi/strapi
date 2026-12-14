@@ -119,15 +119,24 @@ const createIdMap = ({ strapi }: { strapi: Core.Strapi }): IdMap => {
     await runGroups(Array.from(idsByUid.entries()), async ([uid, idsByKey]) => {
       const ids = Array.from(idsByKey.values());
       const isLocalized = isLocalizedContentType(uid);
-      const select = isLocalized ? ['id', 'documentId', 'locale'] : ['id', 'documentId'];
+      const select = ['id', 'documentId', 'publishedAt'];
+      if (isLocalized) select.push('locale');
 
       const result = await strapi?.db?.query(uid).findMany({ select, where: { id: { $in: ids } } });
 
-      result?.forEach(({ id, documentId, locale }: any) => {
-        loadedEntries.set(encodeEntryKey({ uid, id }), {
-          documentId,
-          locale: isLocalized ? (locale ?? null) : null,
-        });
+      result?.forEach(({ id, documentId, locale, publishedAt }: any) => {
+        const entryLocale = isLocalized ? (locale ?? null) : null;
+
+        loadedEntries.set(encodeEntryKey({ uid, id }), { documentId, locale: entryLocale });
+        loadedIds.set(
+          encodeKey({
+            uid,
+            documentId,
+            locale: entryLocale,
+            status: publishedAt ? 'published' : 'draft',
+          }),
+          id
+        );
       });
     });
 
