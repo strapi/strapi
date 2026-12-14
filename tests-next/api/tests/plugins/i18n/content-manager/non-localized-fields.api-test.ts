@@ -29,6 +29,7 @@ interface Tag {
 }
 
 interface Compo {
+  id?: Data.ID;
   name?: string;
   tag?: Tag | null;
 }
@@ -42,6 +43,7 @@ interface Outer {
 interface Category {
   documentId: Data.DocumentID;
   locale: string;
+  updatedAt: string;
   nonLocalized: string | null;
   nonLocalizedCompo: Compo;
   nonLocalizedRepeatableCompo: Compo[];
@@ -1010,6 +1012,105 @@ describe('i18n', () => {
         expect(enPublished.nonLocalizedRepeatableCompo).toEqual([
           expect.objectContaining({ name: 'published-value' }),
         ]);
+      });
+    });
+
+    describe('Creating a locale does not rewrite the other locales', () => {
+      const shared = { nonLocalized: 'same', nonLocalizedCompo: { name: 'same' } };
+
+      const findRow = (
+        documentId: Data.DocumentID,
+        locale: string,
+        status: 'draft' | 'published'
+      ) =>
+        findCategory({
+          where: {
+            documentId,
+            locale,
+            publishedAt: status === 'published' ? { $notNull: true } : null,
+          },
+          populate: ['nonLocalizedCompo'],
+        });
+
+      const snapshot = (row: Category) => ({
+        updatedAt: new Date(row.updatedAt).getTime(),
+        compoId: row.nonLocalizedCompo.id,
+      });
+
+      test('leaves the default locale draft and published rows when a new locale copies its shared values', async () => {
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
+          locale: 'en',
+          data: { name: 'untouched sibling en', ...shared },
+          status: 'published',
+        });
+
+        const draftBefore = snapshot(await findRow(documentId, 'en', 'draft'));
+        const publishedBefore = snapshot(await findRow(documentId, 'en', 'published'));
+
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
+          documentId,
+          locale: 'fr',
+          data: { name: 'untouched sibling fr', ...shared },
+        });
+
+        expect(snapshot(await findRow(documentId, 'en', 'draft'))).toEqual(draftBefore);
+        expect(snapshot(await findRow(documentId, 'en', 'published'))).toEqual(publishedBefore);
+      });
+
+      test('leaves the other locale when a write without a locale creates the default locale row', async () => {
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
+          locale: 'fr',
+          data: { name: 'no locale fr', ...shared },
+        });
+
+        const before = snapshot(await findRow(documentId, 'fr', 'draft'));
+
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
+          documentId,
+          data: { name: 'no locale en', ...shared },
+        });
+
+        expect(await findRow(documentId, 'en', 'draft')).toBeTruthy();
+        expect(snapshot(await findRow(documentId, 'fr', 'draft'))).toEqual(before);
+      });
+
+      test('leaves the published default locale on the first publish of a new locale', async () => {
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
+          locale: 'en',
+          data: { name: 'first publish en', ...shared },
+          status: 'published',
+        });
+
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
+          documentId,
+          locale: 'fr',
+          data: { name: 'first publish fr', ...shared },
+        });
+
+        const before = snapshot(await findRow(documentId, 'en', 'published'));
+
+        await documents<Category>(ctx.server, CATEGORY_UID, 'publish', {
+          documentId,
+          locale: 'fr',
+        });
+
+        expect(await findRow(documentId, 'fr', 'published')).toBeTruthy();
+        expect(snapshot(await findRow(documentId, 'en', 'published'))).toEqual(before);
+      });
+
+      test('still copies a shared value that the new locale changes', async () => {
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
+          locale: 'en',
+          data: { name: 'changed sibling en', ...shared },
+        });
+
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
+          documentId,
+          locale: 'fr',
+          data: { name: 'changed sibling fr', ...shared, nonLocalized: 'changed' },
+        });
+
+        expect((await findRow(documentId, 'en', 'draft')).nonLocalized).toBe('changed');
       });
     });
 
