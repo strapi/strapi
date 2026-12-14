@@ -315,11 +315,33 @@ describe('Unidirectional join-table repair (components)', () => {
       status: 'draft',
     });
 
-    // Published-only relation: product in draft referencing published tag by id
+    // Published-only relation: product in draft referencing published tag, inserted directly
     const publishedOnly = await documents<Document>(ctx.server, PRODUCT_UID, 'create', {
-      data: { name: 'Published-only', rcompo: { rtags: [{ id: publishedTag.id }] } },
+      data: { name: 'Published-only', rcompo: {} },
       status: 'draft',
     });
+    const getCompoId = async (documentId: Data.DocumentID) => {
+      const product = await queryDb<{ rcompo: { id: Data.ID } }>(
+        ctx.server,
+        PRODUCT_UID,
+        'findOne',
+        {
+          where: { documentId, publishedAt: null },
+          populate: ['rcompo'],
+        }
+      );
+      return product.rcompo.id;
+    };
+    const [draftOnlyRow] = await selectBySource(
+      joinTableName,
+      sourceColumn,
+      await getCompoId(draftOnly.documentId)
+    );
+    const publishedOnlyRow = { ...draftOnlyRow };
+    delete publishedOnlyRow.id;
+    publishedOnlyRow[sourceColumn] = await getCompoId(publishedOnly.documentId);
+    publishedOnlyRow[targetColumn] = publishedTag.id;
+    await insert(joinTableName, publishedOnlyRow);
 
     // Collect rows per component instance
     const rowsAll = await selectAll(joinTableName);
