@@ -100,4 +100,57 @@ describe('document service clone', () => {
     await expect(repository.clone({ documentId: 'doc-1' })).rejects.toThrow('copy failed');
     expect(entryCreate).toHaveBeenCalledTimes(2);
   });
+
+  it('passes each entry locale rather than "*" when cloning with locale: "*"', async () => {
+    entryCreate.mockImplementation(
+      async (params: { locale: string; data: { locale: string } }) => ({
+        id: 100,
+        documentId: 'new-doc',
+        locale: params.data.locale,
+      })
+    );
+
+    const repository = createContentTypeRepository(uid);
+    const result = await repository.clone({ documentId: 'doc-1', locale: '*' });
+
+    expect(entryCreate.mock.calls.map(([params]) => params.locale)).toEqual(locales);
+    expect(result.entries).toHaveLength(locales.length);
+  });
+
+  it('falls back to queryParams.locale for non-localized content types', async () => {
+    const strapi = globalWithStrapi.strapi as unknown as {
+      localization: { isLocalizedContentType: () => boolean };
+      db: { query: () => { findMany: () => Promise<unknown[]> } };
+    };
+    strapi.localization.isLocalizedContentType = () => false;
+    strapi.db.query = () => ({
+      findMany: async () => [{ id: 1, documentId: 'doc-1', locale: null, title: 'title' }],
+    });
+
+    entryCreate.mockResolvedValueOnce({ id: 100, documentId: 'new-doc', locale: null });
+
+    const repository = createContentTypeRepository(uid);
+    await repository.clone({ documentId: 'doc-1', locale: 'en' });
+
+    expect(entryCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        locale: 'en',
+      })
+    );
+  });
+
+  it('returns empty entries without calling entries.create when there are no entries to clone', async () => {
+    const strapi = globalWithStrapi.strapi as unknown as {
+      db: { query: () => { findMany: () => Promise<unknown[]> } };
+    };
+    strapi.db.query = () => ({
+      findMany: async () => [],
+    });
+
+    const repository = createContentTypeRepository(uid);
+    const result = await repository.clone({ documentId: 'doc-1' });
+
+    expect(result).toEqual({ documentId: undefined, entries: [] });
+    expect(entryCreate).not.toHaveBeenCalled();
+  });
 });

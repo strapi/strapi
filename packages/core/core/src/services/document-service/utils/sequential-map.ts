@@ -4,7 +4,7 @@
  * `Promise.all` is not an option there.
  */
 export const mapSequentially = async <TItem, TResult>(
-  items: TItem[],
+  items: readonly TItem[],
   mapper: (item: TItem) => Promise<TResult>
 ): Promise<TResult[]> => {
   const results: TResult[] = [];

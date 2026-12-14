@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Core, UID } from '@strapi/types';
+import type { Core, Data, UID } from '@strapi/types';
 
 import { createContentTypeRepository } from '../repository';
 
@@ -27,16 +27,16 @@ const contentType = {
 };
 
 interface StoredRow {
-  id: number;
-  documentId: string;
+  id: Data.ID;
+  documentId: Data.DocumentID;
   locale: string;
   slug: string;
   publishedAt: Date | null;
 }
 
 interface RowWhere {
-  id?: number;
-  documentId?: string;
+  id?: Data.ID;
+  documentId?: Data.DocumentID;
   slug?: string;
   locale?: string | string[];
   publishedAt?: null | { $null?: boolean; $notNull?: boolean };
@@ -142,5 +142,25 @@ describe('document service clone with several locales and a unique field', () =>
         expect.objectContaining({ locale: 'fr', slug: 'cloned-slug' }),
       ],
     });
+  });
+
+  it('rejects when another document in one of the target locales already uses the unique value', async () => {
+    rows.push({
+      id: 99,
+      documentId: 'other-doc',
+      locale: 'fr',
+      slug: 'cloned-slug',
+      publishedAt: new Date('2026-01-01T00:00:00.000Z'),
+    });
+
+    const repository = createContentTypeRepository(uid);
+
+    await expect(
+      repository.clone({
+        documentId: 'doc-1',
+        locale: ['en', 'fr'],
+        data: { slug: 'cloned-slug' },
+      })
+    ).rejects.toThrow('This attribute must be unique');
   });
 });
