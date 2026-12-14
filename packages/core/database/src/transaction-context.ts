@@ -120,12 +120,6 @@ export interface Store {
 
 const storage = new AsyncLocalStorage<Store>();
 
-interface CallbackRunOptions {
-  report?: (error: unknown) => void;
-  /** Report the error, skip the remaining callbacks, and do not reject the caller. */
-  stopOnError?: boolean;
-}
-
 /**
  * How long `Database.destroy` waits for commit and rollback hooks. A hook
  * still running after this stays running, and the pool closes. There is no
@@ -155,7 +149,7 @@ const hooksFor = (owner: object) => {
   return pending;
 };
 
-const runCallbacks = async (callbacks: Callback[], options?: CallbackRunOptions) => {
+const runCallbacks = async (callbacks: Callback[], report?: (error: unknown) => void) => {
   // Hooks can register more hooks while they run.
   while (callbacks.length > 0) {
     const batch = callbacks.splice(0, callbacks.length);
@@ -163,27 +157,23 @@ const runCallbacks = async (callbacks: Callback[], options?: CallbackRunOptions)
       try {
         await cb();
       } catch (error) {
-        options?.report?.(error);
-        // A commit hook runs after the database has kept the write. Log it
-        // and keep going so one failure does not drop the hooks after it.
-        // A rollback hook stops. The rest would observe a rolled-back write.
-        if (options?.stopOnError || !options?.report) {
-          callbacks.length = 0;
-          return;
-        }
+        report?.(error);
       }
     }
   }
 };
 
-const scheduleCallbacks = (callbacks: Callback[] | undefined, options?: CallbackRunOptions) => {
+const scheduleCallbacks = (
+  callbacks: Callback[] | undefined,
+  report?: (error: unknown) => void
+) => {
   if (!callbacks?.length) {
     return;
   }
 
   const owner = storage.getStore()?.owner ?? defaultHookOwner;
   const pending = hooksFor(owner);
-  const tracked = runCallbacks(callbacks, options).finally(() => {
+  const tracked = runCallbacks(callbacks, report).finally(() => {
     pending.delete(tracked);
   });
   pending.add(tracked);
@@ -272,9 +262,7 @@ const transactionCtx = {
       throw commitError as Error;
     }
 
-    scheduleCallbacks(store?.commitCallbacks, {
-      report: reportCommitHookError ?? (() => undefined),
-    });
+    scheduleCallbacks(store?.commitCallbacks, reportCommitHookError);
   },
 
   async rollback(trx: Knex.Transaction, reportRollbackHookError?: (error: unknown) => void) {
@@ -294,10 +282,7 @@ const transactionCtx = {
     // Rollback transaction
     await trx.rollback();
 
-    scheduleCallbacks(store?.rollbackCallbacks, {
-      report: reportRollbackHookError,
-      stopOnError: true,
-    });
+    scheduleCallbacks(store?.rollbackCallbacks, reportRollbackHookError);
   },
 
   /**
@@ -326,7 +311,7 @@ const transactionCtx = {
    * callbacks. Once `cb` resolves, the savepoint is released and its callbacks wait for the
    * outer transaction. If `cb` throws, only its writes are rolled back, its commit callbacks
    * are dropped, its rollback callbacks run, and the error is rethrown. A rollback callback
-   * that throws is reported and does not replace that error. Callbacks after it do not run.
+   * that throws is reported, later rollback callbacks still run, and it does not replace that error.
    * If the database rejects the release or the rollback (e.g. MySQL already rolled back the
    * whole transaction), it throws a `SavepointError`, after running the rollback callbacks:
    * the transaction must fail with it.
@@ -349,13 +334,9 @@ const transactionCtx = {
       rollbackCallbacks: [],
     };
 
-    // Same runner as an outermost rollback: stop on the first hook error, and do not
-    // let that error replace the write error or SavepointError savepoint() rethrows.
+    // Report rollback hook errors without replacing the write error or SavepointError.
     const runRollbackCallbacks = () =>
-      runCallbacks(store.rollbackCallbacks, {
-        report: reportRollbackHookError,
-        stopOnError: true,
-      });
+      runCallbacks(store.rollbackCallbacks, reportRollbackHookError);
 
     let result: T;
     try {

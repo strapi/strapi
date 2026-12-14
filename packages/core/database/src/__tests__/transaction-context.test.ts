@@ -80,7 +80,29 @@ describe('transaction hooks', () => {
     expect(reported).toEqual([error]);
   });
 
-  test('a throwing rollback hook is reported and skips the hooks after it', async () => {
+  test('runs async commit hooks one after another in registration order', async () => {
+    const order: string[] = [];
+
+    await transactionCtx.run(fakeTrx(), async () => {
+      transactionCtx.onCommit(async () => {
+        order.push('first:start');
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        order.push('first:end');
+      });
+      transactionCtx.onCommit(async () => {
+        order.push('second:start');
+        order.push('second:end');
+      });
+      await transactionCtx.commit(fakeTrx());
+    });
+
+    await transactionCtx.settleHooks();
+    expect(order).toEqual(['first:start', 'first:end', 'second:start', 'second:end']);
+  });
+
+  test('a throwing rollback hook is reported and the later hooks still run', async () => {
     const error = Object.assign(new Error('rollback hook failed'), { code: '40P01' });
     const later = jest.fn();
     const reported: unknown[] = [];
@@ -97,7 +119,7 @@ describe('transaction hooks', () => {
 
     await transactionCtx.settleHooks();
     expect(reported).toEqual([error]);
-    expect(later).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
   });
 
   test('commit still finishes when a hook fails and nobody is listening', async () => {
@@ -399,7 +421,7 @@ describe('transactionCtx.savepoint', () => {
       ).rejects.toThrow('callback failed');
     });
 
-    expect(later).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
     expect(reported).toEqual([hookError]);
   });
 
@@ -432,7 +454,7 @@ describe('transactionCtx.savepoint', () => {
       });
     });
 
-    expect(later).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
     expect(reported).toEqual([hookError]);
   });
 
@@ -462,7 +484,7 @@ describe('transactionCtx.savepoint', () => {
       });
     });
 
-    expect(later).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
     expect(reported).toEqual([hookError]);
   });
 });

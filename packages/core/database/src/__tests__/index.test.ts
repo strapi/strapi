@@ -595,7 +595,7 @@ describe('Database', () => {
       }
     });
 
-    it('keeps the write error when a rollback hook throws and skips the hooks after it', async () => {
+    it('keeps the write error when a rollback hook throws and still runs the hooks after it', async () => {
       const db = new Database(configConnectionObject);
       await db.init({ models });
       jest.spyOn(db.logger, 'error').mockImplementation(() => undefined);
@@ -617,7 +617,7 @@ describe('Database', () => {
 
       await db.settleTransactionHooks();
       expect(runs).toBe(1);
-      expect(later).not.toHaveBeenCalled();
+      expect(later).toHaveBeenCalledTimes(1);
       await db.destroy();
     });
 
@@ -771,10 +771,10 @@ describe('Database', () => {
         ).rejects.toThrow('write failed');
       });
 
-      expect(later).not.toHaveBeenCalled();
+      expect(later).toHaveBeenCalledTimes(1);
       expect(logged).toHaveBeenCalledWith(
         expect.stringContaining(
-          `Rollback hook failed after the transaction rolled back: ${hookError.stack}`
+          `Rollback hook failed after the savepoint rolled back: ${hookError.stack}`
         )
       );
       await db.destroy();
@@ -822,10 +822,10 @@ describe('Database', () => {
         cause: releaseError,
       });
 
-      expect(later).not.toHaveBeenCalled();
+      expect(later).toHaveBeenCalledTimes(1);
       expect(logged).toHaveBeenCalledWith(
         expect.stringContaining(
-          `Rollback hook failed after the transaction rolled back: ${hookError.stack}`
+          `Rollback hook failed after the savepoint rolled back: ${hookError.stack}`
         )
       );
       await db.destroy();

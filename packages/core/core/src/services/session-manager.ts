@@ -12,18 +12,12 @@ export interface SessionProvider {
     origin: string;
     status?: SessionData['status'];
   }): Promise<SessionData[]>;
-  updateBySessionId(sessionId: string, data: Partial<SessionData>): Promise<void>;
   /**
-   * Atomically mark an active session rotated and point it at `childId`.
-   * `id` is the session record's primary key, so the claim locks one row.
-   * Returns false when another request already claimed the session.
+   * Atomically mark an active parent session rotated (pointing at `child.sessionId`)
+   * and create the child session. Returns the created child, or `null` when another
+   * request already claimed the parent.
    */
-  claimRotation(id: NonNullable<SessionData['id']>, childId: string): Promise<boolean>;
-  /**
-   * Run `fn` in one database transaction. Custom providers can omit this.
-   * The database provider uses it so a failed child insert restores the parent.
-   */
-  runInTransaction?<T>(fn: () => Promise<T>): Promise<T>;
+  rotateSession(parent: SessionData, child: SessionData): Promise<SessionData | null>;
   deleteBySessionId(sessionId: string): Promise<void>;
   deleteExpired(): Promise<void>;
   deleteBy(criteria: { userId?: string; origin?: string; deviceId?: string }): Promise<void>;
@@ -118,25 +112,28 @@ class DatabaseSessionProvider implements SessionProvider {
     return results as SessionData[];
   }
 
-  async updateBySessionId(sessionId: string, data: Partial<SessionData>): Promise<void> {
-    await this.db.query(this.contentType).update({ where: { sessionId }, data });
-  }
+  async rotateSession(parent: SessionData, child: SessionData): Promise<SessionData | null> {
+    if (parent.id == null) {
+      return null;
+    }
 
-  async claimRotation(id: NonNullable<SessionData['id']>, childId: string): Promise<boolean> {
-    // session_id has no database index. On MySQL a claim by session_id scans
-    // and locks every session row until the transaction commits.
-    const result = await this.db.query(this.contentType).updateMany({
-      where: { id, status: 'active' },
-      data: { status: 'rotated', childId },
+    const parentId = parent.id;
+
+    // Claim the parent by primary key before creating the child in one transaction.
+    // session_id has no database index, so on MySQL a claim by session_id would scan
+    // and lock every session row until the transaction commits.
+    return await this.db.transaction(async () => {
+      const result = await this.db.query(this.contentType).updateMany({
+        where: { id: parentId, status: 'active' },
+        data: { status: 'rotated', childId: child.sessionId },
+      });
+
+      if (result?.count !== 1) {
+        return null;
+      }
+
+      return this.create(child);
     });
-
-    return result?.count === 1;
-  }
-
-  runInTransaction<T>(fn: () => Promise<T>): Promise<T> {
-    // The declared return type wraps the callback result in a second Promise.
-    // The implementation returns the callback's value.
-    return this.db.transaction(fn) as Promise<T>;
   }
 
   async deleteBySessionId(sessionId: string): Promise<void> {
@@ -699,42 +696,25 @@ class SessionManager {
         return { error: 'max_window_elapsed' };
       }
 
-      // Claim the parent before inserting the child. Two overlapping exchanges
-      // otherwise both observe status=active and both return a new token.
-      // Both writes share one transaction when the provider has one, so a
-      // failed insert leaves the parent active and the client can retry.
+      // Claim the parent before inserting the child in one atomic operation.
+      // Two overlapping exchanges otherwise both observe status=active and both return a new token.
       const childSessionId = this.generateSessionId();
       const childExpiresAt = new Date(now + idleLifespan * 1000);
 
-      const claimAndCreate = async () => {
-        if (current.id == null) {
-          return null;
-        }
-
-        const claimed = await this.provider.claimRotation(current.id, childSessionId);
-        if (!claimed) {
-          return null;
-        }
-
-        return this.provider.create({
-          userId: current.userId,
-          sessionId: childSessionId,
-          ...(current.deviceId && { deviceId: current.deviceId }),
-          origin: current.origin,
-          childId: null,
-          type: tokenType,
-          status: 'active',
-          // Preserve origin-defined metadata (e.g. deviceName, loginAt) across rotation so the
-          // active record always reflects the original session details.
-          ...(current.metadata ? { metadata: current.metadata } : {}),
-          expiresAt: childExpiresAt,
-          absoluteExpiresAt: current.absoluteExpiresAt ?? new Date(absolute),
-        });
-      };
-
-      const childRecord = this.provider.runInTransaction
-        ? await this.provider.runInTransaction(claimAndCreate)
-        : await claimAndCreate();
+      const childRecord = await this.provider.rotateSession(current, {
+        userId: current.userId,
+        sessionId: childSessionId,
+        ...(current.deviceId && { deviceId: current.deviceId }),
+        origin: current.origin,
+        childId: null,
+        type: tokenType,
+        status: 'active',
+        // Preserve origin-defined metadata (e.g. deviceName, loginAt) across rotation so the
+        // active record always reflects the original session details.
+        ...(current.metadata ? { metadata: current.metadata } : {}),
+        expiresAt: childExpiresAt,
+        absoluteExpiresAt: current.absoluteExpiresAt ?? new Date(absolute),
+      });
 
       if (!childRecord) {
         return { error: 'invalid_refresh_token' };

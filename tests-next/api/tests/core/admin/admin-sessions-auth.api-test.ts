@@ -150,16 +150,16 @@ describe('Admin Sessions Auth', () => {
     });
 
     it('lets one of two overlapping refreshes win', async () => {
-      const loginRes = await rq.post('/admin/login', { body: superAdmin.loginInfo });
-      expect(loginRes.statusCode).toBe(200);
+      const loginRes = await rq.post('/admin/login', { body: superAdminLoginInfo });
+      expect(loginRes.status).toBe(200);
 
       const cookiePair = getCookie(loginRes, cookieName)!.split(';')[0];
       const [first, second] = await Promise.all([
-        createRequest({ strapi }).post('/admin/access-token', { headers: { Cookie: cookiePair } }),
-        createRequest({ strapi }).post('/admin/access-token', { headers: { Cookie: cookiePair } }),
+        rq.post('/admin/access-token', { headers: { Cookie: cookiePair } }),
+        rq.post('/admin/access-token', { headers: { Cookie: cookiePair } }),
       ]);
 
-      const statuses = [first.statusCode, second.statusCode].sort();
+      const statuses = [first.status, second.status].sort();
       expect(statuses).toEqual([200, 401]);
     });
   });
