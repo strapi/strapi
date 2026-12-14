@@ -133,9 +133,12 @@ const afterCreate =
     done: (error: Error | null, nativeConnection: unknown) => Promise<void>
   ) => {
     // run initialize for it since commands such as postgres SET and sqlite PRAGMA are per-connection
-    db.dialect.initialize(nativeConnection).then(() => {
-      return done(null, nativeConnection);
-    });
+    // a failure (e.g. the server ending the connection during SET search_path) must reach the
+    // pool as a failed acquire; left unhandled it would be an unhandled rejection that exits node
+    db.dialect.initialize(nativeConnection).then(
+      () => done(null, nativeConnection),
+      (error: Error) => done(error, nativeConnection)
+    );
   };
 
 const afterDestroyWrappers = new WeakSet<() => Promise<unknown>>();
