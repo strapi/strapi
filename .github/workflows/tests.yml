@@ -348,7 +348,7 @@ jobs:
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLUGIN_VERSIONS: ${{ matrix.plugin-versions }}
         run: |
-          tests/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
+          tests-next/ui/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
       # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
