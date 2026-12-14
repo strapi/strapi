@@ -71,6 +71,9 @@ class LocalFileDestinationProvider implements IDestinationProvider {
 
   #archiveOpened = false;
 
+  // Set by bootstrap(). Records the error and destroys every archive stream.
+  #failArchive?: (error: Error) => void;
+
   #diagnostics?: IDiagnosticReporter;
 
   #closed = false;
@@ -171,6 +174,7 @@ class LocalFileDestinationProvider implements IDestinationProvider {
         outStream.destroy();
       }
     };
+    this.#failArchive = failArchive;
 
     archiveStream.on('error', (err: unknown) => {
       failArchive(errorFromUnknown(err));
@@ -254,16 +258,19 @@ class LocalFileDestinationProvider implements IDestinationProvider {
 
       try {
         await this.#writeMetadata();
+        stream.finalize();
       } catch (error) {
-        throw this.#getArchiveError() ?? errorFromUnknown(error);
+        // Errors that did not come through failArchive() leave the streams open, and the
+        // wait for outStream to close below would never finish. Tear them down first.
+        const cause = this.#getArchiveError() ?? errorFromUnknown(error);
+        this.#failArchive?.(cause);
+        throw this.#getArchiveError() ?? cause;
       }
 
       const metadataError = this.#getArchiveError();
       if (metadataError) {
         throw metadataError;
       }
-
-      stream.finalize();
 
       if (archivePipeline && !archivePipeline.closed && !archivePipeline.destroyed) {
         await new Promise<void>((resolve, reject) => {
@@ -409,12 +416,28 @@ class LocalFileDestinationProvider implements IDestinationProvider {
 
         data.stream.pipe(entry);
 
+        // A failed archive destroys the entry without an 'error' event, so 'close' must settle too.
+        // Only the first outcome counts.
+        let settled = false;
+        const settle = (error?: Error | null) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          callback(error);
+        };
+
         entry
           .on('finish', () => {
-            callback(null);
+            settle(null);
           })
           .on('error', (error) => {
-            callback(getArchiveError() ?? error);
+            settle(getArchiveError() ?? error);
+          })
+          .on('close', () => {
+            settle(
+              getArchiveError() ?? new Error(`Archive closed before ${entryPath} was written`)
+            );
           });
       },
     });

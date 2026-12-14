@@ -39,28 +39,49 @@ export const createTarEntryStream = (
         return;
       }
 
-      // tar-stream 2.2.0 does not call the callback when the pack is finalized or destroyed,
-      // and it throws instead of calling back when another entry is still open. Either one
-      // would leave this promise pending, and a destroy that waits for the flush would hang.
+      const closedError = () =>
+        getArchiveError?.() ?? new Error('Cannot write a tar entry after the archive has closed');
+
+      let settled = false;
+      const settle = (error?: Error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        archive.off('close', onArchiveClose);
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      };
+
+      // tar-stream 2.2.0 does not call the entry callback when the pack is destroyed. A destroy
+      // while this entry waits for drain would leave the promise pending, and the stage would hang.
+      const onArchiveClose = () => {
+        settle(closedError());
+      };
+      archive.on('close', onArchiveClose);
+
+      // tar-stream also does not call back when the pack is finalized, and it throws instead
+      // of calling back when another entry is still open.
       let entry: unknown;
       try {
         entry = archive.entry({ name, size }, content, (err) => {
           if (err) {
-            reject(getArchiveError?.() ?? err);
+            settle(getArchiveError?.() ?? err);
             return;
           }
 
-          resolve();
+          settle();
         });
       } catch (err) {
-        reject(getArchiveError?.() ?? (err instanceof Error ? err : new Error(String(err))));
+        settle(getArchiveError?.() ?? (err instanceof Error ? err : new Error(String(err))));
         return;
       }
 
       if (!entry) {
-        reject(
-          getArchiveError?.() ?? new Error('Cannot write a tar entry after the archive has closed')
-        );
+        settle(closedError());
       }
     });
   };
