@@ -172,7 +172,7 @@ describe('create-strapi-app example templates seed script', () => {
           expect(params, uid).not.toHaveProperty('status');
         }
 
-        // The Document Service drops `publishedAt` from `data`, so the seed must not rely on it
+        // The Document Service overrides `publishedAt` in `data`, so the seed must not rely on it
         expect(params.data, uid).not.toHaveProperty('publishedAt');
       }
     }

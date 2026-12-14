@@ -101,8 +101,8 @@ async function uploadFile(file, name) {
 async function createEntry({ model, entry }) {
   try {
     const uid = `api::${model}.${model}`;
-    // The Document Service ignores `publishedAt` in `data`: ask for the published
-    // version explicitly, or draft & publish entries are only created as drafts
+    // The Document Service overrides `publishedAt` in `data` and creates a draft by default:
+    // ask for the published version explicitly on draft & publish types
     const isDraftAndPublish = strapi.contentType(uid).options?.draftAndPublish === true;
 
     // Actually create the entry in Strapi
