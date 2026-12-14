@@ -30,6 +30,7 @@ const mockGetRequestContext = jest.fn(() => {
 });
 const mockFindOne = jest.fn();
 const mockStrapi = {
+  service: jest.fn(() => ({ findNames: jest.fn().mockResolvedValue({}) })),
   plugins: {
     'content-manager': {
       service: jest.fn(() => ({
@@ -105,6 +106,7 @@ const mockStrapi = {
 
     if (uid === 'some.component') {
       return {
+        modelType: 'component',
         attributes: {
           title: {
             type: 'string',
@@ -131,7 +133,7 @@ describe('history-version service', () => {
     jest.useRealTimers();
   });
 
-  it('creates a history version with the author', async () => {
+  it('creates a history version with its author, and still writes createdBy', async () => {
     jest.useFakeTimers().setSystemTime(fakeDate);
 
     const historyVersionData = {
@@ -149,19 +151,61 @@ describe('history-version service', () => {
         },
       },
       status: 'draft' as const,
+      source: 'admin-panel' as const,
+      author: { type: 'person' as const, model: 'admin::user', id: '1' },
     };
 
     await historyService.createVersion(historyVersionData);
+    const { author: _author, ...historyVersionColumns } = historyVersionData;
     expect(createMock).toHaveBeenCalledWith({
       data: {
-        ...historyVersionData,
+        ...historyVersionColumns,
+        authorType: 'person',
+        authorModel: 'admin::user',
+        authorId: '1',
         createdBy: userId,
         createdAt: fakeDate,
       },
     });
   });
 
-  it('creates a history version without any author', async () => {
+  it('creates a Content API history version with no createdBy and no author', async () => {
+    jest.useFakeTimers().setSystemTime(fakeDate);
+
+    const historyVersionData = {
+      contentType: 'api::article.article' as UID.ContentType,
+      data: {
+        documentId: '1234',
+        id: 1,
+        title: 'My article',
+      },
+      locale: 'en',
+      relatedDocumentId: 'randomid',
+      schema: {
+        title: {
+          type: 'string' as const,
+        },
+      },
+      status: 'draft' as const,
+      source: 'content-api' as const,
+      author: null,
+    };
+
+    await historyService.createVersion(historyVersionData);
+    const { author: _author, ...historyVersionColumns } = historyVersionData;
+    expect(createMock).toHaveBeenCalledWith({
+      data: {
+        ...historyVersionColumns,
+        authorType: null,
+        authorModel: null,
+        authorId: null,
+        createdBy: null,
+        createdAt: fakeDate,
+      },
+    });
+  });
+
+  it('creates a history version without createdBy outside a request', async () => {
     jest.useFakeTimers().setSystemTime(fakeDate);
 
     const historyVersionData = {
@@ -179,14 +223,20 @@ describe('history-version service', () => {
         },
       },
       status: null,
+      source: 'admin-panel' as const,
+      author: { type: 'person' as const, model: 'admin::user', id: '1' },
     };
 
     mockGetRequestContext.mockReturnValueOnce(null as any);
 
     await historyService.createVersion(historyVersionData);
+    const { author: _author, ...historyVersionColumns } = historyVersionData;
     expect(createMock).toHaveBeenCalledWith({
       data: {
-        ...historyVersionData,
+        ...historyVersionColumns,
+        authorType: 'person',
+        authorModel: 'admin::user',
+        authorId: '1',
         createdBy: undefined,
         createdAt: fakeDate,
       },
@@ -237,6 +287,76 @@ describe('history-version service', () => {
     } as any);
 
     expect(results.map((result) => result.id)).toEqual([2]);
+  });
+
+  it('removes the component ids but keeps the document id when finding versions', async () => {
+    findPageMock.mockResolvedValueOnce({
+      results: [{ id: 1 }],
+      pagination: { page: 1, pageSize: 20, pageCount: 1, total: 1 },
+    });
+    findManyMock.mockResolvedValueOnce([
+      {
+        id: 1,
+        schema: {},
+        locale: null,
+        data: {
+          id: 10,
+          documentId: 'randomid',
+          title: 'My article',
+          component: { id: 20, title: 'My component' },
+        },
+      },
+    ]);
+
+    const { results } = await historyService.findVersionsPage({
+      query: {
+        contentType: 'api::article.article' as UID.ContentType,
+        documentId: 'randomid',
+      },
+      state: { userAbility: {} },
+    } as any);
+
+    expect(results[0].data).toEqual({
+      id: 10,
+      documentId: 'randomid',
+      title: 'My article',
+      component: { title: 'My component' },
+    });
+  });
+
+  it('removes the component ids before restoring a version', async () => {
+    const attributes = mockStrapi.getModel('api::article.article')!.attributes;
+    versionFindOneMock.mockResolvedValueOnce({
+      id: 1,
+      contentType: 'api::article.article',
+      relatedDocumentId: 'randomid',
+      locale: null,
+      createdAt: new Date('2026-09-10T14:02:11.000Z'),
+      schema: attributes,
+      data: {
+        id: 10,
+        documentId: 'randomid',
+        title: 'My article',
+        relation: null,
+        media: null,
+        component: { id: 20, title: 'My component', relation: null, medias: null },
+      },
+    });
+    documentUpdateMock.mockResolvedValueOnce({ documentId: 'randomid' });
+
+    await historyService.restoreVersion(1);
+
+    expect(documentUpdateMock).toHaveBeenCalledWith({
+      documentId: 'randomid',
+      locale: null,
+      data: {
+        documentId: 'randomid',
+        title: 'My article',
+        relation: null,
+        media: null,
+        component: { title: 'My component', relation: null, medias: null },
+      },
+    });
   });
 
   describe('restoreVersion', () => {

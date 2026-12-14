@@ -6,6 +6,7 @@ import {
   useForm,
   useNotification,
   useFocusInputField,
+  useQueryParams,
   useRBAC,
   useIsDesktop,
 } from '@strapi/admin/strapi-admin';
@@ -53,6 +54,7 @@ import {
   useLazySearchRelationsQuery,
   RelationResult,
 } from '../../../../../services/relations';
+import { buildValidParams } from '../../../../../utils/api';
 import { type MainField } from '../../../../../utils/attributes';
 import { setIn } from '../../../../../utils/objects';
 import { getRelationLabel } from '../../../../../utils/relations';
@@ -244,7 +246,14 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
      */
     const hasBeenNearViewport = useHasBeenNearViewport(fieldRef);
 
-    const { data, isLoading, isFetching, isError, refetch } = useGetRelationsQuery(
+    const shouldLoadSavedRelations = Boolean(id) && isRelatedToCurrentDocument;
+    const {
+      data: loadedData,
+      isLoading,
+      isFetching,
+      isError,
+      refetch,
+    } = useGetRelationsQuery(
       {
         model,
         targetField,
@@ -258,15 +267,21 @@ const RelationsField = React.forwardRef<HTMLDivElement, RelationsFieldProps>(
       },
       {
         refetchOnMountOrArgChange: true,
-        skip: !id || !isRelatedToCurrentDocument || !hasBeenNearViewport,
+        skip: !shouldLoadSavedRelations || !hasBeenNearViewport,
       }
     );
+
+    /**
+     * A skipped query keeps returning the data of the last query that ran. When a saved component
+     * is replaced in place by one without an id (e.g. a copy of another component), that data is
+     * the relations of the replaced component: nothing is loaded for a component without an id.
+     */
+    const data = shouldLoadSavedRelations ? loadedData : undefined;
 
     /**
      * Choosing a new entry for a single relation replaces the saved one, which `handleConnect`
      * can only disconnect once it is loaded. Until then, the combobox stays disabled.
      */
-    const shouldLoadSavedRelations = Boolean(id) && isRelatedToCurrentDocument;
     const isWaitingForSavedRelation =
       ONE_WAY_RELATIONS.has(props.attribute.relation) && shouldLoadSavedRelations && !data;
 
@@ -1366,6 +1381,7 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
 
   const safeDocumentId = documentId ?? apiData?.documentId;
   const relationLocale = locale ?? apiData?.locale;
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const documentMeta = React.useMemo(
     () =>
       ({
@@ -1373,10 +1389,12 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
         model: targetModel,
         collectionType: getCollectionType(href)!,
         params: {
+          // The plugin params of the page follow the related document, as in its full page URL
+          ...buildValidParams({ plugins: query.plugins }),
           locale: relationLocale ?? documentParams?.locale ?? null,
         },
       }) as DocumentMeta,
-    [safeDocumentId, href, relationLocale, documentParams, targetModel]
+    [safeDocumentId, href, relationLocale, documentParams, targetModel, query.plugins]
   );
 
   return (

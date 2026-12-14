@@ -8,25 +8,41 @@ import type {
   CreateHistoryVersion,
   HistoryVersionDataResponse,
 } from '../../../../shared/contracts/history-versions';
-import { createServiceUtils } from './utils';
+import { createServiceUtils, toAuthor, toAuthorColumns } from './utils';
+import { getVersionOrigin, type StoredVersionOrigin } from './legacy-versions';
 import { getService as getContentManagerService } from '../../utils';
 import { AUDITED_EVENTS, type HistoryRestoreEvent } from '../../audit-logs';
 
 // Needed because the query engine doesn't return any types yet
-type HistoryVersionQueryResult = Omit<HistoryVersionDataResponse, 'locale'> &
-  Pick<CreateHistoryVersion, 'locale'>;
+type HistoryVersionQueryResult = Omit<
+  HistoryVersionDataResponse,
+  'locale' | 'author' | 'source' | 'createdBy'
+> &
+  Pick<CreateHistoryVersion, 'locale'> &
+  StoredVersionOrigin;
 
 const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
   const query = strapi.db.query(HISTORY_VERSION_UID);
   const serviceUtils = createServiceUtils({ strapi });
 
+  const getCreatedBy = (source: CreateHistoryVersion['source']) => {
+    switch (source) {
+      case 'admin-panel':
+      case 'admin-api':
+        return strapi.requestContext.get()?.state?.user.id;
+      default:
+        return null;
+    }
+  };
+
   return {
-    async createVersion(historyVersionData: HistoryVersions.CreateHistoryVersion) {
+    async createVersion({ author, ...historyVersionData }: HistoryVersions.CreateHistoryVersion) {
       await query.create({
         data: {
           ...historyVersionData,
+          ...toAuthorColumns(author),
           createdAt: new Date(),
-          createdBy: strapi.requestContext.get()?.state?.user.id,
+          createdBy: getCreatedBy(historyVersionData.source),
         },
       });
     },
@@ -70,22 +86,25 @@ const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
           })
         : [];
       const versionsById = new Map(versions.map((version) => [version.id, version]));
-      const results = ids.map((id) => versionsById.get(id)).filter(Boolean);
+      const results = ids
+        .map((id) => versionsById.get(id))
+        .filter(Boolean) as HistoryVersionQueryResult[];
 
       const populateEntry = async (entry: HistoryVersionQueryResult) => {
         return traverseEntity(
           async (options, utils) => {
+            if (options.key === 'id' && options.schema.modelType === 'component') {
+              // Ids on components throw an error when restoring
+              utils.remove('id');
+              return;
+            }
+
             if (!options.attribute) return;
             if (!options.value) return;
 
             const currentValue: any[] = Array.isArray(options.value)
               ? options.value
               : [options.value];
-
-            if (options.attribute.type === 'component') {
-              // Ids on components throw an error when restoring
-              utils.remove('id');
-            }
 
             if (
               options.attribute.type === 'relation' &&
@@ -158,10 +177,17 @@ const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
         );
       };
 
+      const origins = results.map(getVersionOrigin);
+      const authorNameDictionary = await serviceUtils.getAuthorNameDictionary(
+        origins.map(({ author }) => author)
+      );
+
       const formattedResults: any[] = await Promise.all(
-        (results as HistoryVersionQueryResult[]).map(async (result) => {
+        results.map(async (result, index) => {
           return {
-            ...result,
+            ...omit(result, ['authorType', 'authorModel', 'authorId']),
+            source: origins[index].source,
+            author: toAuthor(origins[index].author, authorNameDictionary),
             data: await populateEntry(result),
             meta: {
               unknownAttributes: serviceUtils.getSchemaAttributesDiff(
@@ -209,12 +235,15 @@ const createHistoryService = ({ strapi }: { strapi: Core.Strapi }) => {
 
       const dataWithoutMissingRelations = await traverseEntity(
         async (options, utils) => {
+          if (options.key === 'id' && options.schema.modelType === 'component') {
+            // Ids on components throw an error when restoring
+            utils.remove('id');
+            return;
+          }
+
           if (!options.attribute) return;
 
           if (options.attribute.type === 'component') {
-            // Ids on components throw an error when restoring
-            utils.remove('id');
-
             if (options.attribute.repeatable && options.value === null) {
               // Repeatable Components should always be an array
               utils.set(options.key, [] as any);

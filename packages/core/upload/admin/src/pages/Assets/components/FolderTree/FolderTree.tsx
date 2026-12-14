@@ -14,6 +14,7 @@ import { getTranslationKey } from '../../../../utils/translations';
 import { useAssetsDndOptional } from '../Dnd/AssetsDndProvider';
 import { toFolderTreeSummaryId } from '../Dnd/dndIds';
 import { useFolderTreeDroppable } from '../Dnd/useFolderTreeDroppable';
+import { ReadOnlyIndicator } from '../ReadOnlyIndicator';
 
 import { getCollapsedBranch, type CollapsedBranch } from './collapsedBranch';
 import { FolderTreeRowMenu } from './FolderTreeRowMenu';
@@ -334,12 +335,16 @@ interface FolderTreeItemProps {
 interface FolderTreeItemInnerProps extends Omit<FolderTreeItemProps, 'node'> {
   id: number;
   name: string;
+  readOnly?: boolean;
+  readOnlyReason?: string;
   folderChildren: FolderNode[];
 }
 
 const FolderTreeItemInner = ({
   id,
   name,
+  readOnly,
+  readOnlyReason,
   parentId,
   folderChildren,
   level,
@@ -474,8 +479,12 @@ const FolderTreeItemInner = ({
           </Tooltip>
         </Box>
 
+        {/* Outside the row button and its path tooltip: the button's name stays
+            the folder's, and hovering the lock opens only the reason. */}
+        <ReadOnlyIndicator readOnly={readOnly} reason={readOnlyReason} />
+
         <FolderTreeRowMenu
-          folder={{ id, name }}
+          folder={{ id, name, readOnly }}
           parentId={parentId}
           menuPosition={menuPosition}
           returnFocusTo={rowButtonRef.current}
@@ -520,6 +529,8 @@ const FolderTreeItem = ({ node, ...props }: FolderTreeItemProps) => {
       {...props}
       id={node.id}
       name={node.name ?? ''}
+      readOnly={node.readOnly}
+      readOnlyReason={node.readOnlyReason}
       folderChildren={node.children ?? []}
     />
   );
@@ -720,13 +731,9 @@ export const FOLDER_TREE_ROOT_SELECTOR = '[data-folder-tree-root]';
  * and renders:
  *
  * 1. A "Media library" title
- * 2. A filter input that prunes the tree to matching destinations
- * 3. A "Home" entry that clears the folder query param
- * 4. A "FOLDERS" section header
- * 5. The folder tree itself
- *
- * The filter is purely local: it never touches the URL and never affects the
- * asset list, which has its own independent search in the content toolbar.
+ * 2. A "Home" entry that clears the folder query param
+ * 3. A "FOLDERS" section header
+ * 4. The folder tree itself
  *
  * Presentational with respect to routing — navigation is delegated to the parent
  * via `onSelectFolder` so the URL stays the single source of truth (see

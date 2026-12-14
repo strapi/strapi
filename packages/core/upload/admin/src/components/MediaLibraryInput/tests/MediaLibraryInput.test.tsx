@@ -2,7 +2,8 @@ import { useState } from 'react';
 
 import { adminApi, Form } from '@strapi/admin/strapi-admin';
 import { within } from '@testing-library/react';
-import { render, screen, waitFor, fireEvent, act } from '@tests/utils';
+import { render, screen, server, waitFor, fireEvent, act } from '@tests/utils';
+import { http, HttpResponse } from 'msw';
 
 import {
   uploadFileViaXHR,
@@ -45,11 +46,26 @@ jest.mock('../../../hooks/useMediaLibraryPermissions', () => ({
   useMediaLibraryPermissions: () => mockPermissions,
 }));
 
-/**
- * Editing an asset still opens the legacy details dialog, which pulls in
- * cropperjs, and jsdom cannot parse its stylesheet.
- */
-jest.mock('cropperjs/dist/cropper.css?raw', () => '', { virtual: true });
+const mockTrackUsage = jest.fn();
+
+jest.mock('../../../hooks/useTracking', () => ({
+  ...jest.requireActual('../../../hooks/useTracking'),
+  useTracking: () => ({ trackUsage: mockTrackUsage }),
+}));
+
+// The real crop editor produces the cropped file through a canvas, which jsdom lacks.
+jest.mock('../../../pages/Assets/components/AssetDetails/AssetCropEditor', () => ({
+  AssetCropEditor: ({ onApply }: { onApply: (file: File, focalPoint: object) => void }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onApply(new File(['cropped'], 'cropped.png', { type: 'image/png' }), { x: 50, y: 50 })
+      }
+    >
+      Apply
+    </button>
+  ),
+}));
 
 jest.mock('../../../pages/Assets/hooks/useInfiniteScrollSentinel', () => {
   const { useRef } = jest.requireActual('react');
@@ -72,6 +88,14 @@ const asset = (id: number, name: string): AssetFile =>
   }) as AssetFile;
 
 const image = (name: string) => new File(['x'], name, { type: 'image/png' });
+
+/**
+ * Finds the element whose whole text is `text`, for text split across child
+ * elements (such as the parts of an asset's subtitle). Its ancestors also hold
+ * the asset's name, so only the line itself matches.
+ */
+const getByTextContent = (text: string) =>
+  screen.getByText((_, element) => element?.textContent === text);
 
 interface PendingRequest {
   name: string;
@@ -148,6 +172,15 @@ const dropFiles = (files: globalThis.File[]) => {
   });
 };
 
+const submitUrls = async (user: ReturnType<typeof render>['user'], urls: string) => {
+  await user.click(screen.getByRole('button', { name: 'Add asset' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Upload from URL' }));
+  fireEvent.change(await screen.findByRole('textbox'), { target: { value: urls } });
+  // Not `user.click`: user-event submits through `form.requestSubmit(submitter)`,
+  // which jsdom does not implement, so the form would never submit.
+  fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+};
+
 describe('<MediaLibraryInput /> (Content Manager)', () => {
   // jsdom has no object URLs; uploads preview the picked file through them.
   const { createObjectURL, revokeObjectURL } = URL;
@@ -215,6 +248,19 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.getByRole('button', { name: 'Copy link to one.png' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Remove one.png' })).toBeInTheDocument();
       expect(screen.queryByText('Drag & drop an asset here')).not.toBeInTheDocument();
+    });
+
+    it('shows the type, dimensions and size of the asset under its name', () => {
+      renderInput({}, { cover: { ...asset(1, 'one.png'), width: 800, height: 600 } });
+
+      expect(getByTextContent('PNG - 800×600 - 10.0KB')).toBeInTheDocument();
+    });
+
+    it('shows no line under the name when nothing is known about the file', () => {
+      renderInput({}, { cover: { ...asset(1, 'file'), ext: undefined, size: 0 } });
+
+      expect(screen.getByText('file')).toBeInTheDocument();
+      expect(screen.queryByText(/KB|×| -/)).not.toBeInTheDocument();
     });
 
     it('shows the upload in progress, then the uploaded asset', async () => {
@@ -332,11 +378,13 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
     });
 
     it('opens the asset details when editing the asset', async () => {
+      server.use(http.get('/upload/files/:id', () => HttpResponse.json(asset(1, 'one.png'))));
       const { user } = renderInput({}, { cover: asset(1, 'one.png') });
 
       await user.click(screen.getByRole('button', { name: 'Edit one.png' }));
 
-      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+      const drawer = await screen.findByRole('dialog', { name: 'File details' });
+      expect(await within(drawer).findByRole('heading', { name: 'one.png' })).toBeInTheDocument();
     });
 
     it('does not allow editing or removing the asset when the field is disabled', () => {
@@ -411,6 +459,32 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
   describe('multiple field', () => {
     const multiple = { attribute: { multiple: true } };
 
+    // A repeatable component collapsed mid-upload unmounts its fields.
+    const CollapsibleInput = () => {
+      const [isOpen, setIsOpen] = useState(true);
+
+      return (
+        <>
+          <button type="button" onClick={() => setIsOpen((open) => !open)}>
+            Toggle
+          </button>
+          {isOpen && <MediaLibraryInput name="cover" label="Cover" {...multiple} />}
+        </>
+      );
+    };
+
+    const renderCollapsibleInput = () =>
+      render(<CollapsibleInput />, {
+        providerOptions: { storeConfig },
+        renderOptions: {
+          wrapper: ({ children }) => (
+            <Form onSubmit={jest.fn()} method="POST" initialValues={{}}>
+              {children}
+            </Form>
+          ),
+        },
+      });
+
     it('shows only the drop zone while empty', () => {
       renderInput(multiple);
 
@@ -423,6 +497,25 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.getByText('one.png')).toBeInTheDocument();
       expect(screen.getByText('two.png')).toBeInTheDocument();
       expect(getDropZone()).toBeInTheDocument();
+    });
+
+    it('shows the type, dimensions and size of each asset under its name', () => {
+      renderInput(multiple, {
+        cover: [{ ...asset(1, 'one.png'), width: 800, height: 600 }, asset(2, 'two.png')],
+      });
+
+      expect(getByTextContent('PNG - 800×600 - 10.0KB')).toBeInTheDocument();
+      expect(getByTextContent('PNG - 10.0KB')).toBeInTheDocument();
+    });
+
+    it('keeps each part of the line whole, so a narrow card wraps it instead of cutting the size', () => {
+      renderInput(multiple, {
+        cover: [{ ...asset(1, 'one.png'), width: 800, height: 600, size: 2300 }],
+      });
+
+      expect(screen.getByText('PNG -')).toBeInTheDocument();
+      expect(screen.getByText('800×600 -')).toBeInTheDocument();
+      expect(screen.getByText('2.3MB')).toBeInTheDocument();
     });
 
     it('adds each file as it lands, keeping the assets already there', async () => {
@@ -451,6 +544,39 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(screen.getByRole('button', { name: 'More actions for one.png' })).toBeInTheDocument();
     });
 
+    it('shows the newest card after a drop on an empty field, even when every upload lands at once', async () => {
+      let settingsServed = false;
+      server.use(
+        http.get('/upload/settings', () => {
+          settingsServed = true;
+          return HttpResponse.json({ data: { concurrentUploadRequests: 3 } });
+        })
+      );
+      const { user } = renderInput(multiple);
+      await waitFor(() => expect(settingsServed).toBe(true));
+
+      dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+      await waitFor(() => expect(requests).toHaveLength(3));
+      // All at once: the field goes from its upload cards to its assets in one render.
+      await act(async () => {
+        ['first.png', 'second.png', 'third.png'].forEach((name) =>
+          request(name).resolve(asset(nextId(), name))
+        );
+      });
+
+      // The row ends on the last file of the drop; the first one is a page back.
+      expect(
+        screen.getByRole('button', { name: 'More actions for third.png' })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'More actions for first.png' })
+      ).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Previous slide' }));
+      expect(
+        screen.getByRole('button', { name: 'More actions for first.png' })
+      ).toBeInTheDocument();
+    });
+
     it('keeps both batches when a second drop lands while the first is still uploading', async () => {
       renderInput(multiple);
 
@@ -471,30 +597,7 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
     });
 
     it('attaches an upload that completes after the input remounts', async () => {
-      // A repeatable component collapsed mid-upload unmounts its fields.
-      const CollapsibleInput = () => {
-        const [isOpen, setIsOpen] = useState(true);
-
-        return (
-          <>
-            <button type="button" onClick={() => setIsOpen((open) => !open)}>
-              Toggle
-            </button>
-            {isOpen && <MediaLibraryInput name="cover" label="Cover" {...multiple} />}
-          </>
-        );
-      };
-
-      const { user } = render(<CollapsibleInput />, {
-        providerOptions: { storeConfig },
-        renderOptions: {
-          wrapper: ({ children }) => (
-            <Form onSubmit={jest.fn()} method="POST" initialValues={{}}>
-              {children}
-            </Form>
-          ),
-        },
-      });
+      const { user } = renderCollapsibleInput();
 
       dropFiles([image('first.png'), image('second.png')]);
       await waitFor(() => expect(requests).toHaveLength(1));
@@ -517,6 +620,61 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
         screen.getByRole('button', { name: 'More actions for second.png' })
       ).toBeInTheDocument();
       expect(screen.getAllByRole('button', { name: /^More actions for/ })).toHaveLength(2);
+    });
+
+    it('adds every file of a URL upload to the assets already there', async () => {
+      mockUploadFromUrls.mockReturnValue({
+        unwrap: () =>
+          Promise.resolve({
+            data: [asset(9, 'one.png'), asset(10, 'two.png')],
+            errors: [],
+          }),
+      });
+
+      const { user } = renderInput(multiple, { cover: [asset(1, 'held.png')] });
+
+      await submitUrls(user, 'https://example.com/one.png\nhttps://example.com/two.png');
+
+      expect(
+        await screen.findByRole('button', { name: 'More actions for two.png' })
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'More actions for one.png' })).toBeInTheDocument();
+
+      // The row scrolls to the newest card; the asset already there is one page back.
+      await user.click(screen.getByRole('button', { name: 'Previous slide' }));
+      expect(screen.getByRole('button', { name: 'More actions for held.png' })).toBeInTheDocument();
+    });
+
+    it('keeps a device upload that lands while a URL upload is in flight on a collapsed input', async () => {
+      let resolveUrlUpload: (result: { data: AssetFile[]; errors: never[] }) => void = () => {};
+      mockUploadFromUrls.mockReturnValue({
+        unwrap: () =>
+          new Promise((resolve) => {
+            resolveUrlUpload = resolve;
+          }),
+      });
+
+      const { user } = renderCollapsibleInput();
+
+      await submitUrls(user, 'https://example.com/from-url.png');
+      await waitFor(() => expect(mockUploadFromUrls).toHaveBeenCalledTimes(1));
+
+      dropFiles([image('first.png')]);
+      await waitFor(() => expect(requests).toHaveLength(1));
+
+      await user.click(screen.getByRole('button', { name: 'Toggle' }));
+      await settle('first.png');
+      await act(async () => {
+        resolveUrlUpload({ data: [asset(9, 'from-url.png')], errors: [] });
+      });
+      await user.click(screen.getByRole('button', { name: 'Toggle' }));
+
+      expect(
+        screen.getByRole('button', { name: 'More actions for first.png' })
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'More actions for from-url.png' })
+      ).toBeInTheDocument();
     });
 
     it('cancels one upload without stopping the others', async () => {
@@ -676,6 +834,73 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       });
     });
 
+    describe('on a full-width field narrower than two cards, measured after the first render', () => {
+      const { ResizeObserver: OriginalResizeObserver } = window;
+
+      beforeAll(() => {
+        // A full-width field inside a component: the layout allows two cards, the
+        // measured row only one. The browser reports the size after the commit.
+        window.ResizeObserver = class {
+          callback: ResizeObserverCallback;
+
+          constructor(callback: ResizeObserverCallback) {
+            this.callback = callback;
+          }
+
+          observe() {
+            setTimeout(() =>
+              this.callback(
+                [{ contentRect: { width: 400 } } as ResizeObserverEntry],
+                this as unknown as ResizeObserver
+              )
+            );
+          }
+
+          unobserve() {}
+
+          disconnect() {}
+        };
+      });
+
+      afterAll(() => {
+        window.ResizeObserver = OriginalResizeObserver;
+      });
+
+      it('shows the newest file of a drop on an empty field while it uploads', async () => {
+        renderInput({ ...multiple, layoutSize: 12 });
+
+        dropFiles([image('first.png'), image('second.png'), image('third.png')]);
+        await waitFor(() => expect(requests).toHaveLength(1));
+
+        // Once measured, the row holds one card: the newest.
+        await waitFor(() =>
+          expect(
+            screen.queryByRole('button', { name: 'Cancel upload of second.png' })
+          ).not.toBeInTheDocument()
+        );
+        expect(
+          screen.getByRole('button', { name: 'Cancel upload of third.png' })
+        ).toBeInTheDocument();
+        expect(requests).toHaveLength(1);
+      });
+
+      it('opens an entry on its first asset', async () => {
+        renderInput(
+          { ...multiple, layoutSize: 12 },
+          { cover: [asset(1, 'one.png'), asset(2, 'two.png')] }
+        );
+
+        // Measured: one card per row, so the second asset is a page away.
+        expect(await screen.findByRole('button', { name: 'Next slide' })).toBeInTheDocument();
+        expect(
+          screen.getByRole('button', { name: 'More actions for one.png' })
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByRole('button', { name: 'More actions for two.png' })
+        ).not.toBeInTheDocument();
+      });
+    });
+
     it('uploads the files chosen from the hidden picker', async () => {
       renderInput(multiple);
 
@@ -775,7 +1000,6 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       await openMenu(user);
 
       for (const name of ['Browse library', 'Upload from device', 'Upload from URL']) {
-        // eslint-disable-next-line no-await-in-loop
         const item = await screen.findByRole('menuitem', { name });
         expect(item).toHaveAttribute('aria-disabled', 'true');
         // neutral500: the label greys out along with its icon.
@@ -853,6 +1077,37 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
       expect(style.borderColor).toBe('transparent');
     });
 
+    it('does not upload from a URL once the user can no longer upload', async () => {
+      const { user, rerender } = renderInput({ attribute: { multiple: true } });
+
+      await openMenu(user);
+      await user.click(await screen.findByRole('menuitem', { name: 'Upload from URL' }));
+      fireEvent.change(await screen.findByRole('textbox'), {
+        target: { value: 'https://example.com/from-url.png' },
+      });
+
+      Object.assign(mockPermissions, { canCreate: false });
+      rerender(<MediaLibraryInput name="cover" label="Cover" attribute={{ multiple: true }} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Upload' }));
+
+      await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument());
+      expect(mockUploadFromUrls).not.toHaveBeenCalled();
+    });
+
+    it('replaces the asset of a single field with the file of its URL', async () => {
+      mockUploadFromUrls.mockReturnValue({
+        unwrap: () => Promise.resolve({ data: [asset(9, 'from-url.png')], errors: [] }),
+      });
+
+      const { user } = renderInput({}, { cover: asset(1, 'held.png') });
+
+      await submitUrls(user, 'https://example.com/from-url.png');
+
+      expect(await screen.findByText('from-url.png')).toBeInTheDocument();
+      expect(screen.queryByText('held.png')).not.toBeInTheDocument();
+    });
+
     it('says a URL file the field does not accept was added to the library', async () => {
       mockUploadFromUrls.mockReturnValue({
         unwrap: () =>
@@ -917,5 +1172,392 @@ describe('<MediaLibraryInput /> (Content Manager)', () => {
     fireEvent.dragOver(getDropZone(), { dataTransfer });
 
     expect(dataTransfer.dropEffect).toBe('copy');
+  });
+  describe('asset details drawer', () => {
+    const REPLACED_AT = '2026-02-02T00:00:00.000Z';
+    const version = (updatedAt: string) => `v=${new Date(updatedAt).getTime()}`;
+
+    /**
+     * A small in-memory library, so what the drawer writes is what the field,
+     * the drawer and the picker read back.
+     */
+    const serveLibrary = (initial: AssetFile[]) => {
+      const library = new Map(initial.map((file) => [file.id, file]));
+      const replace = (id: number) => {
+        const replaced = { ...library.get(id)!, updatedAt: REPLACED_AT };
+        library.set(id, replaced);
+        return HttpResponse.json(replaced);
+      };
+
+      server.use(
+        http.get('*/upload/files', () =>
+          HttpResponse.json({
+            results: [...library.values()],
+            pagination: { page: 1, pageSize: 20, pageCount: 1, total: library.size },
+          })
+        ),
+        http.get('*/upload/files/:id', ({ params }) =>
+          HttpResponse.json(library.get(Number(params.id)))
+        ),
+        http.post('*/upload/files/:id/replace', ({ params }) => replace(Number(params.id))),
+        http.delete('*/upload/files/:id', ({ params }) => {
+          library.delete(Number(params.id));
+          return HttpResponse.json({ id: Number(params.id) });
+        }),
+        http.get('*/upload/folders', () => HttpResponse.json({ data: [] })),
+        http.get('*/upload/folder-structure', () => HttpResponse.json({ data: [] }))
+      );
+    };
+
+    const withAlt = (file: AssetFile) => ({ ...file, alternativeText: `${file.name} alt` });
+
+    type User = ReturnType<typeof renderInput>['user'];
+
+    const cardMenu = (name: string) =>
+      screen.getByRole('button', { name: `More actions for ${name}` });
+
+    /** A single field's row has an edit button; a multiple field's card has it in its menu. */
+    const openDrawer = async (user: User, name: string) => {
+      const editButton = screen.queryByRole('button', { name: `Edit ${name}` });
+      if (editButton) {
+        await user.click(editButton);
+      } else {
+        await user.click(cardMenu(name));
+        await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+      }
+      const drawer = await screen.findByRole('dialog', { name: 'File details' });
+      await within(drawer).findByRole('heading', { name });
+      return drawer;
+    };
+
+    const replaceInDrawer = async (user: User) => {
+      await user.click(await screen.findByRole('button', { name: 'Replace this file' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+      const drawer = screen.getByRole('dialog', { name: 'File details' });
+      // The native file picker can't be driven from jsdom: pick on the hidden input.
+      // eslint-disable-next-line testing-library/no-node-access
+      const fileInput = drawer.querySelector('input[type="file"]') as HTMLInputElement;
+      fireEvent.change(fileInput, {
+        target: { files: [new File(['new'], 'one.png', { type: 'image/png' })] },
+      });
+      await screen.findByText('File replaced.');
+    };
+
+    // jsdom runs no slide-out, so the closed drawer leaves the DOM at once.
+    const closeDrawer = async (user: User) => {
+      await user.keyboard('{Escape}');
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'File details' })).not.toBeInTheDocument()
+      );
+    };
+
+    const rowThumbnail = (name: string) => screen.getAllByAltText(`${name} alt`)[0];
+
+    // The picker showed the pre-replace asset because the replace went through
+    // a cache the picker does not read (PR #28091 review).
+    it('shows a replaced asset on the field and in the picker', async () => {
+      const one = withAlt(asset(1, 'one.png'));
+      serveLibrary([one]);
+      const { user } = renderInput({ attribute: { multiple: true } }, { cover: [one] });
+
+      // Seed the picker's list cache with the pre-replace asset, as browsing would.
+      await user.click(screen.getByRole('button', { name: 'Add asset' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Browse library' }));
+      let picker = await screen.findByRole('dialog', { name: 'Add asset for Cover' });
+      await within(picker).findAllByAltText('one.png alt');
+      await user.click(within(picker).getByRole('button', { name: 'Cancel' }));
+
+      await openDrawer(user, 'one.png');
+      await replaceInDrawer(user);
+      await closeDrawer(user);
+
+      expect(rowThumbnail('one.png')).toHaveAttribute(
+        'src',
+        expect.stringContaining(version(REPLACED_AT))
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Add asset' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Browse library' }));
+      picker = await screen.findByRole('dialog', { name: 'Add asset for Cover' });
+
+      await waitFor(() =>
+        expect(within(picker).getAllByAltText('one.png alt')[0]).toHaveAttribute(
+          'src',
+          expect.stringContaining(version(REPLACED_AT))
+        )
+      );
+      fireEvent.mouseDown(within(picker).getByRole('tab', { name: /Selected assets/ }));
+      await waitFor(() =>
+        within(picker)
+          .getAllByAltText('one.png alt')
+          .forEach((thumbnail) =>
+            expect(thumbnail).toHaveAttribute('src', expect.stringContaining(version(REPLACED_AT)))
+          )
+      );
+    });
+
+    // #26836: the crop reached the server, but the field only took it on
+    // "Finish", so closing any other way — here Escape — left the pre-crop asset
+    // on the entry.
+    it('keeps a crop on a single-value field after the drawer closes', async () => {
+      const one = withAlt(asset(1, 'one.png'));
+      serveLibrary([one]);
+      const { user } = renderInput({}, { cover: one });
+
+      await openDrawer(user, 'one.png');
+      await user.click(await screen.findByRole('button', { name: 'Crop' }));
+      await user.click(await screen.findByRole('button', { name: 'Apply' }));
+      await screen.findByText('File updated');
+      await closeDrawer(user);
+
+      expect(rowThumbnail('one.png')).toHaveAttribute(
+        'src',
+        expect.stringContaining(version(REPLACED_AT))
+      );
+    });
+
+    it('takes an asset deleted from the library off the field', async () => {
+      const one = asset(1, 'one.png');
+      serveLibrary([one, asset(2, 'two.png')]);
+      const { user } = renderInput(
+        { attribute: { multiple: true } },
+        { cover: [one, asset(2, 'two.png')] }
+      );
+
+      await openDrawer(user, 'one.png');
+      await user.click(await screen.findByRole('button', { name: 'Delete this file' }));
+      await screen.findByText(/This file cannot be recovered/i);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      // Poll with a text query: `waitFor` reruns its callback on every DOM change
+      // the delete makes, and a role query there is slow enough in jsdom to
+      // starve the delete itself past the timeout on a loaded CI runner.
+      await waitFor(() => expect(screen.queryByText('one.png')).not.toBeInTheDocument());
+      expect(
+        screen.queryByRole('button', { name: 'More actions for one.png' })
+      ).not.toBeInTheDocument();
+      expect(cardMenu('two.png')).toBeInTheDocument();
+    });
+
+    it('empties a single-value field when its asset is deleted from the library', async () => {
+      serveLibrary([asset(1, 'one.png')]);
+      const { user } = renderInput({}, { cover: asset(1, 'one.png') });
+
+      await openDrawer(user, 'one.png');
+      await user.click(await screen.findByRole('button', { name: 'Delete this file' }));
+      await screen.findByText(/This file cannot be recovered/i);
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+      // A text query to poll, as in the multiple-field case above.
+      await waitFor(() => expect(screen.queryByText('one.png')).not.toBeInTheDocument());
+      expect(screen.queryByRole('button', { name: 'Edit one.png' })).not.toBeInTheDocument();
+    });
+
+    // Analytics split Media Library and Content Manager usage on `location`.
+    it("tags the drawer's events with the Content Manager location", async () => {
+      serveLibrary([asset(1, 'one.png')]);
+      mockTrackUsage.mockClear();
+      const { user } = renderInput({}, { cover: asset(1, 'one.png') });
+
+      await openDrawer(user, 'one.png');
+      await replaceInDrawer(user);
+
+      expect(mockTrackUsage).toHaveBeenCalledWith('didReplaceMedia', {
+        location: 'content-manager',
+      });
+    });
+
+    // The card's menu is not modal: it opens on the same press that closes the
+    // drawer without edits.
+    it("switches to another asset from that asset's card", async () => {
+      serveLibrary([asset(1, 'one.png'), asset(2, 'two.png')]);
+      const { user } = renderInput(
+        { attribute: { multiple: true } },
+        { cover: [asset(1, 'one.png'), asset(2, 'two.png')] }
+      );
+
+      await openDrawer(user, 'one.png');
+      await user.click(cardMenu('two.png'));
+      await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+
+      const drawer = await screen.findByRole('dialog', { name: 'File details' });
+      expect(await within(drawer).findByRole('heading', { name: 'two.png' })).toBeInTheDocument();
+    });
+
+    // The menu press is a press outside the drawer, which asks first; nothing is
+    // left open behind that question.
+    it("keeps unsaved edits when another card's menu is pressed", async () => {
+      serveLibrary([asset(1, 'one.png'), asset(2, 'two.png')]);
+      const { user } = renderInput(
+        { attribute: { multiple: true } },
+        { cover: [asset(1, 'one.png'), asset(2, 'two.png')] }
+      );
+
+      const drawer = await openDrawer(user, 'one.png');
+      const caption = within(drawer).getByRole('textbox', { name: 'Caption' });
+      await waitFor(() => expect(caption).toBeEnabled());
+      await user.type(caption, 'Edited caption');
+
+      await user.click(cardMenu('two.png'));
+
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent(/unsaved changes/i);
+      expect(screen.queryByRole('menu', { hidden: true })).not.toBeInTheDocument();
+      // The confirmation hides the rest of the page from assistive tech.
+      expect(
+        within(drawer).getByRole('heading', { name: 'one.png', hidden: true })
+      ).toBeInTheDocument();
+      expect(caption).toHaveValue('Edited caption');
+    });
+
+    const editCaption = async (user: User, drawer: HTMLElement) => {
+      const caption = within(drawer).getByRole('textbox', { name: 'Caption' });
+      await waitFor(() => expect(caption).toBeEnabled());
+      await user.type(caption, 'Edited caption');
+      return caption;
+    };
+
+    // Same rule as the row buttons, for the field's other ways to add assets.
+    it('keeps the Add asset menu closed over unsaved edits', async () => {
+      serveLibrary([asset(1, 'one.png')]);
+      const { user } = renderInput(
+        { attribute: { multiple: true } },
+        { cover: [asset(1, 'one.png')] }
+      );
+
+      const caption = await editCaption(user, await openDrawer(user, 'one.png'));
+      await user.click(screen.getByRole('button', { name: 'Add asset' }));
+
+      expect(await screen.findByRole('alertdialog')).toHaveTextContent(/unsaved changes/i);
+      expect(screen.queryByRole('menu', { hidden: true })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      expect(screen.queryByRole('menu', { hidden: true })).not.toBeInTheDocument();
+      expect(caption).toHaveValue('Edited caption');
+    });
+
+    it('closes a drawer without edits on the first Add asset press, and opens the menu on the next', async () => {
+      serveLibrary([asset(1, 'one.png')]);
+      const { user } = renderInput(
+        { attribute: { multiple: true } },
+        { cover: [asset(1, 'one.png')] }
+      );
+
+      await openDrawer(user, 'one.png');
+      await user.click(screen.getByRole('button', { name: 'Add asset' }));
+
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'File details' })).not.toBeInTheDocument()
+      );
+      expect(screen.queryByRole('menu', { hidden: true })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Add asset' }));
+
+      expect(await screen.findByRole('menuitem', { name: 'Browse library' })).toBeInTheDocument();
+    });
+
+    describe('with another media field on the entry', () => {
+      const renderTwoFields = () =>
+        render(
+          <>
+            <MediaLibraryInput name="cover" label="Cover" attribute={{ multiple: true }} />
+            <MediaLibraryInput name="gallery" label="Gallery" attribute={{ multiple: true }} />
+          </>,
+          {
+            renderOptions: {
+              wrapper: ({ children }) => (
+                <Form
+                  onSubmit={jest.fn()}
+                  method="POST"
+                  initialValues={{ cover: [asset(1, 'one.png')], gallery: [asset(2, 'two.png')] }}
+                >
+                  {children}
+                </Form>
+              ),
+            },
+          }
+        );
+
+      const editCoverAsset = async (user: User) => {
+        const drawer = await openDrawer(user, 'one.png');
+        return editCaption(user, drawer);
+      };
+
+      it("keeps the other field's Add asset menu closed over unsaved edits", async () => {
+        serveLibrary([asset(1, 'one.png'), asset(2, 'two.png')]);
+        const { user } = renderTwoFields();
+
+        await editCoverAsset(user);
+        await user.click(screen.getAllByRole('button', { name: 'Add asset' })[1]);
+
+        expect(await screen.findByRole('alertdialog')).toHaveTextContent(/unsaved changes/i);
+        expect(screen.queryByRole('menu', { hidden: true })).not.toBeInTheDocument();
+      });
+
+      it("keeps the other field's card menu closed over unsaved edits", async () => {
+        serveLibrary([asset(1, 'one.png'), asset(2, 'two.png')]);
+        const { user } = renderTwoFields();
+
+        await editCoverAsset(user);
+        await user.click(cardMenu('two.png'));
+
+        expect(await screen.findByRole('alertdialog')).toHaveTextContent(/unsaved changes/i);
+        expect(screen.queryByRole('menu', { hidden: true })).not.toBeInTheDocument();
+        expect(screen.getAllByRole('dialog', { name: 'File details', hidden: true })).toHaveLength(
+          1
+        );
+      });
+
+      it("opens the other field's asset once the drawer closed cleanly", async () => {
+        serveLibrary([asset(1, 'one.png'), asset(2, 'two.png')]);
+        const { user } = renderTwoFields();
+
+        await openDrawer(user, 'one.png');
+        await user.click(cardMenu('two.png'));
+        await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+
+        const drawers = await screen.findAllByRole('dialog', { name: 'File details' });
+        expect(drawers).toHaveLength(1);
+        expect(
+          await within(drawers[0]).findByRole('heading', { name: 'two.png' })
+        ).toBeInTheDocument();
+      });
+
+      // A field that goes away — a removed component or dynamic zone entry —
+      // takes its open drawer with it, and must not leave the others locked.
+      it('releases the other fields when one unmounts with its drawer open', async () => {
+        serveLibrary([asset(1, 'one.png'), asset(2, 'two.png')]);
+        const Fields = ({ showCover }: { showCover: boolean }) => (
+          <>
+            {showCover ? (
+              <MediaLibraryInput name="cover" label="Cover" attribute={{ multiple: true }} />
+            ) : null}
+            <MediaLibraryInput name="gallery" label="Gallery" attribute={{ multiple: true }} />
+          </>
+        );
+        const { user, rerender } = render(<Fields showCover />, {
+          renderOptions: {
+            wrapper: ({ children }) => (
+              <Form
+                onSubmit={jest.fn()}
+                method="POST"
+                initialValues={{ cover: [asset(1, 'one.png')], gallery: [asset(2, 'two.png')] }}
+              >
+                {children}
+              </Form>
+            ),
+          },
+        });
+
+        await openDrawer(user, 'one.png');
+        rerender(<Fields showCover={false} />);
+        await waitFor(() =>
+          expect(screen.queryByRole('dialog', { name: 'File details' })).not.toBeInTheDocument()
+        );
+
+        await openDrawer(user, 'two.png');
+      });
+    });
   });
 });

@@ -576,7 +576,12 @@ export default {
     const sanitizeFn = async.pipe(pickPermittedFields, setCreator as any, excludeNotCreatable);
     const sanitizedBody = await sanitizeFn(body);
 
-    const clonedDocument = await documentManager.clone(document.documentId, sanitizedBody, model);
+    // Clone with the request locale, which has no null or empty value, like the lookup above
+    const clonedDocument = await documentManager.clone(
+      document.documentId,
+      { ...sanitizedBody, locale },
+      model
+    );
 
     // The source document can be deleted between the existence check and the clone
     if (clonedDocument === undefined) {
@@ -853,7 +858,9 @@ export default {
       }
     }
 
-    const entitiesIds = entities.map((document) => document.documentId);
+    // findLocales returns one row per locale, so the same documentId can appear several times.
+    // Unpublish each document once: a single call already covers every requested locale.
+    const entitiesIds = [...new Set(entities.map((document) => document.documentId))];
 
     const { count } = await documentManager.unpublishMany(entitiesIds, model, { locale });
 

@@ -16,6 +16,7 @@ import {
   ServerSideEncryption,
 } from '@aws-sdk/client-s3';
 import type { AwsCredentialIdentity, AwsCredentialIdentityProvider } from '@aws-sdk/types';
+import type { Providers } from '@strapi/types';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Upload } from '@aws-sdk/lib-storage';
 import { extractCredentials, isUrlFromBucket } from './utils';
@@ -136,11 +137,12 @@ export interface ProviderConfig {
 }
 
 export interface DefaultOptions extends S3ClientConfig {
-  // TODO Remove this in V5
+  // Deprecated: pass these inside `credentials` instead. TODO Remove this in V6
   accessKeyId?: AwsCredentialIdentity['accessKeyId'];
   secretAccessKey?: AwsCredentialIdentity['secretAccessKey'];
-  // Keep this for V5. Accepts either static credentials or an AWS credential
-  // provider function, which the SDK resolves (and refreshes) at runtime.
+  sessionToken?: AwsCredentialIdentity['sessionToken'];
+  // Accepts either static credentials or an AWS credential provider function,
+  // which the SDK resolves (and refreshes) at runtime.
   credentials?: AwsCredentialIdentity | AwsCredentialIdentityProvider;
   params?: AWSParams;
   [k: string]: unknown;
@@ -330,12 +332,12 @@ const getConfig = ({
   };
 };
 
-export default {
+const providerModule = {
   init({ baseUrl, rootPath, s3Options, providerConfig, ...legacyS3Options }: InitOptions) {
     // Validate configuration and emit warnings for potential issues
     validateProviderConfig(providerConfig, s3Options as DefaultOptions);
 
-    // TODO V5 change config structure to avoid having to do this
+    // TODO V6 change config structure to avoid having to do this
     const config = getConfig({ s3Options: s3Options as DefaultOptions, legacyS3Options });
     const s3Client = new S3Client(config);
     const filePrefix = rootPath ? `${rootPath.replace(/\/+$/, '')}/` : '';
@@ -402,7 +404,7 @@ export default {
 
       // Merge customParams but preserve critical security parameters
       // Bucket, Key, and Body must not be overridden by customParams
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      // oxlint-disable-next-line no-unused-vars
       const { Bucket, Key, Body, ...safeCustomParams } = customParams as any;
       return { ...params, ...safeCustomParams };
     };
@@ -618,14 +620,20 @@ export default {
        * — and if the key changed, we delete the old object afterwards so we
        * never leave the bucket in a state where the asset is missing.
        */
-      async replaceStream(newFile: File, oldFile: File, customParams = {}) {
+      async replaceStream(
+        newFile: File,
+        oldFile: File,
+        options: Partial<PutObjectCommandInput> | null = {}
+      ) {
+        // A `null` options argument counts as no options.
+        const customParams = options ?? {};
         const newKey = getFileKey(newFile);
         const oldKey = getFileKey(oldFile);
 
         await upload(newFile, customParams);
 
         if (newKey !== oldKey) {
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          // oxlint-disable-next-line no-unused-vars
           const { Bucket, Key, ...safeParams } = customParams as any;
           const command = new DeleteObjectCommand({
             ...safeParams,
@@ -636,14 +644,20 @@ export default {
         }
       },
 
-      async replace(newFile: File, oldFile: File, customParams = {}) {
+      async replace(
+        newFile: File,
+        oldFile: File,
+        options: Partial<PutObjectCommandInput> | null = {}
+      ) {
+        // A `null` options argument counts as no options.
+        const customParams = options ?? {};
         const newKey = getFileKey(newFile);
         const oldKey = getFileKey(oldFile);
 
         await upload(newFile, customParams);
 
         if (newKey !== oldKey) {
-          // eslint-disable-next-line @typescript-eslint/no-unused-vars
+          // oxlint-disable-next-line no-unused-vars
           const { Bucket, Key, ...safeParams } = customParams as any;
           const command = new DeleteObjectCommand({
             ...safeParams,
@@ -681,7 +695,7 @@ export default {
        */
       delete(file: File, customParams = {}): Promise<DeleteObjectCommandOutput> {
         // Spread customParams first, then override with secure values
-        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        // oxlint-disable-next-line no-unused-vars
         const { Bucket, Key, ...safeParams } = customParams as any;
         const command = new DeleteObjectCommand({
           ...safeParams,
@@ -693,3 +707,9 @@ export default {
     };
   },
 };
+
+// Checked apart from its declaration, so the contract does not re-type the parameters the
+// provider leaves to inference.
+providerModule satisfies Providers.Upload.Factory<InitOptions>;
+
+export default providerModule;

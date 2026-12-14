@@ -41,6 +41,49 @@ describe('computeValidDropTargets', () => {
     expect(valid.has(null)).toBe(false);
   });
 
+  it('reads the structure a bounded number of times per drag start, not once per folder', () => {
+    let reads = 0;
+
+    // Counts how often the rule walks into a folder
+    const node = (id: number, children: FolderNode[] = []): FolderNode => {
+      const folder = { id, name: `Folder ${id}` } as FolderNode;
+      Object.defineProperty(folder, 'children', {
+        enumerable: true,
+        get: () => {
+          reads += 1;
+          return children;
+        },
+      });
+      return folder;
+    };
+
+    // Two folders of 100 subfolders each, built again per drag so nothing is cached
+    const buildStructure = () =>
+      [1, 2].map((top) =>
+        node(
+          top,
+          Array.from({ length: 100 }, (_, i) => node(top * 1000 + i))
+        )
+      );
+    const folderCount = 202;
+
+    const drags: DragItemData[][] = [
+      [{ kind: 'file', id: 10, name: 'hero.png', folderId: 1000 }],
+      [{ kind: 'folder', id: 1, name: 'Folder 1', parentId: null }],
+    ];
+
+    for (const items of drags) {
+      const structure = buildStructure();
+      reads = 0;
+
+      const valid = computeValidDropTargets(items, structure);
+
+      expect(valid.size).toBeGreaterThan(100);
+      // Once to list the folders, once to index them
+      expect(reads).toBeLessThanOrEqual(2 * folderCount);
+    }
+  });
+
   it('requires every item in a mixed set to accept the destination', () => {
     const items: DragItemData[] = [
       { kind: 'file', id: 10, name: 'hero.png', folderId: 5 },

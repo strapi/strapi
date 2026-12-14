@@ -72,6 +72,7 @@ const createMockStrapi = () => {
         rollback: vi.fn().mockResolvedValue(undefined),
       }),
       queryBuilder: vi.fn().mockReturnValue(chainable),
+      lifecycles: { subscribe: vi.fn() },
     },
     config: { get: vi.fn().mockReturnValue('project-uuid') },
     cron: { add: vi.fn() },
@@ -362,6 +363,40 @@ describe('ee license retention', () => {
       expect(eeModule.entitlements.listRetained()).toEqual([
         { feature: 'audit-logs', limits: [{ key: 'retentionDays', unit: 'days', value: 90 }] },
       ]);
+    });
+
+    it('listRetained() hands resolvers numeric string options as numbers', async () => {
+      const past = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString();
+      process.env.STRAPI_LICENSE = 'fake-license-blob';
+      license.verifyLicense.mockReturnValue({
+        ...GOLD_LICENSE_INFO,
+        features: [{ name: 'cms-content-releases', options: { maximumReleases: '0' } }],
+        expireAt: past,
+      });
+
+      eeModule.init('/fake/license/dir');
+      const get = vi.fn((feature) =>
+        typeof feature === 'object' ? feature.options?.maximumReleases : undefined
+      );
+      eeModule.entitlements.register({
+        feature: 'cms-content-releases',
+        limits: [{ key: 'maximumReleases', unit: 'count', get }],
+      });
+
+      process.env.STRAPI_DISABLE_LICENSE_PING = 'true';
+      await eeModule.checkLicense({ strapi: mockStrapi });
+
+      expect(eeModule.licenseStatus).toBe('expired');
+      expect(eeModule.entitlements.listRetained()).toEqual([
+        {
+          feature: 'cms-content-releases',
+          limits: [{ key: 'maximumReleases', unit: 'count', value: 0 }],
+        },
+      ]);
+      expect(get).toHaveBeenCalledWith({
+        name: 'cms-content-releases',
+        options: { maximumReleases: 0 },
+      });
     });
 
     it('listRetained() is empty when no license was ever retained', () => {

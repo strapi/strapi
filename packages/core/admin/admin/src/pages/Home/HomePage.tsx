@@ -5,6 +5,7 @@ import { Plus } from '@strapi/icons';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
+import { useIsAuditLogsDisabledByConfig } from '../../../../ee/admin/src/hooks/useIsAuditLogsDisabledByConfig';
 import { DragLayer, isWidgetDragItem } from '../../components/DragLayer';
 import { GapDropZoneManager } from '../../components/GapDropZone';
 import { GuidedTourHomepageOverview } from '../../components/GuidedTour/Overview';
@@ -13,7 +14,6 @@ import { Page } from '../../components/PageHelpers';
 import { WidgetResizeHandle } from '../../components/ResizeIndicator';
 import { Widget } from '../../components/WidgetHelpers';
 import { WidgetRoot } from '../../components/WidgetRoot';
-import { useEnterprise } from '../../ee';
 import { useAppInfo } from '../../features/AppInfo';
 import { useAuth } from '../../features/Auth';
 import { useStrapiApp } from '../../features/StrapiApp';
@@ -32,7 +32,11 @@ import {
   canResizeBetweenWidgets,
   getWidgetWidth,
 } from '../../utils/widgetLayout';
-import { hideDeployNowWidgetInProduction } from '../../utils/widgetVisibility';
+import {
+  hideAuditLogsWidgetWhenDisabled,
+  hideDeployNowWidgetInProduction,
+  hideWidgetsForMissingRoles,
+} from '../../utils/widgetVisibility';
 
 import { AddWidgetModal } from './components/AddWidgetModal';
 import { FreeTrialEndedModal } from './components/FreeTrialEndedModal';
@@ -110,9 +114,20 @@ const HomePageCE = () => {
   const displayName = user?.firstname ?? user?.username ?? user?.email;
   const getAllWidgets = useStrapiApp('UnstableHomepageCe', (state) => state.widgets.getAll);
   const currentEnvironment = useAppInfo('HomePageCE', (state) => state.currentEnvironment);
+  const { isDisabledByConfig: isAuditLogsDisabledByConfig } = useIsAuditLogsDisabledByConfig();
+  const userRoles = user?.roles;
+  // Widgets hidden by role never reach the permission checks below, so a widget that declares
+  // both `roles` and `permissions` needs the user to pass both.
   const allWidgets = React.useMemo(
-    () => hideDeployNowWidgetInProduction(getAllWidgets(), currentEnvironment),
-    [getAllWidgets, currentEnvironment]
+    () =>
+      hideWidgetsForMissingRoles(
+        hideAuditLogsWidgetWhenDisabled(
+          hideDeployNowWidgetInProduction(getAllWidgets(), currentEnvironment),
+          isAuditLogsDisabledByConfig
+        ),
+        userRoles
+      ),
+    [getAllWidgets, currentEnvironment, isAuditLogsDisabledByConfig, userRoles]
   );
   const checkUserHasPermissions = useAuth('WidgetRoot', (state) => state.checkUserHasPermissions);
   const { data: homepageLayout, isLoading: _isLoadingLayout } = useGetHomepageLayoutQuery();
@@ -414,23 +429,6 @@ const HomePageCE = () => {
   );
 };
 
-/* -------------------------------------------------------------------------------------------------
- * HomePage
- * -----------------------------------------------------------------------------------------------*/
-
-const HomePage = () => {
-  const Page = useEnterprise(
-    HomePageCE,
-    // eslint-disable-next-line import/no-cycle
-    async () => (await import('../../../../ee/admin/src/pages/HomePage')).HomePageEE
-  );
-
-  // block rendering until the EE component is fully loaded
-  if (!Page) {
-    return null;
-  }
-
-  return <Page />;
-};
+const HomePage = HomePageCE;
 
 export { HomePage, HomePageCE };
