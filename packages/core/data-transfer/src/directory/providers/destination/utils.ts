@@ -12,7 +12,8 @@ export { createFilePathFactory };
 export const createDirectoryJsonlWriter = (
   rootDir: string,
   pathFactory: (index?: number) => string,
-  maxSize = 2.56e8
+  maxSize = 2.56e8,
+  onBeforeWrite?: (targetPath: string) => void
 ) => {
   let fileIndex = 0;
 
@@ -22,6 +23,7 @@ export const createDirectoryJsonlWriter = (
     fileIndex += 1;
     const name = pathFactory(fileIndex);
     const targetPath = resolvePath(name);
+    onBeforeWrite?.(targetPath);
     await fsp.mkdir(path.dirname(targetPath), { recursive: true });
     await fsp.writeFile(targetPath, content, 'utf8');
   };
