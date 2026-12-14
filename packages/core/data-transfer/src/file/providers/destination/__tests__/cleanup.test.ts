@@ -228,22 +228,130 @@ describe('Local file destination cleanup', () => {
 
   test('stage write stream reports the archive write error instead of a generic tar-closed error', async () => {
     const outputPath = path.join(tempDirectory, 'missing', 'export');
+    const realCreateWriteStream = fs.createWriteStream;
+    let capturedOutStream: fs.WriteStream | undefined;
+    const createWriteStreamSpy = jest
+      .spyOn(fs, 'createWriteStream')
+      .mockImplementationOnce((...args) => {
+        capturedOutStream = realCreateWriteStream(...args);
+        return capturedOutStream;
+      });
+
+    try {
+      const provider = createLocalFileDestinationProvider({
+        encryption: { enabled: false },
+        compression: { enabled: false },
+        file: { path: outputPath },
+      });
+
+      await provider.bootstrap({ report: jest.fn() } as never);
+      // Wait for the open to fail (missing directory) instead of sleeping for a fixed time
+      await new Promise<void>((resolve) => {
+        capturedOutStream!.once('error', () => resolve());
+      });
+
+      const writeStream = provider.createEntitiesWriteStream();
+      await expect(pipeline(Readable.from([{ id: 1 }]), writeStream)).rejects.toThrow(
+        /ENOENT|no such file/i
+      );
+    } finally {
+      createWriteStreamSpy.mockRestore();
+    }
+  });
+
+  test('close rejects instead of hanging when metadata serialization throws', async () => {
+    const outputPath = path.join(tempDirectory, 'metadata-throws');
+    const archivePath = `${outputPath}.tar`;
+    const realCreateWriteStream = fs.createWriteStream;
+    let capturedOutStream: fs.WriteStream | undefined;
+    const createWriteStreamSpy = jest
+      .spyOn(fs, 'createWriteStream')
+      .mockImplementationOnce((...args) => {
+        capturedOutStream = realCreateWriteStream(...args);
+        return capturedOutStream;
+      });
+
     const provider = createLocalFileDestinationProvider({
       encryption: { enabled: false },
       compression: { enabled: false },
       file: { path: outputPath },
     });
 
-    await provider.bootstrap({ report: jest.fn() } as never);
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 50);
+    provider.setMetadata('source', {
+      createdAt: new Date().toISOString(),
+      strapi: { version: '5.0.0' },
+      toJSON() {
+        throw new Error('metadata serialization failed');
+      },
+    } as never);
+
+    try {
+      provider.bootstrap({ report: jest.fn() } as never);
+      await new Promise<void>((resolve) => {
+        capturedOutStream!.once('open', () => resolve());
+      });
+      expect(await fs.pathExists(archivePath)).toBe(true);
+
+      await expect(provider.close()).rejects.toThrow('metadata serialization failed');
+      expect(await fs.pathExists(archivePath)).toBe(false);
+    } finally {
+      createWriteStreamSpy.mockRestore();
+    }
+  }, 5000);
+
+  test('an asset write fails instead of hanging when the archive fails mid-entry', async () => {
+    const outputPath = path.join(tempDirectory, 'asset-enospc-export');
+    const archivePath = `${outputPath}.tar`;
+    const realCreateWriteStream = fs.createWriteStream;
+    let capturedOutStream: fs.WriteStream | undefined;
+    const createWriteStreamSpy = jest
+      .spyOn(fs, 'createWriteStream')
+      .mockImplementationOnce((...args) => {
+        capturedOutStream = realCreateWriteStream(...args);
+        return capturedOutStream;
+      });
+
+    const provider = createLocalFileDestinationProvider({
+      encryption: { enabled: false },
+      compression: { enabled: false },
+      file: { path: outputPath },
     });
 
-    const writeStream = provider.createEntitiesWriteStream();
-    await expect(pipeline(Readable.from([{ id: 1 }]), writeStream)).rejects.toThrow(
-      /ENOENT|no such file/i
-    );
-  });
+    try {
+      provider.bootstrap({ report: jest.fn() } as never);
+      await new Promise<void>((resolve) => {
+        capturedOutStream!.once('open', () => resolve());
+      });
+
+      const assets = provider.createAssetsWriteStream();
+      assets.on('error', () => undefined);
+
+      // The source never ends, so the asset entry stays open when the archive fails
+      const stalledSource = new Readable({ read() {} });
+      stalledSource.push('partial');
+
+      const written = new Promise<unknown>((resolve) => {
+        assets.write(
+          {
+            filename: 'stalled.png',
+            metadata: { name: 'stalled.png' },
+            stats: { size: 100 },
+            stream: stalledSource,
+          } as never,
+          (error?: Error | null) => resolve(error)
+        );
+      });
+
+      const enospc = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+      capturedOutStream!.emit('error', enospc);
+
+      await expect(written).resolves.toBeInstanceOf(ProviderTransferError);
+      await expect(provider.close()).rejects.toBeInstanceOf(ProviderTransferError);
+      expect(await fs.pathExists(archivePath)).toBe(false);
+    } finally {
+      createWriteStreamSpy.mockRestore();
+    }
+  }, 5000);
 
   test('close rejects and the write stream errors when stream packages fail to load', async () => {
     const loadError = new Error("Cannot find module 'stream-chain'");
