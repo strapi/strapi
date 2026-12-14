@@ -102,6 +102,8 @@ describe('processLifecycle and findMissedWaitingOnAuthor', () => {
     number: number;
     labels: string[];
     labeledAt: Record<string, number>;
+    /** When the PR was last updated. Defaults to its latest label. */
+    updatedAt?: number;
     comments?: Comment[];
     /** Makes every comment posted on the PR fail, like a 5xx of the GitHub API. */
     failComments?: boolean;
@@ -148,6 +150,9 @@ describe('processLifecycle and findMissedWaitingOnAuthor', () => {
             number: pr.number,
             user: { login: 'someone' },
             labels: pr.labels.map((name) => ({ name })),
+            updated_at: new Date(
+              pr.updatedAt ?? Math.max(0, ...Object.values(pr.labeledAt))
+            ).toISOString(),
           }));
         }
         return (byNumber.get(params.issue_number)!.comments ?? []).filter(
@@ -273,6 +278,25 @@ describe('processLifecycle and findMissedWaitingOnAuthor', () => {
       },
     ]);
     assert.deepEqual(await findMissedWaitingOnAuthor(args, now), [3]);
+  });
+
+  it('does not list the events of a PR not updated since the catch-up window opened', async () => {
+    const { args } = fake([
+      {
+        number: 7,
+        labels: ['community', 'waiting on author'],
+        labeledAt: { 'waiting on author': now - 20 * DAY },
+        updatedAt: now - 3 * DAY,
+      },
+    ]);
+    const listed: number[] = [];
+    const { listEvents } = args.github.rest.issues;
+    args.github.rest.issues.listEvents = async (params: any) => {
+      listed.push(params.issue_number);
+      return listEvents(params);
+    };
+    assert.deepEqual(await findMissedWaitingOnAuthor(args, now), []);
+    assert.deepEqual(listed, []);
   });
 
   it('changes nothing in a dry run, but counts what it would change', async () => {

@@ -33,6 +33,7 @@ interface PR {
   number: number;
   labels: Array<{ name: string }>;
   user: { login: string };
+  updated_at: string;
 }
 
 async function linearGQL(
@@ -219,6 +220,9 @@ export async function findMissedWaitingOnAuthor(
   for (const pr of prs) {
     const labelNames = pr.labels.map((label) => label.name);
     if (!labelNames.includes('community') || !labelNames.includes('waiting on author')) continue;
+    // Adding a label updates the PR, so a PR not updated since the window opened has no event in
+    // it: skip it without listing its events.
+    if (Date.parse(pr.updated_at) < now - CATCH_UP_WINDOW_MS) continue;
     // One PR at a time, to stay under the GitHub rate limit.
     const labeledAt = await getLabelAddedAt(github, owner, repo, pr.number, 'waiting on author'); // NOSONAR: sequential on purpose
     if (!labeledAt) continue;
@@ -239,7 +243,7 @@ export async function findMissedWaitingOnAuthor(
 export async function syncWaitingOnAuthor(args: ScriptArgs): Promise<void> {
   const prNumber = Number(process.env.PR_NUMBER);
   const login = process.env.PR_AUTHOR ?? '';
-  const labels = JSON.parse(process.env.PR_LABELS ?? '[]') as string[];
+  const labels = JSON.parse(process.env.PR_LABELS || '[]') as string[];
 
   if (!Number.isSafeInteger(prNumber) || prNumber <= 0 || !login) {
     throw new Error('PR_NUMBER and PR_AUTHOR must be set');
