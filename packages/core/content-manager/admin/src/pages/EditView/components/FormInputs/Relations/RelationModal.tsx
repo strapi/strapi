@@ -862,9 +862,9 @@ const RelationModalTrigger = ({
 
   // A hidden content type has no edit view: its document can't be fetched by route,
   // so the label stays plain text instead of a link or a modal trigger.
-  const { schema } = useContentTypeSchema(relation.model);
+  const { schema, isLoading } = useContentTypeSchema(relation.model);
 
-  if (schema?.isDisplayed === false) {
+  if (isLoading || schema?.isDisplayed === false) {
     return <HiddenRelationLabel>{children}</HiddenRelationLabel>;
   }
 
@@ -900,6 +900,7 @@ const RelationModalTrigger = ({
 };
 
 const HiddenRelationLabel = styled.span`
+  display: block;
   font-size: ${({ theme }) => theme.fontSizes[2]};
   max-width: 100%;
   overflow: hidden;

@@ -242,9 +242,8 @@ describe('Relations', () => {
     };
 
     /**
-     * Registered first so it wins over the shared fixture's document handler. The init override
-     * can't: `beforeEach` re-registers the fixture handlers afterwards, and the target schema is
-     * already in the fixture, so the hidden case is asserted here instead.
+     * Overrides `/content-manager/init` to declare `api::category.category` as visible or hidden,
+     * and intercepts its document endpoint to observe whether the target document is fetched.
      */
     const mockTargetDocument = (hidden: boolean) => {
       let fetchedWhileHidden = false;
@@ -301,10 +300,12 @@ describe('Relations', () => {
         initialValues: { relations: { connect: [connectedItem], disconnect: [] } },
       });
 
-      // the schema resolves after the first render, so wait for the label to settle as plain text
-      await waitFor(() =>
-        expect(screen.queryByRole('button', { name: 'Category label' })).not.toBeInTheDocument()
-      );
+      // never flashes as a clickable trigger while `/content-manager/init` is loading
+      expect(screen.queryByRole('button', { name: 'Category label' })).not.toBeInTheDocument();
+
+      await waitFor(() => {
+        expect(screen.getByText('Category label')).toBeInTheDocument();
+      });
 
       const label = screen.getByText('Category label');
       // no button, link or menu: nothing to open, since the target has no edit view
