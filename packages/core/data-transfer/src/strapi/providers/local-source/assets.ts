@@ -5,6 +5,7 @@ import * as webStream from 'stream/web';
 import type { Core } from '@strapi/types';
 
 import type { IAsset, IFile } from '../../../types';
+import { isUploadProviderFile } from '../../utils/upload-provider-name';
 
 function getFileStream(
   filepath: string,
@@ -75,7 +76,7 @@ export async function signUploadFileForTransfer(strapi: Core.Strapi, file: IFile
   const { provider } = strapi.plugins.upload;
   const { provider: providerName } = strapi.config.get('plugin.upload') as { provider: string };
   const isPrivate = await provider.isPrivate();
-  if (file?.provider === providerName && isPrivate) {
+  if (isUploadProviderFile(strapi, file?.provider, providerName) && isPrivate) {
     const signUrl = async (f: IFile) => {
       const signedUrl = await provider.getSignedUrl(f);
       f.url = signedUrl.url;

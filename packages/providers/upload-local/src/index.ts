@@ -42,6 +42,7 @@ interface CheckFileSizeOptions {
 }
 
 const providerModule = {
+  name: 'local',
   init({ sizeLimit: providerOptionsSizeLimit }: InitOptions = {}) {
     // TODO V5: remove providerOptions sizeLimit
     if (providerOptionsSizeLimit) {

@@ -17,6 +17,7 @@ type IsEqual<Left, Right> =
 
 // A provider on the object literal: options and files are typed by the contract.
 export const appProvider = {
+  name: 'test',
   init(options: { baseUrl: string }) {
     return {
       async uploadStream(file) {
@@ -39,6 +40,7 @@ export const appProvider = {
 
 // Without a type argument, the options are the `providerOptions` record of the upload config.
 export const untypedOptionsProvider = {
+  name: 'test',
   init(options) {
     true satisfies Assert<IsEqual<typeof options, Record<string, unknown>>>;
 
@@ -53,18 +55,20 @@ interface CdnOptions {
 }
 
 export const interfaceOptionsProvider = {
+  name: 'test',
   init(options: CdnOptions) {
     return { upload() {}, delete() {}, baseUrl: () => options.baseUrl };
   },
 } satisfies Providers.Upload.Factory<CdnOptions>;
 
 export const inlineOptionsProvider = {
+  name: 'test',
   init(options: { baseUrl: string }) {
     return { upload() {}, delete() {}, baseUrl: () => options.baseUrl };
   },
 } satisfies Providers.Upload.Factory<{ baseUrl: string }>;
 
-// The module may carry members besides `init`, such as a `name`.
+// The module may carry members besides `name` and `init`.
 export const namedProvider = {
   name: 'cdn',
   auth: { token: 'secret' },
@@ -73,6 +77,7 @@ export const namedProvider = {
 
 // Action options, left to inference, can be spread and passed on.
 export const actionOptionsProvider = {
+  name: 'test',
   init: () => ({
     upload(file, customParams = {}) {
       const params: { Key: string; ACL?: string } = { ...customParams, Key: file.hash };
@@ -85,6 +90,7 @@ export const actionOptionsProvider = {
 
 // `getSignedUrl` also signs URLs found in rich text, so it gets only the fields a URL gives.
 export const signingProvider = {
+  name: 'test',
   init: () => ({
     upload() {},
     delete() {},
@@ -97,6 +103,7 @@ export const signingProvider = {
 
 // `upload` alone, or `uploadStream` alone, is enough.
 export const uploadOnlyProvider = {
+  name: 'test',
   init: () => ({
     upload(file) {
       file.buffer satisfies Buffer | undefined;
@@ -106,6 +113,7 @@ export const uploadOnlyProvider = {
 } satisfies Providers.Upload.Factory;
 
 export const streamOnlyProvider = {
+  name: 'test',
   init: () => ({
     uploadStream(file) {
       file.stream satisfies NodeJS.ReadableStream | undefined;
@@ -129,6 +137,7 @@ type OwnFile = {
 };
 
 export const ownFileTypeProvider = {
+  name: 'test',
   init(options: { sizeLimit?: number } = {}) {
     return {
       checkFileSize(file: OwnFile, { sizeLimit = options.sizeLimit }: { sizeLimit?: number }) {
@@ -157,8 +166,14 @@ false satisfies IsEqual<
   Providers.Upload.ActionOptions | undefined
 >;
 
+// @ts-expect-error a provider module must export its `name`.
+export const missingName: Providers.Upload.Factory = {
+  init: () => ({ upload() {}, delete() {} }),
+};
+
 // An unannotated `replace` options parameter gets the contract's type.
 export const replaceOptions = {
+  name: 'test',
   init: () => ({
     upload() {},
     delete() {},
@@ -172,6 +187,7 @@ export const replaceOptions = {
 } satisfies Providers.Upload.Factory;
 
 export const primitiveReplaceOptions = {
+  name: 'test',
   init: () => ({
     upload() {},
     delete() {},
@@ -183,31 +199,37 @@ export const primitiveReplaceOptions = {
 } satisfies Providers.Upload.Factory;
 
 export const missingDelete = {
+  name: 'test',
   // @ts-expect-error a provider must implement `delete`.
   init: () => ({ upload() {} }),
 } satisfies Providers.Upload.Factory;
 
 export const missingUpload = {
+  name: 'test',
   // @ts-expect-error a provider must implement `upload` or `uploadStream`.
   init: () => ({ delete() {} }),
 } satisfies Providers.Upload.Factory;
 
 export const numericSignedUrl = {
+  name: 'test',
   // @ts-expect-error `getSignedUrl` must answer a string `url`.
   init: () => ({ upload() {}, delete() {}, getSignedUrl: () => ({ url: 1 }) }),
 } satisfies Providers.Upload.Factory;
 
 export const stringIsPrivate = {
+  name: 'test',
   // @ts-expect-error `isPrivate` must answer a boolean.
   init: () => ({ upload() {}, delete() {}, isPrivate: () => 'yes' }),
 } satisfies Providers.Upload.Factory;
 
 export const unrelatedFile = {
+  name: 'test',
   // @ts-expect-error a provider method must accept the files upload passes.
   init: () => ({ upload: (file: { id: number }) => file.id, delete() {} }),
 } satisfies Providers.Upload.Factory;
 
 export const namedSigner = {
+  name: 'test',
   init: () => ({
     upload() {},
     delete() {},
@@ -219,6 +241,7 @@ export const namedSigner = {
 } satisfies Providers.Upload.Factory;
 
 export const interfaceWithoutTypeArgument = {
+  name: 'test',
   // @ts-expect-error without a type argument, `init` must accept the `providerOptions` record.
   init(options: CdnOptions) {
     return { upload() {}, delete() {}, baseUrl: () => options.baseUrl };

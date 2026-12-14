@@ -458,4 +458,53 @@ describe('Upload service - replace()', () => {
     expect(audit[1]).toMatchObject({ replaced: true });
     expect(dbUpdate.mock.calls[0][0].data).toMatchObject({ hash: 'document_keep' });
   });
+
+  describe('a provider module named differently from the configured string', () => {
+    // As with `provider: 'Local'` in config and a module named `local`: files uploaded before store
+    // the configured string, new files store the module name.
+    beforeEach(() => {
+      (providerMethods as any).name = 'local-module';
+    });
+
+    afterEach(() => {
+      delete (providerMethods as any).name;
+    });
+
+    test('a file that stores the configured string is replaced in place and then stores the name', async () => {
+      currentDbFile = {
+        id: 20,
+        hash: 'document_cfg',
+        ext: '.pdf',
+        provider: PROVIDER,
+        formats: null,
+      };
+
+      await uploadService.replace(20, {
+        data: { fileInfo: {} as any },
+        file: inputFile() as any,
+      });
+
+      expect(providerMethods.replace).toHaveBeenCalledTimes(1);
+      expect(providerMethods.upload).not.toHaveBeenCalled();
+      expect(dbUpdate.mock.calls[0][0].data.provider).toBe('local-module');
+    });
+
+    test('a file that stores the module name is replaced in place', async () => {
+      currentDbFile = {
+        id: 21,
+        hash: 'document_name',
+        ext: '.pdf',
+        provider: 'local-module',
+        formats: null,
+      };
+
+      await uploadService.replace(21, {
+        data: { fileInfo: {} as any },
+        file: inputFile() as any,
+      });
+
+      expect(providerMethods.replace).toHaveBeenCalledTimes(1);
+      expect(dbUpdate.mock.calls[0][0].data.provider).toBe('local-module');
+    });
+  });
 });

@@ -147,6 +147,7 @@ const isCustomController = <T extends Core.Controller>(controller: T): boolean =
  * import { factories } from '@strapi/strapi';
  *
  * export = factories.createUploadProvider({
+ *   name: 'cdn',
  *   init(options: { baseUrl: string }) {
  *     return {
  *       async uploadStream(file) { file.url = `${options.baseUrl}/${file.hash}${file.ext}`; },

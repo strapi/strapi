@@ -37,6 +37,7 @@ const getResourceKind = (mime: string | undefined) => {
 };
 
 const providerModule = {
+  name: 'cloudinary',
   init(options: ConfigOptions) {
     cloudinary.config(options);
 

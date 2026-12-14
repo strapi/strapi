@@ -22,6 +22,18 @@ interface UploadFile {
   provider: unknown;
 }
 
+/**
+ * The upload provider's names, as the upload plugin uses them: a new file stores `name`, the
+ * provider module's `name` or the configured `provider` string when the module has none. Files
+ * that store either value belong to the configured provider.
+ */
+const getUploadProviderNames = () => {
+  const configured = strapi.config.get<{ provider: string }>('plugin::upload').provider;
+  const { name } = strapi.plugin('upload').provider ?? {};
+
+  return { configured, name: typeof name === 'string' && name !== '' ? name : configured };
+};
+
 type FormattedFiles = Partial<
   Record<keyof UpdateProjectSettings.Request['files'], Partial<UploadFile>>
 >;
@@ -60,9 +72,7 @@ const parseFilesData = async (files: UpdateProjectSettings.Request['files']) => 
       Object.assign(formatedFilesData[inputName]!, {
         stream: getStream(),
         tmpPath: file.filepath,
-        // TODO
-        // @ts-expect-error define the correct return type
-        provider: strapi.config.get('plugin::upload').provider,
+        provider: getUploadProviderNames().name,
       });
     })
   );
@@ -153,9 +163,9 @@ const deleteOldFiles = async ({ previousSettings, newSettings }: any) => {
       }
 
       // Skip if the file was not uploaded with the current provider
-      // TODO
-      // @ts-expect-error define the correct return type
-      if (strapi.config.get('plugin::upload').provider !== previousSettings[inputName].provider) {
+      const { configured, name } = getUploadProviderNames();
+      const previousProvider = previousSettings[inputName].provider;
+      if (previousProvider !== name && previousProvider !== configured) {
         return;
       }
 
