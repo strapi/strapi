@@ -164,7 +164,7 @@ describe('CM API - countDraftRelations draft vs published relation targets', () 
     expect(body.data.draftM2mLinks).toBe(0);
   });
 
-  test('returns 0 for bidirectional M2M links to published entries only', async () => {
+  const createDraftLinkedByPublishedId = async () => {
     const {
       body: {
         data: { documentId: tagDocumentId },
@@ -183,6 +183,14 @@ describe('CM API - countDraftRelations draft vs published relation targets', () 
     });
 
     const {
+      body: { data: draftTagRow },
+    } = await rq({
+      method: 'GET',
+      url: `/content-manager/collection-types/${TAG_UID}/${tagDocumentId}`,
+      qs: { status: 'draft' },
+    });
+
+    const {
       body: { data: article },
     } = await rq({
       method: 'POST',
@@ -192,15 +200,26 @@ describe('CM API - countDraftRelations draft vs published relation targets', () 
         tags: [publishedTag.id],
       },
     });
-    // The old test never checked the link: an article without it counts 0 too. The draft links
-    // the tag's published row, which the create response doesn't count: read the database.
+
+    return { tagDocumentId, draftTagRow, article };
+  };
+
+  const getDraftArticleTags = async (documentId: Data.DocumentID) => {
     const articleRow = await queryDb<{ tags: Array<{ id: Data.ID }> }>(
       ctx.server,
       ARTICLE_UID,
       'findOne',
-      { where: { documentId: article.documentId, publishedAt: null }, populate: ['tags'] }
+      { where: { documentId, publishedAt: null }, populate: ['tags'] }
     );
-    expect(articleRow.tags).toMatchObject([{ id: publishedTag.id }]);
+
+    return articleRow.tags;
+  };
+
+  test('links the draft row of a published entry given by its published id', async () => {
+    const { draftTagRow, article } = await createDraftLinkedByPublishedId();
+
+    expect(article.tags).toMatchObject({ count: 1 });
+    expect(await getDraftArticleTags(article.documentId)).toMatchObject([{ id: draftTagRow.id }]);
 
     const { body } = await rq({
       method: 'GET',
@@ -209,6 +228,27 @@ describe('CM API - countDraftRelations draft vs published relation targets', () 
 
     expect(body.data.unpublishedRelations).toBe(0);
     expect(body.data.draftM2mLinks).toBe(0);
+  });
+
+  test('keeps the link of a draft given a published id once the entry is unpublished', async () => {
+    const { tagDocumentId, draftTagRow, article } = await createDraftLinkedByPublishedId();
+
+    const unpublish = await rq({
+      method: 'POST',
+      url: `/content-manager/collection-types/${TAG_UID}/${tagDocumentId}/actions/unpublish`,
+      body: {},
+    });
+    expect(unpublish.status).toBe(200);
+
+    expect(await getDraftArticleTags(article.documentId)).toMatchObject([{ id: draftTagRow.id }]);
+
+    const { body } = await rq({
+      method: 'GET',
+      url: `/content-manager/collection-types/${ARTICLE_UID}/${article.documentId}/actions/countDraftRelations`,
+    });
+
+    expect(body.data.unpublishedRelations).toBe(0);
+    expect(body.data.draftM2mLinks).toBe(1);
   });
 
   test('counts only draft-only bidirectional M2M links when mixed with published entries', async () => {

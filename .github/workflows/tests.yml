@@ -30,7 +30,6 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       frontend: ${{ steps.filter.outputs.frontend }}
-      e2e: ${{ steps.filter.outputs.e2e }}
       test_helpers: ${{ steps.filter.outputs.test_helpers }}
       migrations: ${{ steps.filter.outputs.migrations }}
       tests_next: ${{ steps.filter.outputs.tests_next }}
@@ -233,8 +232,7 @@ jobs:
 
   unit_back_vitest:
     # frontend: admin source has *.vitest.test.ts files too (e.g. admin/src/utils/__tests__).
-    # test_helpers: the vitest projects include the unit tests of the e2e helpers (tests/utils) and
-    # of tests-next/shared.
+    # test_helpers: the vitest projects include the unit tests of tests-next/shared.
     if: needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.test_helpers == 'true'
     name: 'unit_back_vitest (node: ${{ matrix.node }})'
     needs: [conditions, build]
@@ -311,7 +309,7 @@ jobs:
   #   use. Traces are recorded without snapshots, so they hold no network responses. The app of
   #   the ui suite loads the plugins from there and never copies them.
   e2e_enterprise_plugins:
-    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.e2e == 'true' || needs.conditions.outputs.tests_next == 'true')
+    if: (github.event_name != 'pull_request' || needs.conditions.outputs.is_local == 'true') && (needs.conditions.outputs.global == 'true' || needs.conditions.outputs.backend == 'true' || needs.conditions.outputs.frontend == 'true' || needs.conditions.outputs.tests_next == 'true')
     continue-on-error: ${{ !startsWith(github.head_ref, 'releases/') && !startsWith(github.base_ref, 'releases/') }}
     timeout-minutes: 30
     needs: [conditions, build]
@@ -350,7 +348,7 @@ jobs:
           STRAPI_LICENSE: ${{ secrets.strapiLicense }}
           PLUGIN_VERSIONS: ${{ matrix.plugin-versions }}
         run: |
-          tests/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
+          tests-next/ui/scripts/install-enterprise-plugins.sh "$PLUGIN_VERSIONS" "$RUNNER_TEMP/enterprise-plugins"
           echo "STRAPI_ENTERPRISE_PLUGINS_PATH=$RUNNER_TEMP/enterprise-plugins" >> "$GITHUB_ENV"
 
       # The `enterprise-plugins` domain of the tests-next ui suite. Global setup enables the
@@ -447,7 +445,7 @@ jobs:
         run: find . -name "lcov.info" -type f
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8.2.1
+        uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
@@ -708,6 +706,20 @@ jobs:
       - name: Check package versions
         run: yarn version:check
 
+  # A test added to a legacy folder of /tests would never run. Goes away with /tests.
+  legacy_test_paths:
+    name: No tests in legacy test folders
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the PR merge commit and its parents: HEAD^1 is the base branch
+          persist-credentials: false
+      - name: Check for tests added to legacy test folders
+        run: node scripts/check-legacy-test-paths.mjs HEAD^1 HEAD
+
   test_result:
     if: ${{ always() }}
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
@@ -720,6 +732,7 @@ jobs:
       [
         conditions,
         check-package-versions,
+        legacy_test_paths,
         pretty,
         lint,
         lint_oxlint,

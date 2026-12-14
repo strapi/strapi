@@ -102,7 +102,7 @@
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.8",
+    "@testing-library/user-event": "14.6.10",
     "@types/byte-size": "8.1.2",
     "@types/fs-extra": "11.0.4",
     "@types/jest": "29.5.2",

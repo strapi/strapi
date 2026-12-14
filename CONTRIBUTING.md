@@ -69,9 +69,9 @@ The Strapi core team will review your pull request and either merge it, request 
 - Ensure the following test suites are passing:
   - `yarn test:unit`
   - `yarn test:front`
-  - `yarn test:e2e --setup --concurrency=1`
+  - `yarn nx run @strapi/tests-e2e:test` (E2E, after `yarn build`)
     - you **_may_** need to install Playwright browsers first: `yarn playwright install chromium webkit`
-    - Enterprise (EE) e2e: set `STRAPI_LICENSE` in **`tests/e2e/.env`** (see [`docs/docs/contributing/03-testing/e2e/00-setup.md`](docs/docs/contributing/03-testing/e2e/00-setup.md))
+    - Enterprise (EE) E2E: set `STRAPI_TEST_EDITION=ee` and `STRAPI_LICENSE` (see the [ui suite README](./tests-next/ui/README.md))
 - Make sure your code lints by running `yarn lint`.
 - If your contribution fixes an existing issue, please make sure to link it in your pull request.
 
@@ -142,11 +142,9 @@ Both commands must be running at same time; now you will be able to see the admi
 - `yarn commit` runs an interactive commit CLI to help you write a good commit message inline with our git conventions.
 - `yarn setup` installs dependencies.
 - `yarn lint` lints the codebase.
-- `yarn test:clean` removes the coverage reports.
 - `yarn test:front` runs front-end related tests.
 - `yarn test:front:watch` runs an interactive test watcher for the front-end.
 - `yarn test:unit` runs the back-end unit tests.
-- `yarn test:generate-app` generates a test application in `test-apps/base`.
 
 ---
 
