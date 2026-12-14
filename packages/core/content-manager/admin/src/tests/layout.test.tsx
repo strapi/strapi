@@ -1,4 +1,6 @@
 /* eslint-disable check-file/filename-naming-convention */
+import * as React from 'react';
+
 import { useIsMobile, useQueryParams } from '@strapi/admin/strapi-admin';
 import { render, screen } from '@tests/utils';
 import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -138,30 +140,34 @@ describe('Content Manager | Layout', () => {
     expect(screen.getByTestId('page-size')).toHaveTextContent('10');
   });
 
-  it('redirects to the first collection type again after re-navigating to the base route', async () => {
+  it('redirects again when the base route is re-entered before the redirect commits', async () => {
     mockInitData({ models: [ARTICLE_MODEL], collectionTypeLinks: [ARTICLE_LINK] });
 
-    let navigateFn: ReturnType<typeof useNavigate>;
-    const NavigationProbe = () => {
-      navigateFn = useNavigate();
-      return <button type="button" onClick={() => navigateFn('/content-manager')}>Re-navigate</button>;
+    const ReEnterProbe = () => {
+      const navigate = useNavigate();
+      const hasNavigated = React.useRef(false);
+
+      React.useEffect(() => {
+        if (!hasNavigated.current) {
+          hasNavigated.current = true;
+          navigate('/content-manager');
+        }
+      }, [navigate]);
+
+      return null;
     };
 
     render(
       <>
-        <NavigationProbe />
         <Routes>
           <Route path="/content-manager" element={<Layout />}>
             <Route path=":collectionType/:slug" element={<ListPageProbe />} />
           </Route>
         </Routes>
+        <ReEnterProbe />
       </>,
       { initialEntries: ['/content-manager'] }
     );
-
-    expect(await screen.findByText('List page')).toBeInTheDocument();
-
-    navigateFn!('/content-manager');
 
     expect(await screen.findByText('List page')).toBeInTheDocument();
   });
