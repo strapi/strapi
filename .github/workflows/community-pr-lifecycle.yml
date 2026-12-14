@@ -49,7 +49,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      prs: ${{ steps.event.outputs.ok == 'true' && format('[{0}]', steps.event.outputs.pr-number) || steps.missed.outputs.prs || '[]' }}
+      # An internal PR labeled "waiting on author" needs no Linear sync or comment: skip `notify`.
+      prs: ${{ steps.event.outputs.ok == 'true' && contains(fromJSON(steps.event.outputs.labels || '[]'), 'community') && format('[{0}]', steps.event.outputs.pr-number) || steps.missed.outputs.prs || '[]' }}
 
     steps:
       - name: Checkout base branch
@@ -70,7 +71,7 @@ jobs:
 
       - name: Install and build scripts
         if: github.event_name == 'schedule'
-        run: cd .github/scripts && npm install && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
+        run: cd .github/scripts && npm install --ignore-scripts && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
 
       - name: Find missed "waiting on author" events
         if: github.event_name == 'schedule'
@@ -139,7 +140,7 @@ jobs:
 
       - name: Install and build scripts
         if: steps.pending.outputs.ok == 'true'
-        run: cd .github/scripts && npm install && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
+        run: cd .github/scripts && npm install --ignore-scripts && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
 
       - name: Sync to Linear and comment
         if: steps.pending.outputs.ok == 'true'
@@ -169,13 +170,16 @@ jobs:
 
     steps:
       - name: Checkout base branch
+        # SECURITY: no `ref`, so it checks out the default branch, never the PR head.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Load Linear config
         run: grep -v '^#' .github/scripts/.env | grep -v '^$' >> "$GITHUB_ENV"
 
       - name: Install and build scripts
-        run: cd .github/scripts && npm install && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
+        run: cd .github/scripts && npm install --ignore-scripts && npx --no-install tsup community-pr-lifecycle.ts --format cjs --target node22 --out-dir dist --no-splitting
 
       - name: Process community PR lifecycle
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

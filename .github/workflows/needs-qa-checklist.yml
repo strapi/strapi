@@ -138,6 +138,8 @@ jobs:
           # The checklist reads the PR through `gh`, so the latest commit is enough. Full history
           # fetches every branch and tag, which has taken up to 7.6 of the job's 10 minutes.
           fetch-depth: 1
+          # Claude reads untrusted PR content: keep the write-scoped token out of .git/config.
+          persist-credentials: false
 
       - name: Check that the PR still needs a checklist
         id: pending

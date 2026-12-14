@@ -41,7 +41,8 @@ jobs:
 
       - name: Install
         working-directory: .github/scripts
-        run: npm ci --ignore-scripts
+        # No lockfile: .github/scripts has none, and package-lock.json is gitignored.
+        run: npm install --ignore-scripts
 
       - name: Test
         working-directory: .github/scripts
