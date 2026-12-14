@@ -22,7 +22,8 @@ export const createFilePathFactory =
 export const createTarEntryStream = (
   archive: tar.Pack,
   pathFactory: (index?: number) => string,
-  maxSize = 2.56e8
+  maxSize = 2.56e8,
+  getArchiveError?: () => Error | undefined
 ) => {
   let fileIndex = 0;
 
@@ -32,6 +33,12 @@ export const createTarEntryStream = (
     const size = content.length;
 
     return new Promise<void>((resolve, reject) => {
+      const existingError = getArchiveError?.();
+      if (existingError) {
+        reject(existingError);
+        return;
+      }
+
       // tar-stream 2.2.0 does not call the callback when the pack is finalized or destroyed,
       // and it throws instead of calling back when another entry is still open. Either one
       // would leave this promise pending, and a destroy that waits for the flush would hang.
@@ -39,19 +46,21 @@ export const createTarEntryStream = (
       try {
         entry = archive.entry({ name, size }, content, (err) => {
           if (err) {
-            reject(err);
+            reject(getArchiveError?.() ?? err);
             return;
           }
 
           resolve();
         });
       } catch (err) {
-        reject(err instanceof Error ? err : new Error(String(err)));
+        reject(getArchiveError?.() ?? (err instanceof Error ? err : new Error(String(err))));
         return;
       }
 
       if (!entry) {
-        reject(new Error('Cannot write a tar entry after the archive has closed'));
+        reject(
+          getArchiveError?.() ?? new Error('Cannot write a tar entry after the archive has closed')
+        );
       }
     });
   };
