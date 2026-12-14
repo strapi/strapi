@@ -110,6 +110,7 @@ describe('Release controller', () => {
       global.strapi = {
         admin: {
           services: {
+            'form-extensions': noReadOnly(),
             permission: {
               createPermissionsManager: jest.fn(() => ({ validateQuery, sanitizeQuery })),
             },
