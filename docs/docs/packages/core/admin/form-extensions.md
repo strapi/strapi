@@ -1,6 +1,6 @@
 ---
 title: Admin form extensions
-description: 'How a plugin adds fields to the role, user, API token and Media Library folder forms, checks and saves their values, and makes some roles read-only.'
+description: 'How a plugin adds fields to the role, user, API token, Media Library folder and release forms, checks and saves their values, and makes some roles read-only.'
 status: draft
 review_notes:
   - New experimental API, written with the code; needs a maintainer review.
@@ -10,7 +10,7 @@ tags:
   - public-api
 ---
 
-Plugins can add their own fields to four admin forms: roles (create, edit, duplicate), users (invite, edit), content API tokens (create, edit) and Media Library folders (new folder, rename). The admin sends their values under `plugins.<pluginId>` in the request body. Core hands them to the plugin and stores none of them. A plugin uses both parts:
+Plugins can add their own fields to five admin forms: roles (create, edit, duplicate), users (invite, edit), content API tokens (create, edit), Media Library folders (new folder, rename) and releases (create, edit, create from skipped entries). The admin sends their values under `plugins.<pluginId>` in the request body. Core hands them to the plugin and stores none of them. A plugin uses both parts:
 
 - the admin part renders the fields: [`admin/src/core/apis/FormFields.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/core/apis/FormFields.ts);
 - the server part checks and saves the values: [`server/src/services/form-extensions.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/server/src/services/form-extensions.ts).
@@ -25,18 +25,19 @@ Like `app.widgets.register`, a plugin adds fields in its admin `register`, with 
 app.formFields.unstable_register('role', [
   {
     pluginId: 'my-plugin',
-    Component: ({ value, onChange, disabled, entityId, error }) => (
+    Component: ({ value, onChange, disabled, entityId, copyOf, error }) => (
       <TeamsSelect value={value} onChange={onChange} disabled={disabled} />
     ),
   },
 ]);
 ```
 
-- Forms: `role`, `user`, `content-api-token` (content API tokens only), `upload-folder` (see [Media Library folders](#media-library-folders)). Adding the same plugin id twice to a form throws.
-- `Component` renders on a row of its own, at the end of the role details, the user roles and the token details. It gets:
+- Forms: `role`, `user`, `content-api-token` (content API tokens only), `upload-folder` (see [Media Library folders](#media-library-folders)), `release` (see [Releases](#releases)). Adding the same plugin id twice to a form throws.
+- `Component` renders on a row of its own, at the end of the role details, the user roles and the token details, and in a section of its own below the release mode in the release drawers. It gets:
   - `value` and `onChange`: the plugin's value, sent as `plugins.<pluginId>`. It is `undefined` until the component changes it, also on edit: core answers never contain plugin values, so the component loads them from `entityId`. After a successful save on an edit form, the form sets it back to `undefined` and remounts the field, so the component loads its saved values again when it mounts. Role and token create open the edit page with fresh fields; the user invite keeps its fields, disabled, until the modal closes. Load them in the component, not through `onChange`, which would mark the form as changed. `onChange` stays the same function while the field is on screen, so an effect can list it in its dependencies.
-  - `disabled`: true when the form cannot be edited, for example without the update permission.
+  - `disabled`: true when the form cannot be edited, for example without the update permission. The release drawers only open for users who can save, so it is always false there: a plugin that locks its value, for example the scope of a release created inside a space, disables its own field.
   - `entityId`: the edited entity, `undefined` when the form creates one. On edit it is set from the field's first render, so the component can load its values when it mounts. When the edited entity cannot be loaded, the page shows an error and the field does not mount. On role duplicate it is `undefined` too: plugin values start empty.
+  - `copyOf`: the entity a create starts from, only when creating a release from skipped entries, where it is the source release id. `undefined` everywhere else.
   - `error`: the server error at `plugins.<pluginId>`, a string or an object of errors by path. Render it: on the role and token pages, a refused save shows its validation errors on the fields only, without a notification.
   - `replacedFields`: the core fields the plugin replaces, see below. It is empty for a plugin that replaces none.
 - `replaces` (optional, user forms only; registering it on another form throws): `['roles']` hides the core roles field. Only one plugin can replace a field: registering a second one throws. The component shows it instead, and sets it with `replacedFields.roles.onChange`. The admin then sends the roles as the component sets them, even none: the server checks the roles that `beforeSave` returns, and its error comes back as `replacedFields.roles.error`.
@@ -70,7 +71,7 @@ formExtensions.unstable_addInputParams('role', {
 });
 ```
 
-- Forms: `role`, `user`, `content-api-token` (content API tokens only), `upload-folder`. A plugin calls it in `register` or `bootstrap`. Adding the same plugin id twice to a form throws.
+- Forms: `role`, `user`, `content-api-token` (content API tokens only), `upload-folder`, `release`. A plugin calls it in `register` or `bootstrap`. Adding the same plugin id twice to a form throws.
 - Types: `strapi.service()` returns an untyped service, so cast it as above. `unstable_FormInputParam`, `unstable_FormContext` and `unstable_ExtensibleForm` are exported too.
 - `schema` (optional): a Zod schema, or a synchronous factory that gets Strapi's Zod and returns one; core calls it once, when the param is added. Anything else, such as `null` or a factory that returns nothing, throws when the param is added. It checks the values when the body has them, and can be async (an async `refine` or `transform`). Errors answer 400 with a path under `plugins.<pluginId>`, also a `ValidationError` that an async `refine` throws. Without a schema, the plugin takes no values: a body with values for it answers 400 at `plugins.<pluginId>`, so core never hands unchecked JSON to the other steps. The steps below get the values with the type the schema returns when `schema` is a schema (`z` from `@strapi/utils`) or a factory with a typed parameter. Values are `undefined` when the body has none.
 - `validate` (optional): checks that need more than the shape, such as the database. It runs before core checks, also when the body has no values for the plugin, so a plugin can refuse a save it does not allow. Throw a `ValidationError` to answer 400: returning a value, such as `false`, refuses nothing, so core treats it as a plugin bug and answers 500. Its errors go under `plugins.<pluginId>`, like the schema's: without field errors in its details, core adds one at `plugins.<pluginId>`; field errors keep their message, and their path is put under `plugins.<pluginId>`, so `['teams']` answers `plugins.<pluginId>.teams`. Paths are relative to the plugin: a plugin cannot set an error on a core field. The admin shows them on the plugin's field. Core keeps the other details, such as a `code`. The same goes for `beforeSave`. Other Strapi errors answer as they do in any controller, not under `plugins.<pluginId>`, so the admin does not show them on the plugin's field: a `PolicyError` answers 403 with its message, a `NotFoundError` 404 with its message, a `ForbiddenError` 403 with the message `Forbidden` only, an `ApplicationError` 400 with its message, and any other error 500.
@@ -80,6 +81,7 @@ formExtensions.unstable_addInputParams('role', {
 - `ability` is what the request may do: the admin user's permissions or, with an admin token, the token's own permissions, which can be narrower than its owner's. Authorise with it (`ability.can(action)`), not with `user.roles`.
 - `user` is the admin user who sends the form. With an admin token, it is the token's owner. `user` and `ability` are always set: every route that runs the plugin steps requires an authenticated admin.
 - `entityId`: on update, the id of the entity core matched, a number, in every step; on create, it is missing in `validate` and `beforeSave`, and `afterSave` gets the saved id.
+- `copyOf`: the id of the entity a create starts from, as core matched it, in every step. Only creating a release from skipped entries sets it, to the source release id; it is missing everywhere else.
 
 ## What core does on a save
 
@@ -99,9 +101,9 @@ The save and the `afterSave` steps are not one transaction: if an `afterSave` th
 
 Plugin errors come first: a body with both plugin and core errors answers with the plugin ones.
 
-The steps run in the controllers of the CE and EE role, user and content API token routes, and of `POST /upload/folders` and `PUT /upload/folders/:id`. Core answers never contain plugin values: on edit, a plugin loads its own values from the entity id.
+The steps run in the controllers of the CE and EE role, user and content API token routes, of `POST /upload/folders` and `PUT /upload/folders/:id`, and of the release routes of `@strapi/content-releases`, below. Core answers never contain plugin values: on edit, a plugin loads its own values from the entity id.
 
-Form extensions are not an access-control hook: only the role, user, content API token and Media Library folder create and update routes run them. Everything else skips the plugin steps. For example, and this list is not complete:
+Form extensions are not an access-control hook: only the role, user, content API token and Media Library folder create and update routes, and the release create, create from skipped entries and update routes, run them. Everything else skips the plugin steps. For example, and this list is not complete:
 
 - users created or changed elsewhere: the first admin registration, accepting an invite, forgot and reset password, the `admin:create-user` CLI command, SSO auto-registration in EE, and EE seat enforcement, which deactivates users;
 - roles created at bootstrap;
@@ -162,6 +164,16 @@ strapi.db.lifecycles.subscribe({
 ```
 
 - Only `POST /upload/files` checks it. Other upload routes, the content API included, accept `copyOf` and drop it, as before.
+
+## Releases
+
+The `release` form covers `POST /content-releases`, `POST /content-releases/:id/create-from-skipped-entries` and `PUT /content-releases/:id`, which need the Releases feature (EE).
+
+- On update, and for the source release when creating from skipped entries, the route id is checked as above: anything but plain digits, an id above 2147483647 or a missing release answers 404 before the plugin steps. Core's other checks on the release, such as refusing to change one that already ran, run after them, inside the save: `validate` and `beforeSave` can run for a request core then refuses, so they must not write.
+- On both creates, `entityId` is missing in `validate` and `beforeSave`, as on any create. Creating from skipped entries passes the source release id as `copyOf`, to the server steps and to the field, so a plugin can check or preselect a value from the release the entries come from.
+- When an `afterSave` fails on create, core deletes the new release with the release service, as `DELETE /content-releases/:id` would, with the entries carried over from skipped ones. Audit logs see a `release.create` and then a `release.delete`.
+- The drawers send `plugins` only once a plugin field changed. A refused save shows the API's error in a notification, and its field errors on the fields, as on the user invite.
+- `plugins` sent to any other release route answers as before.
 
 ## Read-only roles
 

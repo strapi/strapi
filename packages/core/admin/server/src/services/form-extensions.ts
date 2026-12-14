@@ -7,7 +7,7 @@ import type { Core, Data } from '@strapi/types';
 import type { AdminUser } from '../../../shared/contracts/shared';
 
 /** The admin forms whose body can carry plugin values, under `plugins.<pluginId>` */
-const FORMS = ['role', 'user', 'content-api-token', 'upload-folder'] as const;
+const FORMS = ['role', 'user', 'content-api-token', 'upload-folder', 'release'] as const;
 
 type ExtensibleForm = (typeof FORMS)[number];
 
@@ -26,6 +26,11 @@ interface FormContext {
   ability: Ability;
   /** The id of the entity the form updates, as core matched it. Missing on create */
   entityId?: Data.ID;
+  /**
+   * The entity a create starts from, as core matched it: the source release of "Create from
+   * skipped entries". Missing otherwise
+   */
+  copyOf?: Data.ID;
 }
 
 /** Values have the type the schema returns, and are `undefined` when the body has none */
@@ -60,7 +65,7 @@ type ReadOnlyReason = (
 ) => string | null | undefined | Promise<string | null | undefined>;
 
 /** What core passes for the read-only checks: the form context, per entity instead of one id */
-type ReadOnlyContext = Omit<FormContext, 'entityId'>;
+type ReadOnlyContext = Omit<FormContext, 'entityId' | 'copyOf'>;
 
 /** The forms whose entities a plugin can make read-only */
 const READ_ONLY_FORMS: ExtensibleForm[] = ['role'];
