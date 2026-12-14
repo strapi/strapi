@@ -37,7 +37,7 @@ export const loadConfigFile = (file: string) => {
   const ext = path.extname(file);
 
   switch (ext) {
-    // `.cjs` / `.mjs` pin the module format regardless of `"type"`; `.mjs` relies on Node's require(esm)
+    // `.cjs` / `.mjs` pin the module format regardless of `"type"`; `.mjs` relies on Node's require(esm) (Node >= 22.12)
     case '.js':
     case '.cjs':
     case '.mjs':

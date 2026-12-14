@@ -27,14 +27,18 @@ describe('loadConfigFile', () => {
     expect(loaded.contentTypes).toEqual({ a: {} });
   });
 
-  it('loads the default export of a .mjs file', () => {
-    const file = write('index.mjs', 'export default { register() {}, contentTypes: { a: {} } };');
+  // require(esm) is unflagged from Node 22.12
+  it.skipIf(!(process.features as { require_module?: boolean }).require_module)(
+    'loads the default export of a .mjs file',
+    () => {
+      const file = write('index.mjs', 'export default { register() {}, contentTypes: { a: {} } };');
 
-    const loaded = loadConfigFile(file);
+      const loaded = loadConfigFile(file);
 
-    expect(loaded.register).toBeTypeOf('function');
-    expect(loaded.contentTypes).toEqual({ a: {} });
-  });
+      expect(loaded.register).toBeTypeOf('function');
+      expect(loaded.contentTypes).toEqual({ a: {} });
+    }
+  );
 
   it('returns an empty object for unsupported extensions', () => {
     expect(loadConfigFile(write('index.txt', 'a'))).toEqual({});
