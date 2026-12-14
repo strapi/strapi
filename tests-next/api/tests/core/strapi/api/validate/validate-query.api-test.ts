@@ -489,6 +489,157 @@ describe('Core API - Validate', () => {
         });
       });
 
+      describe('Keys under a scalar attribute, id or documentId', () => {
+        it.each<[string, Record<string, unknown>, string]>([
+          ['the same attribute', { name: { name: { $eq: 'x' } } }, 'Invalid key name'],
+          ['another attribute', { name: { misc: { $eq: 1 } } }, 'Invalid key misc at name'],
+          [
+            'an attribute under an integer',
+            { misc: { name: { $eq: 'x' } } },
+            'Invalid key name at misc',
+          ],
+          [
+            'a relation',
+            { name: { relations: { name: { $eq: 'x' } } } },
+            'Invalid key relations at name',
+          ],
+          [
+            'an attribute under $not',
+            { name: { $not: { name: { $eq: 'x' } } } },
+            'Invalid key name',
+          ],
+          [
+            'an attribute of a relation target',
+            { relations: { name: { name: { $eq: 'x' } } } },
+            'Invalid key name at relations.name',
+          ],
+          ['id', { name: { id: { $eq: 1 } } }, 'Invalid key id at name'],
+          ['documentId', { name: { documentId: { $eq: 'x' } } }, 'Invalid key documentId at name'],
+          [
+            'id of a relation target',
+            { relations: { name: { id: { $eq: 1 } } } },
+            'Invalid key id at relations.name',
+          ],
+          [
+            'documentId under $not',
+            { name: { $not: { documentId: { $eq: 'x' } } } },
+            'Invalid key documentId at name',
+          ],
+          ['an attribute under id', { id: { name: { $eq: 'x' } } }, 'Invalid key name'],
+          [
+            'an attribute under documentId',
+            { documentId: { name: { $eq: 'x' } } },
+            'Invalid key name',
+          ],
+          [
+            'an attribute under the id of a relation',
+            { relations: { id: { name: { $eq: 'x' } } } },
+            'Invalid key name at relations',
+          ],
+          ['id under id', { id: { id: { $eq: 1 } } }, 'Invalid key id'],
+          ['documentId under id', { id: { documentId: { $eq: 'x' } } }, 'Invalid key documentId'],
+          [
+            'an attribute under $not of documentId',
+            { documentId: { $not: { name: { $eq: 'x' } } } },
+            'Invalid key name',
+          ],
+        ])('Returns 400 on %s', async (_label, filters, message) => {
+          const res = await rq.get('/api/documents', { qs: { filters } });
+
+          expect(res.status).toEqual(400);
+          expect(res.body.error).toMatchObject({ name: 'ValidationError', message });
+        });
+
+        it('Applies $not on a scalar attribute', async () => {
+          const res = await rq.get('/api/documents', {
+            qs: { filters: { name: { $not: { $endsWith: 'B OO' } } } },
+          });
+
+          checkAPIResultLength(res, 2);
+        });
+
+        it.each<[string, () => Record<string, unknown>, () => Fixture[]]>([
+          [
+            'documentId at the root',
+            () => ({ documentId: { $eq: data.document[0].documentId } }),
+            () => [data.document[0]],
+          ],
+          [
+            'id at the root',
+            () => ({ id: { $in: [data.document[0].id, data.document[1].id] } }),
+            () => [data.document[0], data.document[1]],
+          ],
+          [
+            'id of a relation',
+            () => ({ relations: { id: { $eq: data.relation[1].id } } }),
+            () => [data.document[0], data.document[1]],
+          ],
+          [
+            'documentId of a relation',
+            () => ({ relations: { documentId: { $eq: data.relation[0].documentId } } }),
+            () => [data.document[0], data.document[2]],
+          ],
+          [
+            'id and documentId in $or',
+            () => ({
+              $or: [{ id: data.document[0].id }, { documentId: data.document[2].documentId }],
+            }),
+            () => [data.document[0], data.document[2]],
+          ],
+          ['id in $and', () => ({ $and: [{ id: data.document[1].id }] }), () => [data.document[1]]],
+          [
+            'documentId under $not',
+            () => ({ $not: { documentId: { $eq: data.document[0].documentId } } }),
+            () => [data.document[1], data.document[2]],
+          ],
+          [
+            '$not in the operators of documentId',
+            () => ({ documentId: { $not: { $eq: data.document[0].documentId } } }),
+            () => [data.document[1], data.document[2]],
+          ],
+          ['$null on id', () => ({ id: { $null: true } }), () => []],
+          ['$notNull on id', () => ({ id: { $notNull: true } }), () => data.document],
+          [
+            '$in on the id of a relation',
+            () => ({ relations: { id: { $in: [data.relation[0].id] } } }),
+            () => [data.document[0], data.document[2]],
+          ],
+        ])('Filters on %s', async (_label, filters, expected) => {
+          const res = await rq.get('/api/documents', { qs: { filters: filters() } });
+
+          checkAPIResultValidity(res);
+          expect(res.body.data.map((entry: Fixture) => entry.documentId).sort()).toEqual(
+            expected()
+              .map((entry) => entry.documentId)
+              .sort()
+          );
+        });
+
+        it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+          ['a key named like an attribute', { name: { name: { $eq: 'x' } } }, {}],
+          ['id', { name: { id: { $eq: 1 } } }, {}],
+          ['documentId under $not', { name: { $not: { documentId: { $eq: 'x' } } } }, { name: {} }],
+          ['an attribute under id', { id: { name: { $eq: 'x' } } }, {}],
+          ['id under documentId', { documentId: { id: { $eq: 1 } } }, {}],
+        ])('Sanitizes out %s', async (_label, filters, expected) => {
+          const sanitized = await sanitizeQuery({ filters }, 'api::document.document');
+
+          expect(sanitized).toEqual({ filters: expected });
+        });
+
+        it.each<[string, Record<string, unknown>]>([
+          ['id', { id: { $in: [1, 2] } }],
+          ['documentId', { documentId: { $not: { $eq: 'x' } } }],
+          ['$null on id', { id: { $null: true } }],
+          ['the id of a relation', { relations: { id: { $in: [1] } } }],
+          ['id and documentId in $or', { $or: [{ id: 1 }, { documentId: { $eq: 'x' } }] }],
+        ])('Keeps %s through sanitization', async (_label, filters) => {
+          const sanitized = await sanitizeQuery({ filters }, 'api::document.document');
+
+          expect(sanitized).toEqual({ filters });
+        });
+      });
+
       describe('Password', () => {
         describe('Basic (no modifiers)', () => {
           it.each<[string, Record<string, unknown>, ExpectedLength]>([

@@ -304,6 +304,32 @@ describe('Admin User CRUD (api)', () => {
       expect(res.body).toMatchObject(expectedBodyFormat());
       expect(res.body.data.results).toContainEqual(testData.user);
     });
+
+    test.each([
+      [
+        'resetPasswordToken',
+        { firstname: { resetPasswordToken: { $eq: 'x' } } },
+        'resetPasswordToken',
+      ],
+      ['password', { firstname: { password: { $eq: 'x' } } }, 'password'],
+      [
+        'an attribute in an object operand',
+        { firstname: { $eq: { resetPasswordToken: 'x' } } },
+        'resetPasswordToken',
+      ],
+    ])('7.3. Rejects %s under firstname (bad request)', async (_, filters, key) => {
+      const res = await rq({
+        url: '/admin/users',
+        method: 'GET',
+        qs: { filters },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        message: `Invalid key ${key} at firstname`,
+      });
+    });
   });
 
   test('8. Deletes a user (successfully)', async () => {
