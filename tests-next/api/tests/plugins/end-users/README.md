@@ -131,9 +131,9 @@ Helpers, beyond the harness table above:
   and `users-permissions-project.ts` (`setupUsersPermissionsProject`,
   `reseedUsersPermissionsProject`).
 
-`packages/plugins/end-users/scripts/adapter-races.ts`, a database rehearsal run by hand on Postgres
-and MySQL, still runs through the old runner and the helpers in `tests/api/plugins/end-users/utils/`,
-which stay for it.
+The old helpers in `tests/api/plugins/end-users/utils/` went with the legacy `/tests` folder, and so
+did `packages/plugins/end-users/scripts/adapter-races.ts`, a database race rehearsal that ran by hand
+on Postgres and MySQL through the old runner. It has no equivalent here yet.
 
 ## Runtimes
 

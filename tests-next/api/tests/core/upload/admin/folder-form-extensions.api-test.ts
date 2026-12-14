@@ -1,55 +1,112 @@
-import fs from 'fs';
-import path from 'path';
-import { createStrapiInstance } from 'api-tests/strapi';
-import { createAuthRequest } from 'api-tests/request';
-import { createUtils } from 'api-tests/utils';
-import { errors, z as zod } from '@strapi/utils';
-import type { Core, Data } from '@strapi/types';
+import path from 'node:path';
+
+import type { Data } from '@strapi/types';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+
+import { queryDb, runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+
+import { createAdminClient, setupApp, SUPER_ADMIN, type TestApp } from '../../../helpers';
+import { asRq, fixture, type Rq, type RqResponse } from '../utils/upload-files';
 
 const FOLDER_UID = 'plugin::upload.folder';
 const FILE_UID = 'plugin::upload.file';
 
+const prefix = 'folder_form_ext';
+
+const ownerRole = {
+  name: `${prefix}_owner`,
+  code: 'folder-form-owner',
+  description: 'Own files only',
+  permissions: [
+    {
+      action: 'plugin::upload.read',
+      subject: null,
+      conditions: ['admin::is-creator'],
+      properties: {},
+    },
+    { action: 'plugin::upload.assets.create', subject: null, conditions: [], properties: {} },
+  ],
+};
+
+const owner = {
+  firstname: 'folder-form',
+  lastname: 'owner',
+  email: `${prefix}_owner@strapi.io`,
+  password: 'FolderFormOwner1!',
+  roles: [ownerRole.code],
+};
+
+/** What the server script's steps saw (`server/folder-form-extensions.js`). */
+interface PluginCalls {
+  copyOf: Array<{ value?: unknown }>;
+  afterSave: Array<{ values: unknown; entityId: Data.ID }>;
+  validated: Array<{
+    values: unknown;
+    entityId: Data.ID | null;
+    userId: Data.ID;
+    canRead: boolean;
+  }>;
+  steps: string[];
+}
+
+let ctx: TestApp;
+let rq: Rq;
+let folderId: Data.ID;
+let originalId: Data.ID;
+
+const pluginCalls = () => runInServer<PluginCalls>(ctx.server, 'folder-form-extensions', 'calls');
+const resetPluginCalls = () => runInServer(ctx.server, 'folder-form-extensions', 'reset');
+// The copyOf of each upload to `POST /upload/files`, `undefined` when it sent none
+const copyOfRequests = async () => (await pluginCalls()).copyOf.map(({ value }) => value);
+
+const createFolder = (body: unknown) => rq({ method: 'POST', url: '/upload/folders', body });
+const updateFolder = (id: Data.ID | string, body: unknown) =>
+  rq({ method: 'PUT', url: `/upload/folders/${id}`, body });
+const uploadFile = (fileInfo: unknown, request: Rq = rq) =>
+  request({
+    method: 'POST',
+    url: '/upload/files',
+    formData: { files: fixture('rec.jpg'), fileInfo: JSON.stringify(fileInfo) },
+  });
+const findFolders = (name: string) =>
+  queryDb<unknown[]>(ctx.server, FOLDER_UID, 'findMany', {
+    where: { name: { $startsWith: name } },
+  });
+const deleteFolders = (where: Record<string, unknown>) =>
+  queryDb(ctx.server, FOLDER_UID, 'deleteMany', { where });
+const countFiles = () => queryDb<number>(ctx.server, FILE_UID, 'count', {});
+
+const fieldErrors = (res: RqResponse) =>
+  res.body.error?.details?.errors?.map((e: { path: string[]; message: string }) => [
+    e.path,
+    e.message,
+  ]);
+
+beforeAll(async () => {
+  ctx = await setupApp({
+    name: 'upload-folder-form-extensions',
+    scaffold(app) {
+      scaffoldServerScript(app, path.join(__dirname, 'server/folder-form-extensions.js'));
+    },
+    seed: {
+      adminRoles: [ownerRole],
+      adminUsers: [SUPER_ADMIN, owner],
+    },
+  });
+  rq = asRq(await createAdminClient(ctx.server, SUPER_ADMIN));
+
+  const folder = await createFolder({ name: `${prefix}_target`, parent: null });
+  expect(folder.status).toBe(201);
+  folderId = folder.body.data.id;
+
+  const original = await uploadFile({ name: `${prefix}_original.jpg` });
+  expect(original.status).toBe(201);
+  originalId = original.body.id;
+});
+
+afterAll(stopAllServers);
+
 describe('Upload folder form extensions and copies (api)', () => {
-  let strapi: Core.Strapi;
-  let rq: Awaited<ReturnType<typeof createAuthRequest>>;
-  let folderId: Data.ID;
-  let originalId: Data.ID;
-
-  const prefix = 'folder_form_ext';
-  const imagePath = path.join(__dirname, '../utils/rec.jpg');
-
-  const createFolder = (body: unknown) => rq({ method: 'POST', url: '/upload/folders', body });
-  const updateFolder = (id: Data.ID | string, body: unknown) =>
-    rq({ method: 'PUT', url: `/upload/folders/${id}`, body });
-  const uploadFile = (fileInfo: unknown) =>
-    rq({
-      method: 'POST',
-      url: '/upload/files',
-      formData: { files: fs.createReadStream(imagePath), fileInfo: JSON.stringify(fileInfo) },
-    });
-  const findFolders = (name: string) =>
-    strapi.db.query(FOLDER_UID).findMany({ where: { name: { $startsWith: name } } });
-
-  const fieldErrors = (res: { body: any }) =>
-    res.body.error?.details?.errors?.map((e: { path: string[]; message: string }) => [
-      e.path,
-      e.message,
-    ]);
-
-  beforeAll(async () => {
-    strapi = await createStrapiInstance();
-    rq = await createAuthRequest({ strapi });
-
-    folderId = (await createFolder({ name: `${prefix}_target`, parent: null })).body.data.id;
-    originalId = (await uploadFile({ name: `${prefix}_original.jpg` })).body.id;
-  });
-
-  afterAll(async () => {
-    await strapi.db.query(FOLDER_UID).deleteMany({ where: { name: { $startsWith: prefix } } });
-    await strapi.db.query(FILE_UID).deleteMany({ where: { name: { $startsWith: prefix } } });
-    await strapi.destroy();
-  });
-
   // Develop's answers without plugins, and the ones this change makes on purpose
   describe('without plugins', () => {
     const unspecified = 'this field has unspecified keys: plugins';
@@ -75,7 +132,7 @@ describe('Upload folder form extensions and copies (api)', () => {
         message,
       ]);
 
-      await strapi.db.query(FOLDER_UID).deleteMany({ where: { name: `${prefix}_matrix` } });
+      await deleteFolders({ name: `${prefix}_matrix` });
     });
 
     test.each([
@@ -106,30 +163,9 @@ describe('Upload folder form extensions and copies (api)', () => {
   });
 
   describe('Save as copy', () => {
-    const copyOfRequests = jest.fn();
+    beforeEach(resetPluginCalls);
 
-    beforeAll(() => {
-      strapi.db.lifecycles.subscribe({
-        models: [FILE_UID],
-        beforeCreate() {
-          // Core checks copyOf on this route only
-          const request = strapi.requestContext.get()?.request;
-          if (request?.method !== 'POST' || request.path !== '/upload/files') {
-            return;
-          }
-
-          const raw = request.body?.fileInfo;
-          const fileInfo = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          copyOfRequests(fileInfo?.copyOf);
-        },
-      });
-    });
-
-    beforeEach(() => {
-      copyOfRequests.mockReset();
-    });
-
-    test.each([
+    test.each<[string, { copyOf?: string | null }]>([
       ['no copyOf', {}],
       ['copyOf null', { copyOf: null }],
       ['the copied file id', { copyOf: 'original' }],
@@ -138,7 +174,7 @@ describe('Upload folder form extensions and copies (api)', () => {
       const copyOf = { original: originalId, 'original-string': String(originalId) }[
         String(extra.copyOf)
       ];
-      const fileInfo = {
+      const fileInfo: { name: string; caption: string; copyOf?: unknown } = {
         name: `${prefix}_copy.jpg`,
         caption: 'A caption',
         ...('copyOf' in extra ? { copyOf: copyOf ?? null } : {}),
@@ -149,7 +185,7 @@ describe('Upload folder form extensions and copies (api)', () => {
       expect(res.status).toBe(201);
       expect(res.body).toMatchObject({ name: `${prefix}_copy.jpg`, caption: 'A caption' });
       expect(res.body).not.toHaveProperty('copyOf');
-      expect(copyOfRequests).toHaveBeenCalledWith(fileInfo.copyOf);
+      expect(await copyOfRequests()).toContainEqual(fileInfo.copyOf);
     });
 
     test.each([
@@ -163,144 +199,61 @@ describe('Upload folder form extensions and copies (api)', () => {
         'fileInfo.copyOf must be a `strapiID` type, but the final value was: `-1`.',
       ],
     ])('refuses %s, saves nothing (develop: saved the copy)', async (_case, copyOf, message) => {
-      const before = await strapi.db.query(FILE_UID).count();
+      const before = await countFiles();
 
       const res = await uploadFile({ name: `${prefix}_bad_copy.jpg`, copyOf });
 
       expect([res.status, res.body.error?.message]).toEqual([400, message]);
       expect(fieldErrors(res)).toEqual([[['fileInfo', 'copyOf'], message]]);
-      expect(await strapi.db.query(FILE_UID).count()).toBe(before);
-      expect(copyOfRequests).not.toHaveBeenCalled();
+      expect(await countFiles()).toBe(before);
+      expect(await copyOfRequests()).toEqual([]);
     });
 
     describe('with read limited to own files', () => {
-      let utils: ReturnType<typeof createUtils>;
-      let role: { id: Data.ID };
-      let user: { id: Data.ID };
-      let rqOwner: Awaited<ReturnType<typeof createAuthRequest>>;
-      const password = 'FolderFormOwner1!';
-
-      const uploadAsOwner = (fileInfo: unknown) =>
-        rqOwner({
-          method: 'POST',
-          url: '/upload/files',
-          formData: { files: fs.createReadStream(imagePath), fileInfo: JSON.stringify(fileInfo) },
-        });
+      let rqOwner: Rq;
 
       beforeAll(async () => {
-        utils = createUtils(strapi);
-        role = await utils.createRole({ name: `${prefix}_owner`, description: 'Own files only' });
-        await utils.assignPermissionsToRole(role.id, [
-          {
-            action: 'plugin::upload.read',
-            subject: null,
-            conditions: ['admin::is-creator'],
-            properties: {},
-          },
-          { action: 'plugin::upload.assets.create', subject: null, conditions: [], properties: {} },
-        ]);
-        user = await utils.createUser({
-          firstname: 'folder-form',
-          lastname: 'owner',
-          email: `${prefix}_owner@strapi.io`,
-          password,
-          isActive: true,
-          roles: [role.id],
-        });
-        rqOwner = await createAuthRequest({
-          strapi,
-          userInfo: { email: `${prefix}_owner@strapi.io`, password },
-        });
-      });
-
-      afterAll(async () => {
-        await utils.deleteUsersById([user.id]);
-        await utils.deleteRolesById([role.id]);
+        rqOwner = asRq(await createAdminClient(ctx.server, owner));
       });
 
       test('refuses a copy of a file the user cannot read, saves nothing (develop: saved it)', async () => {
-        const before = await strapi.db.query(FILE_UID).count();
+        const before = await countFiles();
 
-        const res = await uploadAsOwner({ name: `${prefix}_foreign_copy.jpg`, copyOf: originalId });
+        const res = await uploadFile(
+          { name: `${prefix}_foreign_copy.jpg`, copyOf: originalId },
+          rqOwner
+        );
 
         expect([res.status, res.body.error?.message]).toEqual([403, 'Forbidden']);
-        expect(await strapi.db.query(FILE_UID).count()).toBe(before);
-        expect(copyOfRequests).not.toHaveBeenCalled();
+        expect(await countFiles()).toBe(before);
+        expect(await copyOfRequests()).toEqual([]);
       });
 
       test('saves a copy of a file the user created', async () => {
-        const own = await uploadAsOwner({ name: `${prefix}_own.jpg` });
-        copyOfRequests.mockReset();
+        const own = await uploadFile({ name: `${prefix}_own.jpg` }, rqOwner);
+        expect(own.status).toBe(201);
+        await resetPluginCalls();
 
-        const res = await uploadAsOwner({ name: `${prefix}_own_copy.jpg`, copyOf: own.body.id });
+        const res = await uploadFile(
+          { name: `${prefix}_own_copy.jpg`, copyOf: own.body.id },
+          rqOwner
+        );
 
         expect(res.status).toBe(201);
-        expect(copyOfRequests).toHaveBeenCalledWith(own.body.id);
+        expect(await copyOfRequests()).toContainEqual(own.body.id);
       });
     });
   });
 
   describe('with a plugin', () => {
-    const afterSave = jest.fn();
-    const validated = jest.fn();
-    const steps = jest.fn();
-    const spacesSchema = zod.object({ space: zod.string().min(1) });
-
-    beforeAll(() => {
-      strapi.service('admin::form-extensions').unstable_addInputParams('upload-folder', {
-        spaces: {
-          schema: spacesSchema,
-          validate: ({ values, entityId, user, ability }) => {
-            validated({
-              values,
-              entityId,
-              userId: user.id,
-              canRead: ability.can('plugin::upload.read'),
-            });
-
-            if (values?.space === 'forbidden') {
-              throw new errors.ValidationError('This space is not allowed');
-            }
-          },
-          // The plugin checks the parent folder, which only beforeSave gets
-          beforeSave: ({ values, data }) => {
-            steps('beforeSave');
-
-            if (values?.space === 'not-in-parent' && data.parent != null) {
-              throw new errors.ValidationError('Subfolders follow their top-level folder', {
-                errors: [{ path: ['space'], message: 'Inherited from the parent folder' }],
-              });
-            }
-
-            return values?.space === 'bad-name' ? { ...data, name: 'a/b' } : data;
-          },
-          afterSave,
-        },
-      });
-
-      // How a plugin saves its own value in the folder's insert: `beforeSave` only changes core values
-      strapi.db.lifecycles.subscribe({
-        models: [FOLDER_UID],
-        beforeCreate(event) {
-          const request = strapi.requestContext.get()?.request;
-          if (request?.method !== 'POST' || request.path !== '/upload/folders') {
-            return;
-          }
-
-          steps('beforeCreate');
-          if (request.body?.plugins?.spaces?.space === 'stamped') {
-            event.params.data.name = `${event.params.data.name}_stamped`;
-          }
-        },
-      });
+    beforeAll(async () => {
+      await runInServer(ctx.server, 'folder-form-extensions', 'registerSpaces');
     });
 
     beforeEach(async () => {
-      // Runs the plugin steps too, so before the mocks are reset
+      // Runs the plugin steps too, so before the calls are reset
       await updateFolder(folderId, { name: `${prefix}_target` });
-      afterSave.mockReset();
-      validated.mockReset();
-      steps.mockReset();
+      await resetPluginCalls();
     });
 
     test('runs beforeSave before the insert, where a beforeCreate lifecycle can add a value', async () => {
@@ -310,10 +263,11 @@ describe('Upload folder form extensions and copies (api)', () => {
         plugins: { spaces: { space: 'stamped' } },
       });
 
+      const calls = await pluginCalls();
       expect(res.status).toBe(201);
-      expect(steps.mock.calls).toEqual([['beforeSave'], ['beforeCreate']]);
+      expect(calls.steps).toEqual(['beforeSave', 'beforeCreate']);
       expect(res.body.data.name).toBe(`${prefix}_stamp_stamped`);
-      expect(afterSave).toHaveBeenCalledTimes(1);
+      expect(calls.afterSave).toHaveLength(1);
     });
 
     const routes = [
@@ -334,10 +288,8 @@ describe('Upload folder form extensions and copies (api)', () => {
     ];
 
     afterEach(async () => {
-      await strapi.db.query(FOLDER_UID).deleteMany({ where: { name: `${prefix}_new` } });
-      await strapi.db
-        .query(FOLDER_UID)
-        .deleteMany({ where: { name: { $startsWith: `${prefix}_sub` } } });
+      await deleteFolders({ name: `${prefix}_new` });
+      await deleteFolders({ name: { $startsWith: `${prefix}_sub` } });
     });
 
     test.each(routes)(
@@ -345,16 +297,17 @@ describe('Upload folder form extensions and copies (api)', () => {
       async ({ route, send, savedName, okStatus }) => {
         const res = await send({ spaces: { space: 'france' } });
 
+        const calls = await pluginCalls();
         expect(res.status).toBe(okStatus);
         expect(res.body.data).toMatchObject({ name: savedName });
         expect(res.body.data).not.toHaveProperty('plugins');
-        expect(validated).toHaveBeenCalledWith({
+        expect(calls.validated).toContainEqual({
           values: { space: 'france' },
-          entityId: route === 'create' ? undefined : folderId,
+          entityId: route === 'create' ? null : folderId,
           userId: expect.any(Number),
           canRead: true,
         });
-        expect(afterSave).toHaveBeenCalledWith(
+        expect(calls.afterSave).toContainEqual(
           expect.objectContaining({ values: { space: 'france' }, entityId: res.body.data.id })
         );
       }
@@ -375,7 +328,7 @@ describe('Upload folder form extensions and copies (api)', () => {
           [['plugins', 'spaces'], 'This space is not allowed'],
         ]);
         expect(await findFolders(savedName)).toEqual([]);
-        expect(afterSave).not.toHaveBeenCalled();
+        expect((await pluginCalls()).afterSave).toEqual([]);
       }
     );
 
@@ -411,7 +364,9 @@ describe('Upload folder form extensions and copies (api)', () => {
     });
 
     test('a failure after the create answers 500 and deletes the new folder', async () => {
-      afterSave.mockRejectedValueOnce(new Error('Plugin save failed'));
+      await runInServer(ctx.server, 'folder-form-extensions', 'failNextAfterSave', {
+        message: 'Plugin save failed',
+      });
 
       const res = await createFolder({
         name: `${prefix}_new`,
@@ -424,7 +379,9 @@ describe('Upload folder form extensions and copies (api)', () => {
     });
 
     test('a failure after the update answers 500 and keeps the renamed folder', async () => {
-      afterSave.mockRejectedValueOnce(new Error('Plugin save failed'));
+      await runInServer(ctx.server, 'folder-form-extensions', 'failNextAfterSave', {
+        message: 'Plugin save failed',
+      });
 
       const res = await updateFolder(folderId, {
         name: `${prefix}_renamed`,
@@ -439,7 +396,9 @@ describe('Upload folder form extensions and copies (api)', () => {
       const res = await createFolder({ name: `${prefix}_sub`, parent: folderId });
 
       expect(res.status).toBe(201);
-      expect(validated).toHaveBeenCalledWith(expect.objectContaining({ values: undefined }));
+      expect((await pluginCalls()).validated).toContainEqual(
+        expect.objectContaining({ values: null })
+      );
     });
   });
 });

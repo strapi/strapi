@@ -1,7 +1,7 @@
 import type { ContentTypeDefinition } from '@strapi/tests-shared';
 
 /**
- * `form.article` of the old api-tests generators (packages/utils/api-tests/generators.js), as
+ * `form.article` of the old api-tests generators, as
  * `scaffoldContentType` takes it. The old builder created it through the Content-Type Builder,
  * which also wrote the other side of `author` (`targetAttribute: 'articles'`) on the
  * users-permissions user. A scaffold can't add an attribute to a plugin's content type, so
