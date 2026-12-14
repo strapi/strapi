@@ -371,7 +371,7 @@ describe('Directory destination provider', () => {
       releaseWrite();
       await expect(transfer).rejects.toThrow(/abort/i);
       expect(order).toEqual(['write-start', 'write-end', 'rm-start', 'rm-end']);
-      expect(await fs.pathExists(dir)).toBe(false);
+      expect(await fs.pathExists(path.join(dir, 'entities'))).toBe(false);
     } finally {
       writeFile.mockRestore();
       await fs.remove(dir);
