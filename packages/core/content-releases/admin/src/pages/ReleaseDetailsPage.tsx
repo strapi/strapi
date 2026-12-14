@@ -1446,6 +1446,8 @@ const ReleaseDetailsPage = () => {
         type: 'danger',
         message: formatAPIError(response.error),
       });
+
+      return response.error;
     } else {
       // Otherwise, the response returns an object with 'error', handle a generic error
       toggleNotification({
@@ -1488,6 +1490,7 @@ const ReleaseDetailsPage = () => {
           open={isEditDrawerOpen}
           onClose={toggleEditDrawer}
           onSubmit={handleEditRelease}
+          releaseId={releaseData.id}
           title={formatMessage({
             id: 'content-releases.release-drawer.edit.title',
             defaultMessage: 'Edit release',

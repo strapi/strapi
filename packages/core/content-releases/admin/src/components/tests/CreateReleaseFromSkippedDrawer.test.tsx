@@ -9,6 +9,9 @@ import {
   CreateReleaseFromSkippedDrawer,
 } from '../CreateReleaseFromSkippedDrawer';
 
+import type { unstable_FormFieldsProps } from '@strapi/admin/strapi-admin';
+import type { RenderOptions } from '@strapi/admin/strapi-admin/test';
+
 const skippedAction = (id: number, title: string, type: 'publish' | 'unpublish' = 'publish') => ({
   id,
   type,
@@ -97,14 +100,20 @@ const captureCreateRequest = () => {
   return requestBody;
 };
 
-const renderDrawer = () =>
+const renderDrawer = (options?: RenderOptions) =>
   render(
     <CreateReleaseFromSkippedDrawer
       release={{ id: 1, name: 'Autumn campaign' }}
       open
       onClose={jest.fn()}
-    />
+    />,
+    options
   );
+
+/** A plugin field that shows the release the new one starts from */
+const SpaceField = ({ entityId, copyOf }: unstable_FormFieldsProps) => (
+  <p>{`Space field of ${entityId ?? 'new'}, copy of ${copyOf ?? 'nothing'}`}</p>
+);
 
 describe('CreateReleaseFromSkippedDrawer', () => {
   it('lists the skipped entries and defaults to releasing the ready ones', async () => {
@@ -122,6 +131,18 @@ describe('CreateReleaseFromSkippedDrawer', () => {
       'Autumn campaign - skipped entries'
     );
     expect(screen.getByRole('radio', { name: 'Release all ready items' })).toBeChecked();
+  });
+
+  it('gives a plugin field the source release', async () => {
+    const formFields = {
+      get: (form: string) =>
+        form === 'release' ? [{ pluginId: 'spaces', Component: SpaceField }] : [],
+      replaces: () => false,
+    } as unknown as NonNullable<NonNullable<RenderOptions['providerOptions']>['formFields']>;
+
+    renderDrawer({ providerOptions: { formFields } });
+
+    expect(await screen.findByText('Space field of new, copy of 1')).toBeInTheDocument();
   });
 
   it('leaves the date empty for the user to pick', async () => {
