@@ -83,6 +83,7 @@ const articleModel = {
     id: { type: 'integer' },
     title: { type: 'string' },
     content: { type: 'text' },
+    publishedAt: { type: 'datetime' },
     createdBy: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
     updatedBy: { type: 'relation', relation: 'oneToOne', target: 'admin::user' },
   },
@@ -215,6 +216,14 @@ describe('Permissions Manager - Validate', () => {
     ])('accepts %s', async (_, filters) => {
       await expect(
         userValidateHelpers.validateQuery({ filters }, { subject: adminUserModel.uid })
+      ).resolves.toBe(true);
+    });
+
+    it('accepts a list of dates', async () => {
+      const filters = { publishedAt: [new Date('2022-03-17T15:06:57.878Z')] };
+
+      await expect(
+        articleValidateHelpers.validateQuery({ filters }, { subject: articleModel.uid })
       ).resolves.toBe(true);
     });
   });

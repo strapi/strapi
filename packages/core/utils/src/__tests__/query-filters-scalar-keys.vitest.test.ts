@@ -96,6 +96,18 @@ describe('filters - keys under a scalar attribute', () => {
     ['an operator', { title: { $not: { $eq: 'x' } } }, { title: { $not: { $eq: 'x' } } }],
     ['an attribute in a list', { title: ['a', { title: { $eq: 'x' } }] }, { title: ['a'] }],
     ['an attribute in an object operand', { title: { $eq: { title: 'x' } } }, { title: {} }],
+    ['documentId in an object operand', { title: { $eq: { documentId: 'x' } } }, { title: {} }],
+    ['id in an object operand', { title: { $ne: { id: 1 } } }, { title: {} }],
+    [
+      'a list of dates',
+      { title: [new Date('2022-03-17T15:06:57.878Z')] },
+      { title: [new Date('2022-03-17T15:06:57.878Z')] },
+    ],
+    [
+      '$in over dates',
+      { title: { $in: [new Date('2022-03-17T15:06:57.878Z')] } },
+      { title: { $in: [new Date('2022-03-17T15:06:57.878Z')] } },
+    ],
     [
       'a key in an object operand',
       { title: { $eq: { foo: 'x' } } },

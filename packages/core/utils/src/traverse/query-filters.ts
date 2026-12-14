@@ -1,4 +1,4 @@
-import { isObject, isEmpty, cloneDeep, omit } from 'lodash';
+import { isObject, isPlainObject, isEmpty, cloneDeep, omit } from 'lodash';
 
 import { curry } from '../curry';
 import { constants, isScalarAttribute } from '../content-types';
@@ -27,7 +27,13 @@ const createOperatorMapSchema = (schema: Model): Model => {
 const isFilterLikeObject = (value: Record<string, unknown>, schema?: Model) => {
   const model = schema === undefined ? undefined : (operatorMapModels.get(schema) ?? schema);
 
-  return Object.keys(value).some((k) => isOperator(k) || Boolean(model?.attributes?.[k]));
+  return Object.keys(value).some(
+    (k) =>
+      isOperator(k) ||
+      k === ID_ATTRIBUTE ||
+      k === DOC_ID_ATTRIBUTE ||
+      Boolean(model?.attributes?.[k])
+  );
 };
 
 const filters = traverseFactory()
@@ -46,7 +52,9 @@ const filters = traverseFactory()
           return recurse(visitor, { ...options, path: newPath }, filter);
         })
         // todo: move that to the visitors
-      ).then((res) => res.filter((val) => !(isObject(val) && isEmpty(val))));
+      ).then((res) =>
+        res.filter((val) => !((isPlainObject(val) || Array.isArray(val)) && isEmpty(val)))
+      );
     }
   )
   .intercept(
