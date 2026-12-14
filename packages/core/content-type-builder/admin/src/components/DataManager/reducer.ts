@@ -1155,8 +1155,14 @@ const slice = createUndoRedoSlice(
           options: {
             draftAndPublish,
           },
-          pluginOptions,
         });
+
+        type.pluginOptions = {
+          ...type.pluginOptions,
+          ...Object.fromEntries(
+            Object.entries(pluginOptions ?? {}).filter(([, v]) => v !== undefined)
+          ),
+        };
 
         if (kind && kind !== previousKind) {
           const oldSection = state.contentStructure.sections[sectionKeyForKind(previousKind)];

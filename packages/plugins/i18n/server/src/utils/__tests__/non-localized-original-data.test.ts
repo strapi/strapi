@@ -44,6 +44,38 @@ describe('getOriginalNonLocalizedLookup', () => {
     });
   });
 
+  it('scopes an update that publishes to the requested locale published row', () => {
+    expect(
+      getOriginalNonLocalizedLookup({
+        documentId: 'doc-1',
+        locale: 'fr',
+        action: 'update',
+        status: 'published',
+        hasDraftAndPublish: true,
+        defaultLocale: 'en',
+      })
+    ).toEqual({
+      documentId: 'doc-1',
+      locale: 'fr',
+      publishedAt: { $ne: null },
+    });
+
+    expect(
+      getOriginalNonLocalizedLookup({
+        documentId: 'doc-1',
+        locale: 'fr',
+        action: 'update',
+        status: 'draft',
+        hasDraftAndPublish: true,
+        defaultLocale: 'en',
+      })
+    ).toEqual({
+      documentId: 'doc-1',
+      locale: 'fr',
+      publishedAt: { $null: true },
+    });
+  });
+
   it('falls back to the default locale when locale is missing or *', () => {
     expect(
       getOriginalNonLocalizedLookup({

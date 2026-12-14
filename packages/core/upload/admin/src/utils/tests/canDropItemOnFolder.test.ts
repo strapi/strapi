@@ -1,4 +1,4 @@
-import { canDropItemOnFolder, isFolderDescendantOf } from '../canDropItemOnFolder';
+import { canDropItemOnFolder, getDropRefusal, isFolderDescendantOf } from '../canDropItemOnFolder';
 
 import type { FolderNode } from '../../../../shared/contracts/folders';
 import type { DragItemData } from '../../types/dnd';
@@ -33,6 +33,29 @@ describe('isFolderDescendantOf', () => {
   it('returns false for siblings and unrelated folders', () => {
     expect(isFolderDescendantOf(folderStructure, 2, 5)).toBe(false);
     expect(isFolderDescendantOf(folderStructure, 1, 5)).toBe(false);
+  });
+
+  it('returns true for descendants several levels down', () => {
+    expect(isFolderDescendantOf(folderStructure, 1, 3)).toBe(true);
+    expect(isFolderDescendantOf(folderStructure, 1, 4)).toBe(true);
+  });
+
+  it('returns false for a folder the structure does not list', () => {
+    expect(isFolderDescendantOf(folderStructure, 1, 99)).toBe(false);
+    expect(isFolderDescendantOf([], 1, 3)).toBe(false);
+  });
+
+  it('reads a refetched structure, not the one it saw first', () => {
+    expect(isFolderDescendantOf(folderStructure, 5, 3)).toBe(false);
+
+    // The same folders after "Used" moved into "Sibling"
+    const refetched: FolderNode[] = [
+      { id: 1, name: 'Marketing', children: [{ id: 2, name: '2023', children: [] }] },
+      { id: 5, name: 'Sibling', children: [{ id: 3, name: 'Used', children: [] }] },
+    ];
+
+    expect(isFolderDescendantOf(refetched, 5, 3)).toBe(true);
+    expect(isFolderDescendantOf(refetched, 2, 3)).toBe(false);
   });
 });
 
@@ -157,5 +180,52 @@ describe('canDropItemOnFolder', () => {
         })
       ).toBe(false);
     });
+  });
+});
+
+describe('getDropRefusal', () => {
+  const reason = 'Central folders are managed in the Control center.';
+  const structure: FolderNode[] = [
+    { id: 1, name: 'Central', readOnly: true, readOnlyReason: reason, children: [] },
+    { id: 2, name: 'Own', children: [] },
+  ];
+  const file = (folderId: number | null): DragItemData => ({
+    kind: 'file',
+    id: 10,
+    name: 'hero.png',
+    folderId,
+  });
+
+  it('refuses a read-only folder with its reason, for drops and the move dialog alike', () => {
+    expect(
+      getDropRefusal({ items: [file(2)], targetFolderId: 1, folderStructure: structure })
+    ).toEqual({ kind: 'read-only', reason });
+    expect(
+      canDropItemOnFolder({ items: [file(2)], targetFolderId: 1, folderStructure: structure })
+    ).toBe(false);
+  });
+
+  it('keeps a move where the items already are invalid, so it stays silent', () => {
+    expect(
+      getDropRefusal({ items: [file(1)], targetFolderId: 1, folderStructure: structure })
+    ).toEqual({ kind: 'invalid' });
+  });
+
+  it('refuses a folder the structure does not list yet, silently like the drop highlight', () => {
+    expect(getDropRefusal({ items: [file(2)], targetFolderId: 1, folderStructure: [] })).toEqual({
+      kind: 'invalid',
+    });
+    expect(
+      getDropRefusal({ items: [file(2)], targetFolderId: 9, folderStructure: structure })
+    ).toEqual({ kind: 'invalid' });
+  });
+
+  it('allows writable folders and the root', () => {
+    expect(
+      getDropRefusal({ items: [file(1)], targetFolderId: 2, folderStructure: structure })
+    ).toBeNull();
+    expect(
+      getDropRefusal({ items: [file(1)], targetFolderId: null, folderStructure: structure })
+    ).toBeNull();
   });
 });

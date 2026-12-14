@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test';
+
 import { expect, test } from '../../../../fixtures';
 import { RolePage, RolesPage, UserPage, UsersPage } from '../../../../pages';
 
@@ -17,25 +19,38 @@ const USER_FULL_NAME = `${TARGET_USER.firstname} ${TARGET_USER.lastname}`;
 // A user of its own with the Editor role, not the `editor` role user the other files log in with.
 test.use({ seedPlan: { adminUsers: [{ ...TARGET_USER, roles: ['strapi-editor'] }] } });
 
+/** The pages of the scenario, opened on the admin home. */
+const openAdmin = async (page: Page) => {
+  await page.goto('/admin');
+  return {
+    roles: new RolesPage(page),
+    role: new RolePage(page),
+    users: new UsersPage(page),
+    user: new UserPage(page),
+  };
+};
+
+/** Replaces the user's role, from the Users page. */
+const assignRoleToUser = async (
+  { users, user }: Awaited<ReturnType<typeof openAdmin>>,
+  from: string,
+  to: string
+) => {
+  await users.open();
+  await users.openUser(USER_FULL_NAME);
+  await user.changeRoles({ remove: [from], add: [to] });
+  await user.save();
+};
+
+// One flow, one step per test: each step builds on the data the previous one wrote (the `file`
+// reset scope keeps it), and gets its own test timeout. The flow is too long for one on WebKit
+// in CI. Serial: a failed step skips the next ones, and a step never runs alone.
 test.describe('RBAC - Full Role Management Flow', () => {
-  test('Administrator creates, assigns, and edits a role', async ({ page, seeded }) => {
-    const [{ email }] = seeded.adminUsers;
-    const roles = new RolesPage(page);
-    const role = new RolePage(page);
-    const users = new UsersPage(page);
-    const user = new UserPage(page);
+  test.describe.configure({ mode: 'serial' });
 
-    /** Replaces the user's role, from the Users page. */
-    const assignRoleToUser = async (from: string, to: string) => {
-      await users.open();
-      await users.openUser(USER_FULL_NAME);
-      await user.changeRoles({ remove: [from], add: [to] });
-      await user.save();
-    };
+  test('Administrator creates a role with the publish permission', async ({ page }) => {
+    const { roles, role } = await openAdmin(page);
 
-    await page.goto('/admin');
-
-    // Step 1: create a new role, with the "publish" permission for articles
     await roles.open();
     await roles.addRole();
     await role.fill(NEW_ROLE);
@@ -49,16 +64,23 @@ test.describe('RBAC - Full Role Management Flow', () => {
     await expect(roles.row(NEW_ROLE.name)).toBeVisible();
     await expect(roles.cell(NEW_ROLE.name, NEW_ROLE.name)).toBeVisible();
     await expect(roles.cell(NEW_ROLE.name, NEW_ROLE.description)).toBeVisible();
+  });
 
-    // Step 2: assign the new role to a user
-    await assignRoleToUser(OLD_ROLE.name, NEW_ROLE.name);
+  test('Administrator assigns the role to a user', async ({ page, seeded }) => {
+    const [{ email }] = seeded.adminUsers;
+    const pages = await openAdmin(page);
+
+    await assignRoleToUser(pages, OLD_ROLE.name, NEW_ROLE.name);
 
     // Verify the user has the correct role
-    await users.open();
+    await pages.users.open();
 
-    await expect(users.row(`${USER_FULL_NAME} ${email} ${NEW_ROLE.name}`)).toBeVisible();
+    await expect(pages.users.row(`${USER_FULL_NAME} ${email} ${NEW_ROLE.name}`)).toBeVisible();
+  });
 
-    // Step 3: edit the permissions of the role
+  test('Administrator edits the permissions of the role', async ({ page }) => {
+    const { roles, role } = await openAdmin(page);
+
     await roles.open();
     await roles.openRole(NEW_ROLE.name);
     await role.openPermissionsTab('Collection Types');
@@ -80,15 +102,17 @@ test.describe('RBAC - Full Role Management Flow', () => {
       await expect(role.permission(action, 'article')).toBeChecked();
     }
     await expect(role.permission('Publish', 'article')).not.toBeChecked();
+  });
 
-    // Step 4: revert the roles' assignment for the user
-    await assignRoleToUser(NEW_ROLE.name, OLD_ROLE.name);
+  test('Administrator gives the user back its role and deletes the new one', async ({ page }) => {
+    const pages = await openAdmin(page);
 
-    // Step 5: delete the created role
-    await roles.open();
-    await roles.deleteRole(NEW_ROLE.name);
+    await assignRoleToUser(pages, NEW_ROLE.name, OLD_ROLE.name);
+
+    await pages.roles.open();
+    await pages.roles.deleteRole(NEW_ROLE.name);
 
     // Verify the role has been deleted
-    await expect(roles.row(NEW_ROLE.name)).toBeHidden();
+    await expect(pages.roles.row(NEW_ROLE.name)).toBeHidden();
   });
 });

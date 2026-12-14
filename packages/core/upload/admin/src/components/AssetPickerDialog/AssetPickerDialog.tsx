@@ -127,6 +127,7 @@ const PICKER_LIST_SETTINGS = {
   showItemActions: false,
   // Three tiles per row in the 672px content width.
   gridMinTileWidth: '200px',
+  showPluginColumns: false,
 } as const;
 
 /** In the picker a plain click on an asset picks it (or un-picks it). */

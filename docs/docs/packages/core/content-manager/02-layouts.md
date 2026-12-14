@@ -145,6 +145,8 @@ The `cellFormatter` property is paramount to plugin developers being able to inj
 
 The third argument, `meta`, holds the `collectionType` and `model` of the list view. Its type is exported as `ListCellMeta` from `@strapi/content-manager/strapi-admin`.
 
+The bulk publish modal has its own column hook, with the same header shape. Read [Bulk publish column and selection label](./08-bulk-publish-extensions.md).
+
 :::caution Pass fields, never spread the row
 The row is user data. A content type can have attributes named `ref` or `key`. React treats them as the special `ref` and `key` props when you spread the row into a component: a string `ref` crashes the list view ("Function components cannot have string refs") and `key` is dropped. Read the fields your cell needs and pass them explicitly:
 

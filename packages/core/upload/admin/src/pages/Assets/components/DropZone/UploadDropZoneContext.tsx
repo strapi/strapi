@@ -57,12 +57,18 @@ interface UploadDropZoneProps {
    * file onto an inviting target that then silently discards it.
    */
   disabled?: boolean;
+  /**
+   * Called when files are dropped while the zone is `disabled`, so the page can say why
+   * (a read-only folder). Without it, a disabled zone refuses the drop outright.
+   */
+  onRefusedDrop?: () => void;
 }
 
 export const UploadDropZoneProvider = ({
   children,
   onDrop,
   disabled = false,
+  onRefusedDrop,
 }: UploadDropZoneProps) => {
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
@@ -130,11 +136,16 @@ export const UploadDropZoneProvider = ({
     }
   }, []);
 
-  const handleDragOver = useCallback((e: DragEvent<HTMLElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    e.dataTransfer.dropEffect = 'copy';
-  }, []);
+  const handleDragOver = useCallback(
+    (e: DragEvent<HTMLElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      // A zone that takes nothing says so with the cursor. One that explains a refusal
+      // still accepts the drop, or the browser would never fire it.
+      e.dataTransfer.dropEffect = disabled && !onRefusedDrop ? 'none' : 'copy';
+    },
+    [disabled, onRefusedDrop]
+  );
 
   const handleDrop = useCallback(
     (e: DragEvent<HTMLElement>) => {
@@ -144,6 +155,10 @@ export const UploadDropZoneProvider = ({
       dragCounterRef.current = 0;
 
       if (disabled) {
+        if (e.dataTransfer.files?.length) {
+          onRefusedDrop?.();
+        }
+
         return;
       }
 
@@ -152,7 +167,7 @@ export const UploadDropZoneProvider = ({
         onDrop(Array.from(files));
       }
     },
-    [onDrop, disabled]
+    [onDrop, disabled, onRefusedDrop]
   );
 
   return (
