@@ -1,8 +1,16 @@
 import path from 'node:path';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
-import { queryDb, runInServer, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+import {
+  documents,
+  queryDb,
+  runInServer,
+  scaffoldContentType,
+  scaffoldServerScript,
+  stopAllServers,
+} from '@strapi/tests-shared';
 import { describeIfFeature } from '@strapi/tests-shared/vitest';
+import type { UID } from '@strapi/types';
 
 import { createAdminClient, setupApp, SUPER_ADMIN, type Client, type TestApp } from '../../helpers';
 
@@ -17,6 +25,8 @@ interface PluginCalls {
  * Plugins send their own values with the release form, under `plugins.<pluginId>`, through
  * `admin::form-extensions`, as with the role, user and API token forms.
  */
+const articleUID: UID.ContentType = 'api::release-ext-article.release-ext-article';
+
 let ctx: TestApp;
 let rq: Client;
 
@@ -36,6 +46,13 @@ beforeAll(async () => {
   ctx = await setupApp({
     name: 'release-form-extensions',
     scaffold(app) {
+      scaffoldContentType(app, {
+        singularName: 'release-ext-article',
+        pluralName: 'release-ext-articles',
+        displayName: 'Release Ext Article',
+        draftAndPublish: true,
+        attributes: { title: { type: 'string' } },
+      });
       scaffoldServerScript(app, path.join(__dirname, 'server/release-form-extensions.js'));
     },
   });
@@ -158,6 +175,102 @@ describeIfFeature(
           expect((await pluginCalls()).validatedIds).toEqual([]);
         }
       );
+
+      describe('read-only releases', () => {
+        const createRelease = async (name: string) =>
+          (await rq.post('/content-releases', { body: { ...newRelease(), name } })).body.data
+            .id as number;
+
+        test('marks a read-only release on the list and the details', async () => {
+          const id = await createRelease(`Managed ${counter}`);
+          const editable = await createRelease(`Open ${counter}`);
+
+          const details = await rq.get(`/content-releases/${id}`);
+          expect(details.body.data).toMatchObject({
+            readOnly: true,
+            readOnlyReason: 'Managed from the Control center',
+          });
+
+          const list = await rq.get('/content-releases?pageSize=100');
+          const byId = new Map(
+            list.body.data.map((release: { id: number }) => [release.id, release])
+          );
+          expect(byId.get(id)).toMatchObject({ readOnly: true });
+          expect(byId.get(editable)).not.toHaveProperty('readOnly');
+        });
+
+        test('refuses update, delete and publish with the reason, before the plugin steps', async () => {
+          const id = await createRelease(`Managed ${counter}`);
+          await run('reset');
+
+          const update = await rq.put(`/content-releases/${id}`, {
+            body: newRelease({ plugins: { spaces: { space: 'de' } } }),
+          });
+          const remove = await rq.delete(`/content-releases/${id}`);
+          const publish = await rq.post(`/content-releases/${id}/publish`);
+
+          for (const res of [update, remove, publish]) {
+            expect(res.status).toBe(400);
+            expect(res.body.error.message).toBe('Managed from the Control center');
+          }
+          expect((await pluginCalls()).validatedIds).toEqual([]);
+          expect((await rq.get(`/content-releases/${id}`)).status).toBe(200);
+        });
+
+        test('still takes entries, and answers 404 for a missing release first', async () => {
+          const id = await createRelease(`Managed ${counter}`);
+          const article = await documents<{ documentId: string }>(
+            ctx.server,
+            articleUID,
+            'create',
+            {
+              data: { title: 'Article' },
+            }
+          );
+
+          const added = await rq.post(`/content-releases/${id}/actions`, {
+            body: { contentType: articleUID, entryDocumentId: article.documentId, type: 'publish' },
+          });
+
+          expect(added.status).toBe(201);
+          expect((await rq.delete('/content-releases/999999')).status).toBe(404);
+          expect((await rq.post('/content-releases/999999/publish')).status).toBe(404);
+        });
+      });
+
+      describe('plugin group by', () => {
+        test('groups the entries by the names the plugin gives', async () => {
+          const created = await rq.post('/content-releases', { body: newRelease() });
+          const { id } = created.body.data;
+
+          for (const type of ['publish', 'unpublish']) {
+            const article = await documents<{ documentId: string }>(
+              ctx.server,
+              articleUID,
+              'create',
+              { data: { title: `Article ${type}` } }
+            );
+            await rq.post(`/content-releases/${id}/actions`, {
+              body: { contentType: articleUID, entryDocumentId: article.documentId, type },
+            });
+          }
+
+          const res = await rq.get(`/content-releases/${id}/actions?groupBy=plugin::spaces`);
+
+          expect(res.status).toBe(200);
+          expect(Object.keys(res.body.data)).toEqual(['To publish', 'To unpublish']);
+        });
+
+        test('answers 400 for a group by no plugin added', async () => {
+          const created = await rq.post('/content-releases', { body: newRelease() });
+
+          const res = await rq.get(
+            `/content-releases/${created.body.data.id}/actions?groupBy=plugin::other`
+          );
+
+          expect(res.status).toBe(400);
+        });
+      });
     });
   }
 );

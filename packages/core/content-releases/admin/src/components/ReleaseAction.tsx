@@ -9,15 +9,7 @@ import {
   FormikUnsavedChangesRegistrar,
 } from '@strapi/admin/strapi-admin';
 import { unstable_useContentManagerContext as useContentManagerContext } from '@strapi/content-manager/strapi-admin';
-import {
-  Box,
-  Button,
-  Flex,
-  SingleSelect,
-  SingleSelectOption,
-  Modal,
-  Field,
-} from '@strapi/design-system';
+import { Box, Button, Flex, SingleSelect, Modal, Field } from '@strapi/design-system';
 import { Formik, Form } from 'formik';
 import { useIntl } from 'react-intl';
 
@@ -32,6 +24,7 @@ import {
   NoReleases,
 } from './ReleaseActionModal';
 import { ReleaseActionOptions } from './ReleaseActionOptions';
+import { ReleaseSelectOptions, useReleaseSelectGroups } from './ReleaseSelectOptions';
 
 import type { BulkActionComponent } from '@strapi/content-manager/strapi-admin';
 import type { UID } from '@strapi/types';
@@ -70,6 +63,7 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
   // Get all the releases not published
   const response = useGetReleasesQuery();
   const releases = response.data?.data;
+  const { groups, help, count } = useReleaseSelectGroups(releases);
   const [createManyReleaseActions, { isLoading }] = useCreateManyReleaseActionsMutation();
   const documentIds = documents.map((doc) => doc.documentId);
 
@@ -172,13 +166,13 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
             {({ values, setFieldValue }) => (
               <Form>
                 <FormikUnsavedChangesRegistrar />
-                {releases?.length === 0 ? (
+                {releases && count === 0 ? (
                   <NoReleases />
                 ) : (
                   <Modal.Body>
                     <Flex direction="column" alignItems="stretch" gap={2}>
                       <Box paddingBottom={6}>
-                        <Field.Root required>
+                        <Field.Root required hint={help}>
                           <Field.Label>
                             {formatMessage({
                               id: 'content-releases.content-manager-list-view.add-to-release.select-label',
@@ -193,12 +187,9 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
                             onChange={(value) => setFieldValue('releaseId', value)}
                             value={values.releaseId}
                           >
-                            {releases?.map((release) => (
-                              <SingleSelectOption key={release.id} value={release.id}>
-                                {release.name}
-                              </SingleSelectOption>
-                            ))}
+                            <ReleaseSelectOptions groups={groups} />
                           </SingleSelect>
+                          <Field.Hint />
                         </Field.Root>
                       </Box>
                       <Field.Label>
