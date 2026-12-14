@@ -29,6 +29,7 @@ interface Tag {
 }
 
 interface Compo {
+  id?: Data.ID;
   name?: string;
   tag?: Tag | null;
 }
@@ -42,6 +43,7 @@ interface Outer {
 interface Category {
   documentId: Data.DocumentID;
   locale: string;
+  updatedAt: string;
   nonLocalized: string | null;
   nonLocalizedCompo: Compo;
   nonLocalizedRepeatableCompo: Compo[];
@@ -1014,11 +1016,14 @@ describe('i18n', () => {
     });
 
     describe('Creating a locale does not rewrite the other locales', () => {
-      const uid = 'api::category.category';
       const shared = { nonLocalized: 'same', nonLocalizedCompo: { name: 'same' } };
 
-      const findRow = (documentId, locale, status) =>
-        strapi.db.query(uid).findOne({
+      const findRow = (
+        documentId: Data.DocumentID,
+        locale: string,
+        status: 'draft' | 'published'
+      ) =>
+        findCategory({
           where: {
             documentId,
             locale,
@@ -1027,13 +1032,13 @@ describe('i18n', () => {
           populate: ['nonLocalizedCompo'],
         });
 
-      const snapshot = (row) => ({
+      const snapshot = (row: Category) => ({
         updatedAt: new Date(row.updatedAt).getTime(),
         compoId: row.nonLocalizedCompo.id,
       });
 
       test('leaves the default locale draft and published rows when a new locale copies its shared values', async () => {
-        const { documentId } = await strapi.documents(uid).create({
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
           locale: 'en',
           data: { name: 'untouched sibling en', ...shared },
           status: 'published',
@@ -1042,7 +1047,7 @@ describe('i18n', () => {
         const draftBefore = snapshot(await findRow(documentId, 'en', 'draft'));
         const publishedBefore = snapshot(await findRow(documentId, 'en', 'published'));
 
-        await strapi.documents(uid).update({
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
           documentId,
           locale: 'fr',
           data: { name: 'untouched sibling fr', ...shared },
@@ -1053,14 +1058,14 @@ describe('i18n', () => {
       });
 
       test('leaves the other locale when a write without a locale creates the default locale row', async () => {
-        const { documentId } = await strapi.documents(uid).create({
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
           locale: 'fr',
           data: { name: 'no locale fr', ...shared },
         });
 
         const before = snapshot(await findRow(documentId, 'fr', 'draft'));
 
-        await strapi.documents(uid).update({
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
           documentId,
           data: { name: 'no locale en', ...shared },
         });
@@ -1070,13 +1075,13 @@ describe('i18n', () => {
       });
 
       test('leaves the published default locale on the first publish of a new locale', async () => {
-        const { documentId } = await strapi.documents(uid).create({
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
           locale: 'en',
           data: { name: 'first publish en', ...shared },
           status: 'published',
         });
 
-        await strapi.documents(uid).update({
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
           documentId,
           locale: 'fr',
           data: { name: 'first publish fr', ...shared },
@@ -1084,19 +1089,22 @@ describe('i18n', () => {
 
         const before = snapshot(await findRow(documentId, 'en', 'published'));
 
-        await strapi.documents(uid).publish({ documentId, locale: 'fr' });
+        await documents<Category>(ctx.server, CATEGORY_UID, 'publish', {
+          documentId,
+          locale: 'fr',
+        });
 
         expect(await findRow(documentId, 'fr', 'published')).toBeTruthy();
         expect(snapshot(await findRow(documentId, 'en', 'published'))).toEqual(before);
       });
 
       test('still copies a shared value that the new locale changes', async () => {
-        const { documentId } = await strapi.documents(uid).create({
+        const { documentId } = await documents<Category>(ctx.server, CATEGORY_UID, 'create', {
           locale: 'en',
           data: { name: 'changed sibling en', ...shared },
         });
 
-        await strapi.documents(uid).update({
+        await documents<Category>(ctx.server, CATEGORY_UID, 'update', {
           documentId,
           locale: 'fr',
           data: { name: 'changed sibling fr', ...shared, nonLocalized: 'changed' },
