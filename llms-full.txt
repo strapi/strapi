@@ -1638,7 +1638,7 @@ The `Strapi` instance is a container. The container holds core subsystems and re
 | `has(name)`           | Returns `true` if `name` is registered or resolved.                                                                                                                                                                                                                                        |
 | `release()`           | Clears every registered and resolved service. A later `get(name)` throws `Could not resolve service <name>`.                                                                                                                                                                               |
 
-`Strapi.destroy()` leaves the container in place. A second `destroy()` waits while that shutdown is still running, and returns immediately once it has succeeded. The API test helper calls `release()` after `destroy()` succeeds, because those tests keep the instance. A later `get(name)` on that test instance throws `Could not resolve service <name>`.
+`Strapi.destroy()` leaves the container in place. A second `destroy()` waits while that shutdown is still running, and returns immediately once it has succeeded.
 
 The container has no `set` and no `remove`. After `add`, nothing can replace an entry until `release()` clears both maps. Every resolved value is a singleton. A `TODO` comment in `container.ts` notes that there is no per-call instantiation.
 
@@ -3202,7 +3202,7 @@ Strapi checks the license online in this job, unlike the other EE jobs of the ui
 
    ```shell
    export STRAPI_LICENSE="<your license>"
-   tests/scripts/install-enterprise-plugins.sh latest "$HOME/.strapi-e2e/enterprise-plugins"
+   tests-next/ui/scripts/install-enterprise-plugins.sh latest "$HOME/.strapi-e2e/enterprise-plugins"
    ```
 
 2. Run the domain in the Enterprise Edition, from the repo root:
@@ -3220,7 +3220,7 @@ The BYOK tests start a mock provider on port 8900, so run them with one worker p
 
 ### Add an Enterprise plugin
 
-1. Add its package to [`tests/scripts/install-enterprise-plugins.sh`](https://github.com/strapi/strapi/blob/develop/tests/scripts/install-enterprise-plugins.sh), with the oldest version that we support.
+1. Add its package to [`tests-next/ui/scripts/install-enterprise-plugins.sh`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/scripts/install-enterprise-plugins.sh), with the oldest version that we support.
 2. Add its configuration to `tests-next/ui/tests/enterprise-plugins/plugins-config.ts`, under its Strapi plugin name.
 3. Add its tests to the `enterprise-plugins` domain of the ui suite, tagged `@ee`, with the skip of [`byok.ui-test.ts`](https://github.com/strapi/strapi/blob/develop/tests-next/ui/tests/enterprise-plugins/byok.ui-test.ts) and the license features they need in `requires`.
 
@@ -3265,8 +3265,6 @@ TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
 TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
-
-The legacy suite in `tests/api/` has no tests left. Its runner (`yarn test:api`) goes with the rest of `tests/` at the cutover.
 
 ### CLI tests
 
@@ -17836,24 +17834,6 @@ Stores uploaded files on the local filesystem in the `public/uploads/` directory
 - [Upload providers overview](../../core/upload/01-backend/00-providers.md)
 - [AWS S3 provider](../upload-aws-s3/index.md)
 - [Cloudinary provider](../upload-cloudinary/index.md)
-
----
-
-## api-tests
-
-### Purpose
-
-Provides utilities for API integration tests in the Strapi monorepo. Used by the test suite to create Strapi instances, set up authentication, define test data models, and make API requests using supertest.
-
-### Key concepts
-
-- **Strapi instance factory**: `createStrapiInstance()` creates a test instance with bootstrap hooks, super admin setup, and session configuration. See [strapi.js](https://github.com/strapi/strapi/tree/develop/packages/utils/api-tests).
-- **Test utilities**: Helpers for supertest requests, authentication, model generation, and mock fetch. Extends supertest with Strapi-specific convenience methods.
-- **Used by**: no tests. It served the legacy API integration tests in `tests/api/`, which moved to `tests-next/api` (Vitest, `@strapi/tests-shared`). It goes with `tests/` at the cutover.
-
-### Related
-
-- [Testing](../../../contributing/03-testing/index.md): guide to running all test suites.
 
 ---
 

@@ -177,7 +177,6 @@ This file contains links to documentation sections following the llmstxt.org sta
 - [@strapi/provider-upload-aws-s3](https://contributor.strapi.io/packages/providers/upload-aws-s3): AWS S3 provider for strapi upload
 - [@strapi/provider-upload-cloudinary](https://contributor.strapi.io/packages/providers/upload-cloudinary): Cloudinary provider for strapi upload
 - [@strapi/provider-upload-local](https://contributor.strapi.io/packages/providers/upload-local): Local provider for strapi upload
-- [api-tests](https://contributor.strapi.io/packages/utils/api-tests): Testing utilities for API integration tests
 - [eslint-config-custom](https://contributor.strapi.io/packages/utils/eslint-config-custom): ESLint configuration for Strapi packages
 - [@strapi/logger](https://contributor.strapi.io/packages/utils/logger): Strapi's logger built with Winston
 - [oxlint-config](https://contributor.strapi.io/packages/utils/oxlint-config): Shared Oxlint configuration for the Strapi monorepo
