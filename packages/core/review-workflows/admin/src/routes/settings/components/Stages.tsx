@@ -511,7 +511,7 @@ const ColorSelector = ({ disabled, label, name, required }: ColorSelectorProps) 
           </Typography>
         )}
       </Flex>
-      <Flex gap={2} wrap="wrap">
+      <SwatchList wrap="wrap">
         {AVAILABLE_COLORS.map(({ hex, name: colorName }) => {
           const { themeColorName } = getStageColorByHex(hex) ?? {};
           const isSelected = value?.toUpperCase() === hex;
@@ -521,13 +521,7 @@ const ColorSelector = ({ disabled, label, name, required }: ColorSelectorProps) 
           );
 
           return (
-            <Swatch
-              key={hex}
-              title={colorLabel}
-              $color={hex}
-              $isLight={isLightStageColor(themeColorName)}
-              $hasBorder={themeColorName === 'neutral0'}
-            >
+            <Swatch key={hex} title={colorLabel}>
               <input
                 type="radio"
                 name={radioName}
@@ -536,12 +530,18 @@ const ColorSelector = ({ disabled, label, name, required }: ColorSelectorProps) 
                 disabled={disabled}
                 onChange={() => onChange(name, hex)}
               />
-              {isSelected && <Check aria-hidden width="1.2rem" height="1.2rem" />}
+              <SwatchDot
+                $color={hex}
+                $isLight={isLightStageColor(themeColorName)}
+                $hasBorder={themeColorName === 'neutral0'}
+              >
+                {isSelected && <Check aria-hidden width="1.2rem" height="1.2rem" />}
+              </SwatchDot>
               <VisuallyHidden>{colorLabel}</VisuallyHidden>
             </Swatch>
           );
         })}
-      </Flex>
+      </SwatchList>
       {error && (
         <Typography id={errorId} variant="pi" textColor="danger600" paddingTop={2}>
           {error}
@@ -561,13 +561,16 @@ const SwatchFieldset = styled.fieldset`
   border: 0;
 `;
 
-const Swatch = styled.label<{ $color: string; $isLight: boolean; $hasBorder: boolean }>`
-  position: relative;
+const SwatchList = styled(Flex)`
+  margin: -0.6rem;
+`;
+
+const SwatchDot = styled.span<{ $color: string; $isLight: boolean; $hasBorder: boolean }>`
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2.4rem;
-  height: 2.4rem;
+  width: 2.8rem;
+  height: 2.8rem;
   border-radius: 50%;
   border: 1px solid
     ${({ $hasBorder, theme }) => ($hasBorder ? theme.colors.neutral200 : 'transparent')};
@@ -576,7 +579,29 @@ const Swatch = styled.label<{ $color: string; $isLight: boolean; $hasBorder: boo
      too: the theme's neutrals swap in dark mode and would lose contrast. */
   color: ${({ $isLight }) =>
     $isLight ? lightTheme.colors.neutral800 : lightTheme.colors.neutral0};
+`;
+
+const Swatch = styled.label`
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4rem;
+  height: 4rem;
+  border-radius: 50%;
   cursor: pointer;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: ${({ theme }) => theme.transitions.backgroundColor};
+  }
+
+  &:not(:has(input:disabled)):hover {
+    background-color: ${({ theme }) => theme.colors.neutral100};
+  }
+
+  &:not(:has(input:disabled)):active {
+    background-color: ${({ theme }) => theme.colors.neutral150};
+  }
 
   input {
     position: absolute;
@@ -586,7 +611,7 @@ const Swatch = styled.label<{ $color: string; $isLight: boolean; $hasBorder: boo
     cursor: inherit;
   }
 
-  &:has(input:focus-visible) {
+  &:has(input:focus-visible) ${SwatchDot} {
     outline: 2px solid ${({ theme }) => theme.colors.primary600};
     outline-offset: 2px;
   }
