@@ -109,12 +109,14 @@ const registerModelsHooks = () => {
     const originalFields = toComparableNonLocalizedData(
       schema,
       copyNonLocalizedAttributes(schema, originalData),
-      getModel
+      getModel,
+      originalData?.locale
     );
     const currentFields = toComparableNonLocalizedData(
       schema,
       copyNonLocalizedAttributes(schema, populatedResult),
-      getModel
+      getModel,
+      populatedResult?.locale
     );
 
     // Only sync the non-localized fields that changed. A locale can keep its own value of a field

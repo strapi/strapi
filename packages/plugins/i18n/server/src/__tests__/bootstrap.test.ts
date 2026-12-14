@@ -32,7 +32,13 @@ const services: Record<string, unknown> = {
   'content-types': {
     isLocalizedContentType: () => true,
     getNestedPopulateOfNonLocalizedAttributes: () => ['shared'],
-    copyNonLocalizedAttributes: (_schema: unknown, data: unknown) => data ?? {},
+    copyNonLocalizedAttributes(_schema: unknown, data: unknown) {
+      if (!data || typeof data !== 'object') {
+        return {};
+      }
+      const { locale: _locale, ...rest } = data as Record<string, unknown>;
+      return rest;
+    },
   },
   localizations: { syncNonLocalizedAttributes },
   'ai-translations': {
@@ -337,6 +343,120 @@ describe('i18n bootstrap document middleware', () => {
       populate: ['shared'],
     });
     expect(syncNonLocalizedAttributes).toHaveBeenCalledWith({ shared: 'changed' }, schema, [
+      'shared',
+    ]);
+  });
+
+  it('does not sync when a new locale keeps the same locale-matched relation in a shared component', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const compoSchema = {
+      attributes: {
+        tag: { type: 'relation', relation: 'oneToOne', target: 'api::tag.tag' },
+      },
+    };
+    const articleWithCompo = {
+      uid: 'api::article.article',
+      options: { draftAndPublish: true },
+      attributes: {
+        shared: { type: 'component', component: 'default.compo', repeatable: false },
+      },
+    };
+
+    (global.strapi as any).getModel = jest.fn((uid: string) =>
+      uid === 'default.compo' ? compoSchema : undefined
+    );
+
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        locale: 'en',
+        shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+      })
+      .mockResolvedValueOnce({
+        locale: 'fr',
+        shared: { tag: { id: 2, documentId: 'tag-1', locale: 'fr' } },
+      });
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: articleWithCompo,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).not.toHaveBeenCalled();
+  });
+
+  it('syncs when a new locale changes a relation target document or locale in a shared component', async () => {
+    const next = jest.fn(async () => ({ id: 9 }));
+    const compoSchema = {
+      attributes: {
+        tag: { type: 'relation', relation: 'oneToOne', target: 'api::tag.tag' },
+      },
+    };
+    const articleWithCompo = {
+      uid: 'api::article.article',
+      options: { draftAndPublish: true },
+      attributes: {
+        shared: { type: 'component', component: 'default.compo', repeatable: false },
+      },
+    };
+
+    (global.strapi as any).getModel = jest.fn((uid: string) =>
+      uid === 'default.compo' ? compoSchema : undefined
+    );
+
+    const changedDoc = {
+      locale: 'fr',
+      shared: { tag: { id: 3, documentId: 'tag-2', locale: 'fr' } },
+    };
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        locale: 'en',
+        shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+      })
+      .mockResolvedValueOnce(changedDoc);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: articleWithCompo,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(changedDoc, articleWithCompo, [
+      'shared',
+    ]);
+
+    syncNonLocalizedAttributes.mockClear();
+
+    const mismatchedLocale = {
+      locale: 'fr',
+      shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+    };
+    findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        locale: 'en',
+        shared: { tag: { id: 1, documentId: 'tag-1', locale: 'en' } },
+      })
+      .mockResolvedValueOnce(mismatchedLocale);
+
+    await middleware(
+      {
+        action: 'update',
+        contentType: articleWithCompo,
+        params: { locale: 'fr', documentId: 'doc-1' },
+      },
+      next
+    );
+
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith(mismatchedLocale, articleWithCompo, [
       'shared',
     ]);
   });
