@@ -27,7 +27,22 @@ type FindReferencesPageOptions = Pick<
   'status' | 'search' | 'page' | 'pageSize'
 > & { userAbility: unknown };
 
-const SCALAR_EXCLUDED_TYPES = new Set(['relation', 'media', 'component', 'dynamiczone']);
+/**
+ * Whether the main field can be shown as a title: a scalar attribute that the Content Manager
+ * shows, so not a password nor a field hidden from the admin. Its value isn't even selected
+ * otherwise.
+ */
+const isDisplayableMainField = (model: Schema.ContentType, mainField: string) => {
+  const attribute = model.attributes[mainField];
+  // The admin settings of the schema.json, which `@strapi/types` doesn't declare
+  const { config } = model as { config?: { attributes?: Record<string, { hidden?: boolean }> } };
+
+  return (
+    contentTypesUtils.isScalarAttribute(attribute) === true &&
+    attribute.type !== 'password' &&
+    config?.attributes?.[mainField]?.hidden !== true
+  );
+};
 
 const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
   const values = map.get(key);
@@ -267,7 +282,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const isLocalized = strapi.localization.isLocalizedContentType(model);
     const hasDraftAndPublish = contentTypesUtils.hasDraftAndPublish(model);
 
-    const hasTitle = !SCALAR_EXCLUDED_TYPES.has(model.attributes[mainField]?.type ?? 'id');
+    const hasTitle = isDisplayableMainField(model, mainField);
 
     // entry id -> path -> whether one of the references through this path is required
     const fieldsByEntry = new Map<string, Map<string, boolean>>();
@@ -346,7 +361,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     mainField: string
   ): Promise<{
     readableIds: Set<string> | 'all';
-    canReadTitle: boolean;
+    canShowTitle: boolean;
     canReadField: (path: string) => boolean;
   }> => {
     const permissionChecker = strapi
@@ -355,7 +370,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       .create({ userAbility, model: uid });
 
     if (permissionChecker.cannot.read()) {
-      return { readableIds: new Set(), canReadTitle: false, canReadField: () => false };
+      return { readableIds: new Set(), canShowTitle: false, canReadField: () => false };
     }
 
     const readableFields = new Map<string, boolean>();
@@ -367,12 +382,14 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       return readableFields.get(path) === true;
     };
 
-    const canReadTitle: boolean = permissionChecker.can.read(null, mainField);
+    const canShowTitle =
+      isDisplayableMainField(strapi.contentTypes[uid], mainField) &&
+      permissionChecker.can.read(null, mainField) === true;
 
     const { filters } = await permissionChecker.sanitizedQuery.read({});
 
     if (!filters || Object.keys(filters).length === 0) {
-      return { readableIds: 'all', canReadTitle, canReadField };
+      return { readableIds: 'all', canShowTitle, canReadField };
     }
 
     const { where } = strapi.get('query-params').transform(uid, { filters });
@@ -384,7 +401,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     );
     const readableIds = new Set(rows.map((row) => String(row.id)));
 
-    return { readableIds, canReadTitle, canReadField };
+    return { readableIds, canShowTitle, canReadField };
   };
 
   /**
@@ -443,7 +460,7 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       await async.map(
         [...versionsByContentType],
         async ([uid, contentTypeVersions]: [UID.ContentType, ReferencingVersion[]]) => {
-          const { readableIds, canReadTitle, canReadField } = await findReadAccess(
+          const { readableIds, canShowTitle, canReadField } = await findReadAccess(
             uid,
             contentTypeVersions,
             userAbility,
@@ -456,7 +473,9 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
             const fields = version.fields.filter((field) => canReadField(field.path));
             const pageVersion = {
               ...version,
-              title: canReadTitle ? version.title : null,
+              // Like the homepage widgets: the document id when the main field can't be shown,
+              // `null` (shown as "Untitled") when it is empty
+              title: canShowTitle ? version.title : String(version.documentId),
               requiredField: fields.some((field) => field.requiredField),
               fields,
             };

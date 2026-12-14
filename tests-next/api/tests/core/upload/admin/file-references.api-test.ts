@@ -32,6 +32,7 @@ const ARTICLE_UID: UID.ContentType = 'api::file-refs-article.file-refs-article';
 const NOTE_UID: UID.ContentType = 'api::file-refs-note.file-refs-note';
 const SECRET_UID: UID.ContentType = 'api::file-refs-secret.file-refs-secret';
 const ORDER_UID: UID.ContentType = 'api::file-refs-order.file-refs-order';
+const ACCOUNT_UID: UID.ContentType = 'api::file-refs-account.file-refs-account';
 const SEO_UID: UID.Component = 'default.file-refs-seo';
 
 const READ = 'plugin::content-manager.explorer.read';
@@ -156,6 +157,20 @@ beforeAll(async () => {
           details: { type: 'component', component: SEO_UID },
         },
       });
+      // Main fields the Content Manager doesn't show (password, hidden) or shows (private)
+      scaffoldContentType(app, {
+        singularName: 'file-refs-account',
+        pluralName: 'file-refs-accounts',
+        displayName: 'File refs account',
+        draftAndPublish: false,
+        config: { attributes: { internalName: { hidden: true } } },
+        attributes: {
+          name: { type: 'string', private: true },
+          secretCode: { type: 'password' },
+          internalName: { type: 'string' },
+          avatar: { type: 'media', multiple: false },
+        },
+      });
       scaffoldServerScript(app, path.join(__dirname, 'server/file-references.js'));
     },
     seed: {
@@ -249,6 +264,7 @@ describe('Upload admin API - file references', () => {
     await upload('shared.jpg');
     await upload('unused.jpg');
     await upload('order.jpg');
+    await upload('account.jpg');
 
     // Published in en with the file in a required field, and a never published fr draft
     const alpha = await documents<{ documentId: Data.DocumentID }>(
@@ -317,6 +333,15 @@ describe('Upload admin API - file references', () => {
       data: { title: 'Zeta', cover: files['shared.jpg'] },
     });
 
+    await documents(ctx.server, ACCOUNT_UID, 'create', {
+      data: {
+        name: 'Jane',
+        secretCode: 'S3cret-Code',
+        internalName: 'internal-jane',
+        avatar: files['account.jpg'],
+      },
+    });
+
     await documents(ctx.server, ORDER_UID, 'create', {
       data: {
         reference: 'ORD-1',
@@ -365,12 +390,12 @@ describe('Upload admin API - file references', () => {
 
   // A relation title would need the related entry and its own read permission: left out for now
   test.each([
-    ['customer', null],
-    ['photo', null],
-    ['details', null],
+    ['customer', undefined],
+    ['photo', undefined],
+    ['details', undefined],
     // The contrast: a scalar main field gives the title
     ['reference', 'ORD-1'],
-  ])('takes the title from the main field %s: %s', async (mainField, title) => {
+  ])('takes the title from the main field %s, or the document id', async (mainField, title) => {
     const configurationUrl = `/content-manager/content-types/${ORDER_UID}/configuration`;
     const configuration = await rq({ method: 'GET', url: configurationUrl });
     const { settings } = configuration.body.data.contentType;
@@ -385,9 +410,44 @@ describe('Upload admin API - file references', () => {
     const res = await findReferences(rq, 'order.jpg');
 
     expect(res.statusCode).toBe(200);
-    expect(res.body.data).toEqual([
-      expect.objectContaining({ contentType: expect.objectContaining({ uid: ORDER_UID }), title }),
-    ]);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].contentType.uid).toBe(ORDER_UID);
+    expect(res.body.data[0].title).toBe(title ?? res.body.data[0].documentId);
+  });
+
+  /**
+   * The Content Manager refuses these main fields, but keeps one after a schema change turns it
+   * into a password or hides it: the stored configuration is edited the same way.
+   */
+  const setStoredMainField = async (uid: UID.ContentType, mainField: string) => {
+    const key = `plugin_content_manager_configuration_content_types::${uid}`;
+    const row = await queryDb<{ value: string }>(ctx.server, 'strapi::core-store', 'findOne', {
+      where: { key },
+    });
+    const configuration = JSON.parse(row.value);
+    configuration.settings.mainField = mainField;
+
+    await queryDb(ctx.server, 'strapi::core-store', 'update', {
+      where: { key },
+      data: { value: JSON.stringify(configuration) },
+    });
+  };
+
+  test.each([
+    ['a password', 'secretCode', undefined],
+    ['hidden from the admin', 'internalName', undefined],
+    // The Content Manager shows private fields to admins: only the Content API hides them
+    ['private', 'name', 'Jane'],
+  ])('handles a main field that is %s', async (_, mainField, title) => {
+    await setStoredMainField(ACCOUNT_UID, mainField);
+
+    const res = await findReferences(rq, 'account.jpg');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0].title).toBe(title ?? res.body.data[0].documentId);
+    // Neither the password, its hash, nor the hidden value appear anywhere
+    expect(JSON.stringify(res.body)).not.toMatch(/S3cret-Code|\$2[aby]\$|internal-jane/);
   });
 
   test('returns 400 for an unknown status', async () => {
@@ -479,17 +539,29 @@ describe('Upload admin API - file references', () => {
     });
   });
 
-  test('returns no title when the user cannot read the main field', async () => {
+  test('falls back to the document id when the user cannot read the main field', async () => {
     const res = await findReferences(noTitleRq, 'shared.jpg');
 
     expect(res.statusCode).toBe(200);
     expect(res.body.data).toHaveLength(4);
-    expect(titles(res).every((title: string | null) => title === null)).toBe(true);
+    for (const document of res.body.data) {
+      expect(document.title).toBe(document.documentId);
+    }
     expect(res.body.meta.counts.hidden).toBe(2);
 
     const search = await findReferences(noTitleRq, 'shared.jpg', { search: 'Alpha' });
 
     expect(search.body.data).toEqual([]);
+
+    // The search matches the title as shown, so the document id
+    const { documentId } = res.body.data[0];
+    const byDocumentId = await findReferences(noTitleRq, 'shared.jpg', {
+      search: documentId.slice(0, 12).toUpperCase(),
+    });
+
+    expect(
+      byDocumentId.body.data.map((document: { documentId: string }) => document.documentId)
+    ).toEqual([documentId]);
   });
 
   test('leaves out the references through a field the user cannot read', async () => {
