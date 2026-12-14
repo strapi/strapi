@@ -99,7 +99,15 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
     const { autoDestroy } = this.options;
     assertValidStrapi(this.strapi);
     try {
-      await this.transaction?.commit();
+      if (typeof this.transaction?.commit === 'function') {
+        await this.transaction.commit();
+      } else {
+        const transaction = this.transaction as
+          (Transaction & Partial<utils.transaction.TransactionCommit>) | undefined;
+        const pending = transaction?.[utils.transaction.transactionCommit]?.();
+        transaction?.end();
+        await pending;
+      }
     } finally {
       this.strapi.db.lifecycles.enable();
       // Basically `!== false` but more deterministic

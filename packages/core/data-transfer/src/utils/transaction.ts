@@ -5,16 +5,19 @@ import type { Core } from '@strapi/types';
 import { Transaction, TransactionCallback } from '../types/utils';
 
 /**
- * Deprecated: use `commit()` on the transaction. Settles with the commit like `commit()`, but
+ * @deprecated Use `commit()` on the transaction. Settles with the commit like `commit()`, but
  * does not stop accepting work. Kept so existing callers of `utils.transaction` keep working.
  */
 export const transactionCommit = Symbol('transactionCommit');
 
+/** @deprecated Use `commit()` on the transaction. */
 export type TransactionCommit = {
   [transactionCommit]: () => Promise<void>;
 };
 
-export const createTransaction = (strapi: Core.Strapi): Transaction & TransactionCommit => {
+export const createTransaction = (
+  strapi: Core.Strapi
+): Transaction & { commit(): Promise<void> } & TransactionCommit => {
   const fns: { fn: TransactionCallback; uuid: string }[] = [];
 
   let done = false;
@@ -72,6 +75,7 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
 
       try {
         await rollback();
+        rolledBack = true;
         e.emit('rollback_completed');
       } catch {
         e.emit('rollback_failed');
@@ -113,15 +117,17 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
   const commit = (): Promise<void> => {
     e.emit('close');
 
-    if (rolledBack) {
-      // Nothing is committed after a rollback. A failed start was already reported by attach().
-      return Promise.resolve(settled).then(
-        () => undefined,
-        () => undefined
-      );
-    }
+    return Promise.resolve(settled).then(
+      () => undefined,
+      (error) => {
+        // Nothing is committed after a successful rollback. A failed start was already reported by attach().
+        if (rolledBack) {
+          return undefined;
+        }
 
-    return Promise.resolve(settled).then(() => undefined);
+        throw error;
+      }
+    );
   };
 
   return {
@@ -162,11 +168,10 @@ export const createTransaction = (strapi: Core.Strapi): Transaction & Transactio
       }
 
       // Already ended or rolled back: nothing is left to roll back.
-      if (started && done) {
+      if (done) {
         return Promise.resolve(false);
       }
 
-      rolledBack = true;
       return new Promise<boolean>((resolve) => {
         e.once('rollback_failed', () => resolve(false));
         e.once('rollback_completed', () => resolve(true));
