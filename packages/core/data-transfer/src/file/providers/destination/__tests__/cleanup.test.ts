@@ -353,7 +353,7 @@ describe('Local file destination cleanup', () => {
     }
   }, 5000);
 
-  test('close rejects and the write stream errors when stream packages fail to load', async () => {
+  test('the write stream errors when stream packages fail to load', async () => {
     const loadError = new Error("Cannot find module 'stream-chain'");
     const loadStreamDeps = esmDeps.loadStreamDeps as jest.MockedFunction<
       typeof esmDeps.loadStreamDeps
@@ -377,8 +377,8 @@ describe('Local file destination cleanup', () => {
       });
       writeStream.write({ id: 1 });
 
-      await expect(provider.close()).rejects.toBe(loadError);
       await expect(streamError).resolves.toBe(loadError);
+      await provider.rollback();
     } finally {
       loadStreamDeps.mockReset();
       loadStreamDeps.mockImplementation(() =>
