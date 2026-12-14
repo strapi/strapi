@@ -17,5 +17,6 @@ Provides TypeScript compilation utilities and code generators for Strapi. Used i
 - **Compiler interface**: `compile()` function compiles TypeScript in a source directory using detected tsconfig. Supports configurable compiler options. See [compile.ts](https://github.com/strapi/strapi/tree/develop/packages/utils/typescript).
 - **Compilers**: Basic TypeScript compiler and common utilities for handling configuration, paths, and diagnostics.
 - **Generators**: Templates and utilities to scaffold API routes, controllers, services, models, components, and content types.
+- **Optional TypeScript peer**: `typescript` is an optional peer dependency, so applications use their own TypeScript version and JavaScript applications do not need it. The package loads TypeScript only when a compiler or generator is used. Type detection utilities work without it.
 
 ## Related

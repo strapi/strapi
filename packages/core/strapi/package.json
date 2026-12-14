@@ -166,7 +166,6 @@
     "semver": "7.7.4",
     "style-loader": "3.3.4",
     "tailwindcss": "4.3.3",
-    "typescript": "5.9.3",
     "util": "0.12.5",
     "vite": "6.4.6",
     "webpack": "5.109.2",
@@ -189,13 +188,20 @@
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "tsconfig": "5.66.0",
+    "typescript": "5.9.3",
     "yalc": "1.0.0-pre.53"
   },
   "peerDependencies": {
     "react": "^18.0.0",
     "react-dom": "^18.0.0",
     "react-router-dom": "^6.30.3",
-    "styled-components": "^6.0.0"
+    "styled-components": "^6.0.0",
+    "typescript": "^5.0.0 || ^6.0.0"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=22.0.0 <=26.x.x",

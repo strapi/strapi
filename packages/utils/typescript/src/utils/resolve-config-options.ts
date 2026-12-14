@@ -1,13 +1,16 @@
-import * as ts from 'typescript';
+import type ts from 'typescript';
 
+import { getTypeScript } from './lazy-typescript';
 import { reportDiagnostics } from './report-diagnostics';
 
 export const resolveConfigOptions = (configPath: string) => {
+  const tsApi = getTypeScript();
+
   // Parse the tsconfig.json file and resolve every file name & compiler options
-  const { errors, ...configOptions } = ts.getParsedCommandLineOfConfigFile(
+  const { errors, ...configOptions } = tsApi.getParsedCommandLineOfConfigFile(
     configPath,
     undefined,
-    ts.sys as unknown as ts.ParseConfigFileHost
+    tsApi.sys as unknown as ts.ParseConfigFileHost
   )!;
 
   // If there are errors in the tsconfig.json

@@ -33,7 +33,7 @@ const createCLI = async (argv: string[], command = new Command()) => {
     get() {
       if (!loaded) {
         loaded = true;
-        tsconfig = loadTsConfig({ cwd, path: 'tsconfig.json', logger });
+        tsconfig = loadTsConfig({ cwd, filename: 'tsconfig.json', logger });
       }
       return tsconfig;
     },
