@@ -3,7 +3,7 @@ import os from 'os';
 import Router from '@koa/router';
 import { generate } from '@strapi/openapi';
 import type { Core } from '@strapi/types';
-import { sanitizeRouteForSerialization, z } from '@strapi/utils';
+import { sanitizeRouteForSerialization, z, type RouteLike } from '@strapi/utils';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -1071,6 +1071,28 @@ describe('the content API helpers on a created route', () => {
     },
   };
 
+  // Hands the parsed query and body to the helpers twice: with the route of the request, and with a
+  // route that has the same `request` but was not created with `createRoute`, so it records no parse.
+  const urgentQueryRoute = createRoute({
+    method: 'POST',
+    path: '/urgent-query-orders',
+    request: {
+      query: { urgent: z.stringbool() },
+      body: { 'application/json': z.object({ title: z.string(), urgent: z.stringbool() }) },
+    },
+    async handler(ctx) {
+      const sanitizeParsed = async (route: RouteLike) => ({
+        query: await contentAPI.sanitize.query(ctx.input.query, model as any, { route }),
+        body: await contentAPI.sanitize.input(ctx.input.body, model as any, { route }),
+      });
+
+      return {
+        created: await sanitizeParsed(ctx.state.route),
+        plain: await sanitizeParsed({ request: ctx.state.route.request }),
+      };
+    },
+  });
+
   // With a function handler, the wrapper parses before the handler runs.
   const urgentFunctionRoute = createRoute({
     method: 'POST',
@@ -1089,7 +1111,9 @@ describe('the content API helpers on a created route', () => {
 
   beforeAll(async () => {
     app = await listen(
-      createApp([urgentRoute, urgentFunctionRoute], { 'api::order.order': controller })
+      createApp([urgentRoute, urgentFunctionRoute, urgentQueryRoute], {
+        'api::order.order': controller,
+      })
     );
   });
 
@@ -1114,6 +1138,22 @@ describe('the content API helpers on a created route', () => {
       .expect(200);
 
     expect(res.body.sanitized).toEqual({ title: 't', urgent: true });
+  });
+
+  test('keep a transformed key of ctx.input.query and ctx.input.body, which a route without the record drops', async () => {
+    const res = await request(app)
+      .post('/urgent-query-orders?urgent=true')
+      .set('Authorization', 'Bearer ok')
+      .send({ title: 't', urgent: 'false' })
+      .expect(200);
+
+    // `z.stringbool()` does not accept its own output, the boolean.
+    expect(res.body.created).toEqual({
+      query: { urgent: true },
+      body: { title: 't', urgent: false },
+    });
+    // Without the record, the helpers parse the booleans again and drop the keys without an error.
+    expect(res.body.plain).toEqual({ query: {}, body: { title: 't' } });
   });
 
   test('parse the declared keys of a request whose action never read the parsed request', async () => {
