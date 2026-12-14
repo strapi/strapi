@@ -336,7 +336,9 @@ describe('i18n bootstrap document middleware', () => {
       },
       populate: ['shared'],
     });
-    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith({ shared: 'changed' }, schema);
+    expect(syncNonLocalizedAttributes).toHaveBeenCalledWith({ shared: 'changed' }, schema, [
+      'shared',
+    ]);
   });
 
   it('skips the original lookup when the document id is missing', async () => {
