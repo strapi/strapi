@@ -165,21 +165,29 @@ const registerHandlebarsHelpers = (helpers: Record<string, any>) => {
   Object.entries(helpers).forEach(([name, fn]) => handlebars.registerHelper(name, fn));
 };
 
-// An action path is relative to `<dir>/src`, unless it is absolute (the migration generator).
-// It must stay inside `dir`.
+// An action path is relative to `<dir>/src` and must stay inside it. An absolute path (the
+// migration generator) must stay inside `dir`.
 const resolveActionPath = (
   action: GeneratorFileAction,
   options: Record<string, any>,
   dir: string
 ) => {
   const outputPath = handlebars.compile(action.path)(options);
-  const fullPath = isAbsolute(outputPath) ? resolve(outputPath) : resolve(dir, 'src', outputPath);
-  const fromDir = relative(dir, fullPath);
+  const root = isAbsolute(outputPath) ? resolve(dir) : resolve(dir, 'src');
+  const fullPath = resolve(root, outputPath);
+  const fromRoot = relative(root, fullPath);
 
-  // A name in the answers must not move a file out of the project, for example "../evil".
-  if (fromDir === '' || fromDir === '..' || fromDir.startsWith(`..${sep}`) || isAbsolute(fromDir)) {
+  // A name in the answers must not move a file out of its folder, for example "../evil".
+  if (
+    fromRoot === '' ||
+    fromRoot === '..' ||
+    fromRoot.startsWith(`..${sep}`) ||
+    isAbsolute(fromRoot)
+  ) {
     throw new GeneratorError(
-      `Nothing was generated, because the path "${outputPath}" is outside the project.`
+      `Nothing was generated, because the path "${outputPath}" is outside the ${
+        isAbsolute(outputPath) ? 'project' : 'src folder of the project'
+      }.`
     );
   }
 

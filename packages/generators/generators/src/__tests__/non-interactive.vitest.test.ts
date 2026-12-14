@@ -352,7 +352,7 @@ describe('parseAttributes', () => {
     expectGeneratorError(
       () => parseAttributes([spec]),
       '--attribute',
-      new RegExp(`^Invalid --attribute "${spec.replace(/[|]/g, '\\|')}"`)
+      new RegExp(`^Invalid --attribute "${spec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`)
     );
   });
 
@@ -452,6 +452,37 @@ describe('resolvePrefill', () => {
     });
     expect(() => folder?.({ kind: 'collectionType', destination: 'plugin' })).toThrow(/--plugin/);
   });
+
+  test('checks --folder before any prompt when --kind is given', async () => {
+    await fs.outputJSON(path.join(dir, 'src/content-structure/groups.json'), {
+      version: 1,
+      sections: { collectionTypes: { groups: [] }, singleTypes: { groups: 'nope' } },
+    });
+
+    expectGeneratorError(
+      () => resolvePrefill('content-type', { folder: 'Shop', kind: 'singleType' }, { dir }),
+      '--folder',
+      /"singleTypes" section .* is malformed/
+    );
+  });
+
+  test('checks that groups.json can be read before any prompt when --kind is not given', async () => {
+    await fs.outputFile(path.join(dir, 'src/content-structure/groups.json'), '{ not json');
+
+    expectGeneratorError(
+      () => resolvePrefill('content-type', { folder: 'Shop' }, { dir }),
+      '--folder',
+      /not a valid content-structure file/
+    );
+  });
+
+  test('refuses names that --name makes the same before any prompt', () => {
+    expectGeneratorError(
+      () => resolvePrefill('content-type', { name: 'News', pluralName: 'news' }, { dir }),
+      '--plural-name',
+      /both "news"/
+    );
+  });
 });
 
 describe('the generator names', () => {
@@ -540,22 +571,85 @@ describe('generate with overwrite: false', () => {
     expect(await fs.readFile(index, 'utf8')).toMatch(/cart[\s\S]*order/);
   }, 30000);
 
-  test('without overwrite, replaces a file that already exists', async () => {
+  test('by default (overwrite: true), replaces a file that already exists', async () => {
     const answers = resolveAnswers('service', { name: 'mailer', api: 'mail' }, { dir });
     const service = path.join(dir, 'src/api/mail/services/mailer.js');
 
     await strapiGenerators.generate('service', answers, { dir });
     await fs.writeFile(service, '// edited');
-    await strapiGenerators.generate('service', answers, { dir });
+    const { files } = await strapiGenerators.generate('service', answers, { dir });
 
+    expect(files).toEqual([service]);
     expect(await fs.readFile(service, 'utf8')).not.toBe('// edited');
   }, 30000);
 
+  test('with skipIfExists, keeps a file that already exists and does not refuse it', async () => {
+    // A plopfile with one generator, loaded relative to dist/ as `generate` loads its own.
+    const plopfile = path.join(dir, 'plopfile.js');
+    await fs.outputFile(
+      plopfile,
+      `module.exports = (plop) => plop.setGenerator('only', {
+        prompts: [],
+        actions: [
+          { type: 'add', path: 'api/x/keep.js', templateFile: 'templates/js/service.js.hbs', skipIfExists: true },
+          { type: 'add', path: 'api/x/new.js', templateFile: 'templates/js/service.js.hbs' },
+        ],
+      });`
+    );
+    const keep = path.join(dir, 'src/api/x/keep.js');
+    await fs.outputFile(keep, '// keep');
+
+    const { files } = await strapiGenerators.generate(
+      'only',
+      { id: 'x' },
+      {
+        dir,
+        overwrite: false,
+        plopFile: path.relative(path.join(__dirname, '../../dist'), plopfile),
+      }
+    );
+
+    expect(files).toEqual([path.join(dir, 'src/api/x/new.js')]);
+    expect(await fs.readFile(keep, 'utf8')).toBe('// keep');
+  }, 30000);
+
   test('refuses a path outside the project', async () => {
+    const id = '../../../evil';
+    // The controller path is `api/<id>/controllers/<id>.js`, relative to src.
+    const target = path.resolve(dir, 'src', `api/${id}/controllers/${id}.js`);
+
     await expect(
-      strapiGenerators.generate('controller', { id: '../../../evil', destination: 'new' }, { dir })
-    ).rejects.toThrow(/outside the project/);
-    expect(await fs.pathExists(path.join(dir, '..', 'evil.js'))).toBe(false);
+      strapiGenerators.generate('controller', { id, destination: 'new' }, { dir })
+    ).rejects.toThrow(/outside the src folder of the project/);
+    expect(path.relative(dir, target).startsWith('..')).toBe(true);
+    expect(await fs.pathExists(target)).toBe(false);
+  }, 30000);
+
+  test('refuses a path outside src, even inside the project', async () => {
+    const id = '../../config/evil';
+    const target = path.resolve(dir, 'src', `api/${id}/controllers/${id}.js`);
+
+    await expect(
+      strapiGenerators.generate('controller', { id, destination: 'new' }, { dir })
+    ).rejects.toThrow(/outside the src folder of the project/);
+    expect(path.relative(dir, target)).toBe(path.join('config', 'config', 'evil.js'));
+    expect(await fs.pathExists(path.join(dir, 'config'))).toBe(false);
+  }, 30000);
+
+  test('writes schema.json with two-space indentation and a final newline', async () => {
+    await strapiGenerators.generate(
+      'content-type',
+      resolveAnswers('content-type', { name: 'Page', attribute: [] }, { dir }),
+      { dir, overwrite: false }
+    );
+
+    const schema = await fs.readFile(
+      path.join(dir, 'src/api/page/content-types/page/schema.json'),
+      'utf8'
+    );
+    expect(schema).toContain('\n  "kind": "collectionType",\n');
+    expect(schema).toContain('\n    "displayName": "Page"\n');
+    expect(schema.endsWith('}\n')).toBe(true);
   }, 30000);
 
   test('writes a display name with quotes and backslashes as valid JSON', async () => {

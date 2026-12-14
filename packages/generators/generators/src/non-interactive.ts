@@ -202,7 +202,7 @@ const ATTRIBUTE_EXAMPLE =
   '--attribute title:string --attribute status:enumeration:draft,published --attribute cover:media:single';
 
 // These names would change the prototype of the attributes object, not add an attribute.
-const RESERVED_ATTRIBUTE_NAMES = ['__proto__', 'constructor', 'prototype'];
+const RESERVED_ATTRIBUTE_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Splits a spec on its first two colons only: `name:type:option`. */
 const splitAttributeSpec = (spec: string): [string, string, string | undefined] => {
@@ -261,7 +261,7 @@ export const parseAttributes = (specs: string[] | undefined): AttributeAnswer[] 
       fail('the name cannot contain "|"');
     }
 
-    if (RESERVED_ATTRIBUTE_NAMES.includes(attributeName)) {
+    if (RESERVED_ATTRIBUTE_NAMES.has(attributeName)) {
       fail(`"${attributeName}" is a reserved name`);
     }
 
@@ -621,10 +621,6 @@ const resolveContentTypePrefill = (flags: GeneratorFlags, basePath: string): Pre
     assertValid(kebabCase(givenPluralName), '--plural-name', givenPluralName);
   }
 
-  if (givenSingularName !== undefined && givenPluralName !== undefined) {
-    assertDifferentNames(givenSingularName, givenPluralName);
-  }
-
   // As in flag mode, the singular and plural names come from --name when they are not given. A
   // name worked out from --name is used only when it is valid: otherwise its prompt asks for it.
   const derivedSingularName = displayName === undefined ? undefined : slugify(displayName);
@@ -635,6 +631,11 @@ const resolveContentTypePrefill = (flags: GeneratorFlags, basePath: string): Pre
       : undefined);
   if (singularName !== undefined) {
     answers.singularName = singularName;
+  }
+
+  // A given --plural-name must differ from the singular name, given or worked out from --name.
+  if (givenPluralName !== undefined) {
+    assertDifferentNames(singularName, givenPluralName);
   }
 
   const derivedPluralName =

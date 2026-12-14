@@ -286,8 +286,8 @@ const DESTINATION_CHOICES: Partial<Record<GeneratorName, string[]>> = {
 };
 
 // The yes and no answers that Plop accepts for a confirm prompt.
-const YES = ['yes', 'y', 'true', 't'];
-const NO = ['no', 'n', 'false', 'f'];
+const YES = new Set(['yes', 'y', 'true', 't']);
+const NO = new Set(['no', 'n', 'false', 'f']);
 
 type PositionalResult = { flags: GeneratorFlags } | { error: string };
 
@@ -316,13 +316,13 @@ const mapPositionalAnswers = (generator: GeneratorName, args: string[]): Positio
   if (generator === 'api') {
     const isPluginApi = second.toLowerCase();
 
-    if (NO.includes(isPluginApi)) {
+    if (NO.has(isPluginApi)) {
       return third === undefined
         ? { flags: { name } }
         : { error: `the answer "${third}" is one too many` };
     }
 
-    if (!YES.includes(isPluginApi)) {
+    if (!YES.has(isPluginApi)) {
       return { error: `"${second}" does not answer "Is this API for a plugin?" with yes or no` };
     }
 
