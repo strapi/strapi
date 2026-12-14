@@ -5158,12 +5158,30 @@ formExtensions.unstable_addReadOnlyReasons('role', {
 });
 ```
 
-- Only the `role` form takes reasons for now; other forms throw. Adding the same plugin id twice throws.
+- The `role` and `release` forms take reasons (see [Read-only releases](#read-only-releases)); other forms throw. Adding the same plugin id twice throws.
 - The function gets the role's `entityId` (its id, a number), and the admin `user` and `ability` of the request, as the other plugin steps do. It returns the reason, a string written for the admin user, or `null` or `undefined` to leave the role editable. Core trims the reason, and an empty or blank one counts as no reason. Anything else, or an error, is a plugin bug and answers 500, and since it runs for every role of `GET /admin/roles`, every screen that lists roles fails with it. With several plugins, the first reason, in the order they were added, wins. Core calls it once per role on each request, all at once. A plugin that queries the database for each role should load what it needs once per request and reuse it, for example cached on the request context (`strapi.requestContext.get()`); the function has no list of ids to batch with.
 - `GET /admin/roles` and `GET /admin/roles/:id` add `readOnly: true` and `readOnlyReason` to the roles that have a reason. Other roles, and every role when no plugin adds a reason, are answered as before.
 - Core refuses `PUT /admin/roles/:id`, `PUT /admin/roles/:id/permissions`, `DELETE /admin/roles/:id` and `POST /admin/roles/batch-delete` for a read-only role with a 400 whose message is the reason. It runs after core's checks on the role itself, so a missing role, the Super Admin role and, for deletes, a role still assigned to users answer as before, and before the plugin steps, so `validate` and `beforeSave` never run for a read-only role. A batch with one read-only role deletes nothing.
 - The admin shows a read-only role with "View" instead of "Edit" in the list, without "Delete", and opens it as "View a role": the form is disabled, as for the Super Admin role, and the reason shows above it. Duplicating it is still possible. Opening it needs `roles.update`, as for any role: a user with only `roles.read` sees it in the list but cannot open it. This is on purpose, to keep one rule for every role.
 - Like the rest of this page, it is not an access-control hook: it covers these routes only. Code that changes roles through the role service, the database, or another route does not ask for reasons, for example the stage permissions of review workflows, which add role permissions through the role service.
+
+### Read-only releases
+
+A plugin can make some releases read-only the same way, for example a release managed from another place:
+
+```ts
+formExtensions.unstable_addReadOnlyReasons('release', {
+  'my-plugin': async ({ entityId, user }) =>
+    (await isManagedElsewhere(entityId, user)) ? 'Managed from the Control center.' : null,
+});
+```
+
+- The function gets the release's `entityId` and follows the rules of read-only roles above: a trimmed string reason, `null` or `undefined`, the first plugin wins, and anything else answers 500.
+- `GET /content-releases` (each release of the page) and `GET /content-releases/:id` add `readOnly: true` and `readOnlyReason` to the releases that have a reason.
+- Core refuses `PUT /content-releases/:id`, `DELETE /content-releases/:id`, `POST /content-releases/:id/publish` and `POST /content-releases/:id/create-from-skipped-entries` for a read-only release with a 400 whose message is the reason. The route id is checked first, so a bad id or a missing release answers 404 as before, and on update and create from skipped entries the plugin steps never run for a read-only release. Creating from skipped entries is refused because the release service carries the entries over without the action routes a plugin guards.
+- Adding, removing and changing the entries of a read-only release still works: a plugin that wants to limit those flags the entries (see the [release details page](../content-releases/02-frontend/02-release-details-page.md#plugin-extensions)) and refuses the changes itself.
+- A scheduled release still publishes on its date: the scheduler asks no plugin.
+- The admin hides "Edit", "Delete", "Publish" and "Create release from skipped entries" on the release details page, and shows the reason above the entries. The releases list and the "Add to release" select show read-only releases as any other.
 
 ### Related
 
@@ -8461,7 +8479,7 @@ packages/core/content-releases/server/src/routes/release.ts
   {
     page: number;
     pageSize: number;
-    groupBy?: 'contentType' | 'action' | 'locale';
+    groupBy?: 'contentType' | 'action' | 'locale' | `plugin::${string}`;
     // ready / notReady: whether the entry is publishable (every unpublish is). On a release that
     // ran, that's what the run found.
     // released / skipped: what the run did with the entry. Nothing matches on a planned release.
@@ -8503,6 +8521,8 @@ packages/core/content-releases/server/src/controllers/release.ts
 
 The create, create from skipped entries and update routes run the admin form extensions of the `release` form: plugins send their own values under `plugins.<pluginId>`, which the controller takes out of the body before it validates it. See [Admin form extensions](../admin/form-extensions.md#releases).
 
+The list and details routes mark the releases a plugin makes read-only, and the update, delete and publish routes refuse them. See [read-only releases](../admin/form-extensions.md#read-only-releases).
+
 #### Release Action
 
 Handles requests to interact with the Release Action content type
@@ -8524,6 +8544,28 @@ Interacts with the database for Release Actions CRUD operations
 ```
 packages/core/content-releases/server/src/services/release-action.ts
 ```
+
+A plugin adds a way to group the entries of a release, sent as `groupBy=plugin::<pluginId>` to `GET /content-releases/:releaseId/actions`, from its `register` or `bootstrap`:
+
+```ts
+strapi
+  .plugin('content-releases')
+  .service('release-action')
+  ?.unstable_addGroupBy({
+    'my-plugin': {
+      sort: 'myField',
+      getGroupName: async (action) => (await getSpaceOf(action)).name,
+    },
+  });
+```
+
+- The service exists only when the Releases feature is on. In CE, or with a licence without Releases, `service('release-action')` is undefined, hence the `?.`: without it the plugin's `register` or `bootstrap` throws and Strapi does not start.
+- `getGroupName` gets each action of the page with its entry populated but not sanitized, and returns the name of its group, a string. The name shows to the user as is, so it must not come from fields the user may not read. Anything else, or an error, answers 500.
+- `entry` is `null` for an entry deleted after it was added to the release: `getGroupName` must handle it.
+- The groups follow the order of the actions, except names that look like integers ("2025"), which JavaScript objects list first. Any other name works, `constructor` and `toString` included, except `__proto__`: the server keeps that group, but the admin drops it when it refetches the actions.
+- `sort` is optional and goes through the permission sanitizer, as core's group by does. Without a sort that matches the groups, a group can be split across pages.
+- A `groupBy` that no plugin added answers 400, as before. A plugin adds one group by; adding a second, or an option without `getGroupName`, throws and adds nothing.
+- The admin part is the `unstable_inject-group-by-options` hook (see the [release details page](./02-frontend/02-release-details-page.md#plugin-extensions)).
 
 #### Release Validation
 
@@ -8808,6 +8850,26 @@ The notification after a run follows its outcome: a success when every entry was
 ##### Header:
 
 The header subtitle joins its parts with " • ". A planned release shows its number of entries and, if scheduled, "Scheduled for {date}". A release that ran shows "Released on {date}" (its `releasedAt`, in the release's timezone or the browser's when unscheduled), then what the run released and skipped. A run that released nothing (every entry skipped) shows "Ran on {date} • Nothing was released • N skipped" instead. A release that missed its schedule or failed before the upgrade never ran: it shows its scheduled time, never the time it was frozen, and no date when it wasn't scheduled. One that missed its schedule then reads "Nothing was released • N skipped", never "Released 0 of N entries".
+
+##### Plugin extensions
+
+Plugins can change the page without changing core. With no plugin, the page is as described above.
+
+- **Read-only release.** A release that a plugin makes read-only has no "Edit", "Delete", "Publish" or "Create release from skipped entries", and shows the reason above the entries. See [read-only releases](../../admin/form-extensions.md#read-only-releases).
+- **Read-only entries.** The admin reads `readOnly` and `readOnlyReason` on each entry of `GET /content-releases/:id/actions`. Core never sets them: a plugin adds them to the response, for example with a route middleware, and refuses the changes on the server itself. In a planned release, a flagged entry shows a lock next to its name with the reason on hover and focus ("You can't change this entry." without one), its publish/unpublish control is disabled and it has no "Remove from release". It still opens in the Content Manager and in the reason drawer. The Releases panel of the Content Manager edit view reads the same flags on the actions of `GET /content-releases/getByDocumentAttached`, so a plugin flags them there too: a flagged entry has no "Remove from release" in its menu.
+- **Information.** The admin plugin `content-releases` has two injection zones, as in the Content Manager. `releaseDetailsView.informations` shows above the tabs, also on an empty release, under the read-only reason. `releaseDetailsView.status` shows next to the status badge in the header. Both get `{ release }`, and a component returns `null` to show nothing. The plugin is registered only when the Releases feature is on:
+
+  ```ts
+  bootstrap(app) {
+    app.getPlugin('content-releases')?.injectComponent('releaseDetailsView', 'status', {
+      name: 'my-plugin',
+      Component: ScopeBadge,
+    });
+  }
+  ```
+
+- **Group by.** A plugin adds an option to the "Group by" select with the waterfall hook `ContentReleases/pages/ReleaseDetails/unstable_inject-group-by-options`. It gets `{ options }`, empty, and adds `{ pluginId, label, GroupHeader? }` (`unstable_ReleaseGroupByOption`). `label` is a string or a message descriptor. The option is sent as `groupBy=plugin::<pluginId>`, after core's options. `GroupHeader` replaces the badge above each group and gets `{ groupName, actions, release }`, the entries of the group on this page. A `groupBy` in the URL whose plugin is gone falls back to content types. The server part is `unstable_addGroupBy` on the `release-action` service (see the [backend](../01-backend.md)).
+- **"Add to release".** The release select of the Content Manager's "Add to release" action, in the edit view and as a bulk action, runs the waterfall hook `ContentReleases/components/ReleaseSelect/unstable_group-releases`. It gets `{ releases, groups }` (`unstable_GroupReleasesInSelectArgs`), with every release in one group without a label, and returns groups `{ label?, releases }` and an optional `help` line shown under the select. A group without releases shows no label. A release the plugin leaves out of every group is not offered, and with none left the action shows its "no releases" message. Anything other than an array of groups keeps core's list, with a warning in the console.
 
 ---
 
