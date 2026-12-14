@@ -1,4 +1,3 @@
-import { chunk } from 'lodash';
 import { async, contentTypes as contentTypesUtils, errors } from '@strapi/utils';
 
 import type { Core, Data, Schema, UID } from '@strapi/types';
@@ -59,9 +58,13 @@ const addTo = <K, V>(map: Map<K, V[]>, key: K, value: V) => {
  * so each batch stays well below the bind parameter limit of every supported database.
  */
 const findInBatches = async <T, R>(ids: T[], find: (batch: T[]) => PromiseLike<R[]>) => {
-  const results: R[][] = await async.map(chunk(ids, BATCH_SIZE), find, {
-    concurrency: BATCH_CONCURRENCY,
-  });
+  const batches: T[][] = [];
+
+  for (let start = 0; start < ids.length; start += BATCH_SIZE) {
+    batches.push(ids.slice(start, start + BATCH_SIZE));
+  }
+
+  const results: R[][] = await async.map(batches, find, { concurrency: BATCH_CONCURRENCY });
 
   return results.flat();
 };
