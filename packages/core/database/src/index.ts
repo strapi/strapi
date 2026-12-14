@@ -137,7 +137,15 @@ const afterCreate =
     // pool as a failed acquire; left unhandled it would be an unhandled rejection that exits node
     db.dialect.initialize(nativeConnection).then(
       () => done(null, nativeConnection),
-      (error: Error) => done(error, nativeConnection)
+      async (error: Error) => {
+        // knex does not destroy a connection whose afterCreate failed, so close it here
+        try {
+          await db.connection.client.destroyRawConnection(nativeConnection);
+        } catch {
+          // the connection may already be gone, e.g. ended by the server
+        }
+        done(error, nativeConnection);
+      }
     );
   };
 
