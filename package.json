@@ -83,6 +83,7 @@
     "test:types:registries": "yarn workspace @strapi/tests-types test:registries",
     "test:types:strict-off": "yarn workspace @strapi/tests-types test:strict-off",
     "test:types:strict-off:any": "yarn workspace @strapi/tests-types test:strict-off:any",
+    "test:types:strict-off:base": "yarn workspace @strapi/tests-types test:strict-off:base",
     "test:types:strict-off:surface": "yarn workspace @strapi/tests-types test:strict-off:surface",
     "test:types:strict-off:typegen": "yarn workspace @strapi/tests-types test:strict-off:typegen",
     "test:ts:back": "nx run-many --target=test:ts:back --nx-ignore-cycles",
