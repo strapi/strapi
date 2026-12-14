@@ -282,6 +282,26 @@ describe('Upload | extensions | entity-manager', () => {
         );
       });
 
+      test('ignores an isUrlSigned flag stored on an image the provider does not sign', async () => {
+        const stored = imageNode('https://cdn.example.com/photo_abc123.png', {
+          isUrlSigned: true,
+          formats: {
+            thumbnail: {
+              url: 'https://cdn.example.com/thumbnail_photo_abc123.png',
+              isUrlSigned: true,
+            },
+          },
+        });
+        const entity = { blocks: [stored] };
+
+        const result: any = await signEntityMedia(entity, modelUID);
+
+        expect(result.blocks[0].image.isUrlSigned).toBe(false);
+        expect(result.blocks[0].image.formats.thumbnail.isUrlSigned).toBe(false);
+        // the stored value is never mutated
+        expect(entity.blocks[0].image).toHaveProperty('isUrlSigned', true);
+      });
+
       test('signs image nodes nested in children', async () => {
         const entity = {
           blocks: [
