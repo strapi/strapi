@@ -3,6 +3,7 @@ import type { Core, Modules, Struct, UID } from '@strapi/types';
 
 import { getService } from '../utils';
 import type { ContentManagerModelForMcp } from './types';
+import { getComponentSchema } from './component-registry';
 
 /** Returns true if the registered localization provider reports the content type identified by `uid` as localized. */
 export const isContentTypeLocalized = (strapi: Core.Strapi, uid: string): boolean => {
@@ -127,10 +128,7 @@ export const getComponentLeafPaths = (
 ): string[] => {
   if (visited.has(componentUid) === true) return [prefix];
 
-  type ComponentEntry = { attributes: Record<string, { type: string; component?: string }> };
-  const component = (strapi.components as unknown as Record<string, ComponentEntry | undefined>)[
-    componentUid
-  ];
+  const component = getComponentSchema(strapi, componentUid);
   if (component === undefined) return [prefix];
 
   visited.add(componentUid);

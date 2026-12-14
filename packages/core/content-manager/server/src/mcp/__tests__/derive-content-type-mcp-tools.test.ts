@@ -225,6 +225,10 @@ jest.mock('@strapi/utils', () => {
         (model: { attributes: Record<string, { private?: boolean }> }, key: string) =>
           model?.attributes?.[key]?.private === true
       ),
+      isVisibleAttribute: jest.fn(
+        (model: { attributes: Record<string, { visible?: boolean }> }, key: string) =>
+          model?.attributes?.[key] !== undefined && model.attributes[key].visible !== false
+      ),
     },
     async: {
       map: jest.fn(async (arr: unknown[], fn: (item: unknown) => Promise<unknown>) =>
@@ -1634,6 +1638,38 @@ describe('collection-type handler: update', () => {
     });
     expect(mockDocumentManager.update).toHaveBeenCalled();
   });
+
+  it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty'])(
+    'does not crash on a dynamic-zone entry with __component "%s" when the update creates',
+    async (componentUid) => {
+      // Dynamic-zone entries are untyped, so `__component` reaches the component-id walk as
+      // sent. A bare `strapi.components[uid]` resolves `Object.prototype` members here and
+      // reading their `attributes` threw a TypeError; the walk must skip the entry and leave it
+      // to the entity validator, which rejects the unknown component.
+      const strapiWithDz = makeStrapiWithDb({
+        getModel: jest.fn(() => ({
+          attributes: { sections: { type: 'dynamiczone', components: ['shared.seo'] } },
+        })),
+        components: { 'shared.seo': { attributes: { title: { type: 'string' } } } },
+      });
+      const handler = updateTool.createHandler(strapiWithDz, context);
+
+      mockDocumentManager.findOne.mockResolvedValueOnce(null);
+      mockDocumentManager.exists.mockResolvedValueOnce(true);
+      mockDocumentManager.update.mockResolvedValueOnce({ documentId: 'doc-1' });
+
+      // JSON.parse, as the transport does, so "__proto__" is an own key and not the prototype.
+      const entry = JSON.parse(`{"__component": ${JSON.stringify(componentUid)}, "title": "x"}`);
+      const result = await handler({
+        args: { documentId: 'doc-1', data: { sections: [entry] }, locale: 'fr' },
+        extra: mockExtra,
+      });
+
+      expect(result.isError).toBeUndefined();
+      // The write is left to the server, which owns the unknown-component error.
+      expect(mockDocumentManager.update).toHaveBeenCalled();
+    }
+  );
 
   it('throws ForbiddenError when document exists, locale exists, but entity update is forbidden', async () => {
     mockDocumentManager.findOne.mockResolvedValueOnce({ documentId: 'doc-1' });

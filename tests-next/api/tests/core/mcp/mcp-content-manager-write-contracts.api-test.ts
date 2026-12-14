@@ -47,7 +47,8 @@ import {
  *  - a dynamic zone read with `get_*`, to-many relations included, can be written back as is;
  *  - the first `write_*` of a D&P single type requires its required dynamic zone and refuses
  *    component ids;
- *  - the advertised `tools/list` descriptions name those late checks.
+ *  - `tools/list` names those late checks in the per-token `data` description, never a field
+ *    the token cannot write or a private one, and the tool descriptions name no field.
  */
 
 const DP_UID: UID.CollectionType = 'api::mcp-write-dp.mcp-write-dp';
@@ -81,8 +82,19 @@ const CTA_COMPONENT = 'mcpwrite.cta';
 const PROMO_COMPONENT = 'mcpwrite.promo';
 /** A dynamic-zone component with a to-many relation, which `get_*` returns as an array. */
 const RELATED_COMPONENT = 'mcpwrite.related';
+/** A component holding a private required list: no tool may name it or offer it. */
+const GUARDED_COMPONENT = 'mcpwrite.guarded';
 
-const DP_FIELDS = ['title', 'subtitle', 'seo', 'items', 'sections', 'promo', 'sharedRows'];
+const DP_FIELDS = [
+  'title',
+  'subtitle',
+  'seo',
+  'items',
+  'sections',
+  'promo',
+  'sharedRows',
+  'guarded',
+];
 const NO_DP_FIELDS = ['title', 'seo', 'sections'];
 const SINGLE_FIELDS = ['headline', 'seo', 'blocks'];
 const I18N_FIELDS = ['name', 'code'];
@@ -131,6 +143,11 @@ describe('MCP content-manager write contracts (api)', () => {
       populate: ['seo', 'items', 'sections', 'promo'],
     });
 
+  /** The `data` field description, which `update_*` / `write_*` build per token. */
+  const dataDescriptionOf = (tool: AdvertisedTool): string =>
+    ((tool.inputSchema?.properties as Record<string, { description?: string }> | undefined)?.data
+      ?.description ?? '') as string;
+
   const findTool = (
     tools: AdvertisedTool[],
     name: string
@@ -171,6 +188,19 @@ describe('MCP content-manager write contracts (api)', () => {
               component: CTA_COMPONENT,
               repeatable: true,
               required: true,
+            },
+          },
+        });
+        scaffoldComponent(app, {
+          uid: GUARDED_COMPONENT,
+          attributes: {
+            label: { type: 'string' },
+            secretLinks: {
+              type: 'component',
+              component: CTA_COMPONENT,
+              repeatable: true,
+              required: true,
+              private: true,
             },
           },
         });
@@ -227,6 +257,13 @@ describe('MCP content-manager write contracts (api)', () => {
               component: PROMO_COMPONENT,
               repeatable: true,
               pluginOptions: shared,
+            },
+            // Never sent by the tests: only here so `tools/list` can show it names no private field.
+            guarded: {
+              type: 'component',
+              component: GUARDED_COMPONENT,
+              repeatable: false,
+              pluginOptions: localized,
             },
           },
         });
@@ -609,6 +646,27 @@ describe('MCP content-manager write contracts (api)', () => {
       await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
     });
 
+    test.each(['constructor', '__proto__'])(
+      'a dynamic-zone entry with __component "%s" gets a normal error result',
+      async (componentUid) => {
+        // `__component` is untyped, so it reaches the component-id walk as sent. The lookup must
+        // not resolve an `Object.prototype` member: the handler would throw a TypeError. The
+        // entity validator rejects the unknown component instead.
+        const english = await createEnglishDraft();
+
+        expectExecutionError(
+          await call(`update_${DP_SLUG}`, {
+            documentId: english.documentId,
+            locale: 'fr',
+            data: { items: [], sections: [{ __component: componentUid }] },
+          }),
+          `update_${DP_SLUG}`,
+          /errors occurred|__component/
+        );
+        await expect(findDp(english.documentId, 'fr')).resolves.toBeNull();
+      }
+    );
+
     test('a D&P required repeatable component is required, as the description says', async () => {
       const english = await createEnglishDraft();
 
@@ -763,7 +821,8 @@ describe('MCP content-manager write contracts (api)', () => {
 
       const read = await call(`get_${SINGLE_SLUG}`, { locale: 'en' });
       expectToolOk(read);
-      const blocks = (read.result?.structuredContent?.data as { blocks: unknown[] }).blocks;
+      const blocks = (read.result?.structuredContent?.data as { blocks?: unknown[] } | undefined)
+        ?.blocks;
       expect(blocks).toEqual([
         expect.objectContaining({
           __component: RELATED_COMPONENT,
@@ -837,7 +896,8 @@ describe('MCP content-manager write contracts (api)', () => {
 
       const read = await call(`get_${SINGLE_SLUG}`, { locale: 'en' });
       expectToolOk(read);
-      const blocks = (read.result?.structuredContent?.data as { blocks: unknown[] }).blocks;
+      const blocks = (read.result?.structuredContent?.data as { blocks?: unknown[] } | undefined)
+        ?.blocks;
       // The user object, unshaped: an `id`, no documentId.
       expect(blocks).toEqual([
         expect.objectContaining({
@@ -856,9 +916,10 @@ describe('MCP content-manager write contracts (api)', () => {
 
       const read = await call(`get_${DP_SLUG}`, { documentId: english.documentId, locale: 'en' });
       expectToolOk(read);
-      const { sections } = read.result?.structuredContent?.data as {
-        sections: Array<Record<string, unknown>>;
-      };
+      const sections = (
+        read.result?.structuredContent?.data as
+          { sections?: Array<Record<string, unknown>> } | undefined
+      )?.sections;
       // `get_*` returns the entries with their row ids.
       expect(sections).toEqual([expect.objectContaining({ id: english.sections[0].id })]);
 
@@ -956,34 +1017,84 @@ describe('MCP content-manager write contracts (api)', () => {
       expect(JSON.stringify(data.properties.title)).toContain('fill it in before publishing');
     });
 
-    test('update and write descriptions name the fields required when they create', async () => {
+    test('the `data` field of update and write names the fields required when they create', async () => {
       const tools = await mcp.listTools(token.accessKey);
 
       // D&P: only the required aggregates are checked on that draft create, including the
       // ones inside a component it sends.
-      const dpUpdate = findTool(tools, `update_${DP_SLUG}`).description;
+      const dpUpdate = dataDescriptionOf(findTool(tools, `update_${DP_SLUG}`));
       expect(dpUpdate).toContain('A write that creates a new locale saves a draft');
       expect(dpUpdate).toContain(
         ': items; and inside a component you send, promo.links, sharedRows[].links ('
       );
 
-      const singleWrite = findTool(tools, `write_${SINGLE_SLUG}`).description;
+      const singleWrite = dataDescriptionOf(findTool(tools, `write_${SINGLE_SLUG}`));
       expect(singleWrite).toContain('The first write of this single type saves a draft');
       expect(singleWrite).toContain(': blocks.');
 
       // A non-localized collection type never creates on update, so it gets no note.
-      const noDpUpdate = findTool(tools, `update_${NO_DP_SLUG}`).description;
-      expect(noDpUpdate).not.toContain('although this schema marks them optional');
+      const noDpUpdate = findTool(tools, `update_${NO_DP_SLUG}`);
+      expect(dataDescriptionOf(noDpUpdate)).not.toContain('although this schema marks them');
+      expect(noDpUpdate.description).not.toContain('"data" field description');
 
       // Localized without D&P: a new locale copies the shared `code`, so only `name` is named.
-      const i18nUpdate = findTool(tools, `update_${I18N_SLUG}`).description;
-      expect(i18nUpdate).toContain(
+      const i18nUpdate = findTool(tools, `update_${I18N_SLUG}`);
+      expect(dataDescriptionOf(i18nUpdate)).toContain(
         'so a write that creates a new locale is published immediately: the server requires' +
           ' these fields on that create, although this schema marks them optional: name.'
       );
-      expect(i18nUpdate).toContain(
+      expect(i18nUpdate.description).toContain(
         'a shared value you send is written to every locale; read the result back with get_*'
       );
+
+      // The tool description is the same for every token: it points to `data`, naming nothing.
+      for (const name of [`update_${DP_SLUG}`, `write_${SINGLE_SLUG}`, `update_${I18N_SLUG}`]) {
+        const { description } = findTool(tools, name);
+        expect(description).toContain('the "data" field description names any that you can write');
+        expect(description).not.toContain('although this schema marks them optional');
+      }
+    });
+
+    test('no tool names or offers a private field nested in a component', async () => {
+      const tools = await mcp.listTools(token.accessKey);
+      const advertised = JSON.stringify(tools);
+
+      // `guarded.secretLinks` is a required list, so a create would need it, but it is private.
+      expect(advertised).not.toContain('secretLinks');
+      const guarded = (
+        findTool(tools, `update_${DP_SLUG}`).inputSchema?.properties as Record<string, any>
+      )?.data?.properties?.guarded;
+      expect(JSON.stringify(guarded)).toContain('label');
+    });
+
+    test('a restricted token is not told about fields it cannot write', async () => {
+      // `items` and `sharedRows` are left out: they stay required on the server, but naming
+      // them to this token would describe fields its schema does not offer.
+      const restrictedFields = ['title', 'subtitle', 'seo', 'sections', 'promo'];
+      const adminPermissions = [CM_ACTIONS.create, CM_ACTIONS.update, CM_ACTIONS.read].map(
+        (action) => fieldPermission(action, DP_UID, restrictedFields, LOCALES)
+      );
+      const res = await rq.post('/admin/admin-tokens', {
+        body: { name: 'mcp-write-contracts-restricted', adminPermissions },
+      });
+      expect(res.status).toBe(201);
+      const restricted: AdminToken = res.body.data;
+      await mcp.initializeSession(restricted.accessKey);
+
+      const tools = await mcp.listTools(restricted.accessKey);
+      const dpUpdate = findTool(tools, `update_${DP_SLUG}`);
+      const data = (dpUpdate.inputSchema?.properties as Record<string, any>)?.data;
+
+      expect(dataDescriptionOf(dpUpdate)).toContain(
+        'although this schema marks them optional: inside a component you send, promo.links.'
+      );
+      // Not by name in the tool description, the `data` description or the `data` properties
+      // ("items" is also a JSON Schema keyword, so the schema is not searched as a string).
+      for (const hidden of ['items', 'sharedRows']) {
+        expect(dpUpdate.description).not.toContain(hidden);
+        expect(dataDescriptionOf(dpUpdate)).not.toContain(hidden);
+        expect(Object.keys(data.properties)).not.toContain(hidden);
+      }
     });
 
     test('localized update and write descriptions name the new-locale fill and component ids', async () => {

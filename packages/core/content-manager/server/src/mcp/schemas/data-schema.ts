@@ -2,6 +2,7 @@ import { contentTypes, z } from '@strapi/utils';
 import type { Core, Schema, Struct } from '@strapi/types';
 
 import { buildBlocksInputSchema } from './blocks-schema';
+import { getComponentSchema } from '../component-registry';
 import type { ContentManagerModelForMcp } from '../types';
 
 type CustomFieldAttribute = {
@@ -463,7 +464,12 @@ const joinComponentBranches = (
 ): z.ZodTypeAny =>
   dispatchUnion(
     [patchBranch, createBranch],
-    (input) => (isPlainObject(input) && input.id !== undefined ? 0 : 1),
+    (input) => {
+      if (!isPlainObject(input)) {
+        return undefined;
+      }
+      return input.id !== undefined ? 0 : 1;
+    },
     (index) => COMPONENT_BRANCH_NAMES[index],
     () => 'expected a component object'
   ).describe(componentUnionDescription(mode));
@@ -474,6 +480,18 @@ type ComponentObjectSchemas = {
   /** The create shape on create; the id-less replacement on update. */
   create: z.ZodObject<z.ZodRawShape>;
 };
+
+/**
+ * Whether a component attribute belongs in a write schema: writable, not private, and visible,
+ * as the content-type attributes are at the top level (`buildDataSchema`). Visibility matters
+ * here because the RBAC field tree, and so the Content Manager, only offers visible component
+ * fields. The per-token field permissions of nested component fields are not applied here yet:
+ * the schema is built per component, not per permitted path, which is a known follow-up.
+ */
+const isWritableComponentAttribute = (component: Struct.ComponentSchema, key: string): boolean =>
+  contentTypes.isWritableAttribute(component, key) === true &&
+  contentTypes.isPrivateAttribute(component, key) !== true &&
+  contentTypes.isVisibleAttribute(component, key) === true;
 
 /**
  * Builds the object schemas of a component under `mode`, or `null` when the component cannot
@@ -489,9 +507,7 @@ const buildComponentObjects = (
     return null;
   }
 
-  type ComponentEntry = { attributes: Record<string, Schema.Attribute.AnyAttribute> };
-  const componentsMap = strapi.components as unknown as Record<string, ComponentEntry | undefined>;
-  const component = componentsMap[componentUid];
+  const component = getComponentSchema(strapi, componentUid);
   if (component === undefined) {
     return null;
   }
@@ -502,7 +518,7 @@ const buildComponentObjects = (
   const shapeFor = (contentsMode: InputSchemaMode): Record<string, z.ZodTypeAny> => {
     const shape: Record<string, z.ZodTypeAny> = {};
     for (const [key, attr] of Object.entries(component.attributes)) {
-      if (key === 'id') {
+      if (key === 'id' || !isWritableComponentAttribute(component, key)) {
         continue;
       }
       shape[key] = attributeToInputSchema(strapi, attr, visited, contentsMode);
@@ -825,6 +841,11 @@ export type BuildDataSchemaOptions = {
    * (and therefore relaxes required/min) is derived from the model's draft & publish flag.
    */
   operation?: 'create' | 'update';
+  /**
+   * Appended to the `data` description: on `update_*` / `write_*`, what a call that creates
+   * requires, already filtered to the token's permitted fields (`describeRequiredOnCreate`).
+   */
+  note?: string;
 };
 
 const isAggregateAttribute = (attr: Schema.Attribute.AnyAttribute): boolean =>
@@ -843,11 +864,6 @@ export type RequiredOnCreate = {
   nested: string[];
 };
 
-type ComponentRegistry = Record<
-  string,
-  { attributes: Record<string, Schema.Attribute.AnyAttribute> } | undefined
->;
-
 /**
  * Collects the required aggregates nested in the component `componentUid`, whose value sits at
  * `prefix`. A cycle back to a component being walked stops the walk, as in
@@ -860,13 +876,17 @@ function collectNestedRequiredAggregates(
   visited: Set<string>,
   out: string[]
 ): void {
-  const component = (strapi.components as unknown as ComponentRegistry)[componentUid];
+  const component = getComponentSchema(strapi, componentUid);
   if (component === undefined || visited.has(componentUid) === true) {
     return;
   }
 
   visited.add(componentUid);
   for (const [key, attr] of Object.entries(component.attributes)) {
+    // Only what the write schema offers: never name a private or non-writable field.
+    if (key === 'id' || !isWritableComponentAttribute(component, key)) {
+      continue;
+    }
     const path = `${prefix}.${key}`;
     if ((attr as { required?: boolean }).required === true && isAggregateAttribute(attr)) {
       out.push(path);
@@ -1006,8 +1026,9 @@ export const getRequiredOnCreateFields = (
  * field on a non-D&P model, and the required aggregates on a D&P model too, since drafts do
  * not relax those. This is intentional: the input schema is resolved per-tool before the
  * request, so it cannot know whether a given call will update an existing version or create
- * a new one. The partial schema keeps the common update path ergonomic, the tool description
- * names the fields checked on that create (`getRequiredOnCreateFields`), and the handlers
+ * a new one. The partial schema keeps the common update path ergonomic, the `data` description
+ * names the fields checked on that create (`getRequiredOnCreateFields`, filtered per token
+ * through `options.note`), and the handlers
  * reject component ids on it (`assertNoComponentIdsOnCreate`).
  */
 export const buildDataSchema = (
@@ -1041,5 +1062,8 @@ export const buildDataSchema = (
     }
   }
 
-  return z.object(shape).strict().describe('Document field values to write.');
+  return z
+    .object(shape)
+    .strict()
+    .describe(`Document field values to write.${options.note ?? ''}`);
 };

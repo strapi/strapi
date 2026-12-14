@@ -12,6 +12,7 @@ import {
   baseModel,
   makeModel,
   makeDpModel,
+  makeFieldRestrictedAbility,
   type TestAttrs,
 } from './mcp-fixtures.test.utils';
 
@@ -370,6 +371,17 @@ describe('buildDataSchema | advertised tool contract and hints', () => {
   });
 });
 
+/** The `data` field description of a tool's input schema, as `tools/list` shows it to a token. */
+const dataDescription = (
+  tool: { resolveInputSchema: (context: typeof mockContext) => z.ZodTypeAny },
+  context: typeof mockContext = mockContext
+): string => {
+  const json = z.toJSONSchema(tool.resolveInputSchema(context)) as {
+    properties?: { data?: { description?: string } };
+  };
+  return json.properties?.data?.description ?? '';
+};
+
 describe('update_* / write_* descriptions for a write that creates', () => {
   const attrs = {
     title: { type: 'string', required: true },
@@ -424,13 +436,80 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       getRequiredOnCreateFields(mockStrapi, makeModel(nestedAttrs), nestedAttrs).nested
     ).toEqual([]);
 
-    const [write] = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+    const write = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
       { ...makeDpModel(nestedAttrs), kind: 'singleType' },
-    ]).filter((tool) => tool.name.startsWith('write_'));
-    expect(write.description).toContain(
+    ]).find((tool) => tool.name.startsWith('write_'))!;
+    const description = dataDescription(write);
+    expect(description).toContain(
       ': inside a component you send, seo.links, seo.blocks, rows[].links'
     );
-    expect(write.description).toContain('"[uid]" a dynamic-zone entry of that component');
+    expect(description).toContain('"[uid]" a dynamic-zone entry of that component');
+  });
+
+  it('never names a private or non-writable nested aggregate', () => {
+    // `shared.guarded` holds required lists the write schema never offers: one private, one
+    // not writable. Naming them would leak a private field and ask for one the agent cannot send.
+    const guardedAttrs = {
+      seo: { type: 'component', component: 'shared.guarded' },
+    } as TestAttrs;
+
+    expect(getRequiredOnCreateFields(mockStrapi, makeDpModel(guardedAttrs), guardedAttrs)).toEqual({
+      fields: [],
+      nested: ['seo.links'],
+    });
+
+    const write = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+      { ...makeDpModel(guardedAttrs), kind: 'singleType' },
+    ]).find((tool) => tool.name.startsWith('write_'))!;
+    const json = JSON.stringify(z.toJSONSchema(write.resolveInputSchema(mockContext)));
+    expect(json).toContain('seo.links');
+    expect(json).not.toContain('secretLinks');
+    expect(json).not.toContain('computedLinks');
+    expect(write.description).not.toContain('secretLinks');
+  });
+
+  it('names only the fields a restricted token may write, in neither place for the others', () => {
+    // The tool description is the same for every token, so it names no field; the `data`
+    // description is resolved per token and filters the list by its permitted fields.
+    const restrictedAttrs = {
+      title: { type: 'string', required: true },
+      secretTitle: { type: 'string', required: true },
+      seo: { type: 'component', component: 'shared.withlists' },
+      hiddenSeo: { type: 'component', component: 'shared.withlists' },
+    } as TestAttrs;
+    const model = { ...makeModel(restrictedAttrs), kind: 'singleType' as const };
+    const dpModel = { ...makeDpModel(restrictedAttrs), kind: 'singleType' as const };
+    const context = {
+      ...mockContext,
+      userAbility: makeFieldRestrictedAbility(['title', 'seo.label'], model.uid),
+    };
+
+    const writeOf = (candidate: typeof model) =>
+      deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [candidate]).find((tool) =>
+        tool.name.startsWith('write_')
+      )!;
+    const write = writeOf(model);
+    const dpWrite = writeOf(dpModel);
+
+    expect(dataDescription(write, context)).toContain('optional: title.');
+    expect(dataDescription(dpWrite, context)).toContain(
+      ': inside a component you send, seo.links, seo.blocks'
+    );
+
+    for (const tool of [write, dpWrite]) {
+      const json = JSON.stringify(z.toJSONSchema(tool.resolveInputSchema(context)));
+      expect(json).not.toContain('secretTitle');
+      expect(json).not.toContain('hiddenSeo');
+      expect(tool.description).not.toContain('secretTitle');
+      expect(tool.description).not.toContain('hiddenSeo');
+      expect(tool.description).not.toContain('seo.links');
+      expect(tool.description).toContain(
+        'the "data" field description names any that you can write'
+      );
+    }
+
+    // A token with every field sees them all.
+    expect(dataDescription(write)).toContain('optional: title, secretTitle.');
   });
 
   it('leaves excluded (shared) attributes out of the fields, but keeps the paths under them', () => {
@@ -467,35 +546,54 @@ describe('update_* / write_* descriptions for a write that creates', () => {
     for (const make of [makeModel, makeDpModel]) {
       const update = toolsFor(make(attrs), 'collectionType').find((tool) =>
         tool.name.startsWith('update_')
-      );
-      expect(update?.description).toBe('Content-manager update for api::test.test.');
+      )!;
+      expect(update.description).toBe('Content-manager update for api::test.test.');
+      expect(dataDescription(update)).toBe('Document field values to write.');
     }
 
     const dpWrite = toolsFor(makeDpModel(attrs), 'singleType').find((tool) =>
       tool.name.startsWith('write_')
-    );
-    expect(dpWrite?.description).toContain('The first write of this single type saves a draft');
-    expect(dpWrite?.description).toContain(': items, blocks.');
+    )!;
+    expect(dataDescription(dpWrite)).toContain('The first write of this single type saves a draft');
+    expect(dataDescription(dpWrite)).toContain(': items, blocks.');
 
     const write = toolsFor(makeModel(attrs), 'singleType').find((tool) =>
       tool.name.startsWith('write_')
-    );
-    expect(write?.description).toContain('published immediately');
-    expect(write?.description).toContain(': title, seo, items, blocks.');
+    )!;
+    expect(dataDescription(write)).toContain('published immediately');
+    expect(dataDescription(write)).toContain(': title, seo, items, blocks.');
+
+    // The tool description is static: it points to `data` and names no field.
+    for (const tool of [dpWrite, write]) {
+      expect(tool.description).toContain(
+        'the "data" field description names any that you can write'
+      );
+      expect(tool.description).not.toContain('although this schema marks them optional');
+      expect(tool.description).not.toContain('items');
+    }
 
     // Create tools advertise required fields in the schema itself, so they get no note.
     const create = toolsFor(makeDpModel(attrs), 'collectionType').find((tool) =>
       tool.name.startsWith('create_')
-    );
-    expect(create?.description).not.toContain('although this schema marks them optional');
+    )!;
+    expect(create.description).not.toContain('although this schema marks them optional');
+    expect(dataDescription(create)).toBe('Document field values to write.');
   });
 
-  it('adds no note when nothing is required on that create', () => {
+  it('adds no note when the create only requires fields a draft skips', () => {
+    // A draft create skips required scalars, so with D&P on and only a required scalar there is
+    // nothing to list, even though `write_*` can create.
     const plain = { title: { type: 'string', required: true } } as TestAttrs;
-    const [dpUpdate] = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
-      makeDpModel(plain),
-    ]).filter((tool) => tool.name.startsWith('update_'));
-    expect(dpUpdate.description).not.toContain('although this schema marks them optional');
+    const dpWrite = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+      { ...makeDpModel(plain), kind: 'singleType' },
+    ]).find((tool) => tool.name.startsWith('write_'))!;
+    expect(dataDescription(dpWrite)).toBe('Document field values to write.');
+
+    // Without D&P the same field is required on that create, so the note is there.
+    const write = deriveDisplayedContentTypeMcpToolDefinitions(mockStrapi, [
+      { ...makeModel(plain), kind: 'singleType' },
+    ]).find((tool) => tool.name.startsWith('write_'))!;
+    expect(dataDescription(write)).toContain('optional: title.');
   });
 
   it('tells localized update and write about the new-locale fill and component ids', () => {
@@ -549,37 +647,38 @@ describe('update_* / write_* descriptions for a write that creates', () => {
         (candidate) => candidate.name.startsWith(prefix)
       );
       expect(tool).toBeDefined();
-      return tool!.description;
+      return { description: tool!.description, data: dataDescription(tool!) };
     };
 
     it('update lists only the localized fields a new locale needs', () => {
       const noDp = toolFor(makeModel(localizedAttrs), 'collectionType', 'update_');
-      expect(noDp).toContain(
+      expect(noDp.data).toContain(
         'so a write that creates a new locale is published immediately: the server requires' +
           ' these fields on that create, although this schema marks them optional: name, items.'
       );
-      expect(noDp).not.toContain('code');
-      expect(noDp).toContain(
+      expect(noDp.data).not.toContain('code');
+      expect(noDp.description).not.toContain('name, items');
+      expect(noDp.description).toContain(
         'a shared value you send is written to every locale; read the result back with get_*'
       );
-      expect(noDp).toContain(
+      expect(noDp.description).toContain(
         'If the server still requires a missing field, the call fails with a validation error.'
       );
 
       const dp = toolFor(makeDpModel(localizedAttrs), 'collectionType', 'update_');
       // A D&P new locale is a draft, which skips required scalars, so the note must not promise
       // that a missing field fails the call, or that the field is named.
-      expect(dp).toContain(
+      expect(dp.description).toContain(
         'If the server still requires a missing field, the call fails with a validation error.'
       );
-      expect(dp).not.toContain('names it');
-      expect(dp).toContain('A write that creates a new locale saves a draft');
-      expect(dp).toContain('although this schema marks them optional: items.');
-      expect(dp).not.toContain('shared,');
+      expect(dp.description).not.toContain('names it');
+      expect(dp.data).toContain('A write that creates a new locale saves a draft');
+      expect(dp.data).toContain('although this schema marks them optional: items.');
+      expect(dp.data).not.toContain('shared,');
     });
 
     it('write lists every field for the first write, and the localized ones for a new locale', () => {
-      const noDp = toolFor(makeModel(localizedAttrs), 'singleType', 'write_');
+      const noDp = toolFor(makeModel(localizedAttrs), 'singleType', 'write_').data;
       expect(noDp).toContain(
         'so the first write of this single type is published immediately: the server requires' +
           ' these fields on that create, although this schema marks them optional: name, code,' +
@@ -590,7 +689,7 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       const onlyShared = {
         code: { type: 'string', required: true },
       } as TestAttrs;
-      expect(toolFor(makeModel(onlyShared), 'singleType', 'write_')).toContain(
+      expect(toolFor(makeModel(onlyShared), 'singleType', 'write_').data).toContain(
         'optional: code. A write that creates a new locale may fill shared fields from an existing' +
           ' locale instead.'
       );
@@ -619,9 +718,11 @@ describe('update_* / write_* descriptions for a write that creates', () => {
           ...strapi,
           contentTypes: { [model.uid]: model },
         } as unknown as typeof mockStrapi;
-        return deriveDisplayedContentTypeMcpToolDefinitions(localizedStrapi, [model]).find((tool) =>
-          tool.name.startsWith('write_')
-        )!.description;
+        return dataDescription(
+          deriveDisplayedContentTypeMcpToolDefinitions(localizedStrapi, [model]).find((tool) =>
+            tool.name.startsWith('write_')
+          )!
+        );
       })();
 
       // `rows` itself is filled from the existing locale, so it is not named for a new locale,

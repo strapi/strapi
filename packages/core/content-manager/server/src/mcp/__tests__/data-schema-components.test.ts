@@ -144,6 +144,55 @@ describe('buildDataSchema | components and dynamic zones', () => {
     expect(message).not.toContain('title:');
   });
 
+  it('a non-object component value reports "expected a component object"', () => {
+    const attrs = { seo: { type: 'component', component: 'shared.reqseo' } } as TestAttrs;
+    const schema = buildDataSchema(mockStrapi, makeModel(attrs), attrs, null, {
+      operation: 'update',
+    });
+
+    // Neither branch fits a string or an array, so the replacement branch's issues would only
+    // confuse: the union names what it expected instead.
+    for (const value of ['not-an-object', ['x'], 42]) {
+      const result = schema.safeParse({ seo: value });
+      expect(result.success).toBe(false);
+      const [issue] = result.error!.issues;
+      expect(issue.path).toEqual(['seo']);
+      expect(issue.message).toBe('expected a component object');
+    }
+  });
+
+  it.each([
+    ['create', makeModel, {}],
+    ['update', makeModel, { operation: 'update' as const }],
+    ['D&P update', makeDpModel, { operation: 'update' as const }],
+  ])(
+    '%s: private, non-writable and hidden component fields are not offered',
+    (_label, make, options) => {
+      const attrs = {
+        seo: { type: 'component', component: 'shared.guarded' },
+        rows: { type: 'component', component: 'shared.guarded', repeatable: true },
+      } as TestAttrs;
+      const schema = buildDataSchema(mockStrapi, make(attrs), attrs, null, options);
+
+      const json = JSON.stringify(z.toJSONSchema(schema));
+      for (const key of ['secret', 'computed', 'internal', 'secretLinks', 'computedLinks']) {
+        expect(json).not.toContain(`"${key}"`);
+      }
+      expect(json).toContain('"label"');
+
+      // Strict objects reject them like any unknown key, with or without an "id".
+      for (const key of ['secret', 'computed', 'internal']) {
+        expect(schema.safeParse({ seo: { label: 'a', links: [], [key]: 'x' } }).success).toBe(
+          false
+        );
+        expect(schema.safeParse({ rows: [{ label: 'a', links: [], [key]: 'x' }] }).success).toBe(
+          false
+        );
+      }
+      expect(schema.safeParse({ seo: { label: 'a', links: [] } }).success).toBe(true);
+    }
+  );
+
   it('component union description follows the draft leniency of the replacement', () => {
     const attrs = { seo: { type: 'component', component: 'shared.reqseo' } } as TestAttrs;
     const describe = (make: typeof makeModel) => {

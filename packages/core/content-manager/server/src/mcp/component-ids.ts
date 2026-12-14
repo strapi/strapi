@@ -1,6 +1,8 @@
 import { errors } from '@strapi/utils';
 import type { Core, Schema, UID } from '@strapi/types';
 
+import { getComponentSchema } from './component-registry';
+
 type AttributeMap = Record<string, Schema.Attribute.AnyAttribute>;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -42,9 +44,11 @@ const findComponentId = (
         return [...entryPath, 'id'];
       }
 
-      const componentUid =
-        attr.type === 'component' ? attr.component : (entry.__component as UID.Component);
-      const component = componentUid ? strapi.components[componentUid] : undefined;
+      // `__component` comes from the request (dynamic-zone entries are untyped), so the lookup
+      // must not resolve `Object.prototype` members such as "constructor" (`getComponentSchema`).
+      // An unknown component is left to the entity validator, which rejects it.
+      const componentUid: unknown = attr.type === 'component' ? attr.component : entry.__component;
+      const component = getComponentSchema(strapi, componentUid);
 
       if (component !== undefined) {
         const nested = findComponentId(

@@ -66,6 +66,30 @@ export const mockStrapi = {
         blocks: { type: 'dynamiczone', components: ['shared.hero'], required: true },
       },
     },
+    // Fields a write schema must never offer: private, not writable, not visible.
+    'shared.guarded': {
+      attributes: {
+        label: { type: 'string' },
+        secret: { type: 'string', private: true },
+        computed: { type: 'string', writable: false },
+        internal: { type: 'string', visible: false },
+        links: { type: 'component', component: 'shared.seo', repeatable: true, required: true },
+        secretLinks: {
+          type: 'component',
+          component: 'shared.seo',
+          repeatable: true,
+          required: true,
+          private: true,
+        },
+        computedLinks: {
+          type: 'component',
+          component: 'shared.seo',
+          repeatable: true,
+          required: true,
+          writable: false,
+        },
+      },
+    },
   },
 } as unknown as Core.Strapi;
 

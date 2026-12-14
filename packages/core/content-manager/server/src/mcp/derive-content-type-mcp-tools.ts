@@ -4,7 +4,7 @@ import type { Core, Modules, UID } from '@strapi/types';
 import { ACTIONS } from '../services/permission-checker';
 
 import type { ContentManagerModelForMcp, McpToolsBuildContext, DerivedTool } from './types';
-import { slugifyUidForMcpToolName, describeTool } from './utils';
+import { slugifyUidForMcpToolName, describeTool, describeRequiredOnCreate } from './utils';
 import {
   buildLocaleSchema,
   resolvePermittedLocaleSchema,
@@ -51,11 +51,13 @@ export { buildSortSchema, buildFiltersSchema, buildDataSchema } from './schemas'
 export { getComponentLeafPaths } from './permissions';
 
 /**
- * What the server requires when `update_*` / `write_*` creates, for `describeTool`: on a create
- * with nothing to copy from (`requiredOnCreate`), and on a localized model, on a create of a new
- * locale, which may take the shared attributes from an existing locale (`requiredOnNewLocale`).
+ * What the server requires when `update_*` / `write_*` creates, for the `data` description
+ * (`describeRequiredOnCreate`): on a create with nothing to copy from (`requiredOnCreate`), and
+ * on a localized model, on a create of a new locale, which may take the shared attributes from
+ * an existing locale (`requiredOnNewLocale`). Computed once per model; each request filters it
+ * by the token's permitted fields.
  */
-const describeRequiredOnCreate = (strapi: Core.Strapi, model: ContentManagerModelForMcp) => {
+const getRequiredOnCreate = (strapi: Core.Strapi, model: ContentManagerModelForMcp) => {
   const { attributes } = model;
   const shared = getSharedAttributeNames(strapi, model.uid);
 
@@ -65,6 +67,16 @@ const describeRequiredOnCreate = (strapi: Core.Strapi, model: ContentManagerMode
       ? getRequiredOnCreateFields(strapi, model, attributes, { exclude: shared })
       : undefined,
   };
+};
+
+/** Fields permitted by both sets; `null` stands for every field. */
+const intersectPermittedFields = (
+  a: Set<string> | null,
+  b: Set<string> | null
+): Set<string> | null => {
+  if (a === null) return b;
+  if (b === null) return a;
+  return new Set([...a].filter((field) => b.has(field)));
 };
 
 // ---------------------------------------------------------------------------
@@ -86,6 +98,7 @@ const buildCollectionTools = (
   const slug = slugifyUidForMcpToolName(uid);
   const draftAndPublish = model.options?.draftAndPublish === true;
   const localized = isContentTypeLocalized(strapi, uid);
+  const requiredOnCreate = getRequiredOnCreate(strapi, model);
   const { attributes } = model;
   const runtimeLocaleSchema = buildLocaleSchema(ctx.localeCodes, ctx.defaultLocale);
 
@@ -167,6 +180,18 @@ const buildCollectionTools = (
     // enforced late by the entity validator (see buildDataSchema's note).
     const dataSchema = buildDataSchema(strapi, model, attributes, writeFields, {
       operation: 'update',
+      // A new locale goes through `sanitizeCreateInput`, so the list names only the fields this
+      // token may both send here (update) and create.
+      note: describeRequiredOnCreate({
+        operation: 'update',
+        draftAndPublish,
+        localized,
+        ...requiredOnCreate,
+        permittedFields: intersectPermittedFields(
+          writeFields,
+          getPermittedFields(strapi, context.userAbility, ACTIONS.create, uid, attributes)
+        ),
+      }),
     });
     const localeSchema = resolvePermittedLocaleSchema(
       strapi,
@@ -287,7 +312,6 @@ const buildCollectionTools = (
         operation: 'update',
         draftAndPublish,
         localized,
-        ...describeRequiredOnCreate(strapi, model),
       }),
       auth: { policies: [{ action: ACTIONS.update, subject: uid }] },
       resolveInputSchema: resolveUpdateInputSchema,
@@ -359,6 +383,8 @@ const buildSingleTypeTools = (
   const uid = model.uid as UID.SingleType;
   const slug = slugifyUidForMcpToolName(uid);
   const draftAndPublish = model.options?.draftAndPublish === true;
+  const localized = isContentTypeLocalized(strapi, uid);
+  const requiredOnCreate = getRequiredOnCreate(strapi, model);
   const { attributes } = model;
   const runtimeLocaleSchema = buildLocaleSchema(ctx.localeCodes, ctx.defaultLocale);
 
@@ -407,8 +433,17 @@ const buildSingleTypeTools = (
     // Single-type write is an upsert; treat as partial for update parity (REST updates are
     // partial). On a non-D&P model the first write creates+publishes, so required fields are
     // enforced late by the entity validator (see buildDataSchema's note).
+    // The required-on-create list is for the call that creates, so it names only the fields
+    // this token may create.
     const dataSchema = buildDataSchema(strapi, model, attributes, writeFields, {
       operation: 'update',
+      note: describeRequiredOnCreate({
+        operation: 'write',
+        draftAndPublish,
+        localized,
+        ...requiredOnCreate,
+        permittedFields: createFields,
+      }),
     });
     const localeSchema = resolvePermittedLocaleSchema(
       strapi,
@@ -501,8 +536,7 @@ const buildSingleTypeTools = (
         uid,
         operation: 'write',
         draftAndPublish,
-        localized: isContentTypeLocalized(strapi, uid),
-        ...describeRequiredOnCreate(strapi, model),
+        localized,
       }),
       auth: {
         policies: [

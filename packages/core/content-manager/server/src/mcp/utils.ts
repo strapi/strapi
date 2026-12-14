@@ -3,6 +3,7 @@ import type { Modules, UID } from '@strapi/types';
 import { formatDocumentWithMetadata } from '../controllers/utils/metadata';
 import type { GetMetadataOptions } from '../services/document-metadata';
 import { shapeRelationsForMcp } from './sanitizers/shape-relations';
+import type { RequiredOnCreate } from './schemas';
 
 /**
  * Converts a Strapi content-type UID into a safe MCP tool-name segment.
@@ -67,9 +68,6 @@ export const ok = (
   structuredContent,
 });
 
-/** What the server requires on a create that the `update_*` / `write_*` schema marks optional. */
-type RequiredOnCreate = { fields: string[]; nested: string[] };
-
 const hasRequired = (required: RequiredOnCreate | undefined): required is RequiredOnCreate =>
   required !== undefined && (required.fields.length > 0 || required.nested.length > 0);
 
@@ -118,9 +116,33 @@ const requiredOnCreateSentence = (
         ` optional: ${list}.`;
 };
 
+/** The top-level attribute a nested path sits under (`seo.links` and `rows[].links` → its key). */
+const topLevelKey = (path: string): string => path.split(/[.[]/, 1)[0];
+
 /**
- * Note appended to `update`/`write` when the server requires fields on a create that this
- * tool's input schema marks optional.
+ * Keeps only what a token may write: top-level fields in `permittedFields`, and nested paths
+ * whose top-level attribute is in it. `null` means every field is permitted.
+ */
+const filterRequired = (
+  required: RequiredOnCreate | undefined,
+  permittedFields: Set<string> | null | undefined
+): RequiredOnCreate | undefined => {
+  if (required === undefined || permittedFields === null || permittedFields === undefined) {
+    return required;
+  }
+  return {
+    fields: required.fields.filter((field) => permittedFields.has(field)),
+    nested: required.nested.filter((path) => permittedFields.has(topLevelKey(path))),
+  };
+};
+
+/**
+ * Note appended to the `data` field of `update_*` / `write_*` when the server requires fields
+ * on a create that the input schema marks optional.
+ *
+ * It sits on the `data` field, not in the tool description, because the field names depend on
+ * the token: the input schema is resolved per token, while the tool description is static and
+ * would name fields the token cannot write. The lists are filtered by `permittedFields`.
  *
  * Both tools can reach a *create* on the server — `update_*` creates a missing locale
  * (`collection-handlers.ts`), and `write_*` creates its single type on first write, or a
@@ -135,17 +157,21 @@ const requiredOnCreateSentence = (
  * names only the localized ones (`requiredOnNewLocale`); a shared one still missing can still fail
  * the call. A first write has nothing to take them from (`requiredOnCreate`).
  *
- * `tools/list` is the only thing an agent sees, so the late check is stated here, with the
+ * `tools/list` is the only thing an agent sees, so the late check is stated there, with the
  * fields it applies to (`getRequiredOnCreateFields`).
  */
-const createViaUpdateNote = (params: {
+export const describeRequiredOnCreate = (params: {
   operation: string;
   draftAndPublish: boolean;
   localized: boolean;
   requiredOnCreate?: RequiredOnCreate;
   requiredOnNewLocale?: RequiredOnCreate;
+  /** The fields the `data` schema offers this token; `null` or omitted for all of them. */
+  permittedFields?: Set<string> | null;
 }): string => {
-  const { operation, draftAndPublish, localized, requiredOnCreate, requiredOnNewLocale } = params;
+  const { operation, draftAndPublish, localized, permittedFields } = params;
+  const requiredOnCreate = filterRequired(params.requiredOnCreate, permittedFields);
+  const requiredOnNewLocale = filterRequired(params.requiredOnNewLocale, permittedFields);
 
   // A collection type only creates a new locale of an existing document.
   if (operation === 'update') {
@@ -213,11 +239,20 @@ const LOCALIZED_NEW_LOCALE_NOTE =
   ' one.';
 
 /**
+ * Sentence on `update_*` / `write_*` when the call can create a version: it points to the `data`
+ * field, which names the required fields for the token (`describeRequiredOnCreate`). The tool
+ * description is static, so it names none.
+ */
+const CREATE_POINTER_NOTE =
+  ' When this call creates a new version (a new locale, or the first write of a single type),' +
+  ' the server may require fields this schema marks optional: the "data" field description' +
+  ' names any that you can write.';
+
+/**
  * Generates the `title` and `description` metadata for a derived MCP tool.
- * Appends operation-specific notes for write/publish/unpublish/discard_draft operations,
- * on update/write the late required check of a create (see `createViaUpdateNote`) when
- * something is required on it, and on a localized model the new-locale note for
- * update/write (see `LOCALIZED_NEW_LOCALE_NOTE`).
+ * Appends operation-specific notes for write/publish/unpublish/discard_draft operations, on
+ * update/write that can create a pointer to the `data` field (see `CREATE_POINTER_NOTE`), and on
+ * a localized model the new-locale note for update/write (see `LOCALIZED_NEW_LOCALE_NOTE`).
  */
 export const describeTool = (params: {
   apiID: string;
@@ -225,20 +260,8 @@ export const describeTool = (params: {
   operation: string;
   draftAndPublish?: boolean;
   localized?: boolean;
-  /** Required when update/write creates with nothing to copy from (`getRequiredOnCreateFields`). */
-  requiredOnCreate?: RequiredOnCreate;
-  /** Required when update/write creates a new locale of a localized model: localized fields only. */
-  requiredOnNewLocale?: RequiredOnCreate;
 }): { title: string; description: string } => {
-  const {
-    apiID,
-    uid,
-    operation,
-    draftAndPublish,
-    localized,
-    requiredOnCreate,
-    requiredOnNewLocale,
-  } = params;
+  const { apiID, uid, operation, localized } = params;
   const operationNoteByType: Partial<Record<string, string>> = {
     write:
       ' Creates or updates the single-type document. If no document exists, creates one; otherwise updates the existing draft.',
@@ -252,15 +275,11 @@ export const describeTool = (params: {
 
   const canCreate = operation === 'update' || operation === 'write';
 
-  const createNote = canCreate
-    ? createViaUpdateNote({
-        operation,
-        draftAndPublish: draftAndPublish === true,
-        localized: localized === true,
-        requiredOnCreate,
-        requiredOnNewLocale,
-      })
-    : '';
+  // `write_*` can always create; `update_*` only creates a new locale of a localized model.
+  const createNote =
+    operation === 'write' || (operation === 'update' && localized === true)
+      ? CREATE_POINTER_NOTE
+      : '';
 
   const newLocaleNote = canCreate && localized === true ? LOCALIZED_NEW_LOCALE_NOTE : '';
 
