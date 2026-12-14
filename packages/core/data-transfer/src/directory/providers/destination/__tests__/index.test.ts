@@ -59,7 +59,6 @@ describe('Directory destination provider', () => {
     const dir = await fs.mkdtemp(path.join(tmpdir(), 'dts-dest-rollback-keep-'));
     const notesPath = path.join(dir, 'notes.txt');
     await fs.writeFile(notesPath, 'keep');
-    await fs.outputFile(path.join(dir, 'entities', 'old.jsonl'), '{"id":1}\n');
 
     const provider = createLocalDirectoryDestinationProvider({
       directory: { path: dir },
@@ -78,6 +77,59 @@ describe('Directory destination provider', () => {
     expect(await fs.readFile(notesPath, 'utf8')).toBe('keep');
     expect(await fs.pathExists(path.join(dir, 'entities'))).toBe(false);
     expect(await fs.pathExists(path.join(dir, 'metadata.json'))).toBe(false);
+    expect(await fs.pathExists(dir)).toBe(true);
+  });
+
+  test('rollback of an existing directory keeps pre-existing export files', async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), 'dts-dest-rollback-prior-export-'));
+    const priorMetadataPath = path.join(dir, 'metadata.json');
+    const priorEntityPath = path.join(dir, 'entities', 'old.jsonl');
+    const priorAssetPath = path.join(dir, 'assets', 'uploads', 'old.png');
+    const priorMetadata = JSON.stringify({
+      createdAt: '2025-01-01T00:00:00.000Z',
+      strapi: { version: '5.0.0' },
+    });
+    await fs.writeFile(priorMetadataPath, priorMetadata, 'utf8');
+    await fs.outputFile(priorEntityPath, '{"id":1}\n', 'utf8');
+    await fs.outputFile(priorAssetPath, 'old-bytes', 'utf8');
+
+    const provider = createLocalDirectoryDestinationProvider({
+      directory: { path: dir },
+      file: {},
+    });
+    provider.setMetadata('source', {
+      createdAt: new Date().toISOString(),
+      strapi: { version: '5.0.0' },
+    });
+
+    await provider.bootstrap({ report: jest.fn() } as never);
+    await pipeline(Readable.from([{ id: 2 }]), provider.createEntitiesWriteStream());
+    await pipeline(
+      Readable.from([{ uid: 'api::article.article' }]),
+      provider.createSchemasWriteStream()
+    );
+    await pipeline(
+      Readable.from([
+        {
+          filename: 'new.png',
+          filepath: '/unused',
+          stream: Readable.from(['new-bytes']),
+          stats: { size: 9 },
+          metadata: { name: 'new.png' } as never,
+        },
+      ]),
+      provider.createAssetsWriteStream()
+    );
+    await provider.rollback();
+    await provider.close();
+
+    expect(await fs.readFile(priorMetadataPath, 'utf8')).toBe(priorMetadata);
+    expect(await fs.readFile(priorEntityPath, 'utf8')).toBe('{"id":1}\n');
+    expect(await fs.readFile(priorAssetPath, 'utf8')).toBe('old-bytes');
+    expect(await fs.pathExists(path.join(dir, 'entities', 'entities_00001.jsonl'))).toBe(false);
+    expect(await fs.pathExists(path.join(dir, 'schemas'))).toBe(false);
+    expect(await fs.pathExists(path.join(dir, 'assets', 'uploads', 'new.png'))).toBe(false);
+    expect(await fs.pathExists(path.join(dir, 'assets', 'metadata'))).toBe(false);
     expect(await fs.pathExists(dir)).toBe(true);
   });
 
