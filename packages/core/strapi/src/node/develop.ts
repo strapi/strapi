@@ -1,6 +1,6 @@
 import cluster from 'node:cluster';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import type chokidarType from 'chokidar';
@@ -399,9 +399,26 @@ const develop = async ({
   }
 };
 
-/** The content hash of a file, or `null` when the file does not exist. */
-const hashFile = async (file: string): Promise<string | null> => {
+/** Files bigger than this are compared by size and modification time, not by content. */
+const MAX_HASHED_FILE_SIZE = 1024 * 1024;
+
+/**
+ * What tells whether a file changed: the SHA-256 of its content, or its size and modification time
+ * when it is bigger than `MAX_HASHED_FILE_SIZE`. `null` when the file does not exist, `undefined`
+ * when the path is not a file.
+ */
+const fingerprintFile = async (file: string): Promise<string | null | undefined> => {
   try {
+    const stats = await stat(file);
+
+    if (!stats.isFile()) {
+      return undefined;
+    }
+
+    if (stats.size > MAX_HASHED_FILE_SIZE) {
+      return `size:${stats.size},mtime:${stats.mtimeMs}`;
+    }
+
     return createHash('sha256')
       .update(await readFile(file))
       .digest('hex');
@@ -413,25 +430,28 @@ const hashFile = async (file: string): Promise<string | null> => {
   }
 };
 
-/** The content hash of every file the watcher knows, by absolute path. */
-const hashWatchedFiles = async (watcher: chokidarType.FSWatcher) => {
-  const watched = watcher.getWatched();
-  const hashes = new Map<string, string | null>();
+/** The fingerprint of each file, by absolute path. */
+const fingerprintFiles = async (files: Iterable<string>) => {
+  const fingerprints = new Map<string, string | null>();
 
-  for (const [dir, names] of Object.entries(watched)) {
-    for (const name of names) {
-      const file = path.join(dir, name);
-      const hash = Object.hasOwn(watched, file)
-        ? undefined
-        : await hashFile(file).catch(() => undefined);
+  for (const file of files) {
+    const fingerprint = await fingerprintFile(file).catch(() => undefined);
 
-      if (hash !== undefined) {
-        hashes.set(file, hash);
-      }
+    if (fingerprint !== undefined) {
+      fingerprints.set(file, fingerprint);
     }
   }
 
-  return hashes;
+  return fingerprints;
+};
+
+/** The absolute path of every file the watcher lists, without its folders. */
+const listWatchedFiles = (watcher: chokidarType.FSWatcher) => {
+  const watched = watcher.getWatched();
+
+  return Object.entries(watched).flatMap(([dir, names]) =>
+    names.map((name) => path.join(dir, name)).filter((file) => !Object.hasOwn(watched, file))
+  );
 };
 
 function startWatcher(
@@ -441,17 +461,20 @@ function startWatcher(
   logger: Logger,
   stopApp: () => Promise<void>
 ) {
-  let hashesAtResume: Promise<Map<string, string | null>> | undefined;
+  let fingerprintsAtResume: Promise<Map<string, string | null>> | undefined;
+  // The files the watcher listed when ready and at each resume
+  const listedFiles = new Set<string>();
+  const filesChangedWhileNotWatching = new Set<string>();
 
   const isUnchangedSinceResume = async (file: string) => {
-    if (hashesAtResume === undefined) {
+    if (fingerprintsAtResume === undefined) {
       return false;
     }
 
-    const hashes = await hashesAtResume;
-    const hash = await hashFile(file).catch(() => undefined);
+    const fingerprints = await fingerprintsAtResume;
+    const fingerprint = await fingerprintFile(file).catch(() => undefined);
 
-    return hash === (hashes.get(file) ?? null);
+    return fingerprint === (fingerprints.get(file) ?? null);
   };
 
   const restart = async (file: string) => {
@@ -461,7 +484,12 @@ function startWatcher(
       return;
     }
 
-    if (!strapiInstance.reload.isWatching || strapiInstance.reload.isReloading) {
+    if (!strapiInstance.reload.isWatching) {
+      filesChangedWhileNotWatching.add(file);
+      return;
+    }
+
+    if (strapiInstance.reload.isReloading) {
       return;
     }
 
@@ -525,8 +553,17 @@ function startWatcher(
       return restart(file);
     });
 
+  const addListedFiles = () => {
+    listWatchedFiles(watcher).forEach((file) => listedFiles.add(file));
+  };
+
+  watcher.on('ready', addListedFiles);
+
   strapiInstance.reload.onResumeWatching(() => {
-    hashesAtResume = hashWatchedFiles(watcher);
+    addListedFiles();
+    const files = new Set([...listedFiles, ...filesChangedWhileNotWatching]);
+    filesChangedWhileNotWatching.clear();
+    fingerprintsAtResume = fingerprintFiles(files);
   });
 
   process.on('message', async (message) => {

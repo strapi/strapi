@@ -219,13 +219,16 @@ export interface Reloader {
   /**
    * Turns file watching back on without skipping the next reload.
    * Setting `isWatching` from `false` to `true` skips the next `reload()` call instead.
-   * The files keep the content they have now: a file event that the watcher delivers after this
-   * call restarts the server only when the file differs from that content.
+   * The file watcher of `strapi develop` then records the files it watches: it reads them in the
+   * next few milliseconds, not during this call. From then on, a file event restarts the server
+   * only when the file differs from that record.
    */
   resumeWatching(): void;
   /**
    * Calls `listener` each time `resumeWatching()` runs. The file watcher of `strapi develop` uses
-   * it to record the content of the files at that moment.
+   * it to record the files it watches.
+   *
+   * @internal Not a plugin API. Only the file watcher of `strapi develop` listens.
    */
   onResumeWatching(listener: () => void): void;
   (): void;
