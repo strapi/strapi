@@ -1,5 +1,6 @@
 import { render, screen, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
+import { useLocation } from 'react-router-dom';
 
 import { createTeamsFormFields } from '../../../../../../../tests/formFields';
 import { EditView } from '../EditViewPage';
@@ -76,7 +77,7 @@ describe('ADMIN | Pages | ADMIN TOKENS | EditView', () => {
       await findByText('Plugins');
     });
 
-    it('keeps showing the access key returned on creation after the token is fetched', async () => {
+    const useFetchedToken = (overrides: Record<string, unknown> = {}) =>
       server.use(
         http.get('/admin/admin-tokens/:id', () => {
           return HttpResponse.json({
@@ -93,30 +94,76 @@ describe('ADMIN | Pages | ADMIN TOKENS | EditView', () => {
                 email: 'john@example.com',
               },
               createdAt: '2021-11-15T00:00:00.000Z',
+              ...overrides,
             },
           });
         })
       );
 
+    const createdTokenEntry = (id: string) => ({
+      pathname: `/settings/admin-tokens/${id}`,
+      state: {
+        apiToken: {
+          id,
+          name: 'My admin token',
+          description: 'This is an admin token',
+          kind: 'admin',
+          accessKey: 'fresh-access-key',
+        },
+      },
+    });
+
+    const LocationState = () => {
+      const { state } = useLocation();
+      return <span data-testid="location-state">{JSON.stringify(state)}</span>;
+    };
+
+    it('keeps showing the access key returned on creation after the token is fetched', async () => {
+      useFetchedToken();
+
       const { findByText, getByText } = render(<EditView />, {
-        initialEntries: [
-          {
-            pathname: '/settings/admin-tokens/1',
-            state: {
-              apiToken: {
-                id: '1',
-                name: 'My admin token',
-                description: 'This is an admin token',
-                kind: 'admin',
-                accessKey: 'fresh-access-key',
-              },
-            },
-          },
-        ],
+        initialEntries: [createdTokenEntry('1')],
       });
 
       await findByText('Fetched from the server');
       expect(getByText('fresh-access-key')).toBeInTheDocument();
+    });
+
+    it('prefers the access key returned by the server', async () => {
+      useFetchedToken({ accessKey: 'server-access-key' });
+
+      const { findByText, queryByText } = render(<EditView />, {
+        initialEntries: [createdTokenEntry('1')],
+      });
+
+      await findByText('server-access-key');
+      expect(queryByText('fresh-access-key')).not.toBeInTheDocument();
+    });
+
+    it('drops the access key when the fetched token is a different one', async () => {
+      useFetchedToken();
+
+      const { findByText, queryByText } = render(<EditView />, {
+        initialEntries: [createdTokenEntry('2')],
+      });
+
+      await findByText('Fetched from the server');
+      expect(queryByText('fresh-access-key')).not.toBeInTheDocument();
+    });
+
+    it('clears the access key from the history state so a reload cannot bring it back', async () => {
+      useFetchedToken();
+
+      const { findByText, getByTestId } = render(
+        <>
+          <EditView />
+          <LocationState />
+        </>,
+        { initialEntries: [createdTokenEntry('1')] }
+      );
+
+      await findByText('fresh-access-key');
+      await waitFor(() => expect(getByTestId('location-state')).toHaveTextContent('null'));
     });
 
     it('hides admin permissions matrix when owner-permissions request fails for non-owner edit', async () => {
