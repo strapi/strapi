@@ -27,6 +27,8 @@ const admin: Plugin.Config.AdminInput = {
     // Created on every edition, so a plugin's `registerHook` never throws
     app.createHook(HOOKS.INJECT_RELEASE_GROUP_BY_OPTIONS);
     app.createHook(HOOKS.GROUP_RELEASES_IN_SELECT);
+    app.createHook(HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE);
+    app.createHook(HOOKS.INJECT_IN_RELEASES_FILTERS);
 
     if (window.strapi.features.isEnabled('cms-content-releases')) {
       app.registerPlugin({ id: PLUGIN_ID, name: PLUGIN_ID, injectionZones: INJECTION_ZONES });
@@ -164,8 +166,11 @@ const admin: Plugin.Config.AdminInput = {
   },
 };
 
-// eslint-disable-next-line import/no-default-export
-export default admin;
+export type {
+  InjectReleasesColumnsArgs as unstable_InjectReleasesColumnsArgs,
+  InjectReleasesFiltersArgs as unstable_InjectReleasesFiltersArgs,
+  ReleasesTableHeader as unstable_ReleasesTableHeader,
+} from './pages/ReleasesPage';
 
 export type {
   InjectReleaseGroupByOptionsArgs as unstable_InjectReleaseGroupByOptionsArgs,
@@ -176,3 +181,6 @@ export type {
   GroupReleasesInSelectArgs as unstable_GroupReleasesInSelectArgs,
   ReleaseSelectGroup as unstable_ReleaseSelectGroup,
 } from './components/ReleaseSelectOptions';
+
+// eslint-disable-next-line import/no-default-export
+export default admin;

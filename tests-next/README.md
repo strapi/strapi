@@ -156,8 +156,7 @@ never from env vars. A test that needs one the instance doesn't have **fails**, 
 
 Set future flags with `scaffoldConfig(app, 'features', { future: { someFlag: true } })`.
 
-`STRAPI_TEST_EDITION` is for these suites only: until the cutover, `/tests` still reads
-`STRAPI_E2E_EDITION` and `STRAPI_DISABLE_EE`, and its CI actions `RUN_EE`. CI runs the suites in
-CE, and in EE where the license secret is available. Run EE locally with
+`STRAPI_TEST_EDITION` selects the edition for these suites. CI runs them in CE, and in EE where
+the license secret is available. Run EE locally with
 `STRAPI_TEST_EDITION=ee STRAPI_LICENSE=…`. The ui suite's EE jobs check the license offline (see
 [License](./ui/README.md#license) in the ui README).

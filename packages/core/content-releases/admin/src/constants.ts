@@ -8,6 +8,10 @@ export const HOOKS = {
     'ContentReleases/pages/ReleaseDetails/unstable_inject-group-by-options',
   /** Gets `{ releases, groups }`: the releases offered by "Add to release", in one group */
   GROUP_RELEASES_IN_SELECT: 'ContentReleases/components/ReleaseSelect/unstable_group-releases',
+  /** Gets `{ displayedHeaders }`, copies of the releases list headers */
+  INJECT_COLUMN_IN_RELEASES_TABLE: 'ContentReleases/pages/Releases/unstable_inject-column-in-table',
+  /** Gets `{ displayedFilters }`, empty: plugins add toolbar filters */
+  INJECT_IN_RELEASES_FILTERS: 'ContentReleases/pages/Releases/unstable_inject-in-filters',
 } as const;
 
 export const PERMISSIONS = {

@@ -14452,17 +14452,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"api-tests@workspace:packages/utils/api-tests":
-  version: 0.0.0-use.local
-  resolution: "api-tests@workspace:packages/utils/api-tests"
-  dependencies:
-    dotenv: "npm:16.6.1"
-    lodash: "npm:4.18.1"
-    qs: "npm:6.17.0"
-    supertest: "npm:7.2.2"
-  languageName: unknown
-  linkType: soft
-
 "arch@npm:^3.0.0":
   version: 3.0.0
   resolution: "arch@npm:3.0.0"
@@ -21836,7 +21825,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jest-environment-node@npm:29.6.0, jest-environment-node@npm:^29.6.0":
+"jest-environment-node@npm:^29.6.0":
   version: 29.6.0
   resolution: "jest-environment-node@npm:29.6.0"
   dependencies:
@@ -29388,7 +29377,6 @@ __metadata:
     "@commitlint/config-conventional": "npm:19.1.0"
     "@commitlint/prompt-cli": "npm:19.2.0"
     "@nx/js": "npm:24.0.6"
-    "@piwitests/reporter": "npm:0.45.0"
     "@playwright/test": "npm:1.64.1"
     "@rollup/plugin-commonjs": "npm:28.0.9"
     "@rollup/plugin-dynamic-import-vars": "npm:2.1.5"
@@ -29442,7 +29430,6 @@ __metadata:
     husky: "npm:9.1.7"
     inquirer: "npm:9.3.8"
     jest-cli: "npm:29.6.0"
-    jest-environment-node: "npm:29.6.0"
     jest-watch-typeahead: "npm:2.2.2"
     lint-staged: "npm:16.4.0"
     lodash: "npm:4.18.1"
@@ -29452,12 +29439,10 @@ __metadata:
     oxlint: "npm:1.72.0"
     plop: "npm:4.0.5"
     prettier: "npm:3.9.10"
-    qs: "npm:6.17.0"
     rimraf: "npm:6.1.3"
     rollup: "npm:4.64.2"
     rollup-plugin-html: "npm:0.2.1"
     semver: "npm:7.7.4"
-    supertest: "npm:7.2.2"
     syncpack: "npm:13.0.4"
     tar: "npm:8.1.4"
     tsx: "npm:4.22.4"

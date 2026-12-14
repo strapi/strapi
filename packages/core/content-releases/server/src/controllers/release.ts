@@ -120,25 +120,22 @@ const releaseController = {
     const { contentType, hasEntryAttached, entryDocumentId, locale } = query;
     const isEntryAttached =
       typeof hasEntryAttached === 'string' ? Boolean(JSON.parse(hasEntryAttached)) : false;
+    const entryActions = {
+      contentType,
+      entryDocumentId: entryDocumentId ?? null,
+      ...(strapi.localization.isLocalizedContentType(model) && { locale: locale ?? null }),
+    };
 
     if (isEntryAttached) {
       const releases = await releaseService.findMany({
         where: {
           releasedAt: null,
-          actions: {
-            contentType,
-            entryDocumentId: entryDocumentId ?? null,
-            locale: locale ?? null,
-          },
+          actions: entryActions,
         },
         populate: {
           actions: {
             fields: ['type', 'isEntryValid', 'reason'],
-            filters: {
-              contentType,
-              entryDocumentId: entryDocumentId ?? null,
-              locale: locale ?? null,
-            },
+            filters: entryActions,
           },
         },
       });
@@ -148,11 +145,7 @@ const releaseController = {
       const relatedReleases = await releaseService.findMany({
         where: {
           releasedAt: null,
-          actions: {
-            contentType,
-            entryDocumentId: entryDocumentId ?? null,
-            locale: locale ?? null,
-          },
+          actions: entryActions,
         },
       });
 
@@ -181,11 +174,14 @@ const releaseController = {
       model: RELEASE_MODEL_UID,
     });
 
-    await permissionsManager.validateQuery(ctx.query);
+    // Plugin list filters, read by the plugins that registered them
+    const { plugins: _plugins, ...userQuery } = ctx.query;
+
+    await permissionsManager.validateQuery(userQuery);
 
     const releaseService = getService('release', { strapi });
 
-    const query: GetReleases.Request['query'] = await permissionsManager.sanitizeQuery(ctx.query);
+    const query: GetReleases.Request['query'] = await permissionsManager.sanitizeQuery(userQuery);
     const { results, pagination } = await releaseService.findPage(query);
 
     const notReadyCounts = await getService('release-action', { strapi }).countNotReadyByRelease(
@@ -266,11 +262,20 @@ const releaseController = {
   },
 
   async mapEntriesToReleases(ctx: Koa.Context) {
-    const { contentTypeUid, documentIds, locale } = ctx.query;
+    const {
+      contentTypeUid,
+      documentIds,
+      locale: queryLocale,
+    } = ctx.query as MapEntriesToReleases.Request['query'];
 
     if (!contentTypeUid || !documentIds) {
       throw new errors.ValidationError('Missing required query parameters');
     }
+
+    // The Content Manager sends the locale of its URL, whatever the content type
+    const locale = strapi.localization.isLocalizedContentType(strapi.getModel(contentTypeUid))
+      ? queryLocale
+      : undefined;
 
     const releaseService = getService('release', { strapi });
 
@@ -282,7 +287,7 @@ const releaseController = {
           entryDocumentId: {
             $in: documentIds,
           },
-          locale,
+          ...(locale !== undefined && { locale }),
         },
       },
       populate: {

@@ -632,51 +632,27 @@ describe('Admin Content API Token CRUD (api)', () => {
   });
 
   test('Does not delete an admin token through the content API route', async () => {
-    const createRes = await rq({
+    const { body } = await rq({
       url: '/admin/admin-tokens',
       method: 'POST',
       body: {
         name: 'api-token_tests-admin-kind',
-        adminPermissions: [
-          {
-            action: 'admin::api-tokens.read',
-            subject: null,
-            conditions: [],
-            properties: {},
-          },
-        ],
+        adminPermissions: [{ action: 'admin::api-tokens.read', subject: null, conditions: [] }],
       },
     });
 
-    expect(createRes.statusCode).toBe(201);
-    const adminToken = createRes.body.data;
+    const res = await rq({ url: `/admin/api-tokens/${body.data.id}`, method: 'DELETE' });
+    const persisted = await queryDb(ctx.server, 'admin::api-token', 'findOne', {
+      where: { id: body.data.id },
+      populate: ['adminPermissions'],
+    });
+    await rq({ url: `/admin/admin-tokens/${body.data.id}`, method: 'DELETE' });
 
-    try {
-      const res = await rq({
-        url: `/admin/api-tokens/${adminToken.id}`,
-        method: 'DELETE',
-      });
-
-      expect(res.statusCode).toBe(404);
-
-      const persisted = await queryDb<{
-        kind: string;
-        adminPermissions: Array<{ action: string }>;
-      } | null>(ctx.server, 'admin::api-token', 'findOne', {
-        where: { id: adminToken.id },
-        populate: ['adminPermissions'],
-      });
-
-      expect(persisted).not.toBeNull();
-      expect(persisted?.kind).toBe('admin');
-      expect(persisted?.adminPermissions).toHaveLength(1);
-      expect(persisted?.adminPermissions?.[0]?.action).toBe('admin::api-tokens.read');
-    } finally {
-      await rq({
-        url: `/admin/admin-tokens/${adminToken.id}`,
-        method: 'DELETE',
-      });
-    }
+    expect(res.statusCode).toBe(404);
+    expect(persisted).toMatchObject({
+      kind: 'admin',
+      adminPermissions: [expect.objectContaining({ action: 'admin::api-tokens.read' })],
+    });
   });
 
   test('Retrieves a non-custom token (successfully)', async () => {
