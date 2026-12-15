@@ -66,9 +66,9 @@ export const security: Core.MiddlewareFactory<Config> =
         ? (gqlPlugin.provider.getCspDirectives?.() ?? {})
         : {
             'script-src': ["https: 'unsafe-inline'"],
-            'img-src': ["'apollo-server-landing-page.cdn.apollographql.com'"],
-            'manifest-src': ["'self'", 'apollo-server-landing-page.cdn.apollographql.com'],
-            'frame-src': ["'self'", 'sandbox.embed.apollographql.com'],
+            'img-src': ['https://apollo-server-landing-page.cdn.apollographql.com'],
+            'manifest-src': ["'self'", 'https://apollo-server-landing-page.cdn.apollographql.com'],
+            'frame-src': ["'self'", 'https://sandbox.embed.apollographql.com'],
           };
       for (const [directive, values] of Object.entries(providerDirectives)) {
         const record = directives as Record<string, string[]>;
