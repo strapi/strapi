@@ -8,6 +8,10 @@ import { createAPIValidators } from '../validate';
 /**
  * The content API helpers parse the route's extra query keys and root body keys. A key with an
  * asynchronous refinement must parse like any other, not throw a zod error that answers 500.
+ *
+ * This holds for every route, also one not created with `factories.createRoute`, such as the route
+ * below, and for the params that `addQueryParams` and `addInputParams` add. Before, the helpers
+ * parsed synchronously, and zod threw "Encountered Promise during synchronous parse".
  */
 const model = {
   uid: 'api::coupon.coupon',

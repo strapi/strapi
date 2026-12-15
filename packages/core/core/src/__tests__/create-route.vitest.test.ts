@@ -1327,3 +1327,81 @@ describe('the content API helpers on a created route', () => {
     });
   });
 });
+
+describe('the content API helpers on a route not created with createRoute', () => {
+  const model = {
+    uid: 'api::coupon.coupon',
+    modelType: 'contentType',
+    kind: 'collectionType',
+    info: { singularName: 'coupon', pluralName: 'coupons', displayName: 'Coupon' },
+    options: {},
+    attributes: { title: { type: 'string' } },
+  };
+
+  const contentAPI = createContentAPI({
+    getModel: () => model,
+    sanitizers: { get: () => [] },
+    validators: { get: () => [] },
+  } as unknown as Core.Strapi);
+
+  const plainRoute = {
+    method: 'POST',
+    path: '/plain-coupons',
+    handler: 'api::coupon.coupon.redeem',
+    info: {},
+  } as Core.Route;
+
+  // The helpers used to parse route params synchronously: zod threw "Encountered Promise during
+  // synchronous parse" for an asynchronous refinement, which answered 500.
+  const code = z
+    .string()
+    .refine(async (value) => value !== 'taken', 'Code already used')
+    .optional();
+
+  const paramsAPI = createContentAPI({} as Core.Strapi);
+  paramsAPI.addQueryParams({ code: { schema: code } });
+  paramsAPI.addInputParams({ code: { schema: code } });
+  paramsAPI.applyExtraParamsToRoutes([plainRoute]);
+
+  const controller = {
+    async redeem(ctx: any) {
+      const options = { route: ctx.state.route, strictParams: true };
+
+      await contentAPI.validate.query(ctx.query, model as any, options);
+      await contentAPI.validate.input(ctx.request.body, model as any, options);
+
+      return {
+        query: await contentAPI.sanitize.query(ctx.query, model as any, options),
+        body: await contentAPI.sanitize.input(ctx.request.body, model as any, options),
+      };
+    },
+  };
+
+  let app: http.Server;
+
+  beforeAll(async () => {
+    app = await listen(createApp([plainRoute], { 'api::coupon.coupon': controller }));
+  });
+
+  afterAll(() => {
+    app.close();
+  });
+
+  test('run an asynchronous refinement of the params that addQueryParams and addInputParams add', async () => {
+    const valid = await request(app)
+      .post('/plain-coupons?code=free')
+      .set('Authorization', 'Bearer ok')
+      .send({ title: 't', code: 'free' })
+      .expect(200);
+
+    expect(valid.body).toEqual({ query: { code: 'free' }, body: { title: 't', code: 'free' } });
+
+    const invalid = await request(app)
+      .post('/plain-coupons?code=taken')
+      .set('Authorization', 'Bearer ok')
+      .send({ title: 't' })
+      .expect(400);
+
+    expect(invalid.body.error).toMatchObject({ name: 'ValidationError' });
+  });
+});
