@@ -171,8 +171,12 @@ const createUploadProvider = <
   module: TModule & Providers.Upload.Factory<TOptions>
 ): TModule => module;
 
-// The request a controller action receives, as `parseInput` accepts it.
+// The request a controller action or a route middleware receives.
 type RouteContext = Parameters<Core.MiddlewareHandler>[0];
+
+// The contexts `parseInput` accepts: the Koa context, or the policy context of a route policy, which
+// copies its own properties.
+type ParseInputContext = RouteContext | Core.PolicyContext;
 
 // The route keeps its `config` and a string handler as written, not widened to `Core.RouteConfig`
 // and `string`.
@@ -207,7 +211,7 @@ type CreatedRoute<
    * for the request, not for one value: the helpers skip these keys in any object they receive for
    * this request.
    */
-  readonly parseInput: (ctx: RouteContext) => Promise<Core.ValidatedRouteInput<TRequest>>;
+  readonly parseInput: (ctx: ParseInputContext) => Promise<Core.ValidatedRouteInput<TRequest>>;
 };
 
 /**
@@ -349,18 +353,19 @@ function createRoute(
   // Built from the declared `request`. Registration replaces `createdRoute.request` to add the params
   // of `addQueryParams` and `addInputParams`: they are documented, not parsed.
   // One parse per request: the route chain parses before the handler, and the function handler
-  // wrapper and `parseInput` read the same result. A failed parse stays failed.
-  const parsedRequests = new WeakMap<RouteContext, Promise<Record<string, unknown>>>();
+  // wrapper and `parseInput` read the same result. A failed parse stays failed. Keyed on the Koa
+  // request, which a policy context shares with the Koa context.
+  const parsedRequests = new WeakMap<object, Promise<Record<string, unknown>>>();
 
-  const parse = (ctx: RouteContext) => {
-    const cached = parsedRequests.get(ctx);
+  const parse = (ctx: ParseInputContext) => {
+    const cached = parsedRequests.get(ctx.request);
 
     if (cached !== undefined) {
       return cached;
     }
 
     const input = parser(ctx);
-    parsedRequests.set(ctx, input);
+    parsedRequests.set(ctx.request, input);
 
     return input;
   };
@@ -368,7 +373,7 @@ function createRoute(
   // Hands the parsed request to the handler. Only then the content API sanitizers and validators
   // skip the declared keys: an action that never reads the parsed request hands them raw values,
   // which they still parse.
-  const parseInput = async (ctx: RouteContext) => {
+  const parseInput = async (ctx: ParseInputContext) => {
     const input = await parse(ctx);
 
     if (ctx.state?.route !== undefined) {

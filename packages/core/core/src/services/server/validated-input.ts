@@ -5,10 +5,16 @@ import { validateZodSchemaAsync, z } from '@strapi/utils';
 
 import { isZodType } from '../../utils/zod';
 
+// Reads the query from `ctx.request`: a policy context copies the own properties of the Koa context,
+// so it has `request`, `params` and `state`, but not the `query` getter of the Koa context.
 type RequestContext = {
-  params?: Record<string, string>;
-  query?: unknown;
-  request: { body?: unknown; length?: number; is(types: string[]): string | false | null };
+  params?: Record<string, string | undefined>;
+  request: {
+    query?: unknown;
+    body?: unknown;
+    length?: number;
+    is(types: string[]): string | false | null;
+  };
 };
 
 type InputPart = 'params' | 'query' | 'body';
@@ -334,6 +340,7 @@ export const assertParamsInPath = (path: string, params: Core.RouteRequest['para
  *   optional body passes. A body of an undeclared media type answers 415.
  * - Runs asynchronous refinements. On failure, rejects with a `ValidationError` (400) whose
  *   `details.errors[].path` starts with the part.
+ * - Reads `ctx.params`, `ctx.request.query` and `ctx.request.body`, so a policy context works too.
  *
  * The `strapi::body` middleware (koa-body) parses the bodies of POST, PUT and PATCH requests only,
  * unless its `parsedMethods` config adds other methods. On another method, a request that sends a
@@ -355,7 +362,7 @@ export const createValidatedInputParser = (request: Core.RouteRequest): Parser =
   if (bodySchemas.length === 0) {
     const validate = validateZodSchemaAsync(z.object(shape));
 
-    return (ctx) => validate({ params: { ...ctx.params }, query: ctx.query });
+    return (ctx) => validate({ params: { ...ctx.params }, query: ctx.request.query });
   }
 
   const mediaTypes = bodySchemas.map(([mediaType]) => mediaType);
@@ -382,7 +389,7 @@ export const createValidatedInputParser = (request: Core.RouteRequest): Parser =
 
     return validate({
       params: { ...ctx.params },
-      query: ctx.query,
+      query: ctx.request.query,
       body: hasBody ? ctx.request.body : undefined,
     });
   };

@@ -17,12 +17,14 @@ type FakeRequest = {
 /**
  * `contentType` is the request `Content-Type` header, null when the request has no body. `is()`
  * behaves as Koa's for exact media types: it ignores the header parameters and returns the matched
- * type, false for another type, null without a body. Real requests are in create-route.vitest.test.ts.
+ * type, false for another type, null without a body. The query is on `request` only, as in a policy
+ * context, which does not copy the `query` getter of the Koa context. Real requests are in
+ * create-route.vitest.test.ts.
  */
 const createContext = ({ params = {}, query = {}, body, contentType = null }: FakeRequest) => ({
   params,
-  query,
   request: {
+    query,
     body,
     is(types: string[]) {
       if (contentType === null) {

@@ -212,6 +212,15 @@ export const coreOrderController = createCoreController('api::order.order', {
   },
 });
 
+// A policy of the route can parse with the policy context.
+export const isOwner = async (policyContext: Core.PolicyContext) => {
+  const { params } = await payRoute.parseInput(policyContext);
+
+  true satisfies Assert<IsEqual<typeof params, { id: number }>>;
+
+  return params.id > 0;
+};
+
 // A function-handler route has the same parser.
 true satisfies Assert<
   IsEqual<

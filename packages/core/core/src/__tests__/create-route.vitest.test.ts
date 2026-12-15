@@ -143,6 +143,22 @@ const countedFunctionRoute = createRoute({
   handler: echo,
 });
 
+// A route whose policy parses the request with the policy context, which copies the own properties
+// of the Koa context but not its `query` getter.
+const isPositivePage = async (policyContext: Core.PolicyContext): Promise<boolean> => {
+  const { query } = await policyParsedRoute.parseInput(policyContext);
+
+  return query.page > 0;
+};
+
+const policyParsedRoute = createRoute({
+  method: 'GET',
+  path: '/policy-parsed',
+  request: { query: { page: z.coerce.number().int().refine(countParse) } },
+  config: { policies: [isPositivePage] },
+  handler: echo,
+});
+
 const orderController = {
   async pay(ctx: any) {
     return { input: await payRoute.parseInput(ctx) };
@@ -323,6 +339,7 @@ describe('factories.createRoute', () => {
           shipRoute,
           countedActionRoute,
           countedFunctionRoute,
+          policyParsedRoute,
           searchRoute,
           showRoute,
           statusRoute,
@@ -488,6 +505,16 @@ describe('factories.createRoute', () => {
       await request(app).get('/counted/8').set('Authorization', 'Bearer ok').expect(200);
 
       expect(countParse).toHaveBeenCalledTimes(2);
+    });
+
+    test('for a policy that calls route.parseInput with the policy context', async () => {
+      const res = await request(app)
+        .get('/policy-parsed?page=2')
+        .set('Authorization', 'Bearer ok')
+        .expect(200);
+
+      expect(res.body.input).toEqual({ query: { page: 2 } });
+      expect(countParse).toHaveBeenCalledTimes(1);
     });
   });
 
