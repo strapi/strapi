@@ -1097,6 +1097,34 @@ describe('the content API helpers on a created route', () => {
     },
   });
 
+  // A JSON and a form body: `notify` is a key of the JSON schema only.
+  const mixedBodyRoute = createRoute({
+    method: 'POST',
+    path: '/mixed-body-orders',
+    handler: 'api::order.order.mixedBody',
+    request: {
+      body: {
+        'application/json': z.object({ title: z.string(), notify: z.stringbool().optional() }),
+        'application/x-www-form-urlencoded': z.object({ title: z.string() }),
+      },
+    },
+  });
+
+  // Core actions hand `body.data` to the helpers. `notify` is a root key of the body.
+  const dataBodyRoute = createRoute({
+    method: 'POST',
+    path: '/data-body-orders',
+    handler: 'api::order.order.dataBody',
+    request: {
+      body: {
+        'application/json': z.object({
+          data: z.looseObject({ title: z.string() }),
+          notify: z.stringbool().optional(),
+        }),
+      },
+    },
+  });
+
   // Runs both helpers with `strictParams`, on a copy of the data, as a controller action does.
   const checkInput = async (ctx: any, data: Record<string, unknown>) => {
     const options = { route: ctx.state.route, strictParams: true };
@@ -1128,6 +1156,17 @@ describe('the content API helpers on a created route', () => {
         declared: await checkInput(ctx, body ?? {}),
         undeclared: await checkInput(ctx, { ...body, other: 'x' }),
       };
+    },
+    async mixedBody(ctx: any) {
+      await mixedBodyRoute.parseInput(ctx);
+
+      // The raw body, which only the schema of its media type parsed.
+      return checkInput(ctx, ctx.request.body);
+    },
+    async dataBody(ctx: any) {
+      const { body } = await dataBodyRoute.parseInput(ctx);
+
+      return checkInput(ctx, body.data);
     },
   };
 
@@ -1171,9 +1210,17 @@ describe('the content API helpers on a created route', () => {
 
   beforeAll(async () => {
     app = await listen(
-      createApp([urgentRoute, urgentFunctionRoute, urgentQueryRoute, optionalBodyRoute], {
-        'api::order.order': controller,
-      })
+      createApp(
+        [
+          urgentRoute,
+          urgentFunctionRoute,
+          urgentQueryRoute,
+          optionalBodyRoute,
+          mixedBodyRoute,
+          dataBodyRoute,
+        ],
+        { 'api::order.order': controller }
+      )
     );
   });
 
@@ -1243,6 +1290,40 @@ describe('the content API helpers on a created route', () => {
     expect(res.body.undeclared).toEqual({
       sanitized: { title: 't', notify: false },
       error: 'Invalid key other',
+    });
+  });
+
+  test('parse a key of the JSON schema again in a form request, which the form schema parsed', async () => {
+    const form = await request(app)
+      .post('/mixed-body-orders')
+      .set('Authorization', 'Bearer ok')
+      .type('form')
+      .send('title=t&notify=maybe')
+      .expect(200);
+
+    expect(form.body).toEqual({ sanitized: { title: 't' }, error: expect.any(String) });
+
+    // A JSON request: the JSON schema parsed `notify`, the helpers leave it as it is.
+    const json = await request(app)
+      .post('/mixed-body-orders')
+      .set('Authorization', 'Bearer ok')
+      .send({ title: 't', notify: 'true' })
+      .expect(200);
+
+    expect(json.body).toEqual({ sanitized: { title: 't', notify: 'true' }, error: null });
+  });
+
+  test('skip a declared root key in body.data too, where no schema parsed it', async () => {
+    // A known limit: the record holds the declared key names, not the object that the schema parsed.
+    const res = await request(app)
+      .post('/data-body-orders')
+      .set('Authorization', 'Bearer ok')
+      .send({ data: { title: 't', notify: { not: 'a boolean' } } })
+      .expect(200);
+
+    expect(res.body).toEqual({
+      sanitized: { title: 't', notify: { not: 'a boolean' } },
+      error: null,
     });
   });
 });

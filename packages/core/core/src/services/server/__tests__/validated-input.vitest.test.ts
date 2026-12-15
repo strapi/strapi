@@ -264,7 +264,7 @@ describe('createValidatedInputParser', () => {
         query: { notify: z.stringbool(), page: z.coerce.number().default(1) },
       });
 
-      const input = await parse(
+      const { input } = await parse(
         createContext({ params: { id: '7', slug: 'x' }, query: { notify: 'false' } })
       );
 
@@ -275,7 +275,7 @@ describe('createValidatedInputParser', () => {
       const parse = createValidatedInputParser({ query: { page: z.coerce.number() } });
       const query = { page: '2', _: '1700000000', filters: { title: 'a' } };
 
-      const input = await parse(createContext({ query }));
+      const { input } = await parse(createContext({ query }));
 
       expect(input).toEqual({ query: { page: 2 } });
       expect(query).toEqual({ page: '2', _: '1700000000', filters: { title: 'a' } });
@@ -290,7 +290,7 @@ describe('createValidatedInputParser', () => {
         },
       });
 
-      const input = await parse(
+      const { input } = await parse(
         createContext({ query: { pagination: { page: '3', withCount: 'true' } } })
       );
 
@@ -330,10 +330,10 @@ describe('createValidatedInputParser', () => {
         parse(
           createContext({ body: { amount: 5 }, contentType: 'application/json; charset=utf-8' })
         )
-      ).resolves.toEqual({ body: { amount: 5 } });
+      ).resolves.toEqual({ input: { body: { amount: 5 } }, mediaType: 'application/json' });
       await expect(
         parse(createContext({ body: { amount: '5' }, contentType: 'multipart/form-data' }))
-      ).resolves.toEqual({ body: { amount: 5 } });
+      ).resolves.toEqual({ input: { body: { amount: 5 } }, mediaType: 'multipart/form-data' });
     });
 
     test('rejects a body that does not match its schema', async () => {
@@ -362,8 +362,10 @@ describe('createValidatedInputParser', () => {
         body: { 'application/json': z.object({ amount: z.number() }).optional() },
       });
 
+      // No media type: no schema parsed a request body.
       await expect(parseOptional(createContext({ body: {} }))).resolves.toEqual({
-        body: undefined,
+        input: { body: undefined },
+        mediaType: undefined,
       });
 
       const error = await getError(() => parse(createContext({ body: {} })));
@@ -394,7 +396,7 @@ describe('createValidatedInputParser', () => {
 
     await expect(
       parse(createContext({ body: { code: 'free' }, contentType: 'application/json' }))
-    ).resolves.toEqual({ body: { code: 'free' } });
+    ).resolves.toEqual({ input: { body: { code: 'free' } }, mediaType: 'application/json' });
 
     const error = await getError(() =>
       parse(createContext({ body: { code: 'taken' }, contentType: 'application/json' }))
@@ -409,7 +411,7 @@ describe('createValidatedInputParser', () => {
     const parse = createValidatedInputParser({});
 
     await expect(parse(createContext({ params: { id: '1' }, query: { a: 'b' } }))).resolves.toEqual(
-      {}
+      { input: {}, mediaType: undefined }
     );
   });
 });

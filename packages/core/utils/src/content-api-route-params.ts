@@ -60,7 +60,8 @@ type ParsedRoute = RouteLike & { [PARSED_REQUEST]?: RouteRequestLike };
 /**
  * Records on the route of the current request (`ctx.state.route`) that the `request` schemas
  * parsed this request. A route created with `factories.createRoute` calls it when its handler reads
- * the parsed request (`ctx.input` or `route.parseInput(ctx)`).
+ * the parsed request (`ctx.input` or `route.parseInput(ctx)`), with `body` only when its
+ * `application/json` schema parsed the request body.
  *
  * The content API sanitizers and validators then accept the keys of `request` and do not parse
  * them again. A second parse fails on a value that its schema already transformed, such as the
@@ -85,7 +86,8 @@ export const getParsedQueryKeys = (route?: RouteLike): string[] =>
 
 /**
  * Root keys of the `application/json` body schema that parsed the request body: the keys of its
- * object schema, also inside `.optional()`, `.nullable()` or `.default()`. Empty for other routes.
+ * object schema, also inside `.optional()`, `.nullable()` or `.default()`. Empty for other routes,
+ * and for a request whose body this schema did not parse, such as a form request.
  */
 export const getParsedRootKeysOfBody = (route?: RouteLike): string[] =>
   getShapeKeys(unwrapObjectSchema(getParsedRequest(route)?.body?.['application/json']));

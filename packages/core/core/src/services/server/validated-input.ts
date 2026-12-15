@@ -21,7 +21,13 @@ type InputPart = 'params' | 'query' | 'body';
 
 type RouteContext = Parameters<Core.MiddlewareHandler>[0];
 
-type Parser = (ctx: RequestContext) => Promise<Record<string, unknown>>;
+/**
+ * A parsed request. `mediaType` is the declared media type whose schema parsed the request body:
+ * `undefined` when the request has no body, or when the route declares no body.
+ */
+export type ParsedRequest = { input: Record<string, unknown>; mediaType: string | undefined };
+
+type Parser = (ctx: RequestContext) => Promise<ParsedRequest>;
 
 // `Symbol.for`: an app can load more than one copy of @strapi/core.
 const ROUTE_PARSER = Symbol.for('strapi.route.parseInput');
@@ -362,7 +368,10 @@ export const createValidatedInputParser = (request: Core.RouteRequest): Parser =
   if (bodySchemas.length === 0) {
     const validate = validateZodSchemaAsync(z.object(shape));
 
-    return (ctx) => validate({ params: { ...ctx.params }, query: ctx.request.query });
+    return async (ctx) => ({
+      input: await validate({ params: { ...ctx.params }, query: ctx.request.query }),
+      mediaType: undefined,
+    });
   }
 
   const mediaTypes = bodySchemas.map(([mediaType]) => mediaType);
@@ -380,17 +389,19 @@ export const createValidatedInputParser = (request: Core.RouteRequest): Parser =
     const mediaType = hasBody ? matched : mediaTypes[0];
     const validate = typeof mediaType === 'string' ? validators.get(mediaType) : undefined;
 
-    if (validate === undefined) {
+    if (typeof mediaType !== 'string' || validate === undefined) {
       const message = `Request body must be sent as ${mediaTypes.join(' or ')}`;
       throw createError(415, message, {
         details: { errors: [{ path: ['body'], message, name: 'UnsupportedMediaTypeError' }] },
       });
     }
 
-    return validate({
+    const input = await validate({
       params: { ...ctx.params },
       query: ctx.request.query,
       body: hasBody ? ctx.request.body : undefined,
     });
+
+    return { input, mediaType: hasBody ? mediaType : undefined };
   };
 };

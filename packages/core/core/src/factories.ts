@@ -11,6 +11,7 @@ import {
   assertRouteRequest,
   createValidatedInputParser,
   setRouteParser,
+  type ParsedRequest,
 } from './services/server/validated-input';
 
 const symbols = {
@@ -355,7 +356,7 @@ function createRoute(
   // One parse per request: the route chain parses before the handler, and the function handler
   // wrapper and `parseInput` read the same result. A failed parse stays failed. Keyed on the Koa
   // request, which a policy context shares with the Koa context.
-  const parsedRequests = new WeakMap<object, Promise<Record<string, unknown>>>();
+  const parsedRequests = new WeakMap<object, Promise<ParsedRequest>>();
 
   const parse = (ctx: ParseInputContext) => {
     const cached = parsedRequests.get(ctx.request);
@@ -364,20 +365,25 @@ function createRoute(
       return cached;
     }
 
-    const input = parser(ctx);
-    parsedRequests.set(ctx.request, input);
+    const parsed = parser(ctx);
+    parsedRequests.set(ctx.request, parsed);
 
-    return input;
+    return parsed;
   };
 
   // Hands the parsed request to the handler. Only then the content API sanitizers and validators
   // skip the declared keys: an action that never reads the parsed request hands them raw values,
-  // which they still parse.
+  // which they still parse. The JSON body keys only when the JSON schema parsed the request body: the
+  // helpers read the root keys of the `application/json` schema, and a form body was not parsed
+  // with it.
   const parseInput = async (ctx: ParseInputContext) => {
-    const input = await parse(ctx);
+    const { input, mediaType } = await parse(ctx);
 
     if (ctx.state?.route !== undefined) {
-      markRequestAsParsed(ctx.state.route, request);
+      markRequestAsParsed(ctx.state.route, {
+        query: request.query,
+        body: mediaType === 'application/json' ? request.body : undefined,
+      });
     }
 
     return input;

@@ -196,6 +196,23 @@ describe('after a route parsed a JSON body schema wrapped in .optional(), .nulla
   });
 });
 
+describe('after a route parsed a request whose body the JSON schema did not parse', () => {
+  test('the helpers parse the JSON body keys again, and keep the parsed query keys', async () => {
+    const route = requestRoute();
+    markRequestAsParsed(route, { query: declared.query });
+
+    await expect(
+      sanitizers.input({ title: 't', amount: 5 }, articleModel, { route })
+    ).resolves.toEqual({ title: 't' });
+    await expect(
+      validators.input({ title: 't', amount: 5 }, articleModel, { route })
+    ).rejects.toThrow(ValidationError);
+    await expect(sanitizers.query({ dryRun: false }, articleModel, { route })).resolves.toEqual({
+      dryRun: false,
+    });
+  });
+});
+
 describe('on a route that did not parse the request', () => {
   test('the helpers parse the declared keys, as they do on any route', async () => {
     const route = requestRoute();
