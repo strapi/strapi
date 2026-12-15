@@ -95,7 +95,8 @@ test.describe('U&P - role matrix', { tag: ['@critical'] }, () => {
 
     // Register an end-user. The app's defaults are allow_register=true, email_confirmation=false
     // and default_role=authenticated, so this returns a usable JWT for an Authenticated-role
-    // user. `unique`: the test can run again before the next reset (`--repeat-each`).
+    // user. `unique`: with file scope this end user stays in the database until the next file,
+    // so a fixed name would clash with any other test of the file that registers one.
     const username = unique('e2e_role_matrix');
     const register = await page.request.post('/api/auth/local/register', {
       data: { username, email: `${username}@testing.com`, password: 'Testing123!' },

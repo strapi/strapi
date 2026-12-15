@@ -43,6 +43,13 @@ describe('openapi generate', () => {
       spec.paths['/articles'].get.responses['200'].content['application/json'].schema;
     expect(listSchema.properties.data.items.properties.title).toMatchObject({ type: 'string' });
 
+    // Success statuses match what the controllers send: 201 on create, 204 with no body on delete.
+    expect(Object.keys(spec.paths['/articles'].post.responses)).toContain('201');
+    expect(spec.paths['/articles'].post.responses).not.toHaveProperty('200');
+    expect(spec.paths['/articles/{id}'].delete.responses['204']).not.toHaveProperty('content');
+    expect(spec.paths['/articles/{id}'].delete.responses).not.toHaveProperty('200');
+    expect(Object.keys(spec.paths['/users'].post.responses)).toContain('201');
+
     // The routes of the plugins every app has (i18n and users-permissions).
     expect(Object.keys(spec.paths)).toEqual(
       expect.arrayContaining([

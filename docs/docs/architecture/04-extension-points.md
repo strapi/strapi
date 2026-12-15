@@ -24,9 +24,15 @@ The plugins loader builds the list of enabled plugins from three sources:
 2. **Installed plugins.** Dependencies of the application whose `package.json` has `strapi.kind: 'plugin'`.
 3. **Declared plugins.** Entries in `config/plugins.js`, merged with `config/env/<NODE_ENV>/plugins.js`. An entry with `resolve` points to a local folder or a module.
 
+Every lookup starts from the application root, never from `@strapi/core`'s own location. `@strapi/core` depends on none of these packages, so under an isolated install (pnpm's global virtual store) it cannot see them.
+
+- **Installed plugins** are resolved from the application.
+- **`resolve` entries** that start with `.` are folders relative to the application root, and never go through module resolution. Any other value is resolved as a module from the application, and the plugin folder is the folder of the file it resolves to. If that fails, the loader treats the value as a folder relative to the application root, and throws if no such folder exists.
+- **Always-enabled plugins** are dependencies of `@strapi/strapi`. The loader resolves `@strapi/strapi` from the application, then looks up each plugin from `@strapi/strapi`'s location first and `process.cwd()` second. If `@strapi/strapi` cannot be resolved, it looks up the plugins from `process.cwd()` alone.
+
 Plugin names must be kebab-case. The loader throws otherwise.
 
-For each enabled plugin, the loader resolves the `strapi-server` export of the package. If the export is missing, it uses `./strapi-server.js`. It skips a plugin that has no server entry.
+For each enabled plugin, the loader resolves the `strapi-server` export of the package with the `require` condition. If the export is missing, it uses `./strapi-server.js`. It skips a plugin that has no server entry. The entry is loaded with `require()`, so it can be `.js`, `.cjs` or `.mjs` (`.mjs` relies on Node's `require(esm)`, which needs Node 22.12 or later, and cannot use top-level `await`). The `import` condition never matches, so an ES module entry must be reachable through `require`, `node` or `default`. An export with only `import` doesn't match, so the loader falls back to `./strapi-server.js` and skips the plugin only if that file is missing.
 
 ## Plugin config merge
 
@@ -84,6 +90,8 @@ Core defines three hooks. The `registries` provider creates them in its `registe
 - `strapi::app.afterBootstrap` runs after the app `bootstrap`, before `strapi.isLoaded` is `true`. It is a series hook and receives no context. The admin adds a handler in its `bootstrap` that cleans the stored permissions. Handlers run in the order they are added, so a handler that the app adds in its `bootstrap` runs after the admin one. The admin handler locks the action provider first, so registering an admin action in a later handler throws.
 
 The two sync hooks receive `{ oldContentTypes, contentTypes }`. Core uses them to migrate data when draft and publish or i18n is turned on or off for a content type. The i18n, content-releases and review-workflows plugins also add handlers. Add handlers in `register`, because the hooks run before module `bootstrap`.
+
+Core calls each of the three hooks once per boot, so a handler registered after that call is never called. In development, Strapi warns about a handler registered after a sync hook call started, or after the `strapi::app.afterBootstrap` call ended. See [Late registrations](./02-server-lifecycle.md#late-registrations).
 
 :::caution
 The local `Hook` type in `registries/hooks.ts` declares a `handlers` property. The objects from `@strapi/utils` expose `getHandlers()` instead.

@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { useQueryParams, useIsMobile } from '@strapi/admin/strapi-admin';
 import { AccessibleIcon, Box, Flex, Status, Tooltip, Typography } from '@strapi/design-system';
-import { Key, User } from '@strapi/icons';
+import { KeyIcon, UserIcon } from '@strapi/icons/regular';
 import { stringify } from 'qs';
 import { type MessageDescriptor, useIntl } from 'react-intl';
 import { Link } from 'react-router-dom';
@@ -20,9 +20,7 @@ import type { HistoryVersions } from '../../../../shared/contracts';
  * -----------------------------------------------------------------------------------------------*/
 
 const BlueText = (children: React.ReactNode) => (
-  <Typography textColor="primary600" variant="pi">
-    {children}
-  </Typography>
+  <Typography textColor="primary600">{children}</Typography>
 );
 
 /* -------------------------------------------------------------------------------------------------
@@ -95,8 +93,8 @@ const TruncatedName = ({
  * -----------------------------------------------------------------------------------------------*/
 
 const AUTHOR_TYPE_ICONS: Record<HistoryVersions.HistoryVersionAuthorType, React.ElementType> = {
-  person: User,
-  token: Key,
+  person: UserIcon,
+  token: KeyIcon,
 };
 
 const AUTHOR_TYPE_LABELS: Record<HistoryVersions.HistoryVersionAuthorType, MessageDescriptor> = {
@@ -144,7 +142,7 @@ const VersionAuthorName = ({
     <Flex tag="span" gap={1} minWidth={0}>
       <Flex tag="span" shrink={0}>
         <AccessibleIcon label={formatMessage(AUTHOR_TYPE_LABELS[author.type])}>
-          <Icon />
+          <Icon width="1em" height="1em" />
         </AccessibleIcon>
       </Flex>
       <TruncatedName
@@ -163,12 +161,10 @@ const VersionAuthorName = ({
 
 const VersionAuthor = ({
   version,
-  isCurrent,
   isNameTooltipOpen,
   onNameTooltipOpenChange,
 }: {
   version: HistoryVersions.HistoryVersionDataResponse;
-  isCurrent: boolean;
   isNameTooltipOpen?: boolean;
   onNameTooltipOpenChange?: (open: boolean) => void;
 }) => {
@@ -179,8 +175,7 @@ const VersionAuthor = ({
       {formatMessage(
         {
           id: 'content-manager.history.sidebar.versionDescription',
-          defaultMessage:
-            '{distanceToNow}{isAnonymous, select, true {} other { by {author}}}{isCurrent, select, true { <b>(current)</b>} other {}}',
+          defaultMessage: '{distanceToNow}{isAnonymous, select, true {} other { by {author}}}',
         },
         {
           distanceToNow: <RelativeTime timestamp={new Date(version.createdAt)} />,
@@ -192,8 +187,6 @@ const VersionAuthor = ({
             />
           ),
           isAnonymous: !version.author,
-          isCurrent,
-          b: BlueText,
         }
       )}
     </>
@@ -228,7 +221,7 @@ const VersionSource = ({ source }: { source: HistoryVersions.HistoryVersionSourc
 
   return (
     <Status variant="neutral" size="XS">
-      <Typography tag="span" variant="omega" fontWeight="bold">
+      <Typography tag="span" variant="pi" fontWeight="bold">
         {formatMessage(SOURCE_LABELS[source])}
       </Typography>
     </Status>
@@ -245,7 +238,7 @@ interface VersionCardProps {
 }
 
 const VersionCard = ({ version, isCurrent }: VersionCardProps) => {
-  const { formatDate } = useIntl();
+  const { formatDate, formatMessage } = useIntl();
   const [{ query }] = useQueryParams<{ id?: string }>();
   const setIsOpen = useActionsDrawer('VersionCard', (s) => s?.setIsOpen, false);
   const isActive = query.id === version.id.toString();
@@ -293,25 +286,34 @@ const VersionCard = ({ version, isCurrent }: VersionCardProps) => {
     >
       <Flex direction="column" gap={1} alignItems="flex-start" maxWidth="100%">
         <Typography tag="h3" fontWeight="semiBold">
-          {formatDate(version.createdAt, {
-            day: 'numeric',
-            month: 'numeric',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
+          {formatMessage(
+            {
+              id: 'content-manager.history.sidebar.version-card.title',
+              defaultMessage: '{date}{isCurrent, select, true { <b>(current)</b>} other {}}',
+            },
+            {
+              date: formatDate(version.createdAt, {
+                day: 'numeric',
+                month: 'numeric',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+              isCurrent,
+              b: BlueText,
+            }
+          )}
         </Typography>
         <VersionDescription tag="p" variant="pi" textColor="neutral600" maxWidth="100%">
           <VersionAuthor
             version={version}
-            isCurrent={isCurrent}
             isNameTooltipOpen={isNameTooltipOpen}
             onNameTooltipOpenChange={setIsNameTooltipOpen}
           />
         </VersionDescription>
       </Flex>
       <Flex gap={2} wrap="wrap">
-        {version.status && <DocumentStatus status={version.status} size="XS" />}
+        {version.status && <DocumentStatus status={version.status} size="XS" textVariant="pi" />}
         <VersionSource source={version.source} />
       </Flex>
     </Flex>
@@ -405,10 +407,7 @@ const VersionsListItems = () => {
 
 const VersionsList = () => {
   const { formatMessage } = useIntl();
-  const { versions, page } = useHistoryContext('VersionsList', (state) => ({
-    versions: state.versions,
-    page: state.page,
-  }));
+  const versions = useHistoryContext('VersionsList', (state) => state.versions);
   const isMobile = useIsMobile();
 
   const [{ query }] = useQueryParams<{ id?: string }>();
@@ -461,10 +460,7 @@ const VersionsList = () => {
             <Flex gap={2} overflow="hidden">
               <Box flex={1} overflow="hidden">
                 <VersionDescription variant="omega" textColor="neutral600">
-                  <VersionAuthor
-                    version={currentVersion}
-                    isCurrent={page === 1 && versions.data.indexOf(currentVersion) === 0}
-                  />
+                  <VersionAuthor version={currentVersion} />
                 </VersionDescription>
               </Box>
               {currentVersion.status && <DocumentStatus status={currentVersion.status} size="XS" />}

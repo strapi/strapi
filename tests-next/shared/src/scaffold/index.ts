@@ -7,7 +7,7 @@ import type { App } from '../app/generate';
 /**
  * Scaffolders write content types, components and config into a generated app, before its
  * server starts: Strapi syncs them on boot, so a whole setup costs one boot instead of one per
- * step (the old builder in packages/utils/api-tests booted Strapi for each action).
+ * step (the builder of the old api-tests package booted Strapi for each action).
  *
  * They are idempotent: scaffolding the same thing twice rewrites the same file. To change the
  * schema of a running server, scaffold then restart it.
@@ -20,12 +20,17 @@ export interface ContentTypeDefinition {
   singularName: string;
   pluralName?: string;
   displayName?: string;
+  description?: string;
   kind?: 'collectionType' | 'singleType';
   collectionName?: string;
   /** Default: false. */
   draftAndPublish?: boolean;
+  /** The other schema options, for example `{ noStageAttribute: true }`. */
+  options?: { draftAndPublish?: never } & Record<string, unknown>;
   /** For example `{ i18n: { localized: true } }`. */
   pluginOptions?: Record<string, unknown>;
+  /** For example `{ attributes: { title: { hidden: true } } }` hides a field in the Content Manager. */
+  config?: Record<string, unknown>;
   attributes: Attributes;
 }
 
@@ -33,6 +38,11 @@ export interface ComponentDefinition {
   /** `<category>.<name>`, for example `default.address`. */
   uid: string;
   displayName?: string;
+  description?: string;
+  /** A Strapi design-system icon name, shown in the Content-Type Builder. */
+  icon?: string;
+  /** Default: `components_<category>_<name>s`. */
+  collectionName?: string;
   attributes: Attributes;
 }
 
@@ -58,10 +68,13 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
     singularName,
     pluralName = `${singularName}s`,
     displayName = toTitle(singularName),
+    description,
     kind = 'collectionType',
     collectionName = pluralName.replace(/-/g, '_'),
     draftAndPublish = false,
+    options,
     pluginOptions = {},
+    config,
     attributes,
   } = definition;
 
@@ -83,9 +96,10 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
   writeJson(path.join(apiDir, 'content-types', singularName, 'schema.json'), {
     kind,
     collectionName,
-    info: { singularName, pluralName, displayName },
-    options: { draftAndPublish },
+    info: { singularName, pluralName, displayName, ...(description ? { description } : {}) },
+    options: { ...options, draftAndPublish },
     pluginOptions,
+    ...(config ? { config } : {}),
     attributes,
   });
 
@@ -107,7 +121,7 @@ export const scaffoldContentType = (app: App, definition: ContentTypeDefinition)
 
 /** Write a component to `src/components/<category>/<name>.json`. Returns its uid. */
 export const scaffoldComponent = (app: App, definition: ComponentDefinition): string => {
-  const { uid, attributes } = definition;
+  const { uid, description, icon, attributes } = definition;
   const [category, name, ...rest] = uid.split('.');
 
   if (
@@ -121,8 +135,13 @@ export const scaffoldComponent = (app: App, definition: ComponentDefinition): st
   }
 
   writeJson(path.join(app.dir, 'src', 'components', category, `${name}.json`), {
-    collectionName: `components_${category}_${name}s`.replace(/-/g, '_'),
-    info: { displayName: definition.displayName ?? toTitle(name) },
+    collectionName:
+      definition.collectionName ?? `components_${category}_${name}s`.replace(/-/g, '_'),
+    info: {
+      displayName: definition.displayName ?? toTitle(name),
+      ...(description ? { description } : {}),
+      ...(icon ? { icon } : {}),
+    },
     options: {},
     attributes,
   });

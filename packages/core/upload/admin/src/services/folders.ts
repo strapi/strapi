@@ -27,6 +27,8 @@ interface GetFoldersParams {
   searchFolderPath?: string;
   /** Extra `filters[$and]` entries (list filters), AND-ed with the parent/search scope. */
   filters?: Record<string, unknown>[];
+  /** Toolbar filter values, already encoded: `plugins[<pluginId>][<name>]` */
+  plugins?: Record<string, Record<string, string>>;
 }
 
 interface BulkMoveParams {
@@ -56,12 +58,14 @@ const foldersApi = uploadApi.injectEndpoints({
           search,
           searchFolderPath,
           filters = [],
+          plugins,
         } = params as GetFoldersParams;
 
         const queryParams: Record<string, unknown> = {
           // Default matches sidebar FolderTree order (server getStructure uses sortBy('name')).
           sort: sort ?? 'name:ASC',
           populate: { parent: true },
+          ...(plugins ? { plugins } : {}),
         };
 
         // List filters (dates) apply in BOTH modes — search composes with them.

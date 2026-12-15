@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
-import { describe, test, expect } from 'vitest';
+import { Writable } from 'node:stream';
+import { describe, test, expect, vi } from 'vitest';
 import request from 'supertest';
 import type { Core } from '@strapi/types';
 
@@ -13,7 +14,13 @@ const createApp = (config: Parameters<typeof body>[0] = {}) => {
 
   app.use(body(config, { strapi }));
   app.use(async (ctx) => {
-    ctx.body = { files: Object.keys(ctx.request.files ?? {}), fields: ctx.request.body };
+    const files = ctx.request.files ?? {};
+
+    ctx.body = {
+      files: Object.keys(files),
+      fileNames: [files.files ?? []].flat().map((file) => file.originalFilename),
+      fields: ctx.request.body,
+    };
   });
 
   return app;
@@ -66,6 +73,57 @@ describe('Body middleware', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.files).toEqual(['files']);
+  });
+
+  test('keeps the files of a field in the order they were sent', async () => {
+    // The first file sent finishes writing last
+    const writeDelays = [60, 30, 0];
+    const app = createApp({
+      formidable: {
+        fileWriteStreamHandler() {
+          const delay = writeDelays.shift() ?? 0;
+
+          return new Writable({
+            write(_chunk, _encoding, callback) {
+              callback();
+            },
+            final(callback) {
+              setTimeout(callback, delay);
+            },
+          });
+        },
+      },
+    });
+
+    const res = await request(app.callback())
+      .post('/upload')
+      .attach('files', Buffer.from('a'), 'first.txt')
+      .attach('files', Buffer.from('b'), 'second.txt')
+      .attach('files', Buffer.from('c'), 'third.txt');
+
+    expect(res.status).toBe(200);
+    expect(res.body.fileNames).toEqual(['first.txt', 'second.txt', 'third.txt']);
+  });
+
+  test('still calls a configured formidable.onFileBegin with the form as this', async () => {
+    const receivers: unknown[] = [];
+    const onFileBegin = vi.fn(function handler(this: unknown) {
+      receivers.push(this);
+    });
+    const app = createApp({ formidable: { onFileBegin } });
+
+    const res = await request(app.callback())
+      .post('/upload')
+      .attach('files', Buffer.alloc(10, 1), 'small.png');
+
+    expect(res.status).toBe(200);
+    expect(onFileBegin).toHaveBeenCalledWith(
+      'files',
+      expect.objectContaining({ originalFilename: 'small.png' })
+    );
+    expect(receivers).toHaveLength(1);
+    expect(receivers[0]).toHaveProperty('parse', expect.any(Function));
+    expect(receivers[0]).toHaveProperty('openedFiles');
   });
 
   test('passes through a multipart request without files', async () => {

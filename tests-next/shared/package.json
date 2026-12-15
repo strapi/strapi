@@ -5,7 +5,8 @@
   "main": "./src/index.ts",
   "scripts": {
     "lint": "run -T eslint . --max-warnings=0",
-    "test:ts": "run -T tsc -p tsconfig.json"
+    "test:ts": "run -T tsc -p tsconfig.json",
+    "test:unit:vitest": "run -T vitest run --config vitest.config.ts"
   },
   "dependencies": {
     "@strapi/strapi": "workspace:*",
