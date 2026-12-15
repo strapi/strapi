@@ -165,6 +165,8 @@ const Dot = styled.span<{ $color: string; $isLight: boolean; $hasBorder: boolean
   width: 2.8rem;
   height: 2.8rem;
   border-radius: 50%;
+  /* The dot sits above the invisible radio: let clicks through so they land on the radio. */
+  pointer-events: none;
   border: 1px solid
     ${({ $hasBorder, theme }) => ($hasBorder ? theme.colors.neutral200 : 'transparent')};
   background: ${({ $color }) => $color};
