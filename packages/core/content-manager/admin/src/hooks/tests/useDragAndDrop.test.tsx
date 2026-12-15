@@ -14,7 +14,7 @@ const ITEM_HEIGHT = 100;
 interface ItemProps {
   index: number;
   label: string;
-  onMoveItem: (newIndex: number, currentIndex: number) => void;
+  onMoveItem?: (newIndex: number, currentIndex: number) => void;
   onDropItem: (currentIndex: number, newIndex?: number) => void;
 }
 
@@ -39,7 +39,7 @@ const List = ({ onMoveItem, onDropItem }: Pick<ItemProps, 'onMoveItem' | 'onDrop
   const [items, setItems] = React.useState(['Hero', 'Carousel', 'Footer']);
 
   const moveItem = (newIndex: number, currentIndex: number) => {
-    onMoveItem(newIndex, currentIndex);
+    onMoveItem?.(newIndex, currentIndex);
     setItems((current) => {
       const next = [...current];
       const [moved] = next.splice(currentIndex, 1);
@@ -56,7 +56,7 @@ const List = ({ onMoveItem, onDropItem }: Pick<ItemProps, 'onMoveItem' | 'onDrop
             key={label}
             index={index}
             label={label}
-            onMoveItem={moveItem}
+            onMoveItem={onMoveItem ? moveItem : undefined}
             onDropItem={onDropItem}
           />
         ))}
@@ -182,6 +182,19 @@ describe('useDragAndDrop', () => {
 
     expect(onMoveItem).not.toHaveBeenCalled();
     expect(onDropItem).toHaveBeenCalledWith(1, 1);
+    expect(order()).toEqual(['Hero', 'Carousel', 'Footer']);
+  });
+
+  it('gives onDropItem the dragged and target indexes when items move only on drop', async () => {
+    const onDropItem = jest.fn();
+    render(<List onDropItem={onDropItem} />);
+
+    await startDragging('Hero');
+    await dragOver('Footer', 0.75);
+    drop('Footer', 0.75);
+
+    expect(onDropItem).toHaveBeenCalledTimes(1);
+    expect(onDropItem).toHaveBeenCalledWith(0, 2);
     expect(order()).toEqual(['Hero', 'Carousel', 'Footer']);
   });
 });
