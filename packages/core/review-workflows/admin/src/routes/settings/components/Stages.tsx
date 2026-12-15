@@ -19,14 +19,14 @@ import {
   IconButton,
   MultiSelect,
   MultiSelectGroup,
-  SingleSelect,
-  SingleSelectOption,
   TextInput,
   VisuallyHidden,
   useComposedRefs,
   Menu,
   Field,
   Dialog,
+  Divider,
+  Typography,
 } from '@strapi/design-system';
 import { Duplicate, Drag, More, EyeStriked } from '@strapi/icons';
 import { getEmptyImage } from 'react-dnd-html5-backend';
@@ -34,6 +34,7 @@ import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
 import { Stage as IStage, StagePermission } from '../../../../../shared/contracts/review-workflows';
+import { ColorSwatches } from '../../../components/ColorSwatches';
 import { useGetAdminRolesQuery } from '../../../services/admin';
 import { AVAILABLE_COLORS, getStageColorByHex } from '../../../utils/colors';
 import { DRAG_DROP_TYPES } from '../constants';
@@ -108,7 +109,7 @@ const Stages = ({ canDelete = true, canUpdate = true }: StagesProps) => {
         >
           {formatMessage({
             id: 'Settings.review-workflows.stage.add',
-            defaultMessage: 'Add new stage',
+            defaultMessage: 'Add stage',
           })}
         </AddStage>
       )}
@@ -273,7 +274,12 @@ const Stage = ({
         >
           <Accordion.Item value={id}>
             <Accordion.Header>
-              <Accordion.Trigger>{name}</Accordion.Trigger>
+              <Accordion.Trigger>
+                <Flex tag="span" gap={2} alignItems="center">
+                  <StageColorDot color={color} />
+                  {name}
+                </Flex>
+              </Accordion.Trigger>
               <Accordion.Actions>
                 {canDelete || canUpdate ? (
                   <>
@@ -338,72 +344,92 @@ const Stage = ({
               </Accordion.Actions>
             </Accordion.Header>
             <Accordion.Content>
-              <Grid.Root gap={4} padding={6}>
-                {[
-                  {
-                    disabled: !canUpdate,
-                    label: formatMessage({
-                      id: 'Settings.review-workflows.stage.name.label',
-                      defaultMessage: 'Stage name',
-                    }),
-                    name: `stages.${index}.name`,
-                    required: true,
-                    size: 6,
-                    type: 'string' as const,
-                  },
-                  {
-                    disabled: !canUpdate,
-                    label: formatMessage({
-                      id: 'review-workflows.stage.color',
-                      defaultMessage: 'Color',
-                    }),
-                    name: `stages.${index}.color`,
-                    required: true,
-                    size: 6,
-                    type: 'color' as const,
-                  },
-                  {
-                    disabled: !canUpdate,
-                    label: formatMessage({
-                      id: 'Settings.review-workflows.stage.permissions.label',
-                      defaultMessage: 'Roles that can change from this stage',
-                    }),
-                    name: `stages.${index}.fromPermissions`,
-                    placeholder: formatMessage({
-                      id: 'Settings.review-workflows.stage.permissions.placeholder',
-                      defaultMessage: 'Select a role',
-                    }),
-                    required: true,
-                    size: 6,
-                    type: 'permissions' as const,
-                  },
-                  {
-                    disabled: !canUpdate,
-                    label: formatMessage({
-                      id: 'Settings.review-workflows.stage.toPermissions.label',
-                      defaultMessage: 'Roles that can move content to this stage',
-                    }),
-                    name: `stages.${index}.toPermissions`,
-                    placeholder: formatMessage({
-                      id: 'Settings.review-workflows.stage.toPermissions.placeholder',
-                      defaultMessage: 'Select a role',
-                    }),
-                    required: false,
-                    size: 6,
-                    type: 'permissions' as const,
-                  },
-                ].map(({ size, ...field }) => (
-                  <Grid.Item
-                    key={field.name}
-                    col={size}
-                    xs={12}
-                    direction="column"
-                    alignItems="stretch"
-                  >
-                    <InputRenderer {...field} />
-                  </Grid.Item>
-                ))}
-              </Grid.Root>
+              <Flex direction="column" alignItems="stretch" gap={6} padding={6}>
+                <InputRenderer
+                  disabled={!canUpdate}
+                  label={formatMessage({
+                    id: 'Settings.review-workflows.stage.name.label',
+                    defaultMessage: 'Stage name',
+                  })}
+                  name={`stages.${index}.name`}
+                  required
+                  type="string"
+                />
+                <ColorSelector
+                  disabled={!canUpdate}
+                  label={formatMessage({
+                    id: 'review-workflows.stage.color',
+                    defaultMessage: 'Color',
+                  })}
+                  name={`stages.${index}.color`}
+                  required
+                  type="color"
+                />
+
+                <Divider />
+
+                <Flex direction="column" alignItems="stretch" gap={2}>
+                  <Flex direction="column" alignItems="stretch" gap={1}>
+                    <Typography variant="delta" tag="h4">
+                      {formatMessage({
+                        id: 'Settings.review-workflows.stage.permissions.section.title',
+                        defaultMessage: 'Permissions',
+                      })}
+                    </Typography>
+                    <Typography variant="pi" textColor="neutral600">
+                      {formatMessage({
+                        id: 'Settings.review-workflows.stage.permissions.section.hint',
+                        defaultMessage:
+                          'Limit the roles that can move entries to and out of this stage. Leave empty to allow Super Admins only.',
+                      })}
+                    </Typography>
+                  </Flex>
+                  <Grid.Root gap={4} marginTop={3}>
+                    {[
+                      {
+                        name: `stages.${index}.toPermissions`,
+                        label: formatMessage({
+                          id: 'Settings.review-workflows.stage.toPermissions.label',
+                          defaultMessage: 'To this stage',
+                        }),
+                        accessibleLabel: formatMessage({
+                          id: 'Settings.review-workflows.stage.toPermissions.accessibleLabel',
+                          defaultMessage: 'Roles that can move entries to this stage',
+                        }),
+                        placeholder: formatMessage({
+                          id: 'Settings.review-workflows.stage.toPermissions.placeholder',
+                          defaultMessage: 'Select roles',
+                        }),
+                      },
+                      {
+                        name: `stages.${index}.fromPermissions`,
+                        label: formatMessage({
+                          id: 'Settings.review-workflows.stage.permissions.label',
+                          defaultMessage: 'Out of this stage',
+                        }),
+                        accessibleLabel: formatMessage({
+                          id: 'Settings.review-workflows.stage.permissions.accessibleLabel',
+                          defaultMessage: 'Roles that can move entries out of this stage',
+                        }),
+                        placeholder: formatMessage({
+                          id: 'Settings.review-workflows.stage.permissions.placeholder',
+                          defaultMessage: 'Select roles',
+                        }),
+                      },
+                    ].map((field) => (
+                      <Grid.Item
+                        key={field.name}
+                        col={6}
+                        xs={12}
+                        direction="column"
+                        alignItems="stretch"
+                      >
+                        <PermissionsField disabled={!canUpdate} {...field} />
+                      </Grid.Item>
+                    ))}
+                  </Grid.Root>
+                </Flex>
+              </Flex>
             </Accordion.Content>
           </Accordion.Item>
         </AccordionRoot>
@@ -434,14 +460,12 @@ const ContextMenuTrigger = styled(Menu.Trigger)`
  * InputRenderer
  * -----------------------------------------------------------------------------------------------*/
 
-type InputRendererProps = InputProps | ColorSelectorProps | PermissionsFieldProps;
+type InputRendererProps = InputProps | ColorSelectorProps;
 
 const InputRenderer = (props: InputRendererProps) => {
   switch (props.type) {
     case 'color':
       return <ColorSelector {...props} />;
-    case 'permissions':
-      return <PermissionsField {...props} />;
     default:
       return <AdminInputRenderer {...props} />;
   }
@@ -461,87 +485,82 @@ interface ColorSelectorProps extends Omit<
 const ColorSelector = ({ disabled, label, name, required }: ColorSelectorProps) => {
   const { formatMessage } = useIntl();
   const { value, error, onChange } = useField<string>(name);
-
-  const colorOptions = AVAILABLE_COLORS.map(({ hex, name }) => ({
-    value: hex,
-    label: formatMessage(
-      {
-        id: 'Settings.review-workflows.stage.color.name',
-        defaultMessage: '{name}',
-      },
-      { name }
-    ),
-    color: hex,
-  }));
-
-  const { themeColorName } = getStageColorByHex(value) ?? {};
+  const selected = getStageColorByHex(value);
 
   return (
-    <Field.Root error={error} name={name} required={required}>
-      <Field.Label>{label}</Field.Label>
-      <SingleSelect
-        disabled={disabled}
-        onChange={(v) => {
-          onChange(name, v.toString());
-        }}
-        value={value?.toUpperCase()}
-        startIcon={
-          <Flex
-            tag="span"
-            height={2}
-            background={value}
-            borderColor={themeColorName === 'neutral0' ? 'neutral150' : 'transparent'}
-            hasRadius
-            shrink={0}
-            width={2}
-          />
-        }
-      >
-        {colorOptions.map(({ value, label, color }) => {
-          const { themeColorName } = getStageColorByHex(color) || {};
+    <ColorSwatches.Root
+      label={label}
+      valueLabel={
+        selected &&
+        formatMessage(
+          { id: 'Settings.review-workflows.stage.color.name', defaultMessage: '{name}' },
+          { name: selected.name }
+        )
+      }
+      value={value}
+      onChange={(hex) => onChange(name, hex)}
+      error={error}
+      disabled={disabled}
+      required={required}
+    >
+      {AVAILABLE_COLORS.map((color) => (
+        <ColorSwatches.Item key={color.hex} color={color} />
+      ))}
+    </ColorSwatches.Root>
+  );
+};
 
-          return (
-            <SingleSelectOption
-              value={value}
-              key={value}
-              startIcon={
-                <Flex
-                  tag="span"
-                  height={2}
-                  background={color}
-                  borderColor={themeColorName === 'neutral0' ? 'neutral150' : 'transparent'}
-                  hasRadius
-                  shrink={0}
-                  width={2}
-                />
-              }
-            >
-              {label}
-            </SingleSelectOption>
-          );
-        })}
-      </SingleSelect>
-      <Field.Error />
-    </Field.Root>
+/* -------------------------------------------------------------------------------------------------
+ * StageColorDot
+ * -----------------------------------------------------------------------------------------------*/
+
+const StageColorDot = ({ color }: { color?: string }) => {
+  const { themeColorName } = getStageColorByHex(color) ?? {};
+
+  return (
+    <Flex
+      tag="span"
+      aria-hidden
+      height="1rem"
+      width="1rem"
+      shrink={0}
+      borderRadius="50%"
+      background={color}
+      borderColor={themeColorName === 'neutral0' ? 'neutral150' : 'transparent'}
+    />
   );
 };
 
 /* -------------------------------------------------------------------------------------------------
  * PermissionsField
  * -----------------------------------------------------------------------------------------------*/
-interface PermissionsFieldProps extends Omit<
-  Extract<InputProps, { type: 'enumeration' }>,
-  'type' | 'options'
-> {
-  type: 'permissions';
+
+/**
+ * Shows the short label, and gives screen readers the full wording.
+ */
+const PermissionLabel = ({
+  label,
+  accessibleLabel,
+}: Pick<PermissionsFieldProps, 'label' | 'accessibleLabel'>) => (
+  <>
+    <span aria-hidden>{label}</span>
+    <VisuallyHidden>{accessibleLabel}</VisuallyHidden>
+  </>
+);
+interface PermissionsFieldProps {
+  disabled?: boolean;
+  name: string;
+  placeholder?: string;
+  label: string;
+  accessibleLabel: string;
 }
 
 const PermissionsField = ({
   label,
+  accessibleLabel,
   disabled,
   name,
   placeholder,
-  required,
 }: PermissionsFieldProps) => {
   const { formatMessage } = useIntl();
   const { toggleNotification } = useNotification();
@@ -592,9 +611,10 @@ const PermissionsField = ({
           id: 'Settings.review-workflows.stage.permissions.noPermissions.description',
           defaultMessage: 'You don’t have the permission to see roles',
         })}
-        required={required}
       >
-        <Field.Label>{label}</Field.Label>
+        <Field.Label>
+          <PermissionLabel label={label} accessibleLabel={accessibleLabel} />
+        </Field.Label>
         <TextInput
           disabled
           placeholder={formatMessage({
@@ -614,8 +634,10 @@ const PermissionsField = ({
     <>
       <Flex alignItems="flex-end" gap={3}>
         <PermissionWrapper grow={1}>
-          <Field.Root error={error} name={name} required>
-            <Field.Label>{label}</Field.Label>
+          <Field.Root error={error} name={name}>
+            <Field.Label>
+              <PermissionLabel label={label} accessibleLabel={accessibleLabel} />
+            </Field.Label>
 
             <MultiSelect
               disabled={disabled}
@@ -682,17 +704,25 @@ const PermissionsField = ({
                 type: 'success',
                 message: formatMessage({
                   id: 'Settings.review-workflows.page.edit.confirm.stages.permissions.copy.success',
-                  defaultMessage: 'Applied roles to all other stages of the workflow',
+                  defaultMessage: 'Roles applied to all stages.',
                 }),
               });
             }}
             variant="default"
           >
-            {formatMessage({
-              id: 'Settings.review-workflows.page.edit.confirm.stages.permissions.copy',
-              defaultMessage:
-                'Roles that can change that stage will be applied to all the other stages.',
-            })}
+            {formatMessage(
+              fieldKey === 'toPermissions'
+                ? {
+                    id: 'Settings.review-workflows.page.edit.confirm.stages.toPermissions.copy',
+                    defaultMessage:
+                      'The roles that can move entries to this stage will be applied to all other stages.',
+                  }
+                : {
+                    id: 'Settings.review-workflows.page.edit.confirm.stages.permissions.copy',
+                    defaultMessage:
+                      'The roles that can move entries out of this stage will be applied to all other stages.',
+                  }
+            )}
           </ConfirmDialog>
         </Dialog.Root>
       </Flex>
