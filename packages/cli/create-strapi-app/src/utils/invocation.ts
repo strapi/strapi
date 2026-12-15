@@ -57,6 +57,9 @@ const getDetectedAgent = async () => {
  * leaves out on purpose: `CURSOR_TRACE_ID` (every Cursor integrated terminal), `REPL_ID` (every
  * Replit shell), the `COPILOT_*` settings a person can export, and the `/opt/.devin` file. Those
  * still label telemetry, but they do not switch off the prompts.
+ *
+ * Keep this list and the `STRAPI_AGENT` opt-in the same as in @strapi/strapi
+ * (packages/core/strapi/src/cli/utils/prompt-mode.ts).
  */
 export const AGENT_SESSION_MARKERS: ReadonlyArray<
   readonly [name: string, matches?: (v: string) => boolean]

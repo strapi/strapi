@@ -26,6 +26,7 @@ jest.mock('../../utils/prompt-mode', () => ({
 
 const INTERACTIVE = { interactive: true } as const;
 const NO_TTY = { interactive: false, reason: 'no-tty' } as const;
+const AGENT = { interactive: false, reason: 'agent' } as const;
 
 describe('strapi generate', () => {
   let cwd: string;
@@ -127,6 +128,17 @@ describe('strapi generate', () => {
     expect(ctx.logger.error).toHaveBeenCalledWith(expect.stringMatching(/menu cannot open/));
   });
 
+  test('for a coding agent with a terminal, the menu does not open', async () => {
+    mockPromptMode(AGENT);
+
+    await expectExit(1, () => run([]));
+
+    expect(generators.runCLI).not.toHaveBeenCalled();
+    expect(ctx.logger.error).toHaveBeenCalledWith(
+      expect.stringMatching(/^A coding agent is running the CLI, so the generator menu cannot open/)
+    );
+  });
+
   test('in a terminal without flags, opens the prompts of the generator', async () => {
     mockPromptMode(INTERACTIVE);
 
@@ -158,6 +170,7 @@ describe('strapi generate', () => {
   test.each([
     ['without a terminal', NO_TTY],
     ['in CI', { interactive: false, reason: 'ci' } as const],
+    ['for a coding agent', AGENT],
     ['with --non-interactive', INTERACTIVE, ['--non-interactive']],
   ])(
     '%s, uses one positional answer as --name without prompting',
@@ -279,6 +292,7 @@ describe('strapi generate', () => {
   test.each([
     ['without a terminal', NO_TTY],
     ['in CI', { interactive: false, reason: 'ci' } as const],
+    ['for a coding agent', AGENT],
   ])('with flags and --interactive %s, fails without prompting', async (_, mode) => {
     mockPromptMode(mode);
 

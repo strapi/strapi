@@ -162,7 +162,7 @@ const addModeOptions = (command: Command) => {
     .option('--non-interactive', 'Never prompt: use the flags and the defaults')
     .option(
       '--interactive',
-      'Keep the prompts in CI or without a terminal. With answer flags, ask only for the answers the flags leave out (needs a terminal)'
+      'Keep the prompts for a coding agent, in CI or without a terminal. With answer flags, ask only for the answers the flags leave out (needs a terminal, outside CI and outside an agent)'
     );
 };
 
