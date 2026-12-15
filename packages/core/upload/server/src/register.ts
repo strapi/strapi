@@ -37,7 +37,7 @@ export async function register({ strapi }: { strapi: Core.Strapi }) {
   sharp.cache(cache);
   sharp.concurrency(concurrency);
 
-  strapi.plugin('upload').provider = createProvider(uploadConfig);
+  strapi.plugin('upload').provider = await createProvider({ strapi, config: uploadConfig });
 
   warnOnSizeLimitMismatch({ strapi });
 
@@ -65,15 +65,19 @@ export async function register({ strapi }: { strapi: Core.Strapi }) {
   }
 }
 
-const createProvider = (config: Config) => {
+type UploadProviderModule = Providers.Upload.Factory<
+  Config['providerOptions'],
+  Providers.Upload.Provider & Record<string, unknown>
+>;
+
+const createProvider = async ({ strapi, config }: { strapi: Core.Strapi; config: Config }) => {
   const { providerOptions, actionOptions = {} } = config;
 
   const providerName = String(config.provider ?? '').toLowerCase();
   // Documents what the module should be: `require` returns `any`, so nothing is checked here.
-  let provider: Providers.Upload.Factory<
-    Config['providerOptions'],
-    Providers.Upload.Provider & Record<string, unknown>
-  >;
+  let providerModule:
+    | UploadProviderModule
+    | ((params: { strapi: Core.Strapi }) => UploadProviderModule | Promise<UploadProviderModule>);
 
   let modulePath;
   try {
@@ -92,7 +96,7 @@ const createProvider = (config: Config) => {
   }
 
   try {
-    provider = require(modulePath);
+    providerModule = require(modulePath);
   } catch (err) {
     const newError = new Error(`Could not load upload provider "${providerName}".`);
 
@@ -102,6 +106,9 @@ const createProvider = (config: Config) => {
 
     throw newError;
   }
+
+  const provider =
+    typeof providerModule === 'function' ? await providerModule({ strapi }) : providerModule;
 
   const providerInstance = provider.init(providerOptions);
 
