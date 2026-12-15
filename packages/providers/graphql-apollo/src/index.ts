@@ -1,0 +1,181 @@
+import {
+  ApolloServer,
+  HeaderMap,
+  type ApolloServerOptionsWithSchema,
+  type ApolloServerPlugin,
+  type HTTPGraphQLRequest,
+} from '@apollo/server';
+import {
+  ApolloServerPluginLandingPageLocalDefault,
+  ApolloServerPluginLandingPageProductionDefault,
+} from '@apollo/server/plugin/landingPage/default';
+import type { GraphQLSchema, ValidationRule } from 'graphql';
+import type { Providers } from '@strapi/types';
+
+type ApolloInitOptions = Providers.GraphQL.InitOptions<
+  Record<string, unknown>,
+  GraphQLSchema,
+  ValidationRule,
+  unknown
+>;
+
+export type ApolloProviderOptions = Partial<
+  Omit<ApolloServerOptionsWithSchema<Providers.GraphQL.Context>, 'schema'>
+>;
+
+class MalformedJsonBodyError extends Error {
+  constructor() {
+    super('Invalid JSON body');
+    this.name = 'MalformedJsonBodyError';
+  }
+}
+
+const toHeaderMap = (headers: Headers): HeaderMap => {
+  const map = new HeaderMap();
+  headers.forEach((value, key) => {
+    map.set(key, value);
+  });
+  return map;
+};
+
+const parseRequestBody = async (request: Request): Promise<unknown> => {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD') {
+    return undefined;
+  }
+
+  const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
+  const text = await request.text();
+  if (!text) {
+    return undefined;
+  }
+
+  if (contentType.includes('application/json')) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new MalformedJsonBodyError();
+    }
+  }
+
+  return text;
+};
+
+const init = async (options: ApolloInitOptions): Promise<Providers.GraphQL.Provider> => {
+  const { schema, landingPage, validationRules, formatError, providerOptions } = options;
+  const apolloOptions = (providerOptions ?? {}) as ApolloProviderOptions;
+
+  const landingPagePlugin: ApolloServerPlugin<Providers.GraphQL.Context> = landingPage
+    ? ApolloServerPluginLandingPageLocalDefault()
+    : ApolloServerPluginLandingPageProductionDefault();
+
+  const userPlugins = Array.isArray(apolloOptions.plugins) ? apolloOptions.plugins : [];
+  const userValidationRules = Array.isArray(apolloOptions.validationRules)
+    ? apolloOptions.validationRules
+    : [];
+
+  const server = new ApolloServer<Providers.GraphQL.Context>({
+    cache: 'bounded',
+    status400ForVariableCoercionErrors: true,
+    ...apolloOptions,
+    schema,
+    formatError: apolloOptions.formatError ?? formatError,
+    validationRules: [...validationRules, ...userValidationRules],
+    plugins: [landingPagePlugin, ...userPlugins],
+  });
+
+  await server.start();
+
+  return {
+    async fetch(request: Request, context: Providers.GraphQL.Context): Promise<Response> {
+      let body: unknown;
+      try {
+        body = await parseRequestBody(request);
+      } catch (err) {
+        if (err instanceof MalformedJsonBodyError) {
+          return new Response(JSON.stringify({ errors: [{ message: 'Invalid JSON body' }] }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        throw err;
+      }
+
+      const url = new URL(request.url);
+      const httpGraphQLRequest: HTTPGraphQLRequest = {
+        method: request.method.toUpperCase(),
+        headers: toHeaderMap(request.headers),
+        search: url.search,
+        body,
+      };
+
+      const httpResponse = await server.executeHTTPGraphQLRequest({
+        httpGraphQLRequest,
+        context: async () => context,
+      });
+
+      const responseHeaders = new Headers();
+      for (const [key, value] of httpResponse.headers) {
+        responseHeaders.set(key, value);
+      }
+
+      const status = httpResponse.status ?? 200;
+
+      if (httpResponse.body.kind === 'complete') {
+        return new Response(httpResponse.body.string, {
+          status,
+          headers: responseHeaders,
+        });
+      }
+
+      const encoder = new TextEncoder();
+      const asyncIterable = httpResponse.body.asyncIterator;
+      const stream = new ReadableStream({
+        async start(controller) {
+          try {
+            for await (const chunk of asyncIterable) {
+              controller.enqueue(encoder.encode(chunk));
+            }
+            controller.close();
+          } catch (err) {
+            controller.error(err);
+          }
+        },
+      });
+
+      return new Response(stream, {
+        status,
+        headers: responseHeaders,
+      });
+    },
+
+    isPlaygroundEnabled() {
+      return landingPage;
+    },
+
+    getCspDirectives(): Record<string, string[]> {
+      if (!landingPage) {
+        return {};
+      }
+      return {
+        'script-src': ["https: 'unsafe-inline'"],
+        'img-src': ["'apollo-server-landing-page.cdn.apollographql.com'"],
+        'manifest-src': ["'self'", 'apollo-server-landing-page.cdn.apollographql.com'],
+        'frame-src': ["'self'", 'sandbox.embed.apollographql.com'],
+      };
+    },
+
+    async destroy() {
+      await server.stop();
+    },
+  };
+};
+
+const provider = { init } satisfies Providers.GraphQL.Factory<
+  Record<string, unknown>,
+  GraphQLSchema,
+  ValidationRule,
+  unknown
+>;
+
+export default provider;

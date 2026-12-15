@@ -1,0 +1,71 @@
+{
+  "name": "@strapi/provider-graphql-http",
+  "version": "5.66.0",
+  "description": "Minimal GraphQL-over-HTTP spec provider for Strapi GraphQL plugin (framework-agnostic Fetch API)",
+  "keywords": [
+    "graphql",
+    "graphql-http",
+    "strapi",
+    "provider"
+  ],
+  "homepage": "https://strapi.io",
+  "bugs": {
+    "url": "https://github.com/strapi/strapi/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/strapi/strapi.git",
+    "directory": "packages/providers/graphql-http"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "author": {
+    "name": "Strapi Solutions SAS",
+    "email": "hi@strapi.io",
+    "url": "https://strapi.io"
+  },
+  "maintainers": [
+    {
+      "name": "Strapi Solutions SAS",
+      "email": "hi@strapi.io",
+      "url": "https://strapi.io"
+    }
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "source": "./src/index.ts",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist/"
+  ],
+  "scripts": {
+    "build": "run -T npm-run-all clean --parallel build:code build:types",
+    "build:code": "run -T rollup -c",
+    "build:types": "run -T tsc -p tsconfig.build.json --emitDeclarationOnly",
+    "clean": "run -T rimraf ./dist",
+    "lint": "run -T eslint . --max-warnings=0",
+    "test:ts": "run -T tsc -p tsconfig.json",
+    "test:unit:vitest": "vitest run",
+    "test:unit:vitest:watch": "vitest --watch",
+    "watch": "run -T rollup -c -w"
+  },
+  "dependencies": {
+    "graphql-http": "^1.22.4"
+  },
+  "peerDependencies": {
+    "graphql": "^16.11.0"
+  },
+  "devDependencies": {
+    "@strapi/types": "5.66.0",
+    "@types/node": "22.20.0",
+    "eslint-config-custom": "5.66.0",
+    "graphql": "^16.11.0",
+    "tsconfig": "5.66.0",
+    "typescript": "5.9.3",
+    "vitest": "catalog:",
+    "vitest-config": "5.66.0"
+  },
+  "engines": {
+    "node": ">=22.0.0 <=26.x.x",
+    "npm": ">=6.0.0"
+  }
+}
