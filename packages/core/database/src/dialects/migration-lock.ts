@@ -27,7 +27,7 @@ const formatErrorMessage = (error: unknown): string =>
 
 /**
  * Derives a deterministic pair of signed 32-bit integers for PostgreSQL's
- * `pg_advisory_lock(int4, int4)` / `pg_advisory_unlock(int4, int4)`.
+ * `pg_advisory_xact_lock(int4, int4)` / `pg_try_advisory_xact_lock(int4, int4)`.
  */
 export const getPostgresAdvisoryLockKeys = (key: string): [number, number] => {
   const digest = crypto.createHash('sha256').update(key).digest();
