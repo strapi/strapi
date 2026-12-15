@@ -27,14 +27,14 @@ import {
   Dialog,
   Divider,
   Typography,
-  lightTheme,
 } from '@strapi/design-system';
-import { Check, Duplicate, Drag, More, EyeStriked } from '@strapi/icons';
+import { Duplicate, Drag, More, EyeStriked } from '@strapi/icons';
 import { getEmptyImage } from 'react-dnd-html5-backend';
 import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
 import { Stage as IStage, StagePermission } from '../../../../../shared/contracts/review-workflows';
+import { ColorSwatches } from '../../../components/ColorSwatches';
 import { useGetAdminRolesQuery } from '../../../services/admin';
 import { AVAILABLE_COLORS, getStageColorByHex } from '../../../utils/colors';
 import { DRAG_DROP_TYPES } from '../constants';
@@ -485,142 +485,30 @@ interface ColorSelectorProps extends Omit<
 const ColorSelector = ({ disabled, label, name, required }: ColorSelectorProps) => {
   const { formatMessage } = useIntl();
   const { value, error, onChange } = useField<string>(name);
-  const radioName = React.useId();
-  const errorId = `${radioName}-error`;
-
   const selected = getStageColorByHex(value);
 
   return (
-    <SwatchFieldset
-      role="radiogroup"
-      aria-invalid={Boolean(error)}
-      aria-describedby={error ? errorId : undefined}
-      aria-required={required}
+    <ColorSwatches.Root
+      label={label}
+      valueLabel={
+        selected &&
+        formatMessage(
+          { id: 'Settings.review-workflows.stage.color.name', defaultMessage: '{name}' },
+          { name: selected.name }
+        )
+      }
+      value={value}
+      onChange={(hex) => onChange(name, hex)}
+      error={error}
       disabled={disabled}
+      required={required}
     >
-      <Flex tag="legend" gap={2} paddingBottom={2}>
-        <Typography variant="pi" fontWeight="bold" textColor="neutral800">
-          {label}
-        </Typography>
-        {selected && (
-          <Typography variant="pi" textColor="neutral600" aria-hidden>
-            {formatMessage(
-              { id: 'Settings.review-workflows.stage.color.name', defaultMessage: '{name}' },
-              { name: selected.name }
-            )}
-          </Typography>
-        )}
-      </Flex>
-      <SwatchList wrap="wrap">
-        {AVAILABLE_COLORS.map(({ hex, name: colorName }) => {
-          const { themeColorName } = getStageColorByHex(hex) ?? {};
-          const isSelected = value?.toUpperCase() === hex;
-          const colorLabel = formatMessage(
-            { id: 'Settings.review-workflows.stage.color.name', defaultMessage: '{name}' },
-            { name: colorName }
-          );
-
-          return (
-            <Swatch key={hex} title={colorLabel}>
-              <input
-                type="radio"
-                name={radioName}
-                value={hex}
-                checked={isSelected}
-                disabled={disabled}
-                onChange={() => onChange(name, hex)}
-              />
-              <SwatchDot
-                $color={hex}
-                $isLight={isLightStageColor(themeColorName)}
-                $hasBorder={themeColorName === 'neutral0'}
-              >
-                {isSelected && <Check aria-hidden width="1.2rem" height="1.2rem" />}
-              </SwatchDot>
-              <VisuallyHidden>{colorLabel}</VisuallyHidden>
-            </Swatch>
-          );
-        })}
-      </SwatchList>
-      {error && (
-        <Typography id={errorId} variant="pi" textColor="danger600" paddingTop={2}>
-          {error}
-        </Typography>
-      )}
-    </SwatchFieldset>
+      {AVAILABLE_COLORS.map((color) => (
+        <ColorSwatches.Item key={color.hex} color={color} />
+      ))}
+    </ColorSwatches.Root>
   );
 };
-
-const isLightStageColor = (themeColorName?: string | null) =>
-  !!themeColorName && (themeColorName.endsWith('200') || themeColorName === 'neutral0');
-
-const SwatchFieldset = styled.fieldset`
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-`;
-
-const SwatchList = styled(Flex)`
-  margin: -0.6rem;
-`;
-
-const SwatchDot = styled.span<{ $color: string; $isLight: boolean; $hasBorder: boolean }>`
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.8rem;
-  height: 2.8rem;
-  border-radius: 50%;
-  border: 1px solid
-    ${({ $hasBorder, theme }) => ($hasBorder ? theme.colors.neutral200 : 'transparent')};
-  background: ${({ $color }) => $color};
-  /* Swatches keep their light theme colors in dark mode, so the check uses fixed light theme colors
-     too: the theme's neutrals swap in dark mode and would lose contrast. */
-  color: ${({ $isLight }) =>
-    $isLight ? lightTheme.colors.neutral800 : lightTheme.colors.neutral0};
-`;
-
-const Swatch = styled.label`
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 4rem;
-  height: 4rem;
-  border-radius: 50%;
-  cursor: pointer;
-
-  @media (prefers-reduced-motion: no-preference) {
-    transition: ${({ theme }) => theme.transitions.backgroundColor};
-  }
-
-  &:not(:has(input:disabled)):hover {
-    background-color: ${({ theme }) => theme.colors.neutral100};
-  }
-
-  &:not(:has(input:disabled)):active {
-    background-color: ${({ theme }) => theme.colors.neutral150};
-  }
-
-  input {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    opacity: 0;
-    cursor: inherit;
-  }
-
-  &:has(input:focus-visible) ${SwatchDot} {
-    outline: 2px solid ${({ theme }) => theme.colors.primary600};
-    outline-offset: 2px;
-  }
-
-  &:has(input:disabled) {
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
-`;
 
 /* -------------------------------------------------------------------------------------------------
  * StageColorDot
