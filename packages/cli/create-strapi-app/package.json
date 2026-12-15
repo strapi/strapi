@@ -64,10 +64,10 @@
     "lodash": "4.18.1",
     "node-machine-id": "^1.1.10",
     "ora": "^5.4.1",
-    "rollup": "4.64.2",
+    "rollup": "4.64.12",
     "semver": "7.7.4",
     "sort-package-json": "2.10.0",
-    "tar": "8.1.4"
+    "tar": "8.1.5"
   },
   "devDependencies": {
     "@strapi/database": "5.66.0",

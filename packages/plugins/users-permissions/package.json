@@ -51,8 +51,8 @@
     "watch": "run -T rollup -c -w"
   },
   "dependencies": {
-    "@strapi/design-system": "2.5.0",
-    "@strapi/icons": "2.5.0",
+    "@strapi/design-system": "2.6.0",
+    "@strapi/icons": "2.6.0",
     "@strapi/utils": "5.66.0",
     "bcryptjs": "2.4.3",
     "formik": "2.4.9",
@@ -75,14 +75,15 @@
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.8",
+    "@testing-library/user-event": "14.6.10",
     "@types/jest": "29.5.2",
     "jest": "29.6.0",
     "msw": "2.13.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-router-dom": "6.30.6",
-    "styled-components": "6.4.1"
+    "styled-components": "6.4.1",
+    "unit-test-utils": "5.66.0"
   },
   "peerDependencies": {
     "@strapi/admin": "^5.0.0",

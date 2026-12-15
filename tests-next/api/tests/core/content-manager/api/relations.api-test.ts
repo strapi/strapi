@@ -232,7 +232,7 @@ const mapRelationsByMode = (
     return { id: ids };
   }
   if (mode === 'docId') {
-    return ids;
+    return docids;
   }
 };
 
@@ -1281,12 +1281,12 @@ describe('Relations', () => {
           ['myCompo']
         );
 
-        const relationsToDisconnectOne =
-          mode === 'docIdObject' ? [{ documentId: docid1 }] : [docid1];
-        const relationsToDisconnectMany =
-          mode === 'docIdObject'
-            ? [{ documentId: docid3 }, { documentId: docid2 }, { documentId: docid1 }]
-            : [docid3, docid2, docid1];
+        const relationsToDisconnectOne = mapRelationsByMode(mode, [docid1], [id1]);
+        const relationsToDisconnectMany = mapRelationsByMode(
+          mode,
+          [docid3, docid2, docid1],
+          [id3, id2, id1]
+        );
 
         const updatedEntry = await updateEntry(
           'shop',
@@ -1344,10 +1344,12 @@ describe('Relations', () => {
         );
 
         // TODO: rewrite this in a loop to test each attribute individually
-        const relationsToDisconnectMany =
-          mode === 'docIdObject'
-            ? [{ documentId: docid3 }, { documentId: docid2 }, { documentId: 9999 }]
-            : [docid3, docid2, 9999];
+        const relationsToDisconnectByMode: Record<string, unknown[]> = {
+          docIdObject: [{ documentId: docid3 }, { documentId: docid2 }, { documentId: 9999 }],
+          idObject: [{ id: id3 }, { id: id2 }, { id: 9999 }],
+          docId: [docid3, docid2, 9999],
+        };
+        const relationsToDisconnectMany = relationsToDisconnectByMode[mode];
 
         const updatedEntry = await updateEntry(
           'shop',

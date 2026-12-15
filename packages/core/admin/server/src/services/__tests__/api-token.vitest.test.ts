@@ -930,7 +930,7 @@ describe('API Token', () => {
 
       expect(mockedFindOne).toHaveBeenCalledWith({
         where: { id: token.id },
-        select: ['id', 'kind'],
+        select: ['id'],
         populate: ['adminPermissions'],
       });
       expect(emitAuditMock).toHaveBeenCalledWith(
@@ -1422,60 +1422,54 @@ describe('API Token', () => {
       expect(res?.kind).toBe('content-api');
     });
 
-    test('revoke should only match content-api and legacy null-kind tokens', async () => {
+    test('regenerate should regenerate legacy null-kind tokens', async () => {
       const service = createTokenService('content-api');
-      const findOne = vi.fn().mockResolvedValue(null);
-      const deleteToken = vi.fn().mockResolvedValue(null);
+      const update = vi.fn().mockResolvedValue({ id: 3, name: 'legacy', kind: null });
+      setupStrapiMock({ db: { query: () => ({ update }) } });
 
-      global.strapi = {
-        db: {
-          query() {
-            return { findOne, delete: deleteToken };
-          },
-        },
-      } as any;
+      const res = await service.regenerate(3);
 
-      const res = await service.revoke(42);
+      expect(res).toMatchObject({ id: 3, kind: 'content-api' });
+    });
+  });
 
-      expect(res).toBeNull();
-      expect(findOne).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 42, $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
-          select: ['id', 'kind'],
-        })
-      );
-      expect(deleteToken).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 42, $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
-        })
-      );
+  // No match in the database stands for a token of the other kind:
+  // the kind `where` fragment excludes it.
+  describe.each([
+    [
+      'content-api',
+      createTokenService('content-api'),
+      { $or: [{ kind: 'content-api' }, { kind: { $null: true } }] },
+    ],
+    ['admin', createTokenService('admin'), { kind: 'admin' }],
+  ] as const)('createTokenService(%s) kind scope', (_, service, kindWhere) => {
+    const where = { id: 42, ...kindWhere };
+    const findOne = vi.fn();
+    const deleteToken = vi.fn();
+    const update = vi.fn();
+
+    beforeEach(() => {
+      findOne.mockReset().mockResolvedValue(null);
+      deleteToken.mockReset().mockResolvedValue(null);
+      update.mockReset().mockResolvedValue(null);
+      setupStrapiMock({ db: { query: () => ({ findOne, delete: deleteToken, update }) } });
     });
 
-    test('revoke should not delete an admin token', async () => {
-      const service = createTokenService('content-api');
-      const adminToken = { id: 7, kind: 'admin', adminPermissions: [{ id: 101 }] };
-      const findOne = vi.fn().mockResolvedValue(adminToken);
-      const deleteToken = vi.fn();
-      const deleteByIds = vi.fn();
+    test('revoke finds and deletes only tokens of its kind', async () => {
+      expect(await service.revoke(42)).toBeNull();
+      expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(deleteToken).toHaveBeenCalledWith(expect.objectContaining({ where }));
+    });
 
-      global.strapi = {
-        db: {
-          query() {
-            return { findOne, delete: deleteToken };
-          },
-        },
-        admin: {
-          services: {
-            permission: { deleteByIds },
-          },
-        },
-      } as any;
+    test('update finds only tokens of its kind', async () => {
+      await expect(service.update(42, { name: 'renamed' })).rejects.toThrow(errors.NotFoundError);
+      expect(findOne).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(update).not.toHaveBeenCalled();
+    });
 
-      const res = await service.revoke(7);
-
-      expect(res).toBeNull();
-      expect(deleteByIds).not.toHaveBeenCalled();
-      expect(deleteToken).not.toHaveBeenCalled();
+    test('regenerate updates only tokens of its kind', async () => {
+      await expect(service.regenerate(42)).rejects.toThrow(errors.NotFoundError);
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ where }));
     });
   });
 

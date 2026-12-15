@@ -1,6 +1,6 @@
 ---
 title: List columns and filters
-description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, and to the Media Library.'
+description: 'The hooks a plugin registers to add columns and filters to the API tokens, roles, users and audit logs lists, the Media Library and the Releases list.'
 status: draft
 review_notes:
   - New hooks, written with the code; needs a maintainer review.
@@ -139,6 +139,24 @@ app.registerHook(
 - Unlike the Settings list hooks, these hooks have no `list` argument, and `cellFormatter` gets only the row.
 - A header named like a core column renders the core cell. A header without a `name` or a `label`, or with a name already shown, is skipped, and a `cellFormatter` that is not a function leaves the cell empty.
 - Plugin columns show in the table view from the desktop breakpoint, like the dates. The grid view and the asset picker do not show them.
+
+## Releases list
+
+The Releases list page (`@strapi/content-releases`) has two hooks of the same kind as the Media Library ones. The plugin creates them in its `register` on every edition, so `registerHook` never throws, even where the page itself is not available. Register handlers from the plugin's `bootstrap`. Their names are in `HOOKS` in [`packages/core/content-releases/admin/src/constants.ts`](https://github.com/strapi/strapi/blob/develop/packages/core/content-releases/admin/src/constants.ts). The page and the Media Library run them with the same internal helpers, [`usePluginListExtensions`](https://github.com/strapi/strapi/blob/develop/packages/core/admin/admin/src/hooks/usePluginListExtensions.ts), so the checks and the console warnings are the same. The types are exported from `@strapi/content-releases/strapi-admin`: `unstable_InjectReleasesColumnsArgs`, `unstable_InjectReleasesFiltersArgs` and `unstable_ReleasesTableHeader`.
+
+`ContentReleases/pages/Releases/unstable_inject-in-filters` gets `{ displayedFilters }`, empty without a plugin, and takes toolbar filters only, as in the Media Library. The same `Component` works on the three pages.
+
+- The filter sits on the right of the filter bar, before Sort. The core filters stay in the Filters popover.
+- The page sends the value under `plugins[<pluginId>][<name>]` with `GET /content-releases`, which drops `plugins` before it validates and queries. The route belongs to `plugin::content-releases`: a plugin finds it in `strapi.plugin('content-releases').routes.release.routes` by handler (`release.findPage`), adds its middleware, and applies the value with a query scope on `plugin::content-releases.release`.
+- A toolbar filter counts as a filter: "Clear all" shows, the empty state says that no release matches the filters, and both clear the toolbar filters with the core ones.
+- The value stays in the URL across sort, pagination and the core filters.
+- The header's release count follows the filters. The core filters leave the pending releases count and the status counts alone, but a query scope also narrows them: the route counts with `strapi.db.query` and the query builder. The license limit reads the pending releases count, so a scope owner that narrows it must keep that limit counting every pending release.
+
+`ContentReleases/pages/Releases/unstable_inject-column-in-table` gets `{ displayedHeaders }` and returns it. A header has a `name`, a `label` (a string or a message descriptor with an `id`) and a `cellFormatter`, which gets the release as the list returns it.
+
+- The core headers, in order: `name`, `status`, `schedule`, `entries`, `releaseCondition`. Name stays first: other headers render after it, in the returned order.
+- Plugin columns are never sortable: the Sort menu lists the server's fields only.
+- A header named like a core column renders the core cell. A header without a `name` or a `label`, or with a name already shown, is skipped, and a `cellFormatter` that is not a function leaves the cell empty. When the last handler returns nothing, the core columns stay.
 
 ## Related
 

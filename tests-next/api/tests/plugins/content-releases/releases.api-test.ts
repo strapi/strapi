@@ -3730,6 +3730,119 @@ describeIfFeature('cms-content-releases', getServer, 'Content Releases API', () 
       expect(res.body.data.length).toBe(1);
       expect(res.body.data[0].name).toBe(release.name);
     });
+
+    test.each([
+      ['stored with a locale, looked up without one', 'en', undefined],
+      ['stored without a locale, looked up with one', null, 'en'],
+    ])(
+      'Find the releases of a non-localized entry whose action was %s',
+      async (_, storedLocale, queryLocale) => {
+        const documentId = await createProduct({ valid: true });
+        const release = await createReleaseWithActions('all_or_nothing', [{ documentId }]);
+        const otherRelease = (await createRelease()).body.data;
+        await queryDb(ctx.server, 'plugin::content-releases.release-action', 'updateMany', {
+          where: { release: { id: release.id }, entryDocumentId: documentId },
+          data: { locale: storedLocale },
+        });
+
+        const findReleases = (hasEntryAttached: boolean) =>
+          rq({
+            method: 'GET',
+            url: '/content-releases/getByDocumentAttached',
+            qs: {
+              contentType: productUID,
+              entryDocumentId: documentId,
+              hasEntryAttached,
+              ...(queryLocale && { locale: queryLocale }),
+            },
+          });
+
+        const attached = await findReleases(true);
+        expect(attached.statusCode).toBe(200);
+        expect(attached.body.data.map(({ id }: { id: number }) => id)).toEqual([release.id]);
+        expect(attached.body.data[0].actions).toHaveLength(1);
+
+        const notAttached = await findReleases(false);
+        expect(notAttached.statusCode).toBe(200);
+        expect(notAttached.body.data.map(({ id }: { id: number }) => id)).toEqual([
+          otherRelease.id,
+        ]);
+      }
+    );
+
+    // The list view's Releases column. The Content Manager sends its URL locale for every type.
+    test.each([
+      ['stored without a locale, mapped with one', null, 'en'],
+      ['stored without a locale, mapped without one', null, undefined],
+      ['stored with a locale, mapped with one', 'en', 'en'],
+      ['stored with a locale, mapped without one', 'en', undefined],
+    ])(
+      'Map a non-localized entry to its releases when its action was %s',
+      async (_, storedLocale, queryLocale) => {
+        const documentId = await createProduct({ valid: true });
+        const release = await createReleaseWithActions('all_or_nothing', [{ documentId }]);
+        await queryDb(ctx.server, 'plugin::content-releases.release-action', 'updateMany', {
+          where: { release: { id: release.id }, entryDocumentId: documentId },
+          data: { locale: storedLocale },
+        });
+
+        const res = await rq({
+          method: 'GET',
+          url: '/content-releases/mapEntriesToReleases',
+          qs: {
+            contentTypeUid: productUID,
+            documentIds: [documentId],
+            ...(queryLocale && { locale: queryLocale }),
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.data[documentId]).toEqual([{ id: release.id, name: release.name }]);
+      }
+    );
+
+    test('Map a localized entry to the releases of the requested locale only', async () => {
+      const { documentId } = await documents<{ documentId: string }>(
+        ctx.server,
+        localizedItemUID,
+        'create',
+        { data: { name: 'English' }, locale: 'en' }
+      );
+      await documents(ctx.server, localizedItemUID, 'update', {
+        documentId,
+        locale: 'fr',
+        data: { name: 'Français' },
+      });
+      const englishRelease = (await createRelease()).body.data;
+      const frenchRelease = (await createRelease()).body.data;
+      for (const [release, locale] of [
+        [englishRelease, 'en'],
+        [frenchRelease, 'fr'],
+      ]) {
+        const res = await rq({
+          method: 'POST',
+          url: `/content-releases/${release.id}/actions`,
+          body: {
+            contentType: localizedItemUID,
+            entryDocumentId: documentId,
+            locale,
+            type: 'publish',
+          },
+        });
+        expect(res.statusCode).toBe(201);
+      }
+
+      const res = await rq({
+        method: 'GET',
+        url: '/content-releases/mapEntriesToReleases',
+        qs: { contentTypeUid: localizedItemUID, documentIds: [documentId], locale: 'fr' },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.data[documentId]).toEqual([
+        { id: frenchRelease.id, name: frenchRelease.name },
+      ]);
+    });
   });
 
   describe('Delete Release', () => {
@@ -4764,6 +4877,21 @@ describeIfFeature('cms-content-releases', getServer, 'Content Releases API', () 
         await waitFor(async () => (await getRelease(emptiedRelease.id)).status === 'empty')
       ).toBe(true);
       expect(await getActions(emptiedRelease.id)).toHaveLength(0);
+    });
+
+    // deleteMany outside the document service (e.g. deleting a locale) goes through a lifecycle
+    test('a raw deleteMany takes a non-localized entry out, whatever the locale of its action', async () => {
+      const deletedId = await createProduct({ valid: true });
+      const release = await createReleaseWithActions('all_or_nothing', [{ documentId: deletedId }]);
+      // Before 5.62, the Content Manager stored its URL locale on non-localized actions
+      await queryDb(ctx.server, 'plugin::content-releases.release-action', 'updateMany', {
+        where: { release: { id: release.id }, entryDocumentId: deletedId },
+        data: { locale: 'en' },
+      });
+
+      await queryDb(ctx.server, productUID, 'deleteMany', { where: { documentId: deletedId } });
+
+      expect(await waitFor(async () => (await getActions(release.id)).length === 0)).toBe(true);
     });
 
     test('deleting one locale of a localized entry only takes that locale out', async () => {

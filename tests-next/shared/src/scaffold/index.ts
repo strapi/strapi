@@ -7,7 +7,7 @@ import type { App } from '../app/generate';
 /**
  * Scaffolders write content types, components and config into a generated app, before its
  * server starts: Strapi syncs them on boot, so a whole setup costs one boot instead of one per
- * step (the old builder in packages/utils/api-tests booted Strapi for each action).
+ * step (the builder of the old api-tests package booted Strapi for each action).
  *
  * They are idempotent: scaffolding the same thing twice rewrites the same file. To change the
  * schema of a running server, scaffold then restart it.
