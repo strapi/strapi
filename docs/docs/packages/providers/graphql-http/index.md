@@ -19,7 +19,7 @@ Set `provider: 'http'` in your GraphQL plugin config and pass `graphql-http` han
 
 - Strict GraphQL-over-HTTP compliance with minimal dependencies.
 - `isPlaygroundEnabled()` always returns `false` because `graphql-http` intentionally ships no playground UI.
-- Applies Strapi's `validationRules` and `formatError` on every operation.
+- Applies Strapi's `validationRules` and `formatError` across parse, validation, and execution errors, even when custom `providerOptions.validationRules` or `providerOptions.formatError` are configured.
 
 ## Related
 

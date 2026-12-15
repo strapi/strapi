@@ -18,7 +18,7 @@ Set `provider: 'yoga'` in your GraphQL plugin config and pass any `graphql-yoga`
 ## Key behaviors
 
 - Delegates `fetch(request, context)` directly to `yoga.fetch(request, context)`.
-- Registers Strapi's `validationRules` and `formatError` via an Envelop plugin.
+- Registers Strapi's `validationRules` (`onValidate`) and `formatError` (`onExecutionResult`, covering parse, validation, and execution errors) via a Yoga plugin.
 - Maps Strapi's `landingPage` boolean to `graphiql` by default.
 
 ## Related

@@ -54,7 +54,85 @@ describe('@strapi/provider-graphql-http', () => {
     expect(json).toEqual({ data: { hello: 'hello http-spec' } });
   });
 
-  it('invokes Strapi formatError and preserves locations and path on plain GraphQLFormattedError', async () => {
+  it('invokes Strapi formatError once on parse errors and returns the sanitized message', async () => {
+    const formatError = vi.fn((formatted) => ({
+      ...formatted,
+      message: 'Sanitized Parse Error',
+      extensions: { code: 'STRAPI_PARSE' },
+    }));
+
+    const provider = await httpProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError,
+      providerOptions: {},
+    });
+
+    const request = new Request('http://localhost:1337/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '{ hello' }),
+    });
+
+    const response = await provider.fetch(request, { state: {} });
+    const json = (await response.json()) as {
+      errors?: Array<{
+        message: string;
+        extensions?: { code?: string };
+      }>;
+    };
+    expect(formatError).toHaveBeenCalledTimes(1);
+    expect(json.errors).toHaveLength(1);
+    expect(json.errors?.[0]?.message).toBe('Sanitized Parse Error');
+    expect(json.errors?.[0]?.extensions?.code).toBe('STRAPI_PARSE');
+  });
+
+  it('invokes Strapi formatError once on validation errors (including Strapi validationRules)', async () => {
+    const rejectHello: ValidationRule = (ctx) => ({
+      Field(node) {
+        if (node.name.value === 'hello') {
+          ctx.reportError(new GraphQLError('Blocked by Strapi rule', { nodes: node }));
+        }
+      },
+    });
+
+    const formatError = vi.fn((formatted) => ({
+      ...formatted,
+      message: 'Sanitized Validation Error',
+      extensions: { code: 'STRAPI_VALIDATION' },
+    }));
+
+    const provider = await httpProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [rejectHello],
+      formatError,
+      providerOptions: {},
+    });
+
+    const request = new Request('http://localhost:1337/graphql', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ query: '{ hello }' }),
+    });
+
+    const response = await provider.fetch(request, { state: {} });
+    const json = (await response.json()) as {
+      errors?: Array<{
+        message: string;
+        extensions?: { code?: string };
+      }>;
+    };
+    expect(formatError).toHaveBeenCalledTimes(1);
+    expect(json.errors).toHaveLength(1);
+    expect(json.errors?.[0]?.message).toBe('Sanitized Validation Error');
+    expect(json.errors?.[0]?.extensions?.code).toBe('STRAPI_VALIDATION');
+  });
+
+  it('invokes Strapi formatError once on execution errors and preserves locations and path', async () => {
     const formatError = vi.fn((formatted) => ({
       ...formatted,
       message: 'Sanitized Error',
@@ -86,10 +164,46 @@ describe('@strapi/provider-graphql-http', () => {
       }>;
     };
     expect(formatError).toHaveBeenCalledTimes(1);
+    expect(json.errors).toHaveLength(1);
     expect(json.errors?.[0]?.message).toBe('Sanitized Error');
     expect(json.errors?.[0]?.extensions?.code).toBe('STRAPI_TEST');
     expect(json.errors?.[0]?.path).toEqual(['boom']);
     expect(json.errors?.[0]?.locations).toEqual([{ line: 1, column: 3 }]);
+  });
+
+  it('chains providerOptions.formatError before Strapi formatError without bypassing Strapi sanitization', async () => {
+    const userFormatError = vi.fn((err: Readonly<GraphQLError | Error>) => {
+      return new Error(`user:${err.message}`);
+    });
+    const strapiFormatError = vi.fn((formatted) => ({
+      ...formatted,
+      message: `strapi:${formatted.message}`,
+    }));
+
+    const provider = await httpProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError: strapiFormatError,
+      providerOptions: {
+        formatError: userFormatError,
+      },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ boom }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as { errors?: Array<{ message: string }> };
+    expect(userFormatError).toHaveBeenCalledTimes(1);
+    expect(strapiFormatError).toHaveBeenCalledTimes(1);
+    expect(json.errors).toHaveLength(1);
+    expect(json.errors?.[0]?.message).toBe('strapi:user:sensitive db error');
   });
 
   it('enforces both Strapi validationRules and providerOptions.validationRules', async () => {
@@ -148,11 +262,18 @@ describe('@strapi/provider-graphql-http', () => {
     expect(onOperation).toHaveBeenCalled();
   });
 
-  it('supports providerOptions.validationRules as a function', async () => {
-    const extraRule: ValidationRule = (ctx) => ({
+  it('supports providerOptions.validationRules as a function returning [...rules, customRule] without duplicating errors', async () => {
+    const strapiRule: ValidationRule = (ctx) => ({
       Field(node) {
         if (node.name.value === 'hello') {
-          ctx.reportError(new GraphQLError('Blocked by options function', { nodes: node }));
+          ctx.reportError(new GraphQLError('Blocked by Strapi rule', { nodes: node }));
+        }
+      },
+    });
+    const customRule: ValidationRule = (ctx) => ({
+      Field(node) {
+        if (node.name.value === 'boom') {
+          ctx.reportError(new GraphQLError('Blocked by custom rule', { nodes: node }));
         }
       },
     });
@@ -161,10 +282,14 @@ describe('@strapi/provider-graphql-http', () => {
       schema: createTestSchema(),
       endpoint: '/graphql',
       landingPage: false,
-      validationRules: [],
+      validationRules: [strapiRule],
       formatError: (formatted) => formatted,
       providerOptions: {
-        validationRules: async () => [extraRule],
+        validationRules: async (
+          _req: unknown,
+          _args: unknown,
+          rules: readonly ValidationRule[]
+        ) => [...rules, customRule],
       },
     });
 
@@ -172,11 +297,58 @@ describe('@strapi/provider-graphql-http', () => {
       new Request('http://localhost:1337/graphql', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ query: '{ hello }' }),
+        body: JSON.stringify({ query: '{ hello boom }' }),
       }),
       { state: {} }
     );
     const json = (await response.json()) as { errors?: Array<{ message: string }> };
-    expect(json.errors?.[0]?.message).toBe('Blocked by options function');
+    expect(json.errors).toHaveLength(2);
+    expect(json.errors?.map((err) => err.message)).toEqual([
+      'Blocked by Strapi rule',
+      'Blocked by custom rule',
+    ]);
+  });
+
+  it('still enforces Strapi validationRules when providerOptions.validationRules function omits default rules', async () => {
+    const strapiRule: ValidationRule = (ctx) => ({
+      Field(node) {
+        if (node.name.value === 'hello') {
+          ctx.reportError(new GraphQLError('Blocked by Strapi rule', { nodes: node }));
+        }
+      },
+    });
+    const customRule: ValidationRule = (ctx) => ({
+      Field(node) {
+        if (node.name.value === 'boom') {
+          ctx.reportError(new GraphQLError('Blocked by custom rule', { nodes: node }));
+        }
+      },
+    });
+
+    const provider = await httpProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [strapiRule],
+      formatError: (formatted) => formatted,
+      providerOptions: {
+        validationRules: async () => [customRule],
+      },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ hello boom }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as { errors?: Array<{ message: string }> };
+    expect(json.errors).toHaveLength(2);
+    expect(json.errors?.map((err) => err.message)).toEqual([
+      'Blocked by Strapi rule',
+      'Blocked by custom rule',
+    ]);
   });
 });

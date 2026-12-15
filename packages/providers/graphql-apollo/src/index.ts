@@ -158,10 +158,14 @@ const init = async (options: ApolloInitOptions): Promise<Providers.GraphQL.Provi
         return {};
       }
       return {
-        'script-src': ["https: 'unsafe-inline'"],
-        'img-src': ["'apollo-server-landing-page.cdn.apollographql.com'"],
-        'manifest-src': ["'self'", 'apollo-server-landing-page.cdn.apollographql.com'],
-        'frame-src': ["'self'", 'sandbox.embed.apollographql.com'],
+        'script-src': [
+          "'self'",
+          "'unsafe-inline'",
+          'https://embeddable-sandbox.cdn.apollographql.com',
+        ],
+        'img-src': ['https://apollo-server-landing-page.cdn.apollographql.com'],
+        'manifest-src': ["'self'", 'https://apollo-server-landing-page.cdn.apollographql.com'],
+        'frame-src': ["'self'", 'https://sandbox.embed.apollographql.com'],
       };
     },
 

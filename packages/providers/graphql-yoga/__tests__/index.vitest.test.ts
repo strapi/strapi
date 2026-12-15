@@ -40,7 +40,11 @@ describe('@strapi/provider-graphql-yoga', () => {
     });
 
     expect(provider.isPlaygroundEnabled()).toBe(true);
-    expect(provider.getCspDirectives?.()).toHaveProperty('script-src');
+    expect(provider.getCspDirectives?.()).toEqual({
+      'script-src': ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
+      'style-src': ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
+      'img-src': ["'self'", 'data:'],
+    });
 
     const request = new Request('http://localhost:1337/graphql', {
       method: 'POST',
@@ -99,19 +103,90 @@ describe('@strapi/provider-graphql-yoga', () => {
     expect(json.errors?.[0]?.locations).toEqual([{ line: 1, column: 3 }]);
   });
 
-  it('enforces Strapi validationRules', async () => {
+  it('invokes Strapi formatError once for parse errors and returns the sanitized message', async () => {
+    const formatError = vi.fn((formatted) => ({
+      ...formatted,
+      message: 'Sanitized Parse Error',
+      extensions: { code: 'STRAPI_PARSE' },
+    }));
+
+    const provider = await yogaProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError,
+      providerOptions: {},
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ hello' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as {
+      errors?: Array<{ message: string; extensions?: { code?: string } }>;
+    };
+
+    expect(formatError).toHaveBeenCalledTimes(1);
+    expect(json.errors?.[0]?.message).toBe('Sanitized Parse Error');
+    expect(json.errors?.[0]?.extensions?.code).toBe('STRAPI_PARSE');
+  });
+
+  it('invokes Strapi formatError once for built-in validation errors and returns the sanitized message', async () => {
+    const formatError = vi.fn((formatted) => ({
+      ...formatted,
+      message: 'Sanitized Validation Error',
+      extensions: { code: 'STRAPI_VALIDATION' },
+    }));
+
+    const provider = await yogaProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError,
+      providerOptions: {},
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ doesNotExist }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as {
+      errors?: Array<{ message: string; extensions?: { code?: string } }>;
+    };
+
+    expect(formatError).toHaveBeenCalledTimes(1);
+    expect(json.errors?.[0]?.message).toBe('Sanitized Validation Error');
+    expect(json.errors?.[0]?.extensions?.code).toBe('STRAPI_VALIDATION');
+  });
+
+  it('enforces Strapi validationRules and invokes formatError once on validation rule errors', async () => {
     const rejectAll: ValidationRule = (ctx) => ({
       Field(node) {
         ctx.reportError(new GraphQLError('Blocked by validation rule', { nodes: node }));
       },
     });
+    const formatError = vi.fn((formatted) => ({
+      ...formatted,
+      message: 'Sanitized Rule Error',
+      extensions: { code: 'STRAPI_RULE' },
+    }));
 
     const provider = await yogaProvider.init({
       schema: createTestSchema(),
       endpoint: '/graphql',
       landingPage: false,
       validationRules: [rejectAll],
-      formatError: (formatted) => formatted,
+      formatError,
       providerOptions: {},
     });
 
@@ -122,8 +197,66 @@ describe('@strapi/provider-graphql-yoga', () => {
     });
 
     const response = await provider.fetch(request, { state: {} });
-    const json = (await response.json()) as { errors?: Array<{ message: string }> };
-    expect(json.errors?.[0]?.message).toBe('Blocked by validation rule');
+    const json = (await response.json()) as {
+      errors?: Array<{ message: string; extensions?: { code?: string } }>;
+    };
+    expect(formatError).toHaveBeenCalledTimes(1);
+    expect(json.errors?.[0]?.message).toBe('Sanitized Rule Error');
+    expect(json.errors?.[0]?.extensions?.code).toBe('STRAPI_RULE');
+  });
+
+  it('handles streaming AsyncIterable execution results cleanly', async () => {
+    const formatError = vi.fn((formatted) => ({
+      ...formatted,
+      message: 'Sanitized Stream Error',
+    }));
+
+    const streamSchema = new GraphQLSchema({
+      query: new GraphQLObjectType({
+        name: 'Query',
+        fields: {
+          hello: { type: GraphQLString, resolve: () => 'world' },
+        },
+      }),
+      subscription: new GraphQLObjectType({
+        name: 'Subscription',
+        fields: {
+          ticks: {
+            type: GraphQLString,
+            async *subscribe() {
+              yield { ticks: 'ok' };
+            },
+            resolve: (payload: { ticks: string }) => payload.ticks,
+          },
+        },
+      }),
+    });
+
+    const provider = await yogaProvider.init({
+      schema: streamSchema,
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError,
+      providerOptions: {},
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+        },
+        body: JSON.stringify({ query: 'subscription { ticks }' }),
+      }),
+      { state: {} }
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('"ticks":"ok"');
+    expect(formatError).not.toHaveBeenCalled();
   });
 
   it('honors providerOptions.graphiql over landingPage for playground and CSP', async () => {

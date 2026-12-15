@@ -1,4 +1,4 @@
-import { createYoga, type YogaServerOptions, type Plugin } from 'graphql-yoga';
+import { createYoga, isAsyncIterable, type YogaServerOptions, type Plugin } from 'graphql-yoga';
 import { GraphQLError, type GraphQLSchema, type ValidationRule } from 'graphql';
 import type { Providers } from '@strapi/types';
 
@@ -45,6 +45,32 @@ const toGraphQLError = (
   return next;
 };
 
+const formatExecutionResultErrors = <T extends { errors?: ReadonlyArray<GraphQLError> }>(
+  result: T,
+  formatError: YogaInitOptions['formatError']
+): T => {
+  if ('errors' in result && Array.isArray(result.errors) && result.errors.length > 0) {
+    const formattedErrors = result.errors.map((err) =>
+      toGraphQLError(formatError(err.toJSON(), err), err)
+    );
+    return {
+      ...result,
+      errors: formattedErrors,
+    };
+  }
+
+  return result;
+};
+
+async function* mapAsyncIterable<T>(
+  iterable: AsyncIterable<T>,
+  mapper: (value: T) => T
+): AsyncIterable<T> {
+  for await (const item of iterable) {
+    yield mapper(item);
+  }
+}
+
 const createStrapiYogaPlugin = (
   validationRules: ReadonlyArray<ValidationRule>,
   formatError: YogaInitOptions['formatError']
@@ -54,20 +80,20 @@ const createStrapiYogaPlugin = (
       addValidationRule(rule);
     }
   },
-  onExecute() {
-    return {
-      onExecuteDone({ result, setResult }) {
-        if ('errors' in result && Array.isArray(result.errors) && result.errors.length > 0) {
-          const formattedErrors = result.errors.map((err) =>
-            toGraphQLError(formatError(err.toJSON(), err), err)
-          );
-          setResult({
-            ...result,
-            errors: formattedErrors,
-          });
-        }
-      },
-    };
+  onExecutionResult({ result, setResult }) {
+    if (result == null) {
+      return;
+    }
+
+    if (isAsyncIterable(result)) {
+      setResult(mapAsyncIterable(result, (item) => formatExecutionResultErrors(item, formatError)));
+      return;
+    }
+
+    const formatted = formatExecutionResultErrors(result, formatError);
+    if (formatted !== result) {
+      setResult(formatted);
+    }
   },
 });
 
@@ -102,8 +128,8 @@ const init = async (options: YogaInitOptions): Promise<Providers.GraphQL.Provide
         return {};
       }
       return {
-        'script-src': ["'self'", "'unsafe-inline'", 'unpkg.com'],
-        'style-src': ["'self'", "'unsafe-inline'", 'unpkg.com'],
+        'script-src': ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
+        'style-src': ["'self'", "'unsafe-inline'", 'https://unpkg.com'],
         'img-src': ["'self'", 'data:'],
       };
     },
