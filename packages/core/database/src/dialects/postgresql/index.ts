@@ -3,6 +3,7 @@ import type { Knex } from 'knex';
 import * as errors from '../../errors';
 import type { Database } from '../..';
 import Dialect from '../dialect';
+import { getPostgresAdvisoryLockKeys, runWithPinnedConnectionLock } from '../migration-lock';
 import PostgresqlSchemaInspector from './schema-inspector';
 
 export default class PostgresDialect extends Dialect {
@@ -51,6 +52,29 @@ export default class PostgresDialect extends Dialect {
 
   usesForeignKeys() {
     return true;
+  }
+
+  async withMigrationLock<T>(lockName: string, fn: () => Promise<T>): Promise<T> {
+    const schema = this.db.getSchemaName?.() || 'public';
+    const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
+
+    return runWithPinnedConnectionLock(
+      this.db,
+      {
+        lockName,
+        acquire: async (conn) => {
+          await this.db.connection
+            .raw('SELECT pg_advisory_lock(?, ?)', [key1, key2])
+            .connection(conn);
+        },
+        release: async (conn) => {
+          await this.db.connection
+            .raw('SELECT pg_advisory_unlock(?, ?)', [key1, key2])
+            .connection(conn);
+        },
+      },
+      fn
+    );
   }
 
   canRenameSchemaObjects() {

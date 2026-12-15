@@ -67,6 +67,15 @@ export default class Dialect {
     // noop
   }
 
+  /**
+   * Executes `fn` while holding a session-scoped database advisory lock so
+   * concurrent Strapi instances do not run migrations simultaneously. Dialects
+   * without cross-process advisory locks (such as SQLite) run `fn` directly.
+   */
+  async withMigrationLock<T>(_lockName: string, fn: () => Promise<T>): Promise<T> {
+    return fn();
+  }
+
   transformErrors(error: Error | { message: string }) {
     if (error instanceof Error) {
       throw error;
