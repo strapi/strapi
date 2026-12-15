@@ -203,6 +203,12 @@ export interface FileReference {
   contentType: { uid: UID.ContentType; displayName: string };
   title: string | null;
   status: ReferenceStatus;
+  /**
+   * Whether the asset sits in a required media field (direct, or in a component or a dynamic
+   * zone) of a version the user can read, draft or published, in any locale. It flags a field
+   * that may be left empty without the asset, so a document that only exists as a draft counts,
+   * and so does a multiple media field that would keep other assets.
+   */
   requiredField: boolean;
   versions: { locale: string | null; status: ReferenceStatus }[];
 }
