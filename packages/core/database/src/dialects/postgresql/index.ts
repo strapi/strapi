@@ -77,65 +77,46 @@ export default class PostgresDialect extends Dialect {
       {
         lockName,
         acquire: async (conn) => {
-          if (timeoutSeconds <= 0) {
-            const tryResult = await this.db.connection
-              .raw('SELECT pg_try_advisory_lock(?, ?) AS acquired', [key1, key2])
-              .connection(conn);
-            const acquired = tryResult?.rows?.[0]?.acquired;
-
-            if (acquired !== true && acquired !== 't' && acquired !== 1) {
-              throw new Error(
-                `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
-              );
-            }
-            return;
-          }
-
-          const timeoutMs = Math.max(1, Math.floor(timeoutSeconds * 1000));
-          const prevResult = await this.db.connection
-            .raw("SELECT current_setting('lock_timeout', true) AS lock_timeout")
-            .connection(conn);
-          const prevLockTimeout =
-            typeof prevResult?.rows?.[0]?.lock_timeout === 'string' &&
-            prevResult.rows[0].lock_timeout.length > 0
-              ? prevResult.rows[0].lock_timeout
-              : '0';
-
-          await this.db.connection
-            .raw("SELECT set_config('lock_timeout', ?, false)", [`${timeoutMs}ms`])
-            .connection(conn);
+          await this.db.connection.raw('BEGIN').connection(conn);
 
           try {
             await this.db.connection
-              .raw('SELECT pg_advisory_lock(?, ?)', [key1, key2])
+              .raw("SELECT set_config('idle_in_transaction_session_timeout', '0', true)")
+              .connection(conn);
+
+            if (timeoutSeconds <= 0) {
+              const tryResult = await this.db.connection
+                .raw('SELECT pg_try_advisory_xact_lock(?, ?) AS acquired', [key1, key2])
+                .connection(conn);
+              const acquired = tryResult?.rows?.[0]?.acquired;
+
+              if (acquired !== true && acquired !== 't' && acquired !== 1) {
+                throw new Error(
+                  `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
+                );
+              }
+              return;
+            }
+
+            const timeoutMs = Math.max(1, Math.floor(timeoutSeconds * 1000));
+            await this.db.connection
+              .raw("SELECT set_config('lock_timeout', ?, true)", [`${timeoutMs}ms`])
+              .connection(conn);
+
+            await this.db.connection
+              .raw('SELECT pg_advisory_xact_lock(?, ?)', [key1, key2])
               .connection(conn);
           } catch (acquireErr) {
             try {
-              await this.db.connection
-                .raw("SELECT set_config('lock_timeout', ?, false)", [prevLockTimeout])
-                .connection(conn);
+              await this.db.connection.raw('ROLLBACK').connection(conn);
             } catch {
               // Preserve the original acquire error; runWithPinnedConnectionLock will dispose the connection.
             }
             throw acquireErr;
           }
-
-          await this.db.connection
-            .raw("SELECT set_config('lock_timeout', ?, false)", [prevLockTimeout])
-            .connection(conn);
         },
         release: async (conn) => {
-          const result = await this.db.connection
-            .raw('SELECT pg_advisory_unlock(?, ?) AS unlocked', [key1, key2])
-            .connection(conn);
-          const unlocked = result?.rows?.[0]?.unlocked;
-          const isUnlocked = unlocked === true || unlocked === 't' || unlocked === 1;
-
-          if (!isUnlocked) {
-            throw new Error(
-              `PostgreSQL advisory lock "${lockName}" was not held by this session during release`
-            );
-          }
+          await this.db.connection.raw('COMMIT').connection(conn);
         },
       },
       fn

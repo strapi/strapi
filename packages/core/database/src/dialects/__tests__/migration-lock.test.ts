@@ -66,15 +66,7 @@ const createMockDb = (options?: {
   return { db, client, calls, pooledConn, rawConn, logger };
 };
 
-const defaultPostgresOnRaw = async (sql: string) => {
-  if (sql.includes('current_setting')) {
-    return { rows: [{ lock_timeout: '0' }] };
-  }
-  if (sql.includes('pg_advisory_unlock')) {
-    return { rows: [{ unlocked: true }] };
-  }
-  return { rows: [] };
-};
+const defaultPostgresOnRaw = async () => ({ rows: [] });
 
 describe('migration lock helpers', () => {
   it('derives deterministic signed 32-bit integer pairs for PostgreSQL keys', () => {
@@ -120,7 +112,7 @@ describe('migration lock helpers', () => {
 });
 
 describe('PostgresDialect.withMigrationLock', () => {
-  it('acquires and releases pg_advisory_lock on the same pinned connection', async () => {
+  it('acquires and releases a transaction-scoped pg_advisory_xact_lock on the same pinned connection', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       schema: 'app_schema',
       onRaw: defaultPostgresOnRaw,
@@ -134,41 +126,25 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.acquireConnection).toHaveBeenCalledTimes(1);
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
     expect(calls).toEqual([
+      { sql: 'BEGIN', bindings: [], conn: pooledConn },
       {
-        sql: "SELECT current_setting('lock_timeout', true) AS lock_timeout",
+        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
         bindings: [],
         conn: pooledConn,
       },
       {
-        sql: "SELECT set_config('lock_timeout', ?, false)",
+        sql: "SELECT set_config('lock_timeout', ?, true)",
         bindings: [`${DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS * 1000}ms`],
         conn: pooledConn,
       },
-      { sql: 'SELECT pg_advisory_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
-      {
-        sql: "SELECT set_config('lock_timeout', ?, false)",
-        bindings: ['0'],
-        conn: pooledConn,
-      },
-      {
-        sql: 'SELECT pg_advisory_unlock(?, ?) AS unlocked',
-        bindings: expectedKeys,
-        conn: pooledConn,
-      },
+      { sql: 'SELECT pg_advisory_xact_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
+      { sql: 'COMMIT', bindings: [], conn: pooledConn },
     ]);
   });
 
-  it('sets lock_timeout via set_config before pg_advisory_lock and restores previous value after', async () => {
+  it('sets transaction-local lock_timeout via set_config before pg_advisory_xact_lock', async () => {
     const { db, calls, pooledConn } = createMockDb({
-      async onRaw(sql) {
-        if (sql.includes('current_setting')) {
-          return { rows: [{ lock_timeout: '5s' }] };
-        }
-        if (sql.includes('pg_advisory_unlock')) {
-          return { rows: [{ unlocked: true }] };
-        }
-        return { rows: [] };
-      },
+      onRaw: defaultPostgresOnRaw,
     });
     const dialect = new PostgresDialect(db);
     const expectedKeys = getPostgresAdvisoryLockKeys('strapi:public:strapi_migrations');
@@ -176,37 +152,29 @@ describe('PostgresDialect.withMigrationLock', () => {
     await dialect.withMigrationLock('strapi_migrations', async () => 'ok', { timeoutSeconds: 30 });
 
     expect(calls).toEqual([
+      { sql: 'BEGIN', bindings: [], conn: pooledConn },
       {
-        sql: "SELECT current_setting('lock_timeout', true) AS lock_timeout",
+        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
         bindings: [],
         conn: pooledConn,
       },
       {
-        sql: "SELECT set_config('lock_timeout', ?, false)",
+        sql: "SELECT set_config('lock_timeout', ?, true)",
         bindings: ['30000ms'],
         conn: pooledConn,
       },
-      { sql: 'SELECT pg_advisory_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
-      {
-        sql: "SELECT set_config('lock_timeout', ?, false)",
-        bindings: ['5s'],
-        conn: pooledConn,
-      },
-      {
-        sql: 'SELECT pg_advisory_unlock(?, ?) AS unlocked',
-        bindings: expectedKeys,
-        conn: pooledConn,
-      },
+      { sql: 'SELECT pg_advisory_xact_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
+      { sql: 'COMMIT', bindings: [], conn: pooledConn },
     ]);
   });
 
-  it('uses pg_try_advisory_lock without setting lock_timeout when timeoutSeconds is 0 and lock is acquired', async () => {
+  it('uses pg_try_advisory_xact_lock without setting lock_timeout when timeoutSeconds is 0 and lock is acquired', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       async onRaw(sql) {
-        if (sql.includes('pg_try_advisory_lock')) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
           return { rows: [{ acquired: true }] };
         }
-        return defaultPostgresOnRaw(sql);
+        return defaultPostgresOnRaw();
       },
     });
     const dialect = new PostgresDialect(db);
@@ -219,26 +187,28 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(result).toBe('ok');
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
     expect(calls).toEqual([
+      { sql: 'BEGIN', bindings: [], conn: pooledConn },
       {
-        sql: 'SELECT pg_try_advisory_lock(?, ?) AS acquired',
-        bindings: expectedKeys,
+        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
+        bindings: [],
         conn: pooledConn,
       },
       {
-        sql: 'SELECT pg_advisory_unlock(?, ?) AS unlocked',
+        sql: 'SELECT pg_try_advisory_xact_lock(?, ?) AS acquired',
         bindings: expectedKeys,
         conn: pooledConn,
       },
+      { sql: 'COMMIT', bindings: [], conn: pooledConn },
     ]);
   });
 
-  it('throws a timeout error without calling callback or unlock when timeoutSeconds is 0 and pg_try_advisory_lock returns false', async () => {
+  it('rolls back and throws a timeout error without calling callback when timeoutSeconds is 0 and pg_try_advisory_xact_lock returns false', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       async onRaw(sql) {
-        if (sql.includes('pg_try_advisory_lock')) {
+        if (sql.includes('pg_try_advisory_xact_lock')) {
           return { rows: [{ acquired: false }] };
         }
-        return defaultPostgresOnRaw(sql);
+        return defaultPostgresOnRaw();
       },
     });
     const dialect = new PostgresDialect(db);
@@ -251,7 +221,12 @@ describe('PostgresDialect.withMigrationLock', () => {
     );
 
     expect(fn).not.toHaveBeenCalled();
-    expect(calls.map((c) => c.sql)).toEqual(['SELECT pg_try_advisory_lock(?, ?) AS acquired']);
+    expect(calls.map((c) => c.sql)).toEqual([
+      'BEGIN',
+      "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
+      'SELECT pg_try_advisory_xact_lock(?, ?) AS acquired',
+      'ROLLBACK',
+    ]);
     expect((pooledConn as any).__knex__disposed).toBeInstanceOf(Error);
     expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
@@ -269,31 +244,23 @@ describe('PostgresDialect.withMigrationLock', () => {
     });
 
     expect(calls).toEqual([
+      { sql: 'BEGIN', bindings: [], conn: pooledConn },
       {
-        sql: "SELECT current_setting('lock_timeout', true) AS lock_timeout",
+        sql: "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
         bindings: [],
         conn: pooledConn,
       },
       {
-        sql: "SELECT set_config('lock_timeout', ?, false)",
+        sql: "SELECT set_config('lock_timeout', ?, true)",
         bindings: ['1ms'],
         conn: pooledConn,
       },
-      { sql: 'SELECT pg_advisory_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
-      {
-        sql: "SELECT set_config('lock_timeout', ?, false)",
-        bindings: ['0'],
-        conn: pooledConn,
-      },
-      {
-        sql: 'SELECT pg_advisory_unlock(?, ?) AS unlocked',
-        bindings: expectedKeys,
-        conn: pooledConn,
-      },
+      { sql: 'SELECT pg_advisory_xact_lock(?, ?)', bindings: expectedKeys, conn: pooledConn },
+      { sql: 'COMMIT', bindings: [], conn: pooledConn },
     ]);
   });
 
-  it('releases the lock and connection when the callback throws', async () => {
+  it('commits to release the lock and returns the connection when the callback throws', async () => {
     const { db, client, calls, pooledConn } = createMockDb({
       onRaw: defaultPostgresOnRaw,
     });
@@ -307,23 +274,23 @@ describe('PostgresDialect.withMigrationLock', () => {
     ).rejects.toBe(migrationError);
 
     expect(calls.map((c) => c.sql)).toEqual([
-      "SELECT current_setting('lock_timeout', true) AS lock_timeout",
-      "SELECT set_config('lock_timeout', ?, false)",
-      'SELECT pg_advisory_lock(?, ?)',
-      "SELECT set_config('lock_timeout', ?, false)",
-      'SELECT pg_advisory_unlock(?, ?) AS unlocked',
+      'BEGIN',
+      "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
+      "SELECT set_config('lock_timeout', ?, true)",
+      'SELECT pg_advisory_xact_lock(?, ?)',
+      'COMMIT',
     ]);
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
   });
 
-  it('does not mask the callback error if pg_advisory_unlock fails and marks the connection disposed', async () => {
+  it('does not mask the callback error if COMMIT fails and marks the connection disposed', async () => {
     const unlockError = new Error('connection dropped');
     const { db, client, pooledConn, logger } = createMockDb({
       async onRaw(sql) {
-        if (sql.includes('pg_advisory_unlock')) {
+        if (sql === 'COMMIT') {
           throw unlockError;
         }
-        return defaultPostgresOnRaw(sql);
+        return defaultPostgresOnRaw();
       },
     });
     const dialect = new PostgresDialect(db);
@@ -343,14 +310,14 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
   });
 
-  it('resolves with callback return value, logs a warning, and disposes the connection when unlock throws after a succeeding callback', async () => {
+  it('resolves with callback return value, logs a warning, and disposes the connection when COMMIT throws after a succeeding callback', async () => {
     const unlockError = new Error('socket closed during unlock');
     const { db, client, pooledConn, logger } = createMockDb({
       async onRaw(sql) {
-        if (sql.includes('pg_advisory_unlock')) {
+        if (sql === 'COMMIT') {
           throw unlockError;
         }
-        return defaultPostgresOnRaw(sql);
+        return defaultPostgresOnRaw();
       },
     });
     const dialect = new PostgresDialect(db);
@@ -367,37 +334,14 @@ describe('PostgresDialect.withMigrationLock', () => {
     expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
   });
 
-  it('logs a warning and disposes the connection without failing a succeeding callback when pg_advisory_unlock returns false', async () => {
-    const { db, client, pooledConn, logger } = createMockDb({
-      async onRaw(sql) {
-        if (sql.includes('pg_advisory_unlock')) {
-          return { rows: [{ unlocked: false }] };
-        }
-        return defaultPostgresOnRaw(sql);
-      },
-    });
-    const dialect = new PostgresDialect(db);
-
-    await expect(dialect.withMigrationLock('strapi_migrations', async () => 'ok')).resolves.toBe(
-      'ok'
-    );
-
-    expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('was not held by this session during release')
-    );
-    expect((pooledConn as any).__knex__disposed).toBeInstanceOf(Error);
-    expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
-    expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
-  });
-
-  it('disposes and releases the connection without calling unlock when pg_advisory_lock fails', async () => {
+  it('rolls back, disposes, and releases the connection without calling COMMIT when pg_advisory_xact_lock fails', async () => {
     const lockError = new Error('lock timeout');
     const { db, client, calls, pooledConn } = createMockDb({
       async onRaw(sql) {
-        if (sql.includes('pg_advisory_lock')) {
+        if (sql.includes('pg_advisory_xact_lock')) {
           throw lockError;
         }
-        return defaultPostgresOnRaw(sql);
+        return defaultPostgresOnRaw();
       },
     });
     const dialect = new PostgresDialect(db);
@@ -407,10 +351,11 @@ describe('PostgresDialect.withMigrationLock', () => {
 
     expect(fn).not.toHaveBeenCalled();
     expect(calls.map((c) => c.sql)).toEqual([
-      "SELECT current_setting('lock_timeout', true) AS lock_timeout",
-      "SELECT set_config('lock_timeout', ?, false)",
-      'SELECT pg_advisory_lock(?, ?)',
-      "SELECT set_config('lock_timeout', ?, false)",
+      'BEGIN',
+      "SELECT set_config('idle_in_transaction_session_timeout', '0', true)",
+      "SELECT set_config('lock_timeout', ?, true)",
+      'SELECT pg_advisory_xact_lock(?, ?)',
+      'ROLLBACK',
     ]);
     expect((pooledConn as any).__knex__disposed).toBe(lockError);
     expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
@@ -436,15 +381,15 @@ describe('PostgresDialect.withMigrationLock', () => {
     }
   );
 
-  it('destroys the raw connection without calling release when acquire fails on the pool.max <= 2 path', async () => {
+  it('destroys the raw connection without calling COMMIT when acquire fails on the pool.max <= 2 path', async () => {
     const acquireError = new Error('raw acquire failed');
     const { db, client, calls, rawConn } = createMockDb({
       poolMax: 2,
       async onRaw(sql) {
-        if (sql.includes('pg_advisory_lock')) {
+        if (sql.includes('pg_advisory_xact_lock')) {
           throw acquireError;
         }
-        return defaultPostgresOnRaw(sql);
+        return defaultPostgresOnRaw();
       },
     });
     const dialect = new PostgresDialect(db);
@@ -453,7 +398,7 @@ describe('PostgresDialect.withMigrationLock', () => {
     await expect(dialect.withMigrationLock('strapi_migrations', fn)).rejects.toBe(acquireError);
 
     expect(fn).not.toHaveBeenCalled();
-    expect(calls.some((c) => c.sql.includes('pg_advisory_unlock'))).toBe(false);
+    expect(calls.some((c) => c.sql === 'COMMIT')).toBe(false);
     expect(client.acquireRawConnection).toHaveBeenCalledTimes(1);
     expect(client.destroyRawConnection).toHaveBeenCalledWith(rawConn);
     expect(client.releaseConnection).not.toHaveBeenCalled();
