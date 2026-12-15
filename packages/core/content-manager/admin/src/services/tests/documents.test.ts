@@ -2,7 +2,11 @@ import { act, renderHook, server, waitFor } from '@tests/utils';
 import { http, HttpResponse } from 'msw';
 import { useStore } from 'react-redux';
 
-import { useGetDocumentQuery, useUpdateDocumentMutation } from '../documents';
+import {
+  useGetDocumentQuery,
+  usePublishDocumentMutation,
+  useUpdateDocumentMutation,
+} from '../documents';
 
 const documentArg = {
   collectionType: 'collection-types',
@@ -161,5 +165,92 @@ describe('updateDocument', () => {
     });
 
     await waitFor(() => expect(result.current.document.data?.data?.title).toBe('Saved title'));
+  });
+});
+
+describe('a rejected document mutation', () => {
+  const failingMutation = (method: 'put' | 'post') => {
+    const handler =
+      method === 'put'
+        ? http.put('/content-manager/collection-types/:model/:documentId', () =>
+            HttpResponse.json(
+              {
+                data: null,
+                error: { status: 400, name: 'ValidationError', message: 'Rejected' },
+              },
+              { status: 400 }
+            )
+          )
+        : http.post('/content-manager/collection-types/:model/:documentId/actions/publish', () =>
+            HttpResponse.json(
+              {
+                data: null,
+                error: { status: 400, name: 'ValidationError', message: 'Rejected' },
+              },
+              { status: 400 }
+            )
+          );
+
+    return handler;
+  };
+
+  const setup = (method: 'put' | 'post') => {
+    let getCount = 0;
+
+    server.use(
+      http.get('/content-manager/collection-types/:model/:documentId', () => {
+        getCount += 1;
+        return HttpResponse.json(documentResponse);
+      }),
+      failingMutation(method)
+    );
+
+    return { reads: () => getCount };
+  };
+
+  it('does not invalidate the document cache when an update is rejected', async () => {
+    const { reads } = setup('put');
+
+    const { result } = renderHook(() => ({
+      document: useGetDocumentQuery(documentArg),
+      update: useUpdateDocumentMutation(),
+    }));
+
+    await waitFor(() => expect(result.current.document.data?.data?.title).toBe('Saved title'));
+    expect(reads()).toBe(1);
+
+    await act(async () => {
+      const [updateDocument] = result.current.update;
+      await updateDocument({ ...documentArg, data: { title: 'Edited title' } }).catch(() => {});
+    });
+
+    await waitFor(() => expect(result.current.update[1].isError).toBe(true));
+
+    /**
+     * A rejected save must not invalidate the Document tag: the refetch it triggers
+     * re-initialises the edit form and drops everything the editor typed.
+     */
+    expect(reads()).toBe(1);
+  });
+
+  it('does not invalidate the document cache when a publish is rejected', async () => {
+    const { reads } = setup('post');
+
+    const { result } = renderHook(() => ({
+      document: useGetDocumentQuery(documentArg),
+      publish: usePublishDocumentMutation(),
+    }));
+
+    await waitFor(() => expect(result.current.document.data?.data?.title).toBe('Saved title'));
+    expect(reads()).toBe(1);
+
+    await act(async () => {
+      const [publishDocument] = result.current.publish;
+      await publishDocument({ ...documentArg, data: {} }).catch(() => {});
+    });
+
+    await waitFor(() => expect(result.current.publish[1].isError).toBe(true));
+
+    expect(reads()).toBe(1);
   });
 });
