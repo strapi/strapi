@@ -55,7 +55,8 @@ const SUITES = [
   },
 ];
 
-const TEST_NAME = /\.(?:api-test|ui-test|cli-test|test|spec)\.[cm]?[jt]sx?$/;
+const TEST_NAME =
+  /\.(?:(?:api|ui|cli)-test|(?:test|spec)(?:\.(?:api|ui|cli|e2e))?)\.[cm]?[jt]sx?$/;
 
 const escapeData = (value) =>
   value.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
