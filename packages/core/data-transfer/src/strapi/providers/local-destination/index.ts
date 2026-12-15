@@ -110,7 +110,7 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
           try {
             transaction?.end();
           } catch (error) {
-            void pending.catch(() => undefined);
+            await pending.catch(() => undefined);
             throw error;
           }
           await pending;
