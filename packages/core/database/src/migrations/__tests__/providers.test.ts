@@ -418,7 +418,7 @@ describe('migration providers', () => {
 
       await provider.up();
 
-      expect(acquiredLocks).toEqual(['strapi_migrations', 'strapi_migrations_internal']);
+      expect(acquiredLocks).toEqual(['strapi_migrations', 'strapi_migrations']);
 
       await sqlite.destroy();
     });

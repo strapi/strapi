@@ -2,10 +2,11 @@ import type { Knex } from 'knex';
 
 import Dialect from '../dialect';
 import {
-  DEFAULT_MYSQL_LOCK_TIMEOUT_SECONDS,
+  DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS,
   getMysqlLockName,
   parseMysqlLockResult,
   runWithPinnedConnectionLock,
+  type MigrationLockOptions,
 } from '../migration-lock';
 import MysqlSchemaInspector from './schema-inspector';
 import MysqlDatabaseInspector from './database-inspector';
@@ -102,17 +103,30 @@ export default class MysqlDialect extends Dialect {
   async withMigrationLock<T>(
     lockName: string,
     fn: () => Promise<T>,
-    options?: { timeoutSeconds?: number }
+    options?: MigrationLockOptions
   ): Promise<T> {
-    const timeoutSeconds = options?.timeoutSeconds ?? DEFAULT_MYSQL_LOCK_TIMEOUT_SECONDS;
-    const database = this.db.connection.client?.connectionSettings?.database ?? '';
-    const mysqlLockName = getMysqlLockName(database, lockName);
+    const rawTimeoutSeconds = options?.timeoutSeconds ?? DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const timeoutSeconds =
+      typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
+        ? Math.max(0, Math.floor(rawTimeoutSeconds))
+        : DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const fallbackDatabase = this.db.connection.client?.connectionSettings?.database ?? '';
+    let mysqlLockName = getMysqlLockName(fallbackDatabase, lockName);
 
     return runWithPinnedConnectionLock(
       this.db,
       {
         lockName,
         acquire: async (conn) => {
+          const [dbRows] = (await this.db.connection
+            .raw('SELECT DATABASE() AS db')
+            .connection(conn)) ?? [[]];
+          const activeDatabase =
+            typeof dbRows?.[0]?.db === 'string' && dbRows[0].db.length > 0
+              ? dbRows[0].db
+              : fallbackDatabase;
+          mysqlLockName = getMysqlLockName(activeDatabase, lockName);
+
           const [rows] = await this.db.connection
             .raw('SELECT GET_LOCK(?, ?) AS acquired', [mysqlLockName, timeoutSeconds])
             .connection(conn);
@@ -135,7 +149,16 @@ export default class MysqlDialect extends Dialect {
           );
         },
         release: async (conn) => {
-          await this.db.connection.raw('SELECT RELEASE_LOCK(?)', [mysqlLockName]).connection(conn);
+          const [rows] = (await this.db.connection
+            .raw('SELECT RELEASE_LOCK(?) AS released', [mysqlLockName])
+            .connection(conn)) ?? [[]];
+          const released = parseMysqlLockResult(rows?.[0]?.released);
+
+          if (released !== 1) {
+            throw new Error(
+              `MySQL migration lock "${lockName}" was not held by this session during release`
+            );
+          }
         },
       },
       fn

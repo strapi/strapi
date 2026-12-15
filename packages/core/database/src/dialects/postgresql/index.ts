@@ -3,7 +3,12 @@ import type { Knex } from 'knex';
 import * as errors from '../../errors';
 import type { Database } from '../..';
 import Dialect from '../dialect';
-import { getPostgresAdvisoryLockKeys, runWithPinnedConnectionLock } from '../migration-lock';
+import {
+  DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS,
+  getPostgresAdvisoryLockKeys,
+  runWithPinnedConnectionLock,
+  type MigrationLockOptions,
+} from '../migration-lock';
 import PostgresqlSchemaInspector from './schema-inspector';
 
 export default class PostgresDialect extends Dialect {
@@ -54,7 +59,17 @@ export default class PostgresDialect extends Dialect {
     return true;
   }
 
-  async withMigrationLock<T>(lockName: string, fn: () => Promise<T>): Promise<T> {
+  async withMigrationLock<T>(
+    lockName: string,
+    fn: () => Promise<T>,
+    options?: MigrationLockOptions
+  ): Promise<T> {
+    const rawTimeoutSeconds = options?.timeoutSeconds ?? DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const timeoutSeconds =
+      typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
+        ? Math.max(0, rawTimeoutSeconds)
+        : DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const timeoutMs = Math.floor(timeoutSeconds * 1000);
     const schema = this.db.getSchemaName?.() || 'public';
     const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
 
@@ -63,14 +78,50 @@ export default class PostgresDialect extends Dialect {
       {
         lockName,
         acquire: async (conn) => {
+          const prevResult = await this.db.connection
+            .raw("SELECT current_setting('lock_timeout', true) AS lock_timeout")
+            .connection(conn);
+          const prevLockTimeout =
+            typeof prevResult?.rows?.[0]?.lock_timeout === 'string' &&
+            prevResult.rows[0].lock_timeout.length > 0
+              ? prevResult.rows[0].lock_timeout
+              : '0';
+
           await this.db.connection
-            .raw('SELECT pg_advisory_lock(?, ?)', [key1, key2])
+            .raw("SELECT set_config('lock_timeout', ?, false)", [`${timeoutMs}ms`])
+            .connection(conn);
+
+          try {
+            await this.db.connection
+              .raw('SELECT pg_advisory_lock(?, ?)', [key1, key2])
+              .connection(conn);
+          } catch (acquireErr) {
+            try {
+              await this.db.connection
+                .raw("SELECT set_config('lock_timeout', ?, false)", [prevLockTimeout])
+                .connection(conn);
+            } catch {
+              // Preserve the original acquire error; runWithPinnedConnectionLock will dispose the connection.
+            }
+            throw acquireErr;
+          }
+
+          await this.db.connection
+            .raw("SELECT set_config('lock_timeout', ?, false)", [prevLockTimeout])
             .connection(conn);
         },
         release: async (conn) => {
-          await this.db.connection
-            .raw('SELECT pg_advisory_unlock(?, ?)', [key1, key2])
+          const result = await this.db.connection
+            .raw('SELECT pg_advisory_unlock(?, ?) AS unlocked', [key1, key2])
             .connection(conn);
+          const unlocked = result?.rows?.[0]?.unlocked;
+          const isUnlocked = unlocked === true || unlocked === 't' || unlocked === 1;
+
+          if (!isUnlocked) {
+            throw new Error(
+              `PostgreSQL advisory lock "${lockName}" was not held by this session during release`
+            );
+          }
         },
       },
       fn
