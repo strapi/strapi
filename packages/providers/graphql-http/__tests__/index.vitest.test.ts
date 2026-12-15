@@ -120,4 +120,63 @@ describe('@strapi/provider-graphql-http', () => {
     const json = (await response.json()) as { errors?: Array<{ message: string }> };
     expect(json.errors?.[0]?.message).toBe('Blocked by validation rule');
   });
+
+  it('merges providerOptions.context and runs onOperation hooks', async () => {
+    const onOperation = vi.fn(async (_req, _args, result) => result);
+
+    const provider = await httpProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: {
+        context: { feature: 'enabled' },
+        onOperation,
+      },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ hello }' }),
+      }),
+      { state: { tenant: 'a' } }
+    );
+    expect(response.status).toBe(200);
+    expect(onOperation).toHaveBeenCalled();
+  });
+
+  it('supports providerOptions.validationRules as a function', async () => {
+    const extraRule: ValidationRule = (ctx) => ({
+      Field(node) {
+        if (node.name.value === 'hello') {
+          ctx.reportError(new GraphQLError('Blocked by options function', { nodes: node }));
+        }
+      },
+    });
+
+    const provider = await httpProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: {
+        validationRules: async () => [extraRule],
+      },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ hello }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as { errors?: Array<{ message: string }> };
+    expect(json.errors?.[0]?.message).toBe('Blocked by options function');
+  });
 });
