@@ -14,6 +14,12 @@ Contains all the operations that can be performed on a single document. Designed
 used anywhere within a Strapi app. The hooks will handle notifications should the operation fail,
 however the response is always returned in case the user needs to handle side-effects.
 
+The hook's `isLoading` flag includes pending unpublish requests. `UnpublishAction` passes it to
+the confirmation dialog so its Confirm button shows the existing loading state while the request
+is pending. Document action confirmation dialogs also use a synchronous guard to ignore repeated
+confirmations before React renders the loading state. A successful confirmation stays locked until
+the dialog closes. Rejected confirmations release the guard and propagate the error to the caller.
+
 ## Usage
 
 ```tsx
