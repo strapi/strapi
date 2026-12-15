@@ -364,9 +364,9 @@ type PopulateObject = {
 };
 
 /**
- * @param requestedPaths Paths the caller listed on their own. When a visitor removes every nested
- * key under one of them (e.g. a relation the caller can't read), the path itself is kept, so
- * ['rel.author', 'rel'] still populates `rel` like ['rel'] would.
+ * @param requestedPaths Paths the caller listed on their own. They are kept next to their nested
+ * paths, so ['rel.author', 'rel'] serializes to ['rel', 'rel.author']. A later pass that removes
+ * every nested key (e.g. a relation the caller can't read) still populates `rel` like ['rel'].
  */
 const objectPopulateToPaths = (
   input: PopulateObject,
@@ -382,9 +382,12 @@ const objectPopulateToPaths = (
       } else {
         const nestedPopulate = (value as { populate?: PopulateObject }).populate;
 
-        if (nestedPopulate && isEmpty(nestedPopulate) && requestedPaths.has(currentPath)) {
+        if (nestedPopulate && requestedPaths.has(currentPath)) {
           paths.push(currentPath);
-          continue;
+
+          if (isEmpty(nestedPopulate)) {
+            continue;
+          }
         }
 
         if (!nestedPopulate || !traverse(nestedPopulate, currentPath)) {

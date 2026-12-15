@@ -1,5 +1,6 @@
 import { traverseQueryPopulate } from '../traverse';
 import { removeRestrictedRelations } from '../sanitize/visitors';
+import { createAPISanitizers } from '../sanitize';
 import {
   defaultValidatePopulate,
   POPULATE_TRAVERSALS,
@@ -169,12 +170,12 @@ describe('traverseQueryPopulate', () => {
       })(populate);
 
     test.each([
-      ['nested path first', ['results.imageMedia', 'results'], ['results.imageMedia']],
-      ['bare path first', ['results', 'results.imageMedia'], ['results.imageMedia']],
+      ['nested path first', ['results.imageMedia', 'results'], ['results', 'results.imageMedia']],
+      ['bare path first', ['results', 'results.imageMedia'], ['results', 'results.imageMedia']],
       [
         'deeper nested path first',
         ['results.author.avatar', 'results.author'],
-        ['results.author.avatar'],
+        ['results.author', 'results.author.avatar'],
       ],
     ])('keeps the nested path whatever the order: %s', async (_label, populate, expected) => {
       expect(await traverse(populate)).toEqual(expected);
@@ -187,7 +188,7 @@ describe('traverseQueryPopulate', () => {
       [
         'nested constructor, then bare',
         ['constructor.imageMedia', 'constructor'],
-        ['constructor.imageMedia'],
+        ['constructor', 'constructor.imageMedia'],
       ],
     ])(
       'keeps attributes named like Object.prototype keys: %s',
@@ -221,6 +222,44 @@ describe('traverseQueryPopulate', () => {
         expect(await traverseWithoutAuthor(populate)).toEqual(expected);
       }
     );
+
+    describe('API sanitizer, for a caller who cannot read authors', () => {
+      const sanitizePopulate = (populate: string[]) =>
+        createAPISanitizers({ getModel: (uid: string) => models[uid] }).populate(
+          populate,
+          models['api::page.page'],
+          { auth: {} }
+        );
+
+      beforeEach(() => {
+        global.strapi.auth = {
+          verify: jest.fn(async (_auth: unknown, { scope }: { scope: string }) => {
+            if (scope.startsWith('api::author.author')) {
+              throw new Error('Forbidden');
+            }
+          }),
+        } as any;
+      });
+
+      afterEach(() => {
+        delete (global.strapi as any).auth;
+      });
+
+      // Both passes (default sanitizer, then restricted relations) must keep the bare relation
+      test.each([
+        ['nested path first', ['results.author', 'results'], ['results']],
+        ['bare path first', ['results', 'results.author'], ['results']],
+        ['deeper nested path first', ['results.author.avatar', 'results'], ['results']],
+        ['nested path only', ['results.author'], []],
+        [
+          'readable nested path',
+          ['results.imageMedia', 'results'],
+          ['results', 'results.imageMedia'],
+        ],
+      ])('%s', async (_label, populate, expected) => {
+        expect(await sanitizePopulate(populate)).toEqual(expected);
+      });
+    });
   });
 
   test('should not recurse into component attribute named "filters" in nested populate context', async () => {
