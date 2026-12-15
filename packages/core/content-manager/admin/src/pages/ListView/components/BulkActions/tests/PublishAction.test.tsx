@@ -290,4 +290,18 @@ describe('Bulk publish modal | INJECT_COLUMN_IN_BULK_PUBLISH_TABLE', () => {
     expect(selected).toHaveLength(1);
     expect(selected[0]).toBe(LIST_ROWS[0]);
   });
+
+  it('opens an entry to edit in a new tab that gets a copy of this tab sessionStorage', async () => {
+    const tab = { opener: window } as unknown as Window;
+    const open = jest.spyOn(window, 'open').mockReturnValue(tab);
+    const { user } = setup();
+
+    await screen.findByText('Article A');
+    await user.click(within(getRow('Article A')).getByRole('link', { name: 'Edit' }));
+
+    // Opened without `noopener`, so the new tab gets the copy
+    expect(open).toHaveBeenCalledWith(expect.stringContaining(LIST_ROWS[0].documentId), '_blank');
+    expect(tab.opener).toBeNull();
+    open.mockRestore();
+  });
 });

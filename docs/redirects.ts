@@ -8,8 +8,13 @@ import type { Options as ClientRedirectsOptions } from '@docusaurus/plugin-clien
  * The RFCs section was removed: RFCs now live in GitHub Discussions.
  * The Exports section (TypeDoc output) was removed: its pages land on the package page they belong
  * to, or on the package catalog.
+ * The legacy E2E pages were removed with the legacy E2E suite: they land on the testing page, which
+ * points to the ui suite.
  */
 export const redirects: NonNullable<ClientRedirectsOptions['redirects']> = [
+  { from: '/contributing/testing/e2e/app-template', to: '/contributing/testing' },
+  { from: '/contributing/testing/e2e/data-transfer', to: '/contributing/testing' },
+  { from: '/contributing/testing/e2e/setup', to: '/contributing/testing' },
   { from: '/database', to: '/packages/core/database/' },
   { from: '/docs/core/admin/ee/audit-logs', to: '/packages/core/admin/ee/audit-logs' },
   {
@@ -396,9 +401,9 @@ export const redirects: NonNullable<ClientRedirectsOptions['redirects']> = [
   { from: '/exports/variables/withEncodedUserParams', to: '/packages/core/strapi/' },
   { from: '/guides/code-of-conduct', to: '/contributing/code-of-conduct' },
   { from: '/guides/contributing', to: '/contributing/contributing-guide' },
-  { from: '/guides/e2e/app-template', to: '/contributing/testing/e2e/app-template' },
-  { from: '/guides/e2e/data-transfer', to: '/contributing/testing/e2e/data-transfer' },
-  { from: '/guides/e2e/setup', to: '/contributing/testing/e2e/setup' },
+  { from: '/guides/e2e/app-template', to: '/contributing/testing' },
+  { from: '/guides/e2e/data-transfer', to: '/contributing/testing' },
+  { from: '/guides/e2e/setup', to: '/contributing/testing' },
   { from: '/guides/fe-coding-guidelines', to: '/contributing/frontend-guidelines' },
   { from: '/guides/type-system/', to: '/packages/core/types/type-system/' },
   { from: '/guides/type-system/cheatsheet', to: '/packages/core/types/type-system/cheatsheet' },
@@ -504,7 +509,7 @@ export const redirects: NonNullable<ClientRedirectsOptions['redirects']> = [
   { from: '/tags/helper-plugin', to: '/packages/core/admin/hooks/use-persistent-state' },
   { from: '/tags/implementation', to: '/packages/core/review-workflows/backend' },
   { from: '/tags/import', to: '/packages/core/data-transfer/' },
-  { from: '/tags/infrastructure', to: '/contributing/testing/e2e/setup' },
+  { from: '/tags/infrastructure', to: '/contributing/testing' },
   { from: '/tags/layouts', to: '/packages/core/content-manager/layouts' },
   { from: '/tags/lifecycles', to: '/packages/core/database/lifecycles' },
   { from: '/tags/list-view', to: '/packages/core/content-manager/layouts' },
@@ -531,7 +536,7 @@ export const redirects: NonNullable<ClientRedirectsOptions['redirects']> = [
   { from: '/tags/rule', to: '/packages/core/openapi/contributing/routes-matcher-rule' },
   { from: '/tags/settings', to: '/packages/core/admin/' },
   { from: '/tags/technologies', to: '/packages/core/openapi/technologies' },
-  { from: '/tags/template', to: '/contributing/testing/e2e/app-template' },
+  { from: '/tags/template', to: '/contributing/testing' },
   { from: '/tags/type', to: '/tags/type-system' },
   { from: '/tags/upload', to: '/packages/core/upload/' },
   { from: '/tags/usage', to: '/packages/core/openapi/usage' },

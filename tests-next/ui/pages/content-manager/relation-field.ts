@@ -54,6 +54,15 @@ export class RelationField {
       : option;
   }
 
+  optionContent(title: string) {
+    const option = this.option(title);
+    return {
+      label: option.getByText(title, { exact: true }),
+      icon: option.getByRole('img'),
+      status: option.getByRole('status'),
+    };
+  }
+
   /** Points the field to an existing entry: opens the combobox and picks its option. */
   async connect(title: string, status?: 'draft' | 'published' | 'modified') {
     await this.open();
