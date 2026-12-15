@@ -1,5 +1,40 @@
 import type { OxlintConfig } from 'oxlint';
 
+// Lodash methods with a native equivalent; banned for named imports and `_.<name>` calls.
+const nativeLodash = {
+  names: [
+    'isArray',
+    'forEach',
+    'each',
+    'keys',
+    'values',
+    'entries',
+    'concat',
+    'filter',
+    'find',
+    'map',
+  ],
+  message:
+    'Use native Array.isArray, Array.prototype.forEach / filter / find / map, `[a, b].flat()` instead of concat (it matches `_.concat`; an array spread throws on null/undefined and splits strings), or Object.keys / Object.values / Object.entries instead (also for map over objects). Native forEach / filter / find / map and Object.keys / Object.values / Object.entries throw on null/undefined, so guard nullish input (`?? []` for arrays, `?? {}` for objects). Native filter / find / map need a callback, so rewrite object or shorthand iteratees such as `{ id }` or `"id"`.',
+};
+
+// Lodash string and array helpers with a native equivalent; banned the same way.
+const nativeLodashStringArray = {
+  names: [
+    'toLower',
+    'toUpper',
+    'trim',
+    'trimStart',
+    'trimEnd',
+    'padEnd',
+    'padStart',
+    'includes',
+    'every',
+  ],
+  message:
+    'Use native String.prototype.toLowerCase / toUpperCase / trim / trimStart / trimEnd / padEnd / padStart and Array.prototype.includes / every. Lodash coerces input to a string (null/undefined become "") and returns false / true for nullish collections, so coerce or guard untrusted input (e.g. `String(x ?? "")`). For trim with custom chars use a regex replace; lodash includes also searches object values; lodash every accepts shorthand predicates and visits sparse-array holes, which native every skips (use `Array.from(arr).every(...)` for untrusted arrays such as auth scopes).',
+};
+
 /**
  * Shared baseline applied to every file in the monorepo.
  *
@@ -19,19 +54,95 @@ import type { OxlintConfig } from 'oxlint';
  */
 export const base = {
   plugins: ['typescript', 'react', 'import', 'unicorn'],
+  jsPlugins: ['./lodash-rules.js'],
   categories: {
-    // Phase 1: correctness only (definitely-wrong code, lowest noise).
-    // TODO @Nico Phase 2 — port the ESLint/Airbnb policy surface here
-    // (suspicious/style/restriction) once the rule matrix is agreed. Goal is
-    // to reproduce what ESLint covers today, preferring over- to under-coverage.
+    // Blocking bar: correctness plus extra-policy `perf`.
+    // Later categories (suspicious/pedantic/style) are not extra policy yet.
+    // The category enable also accepts any new `perf` rule that a future oxlint
+    // release adds. oxlint is pinned exactly, so such a rule breaks the blocking
+    // gate on the version bump PR and not on a code merge.
     correctness: 'error',
+    perf: 'error',
   },
   rules: {
+    'no-restricted-imports': [
+      'error',
+      {
+        patterns: [
+          {
+            group: ['lodash/fp', 'lodash/fp.js', 'lodash/fp/**'],
+            message: 'Use regular lodash methods or a focused helper instead.',
+          },
+          {
+            group: ['lodash/isArray', 'lodash/isArray.js'],
+            message: 'Use native Array.isArray instead.',
+          },
+          {
+            group: ['lodash/forEach', 'lodash/forEach.js', 'lodash/each', 'lodash/each.js'],
+            message:
+              'Use native Array.prototype.forEach or Object.entries / Object.values instead.',
+          },
+          {
+            group: [
+              'lodash/keys',
+              'lodash/keys.js',
+              'lodash/values',
+              'lodash/values.js',
+              'lodash/entries',
+              'lodash/entries.js',
+            ],
+            message:
+              'Use native Object.keys / Object.values / Object.entries instead. They throw on null/undefined, so guard nullish input (e.g. `?? {}`).',
+          },
+          {
+            group: [
+              'lodash/concat',
+              'lodash/concat.js',
+              'lodash/filter',
+              'lodash/filter.js',
+              'lodash/find',
+              'lodash/find.js',
+            ],
+            message:
+              'Use `[a, b].flat()` instead of concat (it matches `_.concat`; an array spread throws on null/undefined and splits strings), and native filter or find. Native filter and find throw when the array is null/undefined and need a callback, so guard nullish input and rewrite object or shorthand predicates such as `{ id }`.',
+          },
+          {
+            group: ['lodash/map', 'lodash/map.js'],
+            message:
+              'Use native Array.prototype.map, or Object.values / Object.entries for objects. It throws on null/undefined and needs a callback, so guard nullish input (e.g. `?? []`) and rewrite shorthand iteratees such as `"id"`.',
+          },
+          {
+            group: nativeLodashStringArray.names.flatMap((name) => [
+              `lodash/${name}`,
+              `lodash/${name}.js`,
+            ]),
+            message: nativeLodashStringArray.message,
+          },
+        ],
+        paths: [
+          { name: 'lodash', importNames: nativeLodash.names, message: nativeLodash.message },
+          {
+            name: 'lodash',
+            importNames: nativeLodashStringArray.names,
+            message: nativeLodashStringArray.message,
+          },
+        ],
+      },
+    ],
+    // Oxlint 1.72's native rule does not check require() or import() calls.
+    'strapi/no-lodash-fp-calls': 'error',
+    // Also catches `_.map(...)` and `require('lodash')`, which the native rule cannot see.
+    'strapi/no-restricted-lodash-calls': ['error', nativeLodash, nativeLodashStringArray],
     // Yup `.when({ then, otherwise })` objects are not Promise thenables; the
     // rule cannot distinguish DSL keys from real thenable misuse.
     'unicorn/no-thenable': 'off',
     // Behavioral / intentional deps; revisit when enabling broader react-hooks.
     'react/exhaustive-deps': 'off',
+    // Backend ESLint turns this off on purpose (sequential await is allowed).
+    // ESLint only errors it on a 62-file frontend JS surface (2 projects).
+    // A category enable would expand that ban onto the backend (~495 of the
+    // Aug 20 +685 perf delta). Frontend JS stays covered by ESLint.
+    'eslint/no-await-in-loop': 'off',
   },
   ignorePatterns: [
     '**/dist/**',
@@ -44,7 +155,6 @@ export const base = {
     // whether to lint those example apps here too.
     'examples/**',
     // Outside Nx `lint` graph — `yarn lint` runs per-package eslint only (38 projects).
-    'tests/**', // has tests/.eslintrc.cjs but no package lint script
     'scripts/**', // root repo scripts (package scripts/ dirs are per-package eslint)
     '.commitlintrc.ts', // root config, not in Nx lint graph
     'templates/**', // root templates/website demo app
@@ -53,7 +163,7 @@ export const base = {
     // .github/actions/check-pr-status has an Nx lint target; these paths do not.
     '.github/scripts/**',
     '.github/actions/community-pr-triage/**',
-    // Parser TS(1016) on can/cannot cannot be suppressed locally; restore via CMS-1692.
+    // Parser TS(1016) on can/cannot cannot be suppressed locally; temporary, restore once the parser handles it.
     'packages/core/content-manager/server/src/services/permission-checker.ts',
   ],
 } satisfies Partial<OxlintConfig>;

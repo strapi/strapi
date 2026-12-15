@@ -27,6 +27,8 @@ import type {
   AttributeConditionValue,
 } from '../../../types';
 
+const EMPTY_CONDITION_FIELDS: NonNullable<ConditionFormProps['conditionFields']> = [];
+
 const SmallAttributeIcon = styled(AttributeIcon)`
   width: 16px !important;
   height: 16px !important;
@@ -120,7 +122,7 @@ export const ConditionForm = ({
   onChange,
   onDelete,
   attributeName,
-  conditionFields = [],
+  conditionFields = EMPTY_CONDITION_FIELDS,
 }: ConditionFormProps) => {
   const { formatMessage } = useIntl();
   const [localValue, setLocalValue] = React.useState<LocalValue>(convertFromJsonLogic(value));
@@ -410,10 +412,18 @@ export const ConditionForm = ({
                 })}
               >
                 <SingleSelectOption value="show">
-                  Show <span style={{ fontWeight: 'bold' }}>{attributeName || name}</span>
+                  {formatMessage({
+                    id: getTrad('form.attribute.condition.action.show'),
+                    defaultMessage: 'Show',
+                  })}{' '}
+                  <span style={{ fontWeight: 'bold' }}>{attributeName || name}</span>
                 </SingleSelectOption>
                 <SingleSelectOption value="hide">
-                  Hide <span style={{ fontWeight: 'bold' }}>{attributeName || name}</span>
+                  {formatMessage({
+                    id: getTrad('form.attribute.condition.action.hide'),
+                    defaultMessage: 'Hide',
+                  })}{' '}
+                  <span style={{ fontWeight: 'bold' }}>{attributeName || name}</span>
                 </SingleSelectOption>
               </SingleSelect>
             </Field.Root>

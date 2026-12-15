@@ -14,7 +14,11 @@ Larger chunks of changes to Strapi that might affect many users require a thorou
 
 The Request For Comments process will help us create consensus among the core team and include as much feedback as possible from the community for these upcoming changes.
 
-A Request For Comments has to be created on the [strapi/rfcs](https://github.com/strapi/rfcs) repository.
+Requests For Comments are held in the [RFCs category of GitHub Discussions](https://github.com/strapi/strapi/discussions/categories/rfcs). Open a new discussion there describing the problem, the motivation and your proposed design. Listing the specific questions you'd like feedback on at the top helps reviewers focus.
+
+Please do not open a pull request containing an RFC document. The [discussion](https://github.com/strapi/strapi/discussions/categories/rfcs) stays the record of the design decision once the RFC has been discussed and approved.
+
+The [strapi/rfcs](https://github.com/strapi/rfcs) repository is no longer used for new proposals.
 
 ## Code of Conduct
 
@@ -52,7 +56,8 @@ The Strapi core team will review your pull request and either merge it, request 
 
 ## Contribution Prerequisites
 
-- You have [Node.js](https://nodejs.org/en/) at version `>= v22 and <= v26` and [Yarn](https://yarnpkg.com/en/) at v1.2.0+ installed.
+- You have [Node.js](https://nodejs.org/en/) at version `>= v22 and <= v26` installed.
+- You have [Yarn](https://yarnpkg.com/getting-started/install) installed. The repository ships its own Yarn release (see `yarnPath` in `.yarnrc.yml`), so `yarn` uses the pinned version automatically.
 - You are familiar with [Git](https://git-scm.com).
 
 **Before submitting your pull request** make sure the following requirements are fulfilled:
@@ -64,9 +69,9 @@ The Strapi core team will review your pull request and either merge it, request 
 - Ensure the following test suites are passing:
   - `yarn test:unit`
   - `yarn test:front`
-  - `yarn test:e2e --setup --concurrency=1`
-    - you **_may_** need to install Playwright browsers first: `yarn playwright install`
-    - Enterprise (EE) e2e: set `STRAPI_LICENSE` in **`tests/e2e/.env`** (see [`docs/docs/guides/e2e/00-setup.md`](docs/docs/guides/e2e/00-setup.md))
+  - `yarn nx run @strapi/tests-e2e:test` (E2E, after `yarn build`)
+    - you **_may_** need to install Playwright browsers first: `yarn playwright install chromium webkit`
+    - Enterprise (EE) E2E: set `STRAPI_TEST_EDITION=ee` and `STRAPI_LICENSE` (see the [ui suite README](./tests-next/ui/README.md))
 - Make sure your code lints by running `yarn lint`.
 - If your contribution fixes an existing issue, please make sure to link it in your pull request.
 
@@ -133,53 +138,33 @@ Both commands must be running at same time; now you will be able to see the admi
 ### 6. Available commands
 
 - `yarn watch` starts yarn watch in all packages.
-- `yarn build` builds the `strapi-helper-plugin` (use this command when you develop in the administration panel).
+- `yarn build` builds every package (code and types).
 - `yarn commit` runs an interactive commit CLI to help you write a good commit message inline with our git conventions.
 - `yarn setup` installs dependencies.
 - `yarn lint` lints the codebase.
-- `yarn test:clean` removes the coverage reports.
 - `yarn test:front` runs front-end related tests.
 - `yarn test:front:watch` runs an interactive test watcher for the front-end.
 - `yarn test:unit` runs the back-end unit tests.
-- `yarn test:api` runs the api integration tests.
-- `yarn test:generate-app` generates a test application.
-- `yarn test:run-app` runs a test application.
-- `yarn test:start-app` starts the test application.
 
 ---
 
 ## Running the API Integration tests
 
-The API integration tests require a Strapi app to be able to run. You can generate a "test app" using `yarn test:generate-app <database>`:
+The API integration tests live in `tests-next/api`. Build the packages first (`yarn build`), then run them with Vitest:
 
 ```bash
-$ yarn test:generate-app --db=sqlite
-$ yarn test:generate-app --db=postgres
-$ yarn test:generate-app --db=mysql
+$ yarn workspace @strapi/tests-api test
+$ TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
+$ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 ```
 
-A new app is required every time you run the API integration tests, otherwise the test suite will fail. A command is available to make this process easier: `yarn test:api`.
-
-This command runs tests using jest behind the scenes. Options for jest can be passed to the command. (e.g. to update snapshots `yarn test:api -u`).
-
-### Changing the database
-
-By default the script run by `test:api` generates an app that uses `sqlite` as a database. But you can run the test suites using different databases:
+To run the Enterprise Edition (EE) tests, you need a valid license:
 
 ```bash
-$ yarn test:api --db=sqlite
-$ yarn test:api --db=postgres
-$ yarn test:api --db=mysql
+$ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=<license> yarn workspace @strapi/tests-api test
 ```
 
-### Running the tests for the Enterprise Edition (EE)
-
-The test suites run the tests for the Community Edition (CE) version of Strapi by default.
-In order to run the Enterprise Edition tests you need a valid license. To specify a license, you can use the environment variable `STRAPI_LICENSE`:
-
-```bash
-$ STRAPI_LICENSE=<license> yarn test:api
-```
+See [tests-next/api/README.md](./tests-next/api/README.md) for databases, ports and how a test file works.
 
 ---
 

@@ -15,8 +15,11 @@ packages/providers/  # Email + upload provider implementations
 packages/utils/      # Shared tooling: logger, eslint-config, tsconfig, vitest-config
 packages/cli/        # CLI tools: create-strapi-app, cloud-cli
 examples/            # Dev sandboxes only — not published, not for production fixes
-docs/                # Contributor documentation (also at contributor.strapi.io)
-tests/               # Integration, E2E, and CLI test infrastructure
+docs/                # Contributor docs site (contributor.strapi.io); package docs mirror packages/ under docs/docs/packages/
+tests-next/          # New test suites being built (Test Infrastructure Overhaul), renamed tests/ at cutover:
+                     #   shared/ (@strapi/tests-shared), ui/ (@strapi/tests-e2e, *.ui-test.ts),
+                     #   api/ (@strapi/tests-api, *.api-test.ts), cli/ (@strapi/tests-cli, *.cli-test.ts)
+                     #   migration/ (@strapi/tests-migration, v4 → v5 upgrade of examples/complex, CI migration_v5)
 ```
 
 The following are the most important packages (not exhaustive — run `yarn workspaces list` for the full set):
@@ -55,11 +58,12 @@ yarn ai:status  # read-only report: linked / missing / conflict / stale
 - **`Strapi` class** — The DI container and central hub. Accessed as a `strapi` parameter injected through the factory pattern (e.g. `createService(strapi)`). Never use `global.strapi` — always prefer proper dependency injection. Provides `strapi.documents`, `strapi.db`, `strapi.log`, etc. Lifecycle: Register → Bootstrap → Start → Destroy (`start()` calls `load()` internally, which runs register + bootstrap).
 - **Server / Admin split** — Koa.js HTTP server (`@strapi/strapi`) + React/Redux admin (`@strapi/admin`). Packages with both concerns export dual entry points: `strapi-server` (Node.js logic) and `strapi-admin` (UI components).
 - **Document Service** — The primary high-level API for content (`strapi.documents`). Replaced the legacy Entity Service. Always use this for reading/writing content — never raw DB queries unless you're working inside `@strapi/database` itself.
-- **Polymorphic (morph\*) relations** — Contributor doc: [docs/docs/docs/01-core/database/01-relations/polymorphic-relations.md](docs/docs/docs/01-core/database/01-relations/polymorphic-relations.md) (storage, DB populate, and how `getDeepPopulate` / relation traversal interact with `morphToOne` and join-based morphs).
+- **Polymorphic (morph\*) relations** — Contributor doc: [docs/docs/packages/core/database/01-relations/polymorphic-relations.md](docs/docs/packages/core/database/01-relations/polymorphic-relations.md) (storage, DB populate, and how `getDeepPopulate` / relation traversal interact with `morphToOne` and join-based morphs).
 - **Plugin system** — Plugins register routes, controllers, services, content types, and middleware via the same `strapi-server` / `strapi-admin` dual structure. Official plugins live in `packages/plugins/`.
 - **Content Types** — Defined using a JSON-based notation (not JSON Schema spec). Each content type has a `schema.json` file — see any `packages/core/content-manager/server/src/content-types/` for examples. The database layer auto-generates tables from them. Never write raw migrations for content type changes.
 - **EE / CE split** — Some features are Enterprise Edition only, gated at runtime. See EE toggles in the Testing section below.
 - **`@strapi/types`** — Single source of truth for shared TypeScript types. Import from here; improve these types rather than duplicating locally.
+- **MCP server** — Disabled by default (`server.mcp.enabled`). Requires an admin API token; content API tokens are rejected. Endpoint is `POST /mcp`. Contributor doc: [docs/docs/packages/core/core/mcp-server.md](docs/docs/packages/core/core/mcp-server.md).
 
 ---
 
@@ -118,6 +122,8 @@ yarn nx build @strapi/admin   # single package
 
 ## Testing
 
+Every new API or E2E test goes in `tests-next/`: to write or review one, use the `test-suites` skill.
+
 ### Unit tests (fastest — run first)
 
 Unit test files live in `__tests__/` subdirectories within each package.
@@ -133,10 +139,8 @@ yarn test:unit:update         # update snapshots
 Frontend test files also live in `__tests__/` within their respective packages.
 
 ```bash
-yarn test:front              # runs with IS_EE=true (EE features enabled)
-yarn test:front:ce           # runs with IS_EE=false (Community Edition only)
-yarn test:front:update       # update snapshots (EE)
-yarn test:front:update:ce    # update snapshots (CE)
+yarn test:front              # run all frontend tests
+yarn test:front:update       # update snapshots
 ```
 
 ### Type checking
@@ -147,40 +151,41 @@ yarn test:ts                 # all packages + front + back
 
 ### API integration tests
 
-Integration tests live in `tests/api/`. Test apps are generated automatically — always regenerate with `yarn test:generate-app` rather than reusing a stale one (stale apps cause misleading failures).
+API integration tests live in `tests-next/api/tests/`, one folder per domain (`*.api-test.ts`, Vitest, one app per test file). Run `yarn build` first: the generated apps run the workspace packages from their `dist`. CI runs them in the `tests_next_api` job. See [tests-next/api/README.md](tests-next/api/README.md) for the rest.
 
 ```bash
-yarn test:api                # SQLite
-yarn test:api --db=postgres
-yarn test:api --db=mysql
-yarn test:api -u             # update snapshots
+yarn workspace @strapi/tests-api test                                     # SQLite
+TESTS_DATABASE=postgres yarn workspace @strapi/tests-api test
+TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
+yarn workspace @strapi/tests-api test tests/core/upload                   # one folder or file
+STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn workspace @strapi/tests-api test  # EE
 ```
 
 ### CLI tests
 
-CLI tests live in `tests/cli/`.
+CLI tests live in `tests-next/cli/` (Vitest, `*.cli-test.ts`). Run `yarn build` first: the generated apps run the workspace packages from their `dist`.
 
 ```bash
-yarn test:cli
-yarn test:cli:debug          # with debug output
-yarn test:cli:update         # update snapshots
+yarn nx run @strapi/tests-cli:test                            # SQLite
+TESTS_DATABASE=postgres yarn nx run @strapi/tests-cli:test
+TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 ```
 
 ### E2E tests (Playwright)
 
-E2E tests live in `tests/e2e/tests/` organized by domain (e.g. `admin`, `content-manager`, `i18n`).
+E2E tests live in `tests-next/ui/tests/`, one folder per domain (`*.ui-test.ts`). Run `yarn build` first. CI runs them in the `tests_next_ui` job. See [tests-next/ui/README.md](tests-next/ui/README.md) for the rest.
 
 ```bash
-yarn playwright install                          # one-time browser install
-yarn test:e2e --setup --concurrency=1            # run all domains sequentially
-yarn test:e2e --domains content-manager admin    # run specific domains only
-yarn test:e2e --concurrency=3                    # run 3 domains in parallel
+yarn playwright install chromium webkit                                   # once per Playwright version
+yarn nx run @strapi/tests-e2e:test                                        # all tests, Chromium
+yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/app        # one folder
+TESTS_WEBKIT=true yarn nx run @strapi/tests-e2e:test -- --project=webkit  # WebKit
+STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # EE: @ee and @smoke tests
 ```
 
 ### EE toggles
 
-- `IS_EE=true` — enables Enterprise features in frontend tests (`yarn test:front`)
-- `RUN_EE=true` — enables Enterprise features in E2E tests
+- `STRAPI_TEST_EDITION=ee` with `STRAPI_LICENSE`: runs the `tests-next` suites as Enterprise
 
 ### Pre-PR checklist
 
@@ -190,7 +195,7 @@ All tests must pass before merging. Run at minimum:
 yarn test:unit && yarn test:front && yarn test:ts && yarn lint && yarn prettier:check
 ```
 
-E2E (`yarn test:e2e`) is required per CONTRIBUTING.md but slow — CI enforces it on every PR.
+E2E (`yarn nx run @strapi/tests-e2e:test`) is slow; CI runs it (`tests_next_ui`) on every PR that changes packages, tests or CI files.
 
 **When to add or update tests:** Always for bug fixes (reproduce the bug first). For features, add tests when they cover meaningful behaviour — not just to hit coverage numbers. When changing existing behaviour, update the affected tests to match.
 
@@ -222,6 +227,9 @@ Use `yarn commit` for an interactive prompt. Run `yarn version:check` if you've 
 
 - Import types from `@strapi/types` — extend or improve them rather than duplicating locally.
 - Never use `any` when a proper type exists or can be reasonably defined. Prefer `unknown` otherwise.
+- Type entity identifiers with `Data.ID` (numeric/db `id`) and `Data.DocumentID` (`documentId`) from `import type { Data } from '@strapi/types'` — never raw `string`, `number` or `string | number`. A value that can be either is `Data.ID | Data.DocumentID`. They may become branded types later, so raw primitives would break.
+- Type schema uids with `UID.ContentType` (content types), `UID.Component` (components) and `UID.Schema` (either) from `import type { UID } from '@strapi/types'`; use `UID.CollectionType` / `UID.SingleType` only when the kind matters — never raw `string`, except in the packages `@strapi/types` itself depends on (`@strapi/utils`, `@strapi/database`, `@strapi/logger`, `@strapi/permissions`; see its `package.json`), which can't import it without a cycle. Uids that may not be registered yet (e.g. in the Content-Type Builder) are `Internal.UID.*`.
+- Give uids and ids their type where the value comes from — annotate params, fields and test fixtures (`const uid: UID.ContentType = 'api::article.article'`) — instead of casting with `as UID.*` / `as Data.ID`. For request params, annotate the destructure at the controller boundary (`const { model }: { model: UID.ContentType } = ctx.params`) rather than casting; the annotation is not a runtime check, so still resolve the uid and fail when it is unknown (as `packages/core/content-manager/server/src/middlewares/routing.ts` does with a 404). Cast only other values from outside the type system: request bodies, DB rows (morph `type` columns, lifecycle `event.model.uid`), stored JSON, and callbacks typed as `string` in the packages above. Existing casts in the codebase are not a precedent.
 - Run `yarn test:ts` before pushing.
 
 ### Linting & Formatting
@@ -256,7 +264,8 @@ yarn prettier:check # check only
 
 ## Notes for Agents
 
-- **`examples/`** apps are sandboxes only — use them to reproduce and test fixes, never commit changes to them unless specifically asked to do so. **Exception:** `examples/complex` is the **migration test fixture** (schemas, seeds, `validate-migration.js`, DB tooling); CI runs `migration_v5` against it via `tests/migration/`. It may relocate under `tests/migration/` in the future.
-- **Workspace deps** — internal `packages/` deps reference each other with pinned semver versions (e.g. `"5.42.0"`), not `workspace:*`. The `workspace:*` protocol is only used in `examples/` apps and some root devDeps.
+- **`examples/`** apps are sandboxes only — use them to reproduce and test fixes, never commit changes to them unless specifically asked to do so. **Exception:** `examples/complex` is the **migration test fixture** (schemas, seeds, `validate-migration.js`, DB tooling); CI runs `migration_v5` against it via `tests-next/migration/`. It may relocate under `tests-next/migration/` in the future.
+- **Workspace deps** — internal `packages/` deps reference each other with pinned semver versions (e.g. `"5.42.0"`), not `workspace:*`. The `workspace:*` protocol is only used in `examples/` apps, the private `tests-next/*` test workspaces (never published, so they follow the workspace instead of a release version), and some root devDeps.
 - **Entity Service is deprecated** — always use the Document Service (`strapi.documents`) for content operations.
-- **Lifecycle phases** — `strapi.isLoaded` must be `true` before accessing services. Plugins and DB are not available until after the `load()` phase.
+- **Lifecycle phases** — `strapi.isLoaded` becomes `true` only when `load()` finishes, so it is `false` in every `register` and `bootstrap` function. Services and plugins are available from `register` on, but `strapi.db.query()`, `strapi.documents(uid)` methods and `strapi.store` work only from `strapi.db.init()` on (see the "Ready from" table of the page below). Query the database from a `bootstrap` function or later, never from `register`: models exist after `strapi.db.init()` and tables after `strapi.db.schema.sync()`, both early in the bootstrap phase. See [docs/docs/architecture/02-server-lifecycle.md](docs/docs/architecture/02-server-lifecycle.md).
+- **Contributor docs** — Knowledge about how internals work lives in `docs/docs/packages/<repo path>/` (one folder per package, mirrors `packages/`) and `docs/docs/architecture/` (topics that cross packages). Read the page of a package before you change it. When you change behavior that a page describes, update the page or set `status: needs-review` in its frontmatter with a `review_notes` item. See [docs/AGENTS.md](docs/AGENTS.md) and the `contributor-docs` skill.

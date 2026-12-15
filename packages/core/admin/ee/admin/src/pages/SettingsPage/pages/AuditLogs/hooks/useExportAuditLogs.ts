@@ -16,6 +16,7 @@ import {
   AUDIT_LOGS_EXPORT_TOKEN_HEADER,
   AUDIT_LOGS_EXPORT_UNTIL_HEADER,
 } from '../../../../../../../../shared/utils/audit-log-export';
+import { expandLegacyActionFilters } from '../utils/legacyActions';
 
 const DEFAULT_FILE_NAME = 'audit-logs.csv';
 
@@ -66,7 +67,11 @@ const useExportAuditLogs = () => {
     };
   }, []);
 
-  const exportAuditLogs = async (filters: unknown, totalEntries: number) => {
+  const exportAuditLogs = async (
+    filters: unknown,
+    totalEntries: number,
+    extraParams: Record<string, unknown> = {}
+  ) => {
     if (isExportingRef.current) {
       return;
     }
@@ -88,7 +93,8 @@ const useExportAuditLogs = () => {
       do {
         const { data, headers }: FetchResponse<Blob> = await get<Blob>('/admin/audit-logs/export', {
           params: {
-            ...(filters ? { filters } : {}),
+            ...extraParams,
+            ...(filters ? { filters: expandLegacyActionFilters(filters) } : {}),
             ...(cursor ? { cursor } : {}),
             ...(until ? { until } : {}),
             ...(token ? { token } : {}),

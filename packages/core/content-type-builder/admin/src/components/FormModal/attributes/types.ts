@@ -4,7 +4,7 @@ import * as yup from 'yup';
 
 import { getRelationType } from '../../../utils/getRelationType';
 import { getTrad } from '../../../utils/getTrad';
-import { toRegressedEnumValue } from '../../../utils/toRegressedEnumValue';
+import { toGraphQLEnumName, toRegressedEnumValue } from '../../../utils/toRegressedEnumValue';
 
 import {
   alreadyUsedAttributeNames,
@@ -176,7 +176,7 @@ export const attributeTypes = {
             }
             const duplicates = uniq(
               values
-                .map(toRegressedEnumValue)
+                .map(toGraphQLEnumName)
                 .filter((value, index, values) => values.indexOf(value) !== index)
             );
 
@@ -308,8 +308,8 @@ export const attributeTypes = {
           modifiedData.name,
         ];
 
-        const forbiddenTargetAttributeName = initialForbiddenName.filter(
-          (val) => val !== initialData.targetAttribute
+        const forbiddenTargetAttributeName = new Set(
+          initialForbiddenName.filter((val) => val !== initialData.targetAttribute)
         );
 
         return schema
@@ -322,7 +322,7 @@ export const attributeTypes = {
                 return false;
               }
 
-              return !forbiddenTargetAttributeName.includes(value);
+              return !forbiddenTargetAttributeName.has(value);
             },
           })
           .required(errorsTrads.required.id);

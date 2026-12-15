@@ -1,20 +1,45 @@
-import { curry, isObject, isEmpty, isArray, isNil, cloneDeep, omit } from 'lodash/fp';
+import { isObject, isPlainObject, isEmpty, cloneDeep, omit } from 'lodash';
 
-import { isScalarAttribute } from '../content-types';
+import { curry } from '../curry';
+import { constants, isScalarAttribute } from '../content-types';
 import { isOperator } from '../operators';
 import traverseFactory, { type Parent } from './factory';
 import type { Model } from '../types';
 
 const isObj = (value: unknown): value is Record<string, unknown> => isObject(value);
 
+const { ID_ATTRIBUTE, DOC_ID_ATTRIBUTE } = constants;
+
+const operatorMapModels = new WeakMap<Model, Model>();
+
+export const isOperatorMapSchema = (schema: Model | undefined) =>
+  schema !== undefined && operatorMapModels.has(schema);
+
+const createOperatorMapSchema = (schema: Model): Model => {
+  const model = operatorMapModels.get(schema) ?? schema;
+  const operatorMapSchema: Model = { ...model, attributes: Object.create(null) };
+  operatorMapModels.set(operatorMapSchema, model);
+
+  return operatorMapSchema;
+};
+
 /** True if this object should be walked as a filter subtree (operators / attributes), not an opaque operand. */
-const isFilterLikeObject = (value: Record<string, unknown>, schema?: Model) =>
-  Object.keys(value).some((k) => isOperator(k) || Boolean(schema?.attributes?.[k]));
+const isFilterLikeObject = (value: Record<string, unknown>, schema?: Model) => {
+  const model = schema === undefined ? undefined : (operatorMapModels.get(schema) ?? schema);
+
+  return Object.keys(value).some(
+    (k) =>
+      isOperator(k) ||
+      k === ID_ATTRIBUTE ||
+      k === DOC_ID_ATTRIBUTE ||
+      Boolean(model?.attributes?.[k])
+  );
+};
 
 const filters = traverseFactory()
   .intercept(
     // Intercept filters arrays and apply the traversal to each one individually
-    isArray,
+    Array.isArray,
     async (visitor, options, filters, { recurse }) => {
       return Promise.all(
         filters.map((filter, i) => {
@@ -27,7 +52,9 @@ const filters = traverseFactory()
           return recurse(visitor, { ...options, path: newPath }, filter);
         })
         // todo: move that to the visitors
-      ).then((res) => res.filter((val) => !(isObject(val) && isEmpty(val))));
+      ).then((res) =>
+        res.filter((val) => !((isPlainObject(val) || Array.isArray(val)) && isEmpty(val)))
+      );
     }
   )
   .intercept(
@@ -42,7 +69,7 @@ const filters = traverseFactory()
     transform: cloneDeep,
 
     remove(key, data) {
-      return omit(key, data);
+      return omit(data, key);
     },
 
     set(key, value, data) {
@@ -58,10 +85,10 @@ const filters = traverseFactory()
     },
   }))
   // Ignore null or undefined values
-  .ignore(({ value }) => isNil(value))
+  .ignore(({ value }) => value == null)
   // Recursion on operators (non attributes)
   .on(
-    ({ attribute }) => isNil(attribute),
+    ({ attribute }) => attribute == null,
     async ({ key, visitor, path, value, schema, getModel, attribute }, { set, recurse }) => {
       const parent: Parent = { key, path, schema, attribute };
 
@@ -74,14 +101,17 @@ const filters = traverseFactory()
         isOperator(key) &&
         key !== '$not' &&
         isObj(value) &&
-        !isArray(value) &&
+        !Array.isArray(value) &&
         !isFilterLikeObject(value, schema)
       ) {
         set(key, value);
         return;
       }
 
-      set(key, await recurse(visitor, { schema, path, getModel, parent }, value));
+      const valueSchema =
+        key === ID_ATTRIBUTE || key === DOC_ID_ATTRIBUTE ? createOperatorMapSchema(schema) : schema;
+
+      set(key, await recurse(visitor, { schema: valueSchema, path, getModel, parent }, value));
     }
   )
   // Handle relation recursion
@@ -136,14 +166,17 @@ const filters = traverseFactory()
 
     set(key, newValue);
   })
-  // Scalar fields: recurse into operator maps (e.g. { $contains: 'x' }) so visitors see nested keys.
+  // Scalar fields: recurse into operator maps (e.g. { $contains: 'x' }) and lists so visitors see nested keys.
   .onAttribute(
-    ({ attribute, value }) =>
-      Boolean(isScalarAttribute(attribute)) && isObj(value) && !isArray(value),
+    ({ attribute, value }) => Boolean(isScalarAttribute(attribute)) && isObj(value),
     async ({ key, visitor, path, value, schema, getModel, attribute }, { set, recurse }) => {
       const parent: Parent = { key, path, schema, attribute };
+      const operatorMapSchema = createOperatorMapSchema(schema);
 
-      set(key, await recurse(visitor, { schema, path, getModel, parent }, value));
+      set(
+        key,
+        await recurse(visitor, { schema: operatorMapSchema, path, getModel, parent }, value)
+      );
     }
   );
 

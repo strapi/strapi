@@ -1,5 +1,5 @@
 import fse from 'fs-extra';
-import { defaultsDeep } from 'lodash/fp';
+import { defaultsDeep } from 'lodash';
 import { koaBody, KoaBodyMiddlewareOptions } from 'koa-body';
 import mime from 'mime-types';
 import type Koa from 'koa';
@@ -12,6 +12,15 @@ const defaults = {
   patchKoa: true,
 };
 
+// formidable's own default, applied when `formidable.maxFileSize` is not configured
+export const DEFAULT_MAX_FILE_SIZE = 200 * 1024 * 1024;
+
+const getMaxFileSize = (config: Config) => {
+  const limit = Number(config.formidable?.maxFileSize);
+
+  return Number.isFinite(limit) ? limit : DEFAULT_MAX_FILE_SIZE;
+};
+
 function ensureFileMimeType(file: any): void {
   if (!file.type) {
     file.type = mime.lookup(file.name) || 'application/octet-stream';
@@ -22,8 +31,16 @@ function getFiles(ctx: Koa.Context) {
   return ctx?.request?.files?.files;
 }
 
+function sortFilesAsSent(ctx: Koa.Context, sentOrder: Map<unknown, number>) {
+  Object.values(ctx.request.files ?? {}).forEach((files) => {
+    if (Array.isArray(files)) {
+      files.sort((a, b) => (sentOrder.get(a) ?? 0) - (sentOrder.get(b) ?? 0));
+    }
+  });
+}
+
 const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
-  const bodyConfig: Config = defaultsDeep(defaults, config);
+  const bodyConfig: Config = defaultsDeep({}, config, defaults);
 
   let gqlEndpoint: string | undefined;
   if (strapi.plugin('graphql')) {
@@ -37,7 +54,20 @@ const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
       await next();
     } else {
       try {
-        await koaBody(bodyConfig)(ctx, async () => {});
+        const sentOrder = new Map<unknown, number>();
+
+        await koaBody({
+          ...bodyConfig,
+          formidable: {
+            ...bodyConfig.formidable,
+            onFileBegin(name, file) {
+              sentOrder.set(file, sentOrder.size);
+              bodyConfig.formidable?.onFileBegin?.call(this, name, file);
+            },
+          },
+        })(ctx, async () => {});
+
+        sortFilesAsSent(ctx, sentOrder);
 
         const files = getFiles(ctx);
 
@@ -61,7 +91,10 @@ const bodyMiddleware: Core.MiddlewareFactory<Config> = (config, { strapi }) => {
           error.message.includes('maxFileSize') &&
           error.message.includes('exceeded')
         ) {
-          return ctx.payloadTooLarge('FileTooBig');
+          return ctx.payloadTooLarge('FileTooBig', {
+            code: 'FileTooBig',
+            limit: getMaxFileSize(bodyConfig),
+          });
         }
 
         throw error;

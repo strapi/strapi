@@ -8,11 +8,25 @@ import type { Context } from 'koa';
 
 import { getService } from '../utils';
 import { ACTIONS, FILE_MODEL_UID } from '../constants';
-import { validateBulkUpdateBody, validateUploadBody } from './validation/admin/upload';
+import {
+  validateBulkUpdateBody,
+  validateUploadBody,
+  validateUploadFileBody,
+} from './validation/admin/upload';
 import { findEntityAndCheckPermissions } from './utils/find-entity-and-check-permissions';
 import { Config, FileInfo } from '../types';
 import { prepareUploadRequest, type FileUploadError } from '../utils/mime-validation';
 import type { UploadFileInfo } from '../../../shared/contracts/files';
+import type { UrlFetchProgress } from '../services/file';
+
+/**
+ * Minimum delay between two `file:progress` frames for the same URL.
+ *
+ * `fetchUrlToInputFile` reports once per streamed chunk (~8000 calls for a 512MB file at
+ * 64KB chunks); at ~5 frames a second a 10s transfer costs ~50 frames, which is plenty for
+ * a bar the user watches.
+ */
+const URL_FETCH_PROGRESS_INTERVAL_MS = 200;
 
 export default {
   async bulkUpdateFileInfo(ctx: Context) {
@@ -288,7 +302,14 @@ export default {
       throw new errors.ValidationError(validationErrors[0]?.message || 'Validation failed');
     }
 
-    const data = await validateUploadBody({ fileInfo }, false);
+    const data = await validateUploadFileBody({ fileInfo });
+
+    // Plugins may give the copy the original's settings, so the user must be able to read it
+    const copyOf = data.fileInfo?.copyOf;
+    if (copyOf != null) {
+      await findEntityAndCheckPermissions(userAbility, ACTIONS.read, FILE_MODEL_UID, copyOf);
+    }
+
     const [uploadedFile] = await uploadService.upload({ data, files: [validFiles[0]] }, { user });
 
     if (uploadedFile.mime?.startsWith('image/')) {
@@ -312,6 +333,7 @@ export default {
    * Accepts JSON body with URLs and fetches them server-side.
    * Streams Server-Sent Events as each URL is fetched and uploaded:
    * - file:fetching  — when starting to fetch a URL
+   * - file:progress  — throttled byte progress of the remote → server temp file transfer
    * - file:uploading — when upload starts for a fetched file
    * - file:complete  — when a file is successfully uploaded
    * - file:error     — when a URL fetch or upload fails
@@ -375,11 +397,42 @@ export default {
         writeSSE('file:fetching', { url, index: i, total });
 
         try {
+          // `fetchUrlToInputFile` reports raw, unthrottled progress — coalescing it into a
+          // sane frame rate is the caller's job. State is per URL: the loop is sequential.
+          let lastProgressAt = 0;
+          let hasAnnouncedSize = false;
+          let hasReachedTotal = false;
+
+          const onFetchProgress = ({ bytesWritten, totalBytes }: UrlFetchProgress) => {
+            // The frame that reaches the total always goes out, or a throttled last chunk
+            // leaves the row short of 100% until `file:complete`.
+            const isFinal = !hasReachedTotal && totalBytes !== null && bytesWritten >= totalBytes;
+            if (
+              hasAnnouncedSize &&
+              !isFinal &&
+              Date.now() - lastProgressAt < URL_FETCH_PROGRESS_INTERVAL_MS
+            ) {
+              return;
+            }
+
+            hasAnnouncedSize = true;
+            hasReachedTotal = hasReachedTotal || isFinal;
+            lastProgressAt = Date.now();
+
+            writeSSE('file:progress', {
+              index: i,
+              loadedBytes: bytesWritten,
+              totalBytes,
+              phase: 'fetch',
+            });
+          };
+
           // Fetch URL to temp file
           const { file } = await fileService.fetchUrlToInputFile(
             url,
             tmpWorkingDirectory,
-            sizeLimit
+            sizeLimit,
+            onFetchProgress
           );
           const fileName = file.originalFilename;
 
@@ -425,7 +478,12 @@ export default {
         } catch (error) {
           const errorMessage = error instanceof Error ? error.message : String(error);
           uploadErrors.push({ name: url, message: errorMessage });
-          writeSSE('file:error', { url, index: i, message: errorMessage });
+          writeSSE('file:error', {
+            url,
+            index: i,
+            message: errorMessage,
+            ...(error instanceof errors.ApplicationError && { details: error.details }),
+          });
         }
       }
 

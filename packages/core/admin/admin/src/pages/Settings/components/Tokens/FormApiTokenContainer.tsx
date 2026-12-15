@@ -4,6 +4,7 @@ import { Box, Field, Flex, Grid, TextInput, Typography } from '@strapi/design-sy
 import { FormikErrors } from 'formik';
 import { useIntl } from 'react-intl';
 
+import { FormikPluginFormFields } from '../../../../components/PluginFormFields';
 import { useAuth } from '../../../../features/Auth';
 
 import { LifeSpanInput } from './LifeSpanInput';
@@ -15,6 +16,10 @@ import type { AdminApiToken } from '../../../../../../shared/contracts/admin-tok
 import type { ApiToken, ContentApiApiToken } from '../../../../../../shared/contracts/api-token';
 import type { AdminTokenOwner } from '../../../../../../shared/contracts/shared';
 import type { AuthContextValue } from '../../../../features/Auth';
+
+const EMPTY_ERRORS: NonNullable<FormApiTokenContainerProps['errors']> = {};
+const EMPTY_VALUES: NonNullable<FormApiTokenContainerProps['values']> = {};
+const EMPTY_API_TOKEN: NonNullable<FormApiTokenContainerProps['apiToken']> = {};
 
 interface FormApiTokenContainerProps {
   errors?: FormikErrors<Pick<ContentApiApiToken, 'name' | 'description' | 'lifespan' | 'type'>>;
@@ -40,12 +45,12 @@ const formatAdminUserName = (
 };
 
 export const FormApiTokenContainer = ({
-  errors = {},
+  errors = EMPTY_ERRORS,
   onChange,
   canEditInputs,
   isCreating,
-  values = {},
-  apiToken = {},
+  values = EMPTY_VALUES,
+  apiToken = EMPTY_API_TOKEN,
   kind,
   onDispatch,
   setHasChangedPermissions,
@@ -183,6 +188,13 @@ export const FormApiTokenContainer = ({
                 />
               </Field.Root>
             </Grid.Item>
+          )}
+          {kind === 'content-api' && (
+            <FormikPluginFormFields
+              form="content-api-token"
+              entityId={isCreating ? undefined : apiToken?.id}
+              disabled={!canEditInputs}
+            />
           )}
         </Grid.Root>
       </Flex>
