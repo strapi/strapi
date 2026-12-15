@@ -125,4 +125,47 @@ describe('@strapi/provider-graphql-yoga', () => {
     const json = (await response.json()) as { errors?: Array<{ message: string }> };
     expect(json.errors?.[0]?.message).toBe('Blocked by validation rule');
   });
+
+  it('honors providerOptions.graphiql over landingPage for playground and CSP', async () => {
+    const provider = await yogaProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: true,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: { graphiql: false },
+    });
+
+    expect(provider.isPlaygroundEnabled()).toBe(false);
+    expect(provider.getCspDirectives?.()).toEqual({});
+  });
+
+  it('uses formatError output that is already a GraphQLError instance', async () => {
+    const formatError = vi.fn((formatted, error) => {
+      if (error instanceof GraphQLError) {
+        return new GraphQLError('Wrapped', { nodes: error.nodes, path: formatted.path });
+      }
+      return formatted;
+    });
+
+    const provider = await yogaProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError,
+      providerOptions: {},
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ boom }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as { errors?: Array<{ message: string }> };
+    expect(json.errors?.[0]?.message).toBe('Wrapped');
+  });
 });

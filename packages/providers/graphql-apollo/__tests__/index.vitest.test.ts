@@ -133,4 +133,64 @@ describe('@strapi/provider-graphql-apollo', () => {
 
     await provider.destroy?.();
   });
+
+  it('handles HEAD requests and empty POST bodies', async () => {
+    const provider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: {},
+    });
+
+    const headResponse = await provider.fetch(
+      new Request('http://localhost:1337/graphql', { method: 'HEAD' }),
+      { state: {} }
+    );
+    expect([200, 204, 400, 405]).toContain(headResponse.status);
+
+    const emptyPost = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+      }),
+      { state: {} }
+    );
+    expect(emptyPost.status).toBe(400);
+
+    await provider.destroy?.();
+  });
+
+  it('merges providerOptions.validationRules with Strapi validationRules', async () => {
+    const rejectWorld: ValidationRule = (ctx) => ({
+      Field(node) {
+        if (node.name.value === 'hello') {
+          ctx.reportError(new GraphQLError('Blocked in providerOptions', { nodes: node }));
+        }
+      },
+    });
+
+    const provider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: true,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: { validationRules: [rejectWorld] },
+    });
+
+    const response = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ hello }' }),
+      }),
+      { state: {} }
+    );
+    const json = (await response.json()) as { errors?: Array<{ message: string }> };
+    expect(json.errors?.[0]?.message).toBe('Blocked in providerOptions');
+
+    await provider.destroy?.();
+  });
 });
