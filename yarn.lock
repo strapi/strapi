@@ -11310,60 +11310,6 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/design-system@npm:2.5.0":
-  version: 2.5.0
-  resolution: "@strapi/design-system@npm:2.5.0"
-  dependencies:
-    "@base-ui/react": "npm:1.7.0"
-    "@codemirror/lang-json": "npm:6.0.1"
-    "@codemirror/state": "npm:6.7.1"
-    "@codemirror/view": "npm:6.43.0"
-    "@floating-ui/react-dom": "npm:2.1.0"
-    "@internationalized/date": "npm:3.5.4"
-    "@internationalized/number": "npm:3.5.3"
-    "@radix-ui/react-accordion": "npm:1.2.2"
-    "@radix-ui/react-alert-dialog": "npm:1.1.5"
-    "@radix-ui/react-avatar": "npm:1.1.2"
-    "@radix-ui/react-checkbox": "npm:1.1.3"
-    "@radix-ui/react-context": "npm:1.1.1"
-    "@radix-ui/react-dialog": "npm:1.1.5"
-    "@radix-ui/react-dismissable-layer": "npm:1.1.4"
-    "@radix-ui/react-dropdown-menu": "npm:2.1.5"
-    "@radix-ui/react-focus-guards": "npm:1.1.1"
-    "@radix-ui/react-focus-scope": "npm:1.1.1"
-    "@radix-ui/react-popover": "npm:1.1.5"
-    "@radix-ui/react-progress": "npm:1.1.1"
-    "@radix-ui/react-radio-group": "npm:1.2.2"
-    "@radix-ui/react-scroll-area": "npm:1.2.2"
-    "@radix-ui/react-switch": "npm:1.1.2"
-    "@radix-ui/react-tabs": "npm:1.1.2"
-    "@radix-ui/react-tooltip": "npm:1.1.7"
-    "@radix-ui/react-use-callback-ref": "npm:1.1.0"
-    "@strapi/ui-primitives": "npm:2.5.0"
-    "@tanstack/react-virtual": "npm:^3.10.8"
-    "@uiw/react-codemirror": "npm:4.22.2"
-    class-variance-authority: "npm:0.7.1"
-    clsx: "npm:2.1.1"
-    lodash: "npm:4.18.1"
-    react-remove-scroll: "npm:2.5.10"
-    tailwind-merge: "npm:3.6.0"
-    tailwindcss: "npm:4.3.3"
-  peerDependencies:
-    "@shadcn/lint": ^0.2.3
-    "@strapi/icons": ^2.0.0 || ^2.0.0-beta || ^2.0.0-alpha || ^2.3.0-alpha
-    "@types/react": ^18.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
-    styled-components: ^6.0.0
-  peerDependenciesMeta:
-    "@shadcn/lint":
-      optional: true
-    "@types/react":
-      optional: true
-  checksum: 10c0/6a7d7ec5cb42f60d8690d063c4b3f38df8b8ab6520044ddb8561cbbc80588236a410d7045ca988674cbf96623f3d487f401960dbddd521ad9c435728d7e0158b
-  languageName: node
-  linkType: hard
-
 "@strapi/design-system@npm:2.6.0":
   version: 2.6.0
   resolution: "@strapi/design-system@npm:2.6.0"
@@ -11568,21 +11514,6 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/icons@npm:2.5.0":
-  version: 2.5.0
-  resolution: "@strapi/icons@npm:2.5.0"
-  peerDependencies:
-    "@types/react": ^18.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
-    styled-components: ^6.0.0
-  peerDependenciesMeta:
-    "@types/react":
-      optional: true
-  checksum: 10c0/f09d0ebc3f41854775f4f5762f5fd2af2025629aa865be483b374b73c57831b3f20826af500adb415c758bcef2db8b67e6c6030b8a221167c4734d1890cb2e19
-  languageName: node
-  linkType: hard
-
 "@strapi/icons@npm:2.6.0":
   version: 2.6.0
   resolution: "@strapi/icons@npm:2.6.0"
@@ -11768,8 +11699,8 @@ __metadata:
     "@strapi/admin": "npm:5.66.0"
     "@strapi/admin-test-utils": "npm:5.66.0"
     "@strapi/database": "npm:5.66.0"
-    "@strapi/design-system": "npm:2.5.0"
-    "@strapi/icons": "npm:2.5.0"
+    "@strapi/design-system": "npm:2.6.0"
+    "@strapi/icons": "npm:2.6.0"
     "@strapi/strapi": "npm:5.66.0"
     "@strapi/types": "npm:5.66.0"
     "@strapi/utils": "npm:5.66.0"
@@ -12334,41 +12265,6 @@ __metadata:
     typescript: "npm:5.9.3"
   languageName: unknown
   linkType: soft
-
-"@strapi/ui-primitives@npm:2.5.0":
-  version: 2.5.0
-  resolution: "@strapi/ui-primitives@npm:2.5.0"
-  dependencies:
-    "@radix-ui/number": "npm:1.1.0"
-    "@radix-ui/primitive": "npm:1.1.1"
-    "@radix-ui/react-collection": "npm:1.1.1"
-    "@radix-ui/react-compose-refs": "npm:1.1.1"
-    "@radix-ui/react-context": "npm:1.1.1"
-    "@radix-ui/react-direction": "npm:1.1.0"
-    "@radix-ui/react-dismissable-layer": "npm:1.1.4"
-    "@radix-ui/react-focus-guards": "npm:1.1.1"
-    "@radix-ui/react-focus-scope": "npm:1.1.1"
-    "@radix-ui/react-popper": "npm:1.2.1"
-    "@radix-ui/react-portal": "npm:1.1.3"
-    "@radix-ui/react-primitive": "npm:2.0.1"
-    "@radix-ui/react-slot": "npm:1.1.1"
-    "@radix-ui/react-use-controllable-state": "npm:1.1.0"
-    "@radix-ui/react-use-layout-effect": "npm:1.1.0"
-    "@radix-ui/react-use-previous": "npm:1.1.0"
-    "@radix-ui/react-visually-hidden": "npm:1.1.1"
-    "@tanstack/react-virtual": "npm:^3.10.8"
-    aria-hidden: "npm:1.2.4"
-    react-remove-scroll: "npm:2.5.10"
-  peerDependencies:
-    "@types/react": ^18.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
-  peerDependenciesMeta:
-    "@types/react":
-      optional: true
-  checksum: 10c0/5e0900e3714d1b7d29182f09cbb9f0a2ab24a684fa1eaa6dad67e042f9f235c8ca1ab544f99154c623bfcdccd00918640e0e8a4091087c8880cc0198433e5ae5
-  languageName: node
-  linkType: hard
 
 "@strapi/ui-primitives@npm:2.6.0":
   version: 2.6.0
@@ -17710,7 +17606,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"clsx@npm:2.1.1, clsx@npm:^2.1.1":
+"clsx@npm:^2.1.1":
   version: 2.1.1
   resolution: "clsx@npm:2.1.1"
   checksum: 10c0/c4c8eb865f8c82baab07e71bfa8897c73454881c4f99d6bc81585aecd7c441746c1399d08363dc096c550cceaf97bd4ce1e8854e1771e9998d9f94c4fe075839
@@ -32589,13 +32485,6 @@ __metadata:
   version: 1.0.0
   resolution: "tagged-tag@npm:1.0.0"
   checksum: 10c0/91d25c9ffb86a91f20522cefb2cbec9b64caa1febe27ad0df52f08993ff60888022d771e868e6416cf2e72dab68449d2139e8709ba009b74c6c7ecd4000048d1
-  languageName: node
-  linkType: hard
-
-"tailwind-merge@npm:3.6.0":
-  version: 3.6.0
-  resolution: "tailwind-merge@npm:3.6.0"
-  checksum: 10c0/a728d929f4786bcb48641db4228cc8c006a7545491783a658fb4d24d177dab960620991d17805a047309228de50ab949ca8d9e112c30183da0432367796ae186
   languageName: node
   linkType: hard
 
