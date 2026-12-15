@@ -1,8 +1,5 @@
 import path from 'node:path';
 import url from 'node:url';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import * as tar from 'tar';
 import retry from 'async-retry';
 
@@ -158,20 +155,27 @@ async function downloadGithubRepo(rootPath: string, { owner, repo, branch, subPa
     throw new Error(`Failed to download ${url}`);
   }
 
-  await pipeline(
-    Readable.fromWeb(res.body as WebReadableStream),
-    tar.x({
-      cwd: rootPath,
-      strip: filePath ? filePath.split('/').length + 1 : 1,
-      filter(path) {
-        if (filePath) {
-          return path.split('/').slice(1).join('/').startsWith(filePath);
-        }
+  await extractTarball(res.body, rootPath, filePath);
+}
 
-        return true;
-      },
-    })
-  );
+/**
+ * Extract a GitHub tarball into `rootPath`. A GitHub tarball has one top folder
+ * (`<owner>-<repo>-<sha>/`): it is removed, and with `filePath` only the entries under that
+ * path are extracted, without the path.
+ */
+async function extractTarball(input: tar.TarInput, rootPath: string, filePath: string | null) {
+  await tar.extract({
+    input,
+    cwd: rootPath,
+    strip: filePath ? filePath.split('/').length + 1 : 1,
+    filter(path) {
+      if (filePath) {
+        return path.split('/').slice(1).join('/').startsWith(filePath);
+      }
+
+      return true;
+    },
+  });
 }
 
 function isLocalTemplate(template: string) {

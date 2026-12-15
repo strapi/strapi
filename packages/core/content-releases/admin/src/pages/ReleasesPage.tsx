@@ -12,7 +12,10 @@ import {
   GradientBadge,
   Table,
   useField,
+  usePluginListHeaders,
+  usePluginToolbarFilters,
   withEncodedUserParams,
+  SettingsListToolbarFilters,
 } from '@strapi/admin/strapi-admin';
 import { useLicenseLimits } from '@strapi/admin/strapi-admin/ee';
 import {
@@ -46,7 +49,7 @@ import { ReleaseDrawer, type ReleaseDrawerValues } from '../components/ReleaseDr
 import { ReleaseStatusBadge, STATUS_MESSAGES } from '../components/ReleaseStatusBadge';
 import { ScheduleFilterInput } from '../components/ScheduleFilterInput';
 import { CalendarBlank, PaperPlaneTilt } from '../components/ScheduleIcons';
-import { PERMISSIONS } from '../constants';
+import { HOOKS, PERMISSIONS } from '../constants';
 import {
   useGetReleasesQuery,
   useGetReleaseSettingsQuery,
@@ -57,6 +60,11 @@ import { isBaseQueryError } from '../utils/api';
 import { splitScheduleFilterValue, toReleasesApiFilters } from '../utils/scheduleFilters';
 import { getTimezoneOffset } from '../utils/time';
 
+import type { ReleaseDataResponse } from '../../../shared/contracts/releases';
+import type {
+  PluginListHeader,
+  unstable_InjectableSettingsListToolbarFilter as InjectableToolbarFilter,
+} from '@strapi/admin/strapi-admin';
 import type { MessageDescriptor } from 'react-intl';
 
 type ReleaseRow = GetReleases.Response['data'][number];
@@ -104,7 +112,8 @@ const isReleasePast = (release: ReleaseRow) =>
  * paper plane one behind us: it ran, or its date passed.
  *
  * The date is the schedule, the one the sort and the "Scheduled for" filter use: a release
- * published by hand without one stays "Not scheduled".
+ * published by hand without one stays "Not scheduled", and one published by hand before it shows
+ * the date alone until that date passes.
  */
 const ScheduleCell = ({ release, isPast }: { release: ReleaseRow; isPast: boolean }) => {
   const { formatMessage, formatDate, formatTime } = useIntl();
@@ -127,6 +136,7 @@ const ScheduleCell = ({ release, isPast }: { release: ReleaseRow; isPast: boolea
   const scheduledAt = new Date(release.scheduledAt);
   const absoluteTime = `${formatDate(scheduledAt, { day: 'numeric', month: 'short', year: 'numeric', timeZone })} • ${formatTime(scheduledAt, { timeZone, hourCycle: 'h23' })} ${getTimezoneOffset(timeZone, scheduledAt)}`;
   const Icon = isPast ? PaperPlaneTilt : CalendarBlank;
+  const ranEarly = release.releasedAt != null && scheduledAt.getTime() > Date.now();
 
   return (
     <Flex gap={2} alignItems="center">
@@ -134,9 +144,15 @@ const ScheduleCell = ({ release, isPast }: { release: ReleaseRow; isPast: boolea
         <Icon width="1.6rem" height="1.6rem" aria-hidden />
       </Flex>
       <SentenceCase textColor={isPast ? 'neutral600' : 'neutral800'}>
-        {/* Browser-zone default title would contradict the release-zone text */}
-        <RelativeTime timestamp={scheduledAt} title={absoluteTime} />
-        {` • ${absoluteTime}`}
+        {ranEarly ? (
+          absoluteTime
+        ) : (
+          <>
+            {/* Browser-zone default title would contradict the release-zone text */}
+            <RelativeTime timestamp={scheduledAt} title={absoluteTime} />
+            {` • ${absoluteTime}`}
+          </>
+        )}
       </SentenceCase>
     </Flex>
   );
@@ -484,6 +500,72 @@ interface ReleasesTableProps {
   onClearFilters?: () => void;
 }
 
+/**
+ * A header of the releases list. A header a plugin adds renders its cells with `cellFormatter`,
+ * which gets the release
+ */
+type ReleasesTableHeader = PluginListHeader<ReleaseDataResponse>;
+
+/** Arguments of the `INJECT_COLUMN_IN_RELEASES_TABLE` hook */
+interface InjectReleasesColumnsArgs {
+  displayedHeaders: ReleasesTableHeader[];
+}
+
+/** Arguments of the `INJECT_IN_RELEASES_FILTERS` hook */
+interface InjectReleasesFiltersArgs {
+  displayedFilters: InjectableToolbarFilter[];
+}
+
+const RELEASES_TABLE_HEADERS: ReleasesTableHeader[] = [
+  {
+    name: 'name',
+    label: { id: 'content-releases.pages.Releases.table.header.name', defaultMessage: 'name' },
+  },
+  {
+    name: 'status',
+    label: { id: 'content-releases.pages.Releases.table.header.status', defaultMessage: 'status' },
+  },
+  {
+    name: 'schedule',
+    label: {
+      id: 'content-releases.pages.Releases.table.header.schedule',
+      defaultMessage: 'schedule',
+    },
+  },
+  {
+    name: 'entries',
+    label: {
+      id: 'content-releases.pages.Releases.table.header.entries',
+      defaultMessage: 'entries',
+    },
+  },
+  {
+    name: 'releaseCondition',
+    label: {
+      id: 'content-releases.pages.Releases.table.header.release-mode',
+      defaultMessage: 'release mode',
+    },
+  },
+];
+
+// A click on a link or a control in a plugin cell does its own thing, not open the release
+const CONTROL_SELECTOR =
+  'a, button, input, select, textarea, label, [role="button"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="combobox"]';
+
+// A click in a menu, popover or dialog that a plugin cell opens in a portal bubbles to the row
+// through React, though it isn't in the row. Like the Media Library rows, the row ignores it
+// rather than stopping it, so the click still reaches the document, where the menu listens.
+const isClickFromWithin = (event: React.MouseEvent<HTMLElement>) =>
+  event.target instanceof Node && event.currentTarget.contains(event.target);
+
+const stopControlClicks = (event: React.MouseEvent<HTMLElement>) => {
+  const control = (event.target as Element).closest(CONTROL_SELECTOR);
+
+  if (control && event.currentTarget.contains(control)) {
+    event.stopPropagation();
+  }
+};
+
 const ReleasesTable = ({
   releases = EMPTY_RELEASES,
   isLoading = false,
@@ -493,43 +575,11 @@ const ReleasesTable = ({
   const { formatMessage } = useIntl();
   const navigate = useNavigate();
 
-  const headers = [
-    {
-      name: 'name',
-      label: formatMessage({
-        id: 'content-releases.pages.Releases.table.header.name',
-        defaultMessage: 'name',
-      }),
-    },
-    {
-      name: 'status',
-      label: formatMessage({
-        id: 'content-releases.pages.Releases.table.header.status',
-        defaultMessage: 'status',
-      }),
-    },
-    {
-      name: 'schedule',
-      label: formatMessage({
-        id: 'content-releases.pages.Releases.table.header.schedule',
-        defaultMessage: 'schedule',
-      }),
-    },
-    {
-      name: 'entries',
-      label: formatMessage({
-        id: 'content-releases.pages.Releases.table.header.entries',
-        defaultMessage: 'entries',
-      }),
-    },
-    {
-      name: 'releaseCondition',
-      label: formatMessage({
-        id: 'content-releases.pages.Releases.table.header.release-mode',
-        defaultMessage: 'release mode',
-      }),
-    },
-  ];
+  const headers = usePluginListHeaders<ReleaseDataResponse>(
+    HOOKS.INJECT_COLUMN_IN_RELEASES_TABLE,
+    RELEASES_TABLE_HEADERS,
+    { first: 'name' }
+  );
 
   return (
     <Table.Root rows={releases} headers={headers} isLoading={isLoading}>
@@ -572,26 +622,55 @@ const ReleasesTable = ({
               <Table.Row
                 key={release.id}
                 cursor="pointer"
-                onClick={() => navigate(`${release.id}`)}
+                onClick={(event) => {
+                  if (isClickFromWithin(event)) {
+                    navigate(`${release.id}`);
+                  }
+                }}
               >
-                <Table.Cell width="30%" maxWidth="30rem">
-                  <ReleaseName release={release} isPast={isPast} />
-                </Table.Cell>
-                <Table.Cell>
-                  <ReleaseStatusBadge status={release.status} />
-                </Table.Cell>
-                <Table.Cell>
-                  <ScheduleCell release={release} isPast={isPast} />
-                </Table.Cell>
-                <Table.Cell>
-                  <EntriesCell release={release} isMuted={isPast} />
-                </Table.Cell>
-                <Table.Cell>
-                  <ReleaseConditionBadge
-                    releaseCondition={release.releaseCondition}
-                    isMuted={isPast}
-                  />
-                </Table.Cell>
+                {headers.map(({ name, cellFormatter }) => {
+                  switch (name) {
+                    case 'name':
+                      return (
+                        <Table.Cell key={name} width="30%" maxWidth="30rem">
+                          <ReleaseName release={release} isPast={isPast} />
+                        </Table.Cell>
+                      );
+                    case 'status':
+                      return (
+                        <Table.Cell key={name}>
+                          <ReleaseStatusBadge status={release.status} />
+                        </Table.Cell>
+                      );
+                    case 'schedule':
+                      return (
+                        <Table.Cell key={name}>
+                          <ScheduleCell release={release} isPast={isPast} />
+                        </Table.Cell>
+                      );
+                    case 'entries':
+                      return (
+                        <Table.Cell key={name}>
+                          <EntriesCell release={release} isMuted={isPast} />
+                        </Table.Cell>
+                      );
+                    case 'releaseCondition':
+                      return (
+                        <Table.Cell key={name}>
+                          <ReleaseConditionBadge
+                            releaseCondition={release.releaseCondition}
+                            isMuted={isPast}
+                          />
+                        </Table.Cell>
+                      );
+                    default:
+                      return (
+                        <Table.Cell key={name} onClick={stopControlClicks}>
+                          {cellFormatter?.(release)}
+                        </Table.Cell>
+                      );
+                  }
+                })}
               </Table.Row>
             );
           })}
@@ -626,12 +705,14 @@ const ReleasesPage = () => {
   const { page, pageSize = DEFAULT_PAGE_SIZE, sort = DEFAULT_SORT } = query;
   // A hand-edited URL can make `$and` a string or an object
   const appliedFilters = Array.isArray(query.filters?.$and) ? query.filters.$and : [];
-  const hasFilters = appliedFilters.length > 0;
+  const { toolbarFilters, plugins } = usePluginToolbarFilters(HOOKS.INJECT_IN_RELEASES_FILTERS);
+  const hasFilters = appliedFilters.length > 0 || plugins !== undefined;
   const response = useGetReleasesQuery({
     page,
     pageSize,
     sort,
-    filters: hasFilters ? { $and: toReleasesApiFilters(appliedFilters) } : undefined,
+    filters: appliedFilters.length > 0 ? { $and: toReleasesApiFilters(appliedFilters) } : undefined,
+    plugins,
   });
   const filterOptions = useReleasesFilterOptions();
   const { data: settings, isLoading: isLoadingSettings } = useGetReleaseSettingsQuery();
@@ -670,7 +751,8 @@ const ReleasesPage = () => {
   };
 
   const clearFilters = () => {
-    setQuery({ filters: undefined, page: 1 });
+    // The toolbar filters too: "Clear all" and the empty state's "Clear filters" clear every filter
+    setQuery({ filters: undefined, plugins: undefined, page: 1 });
   };
 
   const toggleCreateDrawer = () => {
@@ -703,6 +785,8 @@ const ReleasesPage = () => {
         type: 'danger',
         message: formatAPIError(response.error),
       });
+
+      return response.error;
     } else {
       // Otherwise, the response returns an object with 'error', handle a generic error
       toggleNotification({
@@ -772,7 +856,17 @@ const ReleasesPage = () => {
                 )}
               </>
             }
-            endActions={<ReleasesSort value={String(sort)} onChange={changeSort} />}
+            endActions={
+              <>
+                {toolbarFilters.length > 0 && (
+                  // Mobile: a row of its own. Wider: right before Sort
+                  <div className="basis-full md:basis-auto">
+                    <SettingsListToolbarFilters filters={toolbarFilters} />
+                  </div>
+                )}
+                <ReleasesSort value={String(sort)} onChange={changeSort} />
+              </>
+            }
           />
           <Filters.Popover />
         </Filters.Root>
@@ -853,3 +947,4 @@ const ReleasesPage = () => {
 };
 
 export { ReleasesPage };
+export type { InjectReleasesColumnsArgs, InjectReleasesFiltersArgs, ReleasesTableHeader };

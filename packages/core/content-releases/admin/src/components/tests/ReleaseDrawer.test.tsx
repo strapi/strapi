@@ -2,6 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@tests/utils';
 
 import { ReleaseDrawer } from '../ReleaseDrawer';
 
+import type { unstable_FormFieldsProps } from '@strapi/admin/strapi-admin';
+import type { RenderOptions } from '@strapi/admin/strapi-admin/test';
+
 const NEW_RELEASE = {
   name: '',
   isScheduled: true,
@@ -19,7 +22,35 @@ const SCHEDULED_RELEASE = {
   releaseCondition: 'allow_partial',
 } as const;
 
-const renderDrawer = (props: Partial<React.ComponentProps<typeof ReleaseDrawer>> = {}) =>
+/** A plugin field that sets `{ teams: ['blue'] }` when clicked, and shows its server error */
+const TeamsField = ({ value, error, onChange, entityId, copyOf }: unstable_FormFieldsProps) => (
+  <>
+    <button type="button" onClick={() => onChange({ teams: ['blue'] })}>
+      {`Teams of ${entityId ?? 'new'}: ${JSON.stringify(value ?? null)}`}
+    </button>
+    {copyOf ? <p>{`Copy of ${copyOf}`}</p> : null}
+    {error ? <p>{`Teams error: ${String(error)}`}</p> : null}
+  </>
+);
+
+// The app's form fields with the teams field on the release form
+const teamsFormFields = {
+  get: (form: string) => (form === 'release' ? [{ pluginId: 'teams', Component: TeamsField }] : []),
+  replaces: () => false,
+} as unknown as NonNullable<NonNullable<RenderOptions['providerOptions']>['formFields']>;
+
+/** A 400 the server answers when a plugin refuses its value, at `plugins.<pluginId>` */
+const pluginValidationError = (pluginId: string, message: string) => ({
+  status: 400,
+  name: 'ValidationError' as const,
+  message,
+  details: { errors: [{ path: ['plugins', pluginId], message, name: 'ValidationError' }] },
+});
+
+const renderDrawer = (
+  props: Partial<React.ComponentProps<typeof ReleaseDrawer>> = {},
+  { withTeamsField = false } = {}
+) =>
   render(
     <ReleaseDrawer
       open
@@ -29,7 +60,8 @@ const renderDrawer = (props: Partial<React.ComponentProps<typeof ReleaseDrawer>>
       submitLabel="Save"
       initialValues={SCHEDULED_RELEASE}
       {...props}
-    />
+    />,
+    withTeamsField ? { providerOptions: { formFields: teamsFormFields } } : undefined
   );
 
 describe('ReleaseDrawer', () => {
@@ -323,5 +355,88 @@ describe('ReleaseDrawer keyboard and validation', () => {
 
     await waitFor(() => expect(allOrNothing).toHaveFocus());
     expect(allOrNothing).toBeChecked();
+  });
+
+  describe('plugin fields', () => {
+    it('shows no plugin section without a plugin field', async () => {
+      renderDrawer();
+
+      await screen.findByRole('dialog', { name: 'Edit release' });
+      expect(screen.queryByRole('button', { name: /^Teams of/ })).not.toBeInTheDocument();
+    });
+
+    it('shows a plugin field after the release mode, with the edited release id', async () => {
+      renderDrawer({ releaseId: 12 }, { withTeamsField: true });
+
+      const field = await screen.findByRole('button', { name: 'Teams of 12: null' });
+      const mode = screen.getByRole('radio', { name: 'Release all ready items' });
+
+      expect(mode.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('gives a plugin field the release a new one starts from', async () => {
+      renderDrawer({ copyOf: 4 }, { withTeamsField: true });
+
+      await screen.findByRole('button', { name: 'Teams of new: null' });
+      expect(screen.getByText('Copy of 4')).toBeInTheDocument();
+    });
+
+    it('sends the plugin values once the field changed, and only then', async () => {
+      const onSubmit = jest.fn();
+      const { user } = renderDrawer({ onSubmit }, { withTeamsField: true });
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('plugins');
+
+      await user.click(screen.getByRole('button', { name: 'Teams of new: null' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+      expect(onSubmit.mock.calls[1][0]).toEqual({
+        name: 'Autumn campaign',
+        scheduledAt: new Date('2099-08-20T07:30:00.000Z'),
+        timezone: 'Europe/Paris',
+        releaseCondition: 'allow_partial',
+        plugins: { teams: { teams: ['blue'] } },
+      });
+    });
+
+    it("shows the server's error on the plugin field", async () => {
+      const onSubmit = jest
+        .fn()
+        .mockResolvedValue(pluginValidationError('teams', 'Pick a team you belong to'));
+      const { user } = renderDrawer({ onSubmit }, { withTeamsField: true });
+
+      await user.click(await screen.findByRole('button', { name: 'Teams of new: null' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(await screen.findByText('Teams error: Pick a team you belong to')).toBeInTheDocument();
+    });
+
+    it('starts the plugin field again when the drawer opens again', async () => {
+      const props = {
+        onClose: jest.fn(),
+        onSubmit: jest.fn(),
+        title: 'Edit release',
+        submitLabel: 'Save',
+        initialValues: SCHEDULED_RELEASE,
+        releaseId: 12,
+      };
+      const { user, rerender } = render(<ReleaseDrawer open {...props} />, {
+        providerOptions: { formFields: teamsFormFields },
+      });
+
+      await user.click(await screen.findByRole('button', { name: 'Teams of 12: null' }));
+      expect(screen.getByRole('button', { name: /Teams of 12: \{/ })).toBeInTheDocument();
+
+      rerender(<ReleaseDrawer open={false} {...props} />);
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Edit release' })).not.toBeInTheDocument()
+      );
+      rerender(<ReleaseDrawer open {...props} />);
+
+      expect(await screen.findByRole('button', { name: 'Teams of 12: null' })).toBeInTheDocument();
+    });
   });
 });

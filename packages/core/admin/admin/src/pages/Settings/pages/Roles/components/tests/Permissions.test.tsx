@@ -304,9 +304,7 @@ describe('hasLocaleValidationErrors() — ref API', () => {
 });
 
 /**
- * Regression test for CMS-627.
- *
- * On the Create/Edit Admin Token screen the permission matrix is rendered with
+ * Regression test: on the Create/Edit Admin Token screen the permission matrix is rendered with
  * `userPermissions` so selections are restricted to what the token owner is
  * allowed to grant. In that mode the per-subcategory "Select all" checkbox for
  * plugins/settings did nothing: plugin/setting permissions are stored with

@@ -51,7 +51,8 @@ describe('VersionsList', () => {
 
     // Displays the right info for each version
     const versions = screen.getAllByRole('link');
-    expect(within(versions[0]).getByText(/current/i)).toBeInTheDocument();
+    expect(within(versions[0]).getByRole('heading')).toHaveTextContent(/current/i);
+    expect(within(versions[0]).getAllByText(/current/i)).toHaveLength(1);
     expect(within(versions[0]).queryByText(/by/i)).not.toBeInTheDocument();
     expect(within(versions[1]).queryByText(/current/i)).not.toBeInTheDocument();
     expect(within(versions[1]).getByText(/draft/i)).toBeInTheDocument();
@@ -62,7 +63,7 @@ describe('VersionsList', () => {
 
     // Displays the source of each version
     expect(within(versions[0]).getByText('Admin panel')).toBeInTheDocument();
-    expect(within(versions[1]).getByText('Admin API')).toBeInTheDocument();
+    expect(within(versions[1]).getByText('Content API')).toBeInTheDocument();
 
     // Redirects to 2nd version on click
     await user.click(versions[1]);

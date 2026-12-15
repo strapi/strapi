@@ -1,6 +1,7 @@
 import knex from 'knex';
 
 import createQueryBuilder from '../query-builder';
+import { createScopeRegistry } from '../scopes';
 import type { Database } from '../..';
 
 /**
@@ -61,6 +62,7 @@ const buildDb = ({
     getConnection(tableNameArg?: string) {
       return tableNameArg ? connection(tableNameArg) : connection;
     },
+    unstable_scopes: createScopeRegistry(),
     metadata: {
       get(metaUid: string) {
         if (metaUid === uid) {

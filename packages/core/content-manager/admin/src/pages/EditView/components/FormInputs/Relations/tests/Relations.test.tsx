@@ -84,11 +84,14 @@ describe('Relations', () => {
     mockHasBeenNearViewport.mockReturnValue(true);
   });
 
-  const renderRelationNavigation = (relation: {
-    documentId: string;
-    locale: string | null;
-    name: string;
-  }) => {
+  const renderRelationNavigation = (
+    relation: {
+      documentId: string;
+      locale: string | null;
+      name: string;
+    },
+    search = '?plugins[i18n][locale]=en'
+  ) => {
     server.use(
       http.get<{ model: string; id: string; fieldName: string }>(
         '/content-manager/relations/:model/:id/:fieldName',
@@ -147,9 +150,7 @@ describe('Relations', () => {
             </Routes>
           ),
         },
-        initialEntries: [
-          '/content-manager/collection-types/api::address.address/12345?plugins[i18n][locale]=en',
-        ],
+        initialEntries: [`/content-manager/collection-types/api::address.address/12345${search}`],
       }
     );
   };
@@ -791,6 +792,131 @@ describe('Relations', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(
       '/content-manager/collection-types/api::category.category/localized-intermediate?plugins[i18n][locale]=fr'
     );
+  });
+
+  describe('plugin URL params', () => {
+    // The whole location, not a part of it
+    const exactly = (text: string) =>
+      new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+
+    // Two plugins, one value with characters that must stay encoded in the URL
+    const pluginsSearch =
+      '?plugins[i18n][locale]=en&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25';
+
+    it('keeps them when opening a related entry in full page, with its own locale', async () => {
+      const { user } = renderRelationNavigation(
+        { documentId: 'localized-intermediate', locale: 'fr', name: 'Localized intermediate' },
+        pluginsSearch
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Localized intermediate' }));
+      await user.click(screen.getByRole('button', { name: 'Go to entry' }));
+
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        exactly(
+          '/content-manager/collection-types/api::category.category/localized-intermediate?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+        )
+      );
+    });
+
+    it('sends them with the requests of a related entry opened in the modal', async () => {
+      const requestedParams: URLSearchParams[] = [];
+      server.use(
+        http.get(
+          '/content-manager/collection-types/:model/localized-intermediate',
+          ({ request }) => {
+            requestedParams.push(new URL(request.url).searchParams);
+
+            return HttpResponse.json({
+              data: {
+                id: 1,
+                documentId: 'localized-intermediate',
+                locale: 'fr',
+                name: 'Localized intermediate',
+              },
+              meta: { availableLocales: [], availableStatus: [] },
+            });
+          }
+        )
+      );
+
+      const { user } = renderRelationNavigation(
+        { documentId: 'localized-intermediate', locale: 'fr', name: 'Localized intermediate' },
+        // The admin fetch client sends param values unencoded, so no & or % here
+        '?plugins[i18n][locale]=en&plugins[spaces][space]=fr&plugins[teams][team]=core'
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Localized intermediate' }));
+
+      await waitFor(() => expect(requestedParams.length).toBeGreaterThan(0));
+      expect(Object.fromEntries(requestedParams[0])).toMatchObject({
+        locale: 'fr',
+        space: 'fr',
+        team: 'core',
+      });
+    });
+
+    it('keeps them in the link of a relation opened in a new tab', async () => {
+      server.use(
+        http.get('/content-manager/content-types/:model/configuration', () =>
+          HttpResponse.json({
+            data: {
+              ...mockData.contentManager.collectionTypeConfiguration,
+              contentType: {
+                ...mockData.contentManager.collectionTypeConfiguration.contentType,
+                settings: {
+                  ...mockData.contentManager.collectionTypeConfiguration.contentType.settings,
+                  relationOpenMode: 'newTab',
+                },
+              },
+            },
+          })
+        )
+      );
+
+      const { user } = renderRelationNavigation(
+        { documentId: 'localized-intermediate', locale: 'fr', name: 'Localized intermediate' },
+        pluginsSearch
+      );
+
+      expect(await screen.findByRole('link', { name: /Localized intermediate/ })).toHaveAttribute(
+        'href',
+        '/content-manager/collection-types/api::category.category/localized-intermediate?plugins[i18n][locale]=fr&plugins[spaces][space]=fr&plugins[teams][team]=a%26b%25'
+      );
+
+      const tab = { opener: window } as unknown as Window;
+      const open = jest.spyOn(window, 'open').mockReturnValue(tab);
+
+      await user.click(screen.getByRole('link', { name: /Localized intermediate/ }));
+
+      // Opened without `noopener`, so the new tab gets a copy of this tab's sessionStorage
+      expect(open).toHaveBeenCalledWith(
+        expect.stringContaining('/localized-intermediate?plugins[i18n][locale]=fr'),
+        '_blank'
+      );
+      expect(tab.opener).toBeNull();
+      open.mockRestore();
+    });
+
+    it('adds no query to the full page URL when there is no locale or plugin param', async () => {
+      const { user } = renderRelationNavigation(
+        {
+          documentId: 'non-localized-intermediate',
+          locale: null,
+          name: 'Non-localized intermediate',
+        },
+        ''
+      );
+
+      await user.click(await screen.findByRole('button', { name: 'Non-localized intermediate' }));
+      await user.click(screen.getByRole('button', { name: 'Go to entry' }));
+
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        exactly(
+          '/content-manager/collection-types/api::category.category/non-localized-intermediate'
+        )
+      );
+    });
   });
 
   describe('Load More', () => {

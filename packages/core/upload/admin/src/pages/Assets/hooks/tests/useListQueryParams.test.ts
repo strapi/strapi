@@ -32,6 +32,55 @@ describe('useListQueryParams', () => {
 
       expect(result.current.location.search).toBe('?folder=7');
     });
+
+    describe('keeps a toolbar filter value with & and % intact', () => {
+      const renderWithPluginValue = () =>
+        renderHook(
+          () => ({
+            folders: useFolderNavigation(),
+            search: useAssetSearch(),
+            sort: useListSort(),
+            params: useListQueryParams<{ plugins?: { spaces?: { space?: string } } }>(),
+          }),
+          { initialEntries: ['/?plugins[spaces][space]=a%26b%25c&_q=cat'] }
+        );
+
+      it('when opening a folder', () => {
+        const { result } = renderWithPluginValue();
+
+        act(() => {
+          result.current.folders.navigateToFolderId(4);
+        });
+
+        expect(result.current.params[0].query.plugins?.spaces?.space).toBe('a&b%c');
+        expect(result.current.folders.currentFolderId).toBe(4);
+      });
+
+      it('when going back to the root and clearing the search', () => {
+        const { result } = renderWithPluginValue();
+
+        act(() => {
+          result.current.folders.navigateToRoot();
+        });
+
+        expect(result.current.params[0].query).toEqual({ plugins: { spaces: { space: 'a&b%c' } } });
+      });
+
+      it('when searching and sorting', () => {
+        const { result } = renderWithPluginValue();
+
+        act(() => {
+          result.current.search.setSearchQuery('dog');
+        });
+        act(() => {
+          result.current.sort.setSortBy('oldestUploads');
+        });
+
+        expect(result.current.params[0].query.plugins?.spaces?.space).toBe('a&b%c');
+        expect(result.current.search.searchQuery).toBe('dog');
+        expect(result.current.sort.sortBy).toBe('oldestUploads');
+      });
+    });
   });
 
   describe('with ListQueryStateProvider', () => {

@@ -162,4 +162,47 @@ describe('Table', () => {
 
     expect(screen.getByTestId('location')).toHaveTextContent(encoded);
   });
+
+  describe('ActionBar', () => {
+    it('shows the selection count by default', () => {
+      render(
+        <Table.Root rows={mockRows} defaultSelectedRows={mockRows} headers={mockHeaders}>
+          <Table.ActionBar />
+        </Table.Root>
+      );
+
+      expect(screen.getByText('2 rows selected')).toBeInTheDocument();
+    });
+
+    it('shows the label it is given instead of the count', () => {
+      render(
+        <Table.Root rows={mockRows} defaultSelectedRows={mockRows} headers={mockHeaders}>
+          <Table.ActionBar label="2 entries in 2 spaces" />
+        </Table.Root>
+      );
+
+      expect(screen.getByText('2 entries in 2 spaces')).toBeInTheDocument();
+      expect(screen.queryByText('2 rows selected')).not.toBeInTheDocument();
+    });
+
+    it('shows the selection count when the label is null', () => {
+      render(
+        <Table.Root rows={mockRows} defaultSelectedRows={mockRows} headers={mockHeaders}>
+          <Table.ActionBar label={null} />
+        </Table.Root>
+      );
+
+      expect(screen.getByText('2 rows selected')).toBeInTheDocument();
+    });
+
+    it('shows nothing when no row is selected, even with a label', () => {
+      render(
+        <Table.Root rows={mockRows} headers={mockHeaders}>
+          <Table.ActionBar label="2 entries in 2 spaces" />
+        </Table.Root>
+      );
+
+      expect(screen.queryByText('2 entries in 2 spaces')).not.toBeInTheDocument();
+    });
+  });
 });

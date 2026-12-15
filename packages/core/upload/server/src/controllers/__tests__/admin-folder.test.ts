@@ -2,8 +2,16 @@ import type { Context } from 'koa';
 import { errors } from '@strapi/utils';
 
 import adminFolderController from '../admin-folder';
+import { getService } from '../../utils';
+import { validateCreateFolder, validateUpdateFolder } from '../validation/admin/folder';
 
 jest.mock('../../utils');
+
+const mockValidateUpdate = jest.fn();
+jest.mock('../validation/admin/folder', () => ({
+  validateCreateFolder: jest.fn(),
+  validateUpdateFolder: jest.fn(() => mockValidateUpdate),
+}));
 
 describe('Admin Folder Controller - find', () => {
   const folders = [{ id: 1 }, { id: 2 }];
@@ -47,6 +55,19 @@ describe('Admin Folder Controller - find', () => {
     } as any;
   });
 
+  it('leaves the plugins param out of the folders query', async () => {
+    const query = { sort: 'name:ASC', plugins: { spaces: { space: 'france' } } };
+    const permissionsManager = global.strapi.admin.services.permission.createPermissionsManager();
+
+    await call(query, {});
+
+    expect(permissionsManager.validateQuery).toHaveBeenCalledWith({ sort: 'name:ASC' });
+    expect(transform).toHaveBeenCalledWith(
+      'plugin::upload.folder',
+      expect.not.objectContaining({ plugins: expect.anything() })
+    );
+  });
+
   it('returns every folder without pagination metadata when no page is requested', async () => {
     await call({}, {});
 
@@ -81,5 +102,110 @@ describe('Admin Folder Controller - find', () => {
 
     expect(findMany).not.toHaveBeenCalled();
     expect(findPage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Admin Folder Controller - plugin steps', () => {
+  const user = { id: 1 };
+  const ability = {};
+  const folderService = {
+    exists: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    deleteByIds: jest.fn(),
+  };
+  const internalPrepare = jest.fn();
+  const save = jest.fn();
+
+  const callWith = (body: unknown, params: Record<string, unknown> = {}) => {
+    const ctx = {
+      params,
+      request: { body },
+      state: { user, userAbility: ability },
+      created: jest.fn(),
+      notFound: jest.fn(),
+    } as unknown as Context & { created: jest.Mock; notFound: jest.Mock };
+
+    return ctx;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.mocked(getService).mockReturnValue(folderService as never);
+    folderService.exists.mockResolvedValue(true);
+    folderService.create.mockImplementation(async (data) => ({ id: 9, ...data }));
+    folderService.update.mockImplementation(async (id, data) => ({ id, ...data }));
+    save.mockImplementation((saveEntity) => saveEntity());
+    internalPrepare.mockResolvedValue({ data: { name: 'from-plugin', parent: null }, save });
+
+    global.strapi = {
+      admin: {
+        services: {
+          'form-extensions': { internal_prepare: internalPrepare },
+          permission: {
+            createPermissionsManager: () => ({ sanitizeOutput: (data: unknown) => data }),
+          },
+        },
+      },
+    } as any;
+  });
+
+  it('runs the plugin steps on create, then checks and saves what they return', async () => {
+    const body = { name: 'Campaigns', parent: null, plugins: { spaces: { space: 'fr' } } };
+    const ctx = callWith(body);
+
+    await adminFolderController.create(ctx);
+
+    expect(internalPrepare).toHaveBeenCalledWith('upload-folder', { body, user, ability });
+    expect(validateCreateFolder).toHaveBeenCalledWith({ name: 'from-plugin', parent: null });
+    expect(folderService.create).toHaveBeenCalledWith(
+      { name: 'from-plugin', parent: null },
+      { user }
+    );
+    expect(ctx.created).toHaveBeenCalledWith({
+      data: { id: 9, name: 'from-plugin', parent: null },
+    });
+  });
+
+  it('deletes the new folder when a plugin fails after the create', async () => {
+    await adminFolderController.create(callWith({ name: 'Campaigns', parent: null }));
+
+    const undo = save.mock.calls[0][1];
+    await undo({ id: 9 });
+
+    expect(folderService.deleteByIds).toHaveBeenCalledWith([9]);
+  });
+
+  it('gives the plugin steps the folder id on update, and keeps the folder when they fail', async () => {
+    const body = { name: 'Campaigns', plugins: { spaces: { space: 'fr' } } };
+    const ctx = callWith(body, { id: '4' });
+
+    await adminFolderController.update(ctx);
+
+    expect(internalPrepare).toHaveBeenCalledWith('upload-folder', {
+      body,
+      user,
+      ability,
+      entityId: 4,
+    });
+    expect(validateUpdateFolder).toHaveBeenCalledWith('4');
+    expect(folderService.update).toHaveBeenCalledWith(
+      '4',
+      { name: 'from-plugin', parent: null },
+      { user }
+    );
+    expect(save.mock.calls[0]).toHaveLength(1);
+  });
+
+  it('answers 404 for a folder that does not exist, before any plugin step', async () => {
+    folderService.exists.mockResolvedValue(false);
+    const ctx = callWith({ name: 'Campaigns' }, { id: '404' });
+
+    await adminFolderController.update(ctx);
+
+    expect(folderService.exists).toHaveBeenCalledWith({ id: '404' });
+    expect(ctx.notFound).toHaveBeenCalledWith('folder not found');
+    expect(internalPrepare).not.toHaveBeenCalled();
+    expect(folderService.update).not.toHaveBeenCalled();
   });
 });

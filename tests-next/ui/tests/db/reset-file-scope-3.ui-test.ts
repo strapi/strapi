@@ -1,12 +1,12 @@
 import { writeProbe } from '@strapi/tests-shared';
 
-import { expect, test } from '../../fixtures/app';
+import { expect, test } from '../../fixtures';
 
-// Before this file, the database holds the previous file's data, or the worker's probe (written
-// after the snapshot) when this file is the first one the worker runs (single file, --grep,
-// shard). Both have the probe: in the default order the previous file is reset-file-scope-2,
-// whose test writes it. The file reset must run before this `beforeAll`, not between it and the
-// first test.
+// Before this file, the database holds what the previous file of the worker left, or the
+// worker's probe when this file is the first one the worker runs. Like reset-file-scope-2, the
+// check proves the restore when the probe is there: the first file of a worker, or a file after
+// one that writes it (with `--workers=1`, reset-file-scope-2). The file reset must run before
+// this `beforeAll`, not between it and the first test.
 
 let createdInBeforeAll: boolean | undefined;
 
