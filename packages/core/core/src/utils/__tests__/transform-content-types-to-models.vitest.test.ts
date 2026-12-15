@@ -169,6 +169,7 @@ const expectedModels = [
   },
   {
     uid: 'api::countries.countries',
+    draftAndPublish: false,
     singularName: 'country',
     tableName: 'countries',
     attributes: {
@@ -244,6 +245,7 @@ const expectedModels = [
   },
   {
     uid: 'api::categories.categories',
+    draftAndPublish: false,
     singularName: 'category',
     tableName: 'categories',
     attributes: {
@@ -261,6 +263,7 @@ const expectedModels = [
   },
   {
     uid: 'api::empty.empty',
+    draftAndPublish: false,
     singularName: 'empty',
     tableName: 'empty',
     attributes: { id: { type: 'increments' } },
@@ -310,6 +313,14 @@ describe('transformContentTypesToModels', () => {
       const models = transformContentTypesToModels(contentTypes, identifiers);
 
       expect(models).toMatchModels(expectedModels);
+    });
+
+    it.each([true, false])('retains the draft and publish setting when it is %s', (enabled) => {
+      const patched = patchContentTypes('countries', { options: { draftAndPublish: enabled } });
+      const models = transformContentTypesToModels(patched, identifiers);
+      const country = models.find((model) => model.uid === 'api::countries.countries');
+
+      expect(country?.draftAndPublish).toBe(enabled);
     });
 
     it.each(['id', 'document_id', 'ID', 'documentId'])(

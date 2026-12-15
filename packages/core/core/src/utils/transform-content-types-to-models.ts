@@ -311,6 +311,7 @@ export const transformContentTypesToModels = (
 
     const model: Model = {
       uid: contentType.uid,
+      draftAndPublish: contentType.options?.draftAndPublish === true,
       singularName: contentType.modelName,
       tableName: contentType.collectionName, // This gets shortened in metadata.loadModels(), so we don't shorten here or it will happen twice
       attributes: {

@@ -1,6 +1,7 @@
 import knex from 'knex';
 
 import createQueryBuilder from '../query-builder';
+import { buildStatusSortExpression } from '../helpers/order-by';
 import { createScopeRegistry } from '../scopes';
 import type { Database } from '../..';
 
@@ -24,6 +25,7 @@ type BuildDbOptions = {
   tableName?: string;
   i18n?: boolean;
   customStatus?: boolean;
+  draftAndPublish?: boolean;
 };
 
 const buildDb = ({
@@ -31,6 +33,7 @@ const buildDb = ({
   tableName = 'articles',
   i18n = false,
   customStatus = false,
+  draftAndPublish = false,
 }: BuildDbOptions = {}) => {
   // Real pg knex instance — used purely to render the SQL string (no connection).
   const connection = knex({ client: 'pg' });
@@ -54,6 +57,7 @@ const buildDb = ({
   const meta = {
     uid,
     tableName,
+    draftAndPublish,
     attributes,
   };
 
@@ -113,6 +117,52 @@ const extractStatusCase = (clause: string) => {
 };
 
 describe('Sorting a custom status attribute', () => {
+  it('matches published siblings when locale is null without mixing non-null locales', async () => {
+    const connection = knex({
+      client: 'better-sqlite3',
+      connection: { filename: ':memory:' },
+      useNullAsDefault: true,
+    });
+
+    try {
+      await connection.schema.createTable('articles', (table) => {
+        table.string('document_id');
+        table.string('locale');
+        table.integer('published_at');
+        table.integer('updated_at');
+      });
+      await connection('articles').insert([
+        { document_id: 'draft', locale: null, published_at: null, updated_at: 1 },
+        { document_id: 'published', locale: null, published_at: null, updated_at: 1 },
+        { document_id: 'published', locale: null, published_at: 1, updated_at: 1 },
+        { document_id: 'other-locale', locale: 'en', published_at: null, updated_at: 1 },
+        { document_id: 'other-locale', locale: 'fr', published_at: 1, updated_at: 1 },
+      ]);
+
+      const rows = await connection('articles as t0')
+        .select('document_id')
+        .whereNull('t0.published_at')
+        .orderBy(buildStatusSortExpression({ connection }, 'articles', 't0', true), 'desc');
+
+      expect(rows.map((row: { document_id: string }) => row.document_id)).toEqual([
+        'published',
+        'draft',
+        'other-locale',
+      ]);
+    } finally {
+      await connection.destroy();
+    }
+  });
+  it.each(['status', { status: 'asc' }] as const)(
+    'uses publication status for a legacy draft and publish model with sort %s',
+    (orderBy) => {
+      const { db, uid } = buildDb({ customStatus: true, draftAndPublish: true });
+      const qb = createQueryBuilder(uid, db);
+      qb.init({ orderBy, limit: 10 });
+      const { sql } = getSqlParts(qb);
+      expect(sql.toLowerCase()).toContain('case when');
+    }
+  );
   it.each([
     ['a string sort', 'status', 'asc'],
     ['an ascending object sort', { status: 'asc' }, 'asc'],
