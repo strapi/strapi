@@ -78,10 +78,10 @@ describe('@strapi/provider-graphql-apollo', () => {
     await provider.destroy?.();
   });
 
-  it('invokes Strapi formatError and enforces validationRules', async () => {
+  it('invokes Strapi formatError on parse, validation, and execution errors', async () => {
     const formatError = vi.fn((formatted) => ({
       ...formatted,
-      message: 'Sanitized Error',
+      message: `Sanitized: ${formatted.message}`,
       extensions: { code: 'STRAPI_TEST' },
     }));
 
@@ -102,25 +102,24 @@ describe('@strapi/provider-graphql-apollo', () => {
       providerOptions: {},
     });
 
-    expect(provider.isPlaygroundEnabled()).toBe(false);
-    expect(provider.getCspDirectives?.()).toEqual({});
-
-    const boomResponse = await provider.fetch(
+    // 1. Parse error
+    const parseResponse = await provider.fetch(
       new Request('http://localhost:1337/graphql', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ query: '{ boom }' }),
+        body: JSON.stringify({ query: '{ unclosed' }),
       }),
       { state: {} }
     );
-    const boomJson = (await boomResponse.json()) as {
+    const parseJson = (await parseResponse.json()) as {
       errors?: Array<{ message: string; extensions?: { code?: string } }>;
     };
     expect(formatError).toHaveBeenCalledTimes(1);
-    expect(boomJson.errors?.[0]?.message).toBe('Sanitized Error');
-    expect(boomJson.errors?.[0]?.extensions?.code).toBe('STRAPI_TEST');
+    expect(parseJson.errors?.[0]?.message).toContain('Sanitized:');
+    expect(parseJson.errors?.[0]?.extensions?.code).toBe('STRAPI_TEST');
 
-    const blockedResponse = await provider.fetch(
+    // 2. Validation error (from Strapi's validationRules)
+    const validationResponse = await provider.fetch(
       new Request('http://localhost:1337/graphql', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -128,10 +127,72 @@ describe('@strapi/provider-graphql-apollo', () => {
       }),
       { state: {} }
     );
-    const blockedJson = (await blockedResponse.json()) as { errors?: Array<{ message: string }> };
-    expect(blockedJson.errors?.[0]?.message).toBe('Sanitized Error');
+    const validationJson = (await validationResponse.json()) as {
+      errors?: Array<{ message: string; extensions?: { code?: string } }>;
+    };
+    expect(formatError).toHaveBeenCalledTimes(2);
+    expect(validationJson.errors?.[0]?.message).toBe('Sanitized: Blocked by validation rule');
+    expect(validationJson.errors?.[0]?.extensions?.code).toBe('STRAPI_TEST');
+
+    // 3. Execution error
+    const executionResponse = await provider.fetch(
+      new Request('http://localhost:1337/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '{ boom }' }),
+      }),
+      { state: {} }
+    );
+    const executionJson = (await executionResponse.json()) as {
+      errors?: Array<{ message: string; extensions?: { code?: string } }>;
+    };
+    expect(formatError).toHaveBeenCalledTimes(3);
+    expect(executionJson.errors?.[0]?.message).toBe('Sanitized: sensitive db error');
+    expect(executionJson.errors?.[0]?.extensions?.code).toBe('STRAPI_TEST');
 
     await provider.destroy?.();
+  });
+
+  it('returns valid unquoted Apollo CDN CSP directives when landingPage is enabled and empty when disabled', async () => {
+    const enabledProvider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: true,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: {},
+    });
+
+    const directives = enabledProvider.getCspDirectives?.();
+    expect(directives).toEqual({
+      'script-src': [
+        "'self'",
+        "'unsafe-inline'",
+        'https://embeddable-sandbox.cdn.apollographql.com',
+      ],
+      'img-src': ['https://apollo-server-landing-page.cdn.apollographql.com'],
+      'manifest-src': ["'self'", 'https://apollo-server-landing-page.cdn.apollographql.com'],
+      'frame-src': ["'self'", 'https://sandbox.embed.apollographql.com'],
+    });
+    expect(directives?.['img-src']).not.toContain(
+      "'apollo-server-landing-page.cdn.apollographql.com'"
+    );
+
+    await enabledProvider.destroy?.();
+
+    const disabledProvider = await apolloProvider.init({
+      schema: createTestSchema(),
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError: (formatted) => formatted,
+      providerOptions: {},
+    });
+
+    expect(disabledProvider.isPlaygroundEnabled()).toBe(false);
+    expect(disabledProvider.getCspDirectives?.()).toEqual({});
+
+    await disabledProvider.destroy?.();
   });
 
   it('handles HEAD requests and empty POST bodies', async () => {
@@ -163,7 +224,15 @@ describe('@strapi/provider-graphql-apollo', () => {
   });
 
   it('merges providerOptions.validationRules with Strapi validationRules', async () => {
-    const rejectWorld: ValidationRule = (ctx) => ({
+    const rejectBoom: ValidationRule = (ctx) => ({
+      Field(node) {
+        if (node.name.value === 'boom') {
+          ctx.reportError(new GraphQLError('Blocked by Strapi rule', { nodes: node }));
+        }
+      },
+    });
+
+    const rejectHello: ValidationRule = (ctx) => ({
       Field(node) {
         if (node.name.value === 'hello') {
           ctx.reportError(new GraphQLError('Blocked in providerOptions', { nodes: node }));
@@ -175,21 +244,23 @@ describe('@strapi/provider-graphql-apollo', () => {
       schema: createTestSchema(),
       endpoint: '/graphql',
       landingPage: true,
-      validationRules: [],
+      validationRules: [rejectBoom],
       formatError: (formatted) => formatted,
-      providerOptions: { validationRules: [rejectWorld] },
+      providerOptions: { validationRules: [rejectHello] },
     });
 
     const response = await provider.fetch(
       new Request('http://localhost:1337/graphql', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ query: '{ hello }' }),
+        body: JSON.stringify({ query: '{ hello boom }' }),
       }),
       { state: {} }
     );
     const json = (await response.json()) as { errors?: Array<{ message: string }> };
-    expect(json.errors?.[0]?.message).toBe('Blocked in providerOptions');
+    const messages = json.errors?.map((e) => e.message) ?? [];
+    expect(messages).toContain('Blocked by Strapi rule');
+    expect(messages).toContain('Blocked in providerOptions');
 
     await provider.destroy?.();
   });

@@ -1,5 +1,5 @@
 import { createHandler, type HandlerOptions } from 'graphql-http/lib/use/fetch';
-import { GraphQLError, specifiedRules, type GraphQLSchema, type ValidationRule } from 'graphql';
+import { GraphQLError, type GraphQLSchema, type ValidationRule } from 'graphql';
 import type { Providers } from '@strapi/types';
 
 type GraphQLHttpInitOptions = Providers.GraphQL.InitOptions<
@@ -37,18 +37,19 @@ const toGraphQLError = (formatted: Providers.GraphQL.FormattedError): GraphQLErr
 
 const init = async (options: GraphQLHttpInitOptions): Promise<Providers.GraphQL.Provider> => {
   const { schema, validationRules, formatError, providerOptions } = options;
-  const httpOptions = (providerOptions ?? {}) as GraphQLHttpProviderOptions;
+  const {
+    validationRules: userValidationRules,
+    onOperation: userOnOperation,
+    context: userContext,
+    formatError: userFormatError,
+    ...restHttpOptions
+  } = (providerOptions ?? {}) as GraphQLHttpProviderOptions;
 
-  const baseRules = [...specifiedRules, ...validationRules];
   const requestContextMap = new WeakMap<Request, Providers.GraphQL.Context>();
-
-  const userValidationRules = httpOptions.validationRules;
-  const userOnOperation = httpOptions.onOperation;
-  const userContext = httpOptions.context;
 
   // Hoist createHandler() into init() once so fetch() does not allocate a new handler per request
   const handler = createHandler<Providers.GraphQL.Context>({
-    ...httpOptions,
+    ...restHttpOptions,
     schema,
     async context(req, params) {
       const baseContext = requestContextMap.get(req.raw) ?? { state: {} };
@@ -65,29 +66,28 @@ const init = async (options: GraphQLHttpInitOptions): Promise<Providers.GraphQL.
       const merged = [...defaultRules, ...validationRules];
       if (typeof userValidationRules === 'function') {
         const extra = await userValidationRules(req, args, merged);
-        return [...merged, ...extra];
+        const ruleSet = new Set<ValidationRule>(extra);
+        for (const rule of validationRules) {
+          ruleSet.add(rule);
+        }
+        return Array.from(ruleSet);
       }
       if (Array.isArray(userValidationRules)) {
-        return [...baseRules, ...userValidationRules];
+        return Array.from(new Set<ValidationRule>([...merged, ...userValidationRules]));
       }
       return merged;
     },
-    async onOperation(req, args, result) {
-      let current = result;
-      if (current.errors && current.errors.length > 0) {
-        current = {
-          ...current,
-          errors: current.errors.map((err) => toGraphQLError(formatError(err.toJSON(), err))),
-        };
-      }
-      if (userOnOperation) {
-        const next = await userOnOperation(req, args, current);
-        if (next) {
-          return next;
-        }
-      }
-      return current;
+    formatError(err) {
+      const preFormatted = userFormatError ? userFormatError(err) : err;
+      const gqlErr =
+        preFormatted instanceof GraphQLError
+          ? preFormatted
+          : new GraphQLError(preFormatted.message, {
+              originalError: preFormatted,
+            });
+      return toGraphQLError(formatError(gqlErr.toJSON(), gqlErr));
     },
+    ...(userOnOperation ? { onOperation: userOnOperation } : {}),
   });
 
   return {

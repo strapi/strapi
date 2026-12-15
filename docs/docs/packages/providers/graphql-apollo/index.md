@@ -19,6 +19,7 @@ Set `provider: 'apollo'` in your GraphQL plugin config and pass Apollo Server 5 
 
 - Starts `ApolloServer` in `init()` and stops it in `destroy()`.
 - Maps Strapi's `landingPage` boolean to `ApolloServerPluginLandingPageLocalDefault` or `ApolloServerPluginLandingPageProductionDefault`.
+- Returns Apollo Sandbox CSP directives from `getCspDirectives()` when `landingPage` is enabled, and `{}` when disabled.
 - Streams chunked responses as a Web `ReadableStream`.
 
 ## Related
