@@ -6,7 +6,7 @@ import { ALLOWED_QUERY_PARAM_KEYS } from '../content-api-constants';
 import {
   type RouteLike,
   getExtraQueryKeysFromRoute,
-  getExtraRootKeysFromRouteBody,
+  getAllowedExtraRootKeysOfBody,
   getParsedQueryKeys,
   getParsedRootKeysOfBody,
 } from '../content-api-route-params';
@@ -83,7 +83,7 @@ const createAPISanitizers = (opts: APIOptions) => {
       );
     }
 
-    const allowedExtraRootKeys = getExtraRootKeysFromRouteBody(route);
+    const allowedExtraRootKeys = getAllowedExtraRootKeysOfBody(route);
 
     const nonWritableAttributes = getNonWritableAttributes(schema);
 

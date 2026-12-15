@@ -151,6 +151,51 @@ describe('after a route parsed the request', () => {
   });
 });
 
+describe('after a route parsed a JSON body schema wrapped in .optional(), .nullable() or .default()', () => {
+  const object = declared.body['application/json'];
+  // `amount` is not an attribute of the content type: only the route declares it.
+  const input = { title: 't', amount: 5 };
+
+  test.each([
+    ['optional', object.optional()],
+    ['nullable', object.nullable()],
+    ['default', object.default({ title: 'untitled', amount: 0 })],
+    ['optional and nullable', object.optional().nullable()],
+  ])('the helpers accept its keys, and still reject an undeclared key (%s)', async (_, schema) => {
+    const request = { body: { 'application/json': schema } };
+    // As registration keeps the wrapped schema of a route that `addInputParams` does not extend.
+    const route = { method: 'POST', path: '/orders', request, config: {} };
+    markRequestAsParsed(route, request);
+    const options = { route, strictParams: true };
+
+    await expect(sanitizers.input({ ...input }, articleModel, options)).resolves.toEqual(input);
+    await expect(validators.input({ ...input }, articleModel, options)).resolves.toBeUndefined();
+    await expect(
+      sanitizers.input({ ...input, other: 'x' }, articleModel, options)
+    ).resolves.toEqual(input);
+    await expect(validators.input({ ...input, other: 'x' }, articleModel, options)).rejects.toThrow(
+      'Invalid key other'
+    );
+  });
+
+  test('without the record, the helpers do not see through the wrapper, as on any route', async () => {
+    const route = {
+      method: 'POST',
+      path: '/orders',
+      request: { body: { 'application/json': object.optional() } },
+      config: {},
+    };
+    const options = { route, strictParams: true };
+
+    await expect(sanitizers.input({ ...input }, articleModel, options)).resolves.toEqual({
+      title: 't',
+    });
+    await expect(validators.input({ ...input }, articleModel, options)).rejects.toThrow(
+      'Invalid key amount'
+    );
+  });
+});
+
 describe('on a route that did not parse the request', () => {
   test('the helpers parse the declared keys, as they do on any route', async () => {
     const route = requestRoute();

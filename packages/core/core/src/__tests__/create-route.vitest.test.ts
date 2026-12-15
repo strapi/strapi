@@ -1058,6 +1058,31 @@ describe('the content API helpers on a created route', () => {
 
   const PARSED_REQUEST = Symbol.for('strapi.route.parsedRequest');
 
+  // `notify` is not an attribute of the content type: only the route declares it.
+  const optionalBodyRoute = createRoute({
+    method: 'POST',
+    path: '/optional-body-orders',
+    handler: 'api::order.order.optionalBody',
+    request: {
+      body: {
+        'application/json': z.object({ title: z.string(), notify: z.stringbool() }).optional(),
+      },
+    },
+  });
+
+  // Runs both helpers with `strictParams`, on a copy of the data, as a controller action does.
+  const checkInput = async (ctx: any, data: Record<string, unknown>) => {
+    const options = { route: ctx.state.route, strictParams: true };
+
+    return {
+      sanitized: await contentAPI.sanitize.input({ ...data }, model as any, options),
+      error: await contentAPI.validate.input({ ...data }, model as any, options).then(
+        () => null,
+        (error: Error) => error.message
+      ),
+    };
+  };
+
   const controller = {
     // A request that sends `x-parse: no` stands for an action that never calls `parseInput`.
     async urgent(ctx: any) {
@@ -1067,6 +1092,14 @@ describe('the content API helpers on a created route', () => {
       return {
         recorded: PARSED_REQUEST in ctx.state.route,
         sanitized: await contentAPI.sanitize.input(body, model as any, { route: ctx.state.route }),
+      };
+    },
+    async optionalBody(ctx: any) {
+      const { body } = await optionalBodyRoute.parseInput(ctx);
+
+      return {
+        declared: await checkInput(ctx, body ?? {}),
+        undeclared: await checkInput(ctx, { ...body, other: 'x' }),
       };
     },
   };
@@ -1111,7 +1144,7 @@ describe('the content API helpers on a created route', () => {
 
   beforeAll(async () => {
     app = await listen(
-      createApp([urgentRoute, urgentFunctionRoute, urgentQueryRoute], {
+      createApp([urgentRoute, urgentFunctionRoute, urgentQueryRoute, optionalBodyRoute], {
         'api::order.order': controller,
       })
     );
@@ -1169,5 +1202,20 @@ describe('the content API helpers on a created route', () => {
     const res = await post({ title: 't', urgent: 'maybe' }, { 'x-parse': 'no' }).expect(400);
 
     expect(res.body.error.details.errors[0].path).toEqual(['body', 'urgent']);
+  });
+
+  test('accept a declared key of an optional JSON body that the content type does not have', async () => {
+    const res = await request(app)
+      .post('/optional-body-orders')
+      .set('Authorization', 'Bearer ok')
+      .send({ title: 't', notify: 'false' })
+      .expect(200);
+
+    expect(res.body.declared).toEqual({ sanitized: { title: 't', notify: false }, error: null });
+    // A key that the route does not declare is still removed and rejected.
+    expect(res.body.undeclared).toEqual({
+      sanitized: { title: 't', notify: false },
+      error: 'Invalid key other',
+    });
   });
 });
