@@ -164,11 +164,65 @@ const createUploadProvider = <
   module: TModule & Providers.Upload.Factory<TOptions>
 ): TModule => module;
 
+/**
+ * Types a GraphQL provider module where an application writes it, and returns it unchanged, with
+ * its own type: `init`'s parameters and any members outside the contract keep theirs. Editors
+ * complete the contract members in JavaScript too. Annotate `init`'s options to narrow
+ * `providerOptions`, `schema`, `validationRules`, or `formatError`; without an annotation
+ * `providerOptions` is `Record<string, unknown>` and the GraphQL-specific generics are `unknown`.
+ *
+ * A provider package checks its module with `satisfies Providers.GraphQL.Factory<Options>` instead,
+ * which needs no runtime dependency on Strapi.
+ *
+ * @template TModule - The module itself. Pass it explicitly to type the module from a declared type.
+ * @template TOptions - `providerOptions`, inferred from `init`'s annotation.
+ * @template TSchema - Executable GraphQL schema type, inferred from `init`'s annotation.
+ * @template TValidationRule - Validation rule type, inferred from `init`'s annotation.
+ * @template TError - Raw error type passed to `formatError`, inferred from `init`'s annotation.
+ *
+ * @example
+ * import { factories } from '@strapi/strapi';
+ *
+ * export = factories.createGraphQLProvider({
+ *   init(options) {
+ *     return {
+ *       async fetch(request, context) {
+ *         return new Response(JSON.stringify({ data: null }));
+ *       },
+ *       isPlaygroundEnabled: () => Boolean(options.landingPage),
+ *     };
+ *   },
+ * });
+ */
+const createGraphQLProvider = <
+  TModule extends Providers.GraphQL.Factory<TOptions, TSchema, TValidationRule, TError>,
+  TOptions extends object = TModule extends Providers.GraphQL.Factory<
+    infer TInitOptions,
+    any,
+    any,
+    any
+  >
+    ? TInitOptions
+    : Record<string, unknown>,
+  TSchema = TModule extends Providers.GraphQL.Factory<any, infer TInitSchema, any, any>
+    ? TInitSchema
+    : unknown,
+  TValidationRule = TModule extends Providers.GraphQL.Factory<any, any, infer TInitRule, any>
+    ? TInitRule
+    : unknown,
+  TError = TModule extends Providers.GraphQL.Factory<any, any, any, infer TInitError>
+    ? TInitError
+    : unknown,
+>(
+  module: TModule & Providers.GraphQL.Factory<TOptions, TSchema, TValidationRule, TError>
+): TModule => module;
+
 export {
   createCoreController,
   createCoreService,
   createCoreRouter,
   createCoreValidator,
+  createGraphQLProvider,
   createUploadProvider,
   isCustomController,
 };
