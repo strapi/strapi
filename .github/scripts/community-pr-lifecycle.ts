@@ -269,6 +269,17 @@ type LifecycleOutcome = 'closed' | 'promoted' | null;
 
 const DAY_MS = 86_400_000;
 
+/**
+ * A positive whole number of days. A blank variable uses the fallback, matching the workflow.
+ * Anything else is rejected so a bad value cannot close or mark every community PR stale.
+ */
+const dayThreshold = (raw: string | undefined, fallback: number): number => {
+  const source = raw === undefined || raw.trim() === '' ? String(fallback) : raw.trim();
+  const value = Number(source);
+  if (!Number.isSafeInteger(value) || value <= 0) return Number.NaN;
+  return value;
+};
+
 /** Closes a PR that has been stale long enough, and cancels its Linear ticket. */
 async function closeStalePR(
   args: ScriptArgs,
@@ -387,9 +398,18 @@ async function processPR(
  */
 export async function processLifecycle(args: ScriptArgs): Promise<void> {
   const { github, context, core } = args;
+  const waitingOnAuthorDays = dayThreshold(process.env.WAITING_ON_AUTHOR_DAYS, 14);
+  const staleDays = dayThreshold(process.env.STALE_DAYS, 30);
+  if (!Number.isSafeInteger(waitingOnAuthorDays) || !Number.isSafeInteger(staleDays)) {
+    core.setFailed(
+      'WAITING_ON_AUTHOR_DAYS and STALE_DAYS must be positive integers (defaults: 14 and 30)'
+    );
+    return;
+  }
+
   const options: LifecycleOptions = {
-    waitingOnAuthorDays: parseInt(process.env.WAITING_ON_AUTHOR_DAYS ?? '14', 10),
-    staleDays: parseInt(process.env.STALE_DAYS ?? '30', 10),
+    waitingOnAuthorDays,
+    staleDays,
     isDryRun: process.env.DRY_RUN === 'true',
     now: Date.now(),
     linear: {

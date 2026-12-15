@@ -299,6 +299,30 @@ describe('processLifecycle and findMissedWaitingOnAuthor', () => {
     assert.deepEqual(listed, []);
   });
 
+  it('does not close or mark PRs when a day threshold is not a positive integer', async () => {
+    const { calls, failures } = await run(
+      [
+        { number: 1, labels: ['community', 'stale'], labeledAt: { stale: now - 31 * DAY } },
+        {
+          number: 2,
+          labels: ['community', 'waiting on author'],
+          labeledAt: { 'waiting on author': now - 15 * DAY },
+        },
+      ],
+      { STALE_DAYS: 'invalid', WAITING_ON_AUTHOR_DAYS: '14' }
+    );
+    assert.deepEqual(calls, []);
+    assert.match(failures.at(-1)!, /positive integers/);
+  });
+
+  it('uses the default day thresholds when the variables are blank', async () => {
+    const { calls } = await run(
+      [{ number: 1, labels: ['community', 'stale'], labeledAt: { stale: now - 31 * DAY } }],
+      { STALE_DAYS: '', WAITING_ON_AUTHOR_DAYS: '  ' }
+    );
+    assert.deepEqual(calls, ['comment #1: other', 'close #1']);
+  });
+
   it('changes nothing in a dry run, but counts what it would change', async () => {
     const { calls, summary } = await run(
       [
