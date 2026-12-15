@@ -1,9 +1,11 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { buildSchema } from 'graphql';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createGraphQLProvider, resolveGraphQLProvider } from '../index';
+import type { GraphQLProviderInitOptions } from '../types';
 
 const fixturesDir = path.dirname(fileURLToPath(import.meta.url));
 const providerWithDefaultPath = path.join(
@@ -62,12 +64,12 @@ describe('createGraphQLProvider', () => {
       isPlaygroundEnabled: () => true,
     }));
 
-    const options = {
-      schema: { getTypeMap: () => ({}) },
+    const options: GraphQLProviderInitOptions = {
+      schema: buildSchema('type Query { hello: String }'),
       endpoint: '/graphql',
       landingPage: false,
       validationRules: [],
-      formatError: (err: Error) => err,
+      formatError: (formattedError) => formattedError,
       providerOptions: { flag: 1 },
     };
 
