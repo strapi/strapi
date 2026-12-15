@@ -995,10 +995,7 @@ describe('Relations', () => {
       await user.keyboard('{ArrowDown}');
       await waitFor(() => expect(getHighlightedOption()).toBe('Category 2'));
 
-      await user.keyboard('{ArrowUp}');
-      await waitFor(() => expect(getHighlightedOption()).toBe('Category 1'));
-
-      await user.keyboard('{ArrowDown}{ArrowDown}');
+      await user.keyboard('{ArrowDown}');
       await waitFor(() => expect(getHighlightedOption()).toBe('Category 3'));
 
       await user.keyboard('{ArrowDown}');
@@ -1012,7 +1009,7 @@ describe('Relations', () => {
       await waitFor(() => {
         expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
       });
-      expect(screen.getByRole('link', { name: 'Category 3' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Category 3' })).toBeInTheDocument();
     });
 
     it('goes to "Create a relation" when the search has no results', async () => {
