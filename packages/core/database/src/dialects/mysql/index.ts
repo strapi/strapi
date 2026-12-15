@@ -1,6 +1,12 @@
 import type { Knex } from 'knex';
 
 import Dialect from '../dialect';
+import {
+  DEFAULT_MYSQL_LOCK_TIMEOUT_SECONDS,
+  getMysqlLockName,
+  parseMysqlLockResult,
+  runWithPinnedConnectionLock,
+} from '../migration-lock';
 import MysqlSchemaInspector from './schema-inspector';
 import MysqlDatabaseInspector from './database-inspector';
 import type { Database } from '../..';
@@ -91,6 +97,49 @@ export default class MysqlDialect extends Dialect {
 
   usesForeignKeys() {
     return true;
+  }
+
+  async withMigrationLock<T>(
+    lockName: string,
+    fn: () => Promise<T>,
+    options?: { timeoutSeconds?: number }
+  ): Promise<T> {
+    const timeoutSeconds = options?.timeoutSeconds ?? DEFAULT_MYSQL_LOCK_TIMEOUT_SECONDS;
+    const database = this.db.connection.client?.connectionSettings?.database ?? '';
+    const mysqlLockName = getMysqlLockName(database, lockName);
+
+    return runWithPinnedConnectionLock(
+      this.db,
+      {
+        lockName,
+        acquire: async (conn) => {
+          const [rows] = await this.db.connection
+            .raw('SELECT GET_LOCK(?, ?) AS acquired', [mysqlLockName, timeoutSeconds])
+            .connection(conn);
+
+          const rawValue = rows?.[0]?.acquired;
+          const result = parseMysqlLockResult(rawValue);
+
+          if (result === 1) {
+            return;
+          }
+
+          if (result === 0) {
+            throw new Error(
+              `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
+            );
+          }
+
+          throw new Error(
+            `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(rawValue)}).`
+          );
+        },
+        release: async (conn) => {
+          await this.db.connection.raw('SELECT RELEASE_LOCK(?)', [mysqlLockName]).connection(conn);
+        },
+      },
+      fn
+    );
   }
 
   /**

@@ -1,0 +1,138 @@
+import crypto from 'node:crypto';
+
+import type { Database } from '..';
+
+export const DEFAULT_MYSQL_LOCK_TIMEOUT_SECONDS = 600;
+
+interface KnexLockClient {
+  pool?: { max?: unknown };
+  acquireConnection(): Promise<unknown>;
+  releaseConnection(connection: unknown): Promise<unknown>;
+  acquireRawConnection?: () => Promise<unknown>;
+  destroyRawConnection?: (connection: unknown) => Promise<unknown>;
+}
+
+export interface AdvisoryLockHandlers {
+  lockName: string;
+  acquire: (conn: unknown) => Promise<void>;
+  release: (conn: unknown) => Promise<void>;
+}
+
+const formatErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/**
+ * Derives a deterministic pair of signed 32-bit integers for PostgreSQL's
+ * `pg_advisory_lock(int4, int4)` / `pg_advisory_unlock(int4, int4)`.
+ */
+export const getPostgresAdvisoryLockKeys = (key: string): [number, number] => {
+  const digest = crypto.createHash('sha256').update(key).digest();
+  return [digest.readInt32BE(0), digest.readInt32BE(4)];
+};
+
+/**
+ * Derives a fixed-length MySQL `GET_LOCK` name (<= 64 characters) scoped to
+ * the target database and logical lock name.
+ */
+export const getMysqlLockName = (database: string, lockName: string): string => {
+  const digest = crypto
+    .createHash('sha256')
+    .update(`strapi:${database}:${lockName}`)
+    .digest('hex')
+    .slice(0, 32);
+
+  return `strapi_mig_${digest}`;
+};
+
+/**
+ * Normalizes MySQL / MariaDB `GET_LOCK()` return values across driver typeCast
+ * modes (`TINY(1)` -> boolean, `bigNumberStrings` -> string, standard -> number).
+ */
+export const parseMysqlLockResult = (rawValue: unknown): 0 | 1 | null => {
+  if (rawValue === 1 || rawValue === '1' || rawValue === true || rawValue === BigInt(1)) {
+    return 1;
+  }
+
+  if (rawValue === 0 || rawValue === '0' || rawValue === false || rawValue === BigInt(0)) {
+    return 0;
+  }
+
+  return null;
+};
+
+/**
+ * Pins a dedicated database connection so session-scoped advisory locks are
+ * acquired and released on the exact same session, always released in `finally`
+ * without masking errors thrown by `fn`.
+ *
+ * When the Knex pool is configured with `max <= 1`, opens an out-of-pool raw
+ * connection for the lock so holding it does not starve queries run by `fn`.
+ */
+export const runWithPinnedConnectionLock = async <T>(
+  db: Database,
+  { lockName, acquire, release }: AdvisoryLockHandlers,
+  fn: () => Promise<T>
+): Promise<T> => {
+  const client = db.connection.client as KnexLockClient;
+  const poolMax = typeof client.pool?.max === 'number' ? client.pool.max : undefined;
+  const useRawConnection =
+    poolMax !== undefined &&
+    poolMax <= 1 &&
+    typeof client.acquireRawConnection === 'function' &&
+    typeof client.destroyRawConnection === 'function';
+
+  const conn = useRawConnection
+    ? await client.acquireRawConnection!()
+    : await client.acquireConnection();
+
+  let lockAcquired = false;
+
+  try {
+    await acquire(conn);
+    lockAcquired = true;
+
+    return await fn();
+  } finally {
+    let unlockError: unknown;
+    let hasUnlockError = false;
+
+    if (lockAcquired) {
+      try {
+        await release(conn);
+      } catch (error) {
+        hasUnlockError = true;
+        unlockError = error;
+        db.logger?.warn(
+          `Failed to release migration lock "${lockName}": ${formatErrorMessage(error)}`
+        );
+      }
+    }
+
+    if (useRawConnection) {
+      try {
+        await client.destroyRawConnection!(conn);
+      } catch (error) {
+        db.logger?.warn(`Failed to close migration lock connection: ${formatErrorMessage(error)}`);
+      }
+    } else {
+      if (hasUnlockError && conn && typeof conn === 'object') {
+        (conn as { __knex__disposed?: unknown }).__knex__disposed = unlockError;
+        if (typeof client.destroyRawConnection === 'function') {
+          try {
+            await client.destroyRawConnection(conn);
+          } catch {
+            // Connection may already be closed; Tarn will discard it via __knex__disposed.
+          }
+        }
+      }
+
+      try {
+        await client.releaseConnection(conn);
+      } catch (error) {
+        db.logger?.warn(
+          `Failed to release migration lock connection: ${formatErrorMessage(error)}`
+        );
+      }
+    }
+  }
+};

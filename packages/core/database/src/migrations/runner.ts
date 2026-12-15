@@ -21,6 +21,8 @@ export interface MigrationRunnerOptions {
   getMigrations: () => Promise<RunnableMigration[]>;
   /** Labels pool timeout reports with the running migration's name. */
   withPhase?: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
+  /** Serializes concurrent migration runs across instances (wait-then-recheck). */
+  withLock?: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 const logEvent = (
@@ -44,6 +46,7 @@ const wrapMigrationError = (name: string, direction: 'up' | 'down', cause: unkno
 export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
   const withPhase =
     opts.withPhase ?? (<T>(_phase: string, fn: () => Promise<T>): Promise<T> => fn());
+  const withLock = opts.withLock ?? (<T>(fn: () => Promise<T>): Promise<T> => fn());
 
   const getPendingMigrations = async (): Promise<RunnableMigration[]> => {
     const [migrations, executedNames] = await Promise.all([
@@ -72,54 +75,58 @@ export const createMigrationRunner = (opts: MigrationRunnerOptions) => {
     },
 
     async up(): Promise<MigrationMeta[]> {
-      const toBeApplied = await getPendingMigrations();
+      return withLock(async () => {
+        const toBeApplied = await getPendingMigrations();
 
-      for (const migration of toBeApplied) {
-        const start = Date.now();
+        for (const migration of toBeApplied) {
+          const start = Date.now();
 
-        logEvent(opts.logger, 'migrating', migration.name);
+          logEvent(opts.logger, 'migrating', migration.name);
 
-        try {
-          await withPhase(`migration ${migration.name}`, async () => {
-            await migration.up();
-          });
-        } catch (error) {
-          throw wrapMigrationError(migration.name, 'up', error);
+          try {
+            await withPhase(`migration ${migration.name}`, async () => {
+              await migration.up();
+            });
+          } catch (error) {
+            throw wrapMigrationError(migration.name, 'up', error);
+          }
+
+          await opts.storage.logMigration({ name: migration.name });
+
+          const durationSeconds = (Date.now() - start) / 1000;
+          logEvent(opts.logger, 'migrated', migration.name, { durationSeconds });
         }
 
-        await opts.storage.logMigration({ name: migration.name });
-
-        const durationSeconds = (Date.now() - start) / 1000;
-        logEvent(opts.logger, 'migrated', migration.name, { durationSeconds });
-      }
-
-      return toBeApplied.map(({ name, path }) => ({ name, path }));
+        return toBeApplied.map(({ name, path }) => ({ name, path }));
+      });
     },
 
     async down(): Promise<MigrationMeta[]> {
-      const executedReversed = (await getExecutedMigrations()).slice().reverse();
-      const toBeReverted = executedReversed.slice(0, 1);
+      return withLock(async () => {
+        const executedReversed = (await getExecutedMigrations()).slice().reverse();
+        const toBeReverted = executedReversed.slice(0, 1);
 
-      for (const migration of toBeReverted) {
-        const start = Date.now();
+        for (const migration of toBeReverted) {
+          const start = Date.now();
 
-        logEvent(opts.logger, 'reverting', migration.name);
+          logEvent(opts.logger, 'reverting', migration.name);
 
-        try {
-          await withPhase(`migration ${migration.name}`, async () => {
-            await migration.down();
-          });
-        } catch (error) {
-          throw wrapMigrationError(migration.name, 'down', error);
+          try {
+            await withPhase(`migration ${migration.name}`, async () => {
+              await migration.down();
+            });
+          } catch (error) {
+            throw wrapMigrationError(migration.name, 'down', error);
+          }
+
+          await opts.storage.unlogMigration({ name: migration.name });
+
+          const durationSeconds = Number.parseFloat(((Date.now() - start) / 1000).toFixed(3));
+          logEvent(opts.logger, 'reverted', migration.name, { durationSeconds });
         }
 
-        await opts.storage.unlogMigration({ name: migration.name });
-
-        const durationSeconds = Number.parseFloat(((Date.now() - start) / 1000).toFixed(3));
-        logEvent(opts.logger, 'reverted', migration.name, { durationSeconds });
-      }
-
-      return toBeReverted.map(({ name, path }) => ({ name, path }));
+        return toBeReverted.map(({ name, path }) => ({ name, path }));
+      });
     },
   };
 };
