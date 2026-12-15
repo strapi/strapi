@@ -18,7 +18,7 @@ Old names can differ from the domain (`media-library` and `upload`): match by wh
 
 ## Open PRs that still target `tests/`
 
-A test an open PR adds under `tests/e2e/tests/` or `tests/api/` moves to `tests-next/` in that PR: the old runners are gone, so CI no longer runs it, and `scripts/check-legacy-test-paths.mjs` fails the PR until it moves. Find such PRs by the paths they change (`[]` means none; keep `--limit` above the number of open PRs):
+A test an open PR adds under `tests/e2e/tests/` or `tests/api/` moves to `tests-next/` in that PR: the old runners are gone, so CI no longer runs it, and `scripts/check-legacy-test-paths.mjs` fails the PR until it moves. The same check fails a new file anywhere under `tests/`, and a `tests-next` api, ui or cli file that does not end in `.api-test.ts`, `.ui-test.ts` or `.cli-test.ts`. Find such PRs by the paths they change (`[]` means none; keep `--limit` above the number of open PRs):
 
 ```bash
 gh pr list --repo strapi/strapi --state open --limit 1000 --json number,title,files \

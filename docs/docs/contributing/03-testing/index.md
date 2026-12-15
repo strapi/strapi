@@ -44,7 +44,7 @@ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
 
-The legacy `tests/` folder is deleted. CI fails a pull request that still adds a test to `tests/api/`, `tests/e2e/tests/`, `tests/cli/` or `tests/migration/` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
+The legacy `tests/` folder is deleted. CI fails a pull request that adds any file under `tests/`, and a test under `tests-next/api`, `tests-next/ui` or `tests-next/cli` whose name does not end in `.api-test.ts`, `.ui-test.ts` or `.cli-test.ts` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)). No runner collects those files.
 
 ## CLI tests
 

@@ -706,9 +706,10 @@ jobs:
       - name: Check package versions
         run: yarn version:check
 
-  # A test added to a legacy folder of /tests would never run. Goes away with /tests.
+  # A file under the deleted tests/ folder, or a tests-next api/ui/cli file with the
+  # wrong suffix, is not collected by any runner.
   legacy_test_paths:
-    name: No tests in legacy test folders
+    name: No uncollected tests
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.TEST_RUNNER_NAME || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -717,7 +718,9 @@ jobs:
         with:
           fetch-depth: 2 # the PR merge commit and its parents: HEAD^1 is the base branch
           persist-credentials: false
-      - name: Check for tests added to legacy test folders
+      - name: Test the uncollected-test check
+        run: node --test scripts/check-legacy-test-paths.test.mjs
+      - name: Check for tests no runner collects
         run: node scripts/check-legacy-test-paths.mjs HEAD^1 HEAD
 
   test_result:
