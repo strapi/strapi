@@ -1,6 +1,19 @@
-import { describe, it, expect } from 'vitest';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { resolveGraphQLProvider } from '../index';
+import { describe, expect, it, vi } from 'vitest';
+
+import { createGraphQLProvider, resolveGraphQLProvider } from '../index';
+
+const fixturesDir = path.dirname(fileURLToPath(import.meta.url));
+const providerWithDefaultPath = path.join(
+  fixturesDir,
+  '../../__tests__/fixtures/provider-with-default.cjs'
+);
+const providerMissingInitPath = path.join(
+  fixturesDir,
+  '../../__tests__/fixtures/provider-missing-init.cjs'
+);
 
 describe('resolveGraphQLProvider', () => {
   it('throws a clear error when no provider is configured', () => {
@@ -27,5 +40,40 @@ describe('resolveGraphQLProvider', () => {
     };
 
     expect(resolveGraphQLProvider(providerModule)).toBe(providerModule);
+  });
+
+  it('unwraps a default export that exposes init()', () => {
+    const resolved = resolveGraphQLProvider(providerWithDefaultPath);
+
+    expect(typeof resolved.init).toBe('function');
+  });
+
+  it('throws when the loaded module does not expose init()', () => {
+    expect(() => resolveGraphQLProvider(providerMissingInitPath)).toThrow(
+      'does not export an init() function'
+    );
+  });
+});
+
+describe('createGraphQLProvider', () => {
+  it('calls provider.init with options and returns the instance', async () => {
+    const init = vi.fn(async () => ({
+      fetch: async () => new Response(),
+      isPlaygroundEnabled: () => true,
+    }));
+
+    const options = {
+      schema: { getTypeMap: () => ({}) },
+      endpoint: '/graphql',
+      landingPage: false,
+      validationRules: [],
+      formatError: (err: Error) => err,
+      providerOptions: { flag: 1 },
+    };
+
+    const instance = await createGraphQLProvider({ init }, options);
+
+    expect(init).toHaveBeenCalledWith(options);
+    expect(instance.isPlaygroundEnabled()).toBe(true);
   });
 });
