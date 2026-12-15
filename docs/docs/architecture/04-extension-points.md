@@ -24,6 +24,12 @@ The plugins loader builds the list of enabled plugins from three sources:
 2. **Installed plugins.** Dependencies of the application whose `package.json` has `strapi.kind: 'plugin'`.
 3. **Declared plugins.** Entries in `config/plugins.js`, merged with `config/env/<NODE_ENV>/plugins.js`. An entry with `resolve` points to a local folder or a module.
 
+Every lookup starts from the application root, never from `@strapi/core`'s own location. `@strapi/core` depends on none of these packages, so under an isolated install (pnpm's global virtual store) it cannot see them.
+
+- **Installed plugins** are resolved from the application.
+- **`resolve` entries** that start with `.` are folders relative to the application root, and never go through module resolution. Any other value is resolved as a module from the application, and the plugin folder is the folder of the file it resolves to. If that fails, the loader treats the value as a folder relative to the application root, and throws if no such folder exists.
+- **Always-enabled plugins** are dependencies of `@strapi/strapi`. The loader resolves `@strapi/strapi` from the application, then looks up each plugin from `@strapi/strapi`'s location first and `process.cwd()` second. If `@strapi/strapi` cannot be resolved, it looks up the plugins from `process.cwd()` alone.
+
 Plugin names must be kebab-case. The loader throws otherwise.
 
 For each enabled plugin, the loader resolves the `strapi-server` export of the package. If the export is missing, it uses `./strapi-server.js`. It skips a plugin that has no server entry.
