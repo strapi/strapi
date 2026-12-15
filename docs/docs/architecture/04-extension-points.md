@@ -32,7 +32,7 @@ Every lookup starts from the application root, never from `@strapi/core`'s own l
 
 Plugin names must be kebab-case. The loader throws otherwise.
 
-For each enabled plugin, the loader resolves the `strapi-server` export of the package. If the export is missing, it uses `./strapi-server.js`. It skips a plugin that has no server entry.
+For each enabled plugin, the loader resolves the `strapi-server` export of the package with the `require` condition. If the export is missing, it uses `./strapi-server.js`. It skips a plugin that has no server entry. The entry is loaded with `require()`, so it can be `.js`, `.cjs` or `.mjs` (`.mjs` relies on Node's `require(esm)`, which needs Node 22.12 or later, and cannot use top-level `await`). The `import` condition never matches, so an ES module entry must be reachable through `require`, `node` or `default`. An export with only `import` doesn't match, so the loader falls back to `./strapi-server.js` and skips the plugin only if that file is missing.
 
 ## Plugin config merge
 
