@@ -202,15 +202,17 @@ type CreatedRoute<
   handler: THandler;
   /**
    * Resolves to the request values, typed from the output of the `request` schemas the route
-   * declares. The route chain already parsed the request before the handler ran: `parseInput` returns
-   * that result and does not parse a second time. Called outside the route chain, for a request it
-   * did not parse, it parses and rejects with a `ValidationError` (400) when the request does not
-   * match. Not enumerable: route listings, serialization and copies of the route do not carry it.
+   * declares. Takes the context of the handler, of a route middleware or of a route policy. The
+   * route chain already parsed the request before the handler ran: `parseInput` returns that result
+   * and does not parse a second time. Called before the route chain parse, for example from a
+   * policy, it parses, and the route chain then reads that result. It rejects with a
+   * `ValidationError` (400) when the request does not match. Not enumerable: route listings,
+   * serialization and copies of the route do not carry it.
    *
-   * Once it resolved, the content API sanitize and validate helpers accept the keys the route
-   * declares and leave their values as they are: they do not parse them a second time. This holds
-   * for the request, not for one value: the helpers skip these keys in any object they receive for
-   * this request.
+   * Once it resolved, the content API sanitize and validate helpers accept the query keys the route
+   * declares, and its JSON root body keys for a JSON request, and leave their values as they are:
+   * they do not parse them a second time. This holds for the request, not for one value: the
+   * helpers skip these keys in any object they receive for this request.
    */
   readonly parseInput: (ctx: ParseInputContext) => Promise<Core.ValidatedRouteInput<TRequest>>;
 };
@@ -252,13 +254,22 @@ type CreatedRoute<
  *   `addInputParams` add at registration are documented, but they are not parsed and not in the
  *   parsed request: read them from `ctx.query` and `ctx.request.body`.
  * - The parsed request is validated, not sanitized. Sanitize it before it reaches the Document
- *   Service, for example with `this.sanitizeInput` in a core controller action. Once the route parsed
- *   a request, the content API sanitize and validate helpers accept its declared query keys and JSON
- *   root body keys and leave their values as they are: they do not parse them a second time. This
- *   holds for the request, not for one value: the helpers also skip these keys in an object that the
- *   action builds itself. They still check the params that `addQueryParams` and `addInputParams`
- *   add. A controller action that never calls `parseInput` hands the helpers raw values: they
- *   then parse the declared keys, as on any route.
+ *   Service, for example with `this.sanitizeInput` in a core controller action.
+ * - Once the handler read the parsed request (`ctx.input` or `parseInput`), the content API sanitize
+ *   and validate helpers accept the declared query keys, and the declared JSON root body keys when
+ *   the request body is JSON, and leave their values as they are: they do not parse them a second
+ *   time. They still check the params that `addQueryParams` and `addInputParams` add. The skip holds
+ *   for the request, not for one value: the helpers skip these keys in any object they receive,
+ *   such as an object that the action builds itself, or `body.data`, which core actions hand to
+ *   `sanitizeInput`. A root key that is also in `body.data`, where no schema validated it, keeps its
+ *   value there.
+ * - A controller action that never calls `parseInput` hands the helpers raw values: they parse the
+ *   declared keys, as on any route. A declared key then parses up to 3 times per request: in the
+ *   route chain, then in each helper, such as `validateQuery` and `sanitizeQuery`.
+ * - Copy a created route with a spread, `Object.assign()` or `_.cloneDeep()`. `_.merge()`,
+ *   `_.defaultsDeep()` and `_.pick()` drop the parse of the route chain, which the route keeps under
+ *   a symbol key: on a copy with a controller action, a request that does not match reaches the
+ *   action.
  * - Import `z` from `@strapi/strapi` or `@strapi/utils`: both are the zod that Strapi parses and
  *   documents the schemas with. With pnpm, import it from `@strapi/strapi`, or add `@strapi/utils` to
  *   the app's dependencies at the version of `@strapi/strapi`.
@@ -292,6 +303,10 @@ type CreatedRoute<
  * export default { type: 'content-api', routes: [refundRoute, payRoute] };
  *
  * // src/api/order/controllers/order.ts
+ * import { factories } from '@strapi/strapi';
+ *
+ * import { payRoute } from '../routes/order';
+ *
  * export default factories.createCoreController('api::order.order', {
  *   async pay(ctx) {
  *     const { params } = await payRoute.parseInput(ctx); // { id: number }
