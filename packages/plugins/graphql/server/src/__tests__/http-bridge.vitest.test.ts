@@ -3,7 +3,11 @@ import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createFetchBridgeHandler, type StrapiHttpRouteContext } from '../http-bridge';
+import {
+  buildWebRequest,
+  createFetchBridgeHandler,
+  type StrapiHttpRouteContext,
+} from '../http-bridge';
 import type { GraphQLProviderInstance } from '../providers/types';
 
 const createMockCtx = (
@@ -149,5 +153,107 @@ describe('http-bridge', () => {
 
     expect(observedAborted).toBe(true);
     expect(resEmitter.listenerCount('close')).toBe(0);
+  });
+
+  it('serializes object bodies and forwards non-cookie response headers', async () => {
+    const provider: GraphQLProviderInstance = {
+      fetch: vi.fn(async () => {
+        return new Response(null, {
+          status: 204,
+          headers: { 'x-custom': 'ok', 'set-cookie': 'ignored=1' },
+        });
+      }),
+      isPlaygroundEnabled: () => false,
+    };
+
+    const handler = createFetchBridgeHandler(provider);
+    const { ctx, responseHeaders } = createMockCtx({
+      body: { query: '{ hello }' },
+    });
+
+    await handler(ctx);
+
+    expect(ctx.status).toBe(204);
+    expect(responseHeaders.get('x-custom')).toBe('ok');
+    expect(ctx.body).toBeUndefined();
+    expect(provider.fetch).toHaveBeenCalled();
+  });
+
+  it('swallows AbortError when the provider fetch aborts after client disconnect', async () => {
+    let resEmitter: EventEmitter | undefined;
+    const provider: GraphQLProviderInstance = {
+      fetch: vi.fn(async () => {
+        resEmitter?.emit('close');
+        const error = new Error('Aborted');
+        error.name = 'AbortError';
+        throw error;
+      }),
+      isPlaygroundEnabled: () => false,
+    };
+
+    const handler = createFetchBridgeHandler(provider);
+    const mock = createMockCtx({ rawBody: '{}' });
+    resEmitter = mock.resEmitter;
+    await expect(handler(mock.ctx)).resolves.toBeUndefined();
+  });
+
+  it('rethrows unexpected provider errors', async () => {
+    const provider: GraphQLProviderInstance = {
+      fetch: vi.fn(async () => {
+        throw new Error('provider exploded');
+      }),
+      isPlaygroundEnabled: () => false,
+    };
+
+    const handler = createFetchBridgeHandler(provider);
+    const { ctx } = createMockCtx({ rawBody: '{}' });
+
+    await expect(handler(ctx)).rejects.toThrow('provider exploded');
+  });
+});
+
+describe('buildWebRequest', () => {
+  it('omits a body for GET and respects forwarded protocol defaults', async () => {
+    const reqStream = Readable.from([]) as unknown as IncomingMessage;
+    const ctx: StrapiHttpRouteContext = {
+      request: {
+        method: 'GET',
+        url: '/graphql',
+        header: { host: 'localhost', ':authority': 'ignored' },
+      },
+      req: reqStream,
+      res: {} as ServerResponse,
+      state: {},
+      status: 0,
+      body: undefined,
+      set: vi.fn(),
+    };
+
+    const request = await buildWebRequest(ctx, new AbortController().signal);
+
+    expect(request.method).toBe('GET');
+    expect(request.url).toBe('http://localhost/graphql');
+    expect([...request.headers.keys()].some((name) => name.startsWith(':'))).toBe(false);
+  });
+
+  it('rejects oversized bodies declared by content-length', async () => {
+    const reqStream = Readable.from([]) as unknown as IncomingMessage;
+    const ctx: StrapiHttpRouteContext = {
+      request: {
+        method: 'POST',
+        url: '/graphql',
+        header: { host: 'localhost', 'content-length': '4096' },
+      },
+      req: reqStream,
+      res: {} as ServerResponse,
+      state: {},
+      status: 0,
+      body: undefined,
+      set: vi.fn(),
+    };
+
+    await expect(buildWebRequest(ctx, new AbortController().signal, 128)).rejects.toMatchObject({
+      name: 'PayloadTooLargeError',
+    });
   });
 });

@@ -1,8 +1,67 @@
 import type { Core } from '@strapi/types';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { bootstrap, getOperationLimitsWarning } from '../bootstrap';
+import { bootstrap, getOperationLimitsWarning, resolveLandingPageEnabled } from '../bootstrap';
 import type { GraphQLProviderModule } from '../providers';
+
+describe('resolveLandingPageEnabled', () => {
+  const originalEnv = process.env.NODE_ENV;
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalEnv;
+  });
+
+  it('honors boolean landingPage config', () => {
+    const strapi = {
+      plugin: () => ({
+        config: (key: string) => (key === 'landingPage' ? false : undefined),
+      }),
+      log: { warn: vi.fn() },
+    };
+
+    expect(resolveLandingPageEnabled(strapi as unknown as Core.Strapi)).toBe(false);
+  });
+
+  it('invokes function landingPage config with strapi', () => {
+    const landingFn = vi.fn(() => true);
+    const strapi = { id: 'strapi' };
+    const wrapped = {
+      plugin: () => ({
+        config: (key: string) => (key === 'landingPage' ? landingFn : undefined),
+      }),
+      log: { warn: vi.fn() },
+      ...strapi,
+    };
+
+    expect(resolveLandingPageEnabled(wrapped as unknown as Core.Strapi)).toBe(true);
+    expect(landingFn).toHaveBeenCalledWith(wrapped);
+  });
+
+  it('defaults to enabled outside production when landingPage is undefined', () => {
+    process.env.NODE_ENV = 'development';
+    const strapi = {
+      plugin: () => ({
+        config: () => undefined,
+      }),
+      log: { warn: vi.fn() },
+    };
+
+    expect(resolveLandingPageEnabled(strapi as unknown as Core.Strapi)).toBe(true);
+  });
+
+  it('warns and disables landing page for invalid config values', () => {
+    const warn = vi.fn();
+    const strapi = {
+      plugin: () => ({
+        config: (key: string) => (key === 'landingPage' ? 'invalid' : undefined),
+      }),
+      log: { warn },
+    };
+
+    expect(resolveLandingPageEnabled(strapi as unknown as Core.Strapi)).toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('landing page has been disabled'));
+  });
+});
 
 describe('getOperationLimitsWarning', () => {
   const recommendation = 'defaultLimit: 25, maxLimit: 100, depthLimit: 10';
@@ -128,6 +187,51 @@ describe('bootstrap provider integration & operation-limit warning', () => {
 
     return { strapi: strapi as unknown as Core.Strapi, plugin, operationWarning };
   };
+
+  it('returns early without routing when the generated schema is empty', async () => {
+    const { strapi, plugin } = createStrapi({ depthLimit: 10, maxLimit: 100 });
+    plugin.service = vi.fn((name: string) => {
+      if (name === 'content-api') {
+        return { buildSchema: vi.fn(() => ({})) };
+      }
+      return { playground: { setEnabled: vi.fn(), isEnabled: vi.fn(() => false) } };
+    });
+
+    await bootstrap({ strapi });
+
+    expect(strapi.server.routes).not.toHaveBeenCalled();
+    expect(mockProviderInit).not.toHaveBeenCalled();
+  });
+
+  it('skips authentication for playground HTML GET requests', async () => {
+    const { strapi, plugin } = createStrapi({ depthLimit: 10, maxLimit: 100 });
+    const isEnabled = vi.fn(() => true);
+    plugin.service = vi.fn((name: string) => {
+      if (name === 'content-api') {
+        return { buildSchema: vi.fn(() => ({ type: 'schema', getTypeMap: () => ({}) })) };
+      }
+      return { playground: { setEnabled: vi.fn(), isEnabled } };
+    });
+
+    await bootstrap({ strapi });
+
+    const [[routes]] = (strapi.server.routes as ReturnType<typeof vi.fn>).mock.calls;
+    const [authMiddleware] = routes[0].handler;
+    const ctx = {
+      request: {
+        method: 'GET',
+        url: '/graphql',
+        header: { accept: 'text/html,application/json' },
+      },
+      state: {},
+    };
+    const next = vi.fn();
+
+    await authMiddleware(ctx, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(strapi.auth.authenticate).not.toHaveBeenCalled();
+  });
 
   it('passes providerOptions through to provider.init without mutating them and hooks destroy', async () => {
     const providerOptions = Object.freeze({ customFlag: true });
