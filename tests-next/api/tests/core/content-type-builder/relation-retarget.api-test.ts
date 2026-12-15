@@ -11,7 +11,7 @@ import { documents, runInServer, scaffoldServerScript, stopAllServers } from '@s
 import type { Data, UID } from '@strapi/types';
 
 import { createContentAPIClient, setupApp, SUPER_ADMIN, type TestApp } from '../../helpers';
-import { asRq, type Rq } from '../content-manager/utils/rq';
+import { asRq, type Rq, type RqResponse } from '../content-manager/utils/rq';
 import { bootId, createAdminRq, ignoreSchemaFileChanges, waitForRestart } from './utils/restart';
 
 const SHELF_UID: UID.ContentType = 'api::rt-shelf.rt-shelf';
@@ -19,6 +19,7 @@ const BOOKCASE_UID: UID.ContentType = 'api::rt-bookcase.rt-bookcase';
 const BOOK_UID: UID.ContentType = 'api::rt-book.rt-book';
 const MAGAZINE_UID: UID.ContentType = 'api::rt-magazine.rt-magazine';
 const TYPE_FOLDERS = ['rt-book', 'rt-bookcase', 'rt-shelf', 'rt-magazine'];
+const COMPONENT_CATEGORY = 'rt-parts';
 
 const SCRIPT = 'relation-retarget';
 
@@ -127,12 +128,16 @@ const createTypes = async (shelfBooksOptions: Record<string, unknown> = {}) => {
   await waitForSave();
 };
 
-/** Deletes the types of this file and boots a new instance. */
+/** Deletes the types and components of this file and boots a new instance. */
 const resetTypes = () =>
   restart(() => {
     for (const folder of TYPE_FOLDERS) {
       fs.rmSync(path.join(ctx.app.dir, 'src', 'api', folder), { recursive: true, force: true });
     }
+    fs.rmSync(path.join(ctx.app.dir, 'src', 'components', COMPONENT_CATEGORY), {
+      recursive: true,
+      force: true,
+    });
   });
 
 /** The save of the retarget of Book.shelf from Shelf to Bookcase, with only Book in it. */
@@ -164,6 +169,42 @@ const putFromGet = async (uid: UID.ContentType, change: (schema: Schema) => void
 
 /** Sends the GET response of the single-type route back, after `change` edits its schema. */
 const putBookFromGet = (change: (schema: Schema) => void) => putFromGet(BOOK_UID, change);
+
+/**
+ * Checks that `write`, a Content-Type Builder write, answers a 400 with `reason` and changes
+ * nothing: the files of this file's types and components are the same, and the server that
+ * answered still runs.
+ */
+const expectRefused = async (write: () => Promise<RqResponse>, reason: string) => {
+  const folders = [
+    ...TYPE_FOLDERS.map((folder) => path.join(ctx.app.dir, 'src', 'api', folder)),
+    path.join(ctx.app.dir, 'src', 'components', COMPONENT_CATEGORY),
+  ];
+  const readFiles = () =>
+    folders.flatMap((folder) =>
+      fs.existsSync(folder)
+        ? fs
+            .readdirSync(folder, { recursive: true, encoding: 'utf8' })
+            .sort()
+            .map((file) => {
+              const filePath = path.join(folder, file);
+              return [
+                filePath,
+                fs.statSync(filePath).isFile() ? fs.readFileSync(filePath, 'utf8') : null,
+              ];
+            })
+        : []
+    );
+  const filesBefore = readFiles();
+  bootBeforeWrite = await bootId(ctx.server);
+
+  const res = await write();
+
+  expect(res.statusCode).toBe(400);
+  expect(res.body.error).toContain(reason);
+  expect(readFiles()).toEqual(filesBefore);
+  expect(await bootId(ctx.server)).toBe(bootBeforeWrite);
+};
 
 /**
  * Checks the result of a retarget of Shelf.books from Book to Bookcase: the old owner Book.shelf
@@ -225,9 +266,6 @@ const permutations = <T>(items: T[]): T[][] =>
           ...rest,
         ])
       );
-
-/** Reads a schema file of this file's types from the disk (written by a save, before a restart). */
-const readSchemaAttributes = (folder: string) => readSchemaFile(folder).attributes;
 
 describe('Content Type Builder - retarget a relation under its own name', () => {
   beforeAll(async () => {
@@ -1041,41 +1079,217 @@ describe('Content Type Builder - retarget a relation under its own name', () => 
     expect((await attributesOf(BOOK_UID)).children).toMatchObject({ mappedBy: 'parent' });
   });
 
-  test('removes the old counterpart when a new relation in the stored format names it', async () => {
-    await createTypes();
-    await runInServer(ctx.server, SCRIPT, 'holdReloads');
+  describe('a relation sent in the stored format (inversedBy or mappedBy, no targetAttribute)', () => {
+    const putShelfFromGet = (change: (schema: Schema) => void) => putFromGet(SHELF_UID, change);
 
-    // Book drops shelf and adds rack, in the stored format, with the other side of shelf
-    const res = await putFromGet(BOOK_UID, (schema) => {
-      delete schema.attributes.shelf;
-      schema.attributes.rack = {
-        type: 'relation',
+    test('rejects an owner whose other side the save removes', async () => {
+      await createTypes();
+
+      // Book drops shelf and adds rack, with the other side of shelf
+      await expectRefused(
+        () =>
+          putBookFromGet((schema) => {
+            delete schema.attributes.shelf;
+            schema.attributes.rack = {
+              type: 'relation',
+              relation: 'manyToOne',
+              target: SHELF_UID,
+              inversedBy: 'books',
+            };
+          }),
+        `Relation rack of ${BOOK_UID} cannot have books of ${SHELF_UID} as its other side: ${SHELF_UID} has no attribute books after the save`
+      );
+    });
+
+    test('rejects an inverse side whose other side the save removes', async () => {
+      await createTypes();
+
+      // Shelf drops books and adds volumes, with the other side of books
+      await expectRefused(
+        () =>
+          putShelfFromGet((schema) => {
+            delete schema.attributes.books;
+            schema.attributes.volumes = {
+              type: 'relation',
+              relation: 'oneToMany',
+              target: BOOK_UID,
+              mappedBy: 'shelf',
+            };
+          }),
+        `Relation volumes of ${SHELF_UID} cannot have shelf of ${BOOK_UID} as its other side: ${BOOK_UID} has no attribute shelf after the save`
+      );
+    });
+
+    test.each([
+      [
+        'an owner whose other side points back to another attribute',
+        BOOK_UID,
+        'rack',
+        { type: 'relation', relation: 'manyToOne', target: SHELF_UID, inversedBy: 'books' },
+        `books is not a oneToMany relation to ${BOOK_UID} with mappedBy rack`,
+      ],
+      [
+        'an inverse side whose other side points back to another attribute',
+        SHELF_UID,
+        'volumes',
+        { type: 'relation', relation: 'oneToMany', target: BOOK_UID, mappedBy: 'shelf' },
+        `shelf is not a manyToOne relation to ${SHELF_UID} with inversedBy volumes`,
+      ],
+      [
+        'a oneToMany owner',
+        BOOK_UID,
+        'racks',
+        { type: 'relation', relation: 'oneToMany', target: SHELF_UID, inversedBy: 'books' },
+        'a oneToMany relation cannot have inversedBy',
+      ],
+    ])('rejects %s', async (_label, uid, key, attribute, reason) => {
+      await createTypes();
+
+      await expectRefused(
+        () =>
+          putFromGet(uid, (schema) => {
+            schema.attributes[key] = attribute;
+          }),
+        reason
+      );
+    });
+
+    test('rejects a self relation whose sides do not have matching kinds', async () => {
+      await createTypes();
+
+      await expectRefused(
+        () =>
+          putBookFromGet((schema) => {
+            schema.attributes.parent = {
+              type: 'relation',
+              relation: 'manyToOne',
+              target: BOOK_UID,
+              inversedBy: 'children',
+            };
+            schema.attributes.children = {
+              type: 'relation',
+              relation: 'manyToMany',
+              target: BOOK_UID,
+              mappedBy: 'parent',
+            };
+          }),
+        `children is not a oneToMany relation to ${BOOK_UID} with mappedBy parent`
+      );
+    });
+
+    test('rejects a new type whose relation names an attribute that its target does not have', async () => {
+      await createTypes();
+
+      await expectRefused(
+        () =>
+          rq({
+            method: 'POST',
+            url: '/content-type-builder/content-types',
+            body: {
+              contentType: {
+                displayName: 'rt-magazine',
+                singularName: 'rt-magazine',
+                pluralName: 'rt-magazines',
+                kind: 'collectionType',
+                draftAndPublish: false,
+                attributes: {
+                  shelf: {
+                    type: 'relation',
+                    relation: 'manyToOne',
+                    target: SHELF_UID,
+                    inversedBy: 'magazines',
+                  },
+                },
+              },
+            },
+          }),
+        `${SHELF_UID} has no attribute magazines after the save`
+      );
+    });
+
+    test('rejects a component relation that names an attribute of its target', async () => {
+      await createTypes();
+
+      await expectRefused(
+        () =>
+          rq({
+            method: 'POST',
+            url: '/content-type-builder/components',
+            body: {
+              component: {
+                category: COMPONENT_CATEGORY,
+                displayName: 'rack',
+                attributes: {
+                  shelf: {
+                    type: 'relation',
+                    relation: 'oneToOne',
+                    target: SHELF_UID,
+                    inversedBy: 'racks',
+                  },
+                },
+              },
+            },
+          }),
+        `${SHELF_UID} has no attribute racks after the save`
+      );
+    });
+
+    test('accepts the GET response of both sides of a pair sent back unchanged', async () => {
+      await createTypes();
+
+      const book = await putBookFromGet(() => {});
+      expect(book.statusCode).toBe(201);
+      await waitForSave();
+
+      const shelf = await putShelfFromGet(() => {});
+      expect(shelf.statusCode).toBe(201);
+      await waitForSave();
+
+      expect((await attributesOf(BOOK_UID)).shelf).toMatchObject({
         relation: 'manyToOne',
         target: SHELF_UID,
         inversedBy: 'books',
-      };
-    });
-    expect(res.statusCode).toBe(201);
-
-    // A later save of Shelf cannot rebuild a second owner from a stale Shelf.books
-    expect(readSchemaAttributes('rt-shelf')).not.toHaveProperty('books');
-
-    // The second save of the pair, in the stored format, completes it
-    const completed = await putFromGet(SHELF_UID, (schema) => {
-      schema.attributes.books = {
-        type: 'relation',
+      });
+      expect((await attributesOf(SHELF_UID)).books).toMatchObject({
         relation: 'oneToMany',
         target: BOOK_UID,
-        mappedBy: 'rack',
-      };
+        mappedBy: 'shelf',
+      });
     });
-    expect(completed.statusCode).toBe(201);
 
-    await restart();
+    test('accepts a new self relation whose two sides point back to each other', async () => {
+      await createTypes();
 
-    expect(await attributesOf(BOOK_UID)).not.toHaveProperty('shelf');
-    expect((await attributesOf(BOOK_UID)).rack).toMatchObject({ inversedBy: 'books' });
-    expect((await attributesOf(SHELF_UID)).books).toMatchObject({ mappedBy: 'rack' });
+      const res = await putBookFromGet((schema) => {
+        schema.attributes.parent = {
+          type: 'relation',
+          relation: 'manyToOne',
+          target: BOOK_UID,
+          inversedBy: 'children',
+        };
+        schema.attributes.children = {
+          type: 'relation',
+          relation: 'oneToMany',
+          target: BOOK_UID,
+          mappedBy: 'parent',
+        };
+      });
+      expect(res.statusCode).toBe(201);
+
+      await waitForSave();
+
+      const parent = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
+        data: { title: 'Parent' },
+      });
+      const child = await documents<Doc>(ctx.server, BOOK_UID, 'create', {
+        data: { title: 'Child', parent: parent.documentId },
+      });
+      const parentWithChildren = await documents<Doc | null>(ctx.server, BOOK_UID, 'findOne', {
+        documentId: parent.documentId,
+        populate: ['children'],
+      });
+      expect(parentWithChildren?.children).toMatchObject([{ documentId: child.documentId }]);
+    });
   });
 
   test('rejects a relation whose other side in the stored format is a scalar attribute', async () => {
