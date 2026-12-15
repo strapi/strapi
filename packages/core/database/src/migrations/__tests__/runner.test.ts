@@ -343,6 +343,50 @@ describe('createMigrationRunner', () => {
       ]);
     });
 
+    it('acquires and releases the lock around down and reads executed migrations inside the lock', async () => {
+      const events: string[] = [];
+      const runner = createMigrationRunner({
+        storage: {
+          executed: jest.fn().mockImplementation(async () => {
+            events.push('executed');
+            return ['001-first.js'];
+          }),
+          logMigration: jest.fn(),
+          unlogMigration: jest.fn().mockImplementation(async ({ name }: { name: string }) => {
+            events.push(`unlog:${name}`);
+          }),
+        },
+        logger: { info: jest.fn() },
+        getMigrations: jest.fn().mockResolvedValue([
+          {
+            name: '001-first.js',
+            up: jest.fn(),
+            async down() {
+              events.push('down:001-first.js');
+            },
+          },
+        ]),
+        async withLock(fn) {
+          events.push('lock:acquire');
+          try {
+            return await fn();
+          } finally {
+            events.push('lock:release');
+          }
+        },
+      });
+
+      await runner.down();
+
+      expect(events).toEqual([
+        'lock:acquire',
+        'executed',
+        'down:001-first.js',
+        'unlog:001-first.js',
+        'lock:release',
+      ]);
+    });
+
     it('releases the lock when a migration fails without masking the original error', async () => {
       const events: string[] = [];
       const cause = new Error('migration boom');

@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 
 import type { Database } from '..';
 
-export const DEFAULT_MYSQL_LOCK_TIMEOUT_SECONDS = 600;
+export const DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS = 600;
+
+export interface MigrationLockOptions {
+  timeoutSeconds?: number;
+}
 
 interface KnexLockClient {
   pool?: { max?: unknown };
@@ -65,8 +69,9 @@ export const parseMysqlLockResult = (rawValue: unknown): 0 | 1 | null => {
  * acquired and released on the exact same session, always released in `finally`
  * without masking errors thrown by `fn`.
  *
- * When the Knex pool is configured with `max <= 1`, opens an out-of-pool raw
- * connection for the lock so holding it does not starve queries run by `fn`.
+ * When the Knex pool is configured with `max <= 2`, opens an out-of-pool raw
+ * connection for the lock so holding it does not starve queries run by `fn`
+ * (including migrations that run queries outside `trx`).
  */
 export const runWithPinnedConnectionLock = async <T>(
   db: Database,
@@ -77,7 +82,7 @@ export const runWithPinnedConnectionLock = async <T>(
   const poolMax = typeof client.pool?.max === 'number' ? client.pool.max : undefined;
   const useRawConnection =
     poolMax !== undefined &&
-    poolMax <= 1 &&
+    poolMax <= 2 &&
     typeof client.acquireRawConnection === 'function' &&
     typeof client.destroyRawConnection === 'function';
 
@@ -86,10 +91,18 @@ export const runWithPinnedConnectionLock = async <T>(
     : await client.acquireConnection();
 
   let lockAcquired = false;
+  let acquireError: unknown;
+  let hasAcquireError = false;
 
   try {
-    await acquire(conn);
-    lockAcquired = true;
+    try {
+      await acquire(conn);
+      lockAcquired = true;
+    } catch (error) {
+      hasAcquireError = true;
+      acquireError = error;
+      throw error;
+    }
 
     return await fn();
   } finally {
@@ -115,8 +128,21 @@ export const runWithPinnedConnectionLock = async <T>(
         db.logger?.warn(`Failed to close migration lock connection: ${formatErrorMessage(error)}`);
       }
     } else {
-      if (hasUnlockError && conn && typeof conn === 'object') {
-        (conn as { __knex__disposed?: unknown }).__knex__disposed = unlockError;
+      const shouldDispose = hasUnlockError || hasAcquireError;
+      if (shouldDispose && conn && typeof conn === 'object') {
+        const disposeReason =
+          (hasUnlockError ? unlockError : acquireError) ||
+          new Error(
+            hasUnlockError
+              ? `Failed to release migration lock "${lockName}"`
+              : `Failed to acquire migration lock "${lockName}"`
+          );
+
+        // Tarn's pool.release() returns the resource to the free list and only
+        // invokes validate() on the next acquire or idle reap. Mark the
+        // connection disposed so Tarn discards it, and destroy the raw socket
+        // immediately so the database server releases any session-scoped lock.
+        (conn as { __knex__disposed?: unknown }).__knex__disposed = disposeReason;
         if (typeof client.destroyRawConnection === 'function') {
           try {
             await client.destroyRawConnection(conn);
