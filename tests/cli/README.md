@@ -46,14 +46,15 @@ it('prints the version', async () => {
 
 Data a command reads comes from `seedApp` of `@strapi/tests-shared`, before the command runs
 (`tests/data-transfer/fixture.ts`). A command that talks to a running Strapi gets one from
-`startServer` (`tests/app/lifecycle.cli-test.ts`).
+`startServer` (`tests/data-transfer/transfer.cli-test.ts`).
 
 ## Debugging a failing test
 
 - **What the CLI printed**: pass `result.output` as the assertion message, as above. A command
   that may hang gets a `timeout`: it is killed then, and returns what it printed with
   `code: null`.
-- **The app** stays in `test-apps/next/cli-<worker>` after the run, until the next run of the file
-  generates it again. Read its files there, and on SQLite its database (`.tmp/data.db`).
+- **The app** stays in `test-apps/next/cli-<worker>` after the run, until another file of that
+  worker generates it again: every file but `edition` uses this app. Run the failing file alone to
+  keep its app, then read its files there, and on SQLite its database (`.tmp/data.db`).
 - **A debugger**: run `yarn workspace @strapi/tests-cli test <file> --inspect-brk --no-file-parallelism`
   and attach to port 9229. It stops in the test only: the CLI runs in another process.

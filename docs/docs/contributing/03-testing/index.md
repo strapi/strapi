@@ -44,7 +44,7 @@ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
 
-The legacy API, E2E and CLI suites are deleted, and `tests-next/` was renamed `tests/`. CI fails a pull request that still adds a legacy test (`*.test.api.(js|ts)` under `tests/api/`, a spec under `tests/e2e/`, `*.test.cli.(js|ts)` under `tests/cli/`) or any file under `tests-next/` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
+The legacy API, E2E and CLI suites are deleted, and `tests-next/` was renamed `tests/`. CI fails a pull request that still adds a legacy test (`*.test.api.(js|ts)` under `tests/api/`, a spec under `tests/e2e/`, `*.test.cli.(js|ts)` under `tests/cli/`), and any pull request that has a file under `tests-next/`, even one it doesn't add ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
 
 ## CLI tests
 

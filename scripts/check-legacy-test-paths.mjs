@@ -3,7 +3,8 @@
 /**
  * Fails when a change adds (or renames) a test at a legacy path that no test runner reads, so the
  * test would never run: a test named like the legacy API, E2E or CLI suites of /tests, or any file
- * under /tests-next, which is now /tests.
+ * under /tests-next, which is now /tests. A file under /tests-next fails even when the change does
+ * not add it, so one that reached the base branch fails every pull request until it is moved.
  *
  * Usage:
  *   node scripts/check-legacy-test-paths.mjs <base> [<head>]   # files added in <base>...<head>
@@ -36,9 +37,13 @@ const LEGACY_PATHS = [
   },
   {
     matches: (file) => file.startsWith('tests-next/'),
-    message: (file) =>
-      'tests-next was renamed tests, so nothing runs, lints or type checks this file. ' +
-      `Move it to ${file.replace(/^tests-next\//, 'tests/')}, by rebasing on develop: see ${SKILL}.`,
+    message: (file) => {
+      const target = file.replace(/^tests-next\//, 'tests/');
+      return (
+        'tests-next was renamed tests, so nothing runs, lints or type checks this file. ' +
+        `Move it with \`git mv ${file} ${target}\`: see ${SKILL}.`
+      );
+    },
   },
 ];
 
@@ -55,6 +60,14 @@ function addedFiles(base, head) {
   return output.split('\0').filter(Boolean);
 }
 
+function filesUnder(folder, head) {
+  const output = execFileSync('git', ['ls-tree', '-r', '--name-only', '-z', head, '--', folder], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return output.split('\0').filter(Boolean);
+}
+
 function main() {
   const [base, head = 'HEAD'] = process.argv.slice(2);
   if (!base) {
@@ -62,8 +75,9 @@ function main() {
     process.exit(1);
   }
 
+  const files = new Set([...addedFiles(base, head), ...filesUnder('tests-next/', head)]);
   const failures = [];
-  for (const file of addedFiles(base, head)) {
+  for (const file of files) {
     const legacy = LEGACY_PATHS.find(({ matches }) => matches(file));
     if (legacy) {
       failures.push({ file, message: legacy.message(file) });
@@ -71,7 +85,7 @@ function main() {
   }
 
   if (failures.length === 0) {
-    console.log(`No file added to a legacy test path in ${base}...${head}.`);
+    console.log(`No file added to a legacy test path in ${base}...${head}, none under tests-next.`);
     return;
   }
 
@@ -84,7 +98,7 @@ function main() {
       console.error(`${file}: ${message}`);
     }
   }
-  console.error(`${failures.length} file(s) added to a legacy test path.`);
+  console.error(`${failures.length} file(s) at a legacy test path.`);
   process.exit(1);
 }
 

@@ -22,7 +22,7 @@ Old names can differ from the domain (`media-library` and `upload`): match by wh
 `scripts/check-legacy-test-paths.mjs` fails a PR that adds a file at a legacy path:
 
 - **A test of a legacy suite** (under `tests/e2e/`, a `*.test.api.(js|ts)` under `tests/api/`, a `*.test.cli.(js|ts)` under `tests/cli/`): the old runners are gone, so nothing runs it. Move it in that PR (below).
-- **A file under `tests-next/`** (a PR opened before the rename): rebase it on `develop`. Git follows the rename: changes to existing files land in `tests/`. A file the PR adds stops the rebase with `CONFLICT (file location)`, already moved to the path under `tests/` that the message suggests. Check that `git status` lists it there, `git add` it and continue.
+- **A file under `tests-next/`** (a PR opened before the rename): rebase it on `develop`. Git follows the rename: changes to existing files land in `tests/`. A file the PR adds in a folder that existed before the rename stops the rebase with `CONFLICT (file location)`, already moved to the path under `tests/` that the message suggests: check that `git status` lists it there, `git add` it and continue. A file in a new folder stays under `tests-next/` with no conflict: move it with the `git mv` the check prints. The check also fails on any file under `tests-next/` that is already on `develop`, so a stray one fails every PR until it is moved.
 
 Find such PRs by the paths they change (`[]` means none; keep `--limit` above the number of open PRs):
 
