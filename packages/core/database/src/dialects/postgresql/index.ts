@@ -69,7 +69,6 @@ export default class PostgresDialect extends Dialect {
       typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
         ? Math.max(0, rawTimeoutSeconds)
         : DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
-    const timeoutMs = Math.floor(timeoutSeconds * 1000);
     const schema = this.db.getSchemaName?.() || 'public';
     const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
 
@@ -78,6 +77,21 @@ export default class PostgresDialect extends Dialect {
       {
         lockName,
         acquire: async (conn) => {
+          if (timeoutSeconds <= 0) {
+            const tryResult = await this.db.connection
+              .raw('SELECT pg_try_advisory_lock(?, ?) AS acquired', [key1, key2])
+              .connection(conn);
+            const acquired = tryResult?.rows?.[0]?.acquired;
+
+            if (acquired !== true && acquired !== 't' && acquired !== 1) {
+              throw new Error(
+                `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
+              );
+            }
+            return;
+          }
+
+          const timeoutMs = Math.max(1, Math.floor(timeoutSeconds * 1000));
           const prevResult = await this.db.connection
             .raw("SELECT current_setting('lock_timeout', true) AS lock_timeout")
             .connection(conn);
