@@ -90,10 +90,12 @@ An OAuth discovery fallback middleware (`middleware/oauthDiscoveryFallback.ts`) 
 `packages/core/core/src/services/mcp/authentication.ts`:
 
 1. Extract `Authorization: Bearer <token>` — missing/malformed header → `missing_token`.
-2. Validate through `strapi.admin.services['api-token-admin'].authenticateAdminToken(token)` — the **same admin API token store** used by Settings → API Tokens. Invalid/expired token → `invalid_token`.
-3. On success, the handler receives the token's CASL `ability` and owning `user`.
+2. Validate through `strapi.service('admin::api-token-admin').authenticateAdminToken(token)` — the **same admin API token store** used by Settings → API Tokens. Invalid/expired token → `invalid_token`.
+3. On success, the handler receives the token's CASL `ability` and owning `user`, and saves this authentication data in the `state` of the request.
 
 There is no separate "MCP token" type and no admin-panel screen dedicated to MCP — an admin creates a regular admin API token and uses it as the bearer credential for `/mcp`.
+
+Content API tokens are rejected. `authenticateAdminToken` returns unauthenticated when `apiToken.kind !== 'admin'` (`packages/core/admin/server/src/services/api-token.ts`). The MCP authenticator calls that method, so only an admin API token can call `POST /mcp`.
 
 Both failure reasons are reported through telemetry (`didNotAuthenticateMcpRequest`) but returned to the client as a single generic JSON-RPC `AUTHENTICATION_REQUIRED` error — the distinction is for observability, not client-facing signaling.
 
@@ -238,6 +240,8 @@ one of these excluded fields fails the TypeScript check instead of receiving `un
 2. **Runtime errors** — if the handler throws while executing, `wrapSafeHandler` catches it and returns a capability-shaped error result (`isError: true` for tools) instead of crashing the request.
 3. **SDK registration errors** — if the MCP SDK itself rejects the registration call, the capability is replaced with a permanently-disabled no-op instead of aborting the whole registration loop.
 
+The SDK does not convert a prompt's `argsSchema` to JSON Schema at registration. It converts every enabled prompt while serving `prompts/list`, unguarded, so one unconvertible schema (`z.date()`, `z.bigint()`, `z.custom()`, a non-object root…) would fail the whole list. The prompt registry therefore probes the registered schema with `assertSchemaConvertsToJsonSchema` (`services/mcp/utils/assertSchemaConvertsToJsonSchema.ts`), which mirrors the SDK's list-time conversion, and a failure is handled as an SDK registration error (layer 3): the prompt is logged and disabled, and sibling prompts stay listed. Tool schemas are not probed; an unconvertible tool schema still fails `tools/list`.
+
 ## Built-in tools (core)
 
 | Tool  | Access        | Purpose                                                                                                                                                                                           |
@@ -289,6 +293,23 @@ Two extra steps run before a document is returned to an MCP client (`packages/co
 1. Standard permission-checker sanitization (same as REST).
 2. Relations are reduced to **identity-only** references (`shapeRelationsForMcp`) rather than the fuller shapes REST responses use — relations are not meant to be traversed as full objects by an MCP client.
 
+## Upload tools
+
+The upload plugin registers Media Library tools during its register phase. `packages/core/upload/server/src/register.ts` calls `registerUploadMcpTools` (`packages/core/upload/server/src/mcp/register-upload-mcp-tools.ts`).
+
+| Tool                  | Role                  |
+| --------------------- | --------------------- |
+| `media_list_assets`   | List assets           |
+| `media_get_asset`     | Get one asset         |
+| `media_list_folders`  | List the folder tree  |
+| `media_update_asset`  | Update asset metadata |
+| `media_move_assets`   | Move assets           |
+| `media_delete_assets` | Delete assets         |
+| `media_create_folder` | Create a folder       |
+| `media_rename_folder` | Rename a folder       |
+| `media_move_folder`   | Move a folder         |
+| `media_delete_folder` | Delete a folder       |
+
 ## Errors
 
 | Layer                                                          | Behavior                                                                                                                                                                                                                         |
@@ -304,17 +325,20 @@ MCP emits its own server-side telemetry events (`didStartMcpServer`, `didUseMcpS
 
 ## Tests
 
-| Path                                                                                           | Covers                                                     |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `packages/core/core/src/services/mcp/__tests__/`                                               | Route registration, disabled skip, service integration     |
-| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                         | Bearer parsing, missing/invalid/valid token                |
-| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                    | Auth failure, timeouts, transport wiring                   |
-| `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries |
-| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                           |
-| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                           |
-| `tests/api/core/mcp/mcp-auth.test.api.ts`                                                      | End-to-end admin-token auth + `tools/list`                 |
-| `tests/api/core/mcp/mcp-content-manager-rbac.test.api.ts`                                      | RBAC on derived tools                                      |
-| `tests/api/core/mcp/mcp-content-manager-shaping.test.api.ts`                                   | Relation shaping, end to end                               |
+| Path                                                                                           | Covers                                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `packages/core/core/src/services/mcp/__tests__/`                                               | Route registration, disabled skip, service integration        |
+| `packages/core/core/src/services/mcp/__tests__/authentication.test.ts`                         | Bearer parsing, missing/invalid/valid token                   |
+| `packages/core/core/src/services/mcp/handlers/__tests__/handlePost.test.ts`                    | Auth failure, timeouts, transport wiring                      |
+| `packages/core/core/src/services/mcp/internal/__tests__/`                                      | Configuration, server factory, capability sync, registries    |
+| `packages/core/content-manager/server/src/mcp/__tests__/derive-content-type-mcp-tools.test.ts` | Tool derivation per content type                              |
+| `packages/core/content-manager/server/src/mcp/sanitizers/__tests__/shape-relations.test.ts`    | Relation shaping                                              |
+| `tests-next/api/tests/core/mcp/mcp-auth.api-test.ts`                                           | End-to-end admin-token auth + `tools/list`                    |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-rbac.api-test.ts`                           | RBAC on derived tools                                         |
+| `tests-next/api/tests/core/mcp/mcp-content-manager-shaping.api-test.ts`                        | Relation shaping, end to end                                  |
+| `tests-next/api/tests/core/mcp/mcp-upload-rbac.api-test.ts`                                    | Media Library tools: exposure, RBAC, read and write contracts |
+| `tests-next/api/tests/core/mcp/mcp-tool-input-limit.api-test.ts`                               | `server.mcp.maxToolInputElements`                             |
+| `tests-next/api/tests/core/mcp/mcp-audit-logs.api-test.ts`                                     | Audit logs of MCP actions (Enterprise Edition)                |
 
 ## Alternatives
 

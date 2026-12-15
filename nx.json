@@ -40,9 +40,7 @@
       "inputs": [
         "default",
         "{workspaceRoot}/jest-preset.unit.js",
-        "{workspaceRoot}/tests/setup/unit.setup.js",
-        "{workspaceRoot}/tests/setup/timezone-environment.js",
-        "{workspaceRoot}/tests/helpers/**"
+        "{workspaceRoot}/packages/utils/unit-test-utils/**"
       ],
       "cache": true
     },
@@ -116,6 +114,13 @@
           }
         }
       }
+    },
+    "releaseTag": {
+      "strictPreid": false
     }
-  }
+  },
+  "affected": {
+    "legacy": true
+  },
+  "analytics": false
 }

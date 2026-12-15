@@ -2,9 +2,7 @@ import { describe, test, expect, vi } from 'vitest';
 import type { Context } from 'koa';
 import { errors } from '@strapi/utils';
 
-// @ts-expect-error - types are not generated for this file
-// eslint-disable-next-line import/no-relative-packages
-import createContext from '../../../../../../../tests/helpers/create-context';
+import createContext from 'unit-test-utils/create-context';
 import apiTokenController from '../api-token';
 import adminTokenController from '../admin-token';
 import transferTokenController from '../transfer/token';
@@ -73,6 +71,19 @@ describe.each(cases)(
         name: 'padded name',
         description: 'padded description',
       });
+    });
+
+    test('create stores a numeric name as a string', async () => {
+      const create = vi.fn().mockResolvedValue({});
+      mountServices({ exists: vi.fn(() => false), create });
+      const ctx = createContext(
+        { body: { name: 123, ...extraCreateBody } },
+        { created: vi.fn(), badRequest: vi.fn(), state: { user: owner } }
+      );
+
+      await controller.create(ctx);
+
+      expect(create.mock.calls[0][0]).toMatchObject({ name: '123' });
     });
 
     test('create stores a missing description as an empty string', async () => {

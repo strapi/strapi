@@ -6,6 +6,7 @@ import {
   useForm,
   useNotification,
   useFocusInputField,
+  useQueryParams,
   useRBAC,
   useIsDesktop,
 } from '@strapi/admin/strapi-admin';
@@ -53,6 +54,7 @@ import {
   useLazySearchRelationsQuery,
   RelationResult,
 } from '../../../../../services/relations';
+import { buildValidParams } from '../../../../../utils/api';
 import { type MainField } from '../../../../../utils/attributes';
 import { setIn } from '../../../../../utils/objects';
 import { getRelationLabel } from '../../../../../utils/relations';
@@ -1379,6 +1381,7 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
 
   const safeDocumentId = documentId ?? apiData?.documentId;
   const relationLocale = locale ?? apiData?.locale;
+  const [{ query }] = useQueryParams<{ plugins?: Record<string, unknown> }>();
   const documentMeta = React.useMemo(
     () =>
       ({
@@ -1386,10 +1389,12 @@ const ListItem = React.memo(({ data, index, style }: ListItemProps) => {
         model: targetModel,
         collectionType: getCollectionType(href)!,
         params: {
+          // The plugin params of the page follow the related document, as in its full page URL
+          ...buildValidParams({ plugins: query.plugins }),
           locale: relationLocale ?? documentParams?.locale ?? null,
         },
       }) as DocumentMeta,
-    [safeDocumentId, href, relationLocale, documentParams, targetModel]
+    [safeDocumentId, href, relationLocale, documentParams, targetModel, query.plugins]
   );
 
   return (

@@ -1,6 +1,5 @@
 'use strict';
 
-const { map, every } = require('lodash');
 const { ForbiddenError, UnauthorizedError } = require('@strapi/utils').errors;
 
 const { getService } = require('../utils');
@@ -43,8 +42,9 @@ const authenticate = async (ctx) => {
       // Fetch user's permissions
       const permissions = await Promise.resolve(user.role.id)
         .then(getService('permission').findRolePermissions)
+        // `load` resolves to null if the role was deleted after the user was fetched
         .then((permissions) =>
-          map(permissions, (permission) =>
+          (permissions ?? []).map((permission) =>
             getService('permission').toContentAPIPermission(permission)
           )
         );
@@ -69,9 +69,7 @@ const authenticate = async (ctx) => {
     const publicPermissions = await getService('permission')
       .findPublicPermissions()
       .then((permissions) =>
-        map(permissions, (permission) =>
-          getService('permission').toContentAPIPermission(permission)
-        )
+        permissions.map((permission) => getService('permission').toContentAPIPermission(permission))
       );
 
     if (publicPermissions.length === 0) {
@@ -109,7 +107,11 @@ const verify = async (auth, config) => {
   }
 
   const scopes = Array.isArray(config.scope) ? config.scope : [config.scope];
-  const isAllowed = every(scopes, (scope) => ability.can(scope));
+  // Array.from fills holes: native every skips them, so a sparse scope array would pass unchecked.
+  // A hole becomes undefined, and Strapi's ability.can throws a TypeError on a nullish action, so reject it first.
+  const isAllowed = Array.from(scopes).every(
+    (scope) => scope !== undefined && scope !== null && ability.can(scope)
+  );
 
   if (!isAllowed) {
     throw new ForbiddenError();

@@ -3,8 +3,11 @@
  *
  * The upload plugin `require`s the configured provider module, calls its `init` with the
  * `providerOptions` of the upload config, and checks the result: it throws without `delete`, or
- * without both `upload` and `uploadStream`. It then wraps each member of the result in an async
- * function, so `strapi.plugin('upload').provider` is not the object `init` returns.
+ * without both `upload` and `uploadStream`. It then wraps each member of the result that is a
+ * function, contract or not, in an async function whose second argument defaults to the method's
+ * `actionOptions` entry, and ignores the other members, so `strapi.plugin('upload').provider` is
+ * not the object `init` returns. `replace` and `replaceStream` take that entry as their third
+ * argument instead. Arguments after the options are forwarded as is.
  *
  * The members use method syntax, so their parameters are checked bivariantly: a provider can
  * declare its own, narrower file and options types, as the published providers do.
@@ -91,17 +94,29 @@ type UploadMethods =
  * one of `upload` and `uploadStream`; the other members are optional, and members outside this
  * contract are allowed. Each method may answer synchronously or with a promise.
  *
- * Omit the members you do not implement: never set one to `undefined`. The upload plugin wraps every
- * own key of this object, so an `undefined` member becomes a function that throws when called.
+ * Omit the members you do not implement. At runtime the plugin also tolerates a member set to
+ * `undefined`, `null` or `false`: it is not wrapped, so the plugin falls back on `upload`, or on
+ * its own default. Methods are read from this object on each call; contract methods are read
+ * through its prototype too, but provider-specific members must be enumerable properties.
  */
 export type Provider = UploadMethods & {
   /**
-   * Replaces a stored file, used over `delete` then `upload`. The new file carries a `buffer`. The
-   * plugin forwards two arguments only: the old file takes the place of the action options.
+   * Replaces a stored file, used over `delete` then `upload`. The new file carries a `buffer`.
+   *
+   * The options are the `actionOptions.replace` entry. The plugin prefers `replaceStream`, which
+   * gets `actionOptions.replaceStream`, so this entry is not read when the provider implements both.
    */
-  replace?(newFile: ProviderFile, oldFile: StoredProviderFile): Awaitable<unknown>;
+  replace?(
+    newFile: ProviderFile,
+    oldFile: StoredProviderFile,
+    options?: ActionOptions
+  ): Awaitable<unknown>;
   /** Like `replace`, used over it. The new file carries a `stream`. */
-  replaceStream?(newFile: ProviderFile, oldFile: StoredProviderFile): Awaitable<unknown>;
+  replaceStream?(
+    newFile: ProviderFile,
+    oldFile: StoredProviderFile,
+    options?: ActionOptions
+  ): Awaitable<unknown>;
   /** Deletes a stored file or one of its `formats`. */
   delete(file: StoredProviderFile, options?: ActionOptions): Awaitable<unknown>;
   /** Throws when the file is too large. Without it, the plugin checks `sizeLimit` itself. */

@@ -17,6 +17,7 @@ import { useDocumentRBAC } from '../../../features/DocumentRBAC';
 import { Document, useDoc } from '../../../hooks/useDocument';
 import { useDocumentActions } from '../../../hooks/useDocumentActions';
 import { isBaseQueryError } from '../../../utils/api';
+import { openInNewTab } from '../../../utils/newTab';
 import { DocumentActionsMenu } from '../../EditView/components/DocumentActions';
 
 import { AutoCloneFailureModalBody } from './AutoCloneFailureModal';
@@ -160,7 +161,7 @@ const OpenInNewTabAction: DocumentActionComponent = ({ documentId }) => {
     }),
     position: 'table-row',
     onClick: () => {
-      window.open(href, '_blank', 'noopener,noreferrer');
+      openInNewTab(href);
     },
   };
 };
