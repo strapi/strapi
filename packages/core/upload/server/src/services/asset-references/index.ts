@@ -1,4 +1,4 @@
-import { async, contentTypes as contentTypesUtils, errors } from '@strapi/utils';
+import { async, contentTypes as contentTypesUtils } from '@strapi/utils';
 
 import type { Core, Data, Schema, UID } from '@strapi/types';
 
@@ -93,9 +93,8 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
     const { related } = strapi.db.metadata.get(FILE_MODEL_UID).attributes;
 
     if (!('joinTable' in related) || !related.joinTable || !('morphColumn' in related.joinTable)) {
-      throw new errors.ApplicationError(
-        'The related attribute of the file model has no morph join table'
-      );
+      // A broken schema, not a bad request: answered as a server error
+      throw new Error('The related attribute of the file model has no morph join table');
     }
 
     const { name: tableName, joinColumn, morphColumn } = related.joinTable;
@@ -167,11 +166,18 @@ const createAssetReferencesService = ({ strapi }: { strapi: Core.Strapi }) => {
       embeddingSchemas,
       async ({ parent, fields }: (typeof embeddingSchemas)[number]) => {
         // Component and dynamic zone attributes of a schema share the same join table
-        const joinTable = (strapi.db.metadata.get(parent.uid).attributes[fields[0]] as any)
-          .joinTable;
+        const attribute = strapi.db.metadata.get(parent.uid).attributes[fields[0]];
+
+        // Like the walk-up of the document service: no join table, no component to find there
+        if (!('joinTable' in attribute) || !attribute.joinTable) return;
+
+        const { joinTable } = attribute;
         const entityColumn = joinTable.joinColumn.name;
+        // A component attribute links its components as a relation, a dynamic zone as a morph
         const componentColumn =
-          joinTable.inverseJoinColumn?.name ?? joinTable.morphColumn.idColumn.name;
+          'inverseJoinColumn' in joinTable
+            ? joinTable.inverseJoinColumn.name
+            : joinTable.morphColumn.idColumn.name;
 
         // An instance has a single parent, so the ids found in a previous schema are not looked up
         // again, and a schema is not queried at all once every parent is found
