@@ -71,7 +71,7 @@ The Strapi core team will review your pull request and either merge it, request 
   - `yarn test:front`
   - `yarn nx run @strapi/tests-e2e:test` (E2E, after `yarn build`)
     - you **_may_** need to install Playwright browsers first: `yarn playwright install chromium webkit`
-    - Enterprise (EE) E2E: set `STRAPI_TEST_EDITION=ee` and `STRAPI_LICENSE` (see the [ui suite README](./tests-next/ui/README.md))
+    - Enterprise (EE) E2E: set `STRAPI_TEST_EDITION=ee` and `STRAPI_LICENSE` (see the [ui suite README](./tests/ui/README.md))
 - Make sure your code lints by running `yarn lint`.
 - If your contribution fixes an existing issue, please make sure to link it in your pull request.
 
@@ -150,7 +150,7 @@ Both commands must be running at same time; now you will be able to see the admi
 
 ## Running the API Integration tests
 
-The API integration tests live in `tests-next/api`. Build the packages first (`yarn build`), then run them with Vitest:
+The API integration tests live in `tests/api`. Build the packages first (`yarn build`), then run them with Vitest:
 
 ```bash
 $ yarn workspace @strapi/tests-api test
@@ -164,7 +164,7 @@ To run the Enterprise Edition (EE) tests, you need a valid license:
 $ STRAPI_TEST_EDITION=ee STRAPI_LICENSE=<license> yarn workspace @strapi/tests-api test
 ```
 
-See [tests-next/api/README.md](./tests-next/api/README.md) for databases, ports and how a test file works.
+See [tests/api/README.md](./tests/api/README.md) for databases, ports and how a test file works.
 
 ---
 

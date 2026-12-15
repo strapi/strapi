@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 /**
- * Fails when a change adds (or renames) a test into a legacy folder of /tests that no test runner
- * reads anymore: the test would never run. This check goes away when /tests is deleted.
+ * Fails when a change adds (or renames) a test at a legacy path that no test runner reads, so the
+ * test would never run: a test named like the legacy API, E2E or CLI suites of /tests, or any file
+ * under /tests-next, which is now /tests.
  *
  * Usage:
  *   node scripts/check-legacy-test-paths.mjs <base> [<head>]   # files added in <base>...<head>
@@ -12,32 +13,32 @@ import { execFileSync } from 'child_process';
 
 const SKILL = '.ai/skills/test-suites-migration/SKILL.md';
 
-const LEGACY_FOLDERS = [
+const LEGACY_PATHS = [
   {
-    folder: 'tests/api',
     matches: (file) => file.startsWith('tests/api/') && /\.(test|spec)\.api\.(js|ts)$/.test(file),
-    replacement: 'tests-next/api (*.api-test.ts)',
-    readme: 'tests-next/api/README.md',
+    message: () =>
+      'This is a legacy API test: the api suite runs only *.api-test.ts files, so it would never run. ' +
+      `Move it to tests/api/tests (*.api-test.ts): see ${SKILL} and tests/api/README.md.`,
   },
   {
-    folder: 'tests/e2e',
     matches: (file) =>
       file.startsWith('tests/e2e/tests/') ||
       (file.startsWith('tests/e2e/') && /\.spec\.(js|ts)$/.test(file)),
-    replacement: 'tests-next/ui (*.ui-test.ts)',
-    readme: 'tests-next/ui/README.md',
+    message: () =>
+      'tests/e2e has no test runner anymore, so this file would never run. ' +
+      `Move it to tests/ui/tests (*.ui-test.ts): see ${SKILL} and tests/ui/README.md.`,
   },
   {
-    folder: 'tests/cli',
-    matches: (file) => file.startsWith('tests/cli/'),
-    replacement: 'tests-next/cli (*.cli-test.ts)',
-    readme: 'tests-next/README.md',
+    matches: (file) => file.startsWith('tests/cli/') && /\.test\.cli\.(js|ts)(\.snap)?$/.test(file),
+    message: () =>
+      'This is a legacy CLI test: the cli suite runs only *.cli-test.ts files, so it would never run. ' +
+      `Move it to tests/cli/tests (*.cli-test.ts): see ${SKILL} and tests/cli/README.md.`,
   },
   {
-    folder: 'tests/migration',
-    matches: (file) => file.startsWith('tests/migration/'),
-    replacement: 'tests-next/migration',
-    readme: 'tests-next/migration/README.md',
+    matches: (file) => file.startsWith('tests-next/'),
+    message: (file) =>
+      'tests-next was renamed tests, so nothing runs, lints or type checks this file. ' +
+      `Move it to ${file.replace(/^tests-next\//, 'tests/')}, by rebasing on develop: see ${SKILL}.`,
   },
 ];
 
@@ -63,32 +64,27 @@ function main() {
 
   const failures = [];
   for (const file of addedFiles(base, head)) {
-    const legacy = LEGACY_FOLDERS.find(({ matches }) => matches(file));
+    const legacy = LEGACY_PATHS.find(({ matches }) => matches(file));
     if (legacy) {
-      failures.push({
-        file,
-        message:
-          `${legacy.folder} has no test runner anymore, so this file would never run. ` +
-          `Add it to ${legacy.replacement} instead: see ${SKILL} and ${legacy.readme}.`,
-      });
+      failures.push({ file, message: legacy.message(file) });
     }
   }
 
   if (failures.length === 0) {
-    console.log(`No file added to a legacy test folder in ${base}...${head}.`);
+    console.log(`No file added to a legacy test path in ${base}...${head}.`);
     return;
   }
 
   for (const { file, message } of failures) {
     if (process.env.GITHUB_ACTIONS === 'true') {
       console.log(
-        `::error file=${escapeProperty(file)},title=Legacy test folder::${escapeData(message)}`
+        `::error file=${escapeProperty(file)},title=Legacy test path::${escapeData(message)}`
       );
     } else {
       console.error(`${file}: ${message}`);
     }
   }
-  console.error(`${failures.length} file(s) added to a legacy test folder.`);
+  console.error(`${failures.length} file(s) added to a legacy test path.`);
   process.exit(1);
 }
 

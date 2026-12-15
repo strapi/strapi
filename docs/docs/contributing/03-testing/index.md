@@ -35,7 +35,7 @@ yarn test:ts   # all packages, front-end and back-end
 
 ## API integration tests
 
-The API integration tests live in `tests-next/api/tests/`, one folder per domain, and run with Vitest, one app per test file. Run `yarn build` first: the generated apps run the workspace packages from their `dist`. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests-next/api/README.md).
+The API integration tests live in `tests/api/tests/`, one folder per domain, and run with Vitest, one app per test file. Run `yarn build` first: the generated apps run the workspace packages from their `dist`. EE-only tests run only with `STRAPI_TEST_EDITION=ee` and a `STRAPI_LICENSE`. See the [api README](https://github.com/strapi/strapi/blob/develop/tests/api/README.md) for the test file shape, the helpers and how to debug a failing test.
 
 ```bash
 yarn workspace @strapi/tests-api test                                   # SQLite, CE
@@ -44,11 +44,11 @@ TESTS_DATABASE=mysql yarn workspace @strapi/tests-api test
 STRAPI_TEST_EDITION=ee yarn workspace @strapi/tests-api test tests/core  # EE, needs STRAPI_LICENSE
 ```
 
-The legacy `tests/` folder is deleted. CI fails a pull request that still adds a test to `tests/api/`, `tests/e2e/tests/`, `tests/cli/` or `tests/migration/` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
+The legacy API, E2E and CLI suites are deleted, and `tests-next/` was renamed `tests/`. CI fails a pull request that still adds a legacy test (`*.test.api.(js|ts)` under `tests/api/`, a spec under `tests/e2e/`, `*.test.cli.(js|ts)` under `tests/cli/`) or any file under `tests-next/` ([`check-legacy-test-paths.mjs`](https://github.com/strapi/strapi/blob/develop/scripts/check-legacy-test-paths.mjs)).
 
 ## CLI tests
 
-The CLI tests live in `tests-next/cli/`. They use Vitest and run the CLI in a child process. Each test file generates its own empty app, adds content types with the scaffolders and data with the seeders of `@strapi/tests-shared`. See the [tests-next README](https://github.com/strapi/strapi/blob/develop/tests-next/README.md).
+The CLI tests live in `tests/cli/tests/`. They use Vitest and run the CLI in a child process. Each test file generates its own empty app, adds content types with the scaffolders and data with the seeders of `@strapi/tests-shared`. See the [cli README](https://github.com/strapi/strapi/blob/develop/tests/cli/README.md) for the test file shape, the helpers and how to debug a failing test.
 
 Run `yarn build` first: the generated apps run the workspace packages from their `dist`.
 
@@ -60,7 +60,7 @@ TESTS_DATABASE=mysql yarn nx run @strapi/tests-cli:test
 
 ## E2E tests
 
-The E2E tests use Playwright. They are the ui suite: the specs live in `tests-next/ui/tests/`, in one folder per domain, such as `admin`, `content-manager` and `i18n`, and end in `.ui-test.ts`. Run `yarn build` first.
+The E2E tests use Playwright. They are the ui suite: the specs live in `tests/ui/tests/`, in one folder per domain, such as `admin`, `content-manager` and `i18n`, and end in `.ui-test.ts`. Run `yarn build` first.
 
 ```bash
 yarn playwright install chromium webkit                                   # once per Playwright version
@@ -69,7 +69,7 @@ yarn nx run @strapi/tests-e2e:test -- --project=chromium tests/app        # one 
 STRAPI_TEST_EDITION=ee STRAPI_LICENSE=… yarn nx run @strapi/tests-e2e:test  # EE: @ee and @smoke tests
 ```
 
-Read the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests-next/ui/README.md) before you write or change an E2E test. [Enterprise plugins](./e2e/03-enterprise-plugins.md) describes the job that runs the tests of the private Enterprise plugins.
+Read the [ui suite README](https://github.com/strapi/strapi/blob/develop/tests/ui/README.md) before you write or change an E2E test. [Enterprise plugins](./e2e/03-enterprise-plugins.md) describes the job that runs the tests of the private Enterprise plugins.
 
 ## Before you open a pull request
 
