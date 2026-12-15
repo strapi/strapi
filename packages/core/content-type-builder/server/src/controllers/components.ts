@@ -34,11 +34,13 @@ export default {
   async getComponent(ctx: Context) {
     const { uid } = ctx.params;
 
-    const component = strapi.components[uid];
-
-    if (!component) {
+    // Own-property check: a key such as `constructor` resolves on Object.prototype.
+    // Not `_.has`, which reads a dotted uid such as `default.closingperiod.uid` as a path.
+    if (Object.hasOwn(strapi.components, uid) === false) {
       return ctx.send({ error: 'component.notFound' }, 404);
     }
+
+    const component = strapi.components[uid];
 
     const componentService = getService('components');
 
@@ -75,7 +77,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as any)?.message || 'Unknown error' }, 400);
@@ -117,7 +119,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as any)?.message || 'Unknown error' }, 400);
@@ -149,7 +151,7 @@ export default {
     } catch (error) {
       strapi.log.error(error);
 
-      // The server will not restart, so hand file changes back to the watcher
+      // The server does not restart for a refused save: only later file changes restart it
       strapi.reload.resumeWatching();
 
       ctx.send({ error: (error as any)?.message || 'Unknown error' }, 400);

@@ -23,6 +23,7 @@ import { EditorToolbarObserver, type ObservedComponent } from '../../EditorToolb
 
 import { insertLink } from './Blocks/Link';
 import { type BlocksStore, type SelectorBlock, useBlocksEditorContext } from './BlocksEditor';
+import { formatBlockMove } from './utils/formatBlockMove';
 import { type Block, getEntries, getKeys } from './utils/types';
 
 const ToolbarWrapper = styled<FlexComponent>(Flex)`
@@ -651,16 +652,7 @@ const ReorderToolbarButtons = () => {
     ReactEditor.focus(editor);
 
     setLiveText(
-      formatMessage(
-        {
-          id: getTranslation('components.Blocks.dnd.reorder'),
-          defaultMessage: '{item}, moved. New position in the editor: {position}.',
-        },
-        {
-          item: `${name}.${currentIndex[0] + 1}`,
-          position: `${newIndex[0] + 1} of ${editor.children.length}`,
-        }
-      )
+      formatBlockMove(formatMessage, name, currentIndex, newIndex, editor.children.length)
     );
   };
 

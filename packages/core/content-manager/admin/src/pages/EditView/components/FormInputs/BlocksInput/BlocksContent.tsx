@@ -25,6 +25,7 @@ import { createDroppedImagesInserter } from './Blocks/Image';
 import { type BlocksStore, useBlocksEditorContext } from './BlocksEditor';
 import { useConversionModal } from './BlocksToolbar';
 import { type ModifiersStore } from './Modifiers';
+import { formatBlockMove } from './utils/formatBlockMove';
 import { getEntries } from './utils/types';
 
 import type { Schema } from '@strapi/types';
@@ -153,21 +154,8 @@ const DragAndDropElement = ({
         to: newIndex,
       });
 
-      // Add 1 to the index for the live text message
-      const currentIndexPosition = [currentIndex[0] + 1, ...currentIndex.slice(1)];
-      const newIndexPosition = [newIndex[0] + 1, ...newIndex.slice(1)];
-
       setLiveText(
-        formatMessage(
-          {
-            id: getTranslation('components.Blocks.dnd.reorder'),
-            defaultMessage: '{item}, moved. New position in the editor: {position}.',
-          },
-          {
-            item: `${name}.${currentIndexPosition.join(',')}`,
-            position: `${newIndexPosition.join(',')} of ${editor.children.length}`,
-          }
-        )
+        formatBlockMove(formatMessage, name, currentIndex, newIndex, editor.children.length)
       );
     },
     [editor, formatMessage, name, setLiveText]
@@ -400,8 +388,16 @@ const BlocksContent = ({
   onFocus,
   onBlur,
 }: BlocksContentProps) => {
-  const { editor, disabled, blocks, modifiers, setLiveText, isExpandedMode, flushPendingFormSync } =
-    useBlocksEditorContext('BlocksContent');
+  const {
+    editor,
+    disabled,
+    name,
+    blocks,
+    modifiers,
+    setLiveText,
+    isExpandedMode,
+    flushPendingFormSync,
+  } = useBlocksEditorContext('BlocksContent');
   const isMobile = useIsMobile();
   const blocksRef = React.useRef<HTMLDivElement>(null);
   const { formatMessage } = useIntl();
@@ -443,16 +439,7 @@ const BlocksContent = ({
       });
 
       setLiveText(
-        formatMessage(
-          {
-            id: getTranslation('components.Blocks.dnd.reorder'),
-            defaultMessage: '{item}, moved. New position in the editor: {position}.',
-          },
-          {
-            item: `${name}.${currentIndex[0] + 1}`,
-            position: `${newIndex[0] + 1} of ${editor.children.length}`,
-          }
-        )
+        formatBlockMove(formatMessage, name, currentIndex, newIndex, editor.children.length)
       );
 
       event.preventDefault();

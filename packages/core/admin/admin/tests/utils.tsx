@@ -28,6 +28,8 @@ import { MemoryRouterProps, RouterProvider, createMemoryRouter } from 'react-rou
 import { GuidedTourContext } from '../src/components/GuidedTour/Context';
 import { LanguageProvider } from '../src/components/LanguageProvider';
 import { Theme } from '../src/components/Theme';
+import { FormFields } from '../src/core/apis/FormFields';
+import { MainNav } from '../src/core/apis/MainNav';
 import { RBAC } from '../src/core/apis/rbac';
 import { AppInfoProvider } from '../src/features/AppInfo';
 import { AuthProvider, type Permission } from '../src/features/Auth';
@@ -68,6 +70,10 @@ interface ProvidersProps {
   initialEntries?: MemoryRouterProps['initialEntries'];
   storeConfig?: Partial<ConfigureStoreOptions>;
   permissions?: Permission[] | ((defaultPermissions: Permission[]) => Permission[] | undefined);
+  /** Defaults to returning the initial value, as if no plugin registered a handler */
+  runHookWaterfall?: (name: string, initialValue: unknown) => unknown;
+  mainNav?: MainNav;
+  formFields?: FormFields;
 }
 
 const defaultTestStoreConfig = () => ({
@@ -99,11 +105,16 @@ const DEFAULT_PERMISSIONS = [
   },
 ];
 
+const passthroughHookWaterfall = (_name: string, initialValue: unknown) => initialValue;
+
 const Providers = ({
   children,
   initialEntries,
   storeConfig,
   permissions = EMPTY_PERMISSIONS,
+  runHookWaterfall = passthroughHookWaterfall,
+  mainNav,
+  formFields,
 }: ProvidersProps) => {
   /**
    * Keep these instances stable for the lifetime of the render.
@@ -112,6 +123,11 @@ const Providers = ({
   const queryClientRef = React.useRef<QueryClient | null>(null);
   const storeRef = React.useRef<ReturnType<typeof configureStore> | null>(null);
   const routerRef = React.useRef<ReturnType<typeof createMemoryRouter> | null>(null);
+  const mainNavRef = React.useRef<MainNav | null>(null);
+
+  if (mainNavRef.current === null) {
+    mainNavRef.current = mainNav ?? new MainNav();
+  }
 
   if (queryClientRef.current === null) {
     queryClientRef.current = new QueryClient({
@@ -158,6 +174,8 @@ const Providers = ({
                   register: jest.fn(),
                 } as unknown as React.ComponentProps<typeof StrapiAppProvider>['widgets']
               }
+              unstable_mainNav={mainNavRef.current}
+              formFields={formFields ?? new FormFields()}
               customFields={{
                 customFields: {},
                 get: jest.fn().mockReturnValue({
@@ -186,7 +204,11 @@ const Providers = ({
               getPlugin={jest.fn()}
               plugins={{}}
               runHookParallel={jest.fn()}
-              runHookWaterfall={jest.fn().mockImplementation((_name, initialValue) => initialValue)}
+              runHookWaterfall={
+                runHookWaterfall as React.ComponentProps<
+                  typeof StrapiAppProvider
+                >['runHookWaterfall']
+              }
               runHookSeries={jest.fn()}
               settings={{}}
             >
@@ -257,7 +279,10 @@ export interface RenderOptions {
   renderOptions?: RTLRenderOptions;
   userEventOptions?: Parameters<typeof userEvent.setup>[0];
   initialEntries?: MemoryRouterProps['initialEntries'];
-  providerOptions?: Pick<ProvidersProps, 'storeConfig' | 'permissions'>;
+  providerOptions?: Pick<
+    ProvidersProps,
+    'storeConfig' | 'permissions' | 'runHookWaterfall' | 'mainNav' | 'formFields'
+  >;
 }
 
 /**

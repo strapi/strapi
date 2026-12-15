@@ -252,6 +252,49 @@ describe('AssetPickerDialog', () => {
     });
   });
 
+  describe('asset usage filter', () => {
+    const originalFuture = window.strapi.future;
+
+    beforeEach(() => {
+      window.strapi.future = { isEnabled: () => true };
+    });
+
+    afterEach(() => {
+      window.strapi.future = originalFuture;
+    });
+
+    it('filters the assets by usage and hides the folders', async () => {
+      const fileRequests: string[] = [];
+      server.use(
+        http.get('*/upload/files', ({ request }) => {
+          fileRequests.push(decodeURIComponent(new URL(request.url).search));
+          return HttpResponse.json({
+            results: [createAsset(1, 'hero.png')],
+            pagination: { page: 1, pageSize: 20, pageCount: 1, total: 1 },
+          });
+        })
+      );
+
+      const { user } = renderDialog();
+
+      expect(await screen.findByText('Blog content')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Filter' }));
+      await user.click(screen.getByText('Usage status'));
+      await user.click(await screen.findByRole('menuitemradio', { name: 'Unused' }));
+
+      await waitFor(() =>
+        expect(fileRequests.some((search) => search.includes('[isUsed][$eq]=false'))).toBe(true)
+      );
+      expect(screen.getByTestId('filter-badge')).toHaveTextContent('Usage statusisUnused');
+      expect(
+        screen.getByText('Assets placed inside formatted text aren’t detected yet.')
+      ).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByText('Blog content')).not.toBeInTheDocument());
+      expect(screen.getByTestId('location')).toHaveTextContent(ENTRY_URL);
+    });
+  });
+
   describe('breadcrumbs', () => {
     const findTrail = () => screen.findByRole('navigation', { name: 'Folder navigation' });
 
@@ -371,6 +414,23 @@ describe('AssetPickerDialog', () => {
     const selectedTab = () => screen.getByRole('tab', { name: /Selected assets/ });
     const confirmButton = () => screen.getByRole('button', { name: 'Confirm' });
     const checkboxFor = (name: string) => screen.getByRole('checkbox', { name: `Select ${name}` });
+
+    it('picks a read-only asset with its checkbox, like any other', async () => {
+      server.use(
+        http.get('*/upload/files', () =>
+          HttpResponse.json({
+            results: [{ ...createAsset(1, 'hero.png'), readOnly: true }],
+            pagination: { page: 1, pageSize: 20, pageCount: 1, total: 1 },
+          })
+        )
+      );
+      renderDialog({ multiple: true });
+
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Select hero.png' }));
+
+      expect(checkboxFor('hero.png')).toBeChecked();
+      expect(within(selectedTab()).getByText('1')).toBeInTheDocument();
+    });
 
     it('picks an asset on click, counts it and confirms it', async () => {
       const onConfirm = jest.fn();

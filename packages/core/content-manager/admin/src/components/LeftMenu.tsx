@@ -22,7 +22,7 @@ import {
   filterTreeLinks,
   type LinkTreeNode,
 } from '../utils/contentStructure';
-import { getTranslation } from '../utils/translations';
+import { getTranslation, getTranslationWithLegacyId } from '../utils/translations';
 
 import type { ContentManagerLink } from '../hooks/useContentManagerInitData';
 import type { Modules } from '@strapi/types';
@@ -55,7 +55,7 @@ const LeftMenu = ({ isFullPage = false }: { isFullPage?: boolean }) => {
     COLLAPSED_FOLDERS_KEY,
     []
   );
-  const { formatMessage, locale } = useIntl();
+  const { formatMessage, locale, messages } = useIntl();
   const { search: locationSearch } = useLocation();
   const i18nLocale = new URLSearchParams(locationSearch).get('plugins[i18n][locale]');
 
@@ -252,7 +252,7 @@ const LeftMenu = ({ isFullPage = false }: { isFullPage?: boolean }) => {
         onChange={handleChangeSearch}
         onClear={handleClear}
         placeholder={formatMessage({
-          id: 'global.search',
+          id: getTranslationWithLegacyId(messages, 'search.placeholder', 'global.search'),
           defaultMessage: 'Search',
         })}
         size="S"

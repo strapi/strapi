@@ -35,3 +35,10 @@ if (strapi.EE) {
 }
 
 export default admin;
+export type {
+  ExtensibleForm as unstable_ExtensibleForm,
+  FormContext as unstable_FormContext,
+  FormExtensionsService as unstable_FormExtensionsService,
+  FormInputParam as unstable_FormInputParam,
+  ReadOnlyReason as unstable_ReadOnlyReason,
+} from './services/form-extensions';

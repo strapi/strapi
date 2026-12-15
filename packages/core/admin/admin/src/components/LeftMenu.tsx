@@ -14,6 +14,7 @@ import { MainNav } from './MainNav/MainNav';
 import { MainNavIcons } from './MainNav/MainNavLinks';
 import { NavBrand } from './MainNav/NavBrand';
 import { NavBurgerMenu } from './MainNav/NavBurgerMenu';
+import { NavMenus } from './MainNav/NavMenus';
 import { NavUser } from './MainNav/NavUser';
 import { TrialCountdown } from './MainNav/TrialCountdown';
 
@@ -89,6 +90,14 @@ const LeftMenu = ({
     setIsBurgerMenuShown(false);
   }, [pathname]);
 
+  // The burger menu is hidden with CSS on desktop, but stays mounted: close it when the screen
+  // reaches desktop, so the plugin menus in it do not render a second time next to the desktop ones
+  React.useEffect(() => {
+    if (isDesktop) {
+      setIsBurgerMenuShown(false);
+    }
+  }, [isDesktop]);
+
   const listLinksAlphabeticallySorted = [...pluginsSectionLinks, ...generalSectionLinks].sort(
     (a, b) => formatter.compare(formatMessage(a.intlLabel), formatMessage(b.intlLabel))
   );
@@ -133,7 +142,7 @@ const LeftMenu = ({
       <MainNav>
         <NavBrand />
 
-        {isDesktop && <Divider />}
+        {isDesktop && <Divider data-main-nav-line />}
 
         <MenuDetails>
           <NavListWrapper
@@ -179,8 +188,13 @@ const LeftMenu = ({
             }}
             borderColor="neutral150"
             padding={3}
+            data-main-nav-line
           >
-            <NavUser />
+            <Flex direction="column" gap={3}>
+              {/* Hidden with CSS below the large breakpoint, where the burger menu renders them */}
+              {isDesktop && <NavMenus />}
+              <NavUser />
+            </Flex>
           </Box>
         </MenuDetails>
 
@@ -192,6 +206,8 @@ const LeftMenu = ({
           }}
         >
           <IconButton
+            // Transparent, so it takes the navigation background, tinted or not
+            variant="ghost"
             onClick={() => setIsBurgerMenuShown((prev) => !prev)}
             style={{ border: 'none' }}
             label="Menu"

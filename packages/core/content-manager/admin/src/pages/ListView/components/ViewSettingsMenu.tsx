@@ -20,6 +20,7 @@ import { useDoc } from '../../../hooks/useDocument';
 import { useDocumentLayout } from '../../../hooks/useDocumentLayout';
 import { useTypedSelector } from '../../../modules/hooks';
 import { checkIfAttributeIsDisplayable } from '../../../utils/attributes';
+import { getTranslationWithLegacyId } from '../../../utils/translations';
 
 const EMPTY_HEADERS: NonNullable<FieldPickerProps['headers']> = [];
 
@@ -83,7 +84,7 @@ interface FieldPickerProps {
 
 const FieldPicker = ({ headers = EMPTY_HEADERS, resetHeaders, setHeaders }: FieldPickerProps) => {
   const { trackUsage } = useTracking();
-  const { formatMessage, locale } = useIntl();
+  const { formatMessage, locale, messages } = useIntl();
 
   const { schema, model } = useDoc();
   const { list } = useDocumentLayout(model);
@@ -134,7 +135,7 @@ const FieldPicker = ({ headers = EMPTY_HEADERS, resetHeaders, setHeaders }: Fiel
       <Flex justifyContent="space-between" gap={2}>
         <Typography tag="legend" variant="pi" fontWeight="bold">
           {formatMessage({
-            id: 'content-manager.containers.list.displayedFields',
+            id: getTranslationWithLegacyId(messages, 'containers.list.displayedFields'),
             defaultMessage: 'Displayed fields',
           })}
         </Typography>

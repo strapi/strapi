@@ -41,7 +41,8 @@
   "components.DraggableCard.move.field": "{item}を移動",
   "components.Blocks.collapse": "折りたたむ",
   "components.Blocks.dnd.instruction": "ブロックを並べ替えるには、CommandキーまたはControlキーとShiftキーを押しながら、上矢印キーまたは下矢印キーを押してください。",
-  "components.Blocks.dnd.reorder": "{item}を移動しました。エディター内の移動先は{position}番目です。",
+  "components.Blocks.dnd.position": "{total}件中{index}番目",
+  "components.Blocks.dnd.reorder": "{item}を移動しました。エディター内の移動先は{position}です。",
   "components.Blocks.expand": "展開",
   "components.Component.copied": "コピー済み",
   "components.Component.replace-content": "コンテンツを置き換える…",
@@ -330,9 +331,10 @@
   "history.sidebar.version-card.author-type.token": "トークン",
   "history.sidebar.version-card.deleted-author.person": "削除されたユーザー",
   "history.sidebar.version-card.deleted-author.token": "削除されたトークン",
-  "history.sidebar.version-card.source.admin-api": "管理 API",
   "history.sidebar.version-card.source.admin-panel": "管理画面",
-  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { by {author}}}{isCurrent, select, true { <b>（現在）</b>} other {}}",
+  "history.sidebar.version-card.source.admin-api": "管理 API",
+  "history.sidebar.version-card.title": "{date}{isCurrent, select, true { <b>（現在）</b>} other {}}",
+  "history.sidebar.versionDescription": "{distanceToNow}{isAnonymous, select, true {} other { by {author}}}",
   "history.version.subtitle": "{hasLocale, select, true {{subtitle}、{locale}} other {{subtitle}}}",
   "link-to-ctb": "モデルを編集",
   "listView.validation.errors.message": "公開前にすべてのフィールドが有効であることを確認してください（必須フィールド、文字数制限など）",
@@ -424,5 +426,6 @@
   "widget.last-edited.single-type": "シングルタイプ",
   "widget.last-edited.title": "最近編集されたエントリー",
   "widget.last-published.no-data": "公開されたエントリーなし",
-  "widget.last-published.title": "最近公開されたエントリー"
+  "widget.last-published.title": "最近公開されたエントリー",
+  "containers.ListPage.selectedEntriesModal.title": "エントリーを公開"
 }

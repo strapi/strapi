@@ -20,6 +20,11 @@ interface ListSettings {
    * from its bulk actions bar instead.
    */
   showGridSelectAll: boolean;
+  /**
+   * The columns plugins add to the table view (`unstable_inject-column-in-table`). The picker
+   * shows the core columns only
+   */
+  showPluginColumns: boolean;
 }
 
 const DEFAULT_LIST_SETTINGS: ListSettings = {
@@ -27,6 +32,7 @@ const DEFAULT_LIST_SETTINGS: ListSettings = {
   showSectionHeadings: false,
   gridMinTileWidth: '240px',
   showGridSelectAll: false,
+  showPluginColumns: true,
 };
 
 const ListSettingsContext = createContext<ListSettings>(DEFAULT_LIST_SETTINGS);
@@ -41,10 +47,17 @@ export const ListSettingsProvider = ({
   showSectionHeadings = DEFAULT_LIST_SETTINGS.showSectionHeadings,
   gridMinTileWidth = DEFAULT_LIST_SETTINGS.gridMinTileWidth,
   showGridSelectAll = DEFAULT_LIST_SETTINGS.showGridSelectAll,
+  showPluginColumns = DEFAULT_LIST_SETTINGS.showPluginColumns,
 }: ListSettingsProviderProps) => {
   const value = useMemo(
-    () => ({ showItemActions, showSectionHeadings, gridMinTileWidth, showGridSelectAll }),
-    [showItemActions, showSectionHeadings, gridMinTileWidth, showGridSelectAll]
+    () => ({
+      showItemActions,
+      showSectionHeadings,
+      gridMinTileWidth,
+      showGridSelectAll,
+      showPluginColumns,
+    }),
+    [showItemActions, showSectionHeadings, gridMinTileWidth, showGridSelectAll, showPluginColumns]
   );
 
   return createElement(ListSettingsContext.Provider, { value }, children);

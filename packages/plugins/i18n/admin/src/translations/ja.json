@@ -94,5 +94,6 @@
   "Settings.locales.row.id": "ID",
   "Settings.permissions.loading": "権限を読み込み中",
   "Settings.permissions.read.denied.description": "これを閲覧するには、システム管理者にお問い合わせください。",
-  "Settings.permissions.read.denied.title": "このコンテンツにアクセスする権限がありません。"
+  "Settings.permissions.read.denied.title": "このコンテンツにアクセスする権限がありません。",
+  "actions.publish.dialog.title": "確認"
 }

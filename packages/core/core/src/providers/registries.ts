@@ -1,15 +1,14 @@
-import { hooks } from '@strapi/utils';
-
 import { defineProvider } from './provider';
 import * as registries from '../registries';
 import { loadApplicationContext } from '../loaders';
 import * as syncMigrations from '../migrations';
 import { discardDocumentDrafts } from '../migrations/database/5.0.0-discard-drafts';
+import { setLifecycleHooks } from '../utils/lifecycle-hooks';
 
 export default defineProvider({
   init(strapi) {
     strapi
-      .add('content-types', () => registries.contentTypes())
+      .add('content-types', () => registries.contentTypes(strapi))
       .add('components', () => registries.components())
       .add('services', () => registries.services(strapi))
       .add('policies', () => registries.policies())
@@ -20,16 +19,14 @@ export default defineProvider({
       .add('plugins', () => registries.plugins(strapi))
       .add('custom-fields', () => registries.customFields(strapi))
       .add('apis', () => registries.apis(strapi))
-      .add('models', () => registries.models())
+      .add('models', () => registries.models(strapi))
       .add('sanitizers', registries.sanitizers())
       .add('validators', registries.validators());
   },
   async register(strapi) {
     await loadApplicationContext(strapi);
 
-    strapi.get('hooks').set('strapi::content-types.beforeSync', hooks.createAsyncParallelHook());
-    strapi.get('hooks').set('strapi::content-types.afterSync', hooks.createAsyncParallelHook());
-    strapi.get('hooks').set('strapi::app.afterBootstrap', hooks.createAsyncSeriesHook());
+    setLifecycleHooks(strapi);
 
     // Content migration to enable draft and publish
     strapi.hook('strapi::content-types.beforeSync').register(syncMigrations.disable);

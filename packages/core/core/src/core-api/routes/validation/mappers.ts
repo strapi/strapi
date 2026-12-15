@@ -4,6 +4,7 @@
  */
 
 import type { Core, Schema } from '@strapi/types';
+import { omit } from 'lodash';
 import * as z from 'zod/v4';
 
 // eslint-disable-next-line import/no-cycle
@@ -148,14 +149,8 @@ export const mapAttributeToSchema = (
       return attributes.uidToSchema(attribute);
     default: {
       if (isCustomFieldAttribute(attribute)) {
-        const attrCF = attribute as { type: 'customField'; customField: string };
-        const customField = strapi.get('custom-fields').get(attrCF.customField);
-        if (!customField) {
-          throw new Error(`Custom field '${attrCF.customField}' not found`);
-        }
-
         // Re-dispatch with the resolved underlying Strapi kind
-        return mapAttributeToSchema(strapi, { ...attrCF, type: customField.type });
+        return mapAttributeToSchema(strapi, resolveCustomFieldAttribute(strapi, attribute));
       }
 
       const { type } = attribute as Schema.Attribute.AnyAttribute;
@@ -163,6 +158,60 @@ export const mapAttributeToSchema = (
       throw new Error(`Unsupported attribute type: ${type}`);
     }
   }
+};
+
+/**
+ * Replaces a custom field attribute with an attribute of its underlying Strapi type, keeping its
+ * options.
+ */
+const resolveCustomFieldAttribute = (
+  strapi: Core.Strapi,
+  attribute: { type: 'customField'; customField: string }
+): Schema.Attribute.AnyAttribute => {
+  const customField = strapi.get('custom-fields').get(attribute.customField);
+  if (!customField) {
+    throw new Error(`Custom field '${attribute.customField}' not found`);
+  }
+
+  return { ...attribute, type: customField.type } as Schema.Attribute.AnyAttribute;
+};
+
+const hasVisibilityRule = (attribute: Schema.Attribute.AnyAttribute) => {
+  const { conditions } = attribute as { conditions?: { visible?: unknown } };
+
+  return conditions?.visible !== undefined;
+};
+
+/**
+ * The options the input mappers check that the entity validator skips while a `conditions.visible`
+ * rule hides the attribute. The rule also goes, so the attribute then maps as usual.
+ */
+const HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS = ['max', 'maxLength', 'conditions'];
+
+/**
+ * Maps an attribute with a `conditions.visible` rule. The entity validator skips every check while
+ * the rule hides the attribute, and the rule depends on the rest of the entry, so the schema keeps
+ * the attribute type, drops its `max`, `maxLength` and enumeration values, and accepts a missing
+ * value or `null`.
+ */
+const mapHiddenAttributeToInputSchema = (
+  strapi: Core.Strapi,
+  attribute: Schema.Attribute.AnyAttribute
+): z.ZodTypeAny => {
+  const withoutChecks = omit(
+    attribute,
+    HIDDEN_ATTRIBUTE_SKIPPED_OPTIONS
+  ) as Schema.Attribute.AnyAttribute;
+
+  // Enumeration values are a check too: a hidden enumeration is any string
+  const schema =
+    withoutChecks.type === 'enumeration'
+      ? attributes
+          .textToInputSchema({ ...withoutChecks, type: 'string' } as Schema.Attribute.String)
+          .describe('An enum field')
+      : mapAttributeToInputSchema(strapi, withoutChecks);
+
+  return schema.nullable().optional();
 };
 
 /**
@@ -209,11 +258,20 @@ export const mapAttributeToInputSchema = (
   strapi: Core.Strapi,
   attribute: Schema.Attribute.AnyAttribute
 ): z.ZodTypeAny => {
+  // Resolve a custom field first, so a visibility rule applies to its underlying type
+  if (isCustomFieldAttribute(attribute)) {
+    return mapAttributeToInputSchema(strapi, resolveCustomFieldAttribute(strapi, attribute));
+  }
+
+  if (hasVisibilityRule(attribute) === true) {
+    return mapHiddenAttributeToInputSchema(strapi, attribute);
+  }
+
   switch (attribute.type) {
     case 'biginteger':
       return attributes.bigIntegerToInputSchema(attribute);
     case 'blocks':
-      return attributes.blocksToInputSchema();
+      return attributes.blocksToInputSchema(attribute);
     case 'boolean':
       return attributes.booleanToInputSchema(attribute);
     case 'component':
@@ -239,7 +297,7 @@ export const mapAttributeToInputSchema = (
     case 'media':
       return attributes.mediaToInputSchema(attribute);
     case 'relation':
-      return attributes.relationToInputSchema(attribute);
+      return attributes.relationToInputSchema();
     case 'password':
     case 'text':
     case 'richtext':
@@ -252,17 +310,6 @@ export const mapAttributeToInputSchema = (
     case 'uid':
       return attributes.uidToInputSchema(attribute);
     default: {
-      if (isCustomFieldAttribute(attribute)) {
-        const attrCF = attribute as { type: 'customField'; customField: string };
-        const customField = strapi.get('custom-fields').get(attrCF.customField);
-        if (!customField) {
-          throw new Error(`Custom field '${attrCF.customField}' not found`);
-        }
-
-        // Re-dispatch with the resolved underlying Strapi kind
-        return mapAttributeToInputSchema(strapi, { ...attrCF, type: customField.type });
-      }
-
       const { type } = attribute as Schema.Attribute.AnyAttribute;
 
       throw new Error(`Unsupported attribute type: ${type}`);

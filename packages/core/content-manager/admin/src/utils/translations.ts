@@ -1,3 +1,5 @@
+import type { IntlShape } from 'react-intl';
+
 type TradOptions = Record<string, string>;
 
 const prefixPluginTranslations = (trad: TradOptions, pluginId: string): TradOptions => {
@@ -12,4 +14,10 @@ const prefixPluginTranslations = (trad: TradOptions, pluginId: string): TradOpti
 
 const getTranslation = (id: string) => `content-manager.${id}`;
 
-export { getTranslation, prefixPluginTranslations };
+const getTranslationWithLegacyId = (
+  messages: IntlShape['messages'],
+  legacyId: string,
+  fallbackId = getTranslation(legacyId)
+) => (Object.hasOwn(messages, legacyId) ? legacyId : fallbackId);
+
+export { getTranslation, getTranslationWithLegacyId, prefixPluginTranslations };

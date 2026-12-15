@@ -159,3 +159,39 @@ describe('provider-owned drop validity', () => {
     expect(result.current.showInvalidDropCursor).toBe(true);
   });
 });
+
+describe('read-only items', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseDndContext.mockReturnValue({ active: { id: 'file:1' } });
+    // What dnd-kit returns for a disabled draggable
+    mockUseDraggable.mockReturnValue({
+      attributes: { role: 'button', 'aria-disabled': true, 'aria-roledescription': 'draggable' },
+      listeners: {},
+      setNodeRef: jest.fn(),
+      isDragging: false,
+    });
+    mockUseDroppable.mockReturnValue({ setNodeRef: jest.fn(), isOver: true });
+    mockIsValidDropTarget.mockReturnValue(true);
+  });
+
+  it('cannot drag a read-only file, and does not announce it as disabled', () => {
+    const { result } = renderHook(() =>
+      useFileDraggable({ id: 1, name: 'central.png', readOnly: true })
+    );
+
+    expect(mockUseDraggable).toHaveBeenCalledWith(expect.objectContaining({ disabled: true }));
+    // It still opens, so it must not read as unavailable
+    expect(result.current.attributes).not.toHaveProperty('aria-disabled');
+    expect(result.current.listeners).toBeUndefined();
+  });
+
+  it('cannot drag a read-only folder, and does not announce it as disabled', () => {
+    const { result } = renderHook(() =>
+      useFolderDraggableDroppable({ id: 2, name: 'Central', readOnly: true })
+    );
+
+    expect(mockUseDraggable).toHaveBeenCalledWith(expect.objectContaining({ disabled: true }));
+    expect(result.current.draggable.attributes).not.toHaveProperty('aria-disabled');
+  });
+});
