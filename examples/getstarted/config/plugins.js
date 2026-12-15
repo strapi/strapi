@@ -9,9 +9,8 @@ module.exports = () => ({
       defaultLimit: 25,
       maxLimit: 100,
 
-      apolloServer: {
-        tracing: true,
-      },
+      provider: 'yoga',
+      providerOptions: {},
 
       v4CompatibilityMode: true,
     },

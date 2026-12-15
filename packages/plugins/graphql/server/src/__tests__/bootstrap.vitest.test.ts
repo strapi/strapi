@@ -233,6 +233,37 @@ describe('bootstrap provider integration & operation-limit warning', () => {
     expect(strapi.auth.authenticate).not.toHaveBeenCalled();
   });
 
+  it('skips authentication for playground HTML GET requests with query parameters', async () => {
+    const { strapi, plugin } = createStrapi({ depthLimit: 10, maxLimit: 100 });
+    const isEnabled = vi.fn(() => true);
+    plugin.service = vi.fn((name: string) => {
+      if (name === 'content-api') {
+        return { buildSchema: vi.fn(() => ({ type: 'schema', getTypeMap: () => ({}) })) };
+      }
+      return { playground: { setEnabled: vi.fn(), isEnabled } };
+    });
+
+    await bootstrap({ strapi });
+
+    const [[routes]] = (strapi.server.routes as ReturnType<typeof vi.fn>).mock.calls;
+    const [authMiddleware] = routes[0].handler;
+    const ctx = {
+      request: {
+        method: 'GET',
+        path: '/graphql',
+        url: '/graphql?query=%7B__typename%7D',
+        header: { accept: 'text/html,application/json' },
+      },
+      state: {},
+    };
+    const next = vi.fn();
+
+    await authMiddleware(ctx, next);
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(strapi.auth.authenticate).not.toHaveBeenCalled();
+  });
+
   it('passes providerOptions through to provider.init without mutating them and hooks destroy', async () => {
     const providerOptions = Object.freeze({ customFlag: true });
     const { strapi, plugin } = createStrapi({ depthLimit: 10, maxLimit: 100, providerOptions });

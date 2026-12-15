@@ -256,17 +256,29 @@ describe.each(PROVIDERS)('GraphQL provider matrix (%s)', (provider) => {
       expect(res.status).toBe(200);
       expect(contentType).toContain('text/html');
       expect(res.body).toContain('GraphiQL');
-      expect(csp).toContain('unpkg.com');
+      expect(csp).toContain('https://unpkg.com');
     } else if (provider === 'apollo') {
       expect(res.status).toBe(200);
       expect(contentType).toContain('text/html');
       expect(res.body).toContain('<title>Apollo Server</title>');
-      expect(csp).toContain('sandbox.embed.apollographql.com');
+      expect(csp).toContain('https://sandbox.embed.apollographql.com');
+      expect(csp).toContain('https://apollo-server-landing-page.cdn.apollographql.com');
+      expect(csp).not.toContain("'apollo-server-landing-page.cdn.apollographql.com'");
     } else {
       expect(res.status).not.toBe(200);
       expect(contentType).not.toContain('text/html');
       expect(csp).not.toContain('unpkg.com');
       expect(csp).not.toContain('sandbox.embed.apollographql.com');
     }
+  });
+
+  test('returns a GraphQL errors array for malformed GraphQL syntax', async () => {
+    const res = await graphql('{ articles {');
+
+    expect([200, 400]).toContain(res.status);
+    expect(res.status).not.toBe(500);
+    expect(Array.isArray(res.body.errors)).toBe(true);
+    expect(res.body.errors.length).toBeGreaterThan(0);
+    expect(res.body.errors[0].message).toEqual(expect.any(String));
   });
 });

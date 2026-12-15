@@ -131,7 +131,7 @@ export async function bootstrap({ strapi }: { strapi: Core.Strapi }) {
 
       const isPlaygroundRequest =
         ctx.request.method === 'GET' &&
-        ctx.request.url === path &&
+        (ctx.request.path ?? ctx.request.url) === path &&
         utils.playground.isEnabled() &&
         ctx.request.header.accept?.includes('text/html');
 

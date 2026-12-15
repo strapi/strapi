@@ -21,7 +21,7 @@ The plugin has no dependency on Apollo Server or Koa packages. Application devel
 
 Providers implement `GraphQLProviderModule` exported from `@strapi/plugin-graphql/providers` ([`server/src/providers/types.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/types.ts)):
 
-- `init(options)` receives `schema`, `endpoint`, `landingPage`, `validationRules`, `formatError`, and `providerOptions`.
+- `init(options)` receives `schema`, `endpoint`, `landingPage`, `validationRules`, `formatError`, and `providerOptions`. All official providers apply `formatError` consistently across parse, validation, and execution errors.
 - It returns a `GraphQLProviderInstance` with:
   - `fetch(request: Request, context: StrapiGraphQLContext): Promise<Response>`
   - `isPlaygroundEnabled(): boolean`
@@ -40,13 +40,13 @@ The plugin has no `register` function. [`bootstrap.ts`](https://github.com/strap
 4. Mounts one `ALL` route at `endpoint` with `config.auth: false`. The route runs Strapi authentication (skipping `GET` HTML playground requests when enabled) and delegates to [`http-bridge.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/http-bridge.ts).
 5. Hooks `provider.destroy?.()` into `strapi.plugin('graphql').destroy`.
 
-`http-bridge.ts` converts Strapi's incoming HTTP route context into a Web `Request` (enforcing a 1 MB raw body cap) and `AbortSignal`, calls `provider.fetch(request, context)`, and streams the Web `Response` back (preserving multi-value `Set-Cookie` headers). It imports no Koa packages, and passes a transitional `@deprecated koaContext` on `StrapiGraphQLContext` until `@strapi/core` and `users-permissions` finish migrating REST controllers off Koa. Once `@strapi/core` natively speaks Web Fetch `Request` / `Response`, this bridge can be removed.
+`http-bridge.ts` converts Strapi's incoming HTTP route context into a Web `Request` (enforcing `maxBodySize`, defaulting to 1 MB and returning HTTP 413 when exceeded) and `AbortSignal`, calls `provider.fetch(request, context)`, and streams the Web `Response` back (preserving multi-value `Set-Cookie` headers). It imports no Koa packages, and passes a transitional `@deprecated koaContext` on `StrapiGraphQLContext` until `@strapi/core` and `users-permissions` finish migrating REST controllers off Koa. Once `@strapi/core` natively speaks Web Fetch `Request` / `Response`, this bridge can be removed.
 
 [`abort-disconnected-request.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/abort-disconnected-request.ts) checks `contextValue.signal?.aborted` before running each field resolver and throws a `CLIENT_DISCONNECTED` `GraphQLError` when the client disconnects.
 
 ### Config
 
-The default config in `server/src/config/default-config.ts` has no default `provider`. Apps must set it to an installed provider, or `bootstrap` fails with a clear error. It also sets `providerOptions` (`{}`), `shadowCRUD` (`true`), `endpoint` (`/graphql`), `subscriptions` (`false`), `maxLimit` (`-1`), and `v4CompatibilityMode` (from `STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE`). The code also reads `depthLimit`, `defaultLimit`, `landingPage`, `generateArtifacts`, and `artifacts`. `bootstrap` logs a warning when `depthLimit` or `maxLimit` is not a positive finite number.
+The default config in `server/src/config/default-config.ts` has no default `provider`. Apps must set it to an installed provider, or `bootstrap` fails with a clear error. It also sets `providerOptions` (`{}`), `shadowCRUD` (`true`), `endpoint` (`/graphql`), `subscriptions` (`false`), `maxLimit` (`-1`), and `v4CompatibilityMode` (from `STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE`). The code also reads `depthLimit`, `defaultLimit`, `landingPage`, `maxBodySize` (1 MB default; returns HTTP 413 when exceeded), `generateArtifacts`, and `artifacts`. `bootstrap` logs a warning when `depthLimit` or `maxLimit` is not a positive finite number.
 
 ### Schema build and resolver wrapping
 

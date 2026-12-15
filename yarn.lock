@@ -10900,7 +10900,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga":
+"@strapi/provider-graphql-yoga@workspace:*, @strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga":
   version: 0.0.0-use.local
   resolution: "@strapi/provider-graphql-yoga@workspace:packages/providers/graphql-yoga"
   dependencies:
@@ -19967,6 +19967,7 @@ __metadata:
     "@strapi/plugin-sentry": "workspace:*"
     "@strapi/plugin-users-permissions": "workspace:*"
     "@strapi/provider-email-mailgun": "workspace:*"
+    "@strapi/provider-graphql-yoga": "workspace:*"
     "@strapi/provider-upload-aws-s3": "workspace:*"
     "@strapi/provider-upload-cloudinary": "workspace:*"
     "@strapi/strapi": "workspace:*"
