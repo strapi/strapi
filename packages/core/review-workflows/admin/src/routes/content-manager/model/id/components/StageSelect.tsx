@@ -71,7 +71,7 @@ const Select = ({
     <SingleSelect
       disabled={stages.length === 0}
       placeholder={formatMessage({
-        id: 'review-workflows.assignee.placeholder',
+        id: 'review-workflows.stage.placeholder',
         defaultMessage: 'Select…',
       })}
       startIcon={
@@ -217,7 +217,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
               type: 'success',
               message: formatMessage({
                 id: 'review-workflows.stage.notification.saved',
-                defaultMessage: 'Review stage updated',
+                defaultMessage: 'Review stage updated.',
               }),
             });
           }
@@ -235,7 +235,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
         type: 'danger',
         message: formatMessage({
           id: 'review-workflows.stage.notification.error',
-          defaultMessage: 'An error occurred while updating the review stage',
+          defaultMessage: 'Could not update the review stage.',
         }),
       });
     }
@@ -262,19 +262,19 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
     if (!hasDocumentForLocale) {
       reviewStageHint = formatMessage({
         id: 'review-workflows.stages.save-first',
-        defaultMessage: 'Save this entry to assign a workflow stage.',
+        defaultMessage: 'Save this entry to set a review stage.',
       });
     } else if (stages.length === 0) {
       if (canTransition && totalWorkflowStages === 1) {
         reviewStageHint = formatMessage({
           id: 'review-workflows.stages.single-stage',
           defaultMessage:
-            'This workflow only has one stage. Add more stages to be able to update it here.',
+            'This workflow has only one stage. Add stages to move entries between them.',
         });
       } else {
         reviewStageHint = formatMessage({
           id: 'review-workflows.stages.no-transition',
-          defaultMessage: 'You don’t have the permission to update this stage.',
+          defaultMessage: 'You do not have permission to change the review stage.',
         });
       }
     }
@@ -298,7 +298,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
                 value={activeWorkflowStage?.id}
                 onChange={handleChange}
                 placeholder={formatMessage({
-                  id: 'review-workflows.assignee.placeholder',
+                  id: 'review-workflows.stage.placeholder',
                   defaultMessage: 'Select…',
                 })}
               />
@@ -330,7 +330,7 @@ export const StageSelect = ({ isCompact }: { isCompact?: boolean }) => {
           value={activeWorkflowStage?.id}
           onChange={handleChange}
           placeholder={formatMessage({
-            id: 'review-workflows.assignee.placeholder',
+            id: 'review-workflows.stage.placeholder',
             defaultMessage: 'Select…',
           })}
         />

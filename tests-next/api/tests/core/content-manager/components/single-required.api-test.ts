@@ -120,9 +120,8 @@ describe('Non repeatable and required component', () => {
       }
     );
 
-    // TODO: Fix publishing validation in document service
-    test.skip('Throws when publishing a null value', async () => {
-      const creationRes = await rq.post('/', {
+    test('Throws when creating with a null value', async () => {
+      const res = await rq.post('/', {
         body: {
           field: null,
         },
@@ -131,22 +130,26 @@ describe('Non repeatable and required component', () => {
         },
       });
 
-      const res = await rq.post(`/${creationRes.body.data.documentId}/actions/publish`);
-
       expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        details: { errors: [expect.objectContaining({ path: ['field'] })] },
+      });
     });
 
-    test.skip('Throws when the component is not provided', async () => {
-      const creationRes = await rq.post('/', {
+    test('Throws when the component is not provided', async () => {
+      const res = await rq.post('/', {
         body: {},
         qs: {
           populate: ['field'],
         },
       });
 
-      const res = await rq.post(`/${creationRes.body.data.documentId}/actions/publish`);
-
       expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatchObject({
+        name: 'ValidationError',
+        details: { errors: [expect.objectContaining({ path: ['field'] })] },
+      });
     });
   });
 
@@ -251,8 +254,7 @@ describe('Non repeatable and required component', () => {
       });
     });
 
-    // Fix publishing validation in document service
-    test.skip('Throws when publishing if component is null', async () => {
+    test('Throws when updating the component to null', async () => {
       const creationRes = await rq.post('/', {
         body: {
           field: {
@@ -264,6 +266,8 @@ describe('Non repeatable and required component', () => {
         },
       });
 
+      expect(creationRes.statusCode).toBe(201);
+
       const updateRes = await rq.put(`/${creationRes.body.data.documentId}`, {
         body: {
           field: null,
@@ -273,9 +277,11 @@ describe('Non repeatable and required component', () => {
         },
       });
 
-      const res = await rq.post(`/${updateRes.body.data.documentId}/actions/publish`);
-
-      expect(res.statusCode).toBe(400);
+      expect(updateRes.statusCode).toBe(400);
+      expect(updateRes.body.error).toMatchObject({
+        name: 'ValidationError',
+        details: { errors: [expect.objectContaining({ path: ['field'] })] },
+      });
 
       const getRes = await rq.get(`/${creationRes.body.data.documentId}`, {
         qs: {
@@ -284,7 +290,10 @@ describe('Non repeatable and required component', () => {
       });
 
       expect(getRes.statusCode).toBe(200);
-      expect(getRes.body.data).toMatchObject(updateRes.body.data);
+      expect(getRes.body.data).toMatchObject({
+        documentId: creationRes.body.data.documentId,
+        field: creationRes.body.data.field,
+      });
     });
 
     test('Replaces the previous component if sent without id', async () => {

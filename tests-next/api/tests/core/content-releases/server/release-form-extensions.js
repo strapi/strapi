@@ -2,7 +2,8 @@
 
 /**
  * A plugin that sends its own value with the release form, under `plugins.spaces`. Its steps
- * record what they saw, for the test to read with `calls`.
+ * record what they saw, for the test to read with `calls`. It also makes the releases whose name
+ * starts with "Managed" read-only, and groups the entries of a release by their action.
  */
 
 const { errors, z } = require('@strapi/utils');
@@ -32,6 +33,26 @@ module.exports = {
           },
         },
       });
+
+      strapi.service('admin::form-extensions').unstable_addReadOnlyReasons('release', {
+        async spaces({ entityId }) {
+          const release = await strapi.db
+            .query('plugin::content-releases.release')
+            .findOne({ where: { id: entityId }, select: ['name'] });
+
+          return release?.name.startsWith('Managed') ? 'Managed from the Control center' : null;
+        },
+      });
+
+      strapi
+        .plugin('content-releases')
+        .service('release-action')
+        .unstable_addGroupBy({
+          spaces: {
+            sort: 'type',
+            getGroupName: (action) => (action.type === 'publish' ? 'To publish' : 'To unpublish'),
+          },
+        });
     },
 
     calls() {
