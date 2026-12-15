@@ -1,5 +1,11 @@
+import type { Data, UID } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldComponent, scaffoldContentType, stopAllServers } from '@strapi/tests-shared';
+import {
+  queryDb,
+  scaffoldComponent,
+  scaffoldContentType,
+  stopAllServers,
+} from '@strapi/tests-shared';
 
 import { createAdminClient, setupApp, SUPER_ADMIN, type TestApp } from '../../../helpers';
 import { asRq, type Rq } from '../utils/rq';
@@ -399,34 +405,37 @@ describe('Not required dynamiczone', () => {
     });
   });
 
-  // FIX: Decide what payload to return when deleting
-  describe.skip('Deletion', () => {
-    test('Returns the entry with its paths populated', async () => {
+  describe('Deletion', () => {
+    test('Deletes the entry with its dynamic zone components', async () => {
       const createRes = await createEntry();
 
-      expect(createRes.statusCode).toBe(200);
-      const entryId = createRes.body.documentId;
+      expect(createRes.statusCode).toBe(201);
+      const { documentId, field } = createRes.body.data;
+      const [simpleCompo, compoWithOtherCompo] = field;
+      const componentIds: Array<[UID.Component, Data.ID[]]> = [
+        ['default.simple-compo', [simpleCompo.id, compoWithOtherCompo.compo.id]],
+        ['default.compo-with-other-compo', [compoWithOtherCompo.id]],
+      ];
+      const countComponents = (uid: UID.Component, ids: Data.ID[]) =>
+        queryDb<number>(ctx.server, uid, 'count', { where: { id: { $in: ids } } });
+
+      for (const [uid, ids] of componentIds) {
+        expect(await countComponents(uid, ids)).toBe(ids.length);
+      }
 
       const res = await rq({
         method: 'DELETE',
-        url: `/${entryId}`,
-        qs: {
-          populate: ['field'],
-        },
+        url: `/${documentId}`,
       });
 
       expect(res.statusCode).toBe(200);
-      expect(Array.isArray(res.body.field)).toBe(true);
-      expect(res.body).toEqual(
-        expect.objectContaining({
-          field: expect.arrayContaining([
-            expect.objectContaining({
-              id: expect.anything(),
-              __component: expect.any(String),
-            }),
-          ]),
-        })
-      );
+
+      const getRes = await rq({ method: 'GET', url: `/${documentId}` });
+      expect(getRes.statusCode).toBe(404);
+
+      for (const [uid, ids] of componentIds) {
+        expect(await countComponents(uid, ids)).toBe(0);
+      }
     });
   });
 });
