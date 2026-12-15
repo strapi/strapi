@@ -94,6 +94,47 @@ true satisfies Assert<
   >
 >;
 
+// A part that the request type can leave out is an optional key: the parser returns it only when
+// the declaration has it.
+type OptionalBodyRequest = { body?: { 'application/json': z.ZodObject<{ title: z.ZodString }> } };
+
+true satisfies Assert<
+  IsEqual<Core.ValidatedRouteInput<OptionalBodyRequest>, { body?: { title: string } }>
+>;
+true satisfies Assert<
+  IsEqual<
+    Core.ValidatedRouteInput<{ query: { page: z.ZodNumber } | undefined }>,
+    { query?: { page: number } }
+  >
+>;
+true satisfies Assert<
+  IsEqual<
+    Core.ValidatedRouteInput<Core.RouteRequest>,
+    {
+      params?: Record<string, unknown>;
+      query?: Record<string, unknown>;
+      body?: unknown;
+    }
+  >
+>;
+
+// A route that reuses a request typed as `Core.RouteRequest` reads each part, possibly undefined.
+const sharedRequest: Core.RouteRequest = {
+  body: { 'application/json': z.object({ amount: z.number() }) },
+};
+
+export const sharedRoute = createRoute({
+  method: 'POST',
+  path: '/shared',
+  request: sharedRequest,
+  handler(ctx) {
+    true satisfies Assert<IsEqual<typeof ctx.input.body, unknown>>;
+    true satisfies Assert<IsEqual<typeof ctx.input.query, Record<string, unknown> | undefined>>;
+
+    return ctx.input.body;
+  },
+});
+
 // Without `config`, the route's `config` is the route config type, as on any route.
 true satisfies Assert<IsEqual<(typeof pingRoute)['config'], Core.RouteConfig | undefined>>;
 

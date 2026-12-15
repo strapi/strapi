@@ -1,6 +1,7 @@
 import type Koa from 'koa';
 import type { z } from 'zod/v4';
 
+import type { Simplify } from '../utils';
 import type { HTTPMediaRecord, RouteRequest } from './route';
 
 type ValidatedShape<TShape> =
@@ -10,15 +11,34 @@ type ValidatedBody<TBody> = TBody extends HTTPMediaRecord
   ? { [TMediaType in keyof TBody]: z.output<TBody[TMediaType]> }[keyof TBody]
   : never;
 
-// Whether the parser leaves a declared part out of the parsed request: a part set to `undefined`, or
-// a body with no media type.
+type RequestPart = 'params' | 'query' | 'body';
+
+type PartOutput<TPart, TValue> = TPart extends 'body'
+  ? ValidatedBody<TValue>
+  : ValidatedShape<TValue>;
+
+// Whether the parser always leaves a declared part out of the parsed request: a part set to
+// `undefined`, or a body with no media type.
 type IsOmittedPart<TPart, TValue> = [TValue] extends [undefined]
   ? true
   : TPart extends 'body'
-    ? [keyof TValue] extends [never]
+    ? [keyof Exclude<TValue, undefined>] extends [never]
       ? true
       : false
     : false;
+
+// The declared parts that the parsed request can have.
+type ParsedPart<TRequest> = {
+  [TPart in keyof TRequest & RequestPart]-?: IsOmittedPart<TPart, TRequest[TPart]> extends true
+    ? never
+    : TPart;
+}[keyof TRequest & RequestPart];
+
+// Of those, the parts that a request declaration of this type can leave out: an optional part, or
+// a part whose type includes `undefined`, such as each part of `Core.RouteRequest`.
+type PossiblyAbsentPart<TRequest> = {
+  [TPart in ParsedPart<TRequest>]-?: undefined extends TRequest[TPart] ? TPart : never;
+}[ParsedPart<TRequest>];
 
 /**
  * The request values a route handler receives on `ctx.input` after `factories.createRoute` parsed
@@ -26,18 +46,20 @@ type IsOmittedPart<TPart, TValue> = [TValue] extends [undefined]
  *
  * A part the route does not declare is not a key: `ctx.input.query` is a type error on a route
  * without `request.query`. Neither is a part set to `undefined` or a body with no media type, which
- * the parser leaves out. A body declared for several media types is the union of their outputs.
+ * the parser leaves out. A part that the declaration type can leave out, such as each part of
+ * `Core.RouteRequest`, is an optional key. A body declared for several media types is the union of
+ * their outputs.
  */
-export type ValidatedRouteInput<TRequest extends RouteRequest> = {
-  [
-    TPart in keyof TRequest & ('params' | 'query' | 'body') as IsOmittedPart<
+export type ValidatedRouteInput<TRequest extends RouteRequest> = Simplify<
+  {
+    [TPart in Exclude<ParsedPart<TRequest>, PossiblyAbsentPart<TRequest>>]: PartOutput<
       TPart,
       TRequest[TPart]
-    > extends true
-      ? never
-      : TPart
-  ]-?: TPart extends 'body' ? ValidatedBody<TRequest[TPart]> : ValidatedShape<TRequest[TPart]>;
-};
+    >;
+  } & {
+    [TPart in PossiblyAbsentPart<TRequest>]?: PartOutput<TPart, TRequest[TPart]>;
+  }
+>;
 
 /**
  * The parsed request of a route, as `route.parseInput(ctx)` returns it for a route created with
