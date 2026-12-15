@@ -643,9 +643,8 @@ export const createBulkPermissionChecker = ({
   const matching = findMatchingPermissions(userPermissions, action, subject);
   let selection = getActionSelection(actionForm);
 
-  const leaves = collectLeafPaths(scope)
-    .map((path) => leafOf(path))
-    .filter(isLeaf);
+  // Only an action's own conditions are metadata. A component can have a field with that name.
+  const leaves = collectLeafPaths(scope, scopePath).map(toLeaf).filter(isLeaf);
 
   const anchor = matching
     .filter((perm) => coversSelection(perm, selection))
