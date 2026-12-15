@@ -131,7 +131,7 @@ describe('createTransaction', () => {
   test('commit resolves when the rollback was requested before a failed start', async () => {
     const strapi = {
       db: {
-        transaction: async () => {
+        async transaction() {
           await nextTurn();
           throw new Error('pool is closed');
         },
