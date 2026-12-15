@@ -20,6 +20,8 @@ describe('uncollectedTest', () => {
       /\.api-test\.ts/
     );
     assert.ok(uncollectedTest('tests-next/api/tests/core/foo.spec.ts'));
+    assert.ok(uncollectedTest('tests-next/api/tests/core/foo.test.api.ts'));
+    assert.ok(uncollectedTest('tests-next/api/tests/core/foo.spec.api.js'));
     assert.ok(uncollectedTest('tests-next/api/tests/core/foo.api-test.js'));
     assert.ok(uncollectedTest('tests-next/ui/tests/admin/home.spec.ts'));
     assert.ok(uncollectedTest('tests-next/ui/tests/admin/home.api-test.ts'));
