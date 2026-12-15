@@ -15,6 +15,8 @@ module.exports = {
       resumeWatching() {
         reload.isWatching = true;
       },
+      // Called once by `strapi develop` at startup; nothing here restarts, so nothing to listen for
+      onResumeWatching() {},
     });
 
     Object.defineProperty(strapi, 'reload', { get: () => reload, configurable: true });
