@@ -2,7 +2,7 @@ import path from 'node:path';
 
 import type { Data } from '@strapi/types';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldDependency, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldGraphQL, scaffoldServerScript, stopAllServers } from '@strapi/tests-shared';
 
 import { createAdminClient, createClient, setupApp, SUPER_ADMIN } from '../../../helpers';
 import { asRq, type Rq } from '../utils/upload-files';
@@ -30,7 +30,7 @@ describe('Upload GraphQL - folders with a private name', () => {
     const { server } = await setupApp({
       name: 'upload-folders-graphql-private-name',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldServerScript(app, path.join(__dirname, 'server/folders-graphql-private-name.js'));
       },
     });

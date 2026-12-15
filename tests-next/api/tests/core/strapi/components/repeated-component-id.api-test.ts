@@ -4,7 +4,7 @@ import {
   queryDb,
   scaffoldComponent,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
   type ComponentDefinition,
   type ContentTypeDefinition,
@@ -262,7 +262,7 @@ beforeAll(async () => {
   ctx = await setupApp({
     name: 'components-repeated-component-id',
     scaffold(app) {
-      scaffoldDependency(app, '@strapi/plugin-graphql');
+      scaffoldGraphQL(app);
       scaffoldComponent(app, itemComponent);
       scaffoldComponent(app, innerComponent);
       scaffoldComponent(app, blockComponent);

@@ -60,7 +60,7 @@ const createGraphQLPolicyContext = (
     },
 
     get http() {
-      return this.context.koaContext;
+      return this.context.http ?? this.context.koaContext;
     },
   };
 

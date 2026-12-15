@@ -1,58 +1,63 @@
 ---
 title: '@strapi/plugin-graphql'
 sidebar_label: 'graphql'
-description: 'Server plugin that builds a GraphQL schema from content types and serves it through Apollo Server.'
+description: 'Server plugin that builds a GraphQL schema from content types and serves it through a pluggable, framework-agnostic GraphQL provider.'
 package: '@strapi/plugin-graphql'
+tags: [backend, providers]
 status: draft
 review_notes:
-  - Written from the package source on develop; needs a maintainer review.
-  - The default config has a `subscriptions` key, but no code in `server/src` reads it. Check whether the key is dead.
-  - The list of config keys comes from `config()` calls in the code. Check it against the public docs at docs.strapi.io.
+  - Updated for the v6 GraphQL provider system POC (framework-agnostic Fetch API boundary, no Apollo or Koa dependencies in the plugin).
 ---
 
 ## Purpose
 
-`@strapi/plugin-graphql` adds a GraphQL endpoint to a Strapi application. At `bootstrap`, the plugin turns the content types and components into a GraphQL schema ("shadow CRUD"). It then serves the schema with Apollo Server on a Koa route. The plugin runs on the server. Its admin entry only registers the plugin id. Application developers install it. Other plugins extend the schema through its `extension` service.
+`@strapi/plugin-graphql` adds a GraphQL endpoint to a Strapi application. At `bootstrap`, the plugin turns content types and components into a standard `graphql-js` `GraphQLSchema` ("shadow CRUD"). It then hands that schema to a configured GraphQL provider package over a framework-agnostic Web Fetch (`Request` / `Response`) contract.
+
+The plugin has no dependency on Apollo Server or Koa packages. Application developers install the provider package they want, such as `@strapi/provider-graphql-yoga`, `@strapi/provider-graphql-apollo`, or `@strapi/provider-graphql-http`.
 
 ## Key concepts
 
-### Bootstrap builds and mounts the schema
+### Provider contract
 
-The plugin has no `register` function. [`bootstrap.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/bootstrap.ts) calls `service('content-api').buildSchema()`. If the schema is empty, it logs a warning and stops. Otherwise it creates an `ApolloServer`, starts it and mounts one `ALL` route at the `endpoint` config value. The route sets `config.auth: false`, because the handler chain authenticates by itself. The chain has four steps:
+Providers implement `GraphQLProviderModule` exported from `@strapi/plugin-graphql/providers` ([`server/src/providers/types.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/types.ts)):
 
-1. `cors`, unless `apolloServer.cors` is `false`.
-2. `koa-bodyparser`, unless `apolloServer.bodyParserConfig` is `false`.
-3. An auth step. It sets `ctx.state.route.info.type` to `content-api` and calls `strapi.auth.authenticate`. It skips authentication for a `GET` that loads the landing page.
-4. `koaMiddleware` from `@as-integrations/koa`.
+- `init(options)` receives `schema`, `endpoint`, `landingPage`, `validationRules`, `formatError`, and `providerOptions`.
+- It returns a `GraphQLProviderInstance` with:
+  - `fetch(request: Request, context: StrapiGraphQLContext): Promise<Response>`
+  - `isPlaygroundEnabled(): boolean`
+  - `getCspDirectives?(): Record<string, string[]>` — optional CSP directive additions merged by `@strapi/core`'s `strapi::security` middleware when the provider's playground is enabled
+  - `destroy?(): Promise<void>`
 
-[`abort-disconnected-request.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/abort-disconnected-request.ts) stops a request whose HTTP client disconnected before the response ended from entering more resolvers: `bootstrap` wraps every field resolver of the final schema in place, including a custom `apolloServer.schema`, and a wrapped resolver that has not started returns a `CLIENT_DISCONNECTED` GraphQL error instead of running, which is not logged as a server error. Resolvers and database queries that are already running continue, and the later root mutation fields of the same operation are skipped, so a mutation with several root fields can be partly applied. This matches the `abortSignal` option of `execute` in graphql 17, which should replace the wrapper once the plugin moves to graphql 17.
+[`server/src/providers/index.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/providers/index.ts) resolves short names like `yoga`, `apollo`, or `http` to `@strapi/provider-graphql-<name>`, falling back to the raw package name or an inline provider module.
 
-The plugin also sets `strapi.plugin('graphql').destroy` to stop Apollo Server on shutdown.
+### Bootstrap and HTTP bridge
+
+The plugin has no `register` function. [`bootstrap.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/bootstrap.ts) calls `service('content-api').buildSchema()`. If the schema is empty, it logs a warning and stops. Otherwise it:
+
+1. Wraps field resolvers with `abortFieldsOnClientDisconnect(schema)`.
+2. Initializes the configured provider with `createGraphQLProvider` and stores it on `strapi.plugin('graphql').provider` (so `strapi::security` can read `provider.getCspDirectives?.()`).
+3. Stores `provider.isPlaygroundEnabled()` in `utils.playground`.
+4. Mounts one `ALL` route at `endpoint` with `config.auth: false`. The route runs Strapi authentication (skipping `GET` HTML playground requests when enabled) and delegates to [`http-bridge.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/http-bridge.ts).
+5. Hooks `provider.destroy?.()` into `strapi.plugin('graphql').destroy`.
+
+`http-bridge.ts` converts Strapi's incoming HTTP route context into a Web `Request` (enforcing a 1 MB raw body cap) and `AbortSignal`, calls `provider.fetch(request, context)`, and streams the Web `Response` back (preserving multi-value `Set-Cookie` headers). It imports no Koa packages, and passes a transitional `@deprecated koaContext` on `StrapiGraphQLContext` until `@strapi/core` and `users-permissions` finish migrating REST controllers off Koa. Once `@strapi/core` natively speaks Web Fetch `Request` / `Response`, this bridge can be removed.
+
+[`abort-disconnected-request.ts`](https://github.com/strapi/strapi/blob/develop/packages/plugins/graphql/server/src/abort-disconnected-request.ts) checks `contextValue.signal?.aborted` before running each field resolver and throws a `CLIENT_DISCONNECTED` `GraphQLError` when the client disconnects.
 
 ### Config
 
-The default config is in `server/src/config/default-config.ts`: `shadowCRUD` (`true`), `endpoint` (`/graphql`), `maxLimit` (`-1`), `apolloServer` (`{}`) and `v4CompatibilityMode` (from `STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE`). The code also reads `depthLimit`, `defaultLimit`, `landingPage`, `generateArtifacts` and `artifacts`. `playgroundAlways` is deprecated. `bootstrap` logs a warning when `depthLimit` or `maxLimit` is not a positive finite number. The `apolloServer` value is merged into the Apollo options, and arrays are concatenated.
+The default config in `server/src/config/default-config.ts` has no default `provider`. Apps must set it to an installed provider, or `bootstrap` fails with a clear error. It also sets `providerOptions` (`{}`), `shadowCRUD` (`true`), `endpoint` (`/graphql`), `subscriptions` (`false`), `maxLimit` (`-1`), and `v4CompatibilityMode` (from `STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE`). The code also reads `depthLimit`, `defaultLimit`, `landingPage`, `generateArtifacts`, and `artifacts`. `bootstrap` logs a warning when `depthLimit` or `maxLimit` is not a positive finite number.
 
-### Schema build
+### Schema build and resolver wrapping
 
-The `content-api` service ([`services/content-api/`](https://github.com/strapi/strapi/tree/develop/packages/plugins/graphql/server/src/services/content-api)) creates a new `type-registry` and new `builders` on each `buildSchema()` call. It registers scalars and internal types. With `shadowCRUD` on, it registers types, filters, inputs, enums, dynamic zones, queries and mutations for every content type and component, except `admin::` ones. It then builds a Nexus schema and merges it with the SDL from extensions. Then it adds extension resolvers, wraps the resolvers and prunes unused types.
+The `content-api` service ([`services/content-api/`](https://github.com/strapi/strapi/tree/develop/packages/plugins/graphql/server/src/services/content-api)) builds a Nexus schema, merges extension SDL, adds extension resolvers, wraps resolvers, and prunes unused types.
 
-### Extension service
-
-`strapi.plugin('graphql').service('extension')` is the public hook. `use(config)` takes an object or a factory `({ strapi, nexus, typeRegistry })`. The config can hold `types`, `typeDefs`, `resolvers`, `resolversConfig` and Nexus `plugins`. `shadowCRUD(uid)` returns a manager. Its methods include `disable`, `disableQueries`, `disableMutations`, `disableActions` and `field(name)`. The schema is built once, so plugins call the service in `register`, before this plugin's `bootstrap`. The [users-permissions](../users-permissions/index.md) and [i18n](../i18n/index.md) plugins do this.
-
-### Resolver wrapping
-
-`wrapResolvers` in `services/content-api/wrap-resolvers.ts` reads `resolversConfig`. The keys are `Type.field` paths. Each entry can set `auth` (with a `scope`), `middlewares` and `policies`. The auth check reads `context.state.auth`. An inline function in `middlewares` runs with `(resolve, parent, args, context, info)`. A name or a `{ name, options }` entry refers to a registered Strapi middleware, as in routes. Its factory runs once, at schema build, with `options` (or `{}`). Its koa handler runs with `context.koaContext`, and its `next` resolves the rest of the chain. If the handler does not call `next`, the field resolves to `null`. Policies run last, through `createPoliciesMiddleware`.
-
-### Landing page and CSP
-
-`determineLandingPage` picks the Apollo landing page from the `landingPage` config. The default is local outside production and hidden in production. It stores the result in the `utils` service (`playground.setEnabled`). The core `strapi::security` middleware reads `playground.isEnabled()` to add Apollo hosts to the content security policy.
+`wrapResolvers` in `services/content-api/wrap-resolvers.ts` records root `Query` arguments on `context.rootQueryArgsByPath` (so relation resolvers work identically across every provider), verifies `context.state.auth`, runs resolver middlewares, and runs policies through `createPoliciesMiddleware`.
 
 ## Related
 
-- [Extension points](../../../architecture/04-extension-points.md): the `register` and `bootstrap` phases that decide when to call the extension service.
-- [HTTP request path](../../../architecture/06-http-request-path.md): how a route added with `strapi.server.routes` handles a request.
-- [Authentication](../../../architecture/08-authentication.md): the Content API auth strategy that the endpoint calls.
-- [users-permissions](../users-permissions/index.md): adds login, register and `me`, and replaces user and role mutations.
-- [i18n](../i18n/index.md): adds the `I18NLocaleCode` scalar and a locale argument plugin.
+- [@strapi/provider-graphql-yoga](../../providers/graphql-yoga/index.md): GraphQL Yoga v6 provider (native Fetch API, GraphiQL, Envelop).
+- [@strapi/provider-graphql-apollo](../../providers/graphql-apollo/index.md): Apollo Server 5 provider (core `executeHTTPGraphQLRequest`, no Koa adapter).
+- [@strapi/provider-graphql-http](../../providers/graphql-http/index.md): minimal GraphQL-over-HTTP spec provider.
+- [Extension points](../../../architecture/04-extension-points.md): `register` and `bootstrap` phases.
+- [Authentication](../../../architecture/08-authentication.md): Content API auth strategy.

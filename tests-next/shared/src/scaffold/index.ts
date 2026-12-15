@@ -285,3 +285,28 @@ export const scaffoldDependency = (app: App, packageName: string) => {
   pkg.dependencies = { ...pkg.dependencies, [packageName]: version };
   fs.writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
 };
+
+export type GraphQLProviderName = 'yoga' | 'apollo' | 'http';
+
+export interface GraphQLScaffoldOptions {
+  /** GraphQL provider package to install and configure. Default: `'yoga'`. */
+  provider?: GraphQLProviderName;
+  /** Additional `plugin::graphql` config options (merged with `{ provider }`). */
+  config?: ConfigValue;
+}
+
+/**
+ * Enable `@strapi/plugin-graphql` with one of the official GraphQL providers (`yoga`, `apollo`,
+ * `http`) and configure `config/env/<NODE_ENV>/plugins.js` accordingly.
+ */
+export const scaffoldGraphQL = (app: App, options: GraphQLScaffoldOptions = {}) => {
+  const { provider = 'yoga', config = {} } = options;
+  scaffoldDependency(app, '@strapi/plugin-graphql');
+  scaffoldDependency(app, `@strapi/provider-graphql-${provider}`);
+  scaffoldPlugin(app, 'graphql', {
+    config: {
+      provider,
+      ...config,
+    },
+  });
+};

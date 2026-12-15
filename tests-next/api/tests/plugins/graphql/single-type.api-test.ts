@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { scaffoldContentType, scaffoldDependency, stopAllServers } from '@strapi/tests-shared';
+import { scaffoldContentType, scaffoldGraphQL, stopAllServers } from '@strapi/tests-shared';
 import type { Data } from '@strapi/types';
 
 import { createClient, setupApp, type Client, type TestApp } from '../../helpers';
@@ -9,7 +9,10 @@ let rq: Client;
 const data: { documentId?: Data.DocumentID } = {};
 
 const graphqlQuery = (body: { query: string; variables?: Record<string, unknown> }) =>
-  rq.post('/graphql', { body });
+  rq.post('/graphql', {
+    body,
+    headers: { accept: 'application/graphql-response+json' },
+  });
 
 const updateContent = (data: Record<string, unknown>) => {
   return graphqlQuery({
@@ -31,7 +34,7 @@ describe('Single type Graphql support', () => {
     ctx = await setupApp({
       name: 'graphql-single-type',
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldContentType(app, {
           singularName: 'home-page',
           pluralName: 'home-pages',

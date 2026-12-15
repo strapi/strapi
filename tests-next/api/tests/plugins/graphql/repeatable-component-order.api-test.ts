@@ -3,7 +3,7 @@ import {
   documents,
   scaffoldComponent,
   scaffoldContentType,
-  scaffoldDependency,
+  scaffoldGraphQL,
   stopAllServers,
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
@@ -30,7 +30,7 @@ describe('GraphQL repeatable component order (issue #26465)', () => {
       name: 'graphql-repeatable-component-order',
       env: { STRAPI_GRAPHQL_V4_COMPATIBILITY_MODE: 'true' },
       scaffold(app) {
-        scaffoldDependency(app, '@strapi/plugin-graphql');
+        scaffoldGraphQL(app);
         scaffoldComponent(app, {
           uid: 'default.chapter',
           displayName: 'Chapter',

@@ -198,6 +198,19 @@ const wrapResolvers = ({
        * @return {Promise<any>}
        */
       fieldDefinition.resolve = async (parent, args, context, info) => {
+        if (type === 'Query' && !parent && context && typeof context === 'object') {
+          const gqlCtx = context as {
+            rootQueryArgsByPath?: Map<string | number, Record<string, unknown>>;
+          };
+          if (!gqlCtx.rootQueryArgsByPath) {
+            gqlCtx.rootQueryArgsByPath = new Map();
+          }
+          gqlCtx.rootQueryArgsByPath.set(info.path.key, {
+            ...(args as Record<string, unknown>),
+            _originField: info.fieldName,
+          });
+        }
+
         await authorize({ context });
 
         // Execute middlewares (including the policy middleware which will always be included)
