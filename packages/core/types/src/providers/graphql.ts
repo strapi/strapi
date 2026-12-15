@@ -41,8 +41,8 @@ export type Context = {
 };
 
 /**
- * Error formatting hook supplied by the GraphQL plugin to format execution errors before
- * returning them to the client.
+ * Error formatting hook supplied by the GraphQL plugin to format GraphQL errors across parse,
+ * validation, and execution phases before returning them to the client.
  */
 export type FormatError<TError = unknown> = (
   formattedError: FormattedError,
