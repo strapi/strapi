@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures';
-import { ComponentField, EditViewPage, ListViewPage } from '../../pages';
+import { ComponentField, EditViewPage, ListViewPage, localeUrl } from '../../pages';
+import { Notifications } from '../../components';
 
 type Field = {
   name: string;
@@ -11,8 +12,6 @@ type Field = {
     isSingle: boolean;
   };
 };
-
-const UNIQUE_UID = 'api::unique.unique';
 
 test.describe('Uniqueness', () => {
   // The French locale of `with-admin`, the only data the tests use. Each test creates entries
@@ -117,6 +116,7 @@ test.describe('Uniqueness', () => {
 
       const list = new ListViewPage(page);
       const entry = new EditViewPage(page);
+      const notifications = new Notifications(page);
 
       await createNewEntry(list, entry);
       await fillField(page, field);
@@ -133,7 +133,7 @@ test.describe('Uniqueness', () => {
         await clickSave(entry);
 
         await entry.publishButton.click();
-        await entry.dismissError('2 errors occurred');
+        await notifications.dismissError('2 errors occurred');
 
         await repeatable.deleteExpandedEntry();
       }
@@ -153,13 +153,13 @@ test.describe('Uniqueness', () => {
       await clickSave(entry);
 
       await entry.publishButton.click();
-      await entry.dismissError('This attribute must be unique');
+      await notifications.dismissError('This attribute must be unique');
 
       await list.open('Unique');
       await list.selectLocale('French (fr)');
 
       await createNewEntry(list, entry);
-      await expect(page).toHaveURL(new RegExp(`/${UNIQUE_UID}/create\\?.*locale\\]=fr`));
+      await expect(page).toHaveURL(localeUrl('fr'));
       await fillField(page, field);
       await clickSave(entry);
       await entry.publishAndWait();
