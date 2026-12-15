@@ -1,4 +1,5 @@
 import { createLocalStrapiDestinationProvider } from '../index';
+import { transactionCommit } from '../../../../utils/transaction';
 
 const createProvider = () => {
   const provider = createLocalStrapiDestinationProvider({
@@ -76,6 +77,32 @@ describe('local destination close', () => {
 
     await expect(provider.close()).resolves.toBeUndefined();
     expect(end).toHaveBeenCalledTimes(1);
+    expect(enable).toHaveBeenCalledTimes(1);
+    expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  test('waits for the transactionCommit symbol when falling back to end()', async () => {
+    const { provider, enable, destroy } = createProvider();
+    let resolvePending: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      resolvePending = resolve;
+    });
+    const end = jest.fn(() => true);
+    provider.transaction = {
+      attach: jest.fn(),
+      end,
+      rollback: jest.fn(),
+      [transactionCommit]: () => pending,
+    } as any;
+
+    const closing = provider.close();
+    await nextTurn();
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(enable).not.toHaveBeenCalled();
+    expect(destroy).not.toHaveBeenCalled();
+
+    resolvePending();
+    await expect(closing).resolves.toBeUndefined();
     expect(enable).toHaveBeenCalledTimes(1);
     expect(destroy).toHaveBeenCalledTimes(1);
   });

@@ -23,6 +23,7 @@ export const createTransaction = (
   let done = false;
   let started = false;
   let rolledBack = false;
+  let rollbackRequested = false;
   let failure: unknown;
   let resume: null | (() => void) = null;
 
@@ -42,6 +43,10 @@ export const createTransaction = (
     }
 
     if (!started) {
+      // A rollback requested before the start failed is settled here, so nothing is committed.
+      if (rollbackRequested) {
+        rolledBack = true;
+      }
       e.emit('rollback_failed');
     }
 
@@ -172,6 +177,7 @@ export const createTransaction = (
         return Promise.resolve(false);
       }
 
+      rollbackRequested = true;
       return new Promise<boolean>((resolve) => {
         e.once('rollback_failed', () => resolve(false));
         e.once('rollback_completed', () => resolve(true));

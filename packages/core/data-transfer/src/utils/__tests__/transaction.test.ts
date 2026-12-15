@@ -128,6 +128,21 @@ describe('createTransaction', () => {
     expect(settled).toEqual({ done: true, result: false });
   });
 
+  test('commit resolves when the rollback was requested before a failed start', async () => {
+    const strapi = {
+      db: {
+        transaction: async () => {
+          await nextTurn();
+          throw new Error('pool is closed');
+        },
+      },
+    };
+
+    const transaction = createTransaction(strapi as any);
+    await expect(transaction.rollback()).resolves.toBe(false);
+    await expect(transaction.commit()).resolves.toBeUndefined();
+  });
+
   test('commit does not swallow a settled rejection after a failed rollback', async () => {
     const strapi = {
       db: {
