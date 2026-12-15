@@ -104,9 +104,19 @@ class LocalStrapiDestinationProvider implements IDestinationProvider {
       } else {
         const transaction = this.transaction as
           (Transaction & Partial<utils.transaction.TransactionCommit>) | undefined;
-        const pending = transaction?.[utils.transaction.transactionCommit]?.();
-        transaction?.end();
-        await pending;
+        const waitForCommit = transaction?.[utils.transaction.transactionCommit];
+        if (typeof waitForCommit === 'function') {
+          const pending = waitForCommit.call(transaction);
+          try {
+            transaction?.end();
+          } catch (error) {
+            void pending.catch(() => undefined);
+            throw error;
+          }
+          await pending;
+        } else {
+          transaction?.end();
+        }
       }
     } finally {
       this.strapi.db.lifecycles.enable();
