@@ -96,6 +96,21 @@ describe('user-permissions auth', () => {
   });
 
   describe('register', () => {
+    test.each([undefined, null])('throws ValidationError when request body is %s', async (body) => {
+      global.strapi = mockStrapi;
+
+      const ctx = {
+        state: { auth: {} },
+        request: { body },
+        send: jest.fn(),
+      };
+
+      const authorization = auth({ strapi: global.strapi });
+
+      await expect(authorization.register(ctx)).rejects.toThrow(errors.ValidationError);
+      expect(ctx.send).not.toHaveBeenCalled();
+    });
+
     const registerCases = [
       {
         description: 'Accepts valid registration with a typical password',
