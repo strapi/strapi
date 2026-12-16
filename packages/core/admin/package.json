@@ -185,6 +185,11 @@
     "react-router-dom": "^6.30.3",
     "styled-components": "^6.0.0"
   },
+  "peerDependenciesMeta": {
+    "@strapi/data-transfer": {
+      "optional": true
+    }
+  },
   "engines": {
     "node": ">=22.0.0 <=26.x.x",
     "npm": ">=6.0.0"

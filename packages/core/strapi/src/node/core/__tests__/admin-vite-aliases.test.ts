@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 
 import readPkgUp from 'read-pkg-up';
 
@@ -9,8 +10,12 @@ import {
   ADMIN_VITE_DEDUPE_ONLY_MODULES,
   ADMIN_VITE_SINGLETON_MODULES,
 } from '../admin-vite-alias-modules';
-import { buildAdminViteResolveAliases, getSubpathEntries } from '../admin-vite-aliases';
-import { getModulePath, getModulePathFrom } from '../resolve-module';
+import {
+  buildAdminViteResolveAliases,
+  getStrapiAdminEntries,
+  getSubpathEntries,
+} from '../admin-vite-aliases';
+import { getModulePath, getModulePathFrom, getPackageDir } from '../resolve-module';
 
 /** CJS/UMD deps on optimizeDeps.include must stay aliased for pnpm (#27014). */
 const PNPM_OPTIMIZE_ALIAS_MODULES = ['invariant', 'prismjs', 'lodash'] as const;
@@ -144,6 +149,36 @@ describe('buildAdminViteResolveAliases', () => {
     const pkg = readPkgUp.sync({ cwd: alias[mod] });
 
     expect(pkg?.packageJson?.name).toBe(mod);
+  });
+});
+
+/**
+ * npm installs a second @strapi/admin when a plugin's peer range accepts a newer version than the
+ * one @strapi/strapi pins. The admin contexts then differ between plugins and the app (#27933).
+ */
+describe('@strapi/admin aliases (#27933)', () => {
+  it('points the browser entries at the copy @strapi/strapi resolves', () => {
+    const alias = buildAdminViteResolveAliases();
+    const root = getPackageDir('@strapi/admin');
+
+    expect(alias['@strapi/admin/strapi-admin']).toBe(path.join(root, 'dist/admin/index.mjs'));
+    expect(alias['@strapi/admin/strapi-admin/ee']).toBe(path.join(root, 'dist/admin/ee.mjs'));
+  });
+
+  it('gives no key to the package itself or to its server entries', () => {
+    const alias = buildAdminViteResolveAliases();
+
+    expect(alias).not.toHaveProperty('@strapi/admin');
+    expect(alias).not.toHaveProperty('@strapi/admin/strapi-server');
+  });
+
+  it('puts each subpath key ahead of the key that is a prefix of it', () => {
+    const keys = Object.keys(buildAdminViteResolveAliases());
+
+    expect(getStrapiAdminEntries().length).toBeGreaterThan(1);
+    expect(keys.indexOf('@strapi/admin/strapi-admin/ee')).toBeLessThan(
+      keys.indexOf('@strapi/admin/strapi-admin')
+    );
   });
 });
 

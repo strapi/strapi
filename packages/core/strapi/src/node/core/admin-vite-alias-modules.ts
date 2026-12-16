@@ -67,8 +67,8 @@ export type AdminViteAliasModule = (typeof ADMIN_VITE_ALIAS_MODULES)[number];
  *   - `@strapi/icons` exports `./symbols` and would fail the same way, so aliasing the package
  *     directory is no escape hatch for the modules excluded above either.
  *   - `@strapi/admin` publishes no `.` export at all, so `getModulePath()` would throw
- *     ERR_PACKAGE_PATH_NOT_EXPORTED at config time. It needs no entry here: deduping
- *     `@strapi/strapi` already collapses it.
+ *     ERR_PACKAGE_PATH_NOT_EXPORTED at config time. `getStrapiAdminEntries()` aliases its browser
+ *     subpaths instead.
  * The contract tests in `__tests__/admin-vite-aliases.test.ts` enforce this separation.
  *
  * @internal
