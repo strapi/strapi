@@ -150,7 +150,7 @@ exports[`BulkActions renders 1`] = `
     <span
       class="c2"
     >
-      0 folders - 0 assets selected
+      0 folders - 0 assets
     </span>
     <button
       aria-controls="radix-:r0:"

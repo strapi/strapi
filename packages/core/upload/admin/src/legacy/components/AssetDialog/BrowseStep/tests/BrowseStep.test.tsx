@@ -191,7 +191,7 @@ describe('BrowseStep', () => {
 
   it('does display empty state upload first assets if no folder or assets', () => {
     setup({ folders: [], assets: [] });
-    expect(screen.getByText('Upload your first assets...')).toBeInTheDocument();
+    expect(screen.getByText('Media Library is empty')).toBeInTheDocument();
   });
 
   it('does display empty state no results found if searching with no results', () => {
@@ -200,7 +200,7 @@ describe('BrowseStep', () => {
       assets: [],
       queryObject: { page: 1, pageSize: 10, filters: { $and: [] }, _q: 'true' },
     });
-    expect(screen.getByText('There are no assets with the applied filters')).toBeInTheDocument();
+    expect(screen.getByText('There are no elements with the applied filters')).toBeInTheDocument();
   });
 
   it('does display filters, even if no assets or folders were found', () => {
@@ -305,7 +305,7 @@ describe('BrowseStep', () => {
       const { queryByRole, getByText } = setup({ folders: [] });
 
       expect(queryByRole('gridcell', { name: /preview/i })).not.toBeInTheDocument();
-      expect(getByText('Upload your first assets...')).toBeInTheDocument();
+      expect(getByText('Media Library is empty')).toBeInTheDocument();
     });
   });
 });

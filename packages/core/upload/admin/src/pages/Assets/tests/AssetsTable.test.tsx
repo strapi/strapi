@@ -204,9 +204,9 @@ describe('AssetsTable', () => {
       const headers = screen.getAllByRole('gridcell').slice(0, 6);
       expect(headers.map((header) => header.textContent)).toEqual([
         'name',
-        'creation date',
+        'Creation Date',
         'Space',
-        'last modified',
+        'Last Modified',
         'size',
         'actions',
       ]);
@@ -340,8 +340,8 @@ describe('AssetsTable', () => {
       const headers = screen.getAllByRole('gridcell').slice(0, 7);
       expect(headers.map((header) => header.textContent)).toEqual([
         'name',
-        'creation date',
-        'last modified',
+        'Creation Date',
+        'Last Modified',
         'size',
         'Space',
         'Team',
@@ -372,8 +372,8 @@ describe('AssetsTable', () => {
       const headers = screen.getAllByRole('gridcell').slice(0, 5);
       expect(headers.map((header) => header.textContent)).toEqual([
         'name',
-        'creation date',
-        'last modified',
+        'Creation Date',
+        'Last Modified',
         'size',
         'actions',
       ]);

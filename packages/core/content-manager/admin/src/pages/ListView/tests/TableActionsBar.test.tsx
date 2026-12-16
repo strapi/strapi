@@ -52,7 +52,7 @@ describe('ListView | MUTATE_SELECTION_LABEL', () => {
   it('shows the core label when no plugin registers the hook', () => {
     setup();
 
-    expect(screen.getByText('2 rows selected')).toBeInTheDocument();
+    expect(screen.getByText('2 entries selected')).toBeInTheDocument();
   });
 
   it('shows the label a plugin returns, from the selected documents and model', () => {
@@ -68,7 +68,7 @@ describe('ListView | MUTATE_SELECTION_LABEL', () => {
 
     setup();
 
-    expect(screen.getByText('2 rows selected, in 2 spaces')).toBeInTheDocument();
+    expect(screen.getByText('2 entries selected, in 2 spaces')).toBeInTheDocument();
     expect(seen.at(-1)).toEqual({ documents: DOCUMENTS, model: MODEL });
   });
 

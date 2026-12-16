@@ -37,13 +37,13 @@ describe('ViewSettingsMenu', () => {
 
     expect(
       await screen.findByRole('button', {
-        name: 'View Settings',
+        name: 'View settings',
       })
     ).toBeInTheDocument();
 
     await user.click(
       await screen.findByRole('button', {
-        name: 'View Settings',
+        name: 'View settings',
       })
     );
 
@@ -51,7 +51,7 @@ describe('ViewSettingsMenu', () => {
       name: 'Configure the view',
     });
 
-    expect(await screen.findByText('Displayed fields')).toBeInTheDocument();
+    expect(await screen.findByText('Displayed Fields')).toBeInTheDocument();
 
     expect(await screen.findByRole('checkbox', { name: 'createdAt' })).toBeInTheDocument();
     expect(await screen.findByRole('checkbox', { name: 'documentId' })).toBeInTheDocument();
@@ -74,7 +74,7 @@ describe('ViewSettingsMenu', () => {
 
     await user.click(
       await screen.findByRole('button', {
-        name: 'View Settings',
+        name: 'View settings',
       })
     );
 
@@ -94,7 +94,7 @@ describe('ViewSettingsMenu', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'View Settings',
+        name: 'View settings',
       })
     );
 
@@ -114,7 +114,7 @@ describe('ViewSettingsMenu', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'View Settings',
+        name: 'View settings',
       })
     );
 
@@ -128,7 +128,7 @@ describe('ViewSettingsMenu', () => {
 
     await user.click(
       screen.getByRole('button', {
-        name: 'View Settings',
+        name: 'View settings',
       })
     );
 

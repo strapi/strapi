@@ -770,7 +770,7 @@ const ListViewPage = () => {
                                           size="S"
                                           label={formatMessage({
                                             id: 'content-manager.actions.copy-documentId.label',
-                                            defaultMessage: 'Copy',
+                                            defaultMessage: 'Copy document ID',
                                           })}
                                           onClick={(e) => handleCopyDocumentId(e, row.documentId)}
                                         >
@@ -869,7 +869,7 @@ const TableActionsBar = ({ model }: TableActionsBarProps) => {
     const defaultLabel = formatMessage(
       {
         id: 'content-manager.components.TableDelete.label',
-        defaultMessage: '{number, plural, one {# row} other {# rows}} selected',
+        defaultMessage: '{number, plural, one {# entry} other {# entries}} selected',
       },
       { number: selectedRows.length }
     );

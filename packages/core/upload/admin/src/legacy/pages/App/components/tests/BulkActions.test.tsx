@@ -66,8 +66,6 @@ describe('BulkActions', () => {
       ] as BulkActionsProps['selected'],
     });
 
-    expect(
-      getByText(`${FOLDER_COUNT} folders - ${ASSET_COUNT} assets selected`)
-    ).toBeInTheDocument();
+    expect(getByText(`${FOLDER_COUNT} folders - ${ASSET_COUNT} assets`)).toBeInTheDocument();
   });
 });

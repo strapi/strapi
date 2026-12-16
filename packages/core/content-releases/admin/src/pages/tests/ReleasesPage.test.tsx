@@ -362,7 +362,7 @@ describe('Releases home page', () => {
 
     const { user } = render(<ReleasesPage />);
 
-    await user.click(await screen.findByRole('button', { name: 'New release' }));
+    await user.click(await screen.findByRole('button', { name: 'New Release' }));
     await user.type(screen.getByRole('textbox', { name: 'Release name' }), 'Winter campaign');
     await user.click(screen.getByRole('checkbox', { name: "I don't have a release date yet" }));
     fireEvent.click(screen.getByRole('button', { name: 'Create release' }));

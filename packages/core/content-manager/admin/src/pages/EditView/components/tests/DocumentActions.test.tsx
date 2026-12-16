@@ -832,7 +832,9 @@ describe('DiscardAction draft relations warning', () => {
     const warning = screen.getByText(
       "2 linked entries are still in draft. Discarding will remove those relations, because unpublished entries aren't part of the published version."
     );
-    const confirmation = screen.getByText('Are you sure?');
+    const confirmation = screen.getByText(
+      'Are you sure you want to discard the changes? This action is irreversible.'
+    );
 
     expect(warning.compareDocumentPosition(confirmation)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });

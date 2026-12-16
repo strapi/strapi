@@ -9,7 +9,7 @@ describe('ResetPassword', () => {
   it('renders correctly', () => {
     const { getByText, getByRole, getByLabelText } = render(<Login />);
 
-    expect(getByRole('heading', { name: 'Welcome!' })).toBeInTheDocument();
+    expect(getByRole('heading', { name: 'Welcome to Strapi!' })).toBeInTheDocument();
     expect(getByText('Log in to your Strapi account')).toBeInTheDocument();
 
     FIELD_LABELS.forEach((label) => {

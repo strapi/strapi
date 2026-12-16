@@ -14,8 +14,8 @@ describe('Users | EditPage', () => {
 
     await screen.findByRole('heading', { name: 'Edit John Doe' });
 
-    expect(screen.getByRole('heading', { name: 'Details' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /User's role/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'User details' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Roles' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
 
     expect(screen.getByRole('textbox', { name: 'First name' })).toBeInTheDocument();

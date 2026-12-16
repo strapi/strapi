@@ -23,18 +23,18 @@ describe('App', () => {
 
     expect(getByRole('heading', { name: 'Documentation' })).toBeInTheDocument();
     expect(getByText('Configure the documentation plugin')).toBeInTheDocument();
-    expect(getByRole('link', { name: 'Open Documentation' })).toHaveAttribute(
+    expect(getByRole('link', { name: 'Open documentation' })).toHaveAttribute(
       'aria-disabled',
       'false'
     );
 
     expect(getByRole('heading', { name: 'Documentation' })).toBeInTheDocument();
     expect(getByText('Configure the documentation plugin')).toBeInTheDocument();
-    expect(getByRole('link', { name: 'Open Documentation' })).toBeInTheDocument();
+    expect(getByRole('link', { name: 'Open documentation' })).toBeInTheDocument();
 
     expect(getByRole('grid')).toBeInTheDocument();
     expect(getByRole('gridcell', { name: 'Version' })).toBeInTheDocument();
-    expect(getByRole('gridcell', { name: 'Last Generated' })).toBeInTheDocument();
+    expect(getByRole('gridcell', { name: 'Last generated' })).toBeInTheDocument();
 
     versions.forEach((version) => {
       expect(getByRole('gridcell', { name: version })).toBeInTheDocument();
@@ -56,12 +56,12 @@ describe('App', () => {
 
       await waitFor(() => expect(queryByText('Loading content.')).not.toBeInTheDocument());
 
-      expect(getByRole('link', { name: 'Open Documentation' })).toHaveAttribute(
+      expect(getByRole('link', { name: 'Open documentation' })).toHaveAttribute(
         'href',
         'http://localhost:1337/documentation/v1.0.0'
       );
 
-      await user.click(getByRole('link', { name: 'Open Documentation' }));
+      await user.click(getByRole('link', { name: 'Open documentation' }));
 
       versions.forEach((version) => {
         expect(getByRole('link', { name: `Open ${version}` })).toHaveAttribute(
@@ -79,8 +79,8 @@ describe('App', () => {
       expect(getByRole('button', { name: 'Regenerate 2.0.0' })).toBeInTheDocument();
 
       await user.click(getByRole('button', { name: 'Regenerate 2.0.0' }));
-      await findByText('Successfully generated documentation');
-      expect(getByText('Successfully generated documentation')).toBeInTheDocument();
+      await findByText('Doc generated');
+      expect(getByText('Doc generated')).toBeInTheDocument();
     });
 
     /**
@@ -113,12 +113,12 @@ describe('App', () => {
 
       await waitFor(() => expect(queryByText('Loading content.')).not.toBeInTheDocument());
 
-      expect(getByRole('link', { name: 'Open Documentation' })).toHaveAttribute(
+      expect(getByRole('link', { name: 'Open documentation' })).toHaveAttribute(
         'aria-disabled',
         'true'
       );
 
-      expect(getByRole('link', { name: 'Open Documentation' })).toHaveAttribute(
+      expect(getByRole('link', { name: 'Open documentation' })).toHaveAttribute(
         'aria-disabled',
         'true'
       );

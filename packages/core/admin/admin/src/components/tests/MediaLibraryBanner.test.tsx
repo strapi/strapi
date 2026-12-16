@@ -73,7 +73,7 @@ describe('MediaLibraryBanner', () => {
   it('should leave nothing behind when the close button is clicked', async () => {
     const { user } = renderOnMediaLibrary(<MediaLibraryBanner />);
 
-    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Close the banner.' }));
 
     expect(screen.queryByText('Introducing the new Media Library')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
@@ -82,7 +82,7 @@ describe('MediaLibraryBanner', () => {
   it('should stay dismissed after a remount', async () => {
     const { unmount, user } = renderOnMediaLibrary(<MediaLibraryBanner />);
 
-    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Close the banner.' }));
     unmount();
 
     renderOnMediaLibrary(<MediaLibraryBanner />);
@@ -93,7 +93,7 @@ describe('MediaLibraryBanner', () => {
   it('should re-show the banner with the new message when the flag toggles after a dismissal', async () => {
     const { user } = renderOnMediaLibrary(<MediaLibraryBanner />);
 
-    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Close the banner.' }));
 
     window.strapi.featureFlags.isEnabled = jest.fn(() => true);
 
@@ -107,7 +107,7 @@ describe('MediaLibraryBanner', () => {
   it('should show the banner again after the dismissal key is cleared from storage', async () => {
     const { unmount, user } = renderOnMediaLibrary(<MediaLibraryBanner />);
 
-    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Close the banner.' }));
     unmount();
 
     localStorage.removeItem(KEY_OFF);
@@ -167,7 +167,7 @@ describe('MediaLibraryBanner', () => {
 
       expect(onVisibilityChange).toHaveBeenLastCalledWith(true);
 
-      await user.click(screen.getByRole('button', { name: 'Close' }));
+      await user.click(screen.getByRole('button', { name: 'Close the banner.' }));
 
       expect(onVisibilityChange).toHaveBeenLastCalledWith(false);
     });
