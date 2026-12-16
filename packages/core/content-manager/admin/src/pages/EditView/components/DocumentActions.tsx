@@ -611,7 +611,7 @@ const DocumentActionConfirmDialog = ({
     onClose();
   };
 
-  const handleConfirm = useDocumentActionConfirm({ onConfirm, onClose, isOpen });
+  const { handleConfirm, isPending } = useDocumentActionConfirm({ onConfirm, onClose, isOpen });
 
   const dialogBody = bodyIcon ? (
     <Flex direction="column" alignItems="stretch" gap={2}>
@@ -644,7 +644,12 @@ const DocumentActionConfirmDialog = ({
               })}
             </Button>
           </Dialog.Cancel>
-          <Button onClick={handleConfirm} variant={variant} fullWidth loading={loading}>
+          <Button
+            onClick={handleConfirm}
+            variant={variant}
+            fullWidth
+            loading={loading || isPending}
+          >
             {confirmLabel ??
               formatMessage({
                 id: 'app.components.Button.confirm',

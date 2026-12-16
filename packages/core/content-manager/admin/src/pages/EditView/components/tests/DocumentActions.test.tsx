@@ -222,6 +222,53 @@ describe.each(['button', 'menu'] as const)(
       await user.click(screen.getByRole('button', { name: 'Confirm' }));
       expect(onConfirm).toHaveBeenCalledTimes(2);
     });
+
+    it('shows a pending action as loading when its dialog is cancelled and reopened', async () => {
+      let complete!: () => void;
+      const operation = new Promise<void>((resolve) => {
+        complete = resolve;
+      });
+      const onConfirm = jest.fn(() => operation);
+      // Like a plugin's bulk action: an async onConfirm and no `loading` of its own.
+      const actions = [
+        {
+          id: 'test',
+          label: 'Test action',
+          dialog: { type: 'dialog' as const, title: 'Confirmation', onConfirm },
+        },
+      ];
+      const { user } = render(
+        source === 'menu' ? (
+          <DocumentActionsMenu actions={actions} />
+        ) : (
+          <DocumentActions actions={actions} />
+        )
+      );
+      const openDialog = async () => {
+        if (source === 'menu') {
+          await user.click(screen.getByRole('button', { name: 'More document actions' }));
+          await user.click(screen.getByRole('menuitem', { name: 'Test action' }));
+        } else {
+          await user.click(screen.getByRole('button', { name: 'Test action' }));
+        }
+      };
+
+      await openDialog();
+      await user.click(screen.getByRole('button', { name: 'Confirm' }));
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      await openDialog();
+      // The first operation still runs: Confirm must not look like it would start another one.
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+
+      complete();
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      await openDialog();
+      expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
+    });
   }
 );
 

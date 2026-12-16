@@ -1,4 +1,4 @@
-import { renderHook } from '@tests/utils';
+import { act, renderHook } from '@tests/utils';
 
 import { useDocumentActionConfirm } from '../useDocumentActionConfirm';
 
@@ -13,6 +13,15 @@ const deferredConfirmation = () => {
   return { promise, resolve, reject };
 };
 
+/** Starts a confirmation without waiting for it, and renders the state it sets. */
+const startConfirmation = (confirm: () => Promise<void>) => {
+  let confirmation!: Promise<void>;
+  act(() => {
+    confirmation = confirm();
+  });
+  return confirmation;
+};
+
 describe('useDocumentActionConfirm', () => {
   it('confirms once and closes after a successful action', async () => {
     const onConfirm = jest.fn().mockResolvedValue(undefined);
@@ -21,7 +30,7 @@ describe('useDocumentActionConfirm', () => {
       useDocumentActionConfirm({ onConfirm, onClose, isOpen: true })
     );
 
-    await result.current();
+    await act(() => result.current.handleConfirm());
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -33,12 +42,17 @@ describe('useDocumentActionConfirm', () => {
     const { result } = renderHook(() =>
       useDocumentActionConfirm({ onConfirm, onClose, isOpen: true })
     );
+    const { handleConfirm } = result.current;
 
-    const firstConfirmation = result.current();
-    const secondConfirmation = result.current();
+    let firstConfirmation!: Promise<void>;
+    let secondConfirmation!: Promise<void>;
+    act(() => {
+      firstConfirmation = handleConfirm();
+      secondConfirmation = handleConfirm();
+    });
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
-    await Promise.all([firstConfirmation, secondConfirmation]);
+    await act(() => Promise.all([firstConfirmation, secondConfirmation]));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -46,18 +60,19 @@ describe('useDocumentActionConfirm', () => {
     const operation = deferredConfirmation();
     const onConfirm = jest.fn(() => operation.promise);
     const onClose = jest.fn();
-    const { result, rerender } = renderHook(() =>
+    const { result } = renderHook(() =>
       useDocumentActionConfirm({ onConfirm, onClose, isOpen: true })
     );
 
-    const confirmation = result.current();
-    rerender();
-    const duplicateConfirmation = result.current();
+    const confirmation = startConfirmation(result.current.handleConfirm);
+    const duplicateConfirmation = startConfirmation(result.current.handleConfirm);
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
-    operation.resolve();
-    await Promise.all([confirmation, duplicateConfirmation]);
+    await act(async () => {
+      operation.resolve();
+      await Promise.all([confirmation, duplicateConfirmation]);
+    });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -73,12 +88,14 @@ describe('useDocumentActionConfirm', () => {
       useDocumentActionConfirm({ onConfirm, onClose, isOpen: true })
     );
 
-    const confirmation = result.current();
-    operation.reject(error);
-    await expect(confirmation).rejects.toBe(error);
+    const confirmation = startConfirmation(result.current.handleConfirm);
+    await act(async () => {
+      operation.reject(error);
+      await expect(confirmation).rejects.toBe(error);
+    });
     expect(onClose).not.toHaveBeenCalled();
 
-    await result.current();
+    await act(() => result.current.handleConfirm());
     expect(onConfirm).toHaveBeenCalledTimes(2);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -90,8 +107,8 @@ describe('useDocumentActionConfirm', () => {
       useDocumentActionConfirm({ onConfirm, onClose, isOpen: true })
     );
 
-    await result.current();
-    await result.current();
+    await act(() => result.current.handleConfirm());
+    await act(() => result.current.handleConfirm());
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -105,12 +122,12 @@ describe('useDocumentActionConfirm', () => {
       { initialProps: { isOpen: true } }
     );
 
-    await result.current();
+    await act(() => result.current.handleConfirm());
     rerender({ isOpen: false });
-    await result.current();
+    await act(() => result.current.handleConfirm());
     expect(onConfirm).toHaveBeenCalledTimes(1);
     rerender({ isOpen: true });
-    await result.current();
+    await act(() => result.current.handleConfirm());
 
     expect(onConfirm).toHaveBeenCalledTimes(2);
     expect(onClose).toHaveBeenCalledTimes(2);
@@ -125,17 +142,77 @@ describe('useDocumentActionConfirm', () => {
       { initialProps: { isOpen: true } }
     );
 
-    const confirmation = result.current();
+    const confirmation = startConfirmation(result.current.handleConfirm);
     rerender({ isOpen: false });
     rerender({ isOpen: true });
-    const duplicateConfirmation = result.current();
+    const duplicateConfirmation = startConfirmation(result.current.handleConfirm);
     expect(onConfirm).toHaveBeenCalledTimes(1);
 
-    operation.resolve();
-    await Promise.all([confirmation, duplicateConfirmation]);
+    await act(async () => {
+      operation.resolve();
+      await Promise.all([confirmation, duplicateConfirmation]);
+    });
     rerender({ isOpen: false });
     rerender({ isOpen: true });
-    await result.current();
+    await act(() => result.current.handleConfirm());
     expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+
+  describe('isPending', () => {
+    it('is true while the operation runs and false once it succeeds', async () => {
+      const operation = deferredConfirmation();
+      const onConfirm = jest.fn(() => operation.promise);
+      const { result } = renderHook(() =>
+        useDocumentActionConfirm({ onConfirm, onClose: jest.fn(), isOpen: true })
+      );
+      expect(result.current.isPending).toBe(false);
+
+      const confirmation = startConfirmation(result.current.handleConfirm);
+      expect(result.current.isPending).toBe(true);
+
+      await act(async () => {
+        operation.resolve();
+        await confirmation;
+      });
+      expect(result.current.isPending).toBe(false);
+    });
+
+    it('is false again once the operation fails', async () => {
+      const operation = deferredConfirmation();
+      const error = new Error('Confirmation failed');
+      const onConfirm = jest.fn(() => operation.promise);
+      const { result } = renderHook(() =>
+        useDocumentActionConfirm({ onConfirm, onClose: jest.fn(), isOpen: true })
+      );
+
+      const confirmation = startConfirmation(result.current.handleConfirm);
+      expect(result.current.isPending).toBe(true);
+
+      await act(async () => {
+        operation.reject(error);
+        await expect(confirmation).rejects.toBe(error);
+      });
+      expect(result.current.isPending).toBe(false);
+    });
+
+    it('stays true when the dialog is closed and reopened during the operation', async () => {
+      const operation = deferredConfirmation();
+      const onConfirm = jest.fn(() => operation.promise);
+      const { result, rerender } = renderHook(
+        ({ isOpen }) => useDocumentActionConfirm({ onConfirm, onClose: jest.fn(), isOpen }),
+        { initialProps: { isOpen: true } }
+      );
+
+      const confirmation = startConfirmation(result.current.handleConfirm);
+      rerender({ isOpen: false });
+      rerender({ isOpen: true });
+      expect(result.current.isPending).toBe(true);
+
+      await act(async () => {
+        operation.resolve();
+        await confirmation;
+      });
+      expect(result.current.isPending).toBe(false);
+    });
   });
 });

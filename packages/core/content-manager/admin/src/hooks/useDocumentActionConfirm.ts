@@ -11,7 +11,9 @@ const useDocumentActionConfirm = ({
   onClose,
   isOpen,
 }: UseDocumentActionConfirmOptions) => {
+  // The ref blocks a second click before React renders; the state shows the lock to the user.
   const status = React.useRef<'idle' | 'pending' | 'confirmed'>('idle');
+  const [isPending, setIsPending] = React.useState(false);
 
   React.useEffect(() => {
     // Closing or reopening a dialog must not unlock an operation that is still pending.
@@ -20,12 +22,13 @@ const useDocumentActionConfirm = ({
     }
   }, [isOpen]);
 
-  return async () => {
+  const handleConfirm = async () => {
     if (!isOpen || status.current !== 'idle') {
       return;
     }
 
     status.current = 'pending';
+    setIsPending(true);
 
     try {
       if (onConfirm) {
@@ -37,8 +40,12 @@ const useDocumentActionConfirm = ({
     } catch (error) {
       status.current = 'idle';
       throw error;
+    } finally {
+      setIsPending(false);
     }
   };
+
+  return { handleConfirm, isPending };
 };
 
 export { useDocumentActionConfirm };
