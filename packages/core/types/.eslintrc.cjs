@@ -15,6 +15,7 @@ const config = {
     'index.js',
     'rollup.config.mjs',
     'lint-staged.config.mjs',
+    'vitest.config.ts',
   ],
 };
 

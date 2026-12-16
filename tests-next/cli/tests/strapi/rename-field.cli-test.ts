@@ -109,7 +109,7 @@ describe('rename:field', () => {
     });
 
     expect(res.status).toBe(200);
-    const { data } = await res.json();
+    const { data } = (await res.json()) as { data: Array<Record<string, unknown>> };
     expect(data).toEqual([expect.objectContaining({ livesLeft: 9 })]);
     expect(data[0]).not.toHaveProperty('lives');
   });
