@@ -4247,7 +4247,7 @@ Provides the official CLI for Strapi app developers to create new Strapi project
 ### Key concepts
 
 - **Entry point**: `run()` function processes CLI arguments and guides project creation. See [index.ts](https://github.com/strapi/strapi/tree/develop/packages/cli/create-strapi-app).
-- **Interactive prompts**: `prompts.ts` asks for the project directory, the language, the example app, git initialization, and dependency installation. `utils/database.ts` asks for the database. The CLI skips the prompts with `--non-interactive`, in CI, or without a terminal, unless you pass `--interactive`. See [Prompt mode](#prompt-mode).
+- **Interactive prompts**: `prompts.ts` asks for the project directory, the language, the example app, git initialization, and dependency installation. `utils/database.ts` asks for the database. The CLI skips the prompts with `--non-interactive`, when a coding agent runs it, in CI, or without a terminal, unless you pass `--interactive`. See [Prompt mode](#prompt-mode).
 - **No Cloud login**: The CLI does not ask the user to log in to Strapi Cloud. It accepts `--skip-cloud` as a hidden flag that does nothing, so old scripts keep working.
 
 ### Prompt mode
@@ -4255,11 +4255,12 @@ Provides the official CLI for Strapi app developers to create new Strapi project
 `resolvePromptMode()` in `src/utils/invocation.ts` decides whether the CLI shows prompts. The CLI uses the first rule that matches:
 
 1. `--non-interactive`: the CLI shows no prompts.
-2. `--interactive`: the CLI does not switch to non-interactive mode, also in CI or without a terminal. Each prompt opens its own readline, so the first prompt reads all of a piped stdin. You cannot pipe several answers at once: send each answer after its prompt shows. Other flags still apply: `--quickstart` still skips the prompts, and a flag such as `--typescript` still answers its prompt.
-3. A CI environment, which `ci-info` detects: the CLI shows no prompts, because nobody answers them.
-4. No terminal on stdin or on stdout: the CLI shows no prompts.
+2. `--interactive`: the CLI does not switch to non-interactive mode, also for a coding agent, in CI or without a terminal. Each prompt opens its own readline, so the first prompt reads all of a piped stdin. You cannot pipe several answers at once: send each answer after its prompt shows. Other flags still apply: `--quickstart` still skips the prompts, and a flag such as `--typescript` still answers its prompt.
+3. A coding agent session, which `detectInvocation()` returns as `agentSession`: the CLI shows no prompts. Some agents run commands in a pseudo-terminal (a terminal that a program emulates) without setting `CI`, so rules 4 and 5 do not match for them, and the prompts block the agent. `agentSession` is `true` for `--agent`, for `STRAPI_AGENT`, and for the markers in `AGENT_SESSION_MARKERS`, such as `CLAUDECODE`, `CURSOR_AGENT` and `CODEX_SANDBOX`. These markers are only in the shells where an agent runs commands. `@vercel/detect-agent` also reads markers that a person's terminal sets: `CURSOR_TRACE_ID` (every Cursor integrated terminal), `REPL_ID` (every Replit shell), the `COPILOT_*` settings and the `/opt/.devin` file. These markers give `invocation: 'agent'` for telemetry, but the CLI still shows the prompts.
+4. A CI environment, which `ci-info` detects: the CLI shows no prompts, because nobody answers them.
+5. No terminal on stdin or on stdout: the CLI shows no prompts.
 
-If you use both flags, the CLI stops with an error. When rule 3 or 4 matches, the CLI logs the reason and runs as if you used `--non-interactive`. In this mode, you must give the project directory as an argument.
+If you use both flags, the CLI stops with an error. When rule 3, 4 or 5 matches, the CLI logs the reason and runs as if you used `--non-interactive`. In this mode, you must give the project directory as an argument.
 
 In non-interactive mode, the CLI uses your flags. For each option that you do not give, it uses the default value:
 
@@ -4269,11 +4270,11 @@ In non-interactive mode, the CLI uses your flags. For each option that you do no
 - Install the dependencies.
 - Initialize a git repository.
 
-If you pipe the output at a terminal, rule 4 also matches. For example, `npx create-strapi my-app | tee log` runs without prompts, because stdout is not a terminal.
+If you pipe the output at a terminal, rule 5 also matches. For example, `npx create-strapi my-app | tee log` runs without prompts, because stdout is not a terminal.
 
 When you pass `--template`, the CLI does not add `typescript` or `@types/*` dependencies. The template's own `package.json` gives the TypeScript dependency versions. This is the same in interactive and non-interactive mode. Without `--template`, the CLI adds these dependencies only for a TypeScript project.
 
-`detectInvocation()` and `resolvePromptMode()` read the same CI and terminal facts from `readEnvironment()`. The two results can still differ. For example, an agent that has a terminal gets `agent` and the prompts, and `--interactive` in CI gives `ci` and the prompts.
+`run()` calls `detectInvocation()` before `resolvePromptMode()` and passes it `agentSession`. Both functions read the same CI and terminal facts from `readEnvironment()`. The two results can still differ. For example, `--interactive` in CI gives `ci` and the prompts, and an agent with `--interactive` gives `agent` and the prompts.
 
 ### Admin user
 
@@ -4311,7 +4312,7 @@ The CLI sends project-creation events through `src/utils/usage.ts`. Each event c
 `src/utils/invocation.ts` sets these two values. `invocation` is one of `agent`, `ci`, `human`, or `unknown`. The CLI uses the first signal that matches:
 
 1. The `--agent <name>` flag, or the `STRAPI_AGENT` environment variable. The flag wins. An empty value does not count.
-2. Environment markers that coding agents set. The `@vercel/detect-agent` package reads them.
+2. Environment markers that coding agents set. The `@vercel/detect-agent` package reads them. Some of these markers are also in a person's terminal: see the weak markers in [Prompt mode](#prompt-mode) rule 3.
 3. If no agent signal is present, a CI environment, which the `ci-info` package detects. An agent signal still wins in CI.
 4. A terminal on both stdin and stdout means `human`. Without a terminal, the value is `unknown`, because a missing terminal alone does not prove that an agent ran the command.
 
@@ -17449,6 +17450,11 @@ Provides interactive and programmatic code generation for Strapi projects. Gener
 
 - **Plop-based**: Uses Plop templating engine for code generation. See [index.ts](https://github.com/strapi/strapi/tree/develop/packages/generators/generators).
 - **CLI and API**: `runCLI()` starts the interactive generator; `generate()` runs generators programmatically without user interaction.
+- **Flags (non-interactive mode)**: `resolveAnswers(generator, flags, { dir })` turns the flags of `strapi generate <generator>` (type `GeneratorFlags`) into the answers the prompts give, with the same defaults. It never prompts. The validation differs from the prompts in two ways: a service name must also be a safe file name, and `--api` with an API that does not exist creates that API, where the prompts offer only existing APIs. A missing or invalid flag throws a `GeneratorError` that names the flag. An optional flag given with a blank value, for example `--plugin ""`, is an error, not the default. The CLI then calls `generate()` with `overwrite: false`, so it writes nothing if a file it adds already exists. The flag definitions for `--help` live in `packages/core/strapi/src/cli/commands/generate.ts`, because `@strapi/generators` loads only when the command runs. A test checks that they name the same generators as `GENERATOR_NAMES` and `plopfile.ts`.
+- **Attributes**: `--attribute <spec>` is repeatable, one `name:type[:option]` spec for each attribute. The spec splits on its first two colons only. An enumeration lists its values after the second colon, separated by commas. A media attribute takes `single` or `multiple` (default). Each enumeration value must follow the rule Strapi applies when it starts: once normalised with `strings.toRegressedEnumValue`, it starts with a letter or `_`, and no two values are the same.
+- **Flags with prompts**: `runCLI({ generator, flags, dir })` validates the flags first, then prompts only for the answers they leave out, then calls `generate()` with `overwrite: false`. Inquirer skips a question whose answer it receives. The content-type prompts are a function, so Plop's bypass cannot reach them: they take the pre-filled answers as a second argument, which Plop never passes. `--folder` is resolved once the kind is known. A singular or plural name worked out from `--name` is pre-filled only when it is valid, for example `pluralize('news')` is `news` again. Otherwise its prompt asks for it, with that name as the default.
+- **Prompt mode**: `strapi generate` without answer flags prompts when the prompt mode is interactive. With answer flags, it does not prompt, unless `--interactive` is given: then it asks for the answers the flags leave out, and fails at once for a coding agent, in CI or without a terminal. In an interactive prompt mode, positional arguments without answer flags (for example `strapi generate migration add-x`) go to Plop as bypass answers, as before flags existed. Otherwise the positional arguments are read as flags, in the order of the prompts: `api <name> <is-plugin-api> [plugin]`, and `<name> <destination> [api or plugin]` for a controller, service, policy or middleware. A destination is a choice value or its index, as in Plop. An incomplete or unknown answer fails with an error that asks for flags, and a valid one logs a deprecation hint with the equivalent flags. Positional arguments with answer flags always fail. `resolvePromptMode` in `packages/core/strapi/src/cli/utils/prompt-mode.ts` uses the rules of create-strapi-app: `--non-interactive`, then `--interactive`, then a coding agent session (`STRAPI_AGENT` or a marker in `AGENT_SESSION_MARKERS`, such as `CLAUDECODE`), then CI, then a terminal on stdin and stdout. Keep the two copies the same: a test in `prompt-mode.test.ts` fails when the marker lists differ.
+- **Safety**: `generate()` refuses a relative action path that resolves outside `dir/src`, and an absolute one (the migration generator) that resolves outside `dir`. The schema template writes `displayName` with the `json` helper, so quotes, backslashes and new lines stay valid JSON. The attribute names `__proto__`, `constructor` and `prototype` are rejected.
 - **Generators**: api, controller, service, model, plugin, policy, and component templates. Customize with options and data.
 
 ### Related
