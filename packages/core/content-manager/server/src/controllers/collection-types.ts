@@ -658,7 +658,7 @@ export default {
 
     const sourceLocales = sourceEntries.map((entry) => entry.locale as string);
     const allowedLocales = sourceLocales.filter((code) =>
-      permissionChecker.can.create({ locale: code })
+      permissionChecker.can.create({ locale: code, createdBy: { id: user.id, roles: user.roles } })
     );
 
     if (allowedLocales.length === 0) {
