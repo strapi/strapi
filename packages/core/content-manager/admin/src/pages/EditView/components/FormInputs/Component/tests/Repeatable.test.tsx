@@ -131,7 +131,12 @@ describe('RepeatableComponent', () => {
                 path="/content-manager/:collectionType/:slug/:id"
                 element={
                   <Form initialValues={initialFormValues} method="POST" onSubmit={jest.fn()}>
-                    <IntlProvider locale="en" textComponent="span" messages={messages}>
+                    <IntlProvider
+                      locale="en"
+                      textComponent="span"
+                      messages={messages}
+                      onError={() => {}}
+                    >
                       <CopiedComponentsProvider>{children}</CopiedComponentsProvider>
                     </IntlProvider>
                   </Form>

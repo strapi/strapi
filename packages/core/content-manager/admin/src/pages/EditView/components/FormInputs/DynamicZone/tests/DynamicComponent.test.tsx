@@ -76,7 +76,12 @@ describe('DynamicComponent', () => {
                   method="POST"
                   onSubmit={jest.fn()}
                 >
-                  <IntlProvider locale="en" textComponent="span" messages={messages}>
+                  <IntlProvider
+                    locale="en"
+                    textComponent="span"
+                    messages={messages}
+                    onError={() => {}}
+                  >
                     {children}
                   </IntlProvider>
                 </Form>
