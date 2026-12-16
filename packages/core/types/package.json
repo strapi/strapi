@@ -66,8 +66,6 @@
     "@koa/cors": "5.0.0",
     "@koa/router": "12.0.2",
     "@strapi/database": "5.66.0",
-    "@strapi/logger": "5.66.0",
-    "@strapi/permissions": "5.66.0",
     "@strapi/utils": "5.66.0",
     "@types/json-logic-js": "2.0.8",
     "@types/lodash": "^4.14.191",
@@ -76,6 +74,7 @@
     "json-logic-js": "2.0.5",
     "koa": "2.16.4",
     "koa-body": "6.0.1",
+    "winston": "3.10.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
