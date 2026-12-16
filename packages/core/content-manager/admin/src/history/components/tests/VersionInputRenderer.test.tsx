@@ -49,7 +49,8 @@ describe('getLabelAction (history)', () => {
           id: 'i18n.Field.not-localized',
           defaultMessage: 'This value is common to all locales',
         }}
-      />
+      />,
+      {}
     );
 
     if (!React.isValidElement(action)) {
@@ -58,14 +59,14 @@ describe('getLabelAction (history)', () => {
     renderRTL(action);
 
     expect(
-      screen.getByText(/If you restore this version and save the changes/i)
+      screen.getByText(/updates this value across locales.*changes apply to drafts/i)
     ).toBeInTheDocument();
   });
 
   it('does not throw when a shared-field lock action has no title', () => {
     const LockAction = () => <span>lock</span>;
 
-    expect(getLabelAction(<LockAction />)).toBeTruthy();
+    expect(getLabelAction(<LockAction />, {})).toBeTruthy();
   });
 });
 

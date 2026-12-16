@@ -19,6 +19,7 @@ import { InjectionZone } from '../../components/InjectionZone';
 import { DocumentActionButton } from '../../pages/EditView/components/DocumentActions';
 import { DocumentStatus } from '../../pages/EditView/components/DocumentStatus';
 import { getDocumentStatus } from '../../pages/EditView/EditViewPage';
+import { getTranslationWithLegacyId } from '../../utils/translations';
 import { usePreviewContext } from '../pages/Preview';
 
 import type { ContentManagerPlugin, DocumentActionProps } from '../../content-manager';
@@ -99,7 +100,7 @@ const Status = () => {
 };
 
 const PreviewTabs = () => {
-  const { formatMessage } = useIntl();
+  const { formatMessage, messages } = useIntl();
 
   // URL query params
   const [{ query }, setQuery] = useQueryParams<{ status: 'draft' | 'published' }>();
@@ -125,7 +126,7 @@ const PreviewTabs = () => {
     <Tabs.Root variant="simple" value={query.status || 'draft'} onValueChange={handleTabChange}>
       <Tabs.List
         aria-label={formatMessage({
-          id: 'preview.tabs.label',
+          id: getTranslationWithLegacyId(messages, 'preview.tabs.label'),
           defaultMessage: 'Document status',
         })}
       >
@@ -160,7 +161,7 @@ const PreviewHeader = () => {
   const [{ query }] = useQueryParams<{
     status?: 'draft' | 'published';
   }>();
-  const { formatMessage } = useIntl();
+  const { formatMessage, messages } = useIntl();
   const { toggleNotification } = useNotification();
   const { copy } = useClipboard();
 
@@ -218,7 +219,7 @@ const PreviewHeader = () => {
         <Flex gap={2}>
           <IconButton
             label={formatMessage({
-              id: 'preview.copy.label',
+              id: getTranslationWithLegacyId(messages, 'preview.copy.label'),
               defaultMessage: 'Copy preview link',
             })}
             onClick={handleCopyLink}

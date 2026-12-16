@@ -18,6 +18,7 @@ import { Document, useDoc } from '../../../hooks/useDocument';
 import { useDocumentActions } from '../../../hooks/useDocumentActions';
 import { isBaseQueryError } from '../../../utils/api';
 import { openInNewTab } from '../../../utils/newTab';
+import { getTranslationWithLegacyId } from '../../../utils/translations';
 import { DocumentActionsMenu } from '../../EditView/components/DocumentActions';
 
 import { AutoCloneFailureModalBody } from './AutoCloneFailureModal';
@@ -178,7 +179,7 @@ const StyledExternalLink = styled(ExternalLink)`
 
 const CloneAction: DocumentActionComponent = ({ model, documentId }) => {
   const navigate = useNavigate();
-  const { formatMessage } = useIntl();
+  const { formatMessage, messages } = useIntl();
   const { canCreate } = useDocumentRBAC('CloneAction', ({ canCreate }) => ({ canCreate }));
   const { toggleNotification } = useNotification();
   const { autoClone } = useDocumentActions();
@@ -254,7 +255,7 @@ const CloneAction: DocumentActionComponent = ({ model, documentId }) => {
           <Modal.Footer>
             <Button onClick={onClose} variant="tertiary">
               {formatMessage({
-                id: 'cancel',
+                id: getTranslationWithLegacyId(messages, 'cancel', 'global.cancel'),
                 defaultMessage: 'Cancel',
               })}
             </Button>

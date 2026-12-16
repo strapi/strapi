@@ -11,6 +11,7 @@ import { styled } from 'styled-components';
 import { ActionsDrawer, useActionsDrawer } from '../../components/ActionsDrawer';
 import { RelativeTime } from '../../components/RelativeTime';
 import { DocumentStatus } from '../../pages/EditView/components/DocumentStatus';
+import { getTranslationWithLegacyId } from '../../utils/translations';
 import { useHistoryContext } from '../pages/History';
 
 import type { HistoryVersions } from '../../../../shared/contracts';
@@ -350,7 +351,7 @@ const PaginationButton = ({ page, children }: PaginationButtonProps) => {
  * -----------------------------------------------------------------------------------------------*/
 
 const VersionsListItems = () => {
-  const { formatMessage } = useIntl();
+  const { formatMessage, messages } = useIntl();
   const { versions, page } = useHistoryContext('VersionsListItems', (state) => ({
     versions: state.versions,
     page: state.page,
@@ -379,7 +380,11 @@ const VersionsListItems = () => {
           <li
             key={version.id}
             aria-label={formatMessage({
-              id: 'content-manager.history.sidebar.title.version-card.aria-label',
+              id: getTranslationWithLegacyId(
+                messages,
+                'content-manager.history.sidebar.title.version-card.aria-label',
+                'content-manager.history.sidebar.version-card.aria-label'
+              ),
               defaultMessage: 'Version card',
             })}
           >

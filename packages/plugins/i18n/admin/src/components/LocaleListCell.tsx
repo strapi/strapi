@@ -41,7 +41,15 @@ const LocaleListCell = ({
       });
 
       if (createdLocale) {
-        const name = locale.isDefault ? `${locale.name} (default)` : locale.name;
+        const name = locale.isDefault
+          ? formatMessage(
+              {
+                id: getTranslation('CMListView.popover.display-locales.default'),
+                defaultMessage: '{locale} (default)',
+              },
+              { locale: locale.name }
+            )
+          : locale.name;
         acc.push({ code: locale.code, name });
       }
 

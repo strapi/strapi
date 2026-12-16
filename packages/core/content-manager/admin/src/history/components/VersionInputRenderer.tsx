@@ -8,7 +8,7 @@ import {
   Form,
 } from '@strapi/admin/strapi-admin';
 import { Alert, Box, Field, Flex, Link, Tooltip, Typography } from '@strapi/design-system';
-import { useIntl } from 'react-intl';
+import { type IntlShape, useIntl } from 'react-intl';
 import { NavLink } from 'react-router-dom';
 import { styled } from 'styled-components';
 
@@ -30,6 +30,7 @@ import { UIDInput } from '../../pages/EditView/components/FormInputs/UID';
 import { Wysiwyg } from '../../pages/EditView/components/FormInputs/Wysiwyg/Field';
 import { useFieldHint } from '../../pages/EditView/components/InputRenderer';
 import { getRelationLabel } from '../../utils/relations';
+import { getTranslationWithLegacyId } from '../../utils/translations';
 import { useHistoryContext } from '../pages/History';
 
 import { getRemaingFieldsLayout } from './VersionContent';
@@ -284,7 +285,10 @@ type VersionInputRendererProps = DistributiveOmit<EditFieldLayout, 'size'> & {
  * Checks if the i18n plugin added a label action to the field and modifies it
  * to adapt the wording for the history page.
  */
-const getLabelAction = (labelAction: VersionInputRendererProps['labelAction']) => {
+const getLabelAction = (
+  labelAction: VersionInputRendererProps['labelAction'],
+  messages: IntlShape['messages']
+) => {
   if (!React.isValidElement(labelAction)) {
     return labelAction;
   }
@@ -300,7 +304,7 @@ const getLabelAction = (labelAction: VersionInputRendererProps['labelAction']) =
     return React.cloneElement(labelAction, {
       ...labelAction.props,
       title: {
-        id: 'history.content.localized',
+        id: getTranslationWithLegacyId(messages, 'history.content.localized'),
         defaultMessage:
           'This value is specific to this locale. If you restore this version, the content will not be replaced for other locales.',
       },
@@ -311,9 +315,9 @@ const getLabelAction = (labelAction: VersionInputRendererProps['labelAction']) =
     return React.cloneElement(labelAction, {
       ...labelAction.props,
       title: {
-        id: 'history.content.not-localized',
+        id: getTranslationWithLegacyId(messages, 'history.content.not-localized'),
         defaultMessage:
-          'This value is common to all locales. If you restore this version and save the changes, the content will be replaced for all locales.',
+          'This field is shared by all locales. Restoring this version updates this value across locales. If Draft & Publish is enabled, changes apply to drafts.',
       },
     });
   }
@@ -366,9 +370,8 @@ const VersionInputRenderer = ({
   size: _size,
   ...props
 }: VersionInputRendererProps) => {
-  const customLabelAction = getLabelAction(labelAction);
-
-  const { formatMessage } = useIntl();
+  const { formatMessage, messages } = useIntl();
+  const customLabelAction = getLabelAction(labelAction, messages);
   const version = useHistoryContext('VersionContent', (state) => state.selectedVersion);
   const configuration = useHistoryContext('VersionContent', (state) => state.configuration);
   const fieldSizes = useTypedSelector((state) => state['content-manager'].app.fieldSizes);
