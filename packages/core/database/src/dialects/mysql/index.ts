@@ -1,11 +1,30 @@
 import type { Knex } from 'knex';
 
 import Dialect from '../dialect';
+import {
+  DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS,
+  getMysqlLockName,
+  parseMysqlLockResult,
+  runWithPinnedConnectionLock,
+  type MigrationLockOptions,
+} from '../migration-lock';
 import MysqlSchemaInspector from './schema-inspector';
 import MysqlDatabaseInspector from './database-inspector';
 import type { Database } from '../..';
 
 import type { Information } from './database-inspector';
+
+const isPxcStrictModeError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+
+  const err = error as { message?: unknown; sqlMessage?: unknown };
+  const message = typeof err.message === 'string' ? err.message : '';
+  const sqlMessage = typeof err.sqlMessage === 'string' ? err.sqlMessage : '';
+
+  return /pxc_strict_mode/i.test(message) || /pxc_strict_mode/i.test(sqlMessage);
+};
 
 export default class MysqlDialect extends Dialect {
   schemaInspector: MysqlSchemaInspector;
@@ -91,6 +110,96 @@ export default class MysqlDialect extends Dialect {
 
   usesForeignKeys() {
     return true;
+  }
+
+  async withMigrationLock<T>(
+    lockName: string,
+    fn: () => Promise<T>,
+    options?: MigrationLockOptions
+  ): Promise<T> {
+    const rawTimeoutSeconds = options?.timeoutSeconds ?? DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const timeoutSeconds =
+      typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
+        ? Math.max(0, Math.floor(rawTimeoutSeconds))
+        : DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const fallbackDatabase = this.db.connection.client?.connectionSettings?.database ?? '';
+    let mysqlLockName = getMysqlLockName(fallbackDatabase, lockName);
+
+    return runWithPinnedConnectionLock(
+      this.db,
+      {
+        lockName,
+        acquire: async (conn) => {
+          const [dbRows] = (await this.db.connection
+            .raw('SELECT DATABASE() AS db')
+            .connection(conn)) ?? [[]];
+          const activeDatabase =
+            typeof dbRows?.[0]?.db === 'string' && dbRows[0].db.length > 0
+              ? dbRows[0].db
+              : fallbackDatabase;
+          mysqlLockName = getMysqlLockName(activeDatabase, lockName);
+
+          const deadline = timeoutSeconds <= 0 ? 0 : Date.now() + timeoutSeconds * 1000;
+          let lockAcquired = false;
+
+          while (!lockAcquired) {
+            const sliceSeconds = timeoutSeconds <= 0 ? 0 : 1;
+            let rows: Array<{ acquired?: unknown }> | undefined;
+
+            try {
+              [rows] = await this.db.connection
+                .raw('SELECT GET_LOCK(?, ?) AS acquired', [mysqlLockName, sliceSeconds])
+                .connection(conn);
+            } catch (error) {
+              if (isPxcStrictModeError(error)) {
+                this.db.logger?.warn(
+                  `MySQL server rejected GET_LOCK due to pxc_strict_mode; running migrations for "${lockName}" without a distributed lock. ` +
+                    'Avoid starting multiple Percona XtraDB Cluster instances simultaneously during upgrades.'
+                );
+                return false;
+              }
+              throw error;
+            }
+
+            const rawValue = rows?.[0]?.acquired;
+            const result = parseMysqlLockResult(rawValue);
+
+            if (result === 1) {
+              lockAcquired = true;
+              break;
+            }
+
+            if (result === 0) {
+              if (timeoutSeconds <= 0 || Date.now() >= deadline) {
+                throw new Error(
+                  `Timed out after ${timeoutSeconds}s waiting to acquire MySQL migration lock "${lockName}".`
+                );
+              }
+              continue;
+            }
+
+            throw new Error(
+              `Failed to acquire MySQL migration lock "${lockName}" (GET_LOCK returned ${String(rawValue)}).`
+            );
+          }
+
+          return true;
+        },
+        release: async (conn) => {
+          const [rows] = (await this.db.connection
+            .raw('SELECT RELEASE_LOCK(?) AS released', [mysqlLockName])
+            .connection(conn)) ?? [[]];
+          const released = parseMysqlLockResult(rows?.[0]?.released);
+
+          if (released !== 1) {
+            throw new Error(
+              `MySQL migration lock "${lockName}" was not held by this session during release`
+            );
+          }
+        },
+      },
+      fn
+    );
   }
 
   /**

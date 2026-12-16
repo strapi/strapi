@@ -392,5 +392,35 @@ describe('migration providers', () => {
 
       await sqlite.destroy();
     });
+
+    it('acquires dialect migration locks for user and internal migration runs', async () => {
+      await writeJsMigration(tempDir, '001-user.js', 'locked_user_table');
+
+      const { db, sqlite } = createTestDatabase({ migrationsDir: tempDir });
+      const acquiredLocks: string[] = [];
+      db.dialect = {
+        withMigrationLock: jest.fn(async (lockName: string, fn: () => Promise<unknown>) => {
+          acquiredLocks.push(lockName);
+          return fn();
+        }),
+      };
+
+      const provider = createMigrationsProvider(db);
+      await provider.providers.internal.register({
+        name: 'locked-internal',
+        async up() {
+          /* noop */
+        },
+        async down() {
+          /* noop */
+        },
+      });
+
+      await provider.up();
+
+      expect(acquiredLocks).toEqual(['strapi_migrations', 'strapi_migrations']);
+
+      await sqlite.destroy();
+    });
   });
 });

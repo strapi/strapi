@@ -14,6 +14,8 @@ export const createInternalMigrationProvider = (db: Database): InternalMigration
   const runner = createMigrationRunner({
     storage: createStorage({ db, tableName: 'strapi_migrations_internal' }),
     withPhase: (phase, fn) => db.runInPhase(phase, fn),
+    withLock: (fn) =>
+      db.dialect?.withMigrationLock ? db.dialect.withMigrationLock('strapi_migrations', fn) : fn(),
     logger: {
       info(message) {
         db.logger.info(transformLogMessage('info', message));
