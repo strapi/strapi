@@ -163,6 +163,27 @@ const documentManager = ({ strapi }: { strapi: Core.Strapi }) => {
     },
 
     /**
+     * Clone several locales of a document into one new document, each copy in its own locale
+     */
+    async cloneLocales(
+      id: Modules.Documents.ID,
+      locales: string[],
+      body: Partial<Modules.Documents.Params.Data.Input<UID.CollectionType>>,
+      uid: UID.CollectionType
+    ) {
+      const populate = await buildDeepPopulate(uid);
+
+      const result = await strapi.documents(uid).clone({
+        documentId: id,
+        data: omit(body, ['id', 'documentId', 'locale']),
+        locale: locales,
+        populate,
+      });
+
+      return result?.entries ?? [];
+    },
+
+    /**
      *  Check if a document exists
      */
     async exists(uid: UID.CollectionType, id?: string) {
