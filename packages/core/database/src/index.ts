@@ -75,6 +75,14 @@ interface Settings {
   forceMigration?: boolean;
   runMigrations?: boolean;
   /**
+   * Allow running migrations without a distributed lock when the database server refuses to
+   * acquire one (for example Percona XtraDB Cluster with `pxc_strict_mode=ENFORCING`). Defaults to
+   * true (logs a warning and runs unlocked); false fails startup instead. Must be a boolean (for
+   * example `env.bool('DATABASE_ALLOW_UNLOCKED_MIGRATIONS', true)`): a string is not read as false.
+   * SQLite is unaffected because it does not use advisory locks.
+   */
+  allowUnlockedMigrations?: boolean;
+  /**
    * Describe the pool on knex connection pool timeouts (details on the error, a docs link, one
    * warning block per 30 s). Defaults to true; false leaves knex's error untouched. Must be a
    * boolean (for example `env.bool('DATABASE_POOL_TIMEOUT_DIAGNOSTICS', true)`): a string is not
@@ -208,6 +216,7 @@ class Database {
       settings: {
         forceMigration: true,
         runMigrations: true,
+        allowUnlockedMigrations: true,
         ...config.settings,
       },
     };

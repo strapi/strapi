@@ -17,6 +17,7 @@ const createMockDb = (options?: {
   schema?: string;
   database?: string;
   poolMax?: number;
+  settings?: Record<string, unknown>;
   onRaw?: (sql: string, bindings: unknown[], conn: unknown) => Promise<unknown> | unknown;
 }) => {
   const calls: RawCall[] = [];
@@ -57,6 +58,9 @@ const createMockDb = (options?: {
   };
 
   const db = {
+    config: {
+      settings: options?.settings ?? {},
+    },
     connection,
     logger,
     getSchemaName: jest.fn(() => options?.schema),
@@ -770,6 +774,86 @@ describe('MysqlDialect.withMigrationLock', () => {
     }
   );
 
+  it('warns and runs callback unlocked when allowUnlockedMigrations is explicitly true and GET_LOCK fails with pxc_strict_mode', async () => {
+    const pxcError = Object.assign(
+      new Error(
+        'Percona-XtraDB-Cluster prohibits use of GET_LOCK with pxc_strict_mode = ENFORCING'
+      ),
+      { errno: 1105 }
+    );
+    const { db, client, calls, pooledConn, logger } = createMockDb({
+      settings: { allowUnlockedMigrations: true },
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('GET_LOCK')) {
+          throw pxcError;
+        }
+        return [[{ released: 1 }], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const fn = jest.fn().mockResolvedValue('ran-unlocked');
+
+    const result = await dialect.withMigrationLock('strapi_migrations', fn);
+
+    expect(result).toBe('ran-unlocked');
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('pxc_strict_mode'));
+    expect(calls.map((c) => c.sql)).toEqual([
+      'SELECT DATABASE() AS db',
+      'SELECT GET_LOCK(?, ?) AS acquired',
+    ]);
+    expect((pooledConn as any).__knex__disposed).toBeUndefined();
+    expect(client.destroyRawConnection).not.toHaveBeenCalled();
+    expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
+  });
+
+  it('fails fast and disposes connection without running callback or RELEASE_LOCK when allowUnlockedMigrations is false and GET_LOCK fails with pxc_strict_mode', async () => {
+    const pxcError = Object.assign(
+      new Error(
+        'Percona-XtraDB-Cluster prohibits use of GET_LOCK with pxc_strict_mode = ENFORCING'
+      ),
+      { errno: 1105 }
+    );
+    const { db, client, calls, pooledConn, logger } = createMockDb({
+      settings: { allowUnlockedMigrations: false },
+      async onRaw(sql) {
+        if (sql.includes('SELECT DATABASE()')) {
+          return [[{ db: 'strapi_db' }], []];
+        }
+        if (sql.includes('GET_LOCK')) {
+          throw pxcError;
+        }
+        return [[{ released: 1 }], []];
+      },
+    });
+    const dialect = new MysqlDialect(db);
+    const fn = jest.fn();
+
+    let caughtError: unknown;
+    try {
+      await dialect.withMigrationLock('strapi_migrations', fn);
+    } catch (error) {
+      caughtError = error;
+    }
+
+    expect(caughtError).toBeInstanceOf(Error);
+    expect((caughtError as Error).message).toContain('pxc_strict_mode');
+    expect((caughtError as Error).message).toContain('allowUnlockedMigrations');
+    expect((caughtError as Error & { cause?: unknown }).cause).toBe(pxcError);
+    expect(fn).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(calls.map((c) => c.sql)).toEqual([
+      'SELECT DATABASE() AS db',
+      'SELECT GET_LOCK(?, ?) AS acquired',
+    ]);
+    expect((pooledConn as any).__knex__disposed).toBe(caughtError);
+    expect(client.destroyRawConnection).toHaveBeenCalledWith(pooledConn);
+    expect(client.releaseConnection).toHaveBeenCalledWith(pooledConn);
+  });
+
   it('rethrows non-PXC errors from GET_LOCK and disposes the connection', async () => {
     const dbError = new Error('Lost connection to MySQL server during query');
     const { db, client, pooledConn, logger } = createMockDb({
@@ -852,6 +936,19 @@ describe('MysqlDialect.withMigrationLock', () => {
 describe('SqliteDialect.withMigrationLock', () => {
   it('runs the callback directly without acquiring a lock connection', async () => {
     const { db, client, calls } = createMockDb();
+    const dialect = new SqliteDialect(db);
+
+    const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok');
+
+    expect(result).toBe('ok');
+    expect(client.acquireConnection).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
+  it('runs the callback directly even when allowUnlockedMigrations is false', async () => {
+    const { db, client, calls } = createMockDb({
+      settings: { allowUnlockedMigrations: false },
+    });
     const dialect = new SqliteDialect(db);
 
     const result = await dialect.withMigrationLock('strapi_migrations', async () => 'ok');

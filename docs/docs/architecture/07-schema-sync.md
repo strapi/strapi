@@ -157,7 +157,7 @@ Two providers share one runner, [`migrations/runner.ts`](https://github.com/stra
 
 Each migration runs in its own transaction (`wrapTransaction`). The runner records the name after the migration succeeds. If a migration throws, the runner throws `Migration <name> (up) failed` and the boot fails. With `database.settings.useTypescriptMigrations`, Strapi reads user migrations from the compiled output folder.
 
-To prevent concurrent Strapi instances from running the same migrations at once, the user and internal migration providers wrap execution in `dialect.withMigrationLock('strapi_migrations', fn)` on a dedicated connection: PostgreSQL polls a transaction-scoped `pg_try_advisory_xact_lock`, MySQL and MariaDB poll `GET_LOCK` (falling back to unlocked execution with a warning under Percona XtraDB Cluster `pxc_strict_mode`), and SQLite runs directly.
+To prevent concurrent Strapi instances from running the same migrations at once, the user and internal migration providers wrap execution in `dialect.withMigrationLock('strapi_migrations', fn)` on a dedicated connection: PostgreSQL polls a transaction-scoped `pg_try_advisory_xact_lock`, MySQL and MariaDB poll `GET_LOCK` (falling back to unlocked execution with a warning under Percona XtraDB Cluster `pxc_strict_mode`, unless `database.settings.allowUnlockedMigrations` is `false`, in which case startup fails instead; defaults to `true`), and SQLite runs directly.
 
 Migrations run inside `db.schema.sync()`: after `beforeSync` and before the diff. User migrations run before internal migrations. Thus, a migration sees the database that the previous boot left, plus the `beforeSync` changes. The tables and columns of the new schemas do not exist yet.
 
