@@ -103,8 +103,9 @@ export async function detectInvocation({
   agentFlag,
 }: { agentFlag?: string } = {}): Promise<InvocationInfo> {
   const explicitAgent = getExplicitAgent(agentFlag);
-  const agentName = explicitAgent ?? (await getDetectedAgent());
   const agentSession = explicitAgent !== null || hasAgentSessionMarker();
+  // A strong marker means a coding agent runs the commands, even if the detector names none.
+  const agentName = explicitAgent ?? (await getDetectedAgent()) ?? (agentSession ? 'other' : null);
 
   if (agentName !== null) {
     return { invocation: 'agent', agentName, agentSession };

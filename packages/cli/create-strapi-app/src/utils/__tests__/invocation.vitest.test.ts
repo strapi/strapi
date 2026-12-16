@@ -177,6 +177,17 @@ describe('detectInvocation', () => {
       agentSession: false,
     });
   });
+
+  it('reports an agent when a strong marker is set and agent detection throws', async () => {
+    process.env.CLAUDECODE = '1';
+    mockedDetermineAgent.mockRejectedValue(new Error('boom'));
+
+    await expect(detectInvocation()).resolves.toEqual({
+      invocation: 'agent',
+      agentName: 'other',
+      agentSession: true,
+    });
+  });
 });
 
 describe('isTelemetryDisabled', () => {

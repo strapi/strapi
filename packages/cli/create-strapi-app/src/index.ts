@@ -69,7 +69,7 @@ const command = new commander.Command('create-strapi-app')
   )
   .option(
     '--agent <name>',
-    'Name of the coding agent that runs this command (used for anonymous usage statistics)'
+    'Name of the coding agent that runs this command. Skips the prompts unless --interactive is set, and is used for anonymous usage statistics'
   )
 
   // Database options
