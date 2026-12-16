@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@tests/utils';
+import { createIntl } from 'react-intl';
 
 const mockCreate = jest.fn();
 const mockUpdateDocument = jest.fn();
@@ -131,6 +132,7 @@ jest.mock('../FormInputs/Relations/RelationModal', () => ({
   },
 }));
 
+import enTranslations from '../../../../translations/en.json';
 import {
   DiscardAction,
   DocumentActions,
@@ -755,39 +757,63 @@ describe('PublishAction draft relations warning', () => {
     mockIsRelationModalContext = true;
   });
 
-  it.each([1, 2])('explains how to include %i unpublished relations later', async (count) => {
-    mockCountDraftRelations.mockResolvedValue({
-      data: { unpublishedRelations: count, draftM2mLinks: 0 },
-    });
+  const openPublishDialog = async (counts: {
+    unpublishedRelations: number;
+    draftM2mLinks: number;
+  }) => {
+    mockCountDraftRelations.mockResolvedValue({ data: counts });
 
     const { user } = render(<PublishHarness />);
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: 'Publish' }));
 
-    expect(screen.getByRole('alertdialog')).toHaveTextContent(
-      'After publishing the related entries, republish this entry to include those relations.'
+    return screen.getByRole('alertdialog');
+  };
+
+  const unpublishedRelationsText = {
+    1: 'This entry is related to 1 draft entry. That relation will not be included in the published version. Once that entry is published, you may need to republish this entry to include it. To republish, first make a change to this entry.',
+    2: 'This entry is related to 2 draft entries. Those relations will not be included in the published version. Once those entries are published, you may need to republish this entry to include them. To republish, first make a change to this entry.',
+  } as const;
+
+  it.each([1, 2] as const)(
+    'explains how to include %i unpublished relations later',
+    async (count) => {
+      const dialog = await openPublishDialog({ unpublishedRelations: count, draftM2mLinks: 0 });
+
+      expect(dialog).toHaveTextContent(
+        `${unpublishedRelationsText[count]} Do you still want to publish?`
+      );
+      expect(mockPublish).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([1, 2] as const)(
+    'keeps the default message in sync with en.json for %i unpublished relations',
+    (count) => {
+      const intl = createIntl({ locale: 'en', messages: enTranslations });
+
+      expect(
+        intl.formatMessage({ id: 'popUpWarning.warning.has-draft-relations.message' }, { count })
+      ).toBe(unpublishedRelationsText[count]);
+    }
+  );
+
+  it('adds the many-to-many explanation after the republish advice when both kinds are present', async () => {
+    const dialog = await openPublishDialog({ unpublishedRelations: 1, draftM2mLinks: 2 });
+
+    expect(dialog).toHaveTextContent(
+      `${unpublishedRelationsText[1]} 2 many-to-many links point to draft entries that will become visible once published. Do you still want to publish?`
     );
-    expect(screen.getByRole('alertdialog')).toHaveTextContent(
-      count === 1 ? '1 draft entry.' : '2 draft entries.'
-    );
-    expect(mockPublish).not.toHaveBeenCalled();
   });
 
   it('keeps the automatic visibility explanation for many-to-many draft links', async () => {
-    mockCountDraftRelations.mockResolvedValue({
-      data: { unpublishedRelations: 0, draftM2mLinks: 1 },
-    });
+    const dialog = await openPublishDialog({ unpublishedRelations: 0, draftM2mLinks: 1 });
 
-    const { user } = render(<PublishHarness />);
-
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Publish' }));
-
-    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+    expect(dialog).toHaveTextContent(
       'It will appear on the live site once that entry is published.'
     );
-    expect(screen.getByRole('alertdialog')).not.toHaveTextContent('republish this entry');
+    expect(dialog).not.toHaveTextContent('republish');
   });
 });
 
