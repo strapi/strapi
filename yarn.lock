@@ -9879,6 +9879,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/data-transfer":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10000,6 +10003,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10047,6 +10053,11 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
+    "@strapi/content-manager":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10109,6 +10120,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10364,6 +10378,8 @@ __metadata:
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
   peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
     "@types/koa":
       optional: true
   languageName: unknown
@@ -10468,6 +10484,11 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
+    "@strapi/content-manager":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10554,6 +10575,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10690,6 +10714,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10716,6 +10743,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10761,6 +10791,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -10927,6 +10960,13 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
+    "@strapi/content-manager":
+      optional: true
+    "@strapi/types":
+      optional: true
   languageName: unknown
   linkType: soft
 
@@ -11299,6 +11339,9 @@ __metadata:
     react-dom: ^18.0.0
     react-router-dom: ^6.30.3
     styled-components: ^6.0.0
+  peerDependenciesMeta:
+    "@strapi/admin":
+      optional: true
   languageName: unknown
   linkType: soft
 

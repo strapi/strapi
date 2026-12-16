@@ -6,8 +6,10 @@ const pkgDirCache = new Map<string, string>();
 
 /**
  * Package root of an installed package (cached), resolved from this process.
+ *
+ * @internal
  */
-const getPackageDir = (packageName: string): string => {
+export const getPackageDir = (packageName: string): string => {
   const cached = pkgDirCache.get(packageName);
   if (cached) {
     return cached;
