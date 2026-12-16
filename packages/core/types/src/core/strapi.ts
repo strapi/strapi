@@ -75,6 +75,12 @@ export interface Strapi extends Container {
     }: {
       strapi: Core.Strapi;
     }) => Promise<{ trialEndsAt: string } | null>;
+    /** Active admin users across all instances, or `null` when missing or older than 48 hours. */
+    getAdminUsersAcrossInstances: ({ strapi }: { strapi: Core.Strapi }) => Promise<{
+      activeUsers: number;
+      contractedUsers: number | null;
+      updatedAt: string;
+    } | null>;
     features: {
       isEnabled: (feature: string) => boolean;
       list: () => { name: string; [key: string]: any }[];
@@ -185,12 +191,46 @@ export interface Strapi extends Container {
     : TSchemaUID extends UID.Component
       ? Schema.Component<TSchemaUID>
       : never;
+  /**
+   * @deprecated Use {@link Database.query | strapi.db.query} instead, or the Document Service (`strapi.documents`) for most content operations. Will be removed in the next major version.
+   */
   query(uid: UID.Schema): ReturnType<Database['query']>;
+}
+
+/**
+ * A lifecycle of the application's `src/index` module. Strapi calls it detached from the module,
+ * so `this` is `void`: `this.*` inside a lifecycle is a type error.
+ */
+export type AppLifecycle = (
+  this: void,
+  { strapi }: { strapi: Strapi }
+) => Promise<unknown> | unknown;
+
+/** The application's `src/index` module, as `loaders/src-index.ts` in `@strapi/core` validates it. */
+export interface AppModule {
+  register?: AppLifecycle;
+  bootstrap?: AppLifecycle;
+  destroy?: AppLifecycle;
 }
 
 export interface Reloader {
   isReloading: boolean;
   isWatching: boolean;
+  /**
+   * Turns file watching back on without skipping the next reload.
+   * Setting `isWatching` from `false` to `true` skips the next `reload()` call instead.
+   * The file watcher of `strapi develop` then records the files it watches: it reads them in the
+   * next few milliseconds, not during this call. From then on, a file event restarts the server
+   * only when the file differs from that record.
+   */
+  resumeWatching(): void;
+  /**
+   * Calls `listener` each time `resumeWatching()` runs. The file watcher of `strapi develop` uses
+   * it to record the files it watches.
+   *
+   * @internal Not a plugin API. Only the file watcher of `strapi develop` listens.
+   */
+  onResumeWatching(listener: () => void): void;
   (): void;
 }
 

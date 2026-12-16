@@ -1,5 +1,7 @@
 import { errors } from '@strapi/utils';
 
+import type { Data, UID } from '@strapi/types';
+
 type SortOrder = 'ASC' | 'DESC';
 
 type SortKey = 'createdAt' | 'name' | 'updatedAt';
@@ -64,6 +66,16 @@ export interface FocalPoint {
 export interface File {
   id: number;
   name: string;
+  /**
+   * Set by a plugin's server code when the user may not edit, delete or move this
+   * item. Core never sets it, and core's upload routes do not enforce it: it only
+   * tells the admin what to show, so the plugin must refuse the changes itself.
+   */
+  readOnly?: boolean;
+  /**
+   * Why the item is read-only, shown to the user
+   */
+  readOnlyReason?: string;
   alternativeText?: string | null;
   caption?: string | null;
   focalPoint?: FocalPoint | null;
@@ -74,6 +86,13 @@ export interface File {
     | {
         thumbnail: {
           url: string;
+          width?: number;
+          height?: number;
+        };
+        small?: {
+          url: string;
+          width?: number;
+          height?: number;
         };
       }
     | null;
@@ -106,7 +125,10 @@ export interface File {
 export type UploadFileInfo = Pick<
   File,
   'name' | 'alternativeText' | 'caption' | 'focalPoint' | 'folder'
->;
+> & {
+  /** `POST /upload/files` only: the copied file. Not saved; plugins read it from the request */
+  copyOf?: Data.ID | null;
+};
 
 export interface RawFile extends Blob {
   size: number;
@@ -114,6 +136,20 @@ export interface RawFile extends Blob {
   name: string;
   type: string;
 }
+
+/**
+ * `error.details` of a too-large upload, with `limit` in bytes:
+ * - `FileTooBig`: `formidable.maxFileSize` on the `strapi::body` middleware
+ * - `SizeLimitExceeded`: `upload.config.sizeLimit`, or the deprecated `setting` when that is the
+ *   one that applied
+ */
+export type UploadTooLargeDetails =
+  | { code: 'FileTooBig'; limit: number }
+  | {
+      code: 'SizeLimitExceeded';
+      limit: number;
+      setting?: 'upload.config.providerOptions.sizeLimit';
+    };
 
 export interface Pagination {
   page: number;
@@ -157,6 +193,52 @@ export declare namespace GetFile {
   export interface Response {
     data: File;
     error?: errors.ApplicationError | errors.NotFoundError;
+  }
+}
+
+export type ReferenceStatus = 'published' | 'modified' | 'draft';
+
+/**
+ * A document that uses an asset. `versions` has one item per locale using the asset; `locale` is
+ * `null` for content types that are not localized.
+ */
+export interface FileReference {
+  documentId: Data.DocumentID;
+  contentType: { uid: UID.ContentType; displayName: string };
+  title: string | null;
+  status: ReferenceStatus;
+  /**
+   * Whether the asset sits in a required media field (direct, or in a component or a dynamic
+   * zone) of a version the user can read, draft or published, in any locale. It flags a field
+   * that may be left empty without the asset, so a document that only exists as a draft counts,
+   * and so does a multiple media field that would keep other assets.
+   */
+  requiredField: boolean;
+  versions: { locale: string | null; status: ReferenceStatus }[];
+}
+
+/**
+ * GET /upload/files/:id/references - Get the documents that use a file
+ */
+export declare namespace GetFileReferences {
+  export interface Request {
+    params: { id: Data.ID };
+    query: {
+      page?: number;
+      pageSize?: number;
+      status?: ReferenceStatus;
+      search?: string;
+    };
+  }
+
+  export interface Response {
+    data: FileReference[];
+    meta: {
+      pagination: Pagination;
+      /** Computed before `status` and `search`: published + modified + draft + hidden = total */
+      counts: Record<'total' | ReferenceStatus | 'hidden', number>;
+    };
+    error?: errors.ApplicationError | errors.NotFoundError | errors.ForbiddenError;
   }
 }
 
@@ -314,6 +396,8 @@ export declare namespace CreateFilesStreamEvents {
     name: string;
     index: number;
     message: string;
+    /** `details` of the `ApplicationError` that failed the file, if any. */
+    details?: UploadTooLargeDetails | Record<string, unknown>;
   }
 
   export interface StreamCompleteEvent {
@@ -372,6 +456,9 @@ export declare namespace BulkUpdateFiles {
 
 /**
  * GET /upload/ai-metadata-jobs/pending-count - Get count of images without metadata
+ *
+ * The counts are the bare response body, not wrapped in `{ data }`. Failures
+ * come back as a Strapi error response instead.
  */
 export declare namespace GetAIMetadataPendingCount {
   export interface Request {
@@ -379,34 +466,32 @@ export declare namespace GetAIMetadataPendingCount {
   }
 
   export interface Response {
-    data: {
-      imagesWithoutMetadataCount: number;
-      totalImages: number;
-    };
-    error?: errors.ApplicationError;
+    imagesWithoutMetadataCount: number;
+    totalImages: number;
   }
 }
 
 /**
  * POST /upload/ai-metadata-jobs - Create a backfill job over every image missing metadata
+ *
+ * The created job, or a zero count when no image misses metadata, is the bare
+ * response body, not wrapped in `{ data }`. Failures come back as a Strapi
+ * error response instead.
  */
 export declare namespace CreateAIMetadataJob {
   export interface Request {
     body: {};
   }
 
-  export interface Response {
-    data:
-      | {
-          jobId: number;
-          status: 'pending';
-        }
-      | {
-          count: 0;
-          message: string;
-        };
-    error?: errors.ApplicationError;
-  }
+  export type Response =
+    | {
+        jobId: number;
+        status: 'pending';
+      }
+    | {
+        count: 0;
+        message: string;
+      };
 }
 
 /**

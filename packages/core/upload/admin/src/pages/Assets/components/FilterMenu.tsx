@@ -7,15 +7,20 @@ import { useIntl } from 'react-intl';
 import { styled } from 'styled-components';
 
 import { useTracking, MEDIA_LIBRARY_LOCATION } from '../../../hooks/useTracking';
+import { isAssetUsageFeatureEnabled } from '../../../utils/isAssetUsageFeatureEnabled';
 import { getTranslationKey } from '../../../utils/translations';
 import {
   DATE_PRESETS,
   TYPE_VALUES,
+  USAGE_VALUES,
   type DateField,
   type DatePreset,
   type ListFilters,
   type TypeValue,
+  type UsageFilter,
+  type UsageValue,
 } from '../hooks/useListFilters';
+import { selectsUsedAssets } from '../utils/buildAssetFilters';
 
 import { DateRangeCalendar } from './DateRangeCalendar';
 
@@ -43,6 +48,19 @@ export const PRESET_LABELS: Record<DatePreset, MessageDescriptor> = {
     defaultMessage: '6 months ago',
   },
   '1year': { id: getTranslationKey('list.filters.preset.1year'), defaultMessage: '1 year ago' },
+};
+
+export const USAGE_FIELD_LABEL: MessageDescriptor = {
+  id: getTranslationKey('list.filters.field.usage-status'),
+  defaultMessage: 'Usage status',
+};
+
+export const USAGE_VALUE_LABELS: Record<UsageValue, MessageDescriptor> = {
+  inUse: { id: getTranslationKey('list.filters.usage.used'), defaultMessage: 'Used' },
+  notInUse: {
+    id: getTranslationKey('list.filters.usage.unused'),
+    defaultMessage: 'Unused',
+  },
 };
 
 export const DATE_FIELD_LABELS: Record<DateField, MessageDescriptor> = {
@@ -125,6 +143,8 @@ const CountBadge = styled(Badge)`
   padding: 0 0.4rem;
 `;
 
+type MenuField = 'usage' | 'type' | 'createdAt' | 'updatedAt';
+
 interface FilterMenuProps {
   listFilters: ListFilters;
 }
@@ -139,6 +159,11 @@ interface FilterMenuProps {
  *   last` by default) + "Select date range" (creation date only) opening the
  *   range calendar; a completed range adds an `is` range badge.
  *
+ * - Usage status → "Used" / "Unused" (single pick, `is` by default). The
+ *   files endpoint rejects a second `isUsed` clause, so picking a value while
+ *   a usage badge exists changes its value instead of adding a badge. Hidden
+ *   while the asset usage future flag is off.
+ *
  * Closing behaviour follows how many values a field can hold: a date is one
  * value, so picking a preset (or committing a range) closes the menu; Type is a
  * set, so it stays open until dismissed.
@@ -149,10 +174,35 @@ export const FilterMenu = ({ listFilters }: FilterMenuProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const { filters, addFilter, updateFilter, removeFilter } = listFilters;
 
+  const isAssetUsageEnabled = isAssetUsageFeatureEnabled();
+
   // Fired whenever a filter facet is turned on (not on removal). `filter` names
   // the facet, mirroring the legacy field-key payload.
   const trackFilter = (filter: string) =>
     trackUsage('didFilterMediaLibraryElements', { location: MEDIA_LIBRARY_LOCATION, filter });
+
+  const usageIndex = filters.findIndex((filter) => filter.kind === 'usage');
+  const usageFilter = usageIndex >= 0 ? (filters[usageIndex] as UsageFilter) : null;
+
+  const pickUsage = (value: UsageValue) => {
+    if (usageFilter?.value === value) {
+      return;
+    }
+
+    const next: UsageFilter = { kind: 'usage', condition: usageFilter?.condition ?? 'is', value };
+
+    trackUsage('didFilterMediaLibraryElements', {
+      location: MEDIA_LIBRARY_LOCATION,
+      filter: 'usage',
+      value: selectsUsedAssets(next) ? 'used' : 'unused',
+    });
+
+    if (usageFilter) {
+      updateFilter(usageIndex, next);
+    } else {
+      addFilter(next);
+    }
+  };
 
   // The Type submenu edits the LAST type badge in place while the menu stays
   // open (checking values accumulates into one badge, per design).
@@ -221,7 +271,7 @@ export const FilterMenu = ({ listFilters }: FilterMenuProps) => {
   const isMobile = useIsMobile();
   // Mobile accordion state: which field is expanded, and whether its date-range
   // calendar is open. Both reset when the whole menu closes.
-  const [openField, setOpenField] = useState<'type' | 'createdAt' | 'updatedAt' | null>(null);
+  const [openField, setOpenField] = useState<MenuField | null>(null);
   const [rangeOpen, setRangeOpen] = useState(false);
 
   const handleOpenChange = (next: boolean) => {
@@ -232,7 +282,7 @@ export const FilterMenu = ({ listFilters }: FilterMenuProps) => {
     }
   };
 
-  const toggleField = (field: 'type' | 'createdAt' | 'updatedAt') => {
+  const toggleField = (field: MenuField) => {
     setOpenField((current) => (current === field ? null : field));
     setRangeOpen(false);
   };
@@ -253,6 +303,22 @@ export const FilterMenu = ({ listFilters }: FilterMenuProps) => {
       startIcon={<Checkbox checked={checkedValues.includes(value)} tabIndex={-1} aria-hidden />}
     >
       {formatMessage(TYPE_LABELS[value])}
+    </Menu.Item>
+  ));
+
+  const usageItems = USAGE_VALUES.map((value) => (
+    <Menu.Item
+      key={value}
+      role="menuitemradio"
+      aria-checked={usageFilter?.value === value}
+      onSelect={() => pickUsage(value)}
+      endIcon={
+        usageFilter?.value === value ? (
+          <Check aria-hidden width="1.6rem" height="1.6rem" fill="primary600" />
+        ) : null
+      }
+    >
+      {formatMessage(USAGE_VALUE_LABELS[value])}
     </Menu.Item>
   ));
 
@@ -324,6 +390,22 @@ export const FilterMenu = ({ listFilters }: FilterMenuProps) => {
           // Mobile: one flat panel. Each field expands its options inline below
           // itself — Radix sub-menus can only fly out sideways, off a phone.
           <>
+            {isAssetUsageEnabled && (
+              <>
+                <FieldToggle
+                  aria-expanded={openField === 'usage'}
+                  onSelect={(e: Event) => {
+                    e.preventDefault();
+                    toggleField('usage');
+                  }}
+                  endIcon={<Chevron $open={openField === 'usage'} aria-hidden />}
+                >
+                  {formatMessage(USAGE_FIELD_LABEL)}
+                </FieldToggle>
+                {openField === 'usage' && <OptionGroup>{usageItems}</OptionGroup>}
+              </>
+            )}
+
             <FieldToggle
               aria-expanded={openField === 'type'}
               onSelect={(e: Event) => {
@@ -378,6 +460,15 @@ export const FilterMenu = ({ listFilters }: FilterMenuProps) => {
           </>
         ) : (
           <>
+            {isAssetUsageEnabled && (
+              <Menu.SubRoot>
+                <FieldSubTrigger>{formatMessage(USAGE_FIELD_LABEL)}</FieldSubTrigger>
+                <SubPanel zIndex={2} maxHeight={PANEL_MAX_HEIGHT} width={FILTER_PANEL_WIDTH}>
+                  {usageItems}
+                </SubPanel>
+              </Menu.SubRoot>
+            )}
+
             <Menu.SubRoot>
               <FieldSubTrigger>{typeLabel}</FieldSubTrigger>
               <SubPanel zIndex={2} maxHeight={PANEL_MAX_HEIGHT} width={FILTER_PANEL_WIDTH}>

@@ -1,12 +1,14 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import cluster from 'node:cluster';
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
 
 import type chokidarType from 'chokidar';
 import type { createStrapi as CreateStrapi } from '@strapi/core';
 import type { CLIContext } from '../cli/types';
+import { cleanupDistDirectory } from './core/clean-dist';
 import { handleAdminDependencies } from './core/ensure-admin-dependencies';
-import { getTimer, prettyTime, type TimeMeasurer } from './core/timer';
+import { getTimer, prettyTime } from './core/timer';
 import type { WebpackWatcher } from './webpack/watch';
 import type { ViteWatcher } from './vite/watch';
 import type { Logger } from '../cli/utils/logger';
@@ -29,6 +31,11 @@ interface DevelopOptions extends CLIContext {
    */
   bundler?: 'webpack' | 'vite';
   polling?: boolean;
+  /**
+   * Open the admin in a browser after the server listens. `true` opens it on the first start of
+   * the session, `false` never opens it, `undefined` keeps the default (only when no admin user
+   * exists and `admin.autoOpen` is not `false`).
+   */
   open?: boolean;
   watchAdmin?: boolean;
   buildAdmin?: boolean;
@@ -40,47 +47,16 @@ interface DevelopOptions extends CLIContext {
   installDeps?: boolean;
 }
 
-// This method removes all non-admin build files from the dist directory
-const cleanupDistDirectory = async ({
-  tsconfig,
-  logger,
-  timer,
-}: Pick<DevelopOptions, 'tsconfig' | 'logger'> & { timer: TimeMeasurer }) => {
-  const distDir = tsconfig?.config?.options?.outDir;
+// Set by the primary on workers it forks after a worker has started, so they know they are not the
+// first start. A worker that failed before its server listened does not count.
+const RESTART_ENV = 'STRAPI_DEVELOP_RESTART';
 
-  if (
-    !distDir || // we don't have a dist dir
-    (await fs
-      .access(distDir)
-      .then(() => false)
-      .catch(() => true)) // it doesn't exist -- if it does but no access, that will be caught later
-  ) {
-    return;
-  }
-
-  const timerName = `cleaningDist${Date.now()}`;
-  timer.start(timerName);
-  const cleaningSpinner = logger.spinner(`Cleaning dist dir ${distDir}`).start();
-
-  try {
-    const dirContent = await fs.readdir(distDir);
-    const validFilenames = dirContent
-      // Ignore the admin build folder and the TypeScript incremental cache
-      .filter((filename) => filename !== 'build' && !filename.endsWith('.tsbuildinfo'));
-    for (const filename of validFilenames) {
-      await fs.rm(path.resolve(distDir, filename), { recursive: true });
-    }
-  } catch (err: unknown) {
-    const generatingDuration = timer.end(timerName);
-    cleaningSpinner.text = `Error cleaning dist dir: ${err} (${prettyTime(generatingDuration)})`;
-    cleaningSpinner?.fail();
-    return;
-  }
-
-  const generatingDuration = timer.end(timerName);
-  cleaningSpinner.text = `Cleaning dist dir (${prettyTime(generatingDuration)})`;
-  cleaningSpinner?.succeed();
-};
+/**
+ * `--open` opens the admin once per `strapi develop` session: restarted workers fall back to the
+ * default behaviour. `--no-open` applies to every start.
+ */
+const getWorkerOpenOption = (open: boolean | undefined, isRestart: boolean) =>
+  isRestart && open === true ? undefined : open;
 
 const develop = async ({
   cwd,
@@ -107,7 +83,12 @@ const develop = async ({
 
     if (tsconfig?.config) {
       // Build without diagnostics in case schemas have changed
-      await cleanupDistDirectory({ tsconfig, logger, timer });
+      await cleanupDistDirectory({
+        appDir: cwd,
+        distDir: tsconfig?.config?.options?.outDir,
+        logger,
+        timer,
+      });
       try {
         await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: true } });
       } catch (err: unknown) {
@@ -154,13 +135,26 @@ const develop = async ({
       adminSpinner.succeed();
     }
 
+    // Only a worker whose server listened opened the admin, so only that makes the next worker a
+    // restart. A worker that failed before start() leaves `--open` for the one that replaces it.
+    let hasStarted = false;
+
     cluster.on('message', async (worker, message) => {
       switch (message) {
+        case 'started': {
+          hasStarted = true;
+          break;
+        }
         case 'reload': {
           if (tsconfig?.config) {
             try {
               // Build without diagnostics in case schemas have changed
-              await cleanupDistDirectory({ tsconfig, logger, timer });
+              await cleanupDistDirectory({
+                appDir: cwd,
+                distDir: tsconfig?.config?.options?.outDir,
+                logger,
+                timer,
+              });
               await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: true } });
             } catch (err: unknown) {
               const message = err instanceof Error ? err.message : String(err);
@@ -174,7 +168,11 @@ const develop = async ({
         }
         case 'killed': {
           logger.debug('cluster has the killed message, forking the cluster');
-          cluster.fork();
+          if (hasStarted) {
+            cluster.fork({ [RESTART_ENV]: 'true' });
+          } else {
+            cluster.fork();
+          }
           break;
         }
         case 'stop': {
@@ -198,6 +196,7 @@ const develop = async ({
       distDir: tsconfig?.config.options.outDir ?? '',
       autoReload: true,
       serveAdminPanel: !watchAdmin,
+      open: getWorkerOpenOption(options.open, process.env[RESTART_ENV] === 'true'),
     });
 
     /**
@@ -213,11 +212,28 @@ const develop = async ({
     const generatingTsSpinner = logger.spinner(`Generating types`);
     const compilingTsSpinner = logger.spinner(`Compiling TS`);
 
+    // Stops the app once: the failed-compile path and the restart path can both call it.
+    // The flag is set only once destroy() resolves: a destroy() that throws leaves the app
+    // half running (cron, server, database), so it does not count as stopped.
+    let isStopped = false;
+    const stopApp = async () => {
+      if (isStopped === true) {
+        return;
+      }
+      await strapiInstance.destroy();
+      isStopped = true;
+      // Not awaited: the restart does not wait for the admin bundler to close.
+      bundleWatcher?.close().catch((closeError: unknown) => {
+        const closeMessage = closeError instanceof Error ? closeError.message : String(closeError);
+        logger.error(`Error while closing the admin bundler: ${closeMessage}`);
+      });
+    };
+
     let watcherStarted = false;
     const ensureWatcher = () => {
       if (!watcherStarted) {
         watcherStarted = true;
-        startWatcher(strapiInstance, cwd, polling ?? false, logger, bundleWatcher);
+        startWatcher(strapiInstance, cwd, polling ?? false, logger, stopApp);
       }
     };
 
@@ -266,24 +282,49 @@ const develop = async ({
         timer.start('generatingTS');
         generatingTsSpinner.start();
 
-        await tsUtils().generators.generate({
-          strapi: strapiInstance,
-          pwd: cwd,
-          rootDir: undefined,
-          logger: { silent: true, debug: false },
-          artifacts: { contentTypes: true, components: true },
-        });
+        try {
+          const reports = await tsUtils().generators.generate({
+            strapi: strapiInstance,
+            pwd: cwd,
+            rootDir: undefined,
+            logger: { silent: true, debug: false },
+            artifacts: { contentTypes: true, components: true },
+          });
 
-        const generatingDuration = timer.end('generatingTS');
-        generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
-        generatingTsSpinner.succeed();
+          const generatingDuration = timer.end('generatingTS');
+          generatingTsSpinner.text = `Generating types (${prettyTime(generatingDuration)})`;
+          generatingTsSpinner.succeed();
+
+          // The generators run silently, so their formatting warnings are summed up in one line.
+          // Each artifact is saved as `<artifact>.d.ts`.
+          const unformattedFiles = Object.keys(reports)
+            .filter((artifact) => reports[artifact].formatted === false)
+            .map((artifact) => `${artifact}.d.ts`);
+
+          if (unformattedFiles.length > 0) {
+            logger.warn(
+              `Prettier could not format ${unformattedFiles.join(', ')}, so the types were written unformatted. Run "strapi ts:generate-types" to see the error.`
+            );
+          }
+        } catch (err: unknown) {
+          // A type generation failure is reported, and develop goes on to the next step.
+          // The type files can be stale, or partly updated when a save failed midway.
+          timer.end('generatingTS');
+          generatingTsSpinner.fail();
+          logger.error(err instanceof Error ? err.message : String(err));
+        }
       }
 
       if (tsconfig?.config) {
         timer.start('compilingTS');
         compilingTsSpinner.start();
 
-        await cleanupDistDirectory({ tsconfig, logger, timer });
+        await cleanupDistDirectory({
+          appDir: cwd,
+          distDir: tsconfig?.config?.options?.outDir,
+          logger,
+          timer,
+        });
         await tsUtils().compile(cwd, { configOptions: { ignoreDiagnostics: false } });
 
         const compilingDuration = timer.end('compilingTS');
@@ -293,7 +334,14 @@ const develop = async ({
 
       ensureWatcher();
 
-      strapiInstance.start();
+      const starting = strapiInstance.start();
+      // start() resolves after the server listens. Tell the primary, so the worker it forks after
+      // the next reload counts as a restart and drops `--open`.
+      if (starting instanceof Promise) {
+        starting.then(() => {
+          process.send?.('started');
+        });
+      }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       logger.error(`Error during development: ${message}`);
@@ -315,9 +363,88 @@ const develop = async ({
         generatingTsSpinner.fail();
       }
 
+      // The app was loaded (register, bootstrap, cron) but will not start.
+      // Shut it down so it does not keep running jobs while we wait for a fix.
+      // Destroy before starting the watcher: destroy removes every process listener.
+      try {
+        await stopApp();
+      } catch (destroyError: unknown) {
+        const destroyMessage =
+          destroyError instanceof Error ? destroyError.message : String(destroyError);
+        logger.error(`Error while stopping Strapi: ${destroyMessage}`);
+        // destroy() stopped partway, so cron, the server or the database can still run.
+        // Exit instead of keeping a half-destroyed app next to the one the next restart forks.
+        // Like Strapi.stop(), tell the primary to exit too, or it would wait with no worker.
+        process.send?.('stop');
+        process.exit(1);
+        return;
+      }
+      // destroy() called process.removeAllListeners(), which also removed the listener the cluster
+      // module adds so a worker exits when its primary goes away. Add it back, or the worker
+      // outlives a primary that exits or is killed.
+      process.once('disconnect', () => process.exit(0));
+      logger.warn(
+        'Strapi is stopped. Fix the errors above, it will restart on the next file change.'
+      );
+
       ensureWatcher();
     }
   }
+};
+
+/** Files bigger than this are compared by size and modification time, not by content. */
+const MAX_HASHED_FILE_SIZE = 1024 * 1024;
+
+/**
+ * What tells whether a file changed: the SHA-256 of its content, or its size and modification time
+ * when it is bigger than `MAX_HASHED_FILE_SIZE`. `null` when the file does not exist, `undefined`
+ * when the path is not a file.
+ */
+const fingerprintFile = async (file: string): Promise<string | null | undefined> => {
+  try {
+    const stats = await stat(file);
+
+    if (!stats.isFile()) {
+      return undefined;
+    }
+
+    if (stats.size > MAX_HASHED_FILE_SIZE) {
+      return `size:${stats.size},mtime:${stats.mtimeMs}`;
+    }
+
+    return createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex');
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  }
+};
+
+/** The fingerprint of each file, by absolute path. */
+const fingerprintFiles = async (files: Iterable<string>) => {
+  const fingerprints = new Map<string, string | null>();
+
+  for (const file of files) {
+    const fingerprint = await fingerprintFile(file).catch(() => undefined);
+
+    if (fingerprint !== undefined) {
+      fingerprints.set(file, fingerprint);
+    }
+  }
+
+  return fingerprints;
+};
+
+/** The absolute path of every file the watcher lists, without its folders. */
+const listWatchedFiles = (watcher: chokidarType.FSWatcher) => {
+  const watched = watcher.getWatched();
+
+  return Object.entries(watched).flatMap(([dir, names]) =>
+    names.map((name) => path.join(dir, name)).filter((file) => !Object.hasOwn(watched, file))
+  );
 };
 
 function startWatcher(
@@ -325,9 +452,44 @@ function startWatcher(
   cwd: string,
   polling: boolean,
   logger: Logger,
-  bundleWatcher?: WebpackWatcher | ViteWatcher
+  stopApp: () => Promise<void>
 ) {
-  const restart = async () => {
+  let fingerprintsAtResume: Promise<Map<string, string | null>> | undefined;
+  // The files the watcher listed when ready and at each resume
+  const listedFiles = new Set<string>();
+  const filesChangedWhileNotWatching = new Set<string>();
+
+  const isUnchangedSinceResume = async (file: string) => {
+    if (fingerprintsAtResume === undefined) {
+      return false;
+    }
+
+    const fingerprints = await fingerprintsAtResume;
+    const fingerprint = await fingerprintFile(file).catch(() => undefined);
+
+    return fingerprint === (fingerprints.get(file) ?? null);
+  };
+
+  const restart = async (file: string) => {
+    // The primary is gone, there is nothing left to restart this worker.
+    if (process.connected === false) {
+      process.exit(0);
+      return;
+    }
+
+    if (!strapiInstance.reload.isWatching) {
+      filesChangedWhileNotWatching.add(file);
+      return;
+    }
+
+    if (strapiInstance.reload.isReloading) {
+      return;
+    }
+
+    if (await isUnchangedSinceResume(file)) {
+      return;
+    }
+
     if (strapiInstance.reload.isWatching && !strapiInstance.reload.isReloading) {
       strapiInstance.reload.isReloading = true;
       strapiInstance.reload();
@@ -371,18 +533,31 @@ function startWatcher(
         ...strapiInstance.config.get('admin.watchIgnoreFiles', []),
       ],
     })
-    .on('add', (path) => {
-      strapiInstance.log.info(`File created: ${path}`);
-      restart();
+    .on('add', (file) => {
+      strapiInstance.log.info(`File created: ${file}`);
+      return restart(file);
     })
-    .on('change', (path) => {
-      strapiInstance.log.info(`File changed: ${path}`);
-      restart();
+    .on('change', (file) => {
+      strapiInstance.log.info(`File changed: ${file}`);
+      return restart(file);
     })
-    .on('unlink', (path) => {
-      strapiInstance.log.info(`File deleted: ${path}`);
-      restart();
+    .on('unlink', (file) => {
+      strapiInstance.log.info(`File deleted: ${file}`);
+      return restart(file);
     });
+
+  const addListedFiles = () => {
+    listWatchedFiles(watcher).forEach((file) => listedFiles.add(file));
+  };
+
+  watcher.on('ready', addListedFiles);
+
+  strapiInstance.reload.onResumeWatching(() => {
+    addListedFiles();
+    const files = new Set([...listedFiles, ...filesChangedWhileNotWatching]);
+    filesChangedWhileNotWatching.clear();
+    fingerprintsAtResume = fingerprintFiles(files);
+  });
 
   process.on('message', async (message) => {
     switch (message) {
@@ -392,11 +567,8 @@ function startWatcher(
         );
         await watcher.close();
 
-        await strapiInstance.destroy();
+        await stopApp();
 
-        if (bundleWatcher) {
-          bundleWatcher.close();
-        }
         process.send?.('killed');
         break;
       }
@@ -406,5 +578,5 @@ function startWatcher(
   });
 }
 
-export { develop };
+export { develop, getWorkerOpenOption };
 export type { DevelopOptions };

@@ -6,17 +6,10 @@ import {
   useQueryParams,
   useRBAC,
   isFetchError,
+  FormikUnsavedChangesRegistrar,
 } from '@strapi/admin/strapi-admin';
 import { unstable_useContentManagerContext as useContentManagerContext } from '@strapi/content-manager/strapi-admin';
-import {
-  Box,
-  Button,
-  Flex,
-  SingleSelect,
-  SingleSelectOption,
-  Modal,
-  Field,
-} from '@strapi/design-system';
+import { Box, Button, Flex, SingleSelect, Modal, Field } from '@strapi/design-system';
 import { Formik, Form } from 'formik';
 import { useIntl } from 'react-intl';
 
@@ -31,6 +24,7 @@ import {
   NoReleases,
 } from './ReleaseActionModal';
 import { ReleaseActionOptions } from './ReleaseActionOptions';
+import { ReleaseSelectOptions, useReleaseSelectGroups } from './ReleaseSelectOptions';
 
 import type { BulkActionComponent } from '@strapi/content-manager/strapi-admin';
 import type { UID } from '@strapi/types';
@@ -69,6 +63,7 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
   // Get all the releases not published
   const response = useGetReleasesQuery();
   const releases = response.data?.data;
+  const { groups, help, count } = useReleaseSelectGroups(releases);
   const [createManyReleaseActions, { isLoading }] = useCreateManyReleaseActionsMutation();
   const documentIds = documents.map((doc) => doc.documentId);
 
@@ -170,13 +165,14 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
           >
             {({ values, setFieldValue }) => (
               <Form>
-                {releases?.length === 0 ? (
+                <FormikUnsavedChangesRegistrar />
+                {releases && count === 0 ? (
                   <NoReleases />
                 ) : (
                   <Modal.Body>
                     <Flex direction="column" alignItems="stretch" gap={2}>
                       <Box paddingBottom={6}>
-                        <Field.Root required>
+                        <Field.Root required hint={help}>
                           <Field.Label>
                             {formatMessage({
                               id: 'content-releases.content-manager-list-view.add-to-release.select-label',
@@ -191,12 +187,9 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
                             onChange={(value) => setFieldValue('releaseId', value)}
                             value={values.releaseId}
                           >
-                            {releases?.map((release) => (
-                              <SingleSelectOption key={release.id} value={release.id}>
-                                {release.name}
-                              </SingleSelectOption>
-                            ))}
+                            <ReleaseSelectOptions groups={groups} />
                           </SingleSelect>
+                          <Field.Hint />
                         </Field.Root>
                       </Box>
                       <Field.Label>
@@ -207,19 +200,21 @@ const ReleaseAction: BulkActionComponent = ({ documents, model }) => {
                       </Field.Label>
                       <ReleaseActionOptions
                         selected={values.type}
-                        handleChange={(e) => setFieldValue('type', e.target.value)}
+                        onChange={(type) => setFieldValue('type', type)}
                         name="type"
                       />
                     </Flex>
                   </Modal.Body>
                 )}
                 <Modal.Footer>
-                  <Button onClick={onClose} variant="tertiary" name="cancel">
-                    {formatMessage({
-                      id: 'content-releases.content-manager-list-view.add-to-release.cancel-button',
-                      defaultMessage: 'Cancel',
-                    })}
-                  </Button>
+                  <Modal.Close>
+                    <Button variant="tertiary" name="cancel">
+                      {formatMessage({
+                        id: 'content-releases.content-manager-list-view.add-to-release.cancel-button',
+                        defaultMessage: 'Cancel',
+                      })}
+                    </Button>
+                  </Modal.Close>
                   {/** * TODO: Ideally we would use isValid from Formik to disable the button,
                   however currently it always returns true * for yup.string().required(), even when
                   the value is falsy (including empty string) */}

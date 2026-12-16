@@ -45,6 +45,23 @@ const isKeyword = (keyword: string) => {
   };
 };
 
+type KeyContext = { key: string; attribute?: Attribute; parent?: Parent };
+
+/**
+ * Below a relation, media, component or `on` fragment (`parent.attribute` is set), the keys of a
+ * populate value are query keywords, even when the schema also has an attribute of the same
+ * name. Elsewhere, a key that names an attribute is that attribute.
+ */
+const isKeywordPosition = ({ attribute, parent }: Omit<KeyContext, 'key'>) =>
+  !attribute || !!parent?.attribute;
+
+/**
+ * A nested `populate`. Unlike `isKeyword`, this also matches in a keyword position when the
+ * schema has an attribute named `populate`: the value is still walked as a nested populate of
+ * the schema, not as that attribute, so every visitor checks it against the right schema.
+ */
+const isPopulateKeyword = (ctx: KeyContext) => ctx.key === 'populate' && isKeywordPosition(ctx);
+
 const isWildcard = (value: unknown): value is '*' => value === '*';
 
 const isPopulateString = (value: unknown): value is string => {
@@ -74,7 +91,7 @@ const populate = traverseFactory()
   .intercept(isStringArray, async (visitor, options, populate, { recurse }) => {
     const populateObject = pathsToObjectPopulate(populate);
     const traversedPopulate = (await recurse(visitor, options, populateObject)) as PopulateObject;
-    const paths = objectPopulateToPaths(traversedPopulate);
+    const paths = objectPopulateToPaths(traversedPopulate, new Set(populate));
 
     // A string array cannot hold polymorphic `on` fragments. Return the sanitized object
     // as a whole when one is present, so consumers receive a valid populate representation.
@@ -152,10 +169,13 @@ const populate = traverseFactory()
   })
   // Parse object values
   .parse(isObj, () => ({
-    transform: cloneDeep,
+    // Copied once, where the traversal is handed the caller's populate, rather than at every
+    // nested level: a deep copy at every level cost the size of the populate times its depth.
+    clone: cloneDeep,
+    transform: identity,
 
     remove(key, data) {
-      // eslint-disable-next-line no-unused-vars
+      // oxlint-disable-next-line no-unused-vars
       const { [key]: ignored, ...rest } = data;
 
       return rest;
@@ -184,13 +204,15 @@ const populate = traverseFactory()
     // which would cause "Invalid key" validation errors (issue #21338).
     //
     // The attribute can still be populated explicitly via `populate: { filters: true }`.
-    return ['sort', 'filters', 'fields'].includes(key) && (!attribute || !!parent?.attribute);
+    return ['sort', 'filters', 'fields'].includes(key) && isKeywordPosition({ attribute, parent });
   })
   .on(
     // Handle recursion on populate."populate"
-    isKeyword('populate'),
-    async ({ key, visitor, path, value, schema, getModel, attribute }, { set, recurse }) => {
-      const parent: Parent = { key, path, schema, attribute };
+    isPopulateKeyword,
+    async ({ key, visitor, path, value, schema, getModel }, { set, recurse }) => {
+      // No `attribute`: the keys of the nested populate are attributes of `schema` again, even
+      // when `schema` has an attribute named `populate`.
+      const parent: Parent = { key, path, schema };
 
       const newValue = await recurse(visitor, { schema, path, getModel, parent }, value);
 
@@ -222,8 +244,12 @@ const populate = traverseFactory()
   )
   // Handle populate on relation
   .onRelation(
-    async ({ key, value, attribute, visitor, path, schema, getModel }, { set, recurse }) => {
-      if (value == null) {
+    async (
+      { key, value, attribute, visitor, path, schema, getModel, parent: keyParent },
+      { set, recurse }
+    ) => {
+      // A `populate` attribute in a keyword position is walked by `isPopulateKeyword` instead.
+      if (value == null || isPopulateKeyword({ key, attribute, parent: keyParent })) {
         return;
       }
 
@@ -260,28 +286,36 @@ const populate = traverseFactory()
     }
   )
   // Handle populate on media
-  .onMedia(async ({ key, path, schema, attribute, visitor, value, getModel }, { recurse, set }) => {
-    if (value == null) {
-      return;
+  .onMedia(
+    async (
+      { key, path, schema, attribute, visitor, value, getModel, parent: keyParent },
+      { recurse, set }
+    ) => {
+      if (value == null || isPopulateKeyword({ key, attribute, parent: keyParent })) {
+        return;
+      }
+
+      const parent: Parent = { key, path, schema, attribute };
+
+      const targetSchemaUID = 'plugin::upload.file';
+      const targetSchema = getModel(targetSchemaUID);
+
+      const newValue = await recurse(
+        visitor,
+        { schema: targetSchema, path, getModel, parent },
+        value
+      );
+
+      set(key, newValue);
     }
-
-    const parent: Parent = { key, path, schema, attribute };
-
-    const targetSchemaUID = 'plugin::upload.file';
-    const targetSchema = getModel(targetSchemaUID);
-
-    const newValue = await recurse(
-      visitor,
-      { schema: targetSchema, path, getModel, parent },
-      value
-    );
-
-    set(key, newValue);
-  })
+  )
   // Handle populate on components
   .onComponent(
-    async ({ key, value, schema, visitor, path, attribute, getModel }, { recurse, set }) => {
-      if (value == null) {
+    async (
+      { key, value, schema, visitor, path, attribute, getModel, parent: keyParent },
+      { recurse, set }
+    ) => {
+      if (value == null || isPopulateKeyword({ key, attribute, parent: keyParent })) {
         return;
       }
 
@@ -300,8 +334,15 @@ const populate = traverseFactory()
   )
   // Handle populate on dynamic zones
   .onDynamicZone(
-    async ({ key, value, schema, visitor, path, attribute, getModel }, { set, recurse }) => {
-      if (value == null || !isObject(value)) {
+    async (
+      { key, value, schema, visitor, path, attribute, getModel, parent: keyParent },
+      { set, recurse }
+    ) => {
+      if (
+        value == null ||
+        !isObject(value) ||
+        isPopulateKeyword({ key, attribute, parent: keyParent })
+      ) {
         return;
       }
 
@@ -322,7 +363,15 @@ type PopulateObject = {
   [key: string]: true | { populate: PopulateObject };
 };
 
-const objectPopulateToPaths = (input: PopulateObject): string[] | undefined => {
+/**
+ * @param requestedPaths Paths the caller listed on their own. They are kept next to their nested
+ * paths, so ['rel.author', 'rel'] serializes to ['rel', 'rel.author']. A later pass that removes
+ * every nested key (e.g. a relation the caller can't read) still populates `rel` like ['rel'].
+ */
+const objectPopulateToPaths = (
+  input: PopulateObject,
+  requestedPaths: ReadonlySet<string> = new Set()
+): string[] | undefined => {
   const paths: string[] = [];
 
   function traverse(currentObj: PopulateObject, parentPath: string): boolean {
@@ -332,6 +381,14 @@ const objectPopulateToPaths = (input: PopulateObject): string[] | undefined => {
         paths.push(currentPath);
       } else {
         const nestedPopulate = (value as { populate?: PopulateObject }).populate;
+
+        if (nestedPopulate && requestedPaths.has(currentPath)) {
+          paths.push(currentPath);
+
+          if (isEmpty(nestedPopulate)) {
+            continue;
+          }
+        }
 
         if (!nestedPopulate || !traverse(nestedPopulate, currentPath)) {
           return false;
@@ -355,9 +412,14 @@ const pathsToObjectPopulate = (input: string[]): PopulateObject => {
   function traverse(object: PopulateObject, keys: string[]): void {
     const [first, ...rest] = keys;
     if (rest.length === 0) {
-      object[first] = true;
+      // A bare path must not replace a nested populate already built for the same key,
+      // so ['rel.media', 'rel'] populates the same thing as ['rel', 'rel.media'].
+      // Own keys only: attribute names such as `constructor` exist on Object.prototype.
+      if (!Object.hasOwn(object, first)) {
+        object[first] = true;
+      }
     } else {
-      if (!object[first] || typeof object[first] === 'boolean') {
+      if (!Object.hasOwn(object, first) || typeof object[first] === 'boolean') {
         object[first] = { populate: {} };
       }
       traverse((object[first] as { populate: PopulateObject }).populate, rest);

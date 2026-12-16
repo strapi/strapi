@@ -44,7 +44,6 @@ const buildContext = (overrides: Record<string, unknown> = {}): BuildContext =>
     bundler: 'vite' as const,
     options: { minify: true, sourcemap: false },
     plugins: [],
-    nextDesignSystem: false,
     scanRoots: [],
     tsconfig: undefined,
     customisations: undefined,
@@ -65,11 +64,10 @@ describe('Vite admin configuration', () => {
     const config = await resolveProductionConfig(ctx);
 
     expect(config.publicDir).toBe(false);
-    expect(config.build?.rollupOptions?.input).toEqual({ strapi: ctx.entry });
   });
 
-  it('builds from the html entry when the next design system is on', async () => {
-    const config = await resolveProductionConfig(buildContext({ nextDesignSystem: true }));
+  it('builds from the html entry', async () => {
+    const config = await resolveProductionConfig(buildContext());
 
     expect(config.build?.rollupOptions?.input).toEqual({
       strapi: expect.stringMatching(/index\.html$/),
@@ -160,6 +158,10 @@ describe('Vite admin configuration', () => {
     // The monorepo aliases survive the spread
     expect(development['@strapi/admin/strapi-admin']).toEqual(expect.any(String));
 
+    // No key may point at the built admin beside its sources: that is a second copy (#27933)
+    expect(production).toHaveProperty(['@strapi/admin/strapi-admin/ee']);
+    expect(development).not.toHaveProperty(['@strapi/admin/strapi-admin/ee']);
+
     await new Promise<void>((resolve) => {
       mockHttpServer.close(() => resolve());
     });
@@ -185,15 +187,9 @@ describe('Vite admin configuration', () => {
     });
   });
 
-  it('adds the Tailwind plugin when the next design system is on', async () => {
-    const config = await resolveProductionConfig(buildContext({ nextDesignSystem: true }));
+  it('adds the Tailwind plugin', async () => {
+    const config = await resolveProductionConfig(buildContext());
 
     expect(pluginNames(config)).toContain('tailwindcss');
-  });
-
-  it('adds no Tailwind plugin when the next design system is off', async () => {
-    const config = await resolveProductionConfig(buildContext({ nextDesignSystem: false }));
-
-    expect(pluginNames(config)).not.toContain('tailwindcss');
   });
 });

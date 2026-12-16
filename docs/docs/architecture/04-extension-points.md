@@ -24,9 +24,15 @@ The plugins loader builds the list of enabled plugins from three sources:
 2. **Installed plugins.** Dependencies of the application whose `package.json` has `strapi.kind: 'plugin'`.
 3. **Declared plugins.** Entries in `config/plugins.js`, merged with `config/env/<NODE_ENV>/plugins.js`. An entry with `resolve` points to a local folder or a module.
 
+Every lookup starts from the application root, never from `@strapi/core`'s own location. `@strapi/core` depends on none of these packages, so under an isolated install (pnpm's global virtual store) it cannot see them.
+
+- **Installed plugins** are resolved from the application.
+- **`resolve` entries** that start with `.` are folders relative to the application root, and never go through module resolution. Any other value is resolved as a module from the application, and the plugin folder is the folder of the file it resolves to. If that fails, the loader treats the value as a folder relative to the application root, and throws if no such folder exists.
+- **Always-enabled plugins** are dependencies of `@strapi/strapi`. The loader resolves `@strapi/strapi` from the application, then looks up each plugin from `@strapi/strapi`'s location first and `process.cwd()` second. If `@strapi/strapi` cannot be resolved, it looks up the plugins from `process.cwd()` alone.
+
 Plugin names must be kebab-case. The loader throws otherwise.
 
-For each enabled plugin, the loader resolves the `strapi-server` export of the package. If the export is missing, it uses `./strapi-server.js`. It skips a plugin that has no server entry.
+For each enabled plugin, the loader resolves the `strapi-server` export of the package with the `require` condition. If the export is missing, it uses `./strapi-server.js`. It skips a plugin that has no server entry. The entry is loaded with `require()`, so it can be `.js`, `.cjs` or `.mjs` (`.mjs` relies on Node's `require(esm)`, which needs Node 22.12 or later, and cannot use top-level `await`). The `import` condition never matches, so an ES module entry must be reachable through `require`, `node` or `default`. An export with only `import` doesn't match, so the loader falls back to `./strapi-server.js` and skips the plugin only if that file is missing.
 
 ## Plugin config merge
 
@@ -77,12 +83,15 @@ Hook objects come from the `hooks` module of `@strapi/utils`. Each object has `r
 | `createAsyncParallelHook`        | Runs all handlers at the same time. Each handler receives a deep clone of the context.         |
 | `createAsyncBailHook`            | Runs handlers one after the other and returns the first result that is not `undefined`.        |
 
-Core defines two hooks. Both are parallel hooks. The `registries` provider creates them in its `register` step.
+Core defines three hooks. The `registries` provider creates them in its `register` step.
 
-- `strapi::content-types.beforeSync` runs before the database schema sync.
-- `strapi::content-types.afterSync` runs after it.
+- `strapi::content-types.beforeSync` runs before the database schema sync. It is a parallel hook.
+- `strapi::content-types.afterSync` runs after it. It is a parallel hook.
+- `strapi::app.afterBootstrap` runs after the app `bootstrap`, before `strapi.isLoaded` is `true`. It is a series hook and receives no context. The admin adds a handler in its `bootstrap` that cleans the stored permissions. Handlers run in the order they are added, so a handler that the app adds in its `bootstrap` runs after the admin one. The admin handler locks the action provider first, so registering an admin action in a later handler throws.
 
-Both receive `{ oldContentTypes, contentTypes }`. Core uses them to migrate data when draft and publish or i18n is turned on or off for a content type. The i18n, content-releases and review-workflows plugins also add handlers. Add handlers in `register`, because the hooks run before module `bootstrap`.
+The two sync hooks receive `{ oldContentTypes, contentTypes }`. Core uses them to migrate data when draft and publish or i18n is turned on or off for a content type. The i18n, content-releases and review-workflows plugins also add handlers. Add handlers in `register`, because the hooks run before module `bootstrap`.
+
+Core calls each of the three hooks once per boot, so a handler registered after that call is never called. In development, Strapi warns about a handler registered after a sync hook call started, or after the `strapi::app.afterBootstrap` call ended. See [Late registrations](./02-server-lifecycle.md#late-registrations).
 
 :::caution
 The local `Hook` type in `registries/hooks.ts` declares a `handlers` property. The objects from `@strapi/utils` expose `getHandlers()` instead.
@@ -120,11 +129,9 @@ Read [Document write path](./05-document-write-path.md) for where middlewares si
 
 To offer an event to webhooks, a plugin calls `strapi.get('webhookStore').addAllowedEvent(key, value)`, usually in `bootstrap`.
 
-:::caution
-Several unsubscribe helpers use `list.splice(list.indexOf(item), 1)`. If `item` is not in the list, `indexOf` returns `-1` and `splice(-1, 1)` removes the last entry. This applies to `eventHub.off()`, to the function that `strapi.documents.use()` returns and to the function that `strapi.db.lifecycles.subscribe()` returns.
+`eventHub.off(name, listener)` does nothing if `listener` is not registered for `name`. `eventHub.once(name, listener)` registers a wrapper. The wrapper calls `listener` only on its first call and removes itself, so `listener` runs one time, also when two emits of the same event overlap. `emit` iterates over a copy of the listener list, so if a listener is removed during an emit, the next listener still runs.
 
-`eventHub.once(name, listener)` registers a wrapper, but the wrapper calls `off(name, listener)` with the original listener. The original is not in the list, so the call removes the last listener for that event. If the wrapper is the last listener, it removes itself and the call looks correct. If another listener was added after it, that listener is removed and the wrapper stays. A local run of the code confirmed this: with `once` then `on`, two emits called the `once` listener twice and the other listener zero times.
-:::
+The functions that `strapi.documents.use()` and `strapi.db.lifecycles.subscribe()` return remove their own entry only. They do nothing if the entry is not in the list, for example on a second call or after `strapi.db.lifecycles.clear()`.
 
 ## Three hook-like mechanisms compared
 

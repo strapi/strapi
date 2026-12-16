@@ -30,21 +30,19 @@ const setup = ({
 
 describe('WorkflowAttributes', () => {
   it('should render values', async () => {
-    const { getByRole, getByText, user } = setup();
+    const { getByRole, user } = setup();
 
     await screen.findByText(/workflow name/i);
 
     expect(getByRole('textbox', { name: /workflow name/i })).toHaveValue('Default');
-    expect(getByText(/1 content type selected/i)).toBeInTheDocument();
+    expect(await screen.findByText('Collection CT 1')).toBeInTheDocument();
     expect(getByRole('textbox')).toBeEnabled();
 
     await waitFor(() => {
-      expect(getByRole('combobox', { name: /associated to/i })).not.toHaveAttribute(
-        'data-disabled'
-      );
+      expect(getByRole('combobox', { name: /applies to/i })).not.toHaveAttribute('data-disabled');
     });
 
-    await user.click(getByRole('combobox', { name: /associated to/i }));
+    await user.click(getByRole('combobox', { name: /applies to/i }));
     await screen.findByRole('option', { name: /Collection CT 1/i });
   });
 
@@ -56,9 +54,10 @@ describe('WorkflowAttributes', () => {
 
     await waitFor(() => expect(getByRole('textbox')).toBeDisabled());
 
-    expect(getByRole('combobox', { name: /associated to/i })).toHaveAttribute('data-disabled');
+    expect(getByRole('combobox', { name: /applies to/i })).toHaveAttribute('data-disabled');
 
-    await findByText('1 content type selected');
+    // Selected content types show as tags
+    await findByText('Collection CT 1');
   });
 
   /**
@@ -84,8 +83,8 @@ describe('WorkflowAttributes', () => {
 
     const { getByRole, user, queryByRole } = setup();
 
-    expect(getByRole('combobox', { name: /associated to/i })).toBeEnabled();
-    await user.click(getByRole('combobox', { name: 'Associated to' }));
+    expect(getByRole('combobox', { name: /applies to/i })).toBeEnabled();
+    await user.click(getByRole('combobox', { name: /applies to/i }));
 
     expect(queryByRole('option', { name: /Collection Types/i })).not.toBeInTheDocument();
     expect(getByRole('option', { name: /Single Types/i })).toBeInTheDocument();
@@ -116,8 +115,8 @@ describe('WorkflowAttributes', () => {
 
     await screen.findByText(/workflow name/i);
 
-    expect(getByRole('combobox', { name: /associated to/i })).toBeEnabled();
-    await user.click(getByRole('combobox', { name: /associated to/i }));
+    expect(getByRole('combobox', { name: /applies to/i })).toBeEnabled();
+    await user.click(getByRole('combobox', { name: /applies to/i }));
 
     expect(queryByRole('option', { name: /Single Types/i })).not.toBeInTheDocument();
     expect(getByRole('option', { name: /Collection Types/i })).toBeInTheDocument();
