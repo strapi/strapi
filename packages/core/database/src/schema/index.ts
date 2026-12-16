@@ -5,6 +5,7 @@ import createSchemaDiff from './diff';
 import createSchemaStorage from './storage';
 import { metadataToSchema } from './schema';
 import { createRenameHelpers } from './rename-helpers';
+import { runWithSyncMigrationLock } from '../dialects/migration-lock';
 
 import type { Schema, SchemaDiff } from './types';
 import type { RenameHelpers } from './rename-helpers';
@@ -114,32 +115,43 @@ export const createSchemaProvider = (db: Database): SchemaProvider => {
     // TODO: Allow keeping extra indexes / extra tables / extra columns (globally or on a per table basis)
     async sync(): Promise<SchemaDiff['status']> {
       return db.runInPhase('schema sync', async () => {
-        if (await db.migrations.shouldRun()) {
-          debug('Found migrations to run');
-          await db.migrations.up();
-
-          return this.syncSchema();
-        }
-
-        const oldSchema = await this.schemaStorage.read();
-
-        if (!oldSchema) {
-          debug('Schema not persisted yet');
-          return this.syncSchema();
-        }
-
-        const { hash: oldHash } = oldSchema;
         const hash = await this.schemaStorage.hashSchema(this.schema);
 
-        if (oldHash !== hash) {
-          debug('Schema changed');
-
-          return this.syncSchema();
+        // Fast-path steady-state boots: avoid opening a lock connection when
+        // no migrations are pending and the persisted schema hash matches.
+        if (!(await db.migrations.shouldRun())) {
+          const oldSchema = await this.schemaStorage.read();
+          if (oldSchema && oldSchema.hash === hash) {
+            debug('Schema unchanged');
+            return 'UNCHANGED';
+          }
         }
 
-        debug('Schema unchanged');
+        return runWithSyncMigrationLock(db, 'strapi_migrations', async () => {
+          if (await db.migrations.shouldRun()) {
+            debug('Found migrations to run');
+            await db.migrations.up();
 
-        return 'UNCHANGED';
+            return this.syncSchema();
+          }
+
+          const oldSchema = await this.schemaStorage.read();
+
+          if (!oldSchema) {
+            debug('Schema not persisted yet');
+            return this.syncSchema();
+          }
+
+          if (oldSchema.hash !== hash) {
+            debug('Schema changed');
+
+            return this.syncSchema();
+          }
+
+          debug('Schema unchanged');
+
+          return 'UNCHANGED';
+        });
       });
     },
   };

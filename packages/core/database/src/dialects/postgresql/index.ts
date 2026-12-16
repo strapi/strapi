@@ -5,7 +5,8 @@ import type { Database } from '../..';
 import Dialect from '../dialect';
 import {
   DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS,
-  DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS,
+  DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS,
+  MigrationLockTimeoutError,
   getPostgresAdvisoryLockKeys,
   runWithPinnedConnectionLock,
   sleep,
@@ -66,16 +67,22 @@ export default class PostgresDialect extends Dialect {
     fn: () => Promise<T>,
     options?: MigrationLockOptions
   ): Promise<T> {
-    const rawTimeoutSeconds = options?.timeoutSeconds ?? DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+    const rawTimeoutSeconds = options?.timeoutSeconds;
     const timeoutSeconds =
       typeof rawTimeoutSeconds === 'number' && Number.isFinite(rawTimeoutSeconds)
         ? Math.max(0, rawTimeoutSeconds)
-        : DEFAULT_MIGRATION_LOCK_TIMEOUT_SECONDS;
+        : undefined;
     const rawPollIntervalMs = options?.pollIntervalMs ?? DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
     const pollIntervalMs =
       typeof rawPollIntervalMs === 'number' && Number.isFinite(rawPollIntervalMs)
         ? Math.max(0, Math.floor(rawPollIntervalMs))
         : DEFAULT_MIGRATION_LOCK_POLL_INTERVAL_MS;
+    const rawWaitLogIntervalMs =
+      options?.waitLogIntervalMs ?? DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
+    const waitLogIntervalMs =
+      typeof rawWaitLogIntervalMs === 'number' && Number.isFinite(rawWaitLogIntervalMs)
+        ? Math.max(0, Math.floor(rawWaitLogIntervalMs))
+        : DEFAULT_MIGRATION_LOCK_WAIT_LOG_INTERVAL_MS;
     const schema = this.db.getSchemaName?.() || 'public';
     const [key1, key2] = getPostgresAdvisoryLockKeys(`strapi:${schema}:${lockName}`);
 
@@ -100,17 +107,30 @@ export default class PostgresDialect extends Dialect {
       {
         lockName,
         acquire: async (conn) => {
-          await this.db.connection.raw('BEGIN').connection(conn);
+          // Force READ COMMITTED so servers configured with REPEATABLE READ or
+          // SERIALIZABLE default_transaction_isolation do not hold a snapshot
+          // that blocks CREATE INDEX CONCURRENTLY.
+          await this.db.connection.raw('BEGIN ISOLATION LEVEL READ COMMITTED').connection(conn);
 
           try {
             await this.db.connection
               .raw("SET LOCAL idle_in_transaction_session_timeout = '0'")
               .connection(conn);
+            await this.db.connection
+              .raw(
+                "SELECT set_config('transaction_timeout', '0', true) WHERE current_setting('transaction_timeout', true) IS NOT NULL"
+              )
+              .connection(conn);
             await this.db.connection.raw('SET LOCAL tcp_keepalives_idle = 60').connection(conn);
             await this.db.connection.raw('SET LOCAL tcp_keepalives_interval = 10').connection(conn);
             await this.db.connection.raw('SET LOCAL tcp_keepalives_count = 6').connection(conn);
 
-            const deadline = timeoutSeconds <= 0 ? 0 : Date.now() + timeoutSeconds * 1000;
+            const startedAt = Date.now();
+            let deadline = Number.POSITIVE_INFINITY;
+            if (timeoutSeconds !== undefined) {
+              deadline = timeoutSeconds <= 0 ? 0 : startedAt + timeoutSeconds * 1000;
+            }
+            let nextLogAt = waitLogIntervalMs > 0 ? startedAt + waitLogIntervalMs : Infinity;
             let lockAcquired = false;
 
             while (!lockAcquired) {
@@ -122,14 +142,26 @@ export default class PostgresDialect extends Dialect {
                 break;
               }
 
-              const remainingMs = deadline - Date.now();
-              if (timeoutSeconds <= 0 || remainingMs <= 0) {
-                throw new Error(
+              const now = Date.now();
+              if (timeoutSeconds !== undefined && (timeoutSeconds <= 0 || now >= deadline)) {
+                throw new MigrationLockTimeoutError(
                   `Timed out after ${timeoutSeconds}s waiting for PostgreSQL migration lock "${lockName}"`
                 );
               }
 
-              await sleep(Math.min(pollIntervalMs, remainingMs));
+              if (now >= nextLogAt) {
+                const waitedSeconds = Math.floor((now - startedAt) / 1000);
+                this.db.logger?.info(
+                  `Waiting for PostgreSQL migration lock "${lockName}" (${waitedSeconds}s elapsed)...`
+                );
+                nextLogAt = now + waitLogIntervalMs;
+              }
+
+              const sleepMs =
+                timeoutSeconds === undefined
+                  ? pollIntervalMs
+                  : Math.min(pollIntervalMs, Math.max(0, deadline - now));
+              await sleep(sleepMs);
             }
           } catch (acquireErr) {
             try {
