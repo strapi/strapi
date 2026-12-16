@@ -1025,6 +1025,7 @@ export const AssetDetails = ({
         alternativeText: asset.alternativeText ?? '',
         folder: initialValues.folder,
         focalPoint,
+        copyOf: asset.id,
       },
     });
     if ('error' in res) {

@@ -15,7 +15,14 @@ import {
 } from '@strapi/tests-shared';
 import type { Data, UID } from '@strapi/types';
 
-import { createClient, createContentAPIClient, setupApp, type TestApp } from '../../../../helpers';
+import {
+  createAdminClient,
+  createClient,
+  createContentAPIClient,
+  setupApp,
+  SUPER_ADMIN,
+  type TestApp,
+} from '../../../../helpers';
 import {
   createFixtures,
   sanitizeFixtures,
@@ -29,6 +36,7 @@ let ctx: TestApp;
 let data: Record<string, Fixture[]>;
 let rq: Rq;
 let publicRq: Rq;
+let unauthenticatedRq: Rq;
 
 const addSchemas = (app: App) => {
   for (const component of Object.values(schemas.components)) {
@@ -72,6 +80,20 @@ const sanitizedFixtures = async (created: Record<string, Fixture[]>) => {
   return sanitized;
 };
 
+/** Lets the Users & Permissions public role (requests without a token) list documents. */
+const allowPublicDocumentFind = async () => {
+  const admin = await createAdminClient(ctx.server, SUPER_ADMIN);
+  const roles = await admin.get('/users-permissions/roles');
+  const publicRole = roles.body.roles.find(({ type }: { type: string }) => type === 'public');
+  const role = await admin.get(`/users-permissions/roles/${publicRole.id}`);
+  const { permissions } = role.body.role;
+  permissions['api::document'].controllers.document.find = { enabled: true, policy: '' };
+  const res = await admin.put(`/users-permissions/roles/${publicRole.id}`, {
+    body: { permissions },
+  });
+  expect(res.status).toBe(200);
+};
+
 const init = async () => {
   ctx = await setupApp({
     name: 'api-validate-validate-query',
@@ -80,7 +102,10 @@ const init = async () => {
       scaffoldFixtures(app);
       scaffoldServerScript(app, path.join(__dirname, 'server/validate-query.js'));
     },
-    seed: { apiTokens: [{ name: 'full-access', type: 'full-access' }] },
+    seed: {
+      adminUsers: [SUPER_ADMIN],
+      apiTokens: [{ name: 'full-access', type: 'full-access' }],
+    },
   });
 
   const created = await addFixtures();
@@ -88,6 +113,8 @@ const init = async () => {
   const token = ctx.seeded.apiTokens[0].accessKey;
   rq = asRq(createClient(ctx.server, { token }));
   publicRq = asRq(createContentAPIClient(ctx.server, { token }));
+  unauthenticatedRq = asRq(createContentAPIClient(ctx.server));
+  await allowPublicDocumentFind();
 
   data = await sanitizedFixtures(created);
 };
@@ -489,6 +516,157 @@ describe('Core API - Validate', () => {
         });
       });
 
+      describe('Keys under a scalar attribute, id or documentId', () => {
+        it.each<[string, Record<string, unknown>, string]>([
+          ['the same attribute', { name: { name: { $eq: 'x' } } }, 'Invalid key name'],
+          ['another attribute', { name: { misc: { $eq: 1 } } }, 'Invalid key misc at name'],
+          [
+            'an attribute under an integer',
+            { misc: { name: { $eq: 'x' } } },
+            'Invalid key name at misc',
+          ],
+          [
+            'a relation',
+            { name: { relations: { name: { $eq: 'x' } } } },
+            'Invalid key relations at name',
+          ],
+          [
+            'an attribute under $not',
+            { name: { $not: { name: { $eq: 'x' } } } },
+            'Invalid key name',
+          ],
+          [
+            'an attribute of a relation target',
+            { relations: { name: { name: { $eq: 'x' } } } },
+            'Invalid key name at relations.name',
+          ],
+          ['id', { name: { id: { $eq: 1 } } }, 'Invalid key id at name'],
+          ['documentId', { name: { documentId: { $eq: 'x' } } }, 'Invalid key documentId at name'],
+          [
+            'id of a relation target',
+            { relations: { name: { id: { $eq: 1 } } } },
+            'Invalid key id at relations.name',
+          ],
+          [
+            'documentId under $not',
+            { name: { $not: { documentId: { $eq: 'x' } } } },
+            'Invalid key documentId at name',
+          ],
+          ['an attribute under id', { id: { name: { $eq: 'x' } } }, 'Invalid key name'],
+          [
+            'an attribute under documentId',
+            { documentId: { name: { $eq: 'x' } } },
+            'Invalid key name',
+          ],
+          [
+            'an attribute under the id of a relation',
+            { relations: { id: { name: { $eq: 'x' } } } },
+            'Invalid key name at relations',
+          ],
+          ['id under id', { id: { id: { $eq: 1 } } }, 'Invalid key id'],
+          ['documentId under id', { id: { documentId: { $eq: 'x' } } }, 'Invalid key documentId'],
+          [
+            'an attribute under $not of documentId',
+            { documentId: { $not: { name: { $eq: 'x' } } } },
+            'Invalid key name',
+          ],
+        ])('Returns 400 on %s', async (_label, filters, message) => {
+          const res = await rq.get('/api/documents', { qs: { filters } });
+
+          expect(res.status).toEqual(400);
+          expect(res.body.error).toMatchObject({ name: 'ValidationError', message });
+        });
+
+        it('Applies $not on a scalar attribute', async () => {
+          const res = await rq.get('/api/documents', {
+            qs: { filters: { name: { $not: { $endsWith: 'B OO' } } } },
+          });
+
+          checkAPIResultLength(res, 2);
+        });
+
+        it.each<[string, () => Record<string, unknown>, () => Fixture[]]>([
+          [
+            'documentId at the root',
+            () => ({ documentId: { $eq: data.document[0].documentId } }),
+            () => [data.document[0]],
+          ],
+          [
+            'id at the root',
+            () => ({ id: { $in: [data.document[0].id, data.document[1].id] } }),
+            () => [data.document[0], data.document[1]],
+          ],
+          [
+            'id of a relation',
+            () => ({ relations: { id: { $eq: data.relation[1].id } } }),
+            () => [data.document[0], data.document[1]],
+          ],
+          [
+            'documentId of a relation',
+            () => ({ relations: { documentId: { $eq: data.relation[0].documentId } } }),
+            () => [data.document[0], data.document[2]],
+          ],
+          [
+            'id and documentId in $or',
+            () => ({
+              $or: [{ id: data.document[0].id }, { documentId: data.document[2].documentId }],
+            }),
+            () => [data.document[0], data.document[2]],
+          ],
+          ['id in $and', () => ({ $and: [{ id: data.document[1].id }] }), () => [data.document[1]]],
+          [
+            'documentId under $not',
+            () => ({ $not: { documentId: { $eq: data.document[0].documentId } } }),
+            () => [data.document[1], data.document[2]],
+          ],
+          [
+            '$not in the operators of documentId',
+            () => ({ documentId: { $not: { $eq: data.document[0].documentId } } }),
+            () => [data.document[1], data.document[2]],
+          ],
+          ['$null on id', () => ({ id: { $null: true } }), () => []],
+          ['$notNull on id', () => ({ id: { $notNull: true } }), () => data.document],
+          [
+            '$in on the id of a relation',
+            () => ({ relations: { id: { $in: [data.relation[0].id] } } }),
+            () => [data.document[0], data.document[2]],
+          ],
+        ])('Filters on %s', async (_label, filters, expected) => {
+          const res = await rq.get('/api/documents', { qs: { filters: filters() } });
+
+          checkAPIResultValidity(res);
+          expect(res.body.data.map((entry: Fixture) => entry.documentId).sort()).toEqual(
+            expected()
+              .map((entry) => entry.documentId)
+              .sort()
+          );
+        });
+
+        it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+          ['a key named like an attribute', { name: { name: { $eq: 'x' } } }, {}],
+          ['id', { name: { id: { $eq: 1 } } }, {}],
+          ['documentId under $not', { name: { $not: { documentId: { $eq: 'x' } } } }, { name: {} }],
+          ['an attribute under id', { id: { name: { $eq: 'x' } } }, {}],
+          ['id under documentId', { documentId: { id: { $eq: 1 } } }, {}],
+        ])('Sanitizes out %s', async (_label, filters, expected) => {
+          const sanitized = await sanitizeQuery({ filters }, 'api::document.document');
+
+          expect(sanitized).toEqual({ filters: expected });
+        });
+
+        it.each<[string, Record<string, unknown>]>([
+          ['id', { id: { $in: [1, 2] } }],
+          ['documentId', { documentId: { $not: { $eq: 'x' } } }],
+          ['$null on id', { id: { $null: true } }],
+          ['the id of a relation', { relations: { id: { $in: [1] } } }],
+          ['id and documentId in $or', { $or: [{ id: 1 }, { documentId: { $eq: 'x' } }] }],
+        ])('Keeps %s through sanitization', async (_label, filters) => {
+          const sanitized = await sanitizeQuery({ filters }, 'api::document.document');
+
+          expect(sanitized).toEqual({ filters });
+        });
+      });
+
       describe('Password', () => {
         describe('Basic (no modifiers)', () => {
           it.each<[string, Record<string, unknown>, ExpectedLength]>([
@@ -689,7 +867,7 @@ describe('Core API - Validate', () => {
             ['isActive $eq', { createdBy: { isActive: true } }],
             ['blocked $eq', { createdBy: { blocked: false } }],
           ])('Returns 400 on createdBy.%s filter (unauthenticated)', async (_label, filters) => {
-            const res = await publicRq.get('/documents', { qs: { filters } });
+            const res = await unauthenticatedRq.get('/documents', { qs: { filters } });
             expect(res.status).toEqual(400);
           });
         });
@@ -727,7 +905,7 @@ describe('Core API - Validate', () => {
             // field check the way the plain attribute name does.
             ['t1.password $startsWith', { updatedBy: { 't1.password': { $startsWith: '$2' } } }],
           ])('Returns 400 on updatedBy.%s filter (unauthenticated)', async (_label, filters) => {
-            const res = await publicRq.get('/documents', { qs: { filters } });
+            const res = await unauthenticatedRq.get('/documents', { qs: { filters } });
             expect(res.status).toEqual(400);
           });
         });
@@ -765,7 +943,7 @@ describe('Core API - Validate', () => {
               { $not: { updatedBy: { password: { $contains: 'hash' } } } },
             ],
           ])('Returns 400 on %s filter (unauthenticated)', async (_label, filters) => {
-            const res = await publicRq.get('/documents', { qs: { filters } });
+            const res = await unauthenticatedRq.get('/documents', { qs: { filters } });
             expect(res.status).toEqual(400);
           });
         });
@@ -814,8 +992,10 @@ describe('Core API - Validate', () => {
           ])(
             'do not affect the response (unauthenticated) - %s',
             async (_label, unrecognizedParams) => {
-              const base = await publicRq.get('/documents');
-              const withParams = await publicRq.get('/documents', { qs: unrecognizedParams });
+              const base = await unauthenticatedRq.get('/documents');
+              const withParams = await unauthenticatedRq.get('/documents', {
+                qs: unrecognizedParams,
+              });
               expect(base.status).toEqual(200);
               expect(withParams.status).toEqual(200);
               expect(withParams.body.data).toHaveLength(base.body.data.length);
@@ -850,7 +1030,7 @@ describe('Core API - Validate', () => {
             ],
             ['lookup on a public field', { lookup: { name: 'test' } }],
           ])('Returns 400 on %s (unauthenticated)', async (_label, qs) => {
-            const res = await publicRq.get('/documents', { qs });
+            const res = await unauthenticatedRq.get('/documents', { qs });
             expect(res.status).toEqual(400);
           });
         });
@@ -1013,7 +1193,7 @@ describe('Core API - Validate', () => {
           ['updatedBy.isActive asc', { updatedBy: { isActive: 'asc' } }],
           ['createdBy.blocked desc', { createdBy: { blocked: 'desc' } }],
         ])('Returns 400 on %s sort (private field, unauthenticated)', async (_label, sort) => {
-          const res = await publicRq.get('/documents', { qs: { sort } });
+          const res = await unauthenticatedRq.get('/documents', { qs: { sort } });
           expect(res.status).toEqual(400);
         });
       });

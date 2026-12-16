@@ -129,7 +129,12 @@ const isCustomController = <T extends Core.Controller>(controller: T): boolean =
  *
  * The upload plugin `require`s the module and reads `init` from it, with no `.default` interop, so
  * the module must be the CommonJS export itself: `export =` in TypeScript, `module.exports =` in
- * JavaScript. Omit the provider members you do not implement: never set one to `undefined`.
+ * JavaScript. Omit the provider members you do not implement.
+ *
+ * The plugin wraps the provider's enumerable function members, and the contract methods it reads
+ * through the prototype, in an async function whose options argument, the second one or the third
+ * for `replace` and `replaceStream`, defaults to the method's `actionOptions` entry. Arguments after
+ * the options are forwarded as is. A provider-specific method on a class prototype is not exposed.
  *
  * A provider package checks its module with `satisfies Providers.Upload.Factory<Options>` instead,
  * which needs no runtime dependency on Strapi.

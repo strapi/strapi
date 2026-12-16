@@ -9,6 +9,6 @@ Any type you should be using should be imported from `@strapi/strapi` instead.
 The upload and email provider contracts are the exception, and are supported for provider authors:
 
 - `Providers.Upload`, from 5.64.0 (also exported at the root as `UploadProviderFactory`, `UploadProvider`, `UploadProviderFile`, and so on) holds the types an upload provider module implements.
-- `Providers.Email`, from 5.67.0 (also exported at the root as `EmailProviderFactory`, `EmailProvider`, `EmailProviderSendOptions`, and so on) holds the types an email provider module implements.
+- `Providers.Email`, from 5.68.0 (also exported at the root as `EmailProviderFactory`, `EmailProvider`, `EmailProviderSendOptions`, and so on) holds the types an email provider module implements.
 
 A provider package checks its module with `satisfies Providers.Upload.Factory<Options>` or `satisfies Providers.Email.Factory<Options>` and a type-only import, so `@strapi/types` is only a dev dependency. Applications import the same types from `@strapi/strapi`, which also provides `factories.createUploadProvider` and `factories.createEmailProvider`.

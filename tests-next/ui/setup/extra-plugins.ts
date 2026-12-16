@@ -8,7 +8,7 @@ import { ENTERPRISE_PLUGINS_CONFIG } from '../tests/enterprise-plugins/plugins-c
 
 /**
  * A folder where npm installed Strapi plugins that don't come from this repo: the Enterprise
- * plugins, which `tests/scripts/install-enterprise-plugins.sh` installs (see
+ * plugins, which `tests-next/ui/scripts/install-enterprise-plugins.sh` installs (see
  * docs/docs/contributing/03-testing/e2e/03-enterprise-plugins.md). Unset in every other run.
  */
 export const EXTRA_PLUGINS_ENV_VAR = 'STRAPI_ENTERPRISE_PLUGINS_PATH';
@@ -39,7 +39,7 @@ export const extraPlugins = (): ExtraPlugin[] => {
   if (!root) {
     if (extraPluginsRequired()) {
       throw new Error(
-        `${REQUIRE_EXTRA_PLUGINS_ENV_VAR}=true but ${EXTRA_PLUGINS_ENV_VAR} is not set: install the Enterprise plugins first (tests/scripts/install-enterprise-plugins.sh).`
+        `${REQUIRE_EXTRA_PLUGINS_ENV_VAR}=true but ${EXTRA_PLUGINS_ENV_VAR} is not set: install the Enterprise plugins first (tests-next/ui/scripts/install-enterprise-plugins.sh).`
       );
     }
     return [];

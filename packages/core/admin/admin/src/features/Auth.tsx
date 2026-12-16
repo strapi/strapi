@@ -81,6 +81,11 @@ interface AuthContextValue {
     rawQueryContext?: string
   ) => Promise<Permission[]>;
   isLoading: boolean;
+  /**
+   * @internal `true` while the permissions are requested again, for example after
+   * `unstable_useClearAdminCache`: `permissions` still holds the previous ones.
+   */
+  isFetchingPermissions: boolean;
   permissions: Permission[];
   refetchPermissions: () => Promise<void>;
   token: string | null;
@@ -206,6 +211,7 @@ const AuthProvider = ({
     refetch,
     isUninitialized,
     isLoading: isLoadingPermissions,
+    isFetching: isFetchingPermissions,
   } = useGetMyPermissionsQuery(undefined, {
     skip: !token,
   });
@@ -670,6 +676,7 @@ const AuthProvider = ({
         checkUserHasPermissions={checkUserHasPermissions ?? NOOP_CHECK_USER_HAS_PERMISSIONS}
         refetchPermissions={refetchPermissions}
         isLoading={isLoading}
+        isFetchingPermissions={isFetchingPermissions}
       >
         {children}
       </Provider>

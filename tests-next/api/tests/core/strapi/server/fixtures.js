@@ -3,8 +3,8 @@
 const path = require('node:path');
 
 /**
- * The fixtures of the old builder (`createFixturesFor` and `sanitizedFixtures` in
- * packages/utils/api-tests): one row per fixture through `strapi.db.query`, its components
+ * The fixtures of the old builder (`createFixturesFor` and `sanitizedFixtures` of
+ * the old api-tests package): one row per fixture through `strapi.db.query`, its components
  * created first by the Document Service's own helpers. @strapi/core exports none of its files.
  */
 const components = require(

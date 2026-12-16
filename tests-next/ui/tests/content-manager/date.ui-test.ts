@@ -44,42 +44,25 @@ test.describe('Date field tests', () => {
     await expect(entry.saveButton).toBeEnabled();
     await entry.saveAndWait();
 
-    // validate that data has been created successfully by refreshing page and checking that each field still has the value
     await page.reload();
     await expect(entry.dateField('date')).toHaveValue(toMMDDYYYY(date));
   };
 
   test('should select the current date from the UI datepicker', async ({ page }) => {
-    const today = new Date();
-    const zeroPadded = toMMDDYYYY(today);
-
-    await createMatchWithDate(page, zeroPadded);
-
-    // Double-check the final input value
-    await expect(new EditViewPage(page).dateField('date')).toHaveValue(zeroPadded);
+    await createMatchWithDate(page, toMMDDYYYY(new Date()));
   });
 
   test('should select a future date by directly filling the input (skipping UI clicks)', async ({
     page,
   }) => {
     const future = new Date();
-    future.setFullYear(future.getFullYear() + 1); // go 1 year in the future
-    const zeroPaddedFuture = toMMDDYYYY(future);
+    future.setFullYear(future.getFullYear() + 1);
 
-    await createMatchWithDate(page, zeroPaddedFuture);
-
-    await expect(new EditViewPage(page).dateField('date')).toHaveValue(zeroPaddedFuture);
+    await createMatchWithDate(page, toMMDDYYYY(future));
   });
 
   test('should handle an ISO-formatted date properly', async ({ page }) => {
     // Using ISO string to avoid locale/timezone parsing issues
-    const isoString = '2025-01-09';
-
-    const date = new Date(isoString);
-    const zeroPaddedDate = toMMDDYYYY(date);
-
-    await createMatchWithDate(page, zeroPaddedDate);
-
-    await expect(new EditViewPage(page).dateField('date')).toHaveValue(zeroPaddedDate);
+    await createMatchWithDate(page, toMMDDYYYY(new Date('2025-01-09')));
   });
 });

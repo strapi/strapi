@@ -79,6 +79,9 @@ export const useAssetsList = ({
     filters: builtFilters.fileClauses,
     enabled: builtFilters.showFiles && !isWaitingForSearchScope,
     plugins,
+    // Refetches on return so usage changed outside this tab (another tab or admin,
+    // the API) shows up. `CountDocuments` only covers Content Manager saves here.
+    refetchOnMount: listFilters.filters.some((filter) => filter.kind === 'usage'),
   });
 
   const { data: fetchedFolders = [], isLoading: isLoadingFolders } = useGetFoldersQuery(
