@@ -25,6 +25,17 @@ export interface PrepareAppOptions {
   name: string;
   /** Build the admin panel too. Default: true. */
   admin?: boolean;
+  /**
+   * Changes the app before its admin panel is built, on every call, whether the app is new or
+   * reused: for example to enable plugins whose admin code the bundle must include.
+   */
+  beforeBuild?: (app: App) => void | Promise<void>;
+  /**
+   * What `beforeBuild` adds that shapes the admin bundle, for example the name, version and files
+   * of the plugins it enables. Hashed into the admin fingerprint: the admin is rebuilt when it
+   * changes.
+   */
+  adminInputs?: string;
 }
 
 export interface PreparedApp {
@@ -75,8 +86,9 @@ const appFingerprint = () => {
  * workspace packages. A `yarn build` or `yarn watch` rewrites their `dist`, so the admin is rebuilt
  * after it: the files' count and newest mtime are enough, and much faster than hashing them.
  */
-const adminFingerprint = () => {
+const adminFingerprint = (inputs: string) => {
   const hash = sha();
+  hash.update(`${inputs}\n`);
   const env = inheritedEnv();
   for (const key of Object.keys(env).sort()) {
     if (key.startsWith('STRAPI_')) {
@@ -122,11 +134,14 @@ const readMarker = (app: App): Marker | undefined => {
  *
  * The app is regenerated when the Strapi version, the generation code or create-strapi-app
  * changed, or with TESTS_REGENERATE=true. The admin panel is rebuilt with the app, when the
- * build is missing, or when the `STRAPI_*` env or a workspace package build changed.
+ * build is missing, or when the `STRAPI_*` env, a workspace package build or `adminInputs`
+ * changed.
  */
 export const prepareApp = async ({
   name,
   admin = true,
+  beforeBuild,
+  adminInputs = '',
 }: PrepareAppOptions): Promise<PreparedApp> => {
   let app = appPaths(name);
   const marker = readMarker(app);
@@ -137,7 +152,9 @@ export const prepareApp = async ({
     app = await generateApp({ name });
   }
 
-  const adminHash = admin ? adminFingerprint() : '';
+  await beforeBuild?.(app);
+
+  const adminHash = admin ? adminFingerprint(adminInputs) : '';
   const built = admin && (generated || !hasAdminBuild(app) || marker?.admin !== adminHash);
   if (built) {
     await buildAdmin(app);

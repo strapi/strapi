@@ -6,13 +6,19 @@
 import type { Core } from '@strapi/types';
 
 import { defineApp, factories } from '../index';
+import type Strapi from '../Strapi';
 
 type Assert<T extends true> = T;
+type IsAny<T> = 0 extends 1 & T ? true : false;
 type IsEqual<Left, Right> =
   (<T>() => T extends Left ? 1 : 2) extends <T>() => T extends Right ? 1 : 2 ? true : false;
 
 // `defineApp` is a root export of the package (`@strapi/strapi` re-exports it), not a factory.
 true satisfies Assert<IsEqual<'defineApp' extends keyof typeof factories ? true : false, false>>;
+
+// The `Strapi` class keeps `app` typed `any`, like `Core.Strapi['app']`: `defineApp` does not narrow it.
+true satisfies Assert<IsAny<Strapi['app']>>;
+true satisfies Assert<IsAny<Core.Strapi['app']>>;
 
 // The template: `{ strapi }` is typed without annotation in every lifecycle.
 export const app = defineApp({

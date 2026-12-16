@@ -61,6 +61,43 @@ describe('admin:create command', () => {
     consoleLog.mockRestore();
   });
 
+  // `--password` accepted a tab before `--password-stdin` existed, and the admin login accepts
+  // one too. Only line breaks are refused.
+  test('accepts a tab in --password', async () => {
+    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+    await createAdminCommand({
+      email: 'email@email.fr',
+      password: 'Secret\t123',
+      firstname: 'John',
+    });
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ password: 'Secret\t123' }));
+    expect(mockExit).toHaveBeenCalledWith(0);
+
+    mockExit.mockRestore();
+    consoleLog.mockRestore();
+  });
+
+  test.each(['Secret123\n', 'Secret123\r'])('rejects %j in --password', async (password) => {
+    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('exit');
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(
+      createAdminCommand({ email: 'email@email.fr', password, firstname: 'John' })
+    ).rejects.toThrow('exit');
+
+    expect(consoleError).toHaveBeenCalledWith('Password must not contain line breaks');
+    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(create).not.toHaveBeenCalled();
+
+    mockExit.mockRestore();
+    consoleError.mockRestore();
+  });
+
   describe('--password-stdin', () => {
     const user = { email: 'email@email.fr', firstname: 'John', lastname: 'Doe' };
     const stdinDescriptor = Object.getOwnPropertyDescriptor(process, 'stdin')!;
@@ -110,7 +147,7 @@ describe('admin:create command', () => {
     // One line break is removed. A second one, or a `\r` without its `\n`, stays in the password,
     // and the login form cannot send it.
     test.each(['stdinPassword123\n\n', 'stdinPassword123\r'])(
-      'rejects %j, which keeps a control character',
+      'rejects %j, which keeps a line break',
       async (input) => {
         setStdin(input);
 
@@ -121,9 +158,7 @@ describe('admin:create command', () => {
 
         await expect(createAdminCommand({ ...user, passwordStdin: true })).rejects.toThrow('exit');
 
-        expect(consoleError).toHaveBeenCalledWith(
-          'Password must not contain line breaks or other control characters'
-        );
+        expect(consoleError).toHaveBeenCalledWith('Password must not contain line breaks');
         expect(mockExit).toHaveBeenCalledWith(1);
         expect(create).not.toHaveBeenCalled();
 
@@ -131,6 +166,25 @@ describe('admin:create command', () => {
         consoleError.mockRestore();
       }
     );
+
+    // An encoding with a byte order mark, for example in a PowerShell pipe or a file saved by
+    // Windows PowerShell 5.1, puts U+FEFF before the password.
+    test('removes a byte order mark at the start of stdin', async () => {
+      setStdin('\uFEFFstdinPassword123\r\n');
+
+      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+      const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => {});
+
+      await createAdminCommand({ ...user, passwordStdin: true });
+
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({ password: 'stdinPassword123' })
+      );
+      expect(mockExit).toHaveBeenCalledWith(0);
+
+      mockExit.mockRestore();
+      consoleLog.mockRestore();
+    });
 
     test('rejects an empty stdin', async () => {
       setStdin('');

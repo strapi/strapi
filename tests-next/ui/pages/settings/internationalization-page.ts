@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
-import { ConfirmDialog, Navigation } from '../../components';
+import { ConfirmDialog, Navigation, Notifications } from '../../components';
 
 /** Settings > Global Settings > Internationalization: the locales of the app (i18n). */
 export class InternationalizationPage {
@@ -9,12 +9,29 @@ export class InternationalizationPage {
   /** The rows of the locales grid, its header row included. */
   readonly rows: Locator;
 
+  /** The title of the AI Translations section (Strapi AI). */
+  readonly aiTranslationsHeading: Locator;
+
+  /**
+   * The switch that turns AI Translations on and off. It has no accessible name: its field has no
+   * label. It is the only checkbox of the page.
+   */
+  readonly aiTranslationsToggle: Locator;
+
   private readonly page: Page;
 
   constructor(page: Page) {
     this.page = page;
     this.heading = page.getByRole('heading', { name: 'Internationalization', level: 1 });
     this.rows = page.getByRole('grid').getByRole('row');
+    this.aiTranslationsHeading = page.getByRole('heading', { name: 'AI Translations' });
+    this.aiTranslationsToggle = page.getByRole('main').getByRole('checkbox');
+  }
+
+  /** Turns AI Translations on, and waits for the `Changes saved` notification. */
+  async enableAiTranslations() {
+    await this.aiTranslationsToggle.click();
+    await new Notifications(this.page).dismiss('Changes saved');
   }
 
   async goto() {

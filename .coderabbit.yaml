@@ -44,7 +44,6 @@ reviews:
     - '!**/.cache/**'
     - '!yarn.lock'
     - '!**/*.snap'
-    - '!**/tests/e2e/data/**'
     - '!**/tmp-dts-export/**'
     - '!test-apps/**'
 
@@ -59,11 +58,11 @@ reviews:
         `createService(strapi)`); flag uses of `global.strapi`. New validation
         should prefer Zod (validateZod/validateZodAsync); existing yup is being
         migrated — don't flag it.
-    - path: '{packages/**,tests/**}/**/*.test.{ts,tsx,js,jsx}'
+    - path: 'packages/**/*.test.{ts,tsx,js,jsx}'
       instructions: >-
         Unit testing is migrating from Jest to Vitest — prefer Vitest for new
         unit tests (for now). Jest still runs the bulk of the existing
-        unit/api/front suites. Prefer behavioural assertions over implementation
+        unit/front suites. Prefer behavioural assertions over implementation
         detail. Check that new logic has matching test coverage.
     - path: '.github/workflows/**'
       instructions: >-

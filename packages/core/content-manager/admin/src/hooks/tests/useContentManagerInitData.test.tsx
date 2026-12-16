@@ -1,5 +1,6 @@
 /* eslint-disable check-file/filename-naming-convention */
 import { ConfigureStoreOptions } from '@reduxjs/toolkit';
+import { unstable_useClearAdminCache } from '@strapi/admin/strapi-admin';
 import {
   act,
   defaultTestStoreConfig,
@@ -447,5 +448,96 @@ describe('useContentManagerInitData', () => {
     // Backwards compatibility: An older server omits contentStructure completely, but links still populate.
     expect(result.current.contentStructure).toBeUndefined();
     expect(result.current.collectionTypeLinks).toHaveLength(contentTypes.length);
+  });
+
+  it('waits for the permissions of the new context before it checks the new content types', async () => {
+    const contentTypes = createContentTypes().slice(0, 2);
+    // Each context has one content type, readable only with that context's permissions
+    const contentTypeOf = { a: contentTypes[0], b: contentTypes[1] };
+    let context: keyof typeof contentTypeOf = 'a';
+    let initAnswers = 0;
+    let releasePermissions: () => void = () => {};
+    const permissionsGate = new Promise<void>((resolve) => {
+      releasePermissions = resolve;
+    });
+
+    window.localStorage.setItem('jwtToken', JSON.stringify('content-manager-user'));
+
+    server.use(
+      http.get('/admin/users/me/permissions', async () => {
+        const requestContext = context;
+        if (requestContext === 'b') {
+          await permissionsGate;
+        }
+
+        return HttpResponse.json({
+          data: [
+            {
+              id: 1,
+              action: 'plugin::content-manager.explorer.read',
+              actionParameters: {},
+              subject: contentTypeOf[requestContext].uid,
+              properties: {},
+              conditions: [],
+            },
+          ],
+        });
+      }),
+      http.get('/content-manager/init', () => {
+        initAnswers += 1;
+
+        return HttpResponse.json({
+          data: { components: [], contentTypes: [contentTypeOf[context]], fieldSizes: {} },
+        });
+      }),
+      http.get('/content-manager/content-types-settings', () => HttpResponse.json({ data: [] }))
+    );
+
+    const states: Array<{ isLoading: boolean; links: string[] }> = [];
+    const { result } = renderHook(
+      () => {
+        const data = useContentManagerInitData();
+        states.push({
+          isLoading: data.isLoading,
+          links: data.collectionTypeLinks.map(({ uid }) => uid),
+        });
+
+        return { data, clearAdminCache: unstable_useClearAdminCache() };
+      },
+      { providerOptions: { storeConfig: createStoreConfig(), permissions: [] } }
+    );
+
+    await waitFor(() =>
+      expect(result.current.data.collectionTypeLinks.map(({ uid }) => uid)).toEqual([
+        contentTypeOf.a.uid,
+      ])
+    );
+
+    context = 'b';
+    const statesBeforeSwitch = states.length;
+    act(() => {
+      result.current.clearAdminCache();
+    });
+
+    // The new content types are back while the new permissions are not
+    await waitFor(() => expect(initAnswers).toBe(2));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(result.current.data.isLoading).toBe(true);
+
+    releasePermissions();
+
+    await waitFor(() =>
+      expect(result.current.data.collectionTypeLinks.map(({ uid }) => uid)).toEqual([
+        contentTypeOf.b.uid,
+      ])
+    );
+    // No loaded state without links, which sends the layout to the 403 page
+    expect(
+      states
+        .slice(statesBeforeSwitch)
+        .filter((state) => !state.isLoading && state.links.length === 0)
+    ).toEqual([]);
+
+    window.localStorage.clear();
   });
 });
