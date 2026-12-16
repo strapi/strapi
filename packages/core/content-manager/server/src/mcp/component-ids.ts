@@ -2,11 +2,9 @@ import { errors } from '@strapi/utils';
 import type { Core, Schema, UID } from '@strapi/types';
 
 import { getComponentSchema } from './component-registry';
+import { isPlainObject } from './is-plain-object';
 
 type AttributeMap = Record<string, Schema.Attribute.AnyAttribute>;
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * Returns the path of the first component object in `data` that carries an `id`, or `null`.

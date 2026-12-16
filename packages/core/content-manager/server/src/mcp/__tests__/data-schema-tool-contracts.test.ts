@@ -609,7 +609,6 @@ describe('update_* / write_* descriptions for a write that creates', () => {
         apiID: 'article',
         uid: 'api::article.article',
         operation,
-        draftAndPublish: true,
         localized: true,
       });
       expect(description).toContain('may be taken from an existing locale of the same document');
@@ -620,7 +619,6 @@ describe('update_* / write_* descriptions for a write that creates', () => {
       apiID: 'article',
       uid: 'api::article.article',
       operation: 'write',
-      draftAndPublish: true,
       localized: false,
     });
     expect(notLocalized).not.toContain('may be taken from an existing locale of the same document');

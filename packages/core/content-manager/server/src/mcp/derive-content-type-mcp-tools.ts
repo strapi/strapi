@@ -310,7 +310,6 @@ const buildCollectionTools = (
         apiID: model.apiID,
         uid,
         operation: 'update',
-        draftAndPublish,
         localized,
       }),
       auth: { policies: [{ action: ACTIONS.update, subject: uid }] },
@@ -535,7 +534,6 @@ const buildSingleTypeTools = (
         apiID: model.apiID,
         uid,
         operation: 'write',
-        draftAndPublish,
         localized,
       }),
       auth: {
