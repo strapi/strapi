@@ -63,7 +63,9 @@ type BlocksNode = {
 };
 
 /**
- * A media value is a file, or a list of files when the attribute is `multiple`.
+ * Whether a media attribute has a value to sign: a file, or a list of files. Only checks that
+ * the value is set, not its shape; the caller tells a list from a single file with
+ * `Array.isArray`, and `signFileUrls` returns a value from another provider unchanged.
  */
 function isMedia(
   value: unknown,
