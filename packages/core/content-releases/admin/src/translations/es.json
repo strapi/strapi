@@ -67,7 +67,6 @@
   "pages.ReleaseDetails.groupBy.option.locales": "Localizaciones",
   "pages.ReleaseDetails.groupBy.option.actions": "Acciones",
   "pages.ReleaseDetails.header-subtitle.scheduled": "Programado para el {date} a las {time} ({offset})",
-  "pages.Settings.releases.title": "Lanzamientos",
   "pages.Settings.releases.description": "Crear y gestionar actualizaciones de contenidos",
   "pages.Settings.releases.timezone.label": "Zona horaria por defecto",
   "pages.Settings.releases.setting.default-timezone-notification-success": "Zona horaria por defecto actualizada."
